@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spark 2.0 · 设计工作台</title>
+<link rel="stylesheet" href="../../system/tokens.css"><style>
+*{box-sizing:border-box}
+body{margin:0;background:#e1ded8;color:var(--ink);font:13px/1.5 -apple-system,"PingFang SC",sans-serif}
+header,footer,nav,.logo,.group,label{display:flex;align-items:center;gap:12px}
+header,footer{justify-content:space-between;padding:14px 22px;background:var(--bg);flex-wrap:wrap}
+.logo{font:700 23px Georgia;letter-spacing:-.6px;gap:8px}
+.logo span{color:#677872;font:12px -apple-system,sans-serif;letter-spacing:.1em;border-left:1px solid #ced8d1;padding-left:14px;margin-left:8px}
+button,select,a{font:inherit;text-decoration:none;cursor:pointer;color:inherit;border:0;background:none;border-radius:7px;padding:7px 11px}
+select{background:#edf1ed}
+button:hover,a:hover{background:#e6eeea}
+button[aria-pressed=true]{color:var(--onControl);background:var(--control)}
+nav{gap:3px;flex-wrap:wrap;justify-content:center;background:var(--bg);border-top:1px solid #e6ebe6;padding:8px}
+main{position:relative;overflow:hidden;background:radial-gradient(ellipse at 50% 0,#eff2ed,transparent 80%)}
+#stage{position:absolute;transform-origin:top left;background:#fff;box-shadow:0 12px 34px #183b3320,0 0 0 1px #243b331c;border-radius:14px;overflow:hidden}
+iframe,#native{width:100%;height:100%;border:0;position:absolute;inset:0}
+#native{pointer-events:none}
+footer{font-size:12px;gap:8px;color:#4f6660}
+#note b{color:var(--t);margin-right:14px}
+input{accent-color:var(--signal);width:108px}
+#status{font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+@media(max-width:900px){header,footer{padding:7px 10px}.logo span,.logo,#note{display:none}nav{padding:4px}button,a,select{padding:6px}.group{gap:4px}footer{justify-content:center}}
+</style>
+<header>
+<div class="logo"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--t)"/></svg>Spark<span>设计工作台</span></div>
+<div class="group"><select id="device" aria-label="设备和尺寸"></select>
+<select id="accent" aria-label="主题色"><option value="blue">强调蓝</option><option value="green">绿色</option></select><button id="theme" aria-pressed="false">深色</button><button id="reset">重置</button></div>
+<div class="group"><a href="Mac.html" target="_blank">Mac 完整方案 ↗</a><a href="组件.html" target="_blank">组件规范 ↗</a><a id="full" target="_blank">原尺寸 ↗</a></div>
+</header>
+<nav aria-label="页面"></nav>
+<main><div id="stage"><iframe title="Spark 交互原型"></iframe><img id="native" alt="" hidden></div></main>
+<footer><div id="note"></div>
+<div class="group"><span id="status" role="status"></span><input type="file" id="file" accept="image/*" hidden>
+<button id="load">叠加实拍</button><label id="mix" hidden>实拍<input type="range" min="0" max="100" value="50" aria-label="实拍透明度"></label><button id="clear" hidden>移除</button></div></footer>
+<script src="../../system/spark.js"></script><script>
+document.querySelector('.logo path').setAttribute('d',SparkDesign.paths.spark)
+const $=id=>document.getElementById(id)
+const devices=[['Mac',1440,900],['Mac',1260,820],['Mac',1024,768],['iPad',1194,834],['iPad',834,1194],['iPhone',393,852],['iPhone',320,680]]
+const scenes=[
+ ['晨报','','先决定今天读什么。同色纸面上展示简报和最新更新。'],
+ ['分栏','variant=B','用于连续筛读。打开笔记或助手时让出列表。'],
+ ['书架','page=书架','最近打开在前，分类、收藏与云端分组呈现。'],
+ ['会议','meeting','按语义断行，保留大小写。同一主办方沿用同一底色。'],
+ ['阅读','read','正文居中。工具栏仅保留与当前文章有关的操作。'],
+ ['笔记','read=笔记','宽屏并排，手机从底部展开。关闭后保持阅读位置。'],
+ ['助手','read=助手','默认只讨论当前文章。助手名称可改，应用字标保持 Spark。'],
+ ['专注','read=专注','隐藏侧栏与面板。按 Esc 返回阅读。'],
+ ['复盘','page=复盘','提问和生成报告共用资料范围，报告保留原文入口。'],
+ ['我的','page=我的','常用偏好在前，低频管理收在下一层。']]
+let index=0,dark=false,url
+devices.forEach(([name,w,h],i)=>$('device').add(new Option(name+'　'+w+' × '+h,i)))
+$('device').selectedIndex=innerWidth<700?5:0
+const device=()=>devices[$('device').selectedIndex]
+function fit(){
+ const [,w,h]=device(),main=document.querySelector('main')
+ const a=Math.max(300,innerHeight-main.offsetTop-document.querySelector('footer').offsetHeight)
+ const k=Math.min(1,(innerWidth-40)/w,(a-40)/h)
+ main.style.height=a+'px'
+ Object.assign($('stage').style,{width:w+'px',height:h+'px',left:(innerWidth-w*k)/2+'px',top:(a-h*k)/2+'px',transform:'scale('+k+')'})
+ $('status').textContent=Math.round(k*100)+'%'
+}
+function clearImage(){
+ $('native').hidden=$('mix').hidden=$('clear').hidden=true
+ $('native').removeAttribute('src');if(url)URL.revokeObjectURL(url)
+ $('file').value='';fit()
+}
+function show(i){
+ clearImage()
+ const [name,w,h]=device()
+ if(name==='iPhone'&&[1,7].includes(i))i=0
+ index=i
+ const [label,query,note]=scenes[i]
+ document.querySelectorAll('nav button').forEach((b,j)=>{b.hidden=name==='iPhone'&&[1,7].includes(j);b.setAttribute('aria-pressed',j===i)})
+ $('theme').setAttribute('aria-pressed',dark)
+ $('note').innerHTML='<b>'+label+'</b>'+note
+ $('full').href=document.querySelector('iframe').src='Spark.html?'+query+(name==='iPad'?'&pad':'')+(dark?'&dark':'')+'&theme='+$('accent').value
+ fit()
+}
+scenes.forEach(([label],i)=>{let b=document.createElement('button');b.textContent=label;b.onclick=()=>show(i);document.querySelector('nav').append(b)})
+$('device').onchange=$('reset').onclick=()=>show(index)
+$('accent').onchange=()=>{
+ document.body.dataset.theme=$('accent').value
+ document.querySelector('iframe').contentWindow.postMessage({sparkColor:$('accent').value},'*')
+ const url=new URL($('full').href);url.searchParams.set('theme',$('accent').value);$('full').href=url.href
+}
+$('theme').onclick=()=>{dark=!dark;show(index)}
+$('load').onclick=()=>$('file').click()
+$('clear').onclick=clearImage
+$('mix').querySelector('input').oninput=e=>$('native').style.opacity=e.target.value/100
+$('file').onchange=()=>{
+ const f=$('file').files[0];if(!f)return
+ clearImage()
+ const img=$('native'),[,w,h]=device()
+ img.onload=()=>{
+ if(![1,2,3].some(k=>img.naturalWidth===k*w&&img.naturalHeight===k*h)){
+ clearImage();$('status').textContent='需 '+w+' × '+h+' 的 1×、2× 或 3× 截图';return}
+ img.hidden=$('mix').hidden=$('clear').hidden=false
+ img.style.opacity=$('mix').querySelector('input').value/100;fit()
+ }
+ img.onerror=()=>{$('status').textContent='无法读取图片'}
+ img.src=url=URL.createObjectURL(f)
+}
+onresize=fit;show(0)
+</script></html>

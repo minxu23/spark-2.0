@@ -1,0 +1,132 @@
+/* 应用窗口。预览器控件应放在窗口外。 */
+.brand { line-height:27px }
+aside button { flex:none }
+aside .space { min-height:16px }
+.bar .meta { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+button:focus-visible { outline-offset:-2px }
+.row h3,.headline h1,.paper h1 { text-wrap:pretty }
+.row h3 { letter-spacing:.01em }
+.row time,small,.meta { font-variant-numeric:tabular-nums }
+.tabs { scrollbar-width:none }
+.quote { text-wrap:pretty }
+.dark .mark { background:var(--mark) }
+.ask:focus-within { box-shadow:0 0 0 2px var(--signal) }
+@media(min-width:741px) {
+ .bar button { min-width:38px }
+ .hideSide:not(.pad *) .bar { padding-left:84px }
+ .brand { white-space:nowrap }
+}
+@media(max-width:1000px) and (min-width:741px) {
+ .rail { border-top:1px solid var(--rule);padding-top:24px }
+ .withPanel .bar { padding-left:84px }
+ .stream { flex-basis:230px }
+ .reading:has(.stream) aside { display:none }
+}
+@media(max-width:740px) {
+ .bar button,.bottom button,.tabs button,.full,.launch button,.ask button,.panel button { min-height:44px;min-width:44px }
+ .bar button { padding:5px }
+ .bar .accent { flex:none }
+ .panel { overscroll-behavior:contain }
+}
+.pad .bar { padding-left:16px }
+.pad button { min-height:44px;min-width:44px }
+@media(max-width:740px) { .tabs { margin-right:0 } }
+/* 云舞白纸面与中性工具区。主题色只参与操作、选中态与山景。 */
+.swatches{display:flex;gap:12px}.swatches button{flex:1}.swatches i{width:15px;height:15px;border-radius:50%}
+/* 今天与正文使用同一张纸面。 */
+.daily>div:only-child{grid-column:1/-1}
+.daily>div:first-child{container-type:inline-size;min-width:0}
+.daily .hero,.daily .hero:hover{display:block;background:transparent;color:var(--ink);min-height:0;padding:0 0 24px;margin:0 0 24px;border-radius:0;border-bottom:1px solid var(--rule)}
+.daily .hero span{background:none;padding:0}
+.daily .edition{display:flex;align-items:center;gap:8px;color:var(--t);font-size:13px;font-weight:600;letter-spacing:.04em}
+.daily .edition svg{color:var(--signal)}
+body:not([data-theme=green]) .daily .edition{color:var(--ink)}
+.daily .edition i{height:1px;background:var(--rule);flex:1;margin-inline:7px}
+.daily .edition small{font-family:-apple-system,sans-serif;font-weight:400;color:var(--mut);letter-spacing:0}
+.daily .briefTitle{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:16px 0 8px}
+.daily .hero strong{font-size:clamp(23px,4.6cqw,32px);margin:0;text-wrap:balance}
+.daily .hero .briefArrow{display:grid;place-items:center;color:var(--signal);border:1px solid var(--rule);border-radius:50%;width:32px;height:32px;flex:none;font:18px/1 -apple-system,sans-serif}
+.daily .hero:is(:hover,:focus-visible) .briefArrow{background:var(--soft);border-color:var(--control)}
+.daily .hero:is(:hover,:focus-visible) strong{color:var(--t)}
+.daily .hero .deck{font-size:15px;line-height:1.8;color:var(--mut);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;max-width:38em}
+@container (max-width:400px){.daily .hero .briefArrow{display:none}}
+.daily .rail section+section{margin-top:28px}
+.daily .rail .row{border:0;padding:14px 0 0}
+.daily .quote{margin:13px 0 8px;padding:0;border:0;font-size:17px;line-height:1.7}
+.daily .rail .accent{display:flex;margin-top:10px;padding-left:0}
+@media(max-width:740px){
+ .daily .hero strong{font-size:23px}
+ .daily .phoneContinue{margin-bottom:22px}
+ .daily .rail section:first-child+section{margin-top:0}
+}
+
+/* 选中位置用纸面明度和字重表达，内容分类用短线。 */
+aside button.on{color:var(--ink);box-shadow:0 1px 3px #28251b10,0 0 0 1px #29271808}
+aside .on svg{color:var(--signal);stroke-width:2}
+.stream .row{position:relative;border-radius:4px;padding-inline:13px}
+.stream .row.on{color:var(--ink)}
+.stream .row.on::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:2px;background:var(--signal)}
+.stream .between small:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stream .between small:last-child{flex:none}
+:is(.tabs,.shelfTabs) button.on{position:relative;background:transparent;color:var(--t)}
+:is(.tabs,.shelfTabs) button.on::after{
+ content:"";position:absolute;bottom:0;left:10px;right:10px;height:2px;
+ border-radius:2px;background:var(--signal)
+}
+.bar .on,.swatches .on{box-shadow:inset 0 0 0 1px var(--signal)}
+/* 各入口共用书架的标题、日期与单行摘要。 */
+.row.articleRow{padding:14px 0;align-items:center}
+/* 悬停底色向两侧延伸，保留原标题、时间和分隔线的对齐位置。 */
+:is(.articleRow,.mac .entry):hover{background:transparent}
+:is(.articleRow:not(.resultLine > *),.resultLine,.mac .entry):hover{
+ position:relative;isolation:isolate
+}
+:is(.articleRow:not(.resultLine > *),.resultLine,.mac .entry):hover::before{
+ content:"";position:absolute;z-index:-1;inset:3px -12px;border-radius:6px;
+ background:color-mix(in srgb,var(--ink) 5%,var(--bg));pointer-events:none
+}
+.articleRow .typeIcon{width:44px;height:31px;font:500 12px -apple-system,"PingFang SC",sans-serif;border-radius:7px;color:var(--t);background:var(--side)}
+.articleRow .typeIcon:is([data-kind="会议"],[data-kind="播客"]){color:var(--gold);background:color-mix(in srgb,var(--gold) 10%,var(--bg))}
+body:not([data-theme=green]) .articleRow .typeIcon:not([data-kind="会议"],[data-kind="播客"]),
+body:not([data-theme=green]) .articleRow p .accent,
+.articleRow .typeIcon:is([data-kind="论文"],[data-kind="报告"]){color:var(--mut)}
+.articleRow .between{align-items:baseline;flex-wrap:nowrap;gap:10px}
+.articleRow .between small{font-size:12px;flex:none;white-space:nowrap}
+.articleRow h3{margin:0;font-size:17px;line-height:1.5;letter-spacing:0;overflow-wrap:anywhere}
+.row.articleRow p{font-size:13px;line-height:1.7;margin:4px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:740px){.articleRow h3{font-size:16px}.articleRow .typeIcon{width:37px}}
+
+/* 每日简报的主标题和两条短题共用一张纸面。 */
+body{--brief-heading:"PingFang SC",-apple-system,sans-serif}
+.daily .edition,.daily .hero strong,.daily .briefDone b,.daily .briefJump b,.briefPaper :is(.kicker,h1,h2){font-family:var(--brief-heading)}
+.daily .briefPreview{padding-bottom:16px;margin-bottom:24px;border-bottom:1px solid var(--rule)}
+.daily .briefPreview .hero{border:0;margin:0;padding:0 0 12px}
+.daily .briefJump{display:flex;width:100%;padding:8px 0;gap:14px;text-align:left;justify-content:flex-start}
+.briefJump span,.briefDone span,.quietNote{color:var(--mut);font-size:13px}
+.briefJump span{flex:none}
+.briefJump b{font-size:15px;line-height:1.5;font-weight:500}
+.briefJump svg{margin-left:auto;color:var(--mut);flex:none}
+.daily .briefJump:hover{background:none;color:var(--t)}
+.daily .briefJump:hover b,.briefRef:hover{text-decoration:underline;text-underline-offset:4px}
+.daily .hero.briefDone{display:flex;gap:12px;align-items:center;padding-bottom:18px;margin-bottom:20px;white-space:nowrap}
+.briefDone em{min-width:0;flex:1;text-overflow:ellipsis;overflow:hidden;font:500 16px/1.6 var(--brief-heading)}
+.daily .briefDone span:last-child{color:var(--t)}
+.quietNote{margin:0 0 18px}
+.leadResume{margin-bottom:26px}
+.leadResume .row{padding:14px 0 20px}
+.leadResume .row h3{margin-top:6px;font:600 clamp(21px,4cqw,27px)/1.45 var(--brief-heading)}
+.daily .line:before{width:var(--read)}
+.briefPaper h2{border-top:1px solid var(--rule);padding-top:23px;line-height:1.5;scroll-margin-top:16px}
+.briefPaper h2 span{display:block;font:600 13px/1.6 -apple-system,sans-serif;letter-spacing:.04em;color:var(--t);margin-bottom:6px}
+.briefPaper p b{font:600 .76em/1.4 -apple-system,sans-serif;color:var(--mut);margin-right:.85em}
+.briefPaper p .inference{color:var(--t)}
+.briefSources{display:flex;flex-wrap:wrap;gap:0 20px}
+.briefRef,.briefEnd button{font:500 14px/1.5 -apple-system,sans-serif;color:var(--t);padding:5px 0;gap:4px}
+.briefEnd{margin-top:28px;padding-top:16px;border-top:1px solid var(--rule);text-align:right}
+@media(max-width:740px){
+ .daily .briefJump{min-height:44px;gap:9px}
+ .briefJump b{font-size:14px}
+ .briefRef,.briefEnd button,.daily .hero.briefDone{min-height:44px}
+ .briefDone em{font-size:14px}
+ .daily .hero.briefDone{gap:8px}
+}

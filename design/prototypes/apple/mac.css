@@ -1,0 +1,162 @@
+/* Mac 资料库方案，与三端原型共用图形、文字和颜色。 */
+.mac .bar{gap:6px}
+.mac .bar .location{color:var(--ink);font-size:13px;gap:8px;font-weight:550}
+.location svg:last-child{transform:rotate(90deg)}
+.mac .service{font-size:12px;color:var(--mut)}
+.mac .service::before,.indicator::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--signal);margin-right:3px}
+.mac .attention,.warning{color:var(--gold)}
+.mac .attention::before{background:var(--gold)}
+.mac .bar .service{margin-right:10px}
+.mac .bar .location:hover,.mac .bar .service:hover{background:var(--side)}
+.mac dialog{width:min(510px,90vw);max-height:90vh;padding:26px}
+.mac dialog p,.mac .intro{line-height:1.8;color:var(--mut);margin-bottom:16px}
+.mac dialog .field{margin:7px 0 15px;background:var(--bg);border:1px solid var(--rule);color:var(--ink);font:inherit}
+.mac .entry{padding:13px 0;border-radius:0;display:flex;align-items:center;gap:14px;width:100%;border-bottom:1px solid var(--rule);text-align:left;justify-content:flex-start}
+.mac .entry:last-child{border:0}
+.entry>svg:first-child{color:var(--signal)}
+.entry>span{min-width:0;flex:1}
+.entry small{display:block;margin-top:3px;line-height:1.6}
+.entry em{font-style:normal;font-size:13px;color:var(--t)}
+.mac .actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:24px}
+.mac .actions button{min-height:34px;padding-inline:15px}
+.mac .record,.mac .notice{padding:16px 20px;background:var(--side);border-radius:10px;margin:12px 0;line-height:1.8}
+.mac .notice{border-left:3px solid var(--gold);border-radius:0 8px 8px 0}
+.mac .check{display:flex;gap:8px;align-items:center;padding:8px 0}
+.mac input{accent-color:var(--signal)}
+.mac .work{display:grid;grid-template-columns:minmax(0,1fr) minmax(208px,28%);gap:6%;align-items:start}
+.work .rail{padding-left:24px}
+.work .rail p,.work .rail small{font-size:13px;line-height:1.85;color:var(--mut);margin:10px 0 16px}
+.work h2{margin:28px 0 8px}
+.work h2:first-child{margin-top:0}
+.work .rail button.full{padding-left:0}
+.mac .topic{font:700 25px/1.55 var(--serif);margin:6px 0}
+.mac .start{height:100%;display:grid;grid-template-columns:42% 1fr;overflow:auto;width:100%}
+.start>section{display:flex;flex-direction:column;justify-content:center;padding:clamp(30px,6vw,108px)}
+.start .land{isolation:isolate;position:relative;justify-content:flex-start;background:var(--bg);padding:clamp(40px,9vh,104px) clamp(32px,5vw,88px)}
+.land .brand{padding:0;margin-bottom:clamp(22px,4vh,48px)}
+.land h1{font:700 clamp(30px,min(3vw,5vh),52px)/1.4 var(--serif)}
+.land .bookArt{
+ position:absolute;inset:0;width:108%;height:100%;object-fit:cover;object-position:50% 85%;z-index:-1;
+ mask-image:linear-gradient(to bottom,transparent 30%,#0001 37%,#0006 44%,#000e 56%,#000 66%),
+            radial-gradient(ellipse 100% 69% at 0 81%,#000 54%,#000e 67%,#0008 80%,#0002 93%,transparent);
+ mask-composite:intersect
+}
+.dark .land .bookArt{opacity:.68}
+.start h2{font-size:26px;margin:0 0 10px}
+.start .entry{padding:21px 4px;gap:18px}
+.start .entry>svg:last-child{width:18px;height:18px;color:var(--mut)}
+.start .entry b{font-size:16px}
+.start .entry svg:first-child{width:27px;height:27px;stroke-width:1.8}
+.start .entry small{margin-top:6px}
+.mac .compare{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.compare section{border:1px solid var(--rule);padding:22px;border-radius:12px}
+.compare p{font:18px/1.9 var(--serif);margin:15px 0}
+.mac .pathline{font-size:13px;color:var(--mut);margin-bottom:22px}
+.mac .pathline button{padding:0 6px 0 0;color:var(--t)}
+.mac .inline{color:var(--t);padding:6px 0}
+.mac .stack{display:flex;gap:8px;flex-wrap:wrap}
+.mac .danger{color:#ad4637}
+.mac.dark .danger{color:#f4a69c}
+.mac .empty{padding:58px 15px;text-align:center}
+.mac .empty p{margin:10px 0 22px;color:var(--mut)}
+.mac .articleOrigin{margin-bottom:14px;display:flex;gap:12px;align-items:center}
+.mac .articleOrigin button{font-size:13px;padding:0}
+.mac .intro strong{color:var(--ink)}
+.mac .scope{border-block:1px solid var(--rule);padding:12px 0;margin:12px 0;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.mac dialog .scope{font-size:13px}
+@media(max-width:1060px){.mac .work{gap:4%}.mac .bar .service{margin:0}.mac .bar{gap:2px;padding-inline:12px}.mac .bar .location{max-width:200px}.mac .bar .location span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.mac .bar button{padding-inline:6px}.start>section{padding:32px}}
+@media(max-width:900px){.mac .work,.mac .compare{display:block}.mac .work .rail{padding-left:0}.mac .bar .service{display:none}.mac .start{display:block}.start .land{padding:30px;min-height:220px}.land .bookArt{left:auto;width:47%;object-position:50% 83%;mask-image:linear-gradient(to right,transparent,#000 35%),linear-gradient(to top,transparent,#000 25%)}.land .brand{margin-bottom:16px}.mac .compare section{margin-top:12px}}
+/* 统一书架 */
+.mac .shelfTitle{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:26px}
+.mac .findAll{display:flex;align-items:center;gap:10px;border:1px solid var(--rule);border-radius:10px;padding:8px 12px;width:min(65%,455px);color:var(--mut);background:var(--side)}
+.findAll input{min-width:0;flex:1;outline:none;font-size:14px;color:var(--ink)}
+.findAll:focus-within{box-shadow:0 0 0 2px var(--signal)}
+.findAll kbd{font:12px -apple-system;color:var(--mut)}
+.mac .collection{display:grid;grid-template-columns:minmax(0,1fr) minmax(236px,28%);gap:5%;align-items:start}
+.mac .shelfTabs{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:0 0 13px;border-bottom:1px solid var(--rule)}
+.mac .shelfTabs button{font-size:13px;padding:6px 10px;gap:7px}
+.shelfTabs span{font-size:12px;font-variant-numeric:tabular-nums}
+.mac .resultLine{display:flex;align-items:center;gap:14px;border-bottom:1px solid var(--rule)}
+.mac .resultLine .row{border:0;flex:1;min-width:0;padding:14px 0;align-items:center}
+.mac .pick{width:30px;height:30px;padding:0;flex:none;border:1px solid var(--rule);border-radius:50%;color:var(--mut)}
+.mac .pick[aria-pressed=true]{color:var(--t);background:var(--soft);border-color:var(--control)}
+.mac .bundle{background:var(--side);border-radius:14px;padding:20px;margin-bottom:25px}
+.mac .bundle h2{font-size:16px;display:flex;align-items:center;gap:8px}
+.bundle h2 svg{color:var(--signal)}
+.mac .origin{color:var(--t)}
+.mac .bundle .primary{width:100%;margin-top:16px}
+.mac .bundle p{margin:10px 0;color:var(--mut);font-size:13px}
+.mac .chosen{display:flex;align-items:center;gap:5px;padding:10px 0;border-bottom:1px solid var(--rule)}
+.mac .chosen>span{flex:1}
+.mac .chosen small{display:block;font-size:12px;margin-bottom:3px}
+.mac .chosen button{padding:5px;color:var(--mut)}
+.mac .chosen button:hover{color:var(--ink);background:var(--bg)}
+.mac .shelfRail{position:sticky;top:18px}
+.mac .shelfRail h3{font-size:13px;color:var(--mut);margin-bottom:8px}
+.mac .shelfRail .full{font-size:13px;min-height:34px;padding-left:4px}
+.mac .reviewSources{margin:12px 0 18px;padding:12px 0;border-block:1px solid var(--rule)}
+.mac .reviewSources button{padding:5px 6px;color:var(--t)}
+.mac .previewList{max-height:32vh;overflow:auto}
+.mac .previewList .chosen{font-size:14px}
+.mac .shelfCount{font-size:12px;color:var(--mut);margin:15px 0 0}
+.mac .filterGroup{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mac .filterGroup select{color:var(--ink);background:var(--bg);font:inherit;border:0;max-width:130px}
+.mac .filterGroup select:focus-visible{outline:2px solid var(--signal)}
+.mac .shelfRail .bundle .chosen{font-size:13px}
+.mac .shelfRail .previewList{max-height:29vh}
+@media(max-width:1080px){.mac .collection{gap:3%;grid-template-columns:minmax(0,1fr) 220px}.mac .bundle{padding:15px}.mac .resultLine{gap:6px}}
+@media(max-width:860px){.mac .collection{display:flex;flex-direction:column-reverse;align-items:stretch}.mac .shelfRail{position:static}.mac .shelfRail>:not(.bundle){display:none}.mac .shelfRail .previewList{max-height:140px}}
+.teamDevice,.person{display:flex;align-items:center;gap:22px;padding:22px 0}
+.teamDevice{background:var(--side);border-radius:14px;padding:28px}
+.teamDevice h2{font-size:22px;margin:3px 0 6px}
+.teamDevice small{letter-spacing:.14em;font-size:11px}
+.teamDevice .indicator{font-size:13px;color:var(--t)}
+.miniMac{width:78px;height:78px;display:grid;place-items:center;color:#405755;border:1px solid #b9c4c2;border-radius:20px;background:linear-gradient(135deg,#f9fbfa,#c7d1ce);box-shadow:0 3px 0 #a7b2af,0 9px 14px #14383418}
+.teamMeter{height:6px;border-radius:4px;background:var(--rule)}
+.teamMeter i{display:block;width:18.6%;background:var(--signal);border-radius:4px;height:100%}
+.person{border-bottom:1px solid var(--rule);gap:14px}
+.person>span{display:grid;place-items:center;width:40px;height:40px;background:var(--soft);color:var(--t);border-radius:50%;font:700 17px "Songti SC",serif}
+.person div{flex:1}.person small,.teamChoices small{display:block;margin-top:4px}
+.person em{font-style:normal;color:var(--t);font-size:13px}
+.teamChoices label{padding:14px;display:flex;gap:12px;border:1px solid var(--rule);border-radius:10px;cursor:pointer;margin-bottom:9px;align-items:center}
+.teamChoices label:has(:checked){background:var(--side);border-color:var(--t)}
+.mac .shelfCount select{padding:4px 0}.mac .shelfCount label{margin-left:auto;margin-right:12px}
+.mac .pick:disabled{cursor:default;color:var(--mut);font-size:12px;border:0;width:46px}
+.mac .articleOrigin{flex-wrap:wrap}
+.mac .categoryBar{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--rule);margin-bottom:20px;padding-bottom:11px}
+.mac .categoryBar .shelfTabs{border:0;flex:1;gap:5px;padding:0}
+.mac .categoryBar .shelfTabs button{padding:7px 12px;font-size:14px;white-space:nowrap}
+.mac .categoryBar>button{font-size:13px;flex:none;padding:6px 10px}
+.mac .resultLine .row>div>small{display:block;margin-top:5px}
+.mac .shelfCount{min-height:25px;margin:0}
+.mac .shelfRail h3:not(:first-child){margin-top:18px}
+@media(max-width:1140px){.mac .categoryBar .shelfTabs button{font-size:13px;padding:6px 9px}.mac .categoryBar .shelfTabs{gap:2px}}
+.mac .continueShelf{width:100%;padding:8px 0 18px;border-radius:0;border-bottom:1px solid var(--rule);justify-content:flex-start;line-height:1.65}
+.mac .continueShelf:hover{background:transparent}
+.mac .continueShelf>span{width:100%}
+
+/* 正文可用宽度由阅读版式控制，空间不足时推荐移至文末。 */
+.mac #text{container-type:inline-size;min-width:0;overflow-anchor:none}
+.mac .readingSpread{max-width:1280px;margin-inline:auto}
+.mac .readingSpread .paper{padding-bottom:42px}
+.mac .relatedReading{max-width:754px;margin:0 auto;padding:0 44px 72px}
+.mac .relatedReading>.between{padding-block:13px;border-top:1px solid var(--rule)}
+.mac .relatedReading h2{font-size:16px;letter-spacing:.03em}
+.mac .relatedReading button{color:var(--mut);padding:6px;border-radius:6px}
+.mac .relatedReading button:hover{color:var(--t)}
+.mac .relatedEntry{position:relative;border-bottom:1px solid var(--rule)}
+.mac .relatedEntry:last-child{border-bottom:0}
+.mac button.relatedLink{width:100%;display:flex;flex-direction:column;align-items:stretch;gap:7px;padding:17px 0;color:var(--ink)}
+.mac button.relatedLink:hover{background:none}
+.mac .relatedLink small{padding-right:28px;color:var(--t);font-size:12px;line-height:1.7}
+.mac .relatedLink strong{font-size:15px;line-height:1.55;text-wrap:pretty}
+.mac .relatedLink span{font-size:13px;line-height:1.7;color:var(--mut)}
+.mac .saveRelated{position:absolute;top:11px;right:0}
+.mac .saveRelated[aria-pressed=true] svg{color:var(--signal);fill:currentColor}
+.mac #relatedToggle[aria-expanded=true]{color:var(--signal)}
+@container (min-width:754px){
+ .mac #text .paper{padding-inline:44px}
+}
+
+.mac .shelfRail .emptyBundle{border-radius:0;background:transparent;border-bottom:1px solid var(--rule);padding:0 0 18px;margin-bottom:18px}
+.mac .emptyBundle p{margin:6px 0 0}

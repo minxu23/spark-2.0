@@ -1,0 +1,59 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spark · 组件规范</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.7 -apple-system,"PingFang SC",sans-serif}
+main{max-width:1100px;margin:auto;padding:42px 5vw 90px}
+header,.brand,section,a{display:flex;align-items:center}
+header{justify-content:space-between}
+.brand{gap:9px;font:bold var(--wordmark) Georgia;letter-spacing:-.6px}
+.brand svg{color:var(--signal)}h2,b{color:var(--t)}
+button{color:var(--t);border:none;background:var(--soft);border-radius:8px;padding:9px 16px;cursor:pointer}
+h1{font:700 clamp(30px,4vw,46px)/1.4 "Songti SC",serif;margin:58px 0 10px}
+h2{font-size:17px;border-top:1px solid var(--rule);padding-top:24px;margin:38px 0 16px}
+p,small{color:var(--mut)}
+section{align-items:stretch;flex-wrap:wrap;gap:12px}
+article{flex:1 1 180px;background:var(--side);padding:18px;border-radius:10px}
+i{display:block;height:54px;border:1px solid var(--rule);border-radius:6px;margin-bottom:8px}
+#colors div{flex:1 1 96px}
+a{color:inherit;text-decoration:none;gap:10px;padding:12px 8px;border-radius:8px}
+a:hover{background:var(--soft);color:var(--t)}
+#icons{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:4px}
+blockquote{font:19px/1.88 "Songti SC",serif;max-width:666px;margin:18px 0}
+mark{color:inherit;background:linear-gradient(transparent 38%,var(--mark) 38%)}
+</style>
+<main>
+<header><div class="brand"><svg viewBox="0 0 24 24"><path/></svg>Spark</div><button onclick="document.body.dataset.theme=document.body.dataset.theme==='green'?'blue':'green'">切换蓝绿主题</button><button onclick="document.body.classList.toggle('dark')">切换浅深色</button></header>
+<h1>让阅读成为主角。</h1>
+<p>云舞白承载正文，中性灰区分工具。双星代表 Spark，蓝色或绿色指向当前动作，琥珀色只标记读者留下的重点。</p>
+<h2>01　标识与窗口</h2><section id="metrics"></section>
+<h2>02　颜色</h2><a href="配色.html">并排查看浅色与深色方案 →</a><section id="colors"></section>
+<h2>03　图标</h2><p>点击下载原始 SVG。标准画布为 24 × 24，线宽 1.65，圆端圆角。双星使用实心路径，按原比例缩放。</p>
+<section id="icons"></section>
+<h2>04　阅读层级</h2>
+<small>OCP Global Summit　 /　 会议</small>
+<div style="font:700 34px/1.42 'Songti SC',serif;margin-top:10px">从机柜到电网，重新计算 AI 的成本</div>
+<blockquote>一边是以月为单位迭代的芯片，另一边是以年为单位规划的电网。<mark>两条时间线在哪里相遇</mark>，可能比单颗芯片的性能更值得关注。</blockquote>
+<p>Mac 正文净宽至多 666 点，默认 19 点宋体。iPhone 标题缩到 27 点，正文保持 19 点，左右留 21 点。用户字号设置优先。</p>
+</main>
+<script src="../../system/spark.js"></script>
+<script>
+const {paths,layout:l}=SparkDesign
+const logo=document.querySelector('svg')
+logo.setAttribute('width',l.brand);logo.setAttribute('height',l.brand)
+logo.querySelector('path').setAttribute('d',paths.spark);logo.style.fill='currentColor'
+document.querySelector('#metrics').innerHTML=[
+ ['双星与字标',l.brand+' 点双星，间隔 9 点。Georgia Bold '+l.wordmark+' 点，字距 −0.6 点。'],
+ ['Mac 侧栏',l.sidebar+' 点含右边线。紧凑宽度 '+l.compact+' 点。导航行 '+l.row+' 点，行距 '+l.gap+' 点。'],
+ ['工具栏',l.bar+' 点含底线。图形 '+l.icon+' 点，点击区至少 36 点。触屏至少 44 点。'],
+ ['选中状态','侧栏选中底随明暗外观变化，图标跟随主题色。当前分类用短下划线。圆角 '+l.corner+' 点。键盘焦点另加轮廓。']
+].map(([t,s])=>'<article><b>'+t+'</b><br>'+s+'</article>').join('')
+function colors(){
+ const dark=document.body.classList.contains('dark')
+ const palette={...SparkDesign[dark?'dark':'light'],...(document.body.dataset.theme==='green'?SparkDesign[dark?'greenDark':'green']:{})}
+ document.querySelector('#colors').innerHTML=Object.entries({bg:'纸面',side:'侧栏',ink:'主文字',mut:'次文字',t:'操作文字',signal:'标识与图标',control:'主按钮',onControl:'按钮文字',soft:'选中',rule:'分隔线',gold:'引文边线',mark:'阅读划线'}).map(([k,v])=>'<div><i style="background:var(--'+k+')"></i>'+v+'<br><small>'+palette[k].toUpperCase()+'</small></div>').join('')
+}
+colors();new MutationObserver(colors).observe(document.body,{attributes:true,attributeFilter:['class','data-theme']})
+document.querySelector('#icons').innerHTML=Object.entries(paths).map(([k,d])=>'<a download href="../../system/icons/'+k+'.svg"><svg width="22" height="22" viewBox="0 0 24 24" '+(k==='spark'?'fill="currentColor"':'fill="none" stroke="currentColor" stroke-width="'+SparkDesign.stroke+'" stroke-linecap="round" stroke-linejoin="round"')+'><path d="'+d+'"/></svg>'+(k==='spark'?'Spark':k)+'</a>').join('')
+</script></html>

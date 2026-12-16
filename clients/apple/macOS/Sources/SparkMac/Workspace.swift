@@ -1,0 +1,315 @@
+import Foundation
+import Observation
+
+enum Space: String, CaseIterable {
+    case today = "今天", library = "书架", review = "复盘", profile = "我的"
+
+    var symbol: String {
+        switch self {
+        case .today: "sun.horizon"
+        case .library: "books.vertical"
+        case .review: "clock.arrow.circlepath"
+        case .profile: "person.crop.circle"
+        }
+    }
+}
+
+enum Inspector: String {
+    case notes = "我的笔记", assistant = "助手"
+}
+
+struct Destination: Equatable {
+    let space: Space
+    var articleID: String?
+    var paragraph: Int?
+    var inspector: Inspector?
+}
+
+@MainActor
+@Observable
+final class Workspace {
+    var route = Destination(space: .today)
+    private var history: [Destination] = []
+    var canGoBack: Bool { !history.isEmpty }
+    var shelfOrder = "最新在前"
+    var meetingName:String?
+    let catalog = ShelfCatalog()
+    var libraryScope = "全部" {
+        didSet {
+            if oldValue != libraryScope { meetingName = nil; catalog.reset(); shelfQuery = "" }
+        }
+    }
+    var scopedFolder: String? {
+        isLocal && libraryScope.hasPrefix("folder:") ? String(libraryScope.dropFirst(7)) : nil
+    }
+    var search = ""
+    var shelfQuery = ""
+    var shelfSearchRequest = 0
+    var place = "全部"
+    var ownership = "全部"
+    var todayCategory = "全部"
+    var todayPosition: String?
+    var later: Set<String> = ["grid", "training"]
+    var briefRead = false
+    let quietDay: Bool
+    private(set) var local: LocalLibrary?
+    var isLocal: Bool { local != nil }
+    var canResume: Bool { !isLocal || resumeArticle.modified != nil }
+    var journal: ReadingJournal?
+    var jobs: LibraryJobs?
+    var toolTab = "收录"
+    var showTools = false
+    func tools(_ tab:String) { toolTab = tab; showTools = true }
+    var savedSpots: [String:ReadingSpot] = [:]
+    var recentlyRead: [String] = []
+    var readerNotes: [ReaderNote] = []
+    var readerJump: ReaderJump?
+    var pendingCitation: ReviewExtract?
+    init(quietDay: Bool = CommandLine.arguments.contains("--quiet-day"), local: LocalLibrary? = nil, defaults: UserDefaults? = nil) {
+        self.quietDay = quietDay
+        if let local {
+            self.local = local
+            progress = [:]
+            journal = ReadingJournal(local.location, defaults: defaults)
+            catalog.configure(local,defaults:defaults)
+            jobs = LibraryJobs(local.location,defaults:defaults)
+            restoreReading()
+            go(.library)
+        } else { catalog.refresh(articles) }
+    }
+
+    func restoreReading() {
+        guard let local, let journal else { return }
+        later = Set(local.articles.filter { journal.flag("later", $0.id) ?? $0.wasLater }.map(\.id))
+        stars = Set(local.articles.filter { journal.flag("star", $0.id) ?? $0.wasStarred }.map(\.id))
+        let saved = journal.saved(local.articles)
+        catalog.seen.formUnion(saved.map { $0.0.id })
+        recentlyRead = saved.map { $0.0.id }.reversed()
+        savedSpots = [:]
+        progress = [:]
+        for (item,spot) in saved {
+            savedSpots[item.id] = spot
+            progress[item.id] = spot?.percent
+        }
+        resumeArticle = saved.last?.0 ?? evidence
+    }
+    func toggleFlag(_ article: Article, star: Bool) {
+        if star {
+            stars.formSymmetricDifference([article.id])
+            journal?.setFlag("star",article.id,value:stars.contains(article.id))
+        } else {
+            later.formSymmetricDifference([article.id])
+            journal?.setFlag("later",article.id,value:later.contains(article.id))
+        }
+    }
+    func importReading(_ data: Data) throws -> String {
+        guard let local, var copy = journal else { throw LibraryIssue.unavailable }
+        let result = try copy.restore(data, in: local)
+        journal = copy
+        restoreReading()
+        return result.summary
+    }
+    func recordSpot(_ article: Article, _ spot: ReadingSpot) {
+        guard isLocal, route.articleID == article.id, savedSpots[article.id] != spot else { return }
+        journal?.record(article.id, spot)
+        savedSpots[article.id] = spot
+        recentlyRead.removeAll { $0 == article.id }
+        recentlyRead.insert(article.id, at: 0)
+        if recentlyRead.count > 300 { recentlyRead.removeLast() }
+        progress[article.id] = spot.percent
+        resumeArticle = article
+    }
+
+    func reload(_ refreshed: LocalLibrary) {
+        guard local?.location == refreshed.location else { return }
+        local = refreshed
+        catalog.refresh(refreshed.articles)
+        restoreReading()
+        let ids = Set(refreshed.articles.map(\.id))
+        selection.formIntersection(ids)
+        stars.formIntersection(ids)
+        later.formIntersection(ids)
+        progress = progress.filter { ids.contains($0.key) }
+        readPositions = readPositions.filter { ids.contains($0.key) }
+        resumeArticle = refreshed.articles.first { $0.id == resumeArticle.id } ?? evidence
+        history.removeAll { $0.articleID.map { !ids.contains($0) } ?? false }
+        if let id = route.articleID, !ids.contains(id) { go(.library) }
+    }
+    func finishBrief() {
+        briefRead = true
+        go(.today)
+    }
+    var selection: Set<String> = []
+    var selectedMaterials: [Article] { articles.filter { selection.contains($0.id) } }
+    var previewMaterials: [Article] { selection.isEmpty && !isLocal ? [evidence, Article.samples[4]] : selectedMaterials }
+    var shelfItems: [Article] {
+        let query = shelfQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return filteredShelf(articles).filter { query.isEmpty || $0.matches(query) }
+    }
+    func filteredShelf(_ candidates: [Article]) -> [Article] {
+        if isLocal && libraryScope == "最近阅读" {
+            let index = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id,$0) })
+            return recentlyRead.compactMap { index[$0] }
+        }
+        let results = candidates.filter { item in
+            guard place == "全部" || item.place == place,
+                  ownership == "全部" || item.ownership == ownership else { return false }
+            if let scopedFolder { return item.source == scopedFolder }
+            switch libraryScope {
+            case "全部": return true
+            case "会议": return item.kind == "会议" && (meetingName == nil || Meeting.name(item) == meetingName) && catalog.accepts(item,workspace:self)
+            case "播客","信息","论文": return item.kind == libraryScope && catalog.accepts(item,workspace:self)
+            case "星标": return stars.contains(item.id)
+            case "稍后再读": return later.contains(item.id)
+            case "我的笔记": return item.hasNotes || item.id == evidence.id || item.kind == "随手记"
+                    || item.documents.contains { journal?.annotated($0.path) == true }
+            case "主题": return ["grid", "clip", "brief"].contains(item.id)
+            default: return item.kind == libraryScope || (!isLocal && item.source == libraryScope)
+            }
+        }
+        switch shelfOrder {
+        case "按标题": return results.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case "最早在前": return results.sorted { ($0.modified ?? .distantPast) < ($1.modified ?? .distantPast) }
+        default: return isLocal ? results.sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) } : results
+        }
+    }
+    func resetFilters() {
+        catalog.reset()
+        place = "全部"; ownership = "全部"; shelfQuery = ""
+    }
+    func toggleMaterial(_ article: Article) {
+        if !selection.insert(article.id).inserted { selection.remove(article.id) }
+    }
+    var updates: [Article] {
+        articles.filter { (isLocal || !["简报", "报告", "随手记"].contains($0.kind)) &&
+            (todayCategory == "全部" || $0.kind == todayCategory) }
+    }
+
+    var readPositions: [String: Int] = [:]
+    private(set) var progress = ["grid": 63]
+    private(set) var resumeArticle = Article.samples[1]
+    func recordReading(_ article: Article, paragraph: Int, percent: Int) {
+        guard article.id == route.articleID, route.space != .profile else { return }
+        if article.id == "brief" {
+            if percent >= 100 { briefRead = true }
+            return
+        }
+        readPositions[article.id] = paragraph
+        progress[article.id] = max(progress[article.id] ?? 0, min(100, max(0, percent)))
+        resumeArticle = article
+    }
+    let previousQuestion = "如果每次推理更便宜，为什么数据中心还在扩建？"
+    var questionDraft = ""
+    var continuing: Bool { route.space == .review && history.first?.space == .today }
+    func resumeDiscussion() {
+        history.append(route)
+        route = Destination(space: .review)
+        if questionDraft.isEmpty { questionDraft = previousQuestion }
+    }
+    var discussionDraft: String {
+        get { continuing ? questionDraft : assistantDraft }
+        set { if continuing { questionDraft = newValue } else { assistantDraft = newValue } }
+    }
+
+    var stars: Set<String> = []
+    var reports: [Article] = []
+    var reportSources: [String:[Article]] = [:]
+    private var capturedLinks: [Article] = []
+    var focus = false
+    var location: Int?
+    private var answerText: String?
+    private var questionAnswer: String?
+    var answer: String? {
+        get { continuing ? questionAnswer : answerText }
+        set { if continuing { questionAnswer = newValue } else { answerText = newValue } }
+    }
+    var assistantDraft = ""
+    var previewTitle: String?
+    let evidence = Article.samples[1]
+
+    var articles: [Article] {
+        if let local { return local.articles }
+        return reports + capturedLinks + Article.shelf.filter { !quietDay || $0.id != "brief" }
+    }
+    var selected: Article? { articles.first { $0.id == route.articleID } }
+
+    func go(_ space: Space) {
+        if space == .today { place = "全部"; ownership = "全部" }
+        route = Destination(space: space)
+        history = []
+        focus = false
+        location = nil
+    }
+
+    func open(_ article: Article, paragraph: Int? = nil) {
+        catalog.mark([article])
+        pendingCitation = nil
+        var previous = route
+        previous.paragraph = location
+        history.append(previous)
+        route = Destination(space: route.space, articleID: article.id, paragraph: paragraph)
+        location = paragraph
+        focus = false
+    }
+
+    func select(_ article: Article) {
+        catalog.mark([article])
+        if route.articleID == nil {
+            open(article)
+        } else if route.articleID != article.id {
+            route = Destination(space: route.space, articleID: article.id)
+            location = readPositions[article.id]
+        }
+    }
+
+    func back() {
+        if focus { focus = false; return }
+        if let previous = history.popLast() {
+            route = previous
+            location = previous.paragraph
+        }
+    }
+
+    func toggleInspector(_ inspector: Inspector) {
+        focus = false
+        route.inspector = route.inspector == inspector ? nil : inspector
+    }
+
+    func answerQuestion() {
+        guard !isLocal else { return }
+        guard !discussionDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        answer = "示例资料区分了单次推理能耗与设施总用电。如果请求量的增长快于效率改善，总用电仍可能增加。"
+    }
+
+    static func webURL(_ input: String) -> URL? {
+        guard let url = URL(string: input.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = url.host(), !host.isEmpty else { return nil }
+        return url
+    }
+
+    func captureLink(_ input: String) -> Bool {
+        guard !isLocal, let url = Self.webURL(input) else { return false }
+        let article = Article(id: UUID().uuidString, kind: "剪藏", source: url.host() ?? "网页",
+                              title: url.absoluteString, summary: "已收录网址。", sections: [url.absoluteString])
+        capturedLinks.insert(article, at: 0)
+        resetFilters()
+        libraryScope = "剪藏"
+        go(.library)
+        return true
+    }
+
+    func saveReport(_ title: String) {
+        guard !isLocal else { return }
+        let report = Article(
+            id: "report-\(reports.count + 1)", kind: "报告", source: "示例复盘", title: title,
+            summary: "从样例资料回顾算力与电力的关系。",
+            sections: ["单次推理能耗下降后，仍需结合请求量和设备运行时间检查设施总用电。",
+                       "值得继续追踪的证据包括机柜运行时间与电网实际接入周期。"]
+        )
+        reportSources[report.id] = previewMaterials
+        reports.insert(report, at: 0)
+        previewTitle = nil
+        open(report)
+    }
+}

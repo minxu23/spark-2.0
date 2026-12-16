@@ -1,0 +1,132 @@
+@import url("fonts/SparkPreviewKai.css");
+@import url("fonts/SparkPreviewHei.css");
+.mac #text{background:var(--bg);color:var(--ink)}
+.mac #text .paper{max-width:calc(var(--read-measure) + 88px)}
+.mac #text .paper>p,.mac #text .paper>blockquote{
+ font:var(--read-size)/var(--read-line) var(--read-body);margin-block:var(--read-gap);
+ text-align:var(--read-align);overflow-wrap:anywhere
+}
+.mac #text .paper>:is(h1,h2,h3){
+ font-family:var(--read-heading);color:var(--read-title);overflow-wrap:anywhere
+}
+.mac #text .paper>h1{font-size:calc(34px * var(--read-scale))}
+.mac #text .paper>h2{font-size:calc(22px * var(--read-scale))}
+.mac #text .paper>h3{font-size:calc(18px * var(--read-scale))}
+.mac #text.nightSheet .mark{background:var(--mark)}
+.mac #text:not(.nightSheet) .mark{background:linear-gradient(transparent 38%,var(--mark) 38%)}
+.mac #text .readingSpread{max-width:calc(var(--read-measure) + 398px)}
+.mac #text:not(.endLinks) .readingSpread{display:grid;align-items:start;grid-template-columns:minmax(0,1fr) clamp(266px,100% - var(--read-measure) - 88px,310px)}
+.mac #text:not(.endLinks) .readingSpread .paper{width:100%;padding-bottom:130px;margin-block:0}
+.mac #text:not(.endLinks) .relatedReading{position:sticky;top:44px;width:100%;max-height:calc(100dvh - 130px);overflow:auto;overscroll-behavior:contain;margin:44px 0 32px;padding:0 28px 0 24px;border-left:1px solid var(--rule)}
+.mac #text:not(.endLinks) .relatedReading>.between{padding:0 0 5px;border:0}
+.mac #text.endLinks .readingSpread{display:block}
+.mac #text.endLinks .relatedReading{position:static;border:0;margin:0 auto;padding:0 44px 72px;max-width:calc(var(--read-measure) + 88px);max-height:none}
+.mac #text.endLinks .relatedReading>.between{padding-block:13px;border-top:1px solid var(--rule)}
+.mac #text.endLinks .paper:has(+.relatedReading){padding-bottom:42px}
+.mac .readerDemo{position:fixed;inset:0;z-index:10;background:var(--bg)}
+.readerDemo .split button{pointer-events:none}
+.readerDemo .relatedLink{display:grid;gap:7px;padding-block:16px}
+.mac.formatOpen{--drawer:324px}
+.formatOpen #app aside,.formatOpen .panel{display:none}
+.formatOpen main>.split{margin-right:var(--drawer)}
+.formatOpen .stream{flex-basis:clamp(218px,20vw,286px)}
+.formatOpen .bar [title="阅读设置"]{background:var(--soft);color:var(--t)}
+.formatOpen #text{scroll-behavior:auto}
+.formatPanel{
+ position:fixed;z-index:15;top:var(--bar);right:0;bottom:0;width:var(--drawer);
+ display:flex;flex-direction:column;overflow:hidden;background:var(--side);outline:none;
+ border-left:1px solid var(--rule);font-size:13px
+}
+.formatPanel :is(header,footer){display:flex;align-items:center;justify-content:space-between;padding:6px 18px;gap:8px;flex:none}
+.formatPanel header{border-bottom:1px solid var(--rule)}
+.formatPanel footer{border-top:1px solid var(--rule);padding-block:3px}
+.formatPanel h2,.formatPanel h3{font:600 16px/1.4 -apple-system,"PingFang SC",sans-serif;margin:0}
+.formatPanel h3{font-size:14px}
+.formatPanel header button,.formatPanel footer button{padding-inline:0}
+.formatPanel header button{font-weight:600;font-size:14px}
+.formatPanel .formatScroll{overflow:auto;overscroll-behavior:contain;padding:0 18px;min-height:0;flex:1}
+.formatScroll section{display:grid;gap:7px;padding:10px 0;border-bottom:1px solid var(--rule)}
+.formatScroll section:last-child{border:none}
+.formatRow,.formatRange{display:flex;align-items:center;justify-content:space-between;gap:9px;min-width:0}
+.formatPanel select,.formatSegments{width:202px;min-width:0;background:var(--bg);color:var(--ink);border:1px solid var(--rule);border-radius:8px;font:inherit}
+.formatPanel select{height:32px;padding:0 8px;font-size:14px}
+.formatSegments{display:flex;padding:2px}
+.formatSegments button{flex:1;min-width:0;font-size:12px;border-radius:6px;padding:4px 1px;justify-content:center;white-space:nowrap}
+.formatSegments [aria-pressed=true]{background:var(--soft);color:var(--t);font-weight:600;box-shadow:0 1px 3px #0002}
+/* 与上方的分段选择器对齐。保留原生滑杆的键盘和指针行为。 */
+.formatRange{
+ display:grid;grid-template-columns:minmax(66px,1fr) minmax(0,140px) 54px;gap:8px;
+ --thumb:18px;--track:4px;--rest:color-mix(in srgb,var(--ink) 18%,var(--side));
+ --handle:#fff;--edge:#0002;--ring:transparent
+}
+.dark .formatRange{--handle:#eeeef1;--edge:#0004;--rest:#535860}
+.formatPanel input[type=range]{
+ appearance:none;-webkit-appearance:none;width:100%;height:28px;padding:0;margin:0;
+ min-width:0;border:0;background:transparent;cursor:pointer;touch-action:pan-y;
+ --rail:linear-gradient(to right,var(--signal) var(--progress),var(--rest) var(--progress));
+ --shadow:0 0 0 1px var(--edge),0 1px 3px #0003,0 0 0 4px var(--ring)
+}
+.formatPanel input[type=range]:hover{--ring:color-mix(in srgb,var(--signal) 14%,transparent)}
+.formatPanel input[type=range]:active{--ring:color-mix(in srgb,var(--signal) 28%,transparent);cursor:grabbing}
+.formatPanel input[type=range]:focus-visible{outline:2px solid var(--signal);outline-offset:2px;border-radius:6px}
+.formatPanel input[type=range]::-webkit-slider-runnable-track{height:var(--track);border-radius:99px;background:var(--rail)}
+.formatPanel input[type=range]::-webkit-slider-thumb{
+ -webkit-appearance:none;width:var(--thumb);height:var(--thumb);border-radius:50%;
+ margin-top:calc((var(--track) - var(--thumb))/2);background:var(--handle);box-shadow:var(--shadow)
+}
+.formatPanel input[type=range]::-moz-range-track{height:var(--track);border-radius:99px;background:var(--rail)}
+.formatPanel input[type=range]::-moz-range-thumb{
+ width:var(--thumb);height:var(--thumb);border:0;border-radius:50%;background:var(--handle);box-shadow:var(--shadow)
+}
+.rangeValue{
+ display:flex;align-items:baseline;justify-content:flex-end;gap:3px;padding:3px 5px;
+ border-radius:6px;background:var(--bg);font-size:12px;color:var(--mut);cursor:text
+}
+.rangeValue input{
+ appearance:textfield;flex:1;width:0;min-width:0;border:0;padding:0;margin:0;
+ font:500 13px/1.55 -apple-system,sans-serif;font-variant-numeric:tabular-nums;text-align:right;color:var(--ink)
+}
+.rangeValue input::-webkit-inner-spin-button,.rangeValue input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.rangeValue:focus-within{outline:2px solid var(--signal);background:var(--soft)}
+.rangeValue input:focus-visible{outline:none}
+@media(pointer:coarse){
+ .formatRange{--thumb:22px}
+ .formatPanel input[type=range],.rangeValue{height:44px}
+ .rangeValue{align-items:center}
+}
+@media(prefers-contrast:more){
+ .formatRange,.dark .formatRange{--track:6px;--edge:var(--ink);--rest:var(--mut)}
+ .rangeValue{box-shadow:inset 0 0 0 1px var(--mut)}
+}
+@media(forced-colors:active){.formatPanel input[type=range]{appearance:auto}}
+.formatPanel .moreFonts{justify-self:start;padding:1px 0;gap:4px}
+.paperOptions{display:flex;justify-content:space-between;gap:3px}
+.paperOptions button{flex-direction:column;gap:5px;flex:1;padding:4px 0;font-size:12px}
+.paperOptions i{width:26px;aspect-ratio:1;border:1px solid #89867c66;border-radius:50%}
+.paperOptions [aria-pressed=true] i{outline:2px solid var(--signal);outline-offset:2px}
+.paperOptions [aria-pressed=true]{color:var(--t);font-weight:600}
+.tone-cloud{background:#f0eee9}.tone-white{background:#fff}.tone-dark{background:#202227}.tone-warm{background:#f5e8cf}
+.tone-auto{background:linear-gradient(110deg,#f0eee9 50%,#202227 50%)}
+.formatPanel small,.formatPanel p{color:var(--mut);font-size:12px;line-height:1.65;margin:0}
+.formatPanel a{display:grid;gap:3px;color:var(--t);padding:6px 0;text-decoration:none}
+.formatPanel a:hover b{text-decoration:underline}
+.formatPanel a b{font-weight:550}
+.formatPanel #fontMessage{overflow-wrap:anywhere}
+.formatPanel #fontMessage:empty{display:none}
+.formatPanel #fontMessage p{margin-bottom:8px}
+@media(min-width:741px) and (max-height:800px){
+ .formatScroll section{gap:4px;padding-block:6px}
+}
+@media(max-width:1000px){
+ .mac.formatOpen{--drawer:300px}
+ .formatPanel .formatScroll{padding-inline:14px}
+ .formatPanel select,.formatSegments{width:184px}
+ .formatRange{grid-template-columns:minmax(66px,1fr) minmax(0,122px) 54px}
+}
+@media(max-width:740px){
+ .mac #text .paper>h1{font-size:calc(27px * var(--read-scale))}
+ .formatOpen main>.split{margin-right:0;margin-bottom:46dvh}
+ .formatPanel{top:auto;width:100%;height:46dvh;border-top:1px solid var(--rule);border-left:0}
+ .formatPanel select,.formatSegments{width:70%}
+ .formatRange{grid-template-columns:minmax(66px,calc(30% - 8px)) minmax(0,1fr) 54px}
+}

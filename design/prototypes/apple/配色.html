@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spark 2.0 · 主题配色</title>
+<script src="../../system/spark.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 -apple-system,"PingFang SC",sans-serif}
+main{display:grid;grid-template-columns:1fr 1fr}
+section{min-width:0;min-height:100vh;background:var(--bg);color:var(--ink);padding:32px clamp(24px,3.25vw,64px)}
+header,.actions,.meta,.swatch,.brand{display:flex;align-items:center}
+header,.actions{justify-content:space-between}
+.brand{font:bold 24px Georgia;gap:8px;letter-spacing:-.7px}
+svg{width:26px;fill:var(--signal)}
+small,.meta,code,footer{color:var(--mut);font-size:13px}
+button{border:0;font:inherit;cursor:pointer;color:inherit;background:none}
+header button{font-size:13px;line-height:30px;border-radius:7px;padding:0 11px}
+header button[aria-pressed=true]{color:var(--t);background:var(--soft);font-weight:600;box-shadow:0 0 0 1px var(--rule)}
+.meta{margin:35px 0 12px;gap:13px}
+.meta b,.actions a{color:var(--t);font-weight:600}section[data-theme=blue] .meta b{color:var(--ink)}
+.meta::before{content:"";height:7px;width:7px;background:var(--signal);border-radius:50%;margin-right:-5px}
+.meta i{flex:1;height:1px;background:var(--rule)}
+h1{font:700 clamp(22px,2.25vw,34px)/1.4 "PingFang SC",-apple-system,sans-serif;margin:0}
+p{font-size:15px;line-height:1.75;color:var(--mut);margin:8px 0 18px}
+a{text-decoration:none}
+.actions a:last-child{background:var(--control);color:var(--onControl);padding:8px 17px;border-radius:9px;font-size:13px}
+h2{font-size:14px;font-weight:600;margin:27px 0 14px;padding-top:14px;border-top:1px solid var(--rule)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:17px 10px}
+.swatch{gap:10px;font-size:13px}
+.swatch i{width:36px;height:36px;border-radius:9px;box-shadow:inset 0 0 0 1px #83838333}
+code{display:block;font:12px/1.6 ui-monospace,monospace}
+footer{margin-top:25px;padding-top:16px;border-top:1px solid var(--rule)}
+@media(max-width:1000px){main{grid-template-columns:1fr}section{min-height:auto;padding:28px 6vw}}
+@media(max-width:510px){.grid{grid-template-columns:1fr 1fr}header{flex-wrap:wrap;gap:12px}.swatch i{width:28px;height:32px}}
+</style>
+<main></main>
+<script>
+const groups=[
+ ['纸面与文字',{bg:'阅读纸面',side:'侧栏',soft:'选中背景',ink:'正文',mut:'辅助文字',rule:'分隔线'}],
+ ['操作与标记',{signal:'标识与进度',control:'主按钮',t:'操作文字',onControl:'按钮文字',gold:'暖色提示',mark:'阅读划线'}]
+]
+for(const night of [false,true]){
+ const section=document.createElement('section')
+ section.dataset.mode=night?'dark':'light'
+ section.innerHTML=`<header><div class="brand"><svg viewBox="0 0 24 24"><path d="${SparkDesign.paths.spark}"/></svg>Spark</div><small>${night?'深色':'浅色'}外观</small>
+ <div><button data-theme="blue">强调蓝</button><button data-theme="green">松绿</button></div></header>
+ <div class="meta"><b>今日简报</b><i></i>3 条要点　·　约 2 分钟</div>
+ <h1>算力扩张，先要过电力这一关</h1><p>上周你问过机房用电。若单次耗电减半，请求量增至三倍，总耗电仍会增加一半。</p>
+ <div class="actions"><a href="Spark.html?mac=library">查看书架　→</a><a href="Spark.html?mac=home">打开今天</a></div>
+ ${groups.map(([title,colors])=>'<h2>'+title+'</h2><div class="grid">'+Object.entries(colors).map(([k,v])=>'<div class="swatch"><i style="background:var(--'+k+')"></i><div><span>'+v+'</span><code data-color="'+k+'" data-label="'+v+'"></code></div></div>').join('')+'</div>').join('')}
+ <footer>阅读背景可独立选择跟随、云舞白、纯白、暖纸或深色。</footer>`
+ document.querySelector('main').append(section)
+}
+function update(theme){
+ for(const block of document.querySelectorAll('section')){
+  block.dataset.theme=theme
+  const dark=block.dataset.mode==='dark'
+  const palette={...SparkDesign[block.dataset.mode],...(theme==='green'?SparkDesign[dark?'greenDark':'green']:{})}
+  for(const [name,value] of Object.entries(palette))block.style.setProperty('--'+name,value)
+  const labels=theme==='blue'&&!dark?{signal:'品牌强调蓝 500',control:'操作蓝 600',t:'文字蓝 700'}:{}
+  for(const code of block.querySelectorAll('code')){
+   const {color,label}=code.dataset
+   code.textContent=palette[color].toUpperCase()
+   code.previousElementSibling.textContent=labels[color]||label
+  }
+  for(const button of block.querySelectorAll('button'))button.setAttribute('aria-pressed',button.dataset.theme===theme)
+  for(const a of block.querySelectorAll('a')){
+   const url=new URL(a.href)
+   url.searchParams.set('theme',theme)
+   if(dark)url.searchParams.set('dark','')
+   a.href=url.href
+  }
+ }
+}
+document.querySelectorAll('button').forEach(b=>b.onclick=()=>update(b.dataset.theme))
+update('blue')
+</script></html>

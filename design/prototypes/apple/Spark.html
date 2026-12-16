@@ -1,0 +1,146 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Spark · 客户端 2.0 交互原型</title>
+<style>
+*{box-sizing:border-box}body{margin:0;--serif:"Songti SC","STSong",serif;font:14px/1.55 -apple-system,"PingFang SC",sans-serif;color:var(--ink);background:var(--bg)}
+body.dark{color-scheme:dark}
+button,input,textarea{font:inherit;color:inherit;background:none;border:0}button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:7px 10px;border-radius:var(--corner);text-align:left;transition:background .14s}button:hover{background:var(--side);color:var(--t)}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--signal)}svg{vertical-align:middle;flex:none}a{color:var(--t)}#app{display:flex;height:100dvh;overflow:hidden}aside{background:var(--side);width:var(--sidebar);flex:none;padding:18px var(--inset);display:flex;flex-direction:column;gap:var(--gap);overflow:auto;border-right:1px solid var(--rule)}aside button,.full{justify-content:flex-start;width:100%;min-height:var(--row);gap:12px}aside button:hover{background:var(--bg)}.traffic{height:30px;padding:1px 8px;flex:none}.traffic i{display:inline-block;width:12px;height:12px;border-radius:50%;background:#fd655d;box-shadow:20px 0 #f5bd4f,40px 0 #63c550}.brand{font:700 var(--wordmark) Georgia;letter-spacing:-.6px;display:flex;gap:9px;align-items:center;padding:6px 9px 24px}.brand svg{color:var(--signal)}.on,.on:hover{background:var(--soft);color:var(--t);font-weight:600}.cap{color:var(--mut);font-size:12px;margin:24px 10px 6px}.space{flex:1}small,.meta,time{font-size:13px;color:var(--mut);font-weight:400}main,.pane,.stream{flex:1;min-width:0;display:flex;flex-direction:column}.bar,.flex,.between{display:flex;align-items:center;gap:10px}.bar{height:var(--bar);flex:none;border-bottom:1px solid var(--rule);padding:0 22px;gap:6px}.bar button{min-height:36px}.between{justify-content:space-between}.scroll{overflow:auto;flex:1;scroll-behavior:smooth}.wrap{max-width:1220px;margin:auto;padding:36px clamp(28px,4.1vw,72px) 80px}.grid{display:grid;grid-template-columns:minmax(0,1fr) 27%;gap:5%}.rail{border-left:1px solid var(--rule);padding-left:clamp(18px,2.4vw,38px)}h1,h2,h3,p{margin:0}h1{font-size:34px;letter-spacing:-1px;line-height:1.3}h2{font-size:18px}h3{font-size:16px;line-height:1.5}.headline{margin-bottom:26px}.kicker{font-size:12px;font-weight:600;letter-spacing:1.2px;color:var(--t)}.hero{display:block;position:relative;overflow:hidden;width:100%;min-height:226px;background:#e4ede5;color:#143e40;border-radius:13px;padding:30px;text-align:left;isolation:isolate}.hero:hover{background:#dae9df;color:#143e40}.hero>svg{position:absolute;inset:0;width:100%;height:100%;z-index:-1}.hero strong{display:block;font:700 clamp(25px,2.05vw,34px)/1.45 var(--brief-heading);margin:19px 0 24px}.hero .kicker{color:#225956}.hero span{font-size:13px}.section{margin:30px 0 10px}.row{display:flex;width:100%;align-items:flex-start;justify-content:flex-start;border-radius:0;border-bottom:1px solid var(--rule);padding:18px 0;gap:14px}.row>div{min-width:0;flex:1}.row h3{margin:5px 0}.row p,.hint{color:var(--mut);font-size:14px}.tag{font-size:12px;color:var(--t);font-weight:500}.tiny{width:37px;height:37px;display:grid;place-items:center;border-radius:9px;font:bold 15px Georgia;flex:none}.rail h2{font-size:16px}.rail h3{margin:9px 0}.rail p{line-height:1.8}.rail .row{padding:19px 0}.line{height:4px;background:var(--rule);border-radius:5px;margin:14px 0 5px}.line:before{content:"";display:block;width:63%;background:var(--signal);height:4px;border-radius:4px}.quote{font:18px/1.85 var(--serif);border-left:2px solid var(--gold);padding-left:16px;margin:20px 0 12px}.accent{color:var(--t)}.primary,.primary:hover{background:var(--control);color:var(--onControl)}.border,dialog,input.field{border:1px solid var(--rule)}.split{display:flex;min-height:0;flex:1}.stream{flex:0 0 306px;border-right:1px solid var(--rule);padding:20px 16px;display:block;overflow:auto}.stream .row{padding:15px 10px;border-radius:var(--corner);border-bottom:none}.stream h3{font-size:15px}.stream .tiny,.stream .row p{display:none}.paper{margin:auto;max-width:754px;padding:44px 44px 130px}.paper h1{font:700 34px/1.42 var(--serif);margin:12px 0}.paper p,.paper blockquote{font:var(--size,19px)/1.88 var(--serif);margin:1em 0}.paper h2{margin:1.6em 0 .6em;font-size:22px}.paper hr{border:0;border-top:1px solid var(--rule);margin:30px 0}.mark{background:linear-gradient(transparent 38%,var(--mark) 38%)}.flash{animation:flash 2s}@keyframes flash{from{background:#e7b15475}to{background:transparent}}.panel{width:clamp(300px,26vw,390px);background:var(--side);border-left:1px solid var(--rule);padding:20px;flex:none;overflow:auto;display:flex;flex-direction:column;gap:16px}.panel input{min-width:0}.panel .primary{flex:none}.ask{padding:14px;background:var(--bg);border:1px solid var(--rule);border-radius:14px;box-shadow:0 3px 16px #25493808}.ask:focus-within{border-color:var(--signal)}textarea{display:block;resize:none;width:100%;font-size:16px;line-height:1.6}textarea:focus{outline:none}.ask button{padding:9px}.launch{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:18px}.launch button{padding:18px 12px;flex-direction:column;align-items:start;background:var(--side);gap:6px}.launch button:hover{background:var(--soft)}.launch svg{color:var(--signal);margin-bottom:8px}.books{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:26px 20px}.book{display:block;padding:0}.cover{aspect-ratio:1/1.15;border-radius:4px 10px 10px 4px;box-shadow:inset 5px 0 #0001, 0 4px 8px #0001;display:flex;flex-direction:column;justify-content:space-between;padding:15% 12%;font:bold clamp(19px,1.75vw,28px)/1.18 Georgia;color:white;letter-spacing:-.5px;overflow-wrap:anywhere}.book:hover .cover{transform:translateY(-3px)}.book small{display:block;margin-top:10px}.cover span{font:15px Georgia;letter-spacing:1px}.tabs{display:flex;gap:4px;overflow:auto;white-space:nowrap;padding-bottom:10px;margin-top:10px}.tabs button{flex:none}.tabs::-webkit-scrollbar{display:none}dialog{background:var(--bg);color:var(--ink);padding:24px;width:min(460px,92vw);border-radius:18px;box-shadow:0 20px 65px #0002}dialog::backdrop{background:#15272742;backdrop-filter:blur(4px)}.field{border-radius:var(--corner);width:100%;padding:11px;margin:16px 0}.bottom{display:none}.answer{white-space:pre-wrap;overflow-wrap:anywhere}.answer p{margin:14px 0}.mini{font-size:12px}.hideSide aside{display:none}.variant{font-size:12px;color:var(--mut);margin-top:12px;border:1px solid var(--rule)}.phone{display:none}.pin{padding:0 5px}.rail .full{padding-left:0}.note{margin-top:22px;color:var(--mut);font-size:13px}
+@media(max-width:1170px){aside{width:var(--compact);padding:14px 10px}.wrap{padding:28px}.stream{flex-basis:245px}.grid{gap:4%;grid-template-columns:minmax(0,1fr) 29%}.paper{padding:32px}.hero{padding:24px}.rail{padding-left:16px}}
+@media(max-width:1000px){.grid{display:block}.rail{border:none;padding:0;margin-top:30px}.panel{width:300px}.withPanel aside{display:none}.books{grid-template-columns:repeat(3,1fr)}.traffic{display:none}.bar{padding:0 12px}.bar button,aside button,.tabs button,.full{min-height:44px}}
+@media(max-width:740px){aside,.desktop,.stream{display:none!important}.phone{display:inline-flex}#app{flex-direction:column}.bottom{display:flex;background:var(--bg);border-top:1px solid var(--rule);padding:5px 0 max(6px,env(safe-area-inset-bottom))}.bottom button{flex:1;flex-direction:column;font-size:12px;gap:2px;color:var(--mut)}.bottom button.on{color:var(--t);background:none}.bar{height:50px;padding:0 8px}.bar button{padding:7px;min-width:42px}.wrap{padding:22px 19px 55px}h1{font-size:29px}.headline{margin-bottom:20px}.hero{min-height:186px;padding:20px}.hero strong{font-size:24px;margin:14px 0 20px}.hero>svg{width:119%}.hero span{font-size:12px}.row{gap:10px;padding:16px 0}.row h3{font-size:16px}.tiny{width:31px;height:31px}.row p{font-size:13px}.launch,.books{grid-template-columns:repeat(2,1fr)}.panel{position:fixed;inset:auto 0 0;max-height:82dvh;width:100%;border-radius:20px 20px 0 0;box-shadow:0 0 0 100vmax #1115;z-index:3;padding-bottom:28px}.paper{padding:22px 21px 80px}.paper h1{font-size:27px}.cover{font-size:22px}.tabs{margin-right:-16px}.headline small{font-size:12px}.launch button{padding:14px}.scroll{overscroll-behavior:contain}.reading .bottom{display:none}.rail .row{padding:15px 0}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+main,.pane,.scroll{min-height:0}.bottom{flex:none}.brand{flex:none}.bar .accent{max-width:175px;overflow:hidden}.bar .accent span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(pointer:coarse){.traffic,.variant{display:none}aside button,.bar button,.panel button,.full{min-height:44px}.bar button{min-width:44px}}
+@media(max-width:740px){.hero>svg{width:100%}.hero strong{font-size:22px}.hero span{background:#e4ede5dd;padding:3px;border-radius:5px}.panel button{min-height:44px}.bar .meta{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bar{gap:1px}.row .between{flex-wrap:wrap;gap:2px}.phoneContinue{display:flex!important}}
+.phoneContinue{display:none}.mark{box-decoration-break:clone}.hero svg{pointer-events:none}
+.pad .traffic,.pad .variant{display:none}</style>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="layout.css">
+<body><div id="app"></div><dialog id="modal"></dialog>
+<script src="../../system/spark.js"></script>
+<script src="brief.js"></script>
+<script>
+const {paths,layout}=SparkDesign
+function icon(k,s=layout.icon){
+ const paint=k==='spark'?'fill="currentColor"':'fill="none" stroke="currentColor" stroke-width="'+SparkDesign.stroke+'" stroke-linecap="round" stroke-linejoin="round"'
+ return '<svg data-icon="'+k+'" width="'+s+'" height="'+s+'" viewBox="0 0 24 24" '+paint+' aria-hidden="true"><path d="'+paths[k]+'"/></svg>'
+}
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+function b(key,txt,act,cls='',tip=''){return '<button type="button" class="'+cls+'" '+(cls==='on'?'aria-pressed="true" ':'')+'title="'+esc(tip||key||txt.replace(/<[^>]+>/g,''))+'" onclick="'+act+'">'+(key?icon(key):'')+txt+'</button>'}
+const nav=['今天','书架','复盘','我的'], groups=['会议','播客','信息','剪藏','论文','随手记','报告'],short=['稍后再读','星标','我的笔记','主题','报告']
+const data=[
+['深度研究','今日简报','算力扩张，先要过电力这一关','从机房供电到推理预算，再到小模型的纠错训练，今天有三条变化值得留意。','简','12 月 15 日'],
+['信息','DeepMind Blog','当模型开始规划自己的推理过程','如何在有限的计算预算下，将更多时间分配给困难问题。','D','09:42'],
+['会议','OCP Global Summit','从机柜到电网，重新计算 AI 的成本','数据中心的竞争，正在从采购芯片转向获得稳定的电力。','O','08:36'],
+['论文','arXiv','小模型如何从大模型中学会推理？','蒸馏实验中的一个关键变量，是教师如何展示错误与修正。','X','07:18'],
+['播客','Dwarkesh Podcast','技术扩散的速度，取决于什么？','从实验室的突破走到基础设施改造，中间还有多远。','D','昨天'],
+['剪藏','MIT Technology Review','电网会成为新的瓶颈吗？','接入周期、用电曲线和选址，开始影响新一轮投资。','M','昨天'],
+['信息','The Decoder','用更少的数据训练更可靠的模型','重新认识训练样本的多样性。','T','昨天'],
+['随手记','我的随手记','再看推理成本','先明确讨论的是单次请求，还是整个系统。','记','周日'],
+['报告','阅读复盘','本周阅读复盘 · 从模型走向基础设施','这周的笔记里，有一个反复出现的问题。','周','12 月 14 日'],
+['报告','观点检验','推理成本下降，意味着耗电减少吗？','将原先的判断与最近的两篇资料放在一起。','研','12 月 8 日']]
+const covers=['OCP<br>Global<br>Summit','All-In<br>Liquidity<br>Summit','Agentic AI<br>Summit','AI<br>Ascent','All-In<br>Davos','OCP<br>APAC','Frontier &<br>Pioneer','YC Startup<br>School']
+const colors=['#315868','#7e493d','#315e50','#676288','#7e493d','#315868','#49474a','#ad5629']
+let q=new URLSearchParams(location.search),page=q.get('page')||'今天',variant=q.get('variant')==='B'?'B':'A',idx=2,reader=false,panel='',assistantName='Spark',cat='',hide=false,focusMode=false,historyStack=[],stars=new Set([3,5]),later=new Set([2,6]),saved=[],reply='',promptText='',scope='近 7 天',period='近 7 天',draft='',reviewType='',notes=['别把单位成本和总投入混在一起。'],pos=0,filter='全部',userName=()=>esc(assistantName)
+const app=document.querySelector('#app'),modal=document.querySelector('#modal')
+function navBtn(x,mobile=false){return b(x,x,"go('"+x+"')",page===x&&(mobile||!short.includes(cat))?'on':'')}
+function side(){return '<aside><div class="traffic"><i></i></div><div class="brand">'+icon('spark',layout.brand)+' Spark</div>'+nav.slice(0,3).map(x=>navBtn(x)).join('')+'<div class="cap">个人收藏</div>'+short.map(x=>b(x,x,"shelf('"+x+"')",cat===x&&page==='书架'?'on':'')).join('')+'<div class="cap">固定来源</div>'+[1,2,4].map(i=>b('',data[i][1],"openDoc("+i+")",'mini')).join('')+'<div class="space"></div>'+navBtn('我的')+'</aside>'}
+function go(x){page=x;cat='';panel='';reply='';draft='';reader=false;focusMode=false;historyStack=[];pos=0;filter='全部';render()}
+function shelf(x){go('书架');cat=x;render()}
+function resume(i=2,progress=63){openDoc(i);const t=document.querySelector('#text');t.scrollTop=(t.scrollHeight-t.clientHeight)*progress/100}function openDoc(i){if(!reader)pos=document.querySelector('#feed')?.scrollTop||0;else if(idx===0||!document.querySelector('.stream')) historyStack.push([idx,document.querySelector('#text')?.scrollTop||0,panel,reply,promptText]);idx=i;reader=true;panel='';render(0)}
+function back(){if(focusMode){focusMode=false;render();return}if(historyStack.length){let [i,y,p,r,pr]=historyStack.pop();idx=i;panel=p;reply=r;promptText=pr;render(y)}else{reader=false;focusMode=false;panel='';render()}}
+function toggle(x){if(document.querySelector("#text"))reader=true;panel=(!x||panel===x)?'':x;reply='';render()}
+const kindOf=i=>data[i][0]==='深度研究'?'简报':data[i][0]
+let rowContext=()=>''
+function row(i,compact=false){
+ const [,src,title,desc,,date]=data[i],kind=kindOf(i),context=rowContext(i)
+ const tip=esc([kind,src,title,context,desc].filter(Boolean).join(' · '))
+ const content=compact
+  ? `<div class="between"><small>${src}　·　${kind}</small><small>${date}</small></div><h3>${title}</h3>`
+  : `<div class="between"><h3>${title}</h3><small>${date}</small></div><p>${context?'<span class="origin">'+context+'　</span>':''}${desc}</p>`
+ return `<button class="row ${compact?(idx===i?'on':''):'articleRow'}" title="${tip}" onclick="openDoc(${i})">
+  ${compact?'':'<span class="tiny typeIcon" data-kind="'+kind+'">'+kind+'</span>'}<div>${content}</div></button>`
+}
+function head(title,sub=''){return '<div class="between headline"><h1>'+title+'</h1><small>'+sub+'</small></div>'}
+function tabs(arr,active,fn){return '<div class="tabs">'+arr.map(s=>b('',s,fn+"('"+s+"')",s===active?'on':'')).join('')+'</div>'}
+let todayIds=()=>data.map((_,i)=>i)
+function today(){
+ const visible=todayIds()
+ const latest=visible.filter(i=>i!==0&&i!==8&&i!==9&&i!==7).sort((a,b)=>(b>=10?b:0)-(a>=10?a:0)||(a-b))
+ const kinds=['全部',...new Set(latest.map(i=>data[i][0]))]
+ if(!kinds.includes(filter))filter='全部'
+ const brief=briefPreview(visible), leadResume=!hasBrief(visible)
+ const last=[[2,63],[5,38]].find(([i])=>visible.includes(i))
+ function continuation(cls){
+  if(!last)return ''
+  const [i,progress]=last
+  return `<button class="row ${cls}" onclick="resume(${i},${progress})"><div>
+   <small>${data[i][1]}</small><h3>${data[i][2]}</h3>
+   <div class="line" style="--read:${progress}%"></div><small>已读 ${progress}%　·　接着读 →</small></div></button>`
+ }
+ const question=leadResume&&visible.includes(9)?`<section><h2>上次留下的问题</h2>
+  <div class="quote">如果每次推理更便宜，为什么数据中心还在扩建？</div>
+  <small>摘自 12 月 8 日的复盘</small>
+  ${b('spark','继续讨论',"start('推理成本下降，意味着耗电减少吗？')",'accent')}</section>`:''
+ const recent=visible.includes(8)?`<section><h2>最近的复盘</h2>
+  <button class="row" onclick="openDoc(8)"><div><small>${data[8][5]}</small><h3>${data[8][2]}</h3></div></button></section>`:''
+ const rail=(last&&!leadResume?'<section class="desktop"><h2>继续阅读</h2>'+continuation('')+'</section>':'')+question+recent
+ return head('今天','12 月 15 日　星期二')+`
+  <div class="grid daily"><div>${brief}${!last?'':leadResume?'<section class="leadResume"><h2>继续阅读</h2>'+continuation('')+'</section>':'<h2 class="phone">继续阅读</h2>'+continuation('phoneContinue')}
+   <h2>最新更新</h2>${tabs(kinds,filter,'setFilter')}
+   ${latest.filter(i=>filter==='全部'||filter===data[i][0]).map(i=>row(i)).join('')||'<small>暂无更新</small>'}
+  </div>${rail?'<div class="rail">'+rail+'</div>':''}</div>`
+}
+function setFilter(x){filter=x;render()}
+function library(){if(!cat)return head('书架','个人笔记库')+'<div class="grid"><div><h2>最近打开</h2>'+[2,3].map(i=>row(i)).join('')+'<h2 class="section">资料分类</h2><div class="launch">'+groups.map((x,i)=>b(['会议','分析','今天','稍后再读','报告','我的笔记','复盘'][i],x,"shelf('"+x+"')")).join('')+'</div></div><div class="rail"><h2>个人收藏</h2><br>'+short.map(x=>b(x,x,"shelf('"+x+"')",'full')).join('')+'<h2 class="section">云端</h2>'+['公共订阅','广场','私人订阅'].map(x=>b('展开',x,"info('"+x+"')",'full')).join('')+b('展开','保险箱',"info('保险箱')",'full')+'</div></div>'
+let ids=data.map((d,i)=>i).filter(i=>cat==='星标'?stars.has(i):cat==='稍后再读'?later.has(i):data[i][0]===cat)
+return head(cat,cat==='会议'?'8 场会议':'')+(cat==='会议'?'<div class="books">'+covers.map((n,i)=>'<button class="book" onclick="meeting('+i+')"><div class="cover" style="background:'+colors[i]+'">'+n+'<span>2026</span></div><small>'+[562,20,160,14,6,10,25,13][i]+' 场演讲　›</small></button>').join('')+'</div>':cat==='我的笔记'?noteList():cat==='主题'?['AI 基础设施','推理成本','模型训练'].map(x=>b('主题',x,"start('"+x+"')",'full')).join(''):ids.map(i=>row(i)).join('')||'<p>暂无内容</p>')}
+function meeting(i){dialog(covers[i].replaceAll('<br>',' '),i===0?row(2):'<p>这场会议未载入示例演讲。</p>'+b('会议','查看 OCP 示例演讲','openDoc(2)','accent'))}
+function noteList(){return notes.map(n=>'<button class="row" onclick="cite(2)"><div><small>我的批注　·　OCP Global Summit</small><div class="quote">'+esc(n)+'</div><span class="accent">回到原文 ↗</span></div></button>').join('')}
+function ask(side=false){return '<div class="ask"><textarea rows="2" aria-label="向助手提问" oninput="draft=this.value" placeholder="问'+userName()+'，或输入想研究的问题…" onkeydown="if(event.key===\'Enter\'&&!event.shiftKey&&!event.isComposing){event.preventDefault();send()}">'+esc(draft)+'</textarea><div class="between">'+(side?'<small>当前文章</small>':b('设置',scope,'range()','mini'))+b('发出','','send()','primary','发送示例问题')+'</div></div>'}
+function range(){dialog('资料范围',['近 7 天','近 30 天','全部资料'].map(x=>b('复盘',x,"scope='"+x+"';render()",'full')).join(''))}
+function start(x){go('复盘');draft=x;send()}
+function send(){if(!draft.trim())return;promptText=draft;draft='';reply='yes';render()}
+function response(){return '<div class="answer"><small>你</small><p>'+esc(promptText)+'</p><b class="accent">'+icon('spark')+' '+userName()+'</b><p>在示例资料中，单位推理成本和总用电量的变化方向可以不同。请求量的增长，可能抵消单次推理节约的电力。</p>'+b('报告','查看依据 · 机柜与电网 ↗','cite(2)','accent full')+b('报告','对照阅读 · 电网接入 ↗','cite(5)','accent full')+'<small>预设回答 · 未调用模型</small></div>'}
+function review(){return head('复盘','12 月 9 日 — 15 日')+'<div class="grid"><div><div class="between"><h2 class="flex accent">'+icon('spark',23)+userName()+'</h2>'+b('设置','助手名称','rename()','mini')+'</div><br>'+(reply?response()+'<br>':'')+ask()+'<div class="launch">'+['阅读复盘','剪藏复盘','来龙去脉','观点检验'].map((s,i)=>b(['复盘','稍后再读','主题','分析'][i],'<b>'+s+'</b>',"prepare('"+s+"')",'',s)).join('')+'</div><h2 class="section">最近的报告</h2>'+saved.concat([8,9]).map(i=>row(i)).join('')+'</div><div class="rail"><h2>这周的阅读</h2><br><div class="between">'+[4,7,3,9,6,2,7].map((n,i)=>'<div style="flex:1;text-align:center"><div style="height:90px;display:flex;align-items:end"><div style="background:var(--signal);opacity:'+(i===6?1:.45)+';width:100%;height:'+n*10+'%;border-radius:4px 4px 0 0"></div></div><small>'+('三四五六日一二'[i])+'</small></div>').join('')+'</div><p class="note">38 篇已读　·　12 条划线</p><h2 class="section">我的笔记</h2>'+noteList()+'<h2 class="section">管理</h2>'+['定期复盘','历史对话','最近操作'].map(x=>b('展开',x,"info('"+x+"')",'full')).join('')+'</div></div>'}
+function prepare(x){reviewType=x;dialog(x,'<p class="hint">选择示例材料，预览后再保存。</p>'+(x.endsWith('复盘')?'<select class="field" id="period"><option>近 7 天</option><option>近 30 天</option></select>':'<input class="field" id="period" value="推理成本" aria-label="主题">')+b('报告','预览报告','preview()','primary'))}
+function preview(){period=document.querySelector('#period').value.trim()||'推理成本';dialog('预览 · '+reviewType,'<small>'+esc(period)+'　·　示例报告</small><div class="quote">评估算力成本，要同时看单次推理的能耗和需求增长。</div><p>引用资料</p>'+row(2)+row(5)+'<br>'+b('报告','保存到书架','save()','primary'))}
+function save(){let i=data.push(['报告',reviewType,reviewType+' · '+esc(period),'评估算力成本，要同时看单次推理的能耗和需求增长。','研','刚刚'])-1;saved.unshift(i);openDoc(i)}
+function rename(){dialog('助手名称','<p class="hint">只改变助手的称呼。「复盘」入口保持不变。</p><input class="field" maxlength="12" value="'+userName()+'" id="newname" aria-label="助手名称">'+b('','完成',"assistantName=document.querySelector('#newname').value.trim()||'Spark';render()",'primary'))}
+function mine(){return head('我的')+'<div style="max-width:660px"><h2 class="section">偏好</h2>'+b('spark','助手名称 <span class="space"></span>'+userName()+'　›','rename()','full')+b('设置','切换明暗外观',"document.body.classList.toggle('dark')",'full')+'<h2 class="section">资料与服务</h2>'+['账号与云端','设备与同步','订阅管理','模型与费用','任务中心','隐私与安全','高级管理'].map(x=>b('展开',x,"info('"+x+"')",'full')).join('')+'<p class="note">客户端 2.0 交互原型 · 全部内容为示例，刷新后重置。</p></div>'}
+function dialog(title,body){modal.innerHTML='<div class="between"><h2>'+title+'</h2>'+b('关闭','','modal.close()')+'</div><br>'+body;modal.showModal()}
+function info(x){dialog(x,'<p>原型仅展示这个入口。没有连接真实资料或服务。</p>')}
+function search(){dialog('搜索资料','<input autofocus class="field" placeholder="标题、来源或关键词" oninput="results(this.value)"><div id="matches"></div>');results('')}
+function results(v){document.querySelector('#matches').innerHTML=data.map((r,i)=>r.join(' ').toLowerCase().includes(v.toLowerCase())?row(i):'').join('')||'示例库没有匹配的资料'}
+function capture(){dialog('收录',['网页剪藏','论文','随手记','导入会议','订阅来源'].map(x=>b('收录',x,"info('"+x+"')",'full')).join(''))}
+function cite(i){if(!reader||idx!==i)openDoc(i);panel='';render();let el=document.querySelector('#ref');el.scrollIntoView({block:'center'});el.classList.add('flash')}
+const bodyText=['当算力成为一项基础设施，判断供给就需要把机房、变电站与电网放在同一张时间表上。','模型有时只需要一次直接回答，有时需要把一个问题拆成几个可以检验的小问题。如何辨认两者，决定了计算资源是否用在了恰当的地方。','把一座数据中心想象成一台巨大的计算机。过去，工程师首先问能装多少颗芯片。今天，规划团队还要回答另一个问题：这块土地，什么时候能接通足够的电力？','教师模型给出的正确答案只是一个终点。学生模型需要学习的，还有如何找到这条路，以及怎样从错误中返回。','基础设施的寿命远长于一个产品周期。很多时候，一项技术的扩散速度由旧设备的替换节奏决定。','一座机房从签约到投产，需要经过电网评估。机柜可以批量交付，输电线路却要逐段建设。','把内容相似的样本放在一起，才能看到哪些问题反复出现，哪些能力没有得到覆盖。','今天先把需求增长这个变量单独记下来，下次再对照实际数据。']
+function paper(i=idx){if(i===0)return briefPaper(todayIds());let [kind,src,title,desc]=data[i],energy=[0,2,5].includes(i)||kind==='报告';return '<div class="scroll" id="text"><article class="paper"><span class="kicker">'+src+'　 /　 '+kind+'</span><h1>'+title+'</h1><small>2026 年 12 月 15 日　 ·　 示例材料</small><hr><p>'+desc+'</p><p>'+(bodyText[i]||bodyText[0])+'</p><h2>'+(energy?'从一只机柜看起':'值得追问的问题')+'</h2><p id="ref">'+(energy?'一只机柜的用电需求，取决于装入了多少设备，也取决于它们每天运行多久。<span class="mark"><span style="white-space:nowrap">每次</span>推理消耗的电力减少，并不能直接推导出整座机房的用电量下降。</span>':'<span class="mark">'+desc+'</span>')+'</p>'+(energy?'<p>假设每次计算耗电减半，而每天的请求量增加到原来的三倍。在其他条件不变时，每日的总耗电量依然会增长一半。</p><h2>时间也是一种成本</h2><p>一边是以月为单位迭代的芯片，另一边是以年为单位规划的电网。两条时间线在哪里相遇，可能比单颗芯片的性能更值得关注。</p>':'')+(kind==='报告'?'<h2>引用资料</h2>'+row(2)+row(5):'')+'<hr>'+b('spark','与 '+userName()+' 讨论',"toggle('助手')",'accent')+'</article></div>'}
+function panelView(){return '<div class="panel"><div class="between"><h2 class="flex">'+icon(panel==='助手'?'spark':'我的笔记')+(panel==='助手'?userName():'我的笔记')+'</h2>'+b('关闭','','toggle()')+'</div><small>当前文章　·　'+data[idx][2]+'</small>'+(panel==='助手'?(reply?response():'<div class="quote">'+data[idx][3]+'</div>'+b('','这个判断有哪些反例？',"draft='这个判断有哪些反例？';send()",'border'))+'<div class="space"></div>'+ask(true):'<div class="quote">'+data[idx][3]+'</div>'+(idx===2?noteList():'<small>这篇还没有批注</small>')+b('spark','带到复盘中讨论',"start('结合这篇文章有哪些值得继续研究的问题？')",'accent'))+'</div>'}
+function render(y){modal.close();let old=document.querySelector('#text')?.scrollTop||0;let split=variant==='B'&&page==='今天'&&!focusMode&&!panel&&innerWidth>740,reading=reader||split
+app.className=(hide||focusMode?'hideSide ':'')+(reading?'reading ':'')+(panel?'withPanel':'')
+let header='<div class="bar">'+(reader&&!split?b('返回','','back()'):cat?b('返回','书架',"go('书架')"):b('侧栏','','hide=!hide;render()','desktop'))+'<span class="meta">'+(reading?page:cat||'个人笔记库')+'</span><div class="space"></div>'+(reading?b('专注','','focusMode=!focusMode;panel=\'\';reader=true;render()','desktop '+(focusMode?'on':''))+b('星标','','star() ',stars.has(idx)?'on':'')+b('','Aa','fontSizeMenu()','', '阅读设置')+b('我的笔记','','toggle(\'笔记\')',panel==='笔记'?'on':'')+b('spark','<span class="desktop">'+userName()+'</span>',"toggle('助手')",'accent',assistantName):b('搜索','','search()','','搜索 ⌘K')+b('收录','','capture()'))+'</div>'
+app.innerHTML=side()+'<main>'+header+'<div class="split">'+(split?'<div class="stream">'+head('今天')+data.slice(0,7).map((d,i)=>row(i,true)).join('')+'</div>':'')+(reading?paper():'<div class="scroll" id="feed"><div class="wrap">'+(page==='书架'?library():page==='复盘'?review():page==='我的'?mine():today())+'</div></div>')+(panel?panelView():'')+'</div></main><div class="bottom">'+nav.map(x=>navBtn(x,true)).join('')+'</div>'
+if(reading){let el=document.querySelector('#text');el.scrollTo({top:y??(el.dataset.id===String(idx)?old:previous===idx?old:0),behavior:'instant'});previous=idx}else document.querySelector('#feed').scrollTo({top:pos,behavior:'instant'})}
+if(q.has('pad'))document.body.classList.add('pad')
+let previous=-1
+document.body.classList.toggle('dark',q.has('dark'))
+if(q.has('meeting')){page='书架';cat='会议'}
+if(q.has('read')){
+ reader=true
+ panel=['笔记','助手'].includes(q.get('read'))?q.get('read'):''
+ focusMode=q.get('read')==='专注'
+}
+function star(){if(document.querySelector("#text"))reader=true;stars.has(idx)?stars.delete(idx):stars.add(idx);render()}
+function fontSizeMenu(){dialog('阅读字号',[17,19,22,25].map(n=>b('',n+' pt',"document.body.style.setProperty('--size','"+n+"px');modal.close()",'border')).join(' '))}
+document.addEventListener('keydown',e=>{if(modal.open)return;if(e.key==='Escape'){if(panel)toggle();else if(reader)back()}if(e.metaKey||e.ctrlKey){if(e.key==='k'){e.preventDefault();search()}if(e.key==='j'){e.preventDefault();if(document.querySelector('#text')){reader=true;toggle('助手')}else go('复盘')}}})
+function setTheme(theme,notify=true){
+ document.body.dataset.theme=theme==='green'?'green':'blue'
+ if(notify&&parent!==window)parent.postMessage({sparkColor:document.body.dataset.theme},'*')
+}
+setTheme(q.get('theme'),false)
+addEventListener('message',e=>{
+ if(e.source!==parent||!['blue','green'].includes(e.data?.sparkColor))return
+ setTheme(e.data.sparkColor,false)
+})
+let media=matchMedia('(max-width:740px)');media.onchange=()=>render();render()
+</script>
+<script src="reading-layout.js"></script><script src="team.js"></script><script src="mac.js"></script></body></html>

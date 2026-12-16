@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spark 2.0 · Mac 界面方案</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<style>
+*{box-sizing:border-box}body{margin:0;font:13px/1.6 -apple-system,"PingFang SC",sans-serif;display:grid;grid-template-columns:214px 1fr;height:100dvh;color:var(--ink);background:#dedbd5}
+aside{display:flex;flex-direction:column;min-height:0;background:var(--bg);border-right:1px solid var(--rule)}
+#brand{display:flex;align-items:center;gap:9px;padding:23px 18px 16px;font:bold 23px Georgia;letter-spacing:-.6px}
+svg{fill:var(--signal)}
+#brand small{white-space:nowrap;font:12px -apple-system;color:var(--mut);letter-spacing:0;margin-left:3px}
+nav{overflow:auto;padding:0 12px 22px}
+h2{font-size:12px;color:var(--mut);margin:21px 10px 7px;font-weight:500}
+button,select,a{font:inherit;color:inherit;border:0;background:none;cursor:pointer;text-decoration:none;border-radius:7px;padding:6px 10px}
+nav button{width:100%;text-align:left;display:flex;align-items:center;gap:11px;margin-bottom:2px}
+nav span{font-size:11px;color:var(--mut);font-variant-numeric:tabular-nums}
+button:hover,a:hover{background:var(--side)}
+button[aria-pressed=true]{background:var(--soft);color:var(--ink);font-weight:600;box-shadow:inset 3px 0 var(--signal)}
+nav button[aria-pressed=true] span{color:var(--t)}
+main{min-width:0;min-height:0;display:grid;grid-template-rows:auto 1fr auto}
+header,footer,.tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,footer{padding:16px 24px;justify-content:space-between}
+h1{font-size:18px;margin:0}
+select,#dark{background:#ffffffa8}
+#dark[aria-pressed=true]{background:var(--ink);color:white}
+#canvas{position:relative;min-height:0}
+iframe{border:0;transform-origin:top left;position:absolute;box-shadow:0 14px 46px #182c2920,0 0 0 1px #253c351f;border-radius:14px;background:var(--bg)}
+footer{color:var(--mut)}footer b{color:var(--t);margin-right:12px}
+aside a{margin:8px 12px}
+#next{background:var(--control);color:var(--onControl)}
+@media(max-width:960px){body{grid-template-columns:172px 1fr}header,footer{padding:10px}.tools{gap:2px}nav button{padding:6px 2px;gap:6px}#brand{padding:16px}#brand small{display:none}}
+</style>
+<aside><div id="brand"><svg width="26" height="26" viewBox="0 0 24 24"><path/></svg>Spark <small>Mac 方案</small></div>
+<nav aria-label="场景目录"></nav><a href="分类书架.html" target="_blank">分类书架提案 ↗</a><a href="组件.html" target="_blank">组件与图标 ↗</a></aside>
+<main><header><h1></h1><div class="tools"><select aria-label="窗口尺寸" id="size"><option>1260 × 820</option><option>1440 × 900</option><option>1024 × 768</option></select>
+<select id="accent" aria-label="主题色"><option value="blue">强调蓝</option><option value="green">绿色</option></select><button id="dark">深色</button><button id="reset">重置</button><a id="full" target="_blank">独立打开 ↗</a></div></header>
+<div id="canvas"><iframe title="Mac 交互原型"></iframe></div>
+<footer><div><b id="position"></b><span id="note"></span></div><div class="tools"><button id="prev">上一页</button><button id="next">下一页</button></div></footer></main>
+<script src="../../system/spark.js"></script><script src="mac-scenes.js"></script>
+<script>
+const $=s=>document.querySelector(s),frame=$('iframe')
+$('path').setAttribute('d',SparkDesign.paths.spark)
+let current=0,dark=false,group=''
+macScenes.forEach(([g,id,title],i)=>{
+ if(group!==g){group=g;let h=document.createElement('h2');h.textContent=g;$('nav').append(h)}
+ let b=document.createElement('button')
+ b.innerHTML='<span>'+String(i+1).padStart(2,'0')+'</span>'+title
+ b.onclick=()=>{location.hash=id}
+ $('nav').append(b)
+})
+function fit(){
+ const [width,height]=$('#size').value.split(' × ').map(Number)
+ const {clientWidth:w,clientHeight:h}=$('#canvas'),k=Math.min((w-42)/width,(h-18)/height,1)
+ Object.assign(frame.style,{width:width+'px',height:height+'px',transform:'scale('+k+')',left:(w-width*k)/2+'px',top:(h-height*k)/2+'px'})
+}
+function show(){
+ current=Math.max(0,macScenes.findIndex(x=>x[1]===(location.hash==='#family'?'team':location.hash.slice(1))))
+ const [g,id,t,desc]=macScenes[current]
+ $('h1').textContent=t;$('#position').textContent=(current+1)+' / '+macScenes.length
+ $('#note').textContent=desc
+ document.querySelectorAll('nav button').forEach((b,j)=>{b.setAttribute('aria-pressed',current===j);if(current===j)b.scrollIntoView({block:'nearest'})})
+ $('#dark').setAttribute('aria-pressed',dark)
+ frame.src=$('#full').href='Spark.html?mac='+id+(dark?'&dark':'')+'&theme='+$('#accent').value
+ fit()
+}
+$('#size').onchange=fit;$('#dark').onclick=()=>{dark=!dark;show()};$('#reset').onclick=show
+$('#next').onclick=()=>location.hash=macScenes[(current+1)%macScenes.length][1]
+$('#prev').onclick=()=>location.hash=macScenes[(current+macScenes.length-1)%macScenes.length][1]
+function accent(value,send){
+ $('#accent').value=value;document.body.dataset.theme=value
+ const url=new URL($('#full').href);url.searchParams.set('theme',value);$('#full').href=url.href
+ if(send)frame.contentWindow.postMessage({sparkColor:value},'*')
+}
+$('#accent').onchange=e=>accent(e.target.value,true)
+addEventListener('message',e=>{
+ if(e.source===frame.contentWindow&&['blue','green'].includes(e.data?.sparkColor))accent(e.data.sparkColor,false)
+})
+onhashchange=show;new ResizeObserver(fit).observe($('#canvas'));show()
+</script></html>

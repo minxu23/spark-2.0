@@ -1,0 +1,124 @@
+// 新增笔记保存在当前设备，原文只读。按稿件、段落、出现次数和上下文核对选区。
+function occurrenceCount(text, quote) {
+  if(!quote) return 0
+  let i=0, count=0
+  while((i=text.indexOf(quote,i))>=0) { i+=quote.length; count++ }
+  return count
+}
+function textRanges(el,start,length) {
+  const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT)
+  const result=[]
+  let pos=0
+  while(walker.nextNode()) {
+    const node=walker.currentNode
+    const a=Math.max(0,start-pos), b=Math.min(node.length,start+length-pos)
+    if (b>a) {
+      if(node.parentElement.closest('mark,button,code,.katex,sup,a,script,style')) return []
+      result.push({node,a,b})
+    }
+    pos+=node.length
+    if(pos>=start+length) break
+  }
+  return result
+}
+function applyMark(mark,part) {
+  const block=parts[part]?.blocks[mark.block], text=block?.textContent
+  const {quote,start,before,after,total,id}=mark
+  const found=block && text.slice(start,start+quote.length)===quote &&
+    text.slice(Math.max(0,start-24),start)===before &&
+    text.slice(start+quote.length,start+quote.length+24)===after && occurrenceCount(text,quote)===total
+  const ranges=found ? textRanges(block,start,quote.length) : []
+  const note={id,quote,label:ranges.length ? (mark.comment?'本机批注':'本机划线'):'原文已变化 · 待核对',comment:mark.comment}
+  notes.push(note)
+  ranges.forEach(({node,a,b},i)=>{
+    const highlight=make('mark',node.data.slice(a,b))
+    if(!i) highlight.id=id
+    const middle=node.splitText(a)
+    middle.splitText(b-a)
+    middle.replaceWith(highlight)
+    highlight.onclick=ev=>{
+      ev.preventDefault()
+      editNote(mark,part,highlight.getBoundingClientRect())
+    }
+    highlight.title=mark.comment || '添加批注'
+  })
+}
+const tools = make('aside')
+tools.hidden=true
+document.body.append(tools)
+function closeTools() { tools.hidden=true; tools.replaceChildren() }
+function placeTools(rect) {
+  tools.hidden=false
+  tools.style.left=Math.max(8,Math.min(innerWidth-tools.offsetWidth-8,rect.left))+'px'
+  tools.style.top=Math.max(8,Math.min(innerHeight-tools.offsetHeight-8,
+    rect.top>tools.offsetHeight+15?rect.top-tools.offsetHeight-8:rect.bottom+8))+'px'
+}
+function action(text,callback) {
+  const button=make('button',text)
+  button.onclick=callback
+  tools.append(button)
+  return button
+}
+async function saveMark(mark,part) {
+  if(tools.dataset.saving) return
+  tools.dataset.saving='1'
+  try {
+    const previous=mark.id
+    mark.id=await bridge({type:'saveMark',mark,part})
+    if(previous) {
+      const note=notes.find(n=>n.id===previous)
+      if(note) {note.comment=mark.comment;note.label=mark.comment?'本机批注':'本机划线'}
+      const el=document.getElementById(previous)
+      if(el) el.title=mark.comment || '添加批注'
+    } else applyMark(mark,part)
+    closeTools()
+    getSelection().removeAllRanges()
+    await bridge({type:'notes',notes})
+  } catch {
+    tools.append(make('div','保存失败，请检查选区长度或本机存储空间。','message'))
+  } finally {delete tools.dataset.saving}
+}
+function editNote(mark,part,rect) {
+  closeTools()
+  const field=make('textarea')
+  field.placeholder='写下你的想法…'
+  field.maxLength=8000
+  field.value=mark.comment
+  tools.append(field,make('div','仅保存在本机，不修改原文件。','hint'))
+  action('取消',closeTools)
+  action('保存批注',()=>{
+    if(field.value.trim()) {
+      const updated={...mark,comment:field.value.trim()}
+      saveMark(updated,part).then(()=>{if(tools.hidden)mark.comment=updated.comment})
+    } else field.focus()
+  })
+  placeTools(rect)
+  field.focus()
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!tools.hidden){e.preventDefault();closeTools()}})
+document.addEventListener('pointerdown',e=>{if(!tools.contains(e.target))closeTools()})
+document.addEventListener('mouseup',e=>{
+  if(!ready || tools.contains(e.target)) return
+  const selection=getSelection()
+  if(!selection.rangeCount || selection.isCollapsed) return
+  const range=selection.getRangeAt(0)
+  const part=parts.findIndex(s=>s.root.contains(range.commonAncestorContainer))
+  if(part<0) return
+  const blocks=parts[part].blocks
+  const block=blocks.findLastIndex(el=>el.contains(range.commonAncestorContainer))
+  if(block<0) return
+  const node=blocks[block], text=node.textContent, quote=range.toString()
+  if(!quote.trim() || quote.length>8192) return
+  const prefix=document.createRange()
+  prefix.selectNodeContents(node)
+  prefix.setEnd(range.startContainer,range.startOffset)
+  const start=prefix.toString().length
+  if(text.slice(start,start+quote.length)!==quote || !textRanges(node,start,quote.length).length) return
+  const mark={id:'',quote,block,start,total:occurrenceCount(text,quote),comment:'',
+    before:text.slice(Math.max(0,start-24),start),after:text.slice(start+quote.length,start+quote.length+24)}
+  const rect=range.getBoundingClientRect()
+  closeTools()
+  action('划线',()=>saveMark(mark,part)).title='仅保存在本机'
+  action('写批注',()=>editNote(mark,part,rect))
+  placeTools(rect)
+})

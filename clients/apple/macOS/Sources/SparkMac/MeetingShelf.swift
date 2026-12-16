@@ -1,0 +1,71 @@
+import SwiftUI
+
+struct Meeting: Identifiable {
+    let id: String
+    let articles: [Article]
+    static func name(_ article:Article) -> String {
+        let bits = article.source.split(separator:"/")
+        if let index = bits.firstIndex(of:"会议"), index+1 < bits.count { return String(bits[index+1]) }
+        return article.source
+    }
+    static func grouped(_ items:[Article]) -> [Meeting] {
+        let groups = Dictionary(grouping:items.filter { $0.kind == "会议" },by:name)
+        var seen = Set<String>()
+        return items.compactMap {
+            guard $0.kind == "会议" else { return nil }
+            let id = name($0)
+            guard seen.insert(id).inserted else { return nil }
+            return Meeting(id:id,articles:groups[id] ?? [])
+        }
+    }
+    var year:String {
+        if let year = id.firstMatch(of:/\b(20\d\d)\b/) { return String(year.1) }
+        if let date = articles.first?.modified { return String(Calendar.current.component(.year,from:date)) }
+        return articles.first?.id == "grid" ? "2026" : ""
+    }
+    var lines:String {
+        let clean = id.replacing(/\b20\d\d\b/,with:"").trimmingCharacters(in:.whitespaces)
+        let words = clean.split(separator:" ",maxSplits:2)
+        return words.isEmpty ? id : words.joined(separator:"\n")
+    }
+    var color:Color {
+        let colors:[UInt32] = [0x315867,0x814A3D,0x315F52,0x66638A,0x4A474B,0xA9582D,0x40506A,0x39625E,0x774962,0x665D3B]
+        let fixed = ["OCP":0,"All-In":1,"Agentic":2,"AI":3,"Frontier":4,"YC":5,"Mistral":6,"Open":7,"Design":8,"Future":9]
+        let index = fixed[String(id.prefix { $0 != " " })] ?? id.utf8.reduce(0) { ($0*31 + Int($1)) % colors.count }
+        let hex = colors[index]
+        return Color(red:Double(hex>>16)/255,green:Double(hex>>8 & 255)/255,blue:Double(hex & 255)/255)
+    }
+}
+
+struct MeetingShelf: View {
+    let items:[Article]
+    let select:(String)->Void
+    var body:some View {
+        let groups = Meeting.grouped(items)
+        if groups.isEmpty { ContentUnavailableView("没有匹配的会议",systemImage:"books.vertical") }
+        ScrollView {
+            LazyVGrid(columns:[GridItem(.adaptive(minimum:145,maximum:200),spacing:20)],alignment:.leading,spacing:27) {
+                ForEach(groups) { group in
+                    Button { select(group.id) } label: {
+                        VStack(alignment:.leading,spacing:10) {
+                            RoundedRectangle(cornerRadius:8).fill(group.color).aspectRatio(0.87,contentMode:.fit)
+                                .shadow(color:.black.opacity(0.08),radius:4,y:4)
+                                .overlay {
+                                    VStack(alignment:.leading) {
+                                        Text(group.lines).font(.custom("Georgia-Bold",size:26))
+                                            .lineLimit(3).minimumScaleFactor(0.48).multilineTextAlignment(.leading)
+                                        Spacer(minLength:6)
+                                        Text(group.year).font(.custom("Georgia-Bold",size:13)).tracking(1)
+                                    }.frame(maxWidth:.infinity,alignment:.leading).padding(18).foregroundStyle(.white)
+                                }
+                            HStack(spacing:7) {
+                                Text("\(group.articles.count) 篇资料")
+                                Image(systemName:"chevron.right").imageScale(.small)
+                            }.font(.system(size:12)).foregroundStyle(Theme.muted)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).help(group.id)
+                }
+            }.padding(.vertical,6)
+        }.scrollIndicators(.never)
+    }
+}

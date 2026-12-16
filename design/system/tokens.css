@@ -1,0 +1,53 @@
+/* 由 tools/design.py 生成 */
+:root {
+  --sidebar: 212px;
+  --compact: 176px;
+  --bar: 60px;
+  --brand: 26px;
+  --wordmark: 23px;
+  --icon: 18px;
+  --row: 37px;
+  --gap: 3px;
+  --inset: 14px;
+  --corner: 8px;
+}
+body {
+  --ink: #292a28;
+  --mut: #64635e;
+  --rule: #d9d7d2;
+  --bg: #f0eee9;
+  --side: #e6e4de;
+  --t: #1a4394;
+  --signal: #155bd7;
+  --control: #2050b0;
+  --onControl: #ffffff;
+  --soft: #fbfaf6;
+  --gold: #914b29;
+  --mark: #f4dfad;
+}
+body.dark {
+  --ink: #ebebee;
+  --mut: #b6bac2;
+  --rule: #40444b;
+  --bg: #202227;
+  --side: #191b20;
+  --t: #8daef0;
+  --signal: #779ce0;
+  --control: #6d93d8;
+  --onControl: #202227;
+  --soft: #363a40;
+  --gold: #f3b48c;
+  --mark: #63512d;
+}
+body[data-theme=green] {
+  --t: #006e48;
+  --signal: #006e48;
+  --control: #006e48;
+  --onControl: #ffffff;
+}
+body.dark[data-theme=green] {
+  --t: #74deb1;
+  --signal: #74deb1;
+  --control: #74deb1;
+  --onControl: #202227;
+}

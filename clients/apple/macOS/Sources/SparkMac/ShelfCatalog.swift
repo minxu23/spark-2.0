@@ -1,0 +1,215 @@
+import Foundation
+import Observation
+
+struct ShelfMetadata: Sendable {
+    var author = "", venue = "", year = "", subject = "", series = "", speaker = "", format = ""
+    var seconds = 0
+    var audio = "", cover = ""
+    var published: Date?
+    var collected: Date?
+    init(_ meta:[String:String] = [:]) {
+        func first(_ keys:String...) -> String {
+            for key in keys {
+                guard let value = meta[key], !value.isEmpty else { continue }
+                if let a = try? JSONDecoder().decode([String].self,from:Data(value.utf8)) { return a.joined(separator:"、") }
+                return value
+            }
+            return ""
+        }
+        author = first("authors","author","作者")
+        venue = first("venue","journal","conference","期刊")
+        if venue.isEmpty && !first("arxiv").isEmpty { venue = "arXiv" }
+        year = first("year","published_year","年份")
+        if year.isEmpty { year = String(first("published","published_at","date").prefix(4)) }
+        if year.wholeMatch(of:/\d{4}/) == nil { year = "" }
+        subject = first("topic","subject","group","主题","分组")
+        series = first("series","show","podcast","会议系列")
+        speaker = first("speaker","speakers","guest","guests","嘉宾")
+        format = first("session_type","track","演讲类型")
+        audio = first("audio_file","audio","media_file","video_file")
+        cover = first("cover","cover_file","artwork","image")
+        let parts = first("duration","duration_seconds").split(separator:":")
+        let duration = parts.reduce(0.0) { $0*60 + (Double($1) ?? 0) }
+        if duration > 0 && duration < 864000 { seconds = Int(duration) }
+        published = Article.contentDate(["date":first("published","published_at","date")],"")
+        collected = Article.contentDate(["date":first("captured","captured_at","clipped_at","created_at")],"")
+    }
+
+    mutating func supplement(_ other:Self) {
+        for key in [\Self.author,\.venue,\.year,\.subject,\.series,\.speaker,\.format,\.audio,\.cover] where self[keyPath:key].isEmpty {
+            self[keyPath:key] = other[keyPath:key]
+        }
+        if seconds == 0 { seconds = other.seconds }
+        published = published ?? other.published
+        collected = collected ?? other.collected
+    }
+}
+
+extension Article {
+    var shelfSubject:String { [meta.subject,tags.first ?? ""].first { !$0.isEmpty } ?? "未分组" }
+    var showName:String {
+        if !meta.series.isEmpty { return meta.series }
+        let path = source.split(separator:"/")
+        if let i = path.firstIndex(of:"播客"), i+1 < path.count { return String(path[i+1]) }
+        return source
+    }
+    var seriesName:String {
+        if !meta.series.isEmpty { return meta.series }
+        let raw = Meeting.name(self)
+        let stripped = raw.replacing(/\b20\d{2}\b/,with:"").trimmingCharacters(in:CharacterSet(charactersIn:" ·-_/()（）"))
+        return stripped.isEmpty ? raw : stripped
+    }
+    var eventYear:String {
+        let name = Meeting.name(self)
+        if let match = name.firstMatch(of:/\b20\d\d\b/) { return String(match.0) }
+        return meta.year
+    }
+    var edition:String { [seriesName,eventYear].filter { !$0.isEmpty }.joined(separator:" · ") }
+    func shelfMatch(_ q:String) -> Bool {
+        let fields = [title,source,summary,meta.author,meta.venue,meta.year,meta.speaker,meta.series,meta.subject,meta.format,remark]+tags+tagAliases
+        let text = fields.joined(separator:" ").lowercased()
+        let query = q.lowercased()
+        if text.replacingOccurrences(of:" ",with:"").contains(query.replacingOccurrences(of:" ",with:"")) { return true }
+        let words = query.split(whereSeparator:\.isWhitespace)
+        if !words.isEmpty && words.allSatisfy({ text.contains($0) }) { return true }
+        if kind == "论文", query.count >= 4 && query.count <= 60,
+           query.contains(where:{ $0.isIdeographic }) {
+            let chars = Array(query.filter { $0.isIdeographic })
+            if chars.count >= 4 {
+                let grams = zip(chars,chars.dropFirst()).map { String([$0,$1]) }
+                if grams.filter({ text.contains($0) }).count*2 >= grams.count { return true }
+            }
+        }
+        return matches(q)
+    }
+}
+private extension Character {
+    var isIdeographic:Bool { unicodeScalars.first?.properties.isIdeographic == true }
+}
+
+@MainActor @Observable final class ShelfCatalog {
+    static let kinds = ["播客","会议","信息","论文"]
+    struct Browse {
+        var mode = "首页", group = "", year = "", venue = "", status = "", family = "", source = ""
+        var limit = 24
+        var orderByName = false, orderByYear = false
+        var anchor:String?
+        var filtered:Bool { ![group,year,venue,status,family,source].allSatisfy(\.isEmpty) }
+    }
+    // Keep scroll events out of the full library filtering and grouping pass.
+    @ObservationIgnored var scrollID:String?
+    var view = Browse() {
+        didSet { if oldValue.anchor != view.anchor || oldValue.limit >= view.limit { scrollID=view.anchor } }
+    }
+    var parent:(Browse,String)?
+    var dense = false
+    var directory = false
+    var restoring = false
+    var order:[String:Int] = [:]
+    private(set) var artwork:[String:Int] = [:]
+    var shows:[String] = []
+    var feeds:[String] = []
+    var seen = Set<String>()
+    var now = Date.now
+    var audio = ShelfAudio()
+    private var defaults:UserDefaults?
+    private var key = ""
+    private var savedRead = Set<String>()
+    private var keys = [String:String]()
+    var automaticShows = true
+    var automaticFeeds = true
+
+    func configure(_ local:LocalLibrary, defaults:UserDefaults?) {
+        self.defaults = defaults
+        key = "spark2.shelf."+LibraryWriter.hash(local.location.folder.path+String(local.location.inode))
+        dense = defaults?.bool(forKey:key+".dense") ?? false
+        savedRead = Set(defaults?.stringArray(forKey:key+".read") ?? [])
+        if let pins = defaults?.stringArray(forKey:key+".shows") { shows = pins; automaticShows = false }
+        if let pins = defaults?.stringArray(forKey:key+".feeds") { feeds = pins; automaticFeeds = false }
+        audio.configure(defaults,key:key+".audio")
+        refresh(local.articles)
+        audio.restore(local.articles.filter { $0.kind == "播客" })
+    }
+    func refresh(_ items:[Article]) {
+        var counters:[String:Int] = [:]
+        order = [:]
+        for item in items where item.kind == "会议" {
+            counters[item.edition,default:0] += 1
+            order[item.id] = counters[item.edition]
+        }
+        keys = Dictionary(uniqueKeysWithValues:items.filter { ["信息","论文"].contains($0.kind) }.map { ($0.id,LibraryWriter.hash($0.id)) })
+        seen = Set(keys.compactMap { savedRead.contains($0.value) ? $0.key : nil })
+        let podcasts = items.filter { $0.kind == "播客" }
+        let names = orderedUnique(podcasts.map(\.showName))
+        let sources = Set(items.lazy.filter { $0.kind=="信息" }.map(\.source))
+        if automaticShows { shows = Array(names.prefix(4)) }
+        else { let available = Set(names); shows = shows.filter(available.contains) }
+        if !automaticFeeds { feeds = feeds.filter(sources.contains) }
+        for name in names where artwork[name] == nil { artwork[name] = artwork.count }
+        if automaticFeeds { feeds = Array(orderedUnique(items.filter { $0.kind == "信息" }.map(\.source)).prefix(5)) }
+        if let id = audio.active, !podcasts.contains(where:{$0.id==id}) { audio.close() }
+    }
+    func mark(_ articles:[Article]) {
+        let ids = articles.filter { ["信息","论文"].contains($0.kind) }.map(\.id)
+        guard !ids.isEmpty else { return }
+        seen.formUnion(ids)
+        savedRead.formUnion(ids.compactMap { keys[$0] })
+        defaults?.set(Array(savedRead),forKey:key+".read")
+    }
+    func pin(_ name:String,podcast:Bool) {
+        var pins = podcast ? shows : feeds
+        if pins.contains(name) { pins.removeAll { $0 == name } }
+        else if pins.count < (podcast ? 4:5) { pins.append(name) } else { return }
+        if podcast { shows = pins; automaticShows = false } else { feeds = pins; automaticFeeds = false }
+        defaults?.set(pins,forKey:key+(podcast ? ".shows":".feeds"))
+    }
+    func toggleDensity() { dense.toggle(); defaults?.set(dense,forKey:key+".dense") }
+    func reset() { view = Browse(); parent = nil; directory = false; restoring = false }
+    func drill(_ name:String,workspace:Workspace) {
+        if parent == nil {
+            var saved=view
+            saved.anchor=scrollID
+            parent=(saved,workspace.shelfQuery)
+        }
+        view = Browse()
+        view.source = name
+        if name.localizedCaseInsensitiveContains(workspace.shelfQuery) { workspace.shelfQuery = "" }
+    }
+    func back(_ workspace:Workspace) {
+        let previous = parent
+        parent = nil
+        restoring = workspace.shelfQuery != (previous?.1 ?? "")
+        workspace.shelfQuery = previous?.1 ?? ""
+        view = previous?.0 ?? Browse()
+    }
+    func accepts(_ a:Article,workspace:Workspace) -> Bool {
+        if !view.group.isEmpty && a.shelfSubject != view.group { return false }
+        if !view.source.isEmpty {
+            let name = a.kind == "会议" ? a.edition : a.kind == "播客" ? a.showName : a.source
+            if name != view.source { return false }
+        }
+        if !view.family.isEmpty && view.family != a.seriesName { return false }
+        if !view.year.isEmpty && view.year != (a.kind == "会议" ? a.eventYear : a.meta.year) { return false }
+        if !view.venue.isEmpty && view.venue != a.meta.venue { return false }
+        switch view.status {
+        case "有笔记": return workspace.noted(a)
+        case "未读": return !seen.contains(a.id)
+        case "已读": return seen.contains(a.id)
+        default: return true
+        }
+    }
+}
+func orderedUnique(_ names:[String]) -> [String] {
+    var used = Set<String>()
+    return names.filter { !$0.isEmpty && used.insert($0).inserted }
+}
+extension Workspace {
+    var category:Bool { ShelfCatalog.kinds.contains(libraryScope) }
+    func noted(_ item:Article) -> Bool {
+        item.hasNotes || !item.remark.isEmpty || item.documents.contains { journal?.annotated($0.path) == true }
+    }
+    var categoryItems:[Article] {
+        articles.filter { $0.kind == libraryScope && (place=="全部" || $0.place==place) && (ownership=="全部" || $0.ownership==ownership) }
+    }
+}
+

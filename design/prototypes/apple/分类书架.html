@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spark · 分类书架交互原型</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="shelves.css">
+<body>
+<aside id="side"></aside>
+<main>
+<header><button data-do="side" aria-label="切换侧栏"></button><span id="crumb"></span><span class="grow"></span>
+<button data-do="review" id="basket"></button><button data-do="theme" aria-label="更换主题"></button></header>
+<section>
+<div class="head"><h1></h1><label id="find"><input type="search" placeholder="搜索标题、正文或关键词" aria-label="搜索资料"><small>⌘ K</small></label></div>
+<nav><div id="tabs"></div><button data-do="filter" id="filter"></button></nav>
+<div id="scroll"><div id="body"></div></div>
+</section>
+</main>
+<dialog><div id="sheet"></div></dialog>
+<script src="../../system/spark.js"></script><script src="shelves.js"></script>
+<script src="research-shelves.js"></script><script src="media-shelves.js"></script><script>route()</script>
+</body></html>
