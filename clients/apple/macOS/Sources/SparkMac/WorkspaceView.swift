@@ -17,6 +17,8 @@ struct WorkspaceView: View {
     @State private var showSidebar = true
     @State private var showSearch = false
     @State private var places = false
+    @State private var showServices = false
+    @State private var searchServices = false
     @State private var listPosition: String?
     @State private var showCapture = false
     @State private var captureURL = ""
@@ -73,7 +75,7 @@ struct WorkspaceView: View {
                                 inspectorPanel(inspector, article: article).frame(width: width >= 960 ? 284 : 240)
                             }
                         } else {
-                            page(wide: width >= 1050)
+                            page(wide: width >= 1050, compactReview: width <= 1000)
                         }
                     }
                     .frame(maxHeight: .infinity)
@@ -91,7 +93,7 @@ struct WorkspaceView: View {
                     Text(item.title).lineLimit(1)
                     Spacer()
                     ShelfPlayer(workspace:workspace,article:item,mini:true).frame(width:310)
-                    Button("关闭播放器",systemImage:"xmark") { audio.close() }.labelStyle(.iconOnly).buttonStyle(.plain)
+                    Button("关闭播放器",systemImage:"xmark") { audio.dismiss() }.labelStyle(.iconOnly).buttonStyle(.plain)
                 }.padding(.horizontal,24).frame(height:52).background(Theme.soft)
             }
         }
@@ -101,6 +103,8 @@ struct WorkspaceView: View {
         .background(Theme.paper)
         .foregroundStyle(Theme.ink)
         .tint(prefs.control)
+        .sheet(isPresented: $showServices) { ServicePanel(workspace: workspace,initialTab:searchServices ? "统一搜索":"连接") }
+        .onChange(of:showServices) { if !showServices { searchServices = false } }
         .sheet(isPresented: $showSearch) { searchSheet }
         .sheet(isPresented: $showCapture) { captureSheet }
         .sheet(isPresented:Binding(get:{ workspace.showTools },set:{ workspace.showTools = $0 })) {
@@ -116,10 +120,10 @@ struct WorkspaceView: View {
                 do { try await Task.sleep(for:.seconds(3600)) } catch { return }
                 if let library = workspace.local, BackgroundRefresh.target(.standard) == library.location,
                    BackgroundRefresh.service.status == .enabled {
-                    if !jobs.busy, let fresh = try? await LocalLibrary.load(LocalLibrary.scan(library.location)) { workspace.reload(fresh) }
+                    if !jobs.busy, let fresh = try? await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:library) { workspace.reload(fresh) }
                     continue
                 }
-                jobs.run(jobs.subscriptions.filter(\.automatic),workspace:workspace)
+                if !jobs.busy {jobs.run(jobs.scheduledFeeds(),workspace:workspace,scheduled:true)}
             }
         }
         .sheet(isPresented: Binding(
@@ -139,7 +143,7 @@ struct WorkspaceView: View {
             }
         }
         .onAppear {
-            if ReaderPreferences.preview && workspace.selected == nil {
+            if ReaderPreferences.preview && !CommandLine.arguments.contains("--sample-shelves") && workspace.selected == nil {
                 workspace.open(workspace.evidence)
                 editingLayout = true
             }
@@ -156,6 +160,11 @@ struct WorkspaceView: View {
             else if let inspector = workspace.route.inspector { workspace.toggleInspector(inspector) }
             else { workspace.back() }
         }
+    }
+
+    @ViewBuilder private var refreshActions: some View {
+        Button("刷新订阅…") { workspace.jobs?.presentedFeeds=[]; workspace.jobs?.wantsRefresh=true; workspace.tools("订阅") }
+        Button("重新扫描本机文件") { session?.refresh() }
     }
 
     private func toolbar(sidebarVisible: Bool, width: CGFloat) -> some View {
@@ -198,6 +207,17 @@ struct WorkspaceView: View {
             }.help("打开统一书架")
             Spacer()
             if let article = workspace.selected {
+                if workspace.isLocal && workspace.bilingualArticleID == article.id {
+                    let language = Binding(get: { workspace.readingLanguage }, set: { workspace.readingLanguage = $0 })
+                    ViewThatFits(in: .horizontal) {
+                        ReadingLanguageControl(language: language)
+                        Picker("阅读语言", selection: language) {
+                            Text("中文").tag("zh")
+                            Text("英文").tag("en")
+                            Text("中英对照").tag("both")
+                        }.pickerStyle(.menu).labelsHidden().menuIndicator(.visible).tint(Theme.ink).fixedSize()
+                    }.buttonStyle(.automatic).layoutPriority(1).help("切换中文、英文或中英对照")
+                }
                 if !workspace.isLocal && article.id != "brief" && !workspace.focus && !prefs.layout.split && workspace.route.inspector == nil {
                     Button("相关阅读", systemImage: "rectangle.split.3x1") { prefs.layout.related.toggle() }
                         .labelStyle(.iconOnly).foregroundStyle(prefs.layout.related ? prefs.signal : Theme.muted)
@@ -266,8 +286,9 @@ struct WorkspaceView: View {
                         Button("外观设置") { workspace.go(.profile) }
                         if workspace.isLocal {
                             Button("订阅与任务") { workspace.tools("订阅") }
+                            Button("资料与服务…") { showServices = true }
                             Button("收录") { workspace.tools("收录") }
-                            Button("刷新资料库") { session?.refresh() }
+                            refreshActions
                         }
                         if let session { Button("打开资料库…") { session.choose() } }
                     } label: { ToolbarIcon(symbol:"slider.horizontal.3").frame(width:36,height:36) }
@@ -284,6 +305,9 @@ struct WorkspaceView: View {
                 .popover(isPresented: $places) {
                     VStack(alignment: .leading, spacing: 12) {
                         Text(workspace.isLocal ? "本机资料库" : "示例资料位置").font(.headline)
+                        if workspace.isLocal {
+                            Button("资料与服务…") { places = false; showServices = true }.buttonStyle(.link)
+                        }
                         ForEach(workspace.isLocal ? [] : Article.places, id: \.self) { place in
                             Button(place) {
                                 places = false
@@ -308,7 +332,10 @@ struct WorkspaceView: View {
                 if workspace.isLocal {
                     Button(workspace.jobs?.busy == true ? "更新中…" : "订阅与任务") { workspace.tools("订阅") }
                     toolbarButton("收录", symbol:"plus") { workspace.tools("收录") }
-                    toolbarButton("刷新资料库", symbol: "arrow.clockwise") { session?.refresh() }
+                    Menu {
+                        refreshActions
+                    } label:{ToolbarIcon(symbol:"arrow.clockwise").frame(width:36,height:36)}
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("刷新").help("刷新订阅或重新扫描本机文件")
                 } else { toolbarButton("收录", symbol: "plus") { showCapture = true } }
                 }
             }
@@ -452,7 +479,7 @@ struct WorkspaceView: View {
                 }
             }
             .scrollIndicators(.never)
-            navigation(workspace.category ? "外观设置":"我的", systemImage: Space.profile.symbol, selected: workspace.route.space == .profile) {
+            navigation("我的", systemImage: Space.profile.symbol, selected: workspace.route.space == .profile) {
                 workspace.go(.profile)
             }
             .padding(.bottom, 18)
@@ -491,16 +518,21 @@ struct WorkspaceView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("navigation."+title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    @ViewBuilder private func page(wide: Bool) -> some View {
+    @ViewBuilder private func page(wide: Bool, compactReview: Bool) -> some View {
         switch workspace.route.space {
         case .library:
             LibraryList(workspace: workspace, position: $listPosition, compact: false)
         case .today:
             TodayView(workspace: workspace, wide: wide)
         case .review:
+            if workspace.isLocal, let jobs=workspace.jobs {
+                ResearchDesk(workspace:workspace,jobs:jobs,name:displayName,compact:compactReview)
+            } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     Text("复盘").font(.system(size: 34, weight: .bold)).accessibilityAddTraits(.isHeader)
@@ -519,17 +551,12 @@ struct WorkspaceView: View {
                         }
                         Button("从书架选择") { workspace.go(.library) }.buttonStyle(.link)
                     }
-                    if workspace.isLocal {
-                        if let jobs = workspace.jobs { ResearchDesk(workspace:workspace,jobs:jobs,name:displayName) }
-                        LocalReview(workspace:workspace)
-                    } else {
                         AssistantBox(workspace: workspace, displayName: displayName)
                         HStack(spacing: 10) {
                             ForEach(["阅读复盘", "剪藏复盘", "来龙去脉", "观点检验"], id: \.self) { title in
                                 Button(title) { workspace.previewTitle = title }.controlSize(.large)
                             }
                         }
-                    }
                     if workspace.articles.contains(where: { $0.kind == "报告" }) {
                         Divider()
                         Text("最近的复盘").font(.title3.bold())
@@ -539,6 +566,7 @@ struct WorkspaceView: View {
                     }
                 }
                 .padding(32).frame(maxWidth: 850, alignment: .leading).frame(maxWidth: .infinity)
+            }
             }
         case .profile:
             @Bindable var settings = prefs
@@ -559,6 +587,16 @@ struct WorkspaceView: View {
                 Section("阅读助手") {
                     TextField("助手名称", text: $assistantName)
                 }
+                if let jobs=workspace.jobs {
+                    ModelPanel(jobs:jobs)
+                    Section("内容更新") {
+                        Toggle("生成每日简报",isOn:Binding(get:{jobs.daily},set:{jobs.daily=$0}))
+                        Toggle("生成每周复盘",isOn:Binding(get:{jobs.weekly},set:{jobs.weekly=$0}))
+                        Text("摘录本机资料。手动刷新可生成每日简报。定时任务在当日 20 点后生成简报，在周末最后一天 20 点后生成周报。每期保留首份，不覆盖编辑。").font(.caption)
+                        Button("订阅与任务"){workspace.tools("订阅")}
+                    }
+                }
+                if let library=workspace.local {BackupPanel(library:library)}
                 Section("当前资料") {
                     if !workspace.isLocal { Text("内置示例库。报告、星标和阅读位置在当前窗口内保留。") }
                     if let session { LibraryActions(session: session) }
@@ -612,6 +650,9 @@ struct WorkspaceView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("搜索资料").font(.title2.bold())
+                if workspace.isLocal {
+                    Button("统一搜索…") { searchServices = true; showSearch = false; showServices = true }.buttonStyle(.link)
+                }
                 Spacer()
                 Button("关闭") { showSearch = false }.keyboardShortcut(.cancelAction)
             }
@@ -649,5 +690,38 @@ struct WorkspaceView: View {
             }
         }
         .padding(26).frame(width: 460)
+    }
+}
+
+private struct ReadingLanguageControl: View {
+    @Binding var language: String
+    private let options = [("zh", "中文"), ("en", "英文"), ("both", "中英对照")]
+
+    var body: some View {
+        HStack(spacing: 1) {
+            ForEach(options, id: \.0) { code, title in
+                let selected = language == code
+                Button { language = code } label: {
+                    Text(title)
+                        .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Theme.ink : Theme.muted)
+                        .frame(minWidth: code == "both" ? 78 : 54, minHeight: 24)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(Theme.languageSelection)
+                                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.ink.opacity(0.06)))
+                                    .shadow(color: .black.opacity(0.025), radius: 1, y: 1)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }.padding(2)
+        .background(Theme.ink.opacity(0.032), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("阅读语言")
     }
 }

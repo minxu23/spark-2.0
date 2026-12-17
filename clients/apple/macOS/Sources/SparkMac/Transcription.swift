@@ -2,24 +2,50 @@ import Foundation
 import Darwin
 
 enum Transcription {
-    static func command(_ path:String,_ arguments:[String],timeout:TimeInterval) async throws {
+    @discardableResult static func command(_ path:String,_ arguments:[String],timeout:TimeInterval,
+                                           youtube: String?=nil, capture:Bool=false) async throws -> Data {
+        let output = capture ? tmpfile() : nil
+        let diagnostic = youtube == nil ? nil : tmpfile()
+        defer {
+            if let output {fclose(output)}
+            if let diagnostic {fclose(diagnostic)}
+        }
+        guard !capture || output != nil else {throw LibraryIssue.unavailable}
         let process = Process()
         process.executableURL = URL(fileURLWithPath:path)
         process.arguments = arguments
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        process.standardOutput = output.map {FileHandle(fileDescriptor:fileno($0),closeOnDealloc:false)} ?? FileHandle.nullDevice
+        process.standardError = diagnostic.map {FileHandle(fileDescriptor:fileno($0),closeOnDealloc:false)} ?? FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
         process.environment = ["HOME":NSHomeDirectory(),"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1",
                                "PATH":"/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]
         try Task.checkCancellation()
-        try process.run()
+        do { try process.run() } catch {
+            if let youtube {throw LibraryWriter.Failure(youtube+"失败，无法启动 yt-dlp。")}
+            throw error
+        }
         let deadline = Date().addingTimeInterval(timeout)
         defer { if process.isRunning { process.terminate() } }
         while process.isRunning {
-            if Date() > deadline { throw URLError(.timedOut) }
+            if Date() > deadline {
+                if let youtube {throw LibraryWriter.Failure(youtube+"超时，请稍后重试。")}
+                throw URLError(.timedOut)
+            }
             try await Task.sleep(for:.milliseconds(200))
         }
+        try Task.checkCancellation()
+        func bytes(_ file:UnsafeMutablePointer<FILE>?,limit:Int) throws -> Data {
+            guard let file else {return Data()}
+            let reader=FileHandle(fileDescriptor:fileno(file),closeOnDealloc:false)
+            try reader.seek(toOffset:0)
+            return try reader.read(upToCount:limit) ?? Data()
+        }
+        if let youtube,process.terminationStatus != 0 {
+            let message=String(decoding:try bytes(diagnostic,limit:65536),as:UTF8.self)
+            throw YouTubeCaptions.failure(youtube,message)
+        }
         guard process.terminationStatus == 0 else { throw LibraryWriter.Failure("转写失败，请检查 ffmpeg、Qwen3-ASR 本地模型及音轨。") }
+        return try bytes(output,limit:32*1024*1024)
     }
 
     static func recognize(_ url:URL) async throws -> String {
@@ -35,7 +61,7 @@ enum Transcription {
         return text
     }
 
-    static func transcribe(_ file:URL,library:LocalLibrary,asset:LibraryAsset? = nil) async throws -> Bool {
+    static func transcribe(_ file:URL,library:LocalLibrary,asset:LibraryAsset? = nil,authorized:@MainActor @Sendable () -> Bool = {true}) async throws -> Bool {
         let fileName = file.deletingPathExtension().lastPathComponent
         let path = asset?.path ?? file.path
         let attributes = try file.resourceValues(forKeys:[.fileSizeKey,.contentModificationDateKey])
@@ -61,16 +87,35 @@ enum Transcription {
             text = try await recognize(copy)
         } else { text = try await recognize(file) }
         try Task.checkCancellation()
-        let note = LibraryWriter.document(fileName+" · 文字记录",kind:path.contains("播客") ? "播客":"会议",source:"本机转写",body:"## 文字记录\n\n"+text)
+        var note = LibraryWriter.document(fileName+" · 文字记录",kind:path.contains("播客") ? "播客":"会议",source:"本机转写",body:"## 文字记录\n\n"+text)
+        if let asset {
+            let check=try file.resourceValues(forKeys:[.fileSizeKey,.contentModificationDateKey])
+            guard check.fileSize==attributes.fileSize,check.contentModificationDate==attributes.contentModificationDate else {throw LibraryIssue.changed}
+            let (handle,_)=try asset.openVerified(limit:1073741824)
+            try handle.close()
+            note="---\ntranscript_for: \(LibraryWriter.hash(key))\n"+note.dropFirst(4)
+        }
+        guard await authorized() else {throw CancellationError()}
         return try LibraryWriter.write(library.location,path:target,text:note,deduplicate:true)
     }
 
-    static func scan(_ library:LocalLibrary) async throws -> Int {
+    static func scan(_ library:LocalLibrary,authorized:@MainActor @Sendable () -> Bool = {true}) async throws -> Int {
         var added = 0, failed = 0
-        for path in library.assets.keys.sorted() {
+        // YouTube acquisitions have their own explicit subtitle-first workflow.
+        let handled=Set(library.articles.flatMap { article in
+            article.documents.compactMap { doc -> String? in
+                let original=article.originals[doc.path] ?? ""
+                guard original.contains("\nspark_subtitles: true\n") || original.contains("\nspark_youtube: true\n")
+                    || EpisodeIndex.video(article.meta.episodeURL?.absoluteString ?? "") != nil
+                    || article.documents.contains(where:{$0.tab=="transcript"}) else {return nil}
+                return LibraryAsset.resolve(doc.video ?? article.meta.audio,from:doc.path)
+            }
+        })
+        for path in library.assets.keys.sorted() where !handled.contains(path) {
             guard let asset = library.asset(path),asset.mime.hasPrefix("audio/") || asset.mime.hasPrefix("video/") else { continue }
             try Task.checkCancellation()
-            do { if try await transcribe(library.location.folder.appendingPathComponent(path),library:library,asset:asset) { added += 1 } }
+            guard await authorized() else {throw CancellationError()}
+            do { if try await transcribe(library.location.folder.appendingPathComponent(path),library:library,asset:asset,authorized:authorized) { added += 1 } }
             catch { try Task.checkCancellation(); failed += 1 }
         }
         if failed > 0 { throw LibraryWriter.Failure("新增 \(added) 份转写，\(failed) 份失败。请检查本机模型和音轨。") }

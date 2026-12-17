@@ -88,12 +88,30 @@ struct PodcastFeature:View {
                 Text(x.showName+"　·　"+x.dateLabel).font(.system(size:12)).foregroundStyle(Theme.muted)
                 Button {ws.open(x)} label:{
                     Text(x.title).font(.system(size:min(29,max(20,(width+212)*0.018)),weight:.bold))
-                        .multilineTextAlignment(.leading).lineLimit(2)
+                        .multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
                 }
                 if width>=940 { Text(x.summary).font(.system(size:14)).foregroundStyle(Theme.muted).lineLimit(2) }
                 HStack(spacing:20) {
-                    ShelfPlayer(workspace:ws,article:x,mini:false)
-                    Button("读文稿"){ws.open(x)}.font(.system(size:13,weight:.semibold)).foregroundStyle(prefs.accent)
+                    if x.track(ws.local) != nil {
+                        ShelfPlayer(workspace:ws,article:x,mini:false)
+                        Button("读文稿"){ws.open(x)}.font(.system(size:13,weight:.semibold)).foregroundStyle(prefs.accent)
+                    } else {
+                        Button { ws.open(x) } label: {
+                            HStack(spacing:9) {
+                                Image(systemName:"text.alignleft").font(.system(size:14,weight:.medium))
+                                    .foregroundStyle(Theme.onControl).frame(width:34,height:34).background(prefs.control,in:Circle())
+                                Text(ws.savedSpots[x.id]?.canResume != true ? "读文稿" : "继续阅读")
+                                    .font(.system(size:13,weight:.semibold)).foregroundStyle(prefs.accent)
+                            }
+                        }
+                        if x.meta.seconds > 0 {
+                            Text("\(x.meta.seconds/60) 分钟").font(.system(size:12)).foregroundStyle(Theme.muted)
+                        }
+                        if let url=x.meta.episodeURL {
+                            Link("原节目 ↗",destination:url).font(.system(size:13,weight:.medium)).foregroundStyle(prefs.accent)
+                        }
+                        Spacer(minLength:0)
+                    }
                 }.padding(.top,width>=940 ? 19:14).padding(.trailing,6)
             }
         }
@@ -105,15 +123,18 @@ struct ShowArt:View {
     let x:Article
     @State private var image:NSImage?
     static let names=["声东击西","硅谷 101","知行小酒馆","科技早知道","忽左忽右","无人知晓"]
-    private var index:Int {Self.names.firstIndex(of:x.showName) ?? max(6, ws.catalog.artwork[x.showName] ?? 6)}
+    static func variantIndex(_ name:String,catalog:ShelfCatalog) -> Int {
+        names.firstIndex(of:name) ?? 6 + (catalog.artwork[name] ?? 0)
+    }
+    private var index:Int {Self.variantIndex(x.showName,catalog:ws.catalog)}
     private func color(_ value:Int)->Color {Color(red:Double(value>>16)/255,green:Double(value>>8 & 255)/255,blue:Double(value & 255)/255)}
     var body:some View {
         let n=index
         let custom = n >= 6
-        let i = custom ? (n+n/7)%6 : n
+        let i = custom ? (n + n / 7) % 6 : n
         let fg = custom ? color(i==4 ? 0x352e22:0xfff1cf) : color([0xffd49a,0xfff2da,0xffdfa2,0xe1d9ff,0x392e26,0xf0bb97][i])
         let variant = x.showName.hasSuffix(" · 对谈")
-        let title = variant ? String(x.showName.dropLast(5)):x.showName
+        let title = variant ? String(x.showName.dropLast(5)) : x.showName.replacing(/\s+podcast$/.ignoresCase(),with:"")
         Rectangle().fill(color([0x224967,0xb64932,0x27564d,0x554d79,0xe1b865,0x323437][i]))
             .overlay {
                 if let image {Image(nsImage:image).resizable().scaledToFill()}
@@ -154,7 +175,7 @@ struct ShowArt:View {
                             let scale = geo.size.width/150
                             VStack(alignment:.leading,spacing:2*scale) {
                                 Text(title).font(.system(size:(custom || i==3 ? 22:26)*scale,weight:.bold)).lineLimit(1).minimumScaleFactor(0.35)
-                                Text(!custom ? ["EAST WEST","SILICON VALLEY","TAVERN","TECH EARLY","HISTORY","BEYOND"][i] : (variant ? "人物对谈":x.shelfSubject))
+                                Text(!custom ? ["EAST WEST","SILICON VALLEY","TAVERN","TECH EARLY","HISTORY","BEYOND"][i] : (variant ? "人物对谈":"PODCAST"))
                                     .font(.system(size:(custom ? 13:8)*scale)).tracking(custom ? 0:1.5*scale).lineLimit(1)
                             }.padding(13*scale).foregroundStyle(fg)
                         }

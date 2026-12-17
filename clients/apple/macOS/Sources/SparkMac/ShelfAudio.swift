@@ -33,7 +33,7 @@ extension Article {
         saved = (defaults?.dictionary(forKey:key) as? [String:Double] ?? [:]).filter { $0.value.isFinite && $0.value>=0 && $0.value<864000 }
     }
     func restore(_ items:[Article]) {
-        if let hash = defaults?.string(forKey:key+".last"),
+        if let hash = defaults?.string(forKey:key+".last"), (saved[hash] ?? 0)>0,
            let x = items.first(where:{ LibraryWriter.hash($0.id)==hash }) {
             active = x.id
             position = saved[hash] ?? 0
@@ -50,6 +50,10 @@ extension Article {
         saved[hash] = position
         defaults?.set(saved,forKey:key)
         defaults?.set(hash,forKey:key+".last")
+    }
+    func dismiss() {
+        close()
+        defaults?.removeObject(forKey:key+".last")
     }
     func close() {
         persist()

@@ -1,15 +1,15 @@
 import Foundation
 
-struct Article: Identifiable, Sendable {
-    let id: String
+struct Article: Identifiable, Sendable, Codable {
+    var id: String
     let kind: String
     let source: String
     let title: String
     let summary: String
-    let sections: [String]
+    var sections: [String]
     var modified: Date? = nil
     var meta = ShelfMetadata()
-    struct Part: Sendable { let label: String; let index: Int }
+    struct Part: Sendable, Codable { let label: String; let index: Int }
     var parts: [Part] = []
     struct Document: Sendable, Codable {
         var path: String
@@ -72,7 +72,7 @@ struct Article: Identifiable, Sendable {
 }
 
 extension Article {
-    static let shelfTabs = ["全部", "星标", "稍后再读", "剪藏", "论文", "会议", "播客", "信息", "随手记", "简报", "报告"]
+    static let shelfTabs = ["全部", "剪藏", "随手记", "播客", "会议", "论文", "信息", "简报"]
     static let categories = ["全部", "信息", "播客", "会议", "论文", "剪藏", "随手记", "简报", "报告"]
     static let places = ["本机", "Spark Team", "云端"]
     static let shelf = ["brief","reason","grid","paper","diffusion","clip","training","note","weekly","hypothesis"]
@@ -105,8 +105,8 @@ extension Article {
         default: "仅自己"
         }
     }
+    var searchableFields: [String] { [title, source, summary, id, remark] + tags + tagAliases + sections }
     func matches(_ query: String) -> Bool {
-        ([title, source, summary, id, remark] + tags + tagAliases).contains { $0.localizedCaseInsensitiveContains(query) }
-            || sections.contains { $0.localizedCaseInsensitiveContains(query) }
+        searchableFields.contains { $0.localizedCaseInsensitiveContains(query) }
     }
 }

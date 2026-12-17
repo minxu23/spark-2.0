@@ -1,0 +1,173 @@
+import SwiftUI
+
+struct ReviewTurn: Codable, Identifiable {
+  var id = UUID()
+  let text: String
+  let sources: [String]
+  var parent: UUID? = nil
+  var paragraphs: [String:Int]? = nil
+  var anchors: [String:EvidenceAnchor]? = nil
+  var references: [String:EvidenceAnchor]? = nil
+
+  func citations(_ index:Int) -> [(String,EvidenceAnchor?)] {
+    let prefix=String(index+1)
+    let labels=references?.keys.filter{$0==prefix || $0.hasPrefix(prefix+".")}.sorted() ?? []
+    if !labels.isEmpty {return labels.map{($0,references?[$0])}}
+    return [(prefix,sources.indices.contains(index) ? anchors?[sources[index]] : nil)]
+  }
+
+  func context(in turns: [ReviewTurn]) -> String {
+    var node: ReviewTurn? = self
+    var seen = Set<UUID>()
+    var parts = [String]()
+    while let turn = node, parts.count < 6, seen.insert(turn.id).inserted {
+      parts.append(String(turn.text.prefix(1500)))
+      node = turns.first { $0.id == turn.parent }
+    }
+    return parts.reversed().joined(separator: "\n\n")
+  }
+}
+
+struct Organization: Codable {
+  struct Entry: Codable, Equatable {
+    var tags = [String]()
+    var folded = false
+  }
+  struct Change: Codable, Identifiable {
+    var id = UUID()
+    var date = Date()
+    var action: String
+    var before: [String: Entry]
+    var previousStars: [String: Bool]
+  }
+  var entries = [String: Entry]()
+  var history = [Change]()
+}
+
+extension Workspace {
+  func applyOrganization(_ ids: Set<String>, action: String, tag: String) {
+    guard let jobs, !ids.isEmpty else { return }
+    var state = jobs.latestOrganization()
+    var change = Organization.Change(
+      action: action + (action == "加标签" ? " · " + tag : ""), before: [:], previousStars: [:])
+    for a in articles where ids.contains(a.id) {
+      var entry = state.entries[a.id] ?? .init()
+      let old = entry
+      switch action {
+      case "加标签":
+        guard !tag.isEmpty, !a.tags.contains(tag) else { continue }
+        entry.tags.append(tag)
+      case "折叠": entry.folded = true
+      case "展开": entry.folded = false
+      case "星标":
+        guard !stars.contains(a.id) else { continue }
+        change.previousStars[a.id] = false
+        toggleFlag(a, star: true, manual:false)
+      default: continue
+      }
+      if entry != old {
+        change.before[a.id] = old
+        state.entries[a.id] = entry
+      }
+    }
+    if !change.before.isEmpty || !change.previousStars.isEmpty {
+      state.history = Array(([change] + state.history).prefix(30))
+      jobs.organization = state
+    }
+  }
+  func undoOrganization() {
+    guard let jobs else {return}
+    var state=jobs.latestOrganization()
+    guard let change = state.history.first, change.id == jobs.organization.history.first?.id else {
+      jobs.organization=state
+      return
+    }
+    for (id, entry) in change.before { state.entries[id] = entry }
+    for a in articles where change.previousStars[a.id] != nil && stars.contains(a.id) {
+      toggleFlag(a, star: true, manual:false)
+    }
+    state.history.removeFirst()
+    jobs.organization = state
+  }
+}
+
+struct OrganizationSheet: View {
+  let ws: Workspace
+  @Bindable var jobs: LibraryJobs
+  @State private var action = "折叠"
+  @State private var tag = ""
+  @State private var query = ""
+  @State private var chosen = Set<String>()
+  @State private var confirm = false
+  @Environment(\.dismiss) var dismiss
+  var body: some View {
+    let items = ws.articles.filter { article in
+      if action == "展开" && jobs.organization.entries[article.id]?.folded != true { return false }
+      return query.isEmpty
+        ? ws.selection.contains(article.id) : article.shelfMatch(query)
+    }
+    let ids = Set(items.map(\.id))
+    let apply = chosen.intersection(ids)
+    VStack(alignment: .leading, spacing: 14) {
+      HStack {
+        Text("整理资料").font(.title2.bold())
+        Spacer()
+        Button("关闭") { dismiss() }
+      }
+      Picker("操作", selection: $action) {
+        ForEach(["折叠", "展开", "加标签", "星标"], id: \.self) { Text($0) }
+      }.pickerStyle(.segmented)
+      if action == "加标签" { TextField("标签名", text: $tag) }
+      TextField("输入关键词查找全库，留空仅使用本次选材", text: $query)
+      HStack {
+        Text("预览 · 已选 \(apply.count) / \(items.count)")
+        Spacer()
+        Button("全选结果") { chosen = ids }
+        Button("取消全选") { chosen = [] }
+      }
+      List(items) { item in
+        Toggle(
+          isOn: Binding(
+            get: { chosen.contains(item.id) },
+            set: { v in
+              if v { chosen.insert(item.id) } else { chosen.remove(item.id) }
+            })
+        ) { VStack(alignment:.leading) { Text(item.title).fixedSize(horizontal:false,vertical:true); Text(item.source).font(.caption).foregroundStyle(Theme.muted) } }
+      }
+      Text("仅保存本机整理状态。折叠项在今天和分类书架隐藏，可在「展开」或「全部」找回。").font(.caption)
+      if let last = jobs.organization.history.first {
+        DisclosureGroup("最近操作 · \(last.action)") {
+          ForEach(jobs.organization.history.prefix(4)) { c in
+            Text(c.date.formatted() + "　" + c.action + "　\(c.before.count+c.previousStars.count) 篇")
+          }
+        }
+      }
+      HStack {
+        Button("撤销上次整理") { ws.undoOrganization() }.disabled(jobs.organization.history.isEmpty)
+        Spacer()
+        Button("确认\(action) \(apply.count) 篇…") { confirm = true }.buttonStyle(.borderedProminent)
+          .disabled(
+            apply.isEmpty
+              || (action == "加标签" && tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+      }
+    }.padding(26).frame(width: 630, height: 580)
+      .onAppear {
+        chosen = ws.selection
+        let question = jobs.question
+        if let verb = ["展开", "折叠", "加标签", "星标"].first(where: question.contains) {
+          action = verb
+          let values = question.matches(of: /[「“]([^」”]+)[」”]/).map { String($0.1) }
+          if verb == "加标签" { tag = values.last ?? "" }
+          query = (verb == "加标签" ? Array(values.dropLast()) : values).joined(separator: " ")
+          if !query.isEmpty { chosen = [] }
+        }
+      }
+      .confirmationDialog("对所选 \(apply.count) 篇执行「\(action)」？", isPresented: $confirm) {
+        Button("执行") {
+          ws.applyOrganization(
+            apply, action: action, tag: tag.trimmingCharacters(in: .whitespacesAndNewlines))
+          dismiss()
+        }
+      }
+  }
+}

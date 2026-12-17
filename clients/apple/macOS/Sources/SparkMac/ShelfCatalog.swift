@@ -1,8 +1,12 @@
 import Foundation
 import Observation
 
-struct ShelfMetadata: Sendable {
+struct ShelfMetadata: Sendable, Codable {
     var author = "", venue = "", year = "", subject = "", series = "", speaker = "", format = ""
+    var transcriptFor="", reportState="", reportType=""
+    var episodeURL: URL?
+    var fingerprint=""
+    var feedID="",feedSource=""
     var seconds = 0
     var audio = "", cover = ""
     var published: Date?
@@ -16,11 +20,17 @@ struct ShelfMetadata: Sendable {
             }
             return ""
         }
+        fingerprint=first("spark_feed_id")
+        feedSource=first("source_url")
+        feedID=first("video_id","youtube_id","guid","episode_id")
+        transcriptFor=first("transcript_for")
+        reportState=first("status","状态")
+        reportType=first("report_type","类型")
         author = first("authors","author","作者")
         venue = first("venue","journal","conference","期刊")
         if venue.isEmpty && !first("arxiv").isEmpty { venue = "arXiv" }
         year = first("year","published_year","年份")
-        if year.isEmpty { year = String(first("published","published_at","date").prefix(4)) }
+        if year.isEmpty { year = String(first("published","published_at","date","播出").prefix(4)) }
         if year.wholeMatch(of:/\d{4}/) == nil { year = "" }
         subject = first("topic","subject","group","主题","分组")
         series = first("series","show","podcast","会议系列")
@@ -28,10 +38,13 @@ struct ShelfMetadata: Sendable {
         format = first("session_type","track","演讲类型")
         audio = first("audio_file","audio","media_file","video_file")
         cover = first("cover","cover_file","artwork","image")
-        let parts = first("duration","duration_seconds").split(separator:":")
+        if let link = URL(string:first("链接","url","link")), link.scheme=="https", link.host != nil, link.user==nil, link.password==nil {
+            episodeURL=link
+        }
+        let parts = first("duration","duration_seconds","时长").split(separator:":")
         let duration = parts.reduce(0.0) { $0*60 + (Double($1) ?? 0) }
         if duration > 0 && duration < 864000 { seconds = Int(duration) }
-        published = Article.contentDate(["date":first("published","published_at","date")],"")
+        published = Article.contentDate(["date":first("published","published_at","date","播出")],"")
         collected = Article.contentDate(["date":first("captured","captured_at","clipped_at","created_at")],"")
     }
 
@@ -39,6 +52,9 @@ struct ShelfMetadata: Sendable {
         for key in [\Self.author,\.venue,\.year,\.subject,\.series,\.speaker,\.format,\.audio,\.cover] where self[keyPath:key].isEmpty {
             self[keyPath:key] = other[keyPath:key]
         }
+        if feedSource.isEmpty {feedSource=other.feedSource}
+        if feedID.isEmpty {feedID=other.feedID}
+        episodeURL = episodeURL ?? other.episodeURL
         if seconds == 0 { seconds = other.seconds }
         published = published ?? other.published
         collected = collected ?? other.collected
@@ -88,13 +104,13 @@ private extension Character {
 }
 
 @MainActor @Observable final class ShelfCatalog {
-    static let kinds = ["播客","会议","信息","论文"]
+    static let kinds = ["播客","会议","信息","论文","剪藏","简报","随手记","报告"]
     struct Browse {
-        var mode = "首页", group = "", year = "", venue = "", status = "", family = "", source = ""
+        var reportState = "", mode = "首页", group = "", year = "", venue = "", status = "", family = "", source = ""
         var limit = 24
         var orderByName = false, orderByYear = false
         var anchor:String?
-        var filtered:Bool { ![group,year,venue,status,family,source].allSatisfy(\.isEmpty) }
+        var filtered:Bool { ![reportState,group,year,venue,status,family,source].allSatisfy(\.isEmpty) }
     }
     // Keep scroll events out of the full library filtering and grouping pass.
     @ObservationIgnored var scrollID:String?
@@ -116,19 +132,26 @@ private extension Character {
     private var key = ""
     private var savedRead = Set<String>()
     private var keys = [String:String]()
-    var automaticShows = true
-    var automaticFeeds = true
+
 
     func configure(_ local:LocalLibrary, defaults:UserDefaults?) {
         self.defaults = defaults
-        key = "spark2.shelf."+LibraryWriter.hash(local.location.folder.path+String(local.location.inode))
+        key = "spark2.shelf."+LibraryWriter.hash(local.location.storageID)
         dense = defaults?.bool(forKey:key+".dense") ?? false
         savedRead = Set(defaults?.stringArray(forKey:key+".read") ?? [])
-        if let pins = defaults?.stringArray(forKey:key+".shows") { shows = pins; automaticShows = false }
-        if let pins = defaults?.stringArray(forKey:key+".feeds") { feeds = pins; automaticFeeds = false }
+        if let pins = defaults?.stringArray(forKey:key+".shows") { shows = pins }
+        if let pins = defaults?.stringArray(forKey:key+".feeds") { feeds = pins }
         audio.configure(defaults,key:key+".audio")
         refresh(local.articles)
-        audio.restore(local.articles.filter { $0.kind == "播客" })
+        audio.restore(local.articles.filter { $0.kind == "播客" && $0.track(local) != nil })
+    }
+    func featuredEpisode(_ items:[Article],library:LocalLibrary?,history:[String],spots:[String:ReadingSpot]) -> Article? {
+        if let id=audio.active, let x=items.first(where:{$0.id==id}), x.track(library) != nil { return x }
+        if let x=items.first(where:{$0.track(library) != nil}) { return x }
+        for id in history where spots[id]?.canResume == true {
+            if let item=items.first(where:{$0.id==id}) { return item }
+        }
+        return items.first
     }
     func refresh(_ items:[Article]) {
         var counters:[String:Int] = [:]
@@ -142,17 +165,17 @@ private extension Character {
         let podcasts = items.filter { $0.kind == "播客" }
         let names = orderedUnique(podcasts.map(\.showName))
         let sources = Set(items.lazy.filter { $0.kind=="信息" }.map(\.source))
-        if automaticShows { shows = Array(names.prefix(4)) }
-        else { let available = Set(names); shows = shows.filter(available.contains) }
-        if !automaticFeeds { feeds = feeds.filter(sources.contains) }
-        for name in names where artwork[name] == nil { artwork[name] = artwork.count }
-        if automaticFeeds { feeds = Array(orderedUnique(items.filter { $0.kind == "信息" }.map(\.source)).prefix(5)) }
+        let available = Set(names)
+        shows = shows.filter(available.contains)
+        feeds = feeds.filter(sources.contains)
+        for name in names where !ShowArt.names.contains(name) && artwork[name] == nil { artwork[name] = artwork.count }
         if let id = audio.active, !podcasts.contains(where:{$0.id==id}) { audio.close() }
     }
     func mark(_ articles:[Article]) {
         let ids = articles.filter { ["信息","论文"].contains($0.kind) }.map(\.id)
         guard !ids.isEmpty else { return }
         seen.formUnion(ids)
+        savedRead.formUnion(defaults?.stringArray(forKey:key+".read") ?? [])
         savedRead.formUnion(ids.compactMap { keys[$0] })
         defaults?.set(Array(savedRead),forKey:key+".read")
     }
@@ -160,7 +183,7 @@ private extension Character {
         var pins = podcast ? shows : feeds
         if pins.contains(name) { pins.removeAll { $0 == name } }
         else if pins.count < (podcast ? 4:5) { pins.append(name) } else { return }
-        if podcast { shows = pins; automaticShows = false } else { feeds = pins; automaticFeeds = false }
+        if podcast { shows = pins } else { feeds = pins }
         defaults?.set(pins,forKey:key+(podcast ? ".shows":".feeds"))
     }
     func toggleDensity() { dense.toggle(); defaults?.set(dense,forKey:key+".dense") }
@@ -183,7 +206,7 @@ private extension Character {
         view = previous?.0 ?? Browse()
     }
     func accepts(_ a:Article,workspace:Workspace) -> Bool {
-        if !view.group.isEmpty && a.shelfSubject != view.group { return false }
+        if !view.group.isEmpty && a.archiveGroup != view.group { return false }
         if !view.source.isEmpty {
             let name = a.kind == "会议" ? a.edition : a.kind == "播客" ? a.showName : a.source
             if name != view.source { return false }
@@ -191,6 +214,7 @@ private extension Character {
         if !view.family.isEmpty && view.family != a.seriesName { return false }
         if !view.year.isEmpty && view.year != (a.kind == "会议" ? a.eventYear : a.meta.year) { return false }
         if !view.venue.isEmpty && view.venue != a.meta.venue { return false }
+        if !view.reportState.isEmpty && a.archiveStatus != view.reportState { return false }
         switch view.status {
         case "有笔记": return workspace.noted(a)
         case "未读": return !seen.contains(a.id)
@@ -209,7 +233,11 @@ extension Workspace {
         item.hasNotes || !item.remark.isEmpty || item.documents.contains { journal?.annotated($0.path) == true }
     }
     var categoryItems:[Article] {
-        articles.filter { $0.kind == libraryScope && (place=="全部" || $0.place==place) && (ownership=="全部" || $0.ownership==ownership) }
+        articles.filter { jobs?.organization.entries[$0.id]?.folded != true && $0.kind == libraryScope && (place=="全部" || $0.place==place) && (ownership=="全部" || $0.ownership==ownership) }
     }
 }
 
+
+extension ReadingSpot {
+    var canResume: Bool { (percent ?? 0) > 0 && (percent ?? 0) < 100 }
+}

@@ -236,6 +236,80 @@ import AVFoundation
         }
     }
 
+    @Test func bilingualReader() async throws {
+        _ = NSApplication.shared
+        let root = try fixture()
+        let paragraphs = (0..<48).map { "English paragraph \($0)\n\n> 中文段落 ==位置\($0)==" }.joined(separator:"\n\n")
+        let source = "# 阅读位置\n\n- 来源：样例\n- 日期：12月\n\n## 正文\n\n" + paragraphs
+        try source.write(to:root.appendingPathComponent("Spark/论文/位置.md"),atomically:true,encoding:.utf8)
+        let local = try await LocalLibrary.load(LocalLibrary.scan(LibraryLocation(root)))
+        let article = try #require(local.articles.first { $0.title == "阅读位置" })
+        let prefs = try #require(UserDefaults(suiteName:"SpotTest.\(UUID())"))
+        do {
+            let ws = Workspace(local:local,defaults:prefs)
+            ws.open(article)
+            let reader = RichArticle(workspace:ws,article:article,library:local,style:.init(),green:false,night:false,jump:nil,
+                                     pdf:.constant(nil),external:.constant(nil),failed:.constant(false))
+            let c = reader.makeCoordinator()
+            let web = c.makeView()
+            web.frame = NSRect(x:0,y:0,width:820,height:580)
+            let window = NSWindow(contentRect:web.frame,styleMask:.borderless,backing:.buffered,defer:false)
+            window.isReleasedWhenClosed = false
+            window.contentView = web
+            defer { RichArticle.dismantleNSView(web,coordinator:c); window.close() }
+            for _ in 0..<200 {
+                if c.loaded { break }
+                try await Task.sleep(for:.milliseconds(25))
+            }
+            try #require(c.loaded)
+            #expect(ws.bilingualArticleID == article.id)
+            let result = try await web.evaluateJavaScript("""
+            (()=>{
+              const english=document.querySelectorAll('.original-en'), chinese=document.querySelectorAll('.translated-zh')
+              const shown=e=>!!e.getClientRects().length
+              if(english.length!==48 || shown(english[12]) || !shown(chinese[12])) return 'initial'
+              chinese[12].scrollIntoView()
+              const original=spot()
+              setLanguage('en')
+              if(!shown(english[12]) || shown(chinese[12]) || Math.abs(english[12].getBoundingClientRect().top)>3) return 'english'
+              setLanguage('both')
+              if(!shown(english[12]) || !shown(chinese[12])) return 'both'
+              setLanguage('zh')
+              restore(original)
+              if(spot().block!==original.block) return 'position'
+              setLanguage('en')
+              jump(chinese[12].querySelector('mark').id)
+              if(!shown(chinese[12])) return 'hidden note'
+              const root=document.createElement('article')
+              root.innerHTML='<p>普通中文引言</p><blockquote>中文引用</blockquote>'
+              if(translations(root).length) return 'quote'
+              root.innerHTML='<h2>正文</h2><p>One sentence.</p><blockquote>一句话。</blockquote>'
+              if(translations(root).length!==1) return 'short'
+              root.innerHTML='<p>Standalone</p><blockquote>引用</blockquote>'
+              if(translations(root).length) return 'isolated'
+              root.innerHTML='<p>A</p><blockquote>甲</blockquote><p>B</p><blockquote>乙</blockquote><p>Extra</p>'
+              if(translations(root).length!==2 || root.lastChild.lang) return 'partial'
+              return 'ok'
+            })()
+            """) as? String
+            #expect(result == "ok")
+            if let path = ProcessInfo.processInfo.environment["SPARK_SNAPSHOT_DIR"] {
+                let folder = URL(fileURLWithPath:path)
+                for mode in ["zh","en","both"] {
+                    _ = try await web.evaluateJavaScript("scrollTo(0,0); setLanguage('\(mode)'); scrollTo(0,0);true")
+                    let image = try await web.takeSnapshot(configuration:nil)
+                    let data = try #require(image.tiffRepresentation.flatMap { NSBitmapImageRep(data:$0) }?.representation(using:.png,properties:[:]))
+                    try data.write(to:folder.appendingPathComponent("阅读-"+mode+".png"))
+                }
+                try await ShelfTests().capture(WorkspaceView(workspace:ws).environment(ReaderPreferences(defaults:nil)),CGSize(width:1024,height:760),folder,"阅读语言")
+                try await ShelfTests().capture(WorkspaceView(workspace:ws).environment(ReaderPreferences(defaults:nil)),CGSize(width:1440,height:900),folder,"宽屏阅读语言")
+                try await ShelfTests().capture(WorkspaceView(workspace:ws).environment(ReaderPreferences(defaults:nil)),CGSize(width:1024,height:760),folder,"深色阅读语言",dark:true)
+            }
+            ws.readingLanguage = "en"
+            #expect(Workspace(local:local,defaults:prefs).readingLanguage == "en")
+        }
+    }
+
     @Test func phoneBlockThenMacResume() async throws {
         _ = NSApplication.shared
         let root = try fixture()
@@ -344,5 +418,265 @@ import AVFoundation
         #expect(marks == 9)
         #expect(comments == 5)
         #expect(reflections == 1)
+    }
+
+    // Only opt in with a private, disposable copy containing the six selected bilingual works.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_LANGUAGE_COPY"] != nil))
+    func copiedBilingualWorks() async throws {
+        _ = NSApplication.shared
+        let path = try #require(ProcessInfo.processInfo.environment["SPARK_LANGUAGE_COPY"])
+        let root = URL(fileURLWithPath:path).resolvingSymlinksInPath()
+        try #require(root.lastPathComponent.hasPrefix("spark2-language-") && root.deletingLastPathComponent().path == URL(fileURLWithPath:"/private/tmp").resolvingSymlinksInPath().path)
+        let local = try await LocalLibrary.load(LocalLibrary.scan(LibraryLocation(root)))
+        let articles = local.articles.sorted { $0.id < $1.id }
+        #expect(articles.count==6)
+        for kind in ["播客","会议","信息"] {
+            #expect(articles.filter { $0.kind == kind }.count >= 2)
+        }
+        for (index, article) in articles.enumerated() {
+          let prefs = try #require(UserDefaults(suiteName:"ReaderQA.\(UUID())"))
+          var saved: ReadingSpot?
+          let modes = ["zh","both","zh","en"]
+          for pass in modes.indices {
+            let ws = Workspace(local:local,defaults:prefs)
+            if pass > 0 {
+                #expect(ws.savedSpots[article.id] == saved)
+                #expect(ws.readingLanguage == modes[pass])
+            }
+            ws.open(article)
+            let reader = RichArticle(workspace:ws,article:article,library:local,style:.init(),green:false,night:false,jump:nil,
+                                     pdf:.constant(nil),external:.constant(nil),failed:.constant(false))
+            let c = reader.makeCoordinator()
+            let web = c.makeView()
+            web.frame = NSRect(x:0,y:0,width:820,height:580)
+            let window = NSWindow(contentRect:web.frame,styleMask:.borderless,backing:.buffered,defer:false)
+            window.isReleasedWhenClosed = false
+            window.contentView = web
+            defer { RichArticle.dismantleNSView(web,coordinator:c); window.close() }
+            for _ in 0..<200 {
+                if c.loaded { break }
+                try await Task.sleep(for:.milliseconds(25))
+            }
+            try #require(c.loaded)
+            try #require(ws.bilingualArticleID == article.id)
+            if pass == 0 {
+                let output: [Int] = try await withCheckedThrowingContinuation { continuation in
+                web.callAsyncJavaScript("""
+                const p=parts.find(p=>p.pairs.length>0)
+                const pairs=p.pairs.filter(([a,b])=>a.matches('p') && b.querySelector('p') && a.textContent.length>60 && b.textContent.length>30)
+                const [en,zh]=pairs[Math.floor(pairs.length/2)]
+                const counts=[p.pairs.length,p.root.querySelectorAll(':scope > blockquote:not(.translated-zh)').length]
+                const wait=ms=>new Promise(r=>setTimeout(r,ms))
+                async function annotate(el,comment) {
+                  const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT)
+                  let n
+                  while((n=w.nextNode()) && (n.length<16 || n.parentElement.closest('code,.katex,mark,button,a,sup'))) {}
+                  if (!n) throw Error('no selectable range')
+                  const r=document.createRange()
+                  r.setStart(n,1); r.setEnd(n,13)
+                  const sel=getSelection()
+                  sel.removeAllRanges();sel.addRange(r)
+                  el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}))
+                  const b=tools.querySelectorAll('button')[comment?1:0]
+                  if (!b) throw Error('missing controls')
+                  b.click()
+                  if(comment) {
+                    tools.querySelector('textarea').value='QA-comment'
+                    tools.querySelectorAll('button')[1].click()
+                  }
+                  for(let i=0;i<80 && tools.dataset.saving;i++) await wait(20)
+                  if(!el.querySelector('mark[id^="mine-"]')) throw Error('mark missing')
+                }
+                zh.scrollIntoView()
+                await annotate(zh,true)
+                const percentages=[]
+                for(const mode of ['zh','en','both','en','zh','both']){
+                  setLanguage(mode)
+                  await wait(45)
+                  const top=(mode==='zh'?zh:en).getBoundingClientRect().top
+                  if(mode!=='both' && Math.abs(top)>5) throw Error('lost position '+mode+' '+top)
+                  if(!!zh.getClientRects().length!==(mode!=='en') || !!en.getClientRects().length!==(mode!=='zh')) throw Error('wrong language')
+                  if(mode==='en' && !en.querySelector('mark[id^="mine-"]')) await annotate(en,false)
+                  percentages.push(spot().percent)
+                }
+                setLanguage('en')
+                jump(zh.querySelector('mark[id^="mine-"]').id)
+                if (!zh.getClientRects().length) throw Error('jump failed')
+                en.scrollIntoView()
+                await wait(380)
+                return [...counts,...percentages]
+                """, arguments:[:],in:nil,in:.page) { result in
+                    continuation.resume(with: result.map { $0 as? [Int] ?? [] })
+                }
+                }
+                print("QA",index,article.kind,output)
+                #expect(output.count==8)
+                #expect(output.dropFirst().first == 0)
+                #expect(Set(output.dropFirst(2)).count==1)
+                // Wait for the actual scroll event to cross the WebKit bridge under load.
+                let expectedBlock=try #require(try await web.evaluateJavaScript("spot().block") as? Int)
+                for _ in 0..<80 {
+                    if ws.savedSpots[article.id]?.block==expectedBlock {break}
+                    try await Task.sleep(for:.milliseconds(25))
+                }
+                saved=ws.savedSpots[article.id]
+                #expect(saved?.block==expectedBlock)
+                #expect((saved?.block ?? -1)>0)
+                #expect(ws.readingLanguage=="both")
+            } else {
+                let state = try await web.evaluateJavaScript("""
+                [spot().block,spot().part,document.querySelectorAll('.translated-zh mark[title="QA-comment"]').length,
+                 document.querySelectorAll('.original-en mark[id^="mine-"]').length]
+                """) as? [Int]
+                #expect(state == [saved?.block ?? -1,saved?.part ?? -1,1,1])
+                #expect(ws.readerNotes.contains{$0.comment=="QA-comment"})
+                let visible = try await web.evaluateJavaScript("""
+                  [document.documentElement.dataset.language,
+                  ...['.translated-zh','.original-en'].map(selector=>
+                    document.querySelector(selector+' mark[id^="mine-"]').getClientRects().length?'shown':'hidden')]
+                  """) as? [String]
+                #expect(visible == [modes[pass],pass==3 ? "hidden":"shown",pass==2 ? "hidden":"shown"])
+                let offset = try await web.evaluateJavaScript("spot().offset") as? Double
+                #expect(abs((offset ?? -1)-(saved?.offset ?? 0))<0.05)
+                if pass<3 {
+                    let mode = modes[pass+1]
+                    ws.readingLanguage=mode
+                    _ = try await web.evaluateJavaScript("""
+                      setLanguage('\(mode)');
+                      (()=>{
+                        const el=document.querySelector('\(mode == "zh" ? ".translated-zh" : ".original-en") mark[id^="mine-"]').closest('article > *')
+                        el.scrollIntoView()
+                        scrollBy(0,el.getBoundingClientRect().height*0.35)
+                        return true
+                      })()
+                      """)
+                    try await Task.sleep(for:.milliseconds(380))
+                    saved=ws.savedSpots[article.id]
+                    #expect(abs((saved?.offset ?? 0)-0.35)<0.05)
+                }
+
+            }
+          }
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_INHERIT_COPY"] != nil))
+    func inheritedReader() async throws {
+        _ = NSApplication.shared
+        let path = try #require(ProcessInfo.processInfo.environment["SPARK_INHERIT_COPY"])
+        let root = URL(fileURLWithPath:path).resolvingSymlinksInPath()
+        try #require(root.lastPathComponent.hasPrefix("spark2-inherit-") && root.deletingLastPathComponent().path == URL(fileURLWithPath:"/private/tmp").resolvingSymlinksInPath().path)
+        let local = try await LocalLibrary.load(LocalLibrary.scan(LibraryLocation(root.appendingPathComponent("library"))))
+        let prefs = try #require(UserDefaults(suiteName:"ImportQA.\(UUID())"))
+        let model=Workspace(local:local,defaults:prefs)
+        _ = try model.importReading(Data(contentsOf:root.appendingPathComponent("events.jsonl")))
+        print("INHERIT logs",model.recentlyRead.count)
+        #expect(model.recentlyRead.count>=5)
+        model.libraryScope="播客"
+        let folder=root.appendingPathComponent(ProcessInfo.processInfo.environment["SPARK_CAPTURE"] ?? "windows")
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        for width in [1260,1024,1440] {
+            try await ShelfTests().capture(WorkspaceView(workspace:model).environment(ReaderPreferences(defaults:nil)),CGSize(width:width,height:width==1440 ? 900:820),folder,"播客\(width)")
+        }
+        var works=0, highlights=0, comments=0
+        for article in local.articles where article.documents.contains(where:{$0.markdown.contains("==[^")}) {
+            works+=1
+            let ws = Workspace(local:local, defaults:prefs)
+            ws.open(article)
+            let reader = RichArticle(workspace:ws,article:article,library:local,style:.init(),green:false,night:false,jump:nil,
+                                     pdf:.constant(nil),external:.constant(nil),failed:.constant(false))
+            let c = reader.makeCoordinator()
+            let web = c.makeView()
+            web.frame = NSRect(x:0,y:0,width:820,height:580)
+            let window = NSWindow(contentRect:web.frame,styleMask:.borderless,backing:.buffered,defer:false)
+            window.isReleasedWhenClosed = false
+            window.contentView = web
+            defer { RichArticle.dismantleNSView(web,coordinator:c); window.close() }
+            for _ in 0..<200 {
+                if c.loaded { break }
+                try await Task.sleep(for:.milliseconds(25))
+            }
+            try #require(c.loaded)
+            let rule = try NSRegularExpression(pattern:#"(?<!=)==([^=\n](?:=?[^=\n])*)==(?!=)"#)
+            let expected = article.documents.reduce(0) { $0+rule.numberOfMatches(in:$1.markdown,range:NSRange(location:0,length:$1.markdown.utf16.count)) }
+            let count = article.documents.reduce(0) { $0+$1.markdown.matches(of:/==\[\^/).count }
+            let marks=ws.readerNotes.filter{$0.label=="批注" || $0.label=="划线"}
+            let annotated=marks.filter{!$0.comment.isEmpty}
+            print("INHERIT",article.kind,expected,marks.count,count,annotated.count,ws.bilingualArticleID != nil,ws.recentlyRead.contains(article.id))
+            highlights+=marks.count
+            comments+=annotated.count
+            #expect(marks.count==expected)
+            #expect(annotated.count==count)
+            for mode in ["zh","en","both"] {
+                let result=try await web.evaluateJavaScript("""
+                (()=>{
+                  setLanguage('\(mode)')
+                  for(const note of notes.filter(n=>n.label==='批注'||n.label==='划线')){
+                    const el=document.getElementById(note.id)
+                    jump(note.id)
+                    const r=el.getBoundingClientRect()
+                    if(!el.getClientRects().length||r.bottom<0||r.top>innerHeight||el.textContent!==note.quote)return false
+                    setLanguage('\(mode)')
+                  }
+                  return true
+                })()
+                """) as? Bool
+                #expect(result==true)
+            }
+        }
+        print("INHERIT total",works,highlights,comments)
+        #expect(works>=3)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_INHERIT_COPY"] != nil))
+    func inheritedReaderBlocks() async throws {
+        _ = NSApplication.shared
+        let path = try #require(ProcessInfo.processInfo.environment["SPARK_INHERIT_COPY"])
+        let root = URL(fileURLWithPath:path).resolvingSymlinksInPath()
+        try #require(root.lastPathComponent.hasPrefix("spark2-inherit-") && root.deletingLastPathComponent().path == URL(fileURLWithPath:"/private/tmp").resolvingSymlinksInPath().path)
+        let local = try await LocalLibrary.load(LocalLibrary.scan(LibraryLocation(root.appendingPathComponent("library"))))
+        let data=try Data(contentsOf:root.appendingPathComponent("derived.json"))
+        let rows=try #require((JSONSerialization.jsonObject(with:data) as? [String:Any])?["docs"] as? [[String:Any]])
+        for (idx,row) in rows.enumerated() {
+            let prefs=try #require(UserDefaults(suiteName:"ReaderBlocks.\(UUID())"))
+            let ws=Workspace(local:local,defaults:prefs)
+            let name=try #require(row["path"] as? String)
+            let article=try #require(local.articles.first{$0.documents.contains{$0.path==name}})
+            let expected=try #require(row["expected"] as? String)
+            try #require(expected.wholeMatch(of:/[\p{Han}a-zA-Z ]+/) != nil)
+            ws.readingLanguage="both"
+            _ = try ws.importReading(JSONSerialization.data(withJSONObject:["docs":[row]]))
+            let saved=try #require(ws.savedSpots[article.id] as ReadingSpot?)
+            ws.open(article)
+            let reader = RichArticle(workspace:ws,article:article,library:local,style:.init(),green:false,night:false,jump:nil,
+                                     pdf:.constant(nil),external:.constant(nil),failed:.constant(false))
+            let c = reader.makeCoordinator()
+            let web = c.makeView()
+            web.frame = NSRect(x:0,y:0,width:820,height:580)
+            let window = NSWindow(contentRect:web.frame,styleMask:.borderless,backing:.buffered,defer:false)
+            window.isReleasedWhenClosed = false
+            window.contentView = web
+            defer { RichArticle.dismantleNSView(web,coordinator:c); window.close() }
+            for _ in 0..<200 {
+                if c.loaded { break }
+                try await Task.sleep(for:.milliseconds(25))
+            }
+            try #require(c.loaded)
+            let check = try await web.evaluateJavaScript("""
+            (()=>{
+              const p=parts[\(saved.part)],match=p.blocks.find(n=>n.textContent.includes('\(expected)'))
+              if(!match)return [-999]
+              const offsets=[]
+              for(const mode of ['both','zh','en','both']){
+                setLanguage(mode)
+                const el=counterparts.get(match.closest('.translation-hidden')) || match
+                offsets.push(Math.round(el.getBoundingClientRect().top))
+              }
+              return offsets
+            })()
+            """) as? [Int]
+            print("INHERIT blocks",idx,saved.tab ?? "-",saved.block,check ?? [])
+            #expect(check?.count==4 && check?.allSatisfy{abs($0)<=5}==true)
+        }
     }
 }

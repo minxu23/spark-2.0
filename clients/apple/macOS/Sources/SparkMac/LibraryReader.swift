@@ -41,7 +41,7 @@ struct LibraryReader: View {
                 }
             } else {
                 RichArticle(workspace: workspace, article: article, library: library, style: style,
-                            green: prefs.green, night: night, jump: workspace.readerJump,
+                            green: prefs.green, night: night, jump: workspace.readerJump, language: workspace.readingLanguage,
                             pdf: $pdf, external: $external, failed: $failed, media:$media)
             }
         }
@@ -129,6 +129,7 @@ struct RichArticle: NSViewRepresentable {
     let green: Bool
     let night: Bool
     let jump: ReaderJump?
+    var language: String = "zh"
     @Binding var pdf: PDFItem?
     @Binding var external: URL?
     @Binding var failed: Bool
@@ -182,6 +183,9 @@ struct RichArticle: NSViewRepresentable {
         let c = context.coordinator
         let changed = c.parent.style != style || c.parent.green != green || c.parent.night != night
         let target = c.parent.jump?.id != jump?.id ? jump?.target : nil
+        if c.parent.language != language {
+            view.callAsyncJavaScript("setLanguage(mode)",arguments:["mode":language],in:nil,in:.page,completionHandler:nil)
+        }
         c.parent = self
         if changed && c.loaded {
             view.callAsyncJavaScript("appearance(style)",arguments:["style":appearance],in:nil,in:.page,completionHandler:nil)
@@ -222,7 +226,7 @@ struct RichArticle: NSViewRepresentable {
             do {
                 let docs = try JSONSerialization.jsonObject(with: JSONEncoder().encode(article.documents))
                 let personal = article.documents.map { ws.journal?.marks($0.path) ?? [] }
-                var model: [String:Any] = ["title":article.title, "docs":docs, "style":parent.appearance, "remark":article.remark,
+                var model: [String:Any] = ["title":article.title, "kind":article.kind, "docs":docs, "style":parent.appearance, "remark":article.remark,
                     "personal":try JSONSerialization.jsonObject(with: JSONEncoder().encode(personal)),
                     "source":article.source + "　/　" + article.kind,
                     "tags":article.tags.map { "#" + $0 }.joined(separator:"　"),
@@ -256,6 +260,12 @@ struct RichArticle: NSViewRepresentable {
                 replyHandler(nil,"页面已关闭"); return
             }
             switch type {
+            case "revealTranslation":
+                ws.readingLanguage = "both"
+            case "bilingual":
+                ws.bilingualArticleID = event["available"] as? Bool == true ? article.id : nil
+                replyHandler(ws.readingLanguage,nil)
+                return
             case "saveMark":
                 guard let n = event["part"] as? Int, article.documents.indices.contains(n),
                       let payload = event["mark"] as? [String:Any],

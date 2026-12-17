@@ -1,0 +1,181 @@
+"""Spark v1. Require TLS outside loopback. Local uses direct dispatch without a socket."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+import signal
+import time
+import subprocess
+import threading
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler
+from . import transport
+
+from packages.foundation.workspace import DEFAULT_QUOTA, Problem, Workspace, require
+
+
+def worker(binary):
+    binary = Path(binary).resolve(strict=True)
+    require(binary.is_file() and os.access(binary, os.X_OK))
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "SPARK_EPISODE_MODEL") if k in os.environ}
+    env["SPARK_NO_BROWSER"] = "1"
+
+    class ProcessWorker:
+        def __call__(self, payload):
+            return self.run(payload, lambda: False)
+
+        def run(self, payload, cancelled):
+            require(not cancelled(), 409, "cancelled")
+            data = json.dumps(payload, ensure_ascii=False).encode()
+            deadline = time.monotonic() + 3600
+            with subprocess.Popen([binary, "--episode-worker"], env=env,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, start_new_session=True) as process:
+                try:
+                    while True:
+                        try:
+                            output, _ = process.communicate(data, timeout=0.25)
+                            break
+                        except subprocess.TimeoutExpired:
+                            data = None
+                            require(not cancelled() and time.monotonic() < deadline, 409, "interrupted")
+                finally:
+                    if process.poll() is None:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        process.wait()
+                require(process.returncode == 0)
+                return json.loads(output)
+    return ProcessWorker()
+
+
+class Session:
+    def __init__(self, workspace, token):
+        self.workspace = workspace
+        self.token = token
+        self.lock = threading.Lock()
+
+    def __call__(self, op, **data):
+        with self.lock:
+            require(self.token, 403, "closed")
+            return self.workspace.call(op, self.token, data)
+
+    def close(self):
+        with self.lock:
+            self.token = None
+
+
+@contextmanager
+def service(root, mode, *, initialize=False, execute=None, quota=DEFAULT_QUOTA):
+    root = Path(root)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    require(not root.is_symlink() and root.stat().st_uid == os.getuid()
+            and not root.stat().st_mode & 0o077, 403, "private_directory_required")
+    with (root / "service.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        db = root / "service.sqlite"
+        key = root / "owner.token"
+        if initialize:
+            require(not db.exists() and not key.exists(), 409, "already_initialized")
+            with open(key, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as out:
+                out.write(secrets.token_urlsafe(32))
+        require(key.is_file() and not key.is_symlink() and not key.stat().st_mode & 0o077
+                and (initialize or db.is_file()), 403, "missing_or_unsafe_state")
+        secret = key.read_text()
+        space = Workspace(db, mode, secret if initialize else None, enabled=bool(execute), quota=quota)
+        space.call("capabilities", secret, {})
+        space.recover()
+        stop = threading.Event()
+
+        def consume():
+            while not stop.is_set():
+                try:
+                    if not space.step(execute):
+                        stop.wait(0.25)
+                except sqlite3.Error:
+                    # This process holds the workspace lock and has only one consumer.
+                    while not stop.wait(0.5):
+                        try:
+                            space.recover()
+                            break
+                        except sqlite3.Error:
+                            continue
+
+        thread = threading.Thread(target=consume, daemon=True)
+        if execute:
+            thread.start()
+        session = Session(space, secret)
+        try:
+            yield session
+        finally:
+            session.close()
+            stop.set()
+            if execute:
+                thread.join()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(10)
+
+    def do_POST(self):
+        try:
+            require(self.path.startswith("/v1/"), 400, "unsupported_version")
+            auth = self.headers.get("Authorization", "")
+            require(auth.startswith("Bearer "), 401, "missing_token")
+            require(self.headers.get_content_type() == "application/json", 415, "expected_json")
+            size = int(self.headers.get("Content-Length", -1))
+            require(0 < size <= 16_777_216 and "Transfer-Encoding" not in self.headers, 413, "bad_size")
+            raw = self.rfile.read(size)
+            require(len(raw) == size)
+            body = json.loads(raw.decode())
+            # Reject escaped unpaired surrogates before binding values to SQLite.
+            json.dumps(body, ensure_ascii=False, allow_nan=False).encode()
+            status, result = 200, self.server.space.call(self.path[4:], auth[7:], body)
+        except Problem as exc:
+            status, result = exc.code, {"error": exc.reason}
+        except (ValueError, RecursionError, TimeoutError):
+            status, result = 400, {"error": "invalid_request"}
+        except Exception:
+            status, result = 500, {"error": "internal"}
+        content = json.dumps(result, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+
+
+def listener(space, port, **options):
+    return transport.create(space, Handler, port, **options)
+
+
+def main(mode):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--state", required=True)
+    parser.add_argument("--init", action="store_true")
+    parser.add_argument("--port", type=int, default=0)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--cert")
+    parser.add_argument("--key")
+    parser.add_argument("--quota", type=int, default=DEFAULT_QUOTA)
+    parser.add_argument("--worker")
+    args = parser.parse_args()
+    execute = worker(args.worker) if args.worker else None
+    with service(args.state, mode, initialize=args.init, execute=execute, quota=args.quota) as session:
+        with listener(session.workspace, args.port, host=args.host, cert=args.cert, key=args.key) as server:
+            print(mode, server.server_address, flush=True)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass

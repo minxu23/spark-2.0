@@ -112,7 +112,7 @@ struct ContinueReading: View {
     var compact = false
     @Environment(ReaderPreferences.self) private var prefs
     var body: some View {
-        let article = workspace.resumeArticle
+        let article = workspace.continuation ?? workspace.resumeArticle
         let progress = workspace.progress[article.id] ?? 0
         Button {
             workspace.open(article, paragraph: workspace.readPositions[article.id] ?? (article.id == "grid" ? 1 : 0))

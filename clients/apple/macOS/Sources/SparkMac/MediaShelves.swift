@@ -6,10 +6,10 @@ extension ShelfPage {
         let topics = topicsForShelf(all)
         let names = orderedUnique(items.map(\.showName))
         let resume = view.mode=="首页" && !view.filtered && ws.shelfQuery.isEmpty
-        let active = resume ? (items.first { $0.id==catalog.audio.active && $0.track(ws.local) != nil } ?? items.first { $0.track(ws.local) != nil }) : nil
+        let active = resume ? catalog.featuredEpisode(items,library:ws.local,history:ws.recentlyRead,spots:ws.savedSpots) : nil
         let selected = groups[view.source]?.first
         let list = items.filter { $0.id != active?.id }
-        let pins = catalog.shows.compactMap { groups[$0]?.first }
+        let pins = (catalog.shows.isEmpty ? Array(names.prefix(4)) : catalog.shows).compactMap { groups[$0]?.first }
         return Group {
             if selected==nil && view.mode=="节目" {
                 scrolling {
@@ -48,7 +48,7 @@ extension ShelfPage {
                             }
                         }.padding(.bottom,32)
                     } else if let active {
-                        heading(catalog.audio.active==active.id ? "接着听":"开始收听"){MaterialButton(workspace:ws,article:active)}
+                        heading(active.track(ws.local) != nil ? (catalog.audio.active==active.id ? "接着听":"开始收听") : (ws.savedSpots[active.id]?.canResume != true ? "最新一期":"接着读")){MaterialButton(workspace:ws,article:active)}
                         PodcastFeature(ws:ws,x:active,width:width).padding(.top,22).padding(.bottom,26)
                     } else if !resume {
                         HStack {
@@ -57,16 +57,18 @@ extension ShelfPage {
                             choice("全部主题",topics,\.group)
                         }.padding(.bottom,18)
                     }
+                    if !list.isEmpty || active==nil {
                     heading(resume ? "最近更新" : "\(list.count) 期单集"){
                         if resume && width>=770 { link("全部单集"){change { $0.mode="单集" }} }
                         else { link("节目目录"){change { $0.source="";$0.mode="节目" };catalog.parent=nil} }
                     }
                     ForEach(Array(list.prefix(view.limit))) { x in details(x).id(x.id) }
-                    if active==nil || !list.isEmpty { more(list.count,"期") }
+                    more(list.count,"期")
+                    }
                 } rail:{
                     heading("我的节目"){link("全部 \(groups.count) 档　›"){change { $0.source="";$0.mode="节目" };catalog.parent=nil}}
                     HStack {
-                        Text("固定节目").font(.system(size:12)).foregroundStyle(Theme.muted)
+                        Text(catalog.shows.isEmpty ? "近期更新" : "固定节目").font(.system(size:12)).foregroundStyle(Theme.muted)
                         Spacer()
                         link("管理"){ catalog.directory=true }
                     }.padding(.top,8).padding(.bottom,5)

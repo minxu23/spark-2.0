@@ -69,6 +69,7 @@ struct SparkLibraryFormat {
                 if !paths.isEmpty {
                     let entry = row["entry"] as? [String:Any] ?? [:]
                     var metadata = ShelfMetadata(entry.compactMapValues { $0 as? String })
+                    if metadata.feedID.isEmpty {metadata.feedID=entry["id"] as? String ?? ""}
                     metadata.supplement(ShelfMetadata(row.compactMapValues { $0 as? String }))
                     metadata.supplement(ShelfMetadata(manifest.compactMapValues { $0 as? String }))
                     groups.append(Group(kind: kind, source: (directory as NSString).lastPathComponent,
@@ -117,14 +118,15 @@ struct SparkLibraryFormat {
             byPath[path] = note
         }
         var result: [Article] = []
-        // 没有清单时只匹配同一来源、同一天、同名且角色唯一的文稿。
+        // 没有清单时只匹配同一来源、同日期或会议场次、同名且角色唯一的文稿。
         let roles = ["notes":"小结","speech":"整理稿","transcripts":"文字记录"]
         let claimed = Set(groups.flatMap { $0.paths.map(\.0) })
         var versions: [String:[(String,String)]] = [:]
         for path in byPath.keys where !claimed.contains(path) {
             let bits = path.components(separatedBy:"/")
             guard bits.count >= 3, let role = roles[bits[bits.count-2]],
-                  let file = bits.last, let match = file.firstMatch(of: /^(\d{8})[ _]+(.+)\.md$/) else { continue }
+                  let file = bits.last, let match = file.firstMatch(of: /^(\d{8}|\d{3})[ _]+(.+)\.md$/),
+                  match.1.count == 8 || bits.contains("会议") else { continue }
             let key = (Array(bits.dropLast(2)) + [String(match.1)+"_"+String(match.2)]).joined(separator:"/")
             versions[key,default:[]].append((path,role))
         }
@@ -134,6 +136,22 @@ struct SparkLibraryFormat {
             let sorted = paths.sorted { order.firstIndex(of:$0.1)! < order.firstIndex(of:$1.1)! }
             let bits = sorted[0].0.components(separatedBy:"/")
             let kind = bits.contains("会议") ? "会议" : "播客"
+            // Require explicit companion references as well as filename agreement.
+            guard sorted.contains(where: { origin, _ in
+                guard let raw = byPath[origin]?.originals[origin] else {return false}
+                return sorted.allSatisfy { path, _ in
+                    if path == origin { return true }
+                    let parent = (path as NSString).deletingLastPathComponent
+                    let folder = (parent as NSString).lastPathComponent
+                    let name = (path as NSString).lastPathComponent
+                    let short = name.replacing(/^(\d{8}|\d{3})[ _]+/, with:"")
+                    let candidates = byPath[parent + "/" + short] == nil ? [name, short] : [name]
+                    return candidates.contains {
+                        let target = "../" + folder + "/" + $0
+                        return raw.contains("](<" + target + ">)") || raw.contains("](" + target + ")")
+                    }
+                }
+            }) else { continue }
             fallback.append(Group(kind:kind,source:bits[bits.count-3],paths:sorted))
         }
         for group in groups + fallback {

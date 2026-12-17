@@ -8,7 +8,7 @@ extension ShelfPage {
         let remaining = all.filter { !catalog.seen.contains($0.id) }
         let groups = Dictionary(grouping:remaining,by:\.shelfSubject)
         let names = orderedUnique(all.map(\.source))
-        let pins = catalog.feeds.filter { names.contains($0) }
+        let pins = (catalog.feeds.isEmpty ? Array(names.prefix(5)) : catalog.feeds).filter { names.contains($0) }
         return columns {
             if view.filtered || width<770 {
                 HStack {
@@ -46,7 +46,7 @@ extension ShelfPage {
                 }
             }
             HStack {
-                Text("固定来源").font(.system(size:12)).foregroundStyle(Theme.muted)
+                Text(catalog.feeds.isEmpty ? "近期更新" : "固定来源").font(.system(size:12)).foregroundStyle(Theme.muted)
                 Spacer()
                 link("管理"){ catalog.directory=true }
             }.padding(.top,14).padding(.leading,9)
@@ -64,7 +64,7 @@ extension ShelfPage {
             return (a.meta.collected ?? a.modified ?? .distantPast) > (b.meta.collected ?? b.modified ?? .distantPast)
         }
         let groups = Dictionary(grouping:all,by:\.shelfSubject)
-        let resume = ws.recentlyRead.lazy.compactMap { id in all.first { $0.id==id } }.first ?? all.first { ws.noted($0) }
+        let resume = ws.recentlyRead.lazy.compactMap { id in all.first { $0.id==id } }.first ?? all.first { !ws.extracts($0).isEmpty }
         return columns {
             heading("研究论文","\(items.count) 篇"){
                 link(view.orderByYear ? "发表年份 ↓":"收录时间 ↓"){change { $0.orderByYear.toggle() }}
@@ -89,7 +89,10 @@ extension ShelfPage {
             if let resume {
                 rule.padding(.vertical,22)
                 Text(ws.recentlyRead.contains(resume.id) ? "接着读":"精读笔记").font(.headline)
-                Button { ws.open(resume) } label:{
+                Button {
+                    if !ws.recentlyRead.contains(resume.id),let note=ws.extracts(resume).first { ws.cite(resume,note) }
+                    else { ws.open(resume) }
+                } label:{
                     VStack(alignment:.leading,spacing:6) {
                         Text(resume.title).font(.system(size:14,weight:.semibold)).lineLimit(2)
                         Text(ws.extracts(resume).first?.text ?? (resume.remark.isEmpty ? resume.summary:resume.remark))

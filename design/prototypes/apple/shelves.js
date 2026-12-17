@@ -1,7 +1,7 @@
 const $=s=>document.querySelector(s)
 const icon=(name,w=18)=>`<svg width="${w}" height="${w}" viewBox="0 0 24 24" aria-hidden="true" fill="${name==='spark'?'currentColor':'none'}" stroke="${name==='spark'?'none':'currentColor'}" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round"><path d="${SparkDesign.paths[name]}"/></svg>`
 const btn=(doit,text,cls='',label='')=>`<button data-do="${doit}" class="${cls}" ${label?'aria-label="'+label+'" title="'+label+'"':''}>${text}</button>`
-const tabs=['全部','星标','稍后再读','剪藏','论文','会议','播客','信息','随手记','简报','报告']
+const tabs=['全部','剪藏','随手记','播客','会议','论文','信息','简报']
 const shows=['声东击西','硅谷 101','知行小酒馆','科技早知道','忽左忽右','无人知晓']
 const colors=['#224967','#b64932','#27564d','#554d79','#e1b865','#323437']
 function art(i,size){
@@ -106,7 +106,7 @@ function display(items,list){
  if(tab==='简报')return col(between('十二月　<small>2026</small>')+(items.map(x=>'<div class="note"><div class="line"><span class="topic">'+x.date+'</span><small>'+x.s+'</small></div><div class="between"><div><h2 style="margin-top:10px">'+btn('open:'+x.id,x.t)+'</h2><p>'+x.p+'</p></div>'+plus(x)+'</div></div>').join('')||rows),'<div class="rail"><h3>按日浏览</h3>'+list.map(x=>btn('open:'+x.id,x.date+'　'+x.s)).join('')+'</div>')
  if(['随手记','报告','剪藏'].includes(tab))return col(between(tab+'　<small>'+items.length+' 篇</small>')+(items.map(x=>'<div class="note"><div class="between"><small>'+x.s+'　·　'+x.date+'</small><small>'+x.extra+'</small></div><h2 style="margin-top:10px">'+btn('open:'+x.id,x.t)+'</h2><div class="between"><p>'+x.p+'</p>'+plus(x)+'</div></div>').join('')||rows))
  if(tab==='复盘'&&!items.length)return '<div class="empty">还没有选材。　'+link('tab:全部','回书架选材')+'</div>'
- return col(between(source||tab+'　<small>'+items.length+' 篇</small>',source?link('source:','返回全部'):'')+rows+more(items),tab==='全部'?'<div class="rail"><h3>按内容浏览</h3>'+tabs.slice(3).map(t=>btn('tab:'+t,t+'<small>'+byKind(t).length+'</small>')).join('')+'</div>':rail(list))
+ return col(between(source||tab+'　<small>'+items.length+' 篇</small>',source?link('source:','返回全部'):'')+rows+more(items),tab==='全部'?'<div class="rail"><h3>按内容浏览</h3>'+tabs.slice(1).map(t=>btn('tab:'+t,t+'<small>'+byKind(t).length+'</small>')).join('')+'</div>':rail(list))
 }
 let visible=[]
 function draw(){
@@ -135,7 +135,7 @@ function detail(x){
 function clear(){resetMedia();resetResearch();source='';unread=false;mode='精选';$('input').value=''}
 function route(){
  const val=decodeURIComponent(location.hash.slice(1))
- tab=[...tabs,'最近阅读','复盘','今天'].includes(val)?val:'播客'
+ tab=[...tabs,'星标','稍后再读','报告','最近阅读','复盘','今天'].includes(val)?val:'播客'
  stop();clear();draw();$('#scroll').scrollTop=0
 }
 function toggle(set,i){if(set.has(i))set.delete(i);else set.add(i)}

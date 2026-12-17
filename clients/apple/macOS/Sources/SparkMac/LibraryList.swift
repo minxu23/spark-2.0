@@ -31,8 +31,11 @@ struct LibraryList: View {
                         HStack(spacing: 12) {
                             ToolbarIcon(symbol: "magnifyingglass")
                             TextField("", text: $workspace.shelfQuery, prompt: Text(ShelfPage.prompt(workspace.libraryScope)).foregroundColor(Theme.muted))
-                                .accessibilityLabel("搜索标题、正文或关键词")
                                 .textFieldStyle(.plain).focused($searching)
+                                .accessibilityElement(children: .contain)
+                                .accessibilityLabel(ShelfPage.prompt(workspace.libraryScope))
+                                .accessibilityIdentifier("library.search")
+                                .accessibilityHint("按 Command K 搜索，按 Escape 清除或离开搜索")
                                 .onExitCommand {
                                     if workspace.shelfQuery.isEmpty { searching = false }
                                     else { workspace.shelfQuery = "" }
@@ -106,6 +109,9 @@ struct LibraryList: View {
                                         }.id(article.id)
                                     } else {
                                         ResultRow(workspace: workspace, article: article, picking: true).id(article.id)
+                                            .contextMenu {
+                                                ShelfFlags(ws: workspace, x: article)
+                                            }
                                     }
                                 }
                             }.scrollTargetLayout()
@@ -208,22 +214,31 @@ struct LibraryResults<Content: View>: View {
     private struct Key: Equatable {
         let generation: UUID
         let text: String
+        let change: UUID?
     }
 
     var body: some View {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if let library = workspace.local, !text.isEmpty {
-            let key = Key(generation: library.generation, text: text)
+            let key = Key(generation: library.generation, text: text, change:workspace.jobs?.organization.history.first?.id)
             Group {
                 if let result, result.0 == key { content(result.1) }
                 else { ProgressView("正在搜索…").controlSize(.small).padding() }
             }
             .task(id: key) {
-                guard let matches = try? await library.matching(text), !Task.isCancelled else { return }
-                result = (key, matches)
+                guard let rows = try? await workspace.libraryMatches(text,in:library), !Task.isCancelled else {return}
+                result = (key,rows)
             }
         } else {
             content(text.isEmpty ? workspace.articles : workspace.articles.filter { $0.matches(text) })
         }
+    }
+}
+
+extension Workspace {
+    func libraryMatches(_ text:String,in library:LocalLibrary) async throws -> [Article] {
+        let ids=Set(try await library.matching(text).map(\.id))
+        try Task.checkCancellation()
+        return articles.filter { ids.contains($0.id) || $0.tags.contains(where:{$0.localizedCaseInsensitiveContains(text)}) }
     }
 }

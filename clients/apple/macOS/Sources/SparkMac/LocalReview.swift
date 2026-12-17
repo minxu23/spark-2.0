@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-struct ReviewExtract: Sendable {
+struct ReviewExtract: Sendable, Codable {
     var part = 0
     let text: String
     var comment = ""
@@ -68,6 +68,7 @@ struct LocalReview: View {
     let workspace: Workspace
     @Environment(ReaderPreferences.self) private var prefs
     @State private var copied = false
+    @State private var expanded=Set<String>()
     var body: some View {
         let items = workspace.selectedMaterials
         let groups = items.map { workspace.extracts($0) }
@@ -109,6 +110,8 @@ struct LocalReview: View {
                         MaterialButton(workspace:workspace,article:item)
                     }
                     Text(item.summary).foregroundStyle(Theme.muted).lineLimit(2)
+                    if !groups[i].isEmpty {
+                    DisclosureGroup("查看 \(groups[i].count) 条摘录",isExpanded:Binding(get:{expanded.contains(item.id)},set:{ if $0 {expanded.insert(item.id)} else {expanded.remove(item.id)} })) {
                     ForEach(groups[i].indices,id:\.self) { j in
                         let entry = groups[i][j]
                         Button { workspace.cite(item,entry) } label: {
@@ -117,7 +120,9 @@ struct LocalReview: View {
                                 Text(entry.text).lineLimit(6).lineSpacing(4)
                                 if !entry.comment.isEmpty { Text(entry.comment).foregroundStyle(Theme.muted) }
                             }.multilineTextAlignment(.leading).frame(maxWidth:.infinity,alignment:.leading)
-                        }.buttonStyle(.plain).help("返回原文")
+                        }.buttonStyle(.plain).help("返回原文").padding(.vertical,8)
+                    }
+                    }
                     }
                 }
                 Button("继续选择资料") { workspace.go(.library) }.buttonStyle(.link)

@@ -21,7 +21,7 @@ import Testing
         #expect(ws.filteredShelf(lib.articles).first?.kind == "播客")
         ws.libraryScope = "星标"
         #expect(ws.filteredShelf(lib.articles).map(\.kind) == ["剪藏"])
-        #expect(Article.shelfTabs[1] == "星标")
+        #expect(Set(Article.shelfTabs).isDisjoint(with: ["星标", "稍后再读", "报告"]))
     }
     @Test @MainActor func dynamicPage() async throws {
         let page = try await WebCapture().capture(URL(string:"https://example.org/")!, fixture:"""

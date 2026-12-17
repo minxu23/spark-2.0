@@ -70,7 +70,7 @@ if (q.has('mac')) {
   const title=(on?'移出复盘':'加入复盘')+' · '+data[i][2]
   return '<button class="pick" aria-label="'+title+'" title="'+title+'" aria-pressed="'+on+'" onclick="shelfPick('+i+')">'+(on?'✓':icon('收录',16))+'</button>'
  }
- const kinds=['全部','星标','稍后再读','剪藏','论文','会议','播客','信息','随手记','简报','报告']
+ const kinds=['全部','剪藏','随手记','播客','会议','论文','信息','简报']
  rowContext=i=>[team.group(i)==='shared'?team.caption(i):'',!writable(locationOf(i))?'离线副本':''].filter(Boolean).join(' · ')
  const filterSummary=()=>[audience!=='all'&&team.labels[audience],place!=='all'&&locations[place]].filter(Boolean).join(' · ')
  function categoryBar(){

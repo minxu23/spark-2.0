@@ -14,6 +14,7 @@ enum Theme {
     static let cloud = Color(red: 240/255, green: 238/255, blue: 233/255)
     static let night = Color(red: 32/255, green: 34/255, blue: 39/255)
     static let green = adaptive(0x006E48, 0x74DEB1)
+    static let languageSelection = adaptive(0xFEFDFB, 0x42454B)
     static let paper = adaptive(0xF0EEE9, 0x202227)
     static let sidebar = adaptive(0xE6E4DE, 0x191B20)
     static let ink = adaptive(0x292A28, 0xEBEBEE)

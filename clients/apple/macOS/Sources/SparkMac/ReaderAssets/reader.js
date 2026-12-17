@@ -11,6 +11,10 @@ let active, ready = false
 function jump(id) {
   const target = document.getElementById(id)
   if (!target) return
+  if (target.closest('.translation-hidden')) {
+    setLanguage('both')
+    bridge({type:'revealTranslation'})
+  }
   target.scrollIntoView({block:'center'})
   active?.classList.remove('focused')
   target.classList.add('focused')
@@ -176,19 +180,109 @@ function renderPart(doc,part) {
 function blocks(root) {
   return [...root.querySelectorAll(':scope > :not(ul,ol,.part,.attachment),li:not(.footnotes li)')]
 }
+// Keep the original DOM order and block indices for saved marks and Spark 1.0 positions.
+const counterparts = new WeakMap()
+function technicalLabel(str) {
+  return str.trim().replace(/^the\s+/i,'').replace(/,\s*~\s*/g,',').replace(/\s/g,'')
+}
+function translations(root,speech=false) {
+  const children = [...root.children]
+  const heading = speech ? /^(演讲稿|整理稿|正文)$/ : /^(原文|正文)$/
+  const start = children.findIndex(e=>e.matches('h2') && heading.test(e.textContent.trim()))
+  const pairs = []
+  let total = 0
+  for (let i=start+1;i<children.length;i++) {
+    const a=children[i], b=children[i+1]
+    if (a.matches('h2') && (children[start]?.textContent.trim()==='原文' ||
+        /^(读后感|参考文献|注释|相关链接)$/.test(a.textContent.trim()))) break
+    if (!a.matches('p,ol,ul,blockquote,h1,h2,h3,h4,h5,h6') || a.matches('.part,.footnotes')) continue
+    const text=speech ? a.textContent.trim().replace(/^[^:：\n]{1,50}[:：]\s*/, '') : a.textContent.trim()
+    if (!text || text==='阅读原文') continue
+    const han=(text.match(/\p{Script=Han}/gu)||[]).length
+    if (!/[a-zA-Z]/.test(text) || han*5>text.length) continue
+    if (a.matches('p,ol,ul')) total++
+    if (!b?.matches('blockquote')) continue
+    // Some translated technical texts repeat formulas verbatim. Pair those only in a bilingual document.
+    if (!/\p{Script=Han}/u.test(b.textContent) &&
+        technicalLabel(text)!==technicalLabel(b.textContent)) continue
+    pairs.push([a,b])
+    i++
+  }
+  if (!pairs.some(([,b])=>/\p{Script=Han}/u.test(b.textContent)) || (!speech && (pairs.length===1 ? (start<0 || total!==1) : pairs.length<total*.3))) return []
+  for (const [a,b] of pairs) {
+    a.lang='en'; b.lang='zh'
+    a.classList.add('original-en'); b.classList.add('translated-zh')
+    counterparts.set(a,b); counterparts.set(b,a)
+  }
+  return pairs
+}
+// A pair occupies one position in the article, regardless of how many languages are visible.
+let readingLength=0
+const spans=new WeakMap()
+function indexPositions() {
+  if (!parts.some(p=>p.pairs.length)) return
+  const ranges=new WeakMap()
+  for(const p of parts) {
+    p.start=readingLength
+    for(const [original] of p.pairs) {
+      if(!original.matches('ol,ul')) continue
+      const entries=[...original.querySelectorAll('li')]
+      entries.forEach((li,i)=>spans.set(li,{index:i,count:entries.length}))
+    }
+    p.positions=p.blocks.map(el=>{
+      const segment=el.closest('.original-en,.translated-zh') || el
+      const key=segment.matches('.translated-zh') ? counterparts.get(segment) : segment
+      if (!ranges.has(key)) {
+        const length=Math.max(24,key.textContent.trim().length)
+        ranges.set(key,{start:readingLength,length})
+        readingLength+=length
+      }
+      return ranges.get(key)
+    })
+  }
+}
+let languageAnchor
+function setLanguage(mode) {
+  if (!['en','zh','both'].includes(mode)) return
+  // A translation and its original have different block IDs. Preserve the initiating
+  // side when switching back to both, until the reader actually changes position.
+  const pos=ready && scrollY>0 ? (languageAnchor?.y===scrollY ? languageAnchor.position : spot()) : null
+  if (ready && !tools.querySelector('textarea')) {
+    closeTools()
+    getSelection().removeAllRanges()
+  }
+  document.documentElement.dataset.language=mode
+  for (const p of parts) {
+    for (const [a,b] of p.pairs || []) {
+      a.classList.toggle('translation-hidden',mode==='zh')
+      b.classList.toggle('translation-hidden',mode==='en')
+    }
+    p.visible=p.blocks.map((node,index)=>({node,index})).filter(x=>!x.node.closest('.translation-hidden'))
+  }
+  if (pos) restore(pos)
+  languageAnchor=pos ? {position:pos,y:scrollY} : null
+}
 function spot() {
   const part = Math.max(0,parts.findLastIndex(s=>s.root.getBoundingClientRect().top<=5))
-  const list=parts[part].blocks
+  const list=parts[part].visible
   let low=0, high=list.length
   while(low<high) {
     const middle=(low+high)>>1
-    if(list[middle].getBoundingClientRect().top<=5) low=middle+1
+    if(list[middle].node.getBoundingClientRect().top<=5) low=middle+1
     else high=middle
   }
-  const block = low-1, rect=list[block]?.getBoundingClientRect()
+  const block = list[low-1]?.index ?? -1, rect=list[low-1]?.node.getBoundingClientRect()
   const extent = document.documentElement.scrollHeight-innerHeight
-  const percent=extent>0 ? Math.min(100,Math.max(0,Math.round(scrollY*100/extent))) : 0
-  return {type:'position',part,block,percent,offset:rect ? Math.max(0,-rect.top/Math.max(rect.height,1)):0}
+  let percent=extent>0 ? Math.min(100,Math.max(0,Math.round(scrollY*100/extent))) : 0
+  const offset=rect ? Math.min(1,Math.max(0,-rect.top/Math.max(rect.height,1))):0
+  if (readingLength && extent>0) {
+    const range=parts[part].positions[block]
+    const span=spans.get(parts[part].blocks[block])
+    const fraction=span ? (span.index+offset)/span.count : offset
+    const units=range ? range.start + range.length*fraction : parts[part].start
+    percent=scrollY>=extent-1 ? 100 : Math.min(99,Math.round(units*100/readingLength))
+  }
+  return {type:'position',part,block,percent,offset}
 }
 function restore(pos) {
   if(!pos || !parts[pos.part]) return
@@ -201,6 +295,12 @@ function restore(pos) {
     while(nodes[0]?.matches('ul>li') && /^[^：:]{1,12}[：:]/.test(nodes[0].textContent.trim())) nodes.shift()
     if(nodes[0]?.matches('h1,h2,h3,h4,h5,h6') &&
        ['演讲稿','文字记录','整理稿','正文','内容总结','大会总结','节目总结'].includes(nodes[0].textContent.trim())) nodes.shift()
+    if (parts[pos.part].clipTitle) {
+      const normalized=s=>s.replace(/[\s*_“”"'‘’]/gu,'').toLowerCase()
+      const title=normalized(parts[pos.part].clipTitle)
+      const repeated=nodes.findIndex(e=>e.matches('h2') && normalized(e.textContent)===title)
+      if (repeated>=0) nodes.splice(repeated,nodes[repeated+1]?.matches('blockquote:has(> :is(h1,h2,h3,h4,h5,h6))') ? 2 : 1)
+    }
     if(pos.tab==='paperBody') {
       const body=nodes.findIndex(e=>e.matches('h2') && e.textContent.trim()==='正文')
       if(body>=0) nodes=nodes.slice(body+1)
@@ -208,8 +308,20 @@ function restore(pos) {
   }
   const block = nodes[pos.block]
   if(!block) return
-  const rect = block.getBoundingClientRect()
-  scrollTo(0,scrollY+rect.top+rect.height*pos.offset)
+  const paired=counterparts.get(block.closest('.translation-hidden'))
+  let visible=paired || block, fraction=pos.offset || 0
+  const span=spans.get(block)
+  if(paired && span) fraction=(span.index+fraction)/span.count
+  if(paired?.matches('ol,ul')) {
+    const items=paired.querySelectorAll('li')
+    if(items.length) {
+      const position=fraction*items.length, index=Math.min(items.length-1,Math.floor(position))
+      visible=items[index]
+      fraction=position-index
+    }
+  }
+  const rect = visible.getBoundingClientRect()
+  scrollTo(0,scrollY+rect.top+rect.height*fraction)
 }
 async function showArticle(model) {
   appearance(model.style)
@@ -231,23 +343,48 @@ async function showArticle(model) {
   await Promise.allSettled(parts.flatMap(p=>p.loads))
   await Promise.allSettled([...document.images].map(img=>img.decode()))
   await document.fonts.ready
-  for(const p of parts) p.blocks=blocks(p.root)
+  for(const [index,p] of parts.entries()) {
+    p.blocks=blocks(p.root)
+    if (model.kind==='剪藏' || model.kind==='信息') p.clipTitle=model.title
+    p.pairs=translations(p.root,model.docs[index].path?.split('/').includes('speech'))
+  }
+  indexPositions()
+  const available=parts.some(p=>p.pairs.length>0)
+  const preference=await bridge({type:'bilingual',available})
+  setLanguage(available ? preference : 'both')
   model.personal.forEach((entries,i)=>entries.forEach(mark=>applyMark(mark,i)))
   await bridge({type:'notes',notes})
   if (model.citation) {
     const {part,target,quote,index,total} = model.citation
+    if (target==='evidence') {
+      const normalize=s=>s.replace(/!\[(.*?)\]\(.*?\)/g,'').replace(/\[(.*?)\]\(.*?\)/g,'$1').replace(/[^\p{L}\p{N}]/gu,'').toLowerCase()
+      const needle=normalize(quote)
+      const matches=(parts[part]?.blocks || []).filter(node=>needle && normalize(node.textContent)===needle)
+      if(matches.length===1) {
+        const node=matches[0]
+        if(!node.id)node.id='spark-evidence-'+part
+        jump(node.id)
+      } else header.append(make('div','未能唯一定位引用，请核对原文。','message'))
+    } else {
     const hits = [...(parts[part]?.root.querySelectorAll('mark') || [])].filter(e=>e.dataset.quote===quote)
     const id = target === 'reflection' ? 'reflection-'+part : target || (hits.length===total && hits[index]?.id)
     if (id && document.getElementById(id)) jump(id)
     else header.append(make('div','原文位置已变化，请核对笔记。','message'))
+    }
   } else if(!scrollY) restore(model.saved)
   let lastSent=0, pending=0
-  const send=()=>{lastSent=Date.now();bridge(spot())}
+  const send=()=>{pending=0;lastSent=Date.now();bridge(spot())}
   window.addEventListener('scroll',()=>{
     if (!ready) return
     clearTimeout(pending)
     if (Date.now()-lastSent>300) send()
     else pending=setTimeout(send,120)
+  },{passive:true})
+  window.addEventListener('scrollend',()=>{
+    if (!ready || !pending) return
+    clearTimeout(pending)
+    pending=0
+    send()
   },{passive:true})
   ready=true
   if (!model.saved) await bridge(spot())

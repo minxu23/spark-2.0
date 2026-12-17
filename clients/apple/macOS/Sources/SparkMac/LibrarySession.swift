@@ -21,6 +21,15 @@ final class LibrarySession {
     func restore() {
         guard !started else { return }
         started = true
+        #if DEBUG
+        if ReaderPreferences.preview,CommandLine.arguments.contains("--sample-shelves") {
+            workspace.go(.library)
+            if let kind=CommandLine.arguments.last,ShelfCatalog.kinds.contains(kind) {
+                workspace.libraryScope=kind
+            }
+            return
+        }
+        #endif
         guard !ReaderPreferences.preview, let data = defaults?.data(forKey: Self.key),
               let location = try? JSONDecoder().decode(LibraryLocation.self, from: data) else { return }
         inspect(location.folder, expected: location)
@@ -73,12 +82,15 @@ final class LibrarySession {
     private func activate(_ preview: LibraryPreview) async throws {
         try Task.checkCancellation()
         phase = .loading
-        let library = try await LocalLibrary.load(preview)
+        let cache = defaults === UserDefaults.standard && !ReaderPreferences.preview
+            ? FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask).first?.appendingPathComponent("Spark2/Index") : nil
+        let library = try await LocalLibrary.load(preview,replacing:workspace.local,cacheDirectory:cache)
         try Task.checkCancellation()
         let saved = try JSONEncoder().encode(library.location)
         if workspace.local?.location == library.location {
             workspace.reload(library)
         } else {
+            workspace.jobs?.stopService()
             workspace = Workspace(local: library, defaults: defaults)
         }
         if welcome { workspace.go(.today) }
@@ -88,6 +100,7 @@ final class LibrarySession {
     }
 
     func refresh() {
+        guard workspace.jobs?.busy != true else {return}
         guard let current = workspace.local, !busy else { return }
         inspect(current.location.folder, expected: current.location)
     }
@@ -109,6 +122,7 @@ final class LibrarySession {
         cancel()
         defaults?.removeObject(forKey: Self.key)
         welcome = false
+        workspace.jobs?.stopService()
         workspace = Workspace()
     }
 
@@ -125,11 +139,15 @@ struct LibraryCommands: Commands {
     @FocusedValue(\.librarySession) private var session
     var body: some Commands {
         CommandGroup(after: .newItem) {
+            Button("新建随手记"){session?.workspace.tools("收录")}
+                .keyboardShortcut("n",modifiers:[.command,.shift]).disabled(session?.workspace.local==nil)
+            Button("管理订阅"){session?.workspace.tools("订阅")}
+                .keyboardShortcut("u",modifiers:[.command,.shift]).disabled(session?.workspace.local==nil)
             Button("资料库起始页") { session?.returnToStart() }.disabled(session?.busy != false)
             Button("打开资料库…") { session?.choose() }
                 .keyboardShortcut("o").disabled(session?.busy != false)
             Button("刷新资料库") { session?.refresh() }
-                .keyboardShortcut("r").disabled(session?.workspace.local == nil || session?.busy != false)
+                .keyboardShortcut("r").disabled(session?.workspace.local == nil || session?.workspace.jobs?.busy == true || session?.busy != false)
         }
     }
 }
@@ -162,7 +180,7 @@ struct LibraryDialog: View {
             case .scanning, .loading:
                 HStack(spacing: 14) {
                     ProgressView().controlSize(.small)
-                    if case .loading = session.phase { Text("正在建立本机索引…") }
+                    if case .loading = session.phase { Text("正在核对资料库变动…") }
                     else { Text("正在检查文件夹…") }
                     Spacer()
                     Button("取消") { session.cancel() }.keyboardShortcut(.cancelAction)

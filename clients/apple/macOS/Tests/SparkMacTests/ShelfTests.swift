@@ -37,7 +37,33 @@ import AppKit
         #expect(committed==1540)
     }
 
+    @Test func podcastWithoutHistory() {
+        let ws=Workspace()
+        let shows=(0..<8).map { i in
+            Article(id:"legacy-\(i)",kind:"播客",source:"播客/独立节目\(i)/notes",title:"第\(i)期",summary:"摘要",sections:[])
+        }
+        let catalog=ws.catalog
+        catalog.refresh(shows)
+        let variants=shows.map { ShowArt.variantIndex($0.showName,catalog:catalog) }
+        #expect(Set(variants).count==shows.count)
+        let fresh=ShelfCatalog()
+        let seeded=ShowArt.names.enumerated().map { i,name in
+            Article(id:"base-\(i)",kind:"播客",source:name,title:"一期",summary:"",sections:[])
+        }
+        fresh.refresh(seeded+shows)
+        #expect(ShowArt.variantIndex(shows[0].showName,catalog:fresh)==6)
+        #expect(catalog.featuredEpisode(shows,library:nil,history:[],spots:[:])?.id==shows[0].id)
+        let older=shows[4].id
+        #expect(catalog.featuredEpisode(shows,library:nil,history:[older],spots:[older:.init(part:0,block:4,percent:22)])?.id==older)
+        #expect(catalog.featuredEpisode(shows,library:nil,history:[older],spots:[older:.init(part:0,block:4,percent:100)])?.id==shows[0].id)
+        let meta=ShelfMetadata(["时长":"50:17","播出":"2026-11-09","链接":"https://example.org/episode"])
+        #expect(meta.seconds==3017 && meta.published != nil && meta.episodeURL != nil)
+        #expect(ShelfMetadata(["链接":"file:///tmp/audio"]).episodeURL==nil)
+        #expect(Article.shelfSummary(["- 发布时间：昨天\n- 收录时间：今天","> 节目简介"],title:"本期")=="节目简介")
+    }
+
     @Test func browsing() async throws {
+        #expect(Article.shelfTabs == ["全部", "剪藏", "随手记", "播客", "会议", "论文", "信息", "简报"])
         let ws=Workspace()
         let catalog=ws.catalog
         var x=Article(id:"e",kind:"会议",source:"会议/OCP 2026",title:"演讲",summary:"",sections:[])
@@ -103,6 +129,19 @@ import AppKit
             }
             articles.append(a)
         }
+        for (kind,topic,title,excerpt) in [
+            ("剪藏","设计","为复杂工具留一条简单路径","把最常用的任务放在首屏，让用户随时知道自己在哪里。"),
+            ("随手记","产品思考","阅读之后还剩下什么？","把摘录变成问题，再回到原文检查判断。"),
+            ("简报","每日更新","算力增长，谁来提供下一度电？","今天从三个角度看数据中心的供电约束。"),
+            ("报告","专题研究","模型推理成本与基础设施投资","对比近期论文、业绩电话会与产业访谈。")
+        ] {
+            for i in 0..<24 {
+                var a=Article(id:"archive-\(kind)-\(i)",kind:kind,source:i%2==0 ? "研究室":"设计周刊",title:title+" · \(i+1)",summary:excerpt,sections:[excerpt],modified:today.addingTimeInterval(-Double(i)*3*86400))
+                a.meta.subject=i%2==0 ? topic:"读书笔记"
+                a.meta.reportState=i%2==0 ? "draft":"completed"
+                articles.append(a)
+            }
+        }
         let library=LocalLibrary(location:location,articles:articles,skipped:0,assets:assets)
         // Independent windows must not share player teardown or navigation state.
         func windowModel(_ kind:String)->Workspace {
@@ -122,11 +161,27 @@ import AppKit
         }
         let prefs=ReaderPreferences(defaults:nil)
         _=NSApplication.shared
+        let fresh=Workspace(local:library)
+        fresh.libraryScope="播客"
+        let episodes=articles.filter{$0.kind=="播客"}
+        #expect(fresh.catalog.audio.active==nil)
+        #expect(fresh.catalog.featuredEpisode(episodes,library:library,history:[],spots:[:])?.track(library) != nil)
+        try await capture(WorkspaceView(workspace:fresh).environment(prefs),CGSize(width:1260,height:820),folder,"播客首次收听")
         for w in [1440,1260,1024] {
             for kind in ShelfCatalog.kinds {
                 let ws=windowModel(kind)
                 let size=CGSize(width:w,height:w==1440 ? 900:820)
                 try await capture(WorkspaceView(workspace:ws).environment(prefs),size,folder,"\(w)"+kind)
+            }
+        }
+        for kind in ShelfCatalog.kinds {
+            for green in [false,true] {
+                for dark in [true,false] where green || dark {
+                    let style=ReaderPreferences(defaults:nil)
+                    style.green=green
+                    let name=(green ? "绿":"蓝")+(dark ? "深":"浅")+kind
+                    try await capture(WorkspaceView(workspace:windowModel(kind)).environment(style),CGSize(width:1260,height:820),folder,name,dark:dark)
+                }
             }
         }
         var ws=windowModel("播客")
@@ -153,11 +208,11 @@ import AppKit
         try await capture(ShelfDirectory(ws:ws,items:ws.categoryItems,podcast:false).environment(prefs),CGSize(width:640,height:558),folder,"订阅目录")
     }
 
-    func capture<V:View>(_ root:V,_ size:CGSize,_ folder:URL,_ name:String) async throws {
-        let view=NSHostingView(rootView:root.environment(\.colorScheme,.light).frame(width:size.width,height:size.height))
+    func capture<V:View>(_ root:V,_ size:CGSize,_ folder:URL,_ name:String,dark:Bool=false) async throws {
+        let view=NSHostingView(rootView:root.environment(\.colorScheme,dark ? .dark:.light).frame(width:size.width,height:size.height))
         let window=NSWindow(contentRect:CGRect(origin:.zero,size:size),styleMask:.borderless,backing:.buffered,defer:false)
         window.isReleasedWhenClosed=false
-        window.appearance=NSAppearance(named:.aqua)
+        window.appearance=NSAppearance(named:dark ? .darkAqua:.aqua)
         window.contentView=view
         defer {window.close()}
         window.displayIfNeeded()

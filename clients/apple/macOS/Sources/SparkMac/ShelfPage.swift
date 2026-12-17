@@ -10,7 +10,7 @@ struct ShelfPage:View {
     var railWidth:CGFloat { min(302,max(224,(width+(width>=940 ? 212:176))*0.20)) }
     var gap:CGFloat { min(68,max(32,railWidth*0.2)) }
     @State private var found:Set<String>?
-    @State private var lookup = ""
+    @State private var lookup:SearchKey?
     static func prompt(_ kind:String)->String {
         switch kind {
         case "播客": "搜索节目、单集或嘉宾"
@@ -23,27 +23,29 @@ struct ShelfPage:View {
         @Bindable var state = catalog
         let all = ws.categoryItems
         let q = ws.shelfQuery.trimmingCharacters(in:.whitespacesAndNewlines)
+        let key=SearchKey(kind:kind,change:ws.jobs?.organization.history.first?.id,q:q,gen:ws.local?.generation,place:ws.place,owner:ws.ownership)
         let items = all.filter { (q.isEmpty || found?.contains($0.id)==true) && catalog.accepts($0,workspace:ws) }
         Group {
-            if !q.isEmpty && (lookup != q || found == nil) {
+            if !q.isEmpty && (lookup != key || found == nil) {
                 ProgressView("正在搜索…").frame(maxWidth:.infinity,maxHeight:.infinity)
             } else {
                 switch kind {
                 case "会议": conferences(items,all)
                 case "播客": podcasts(items,all)
                 case "论文": papers(items,all)
-                default: news(items,all)
+                case "信息": news(items,all)
+                default: archive(items,all)
                 }
             }
         }
         .foregroundStyle(Theme.ink).buttonStyle(.plain)
-        .task(id:SearchKey(q:q,gen:ws.local?.generation,place:ws.place,owner:ws.ownership)) {
+        .task(id:key) {
             guard !q.isEmpty else { found = nil; return }
             do {
                 try await Task.sleep(for:.milliseconds(110))
                 let ids = try await Self.search(all,q)
                 try Task.checkCancellation()
-                lookup = q; found = ids
+                lookup = key; found = ids
             } catch {}
         }
         .onChange(of:ws.shelfQuery) { _,_ in
@@ -55,7 +57,7 @@ struct ShelfPage:View {
             else { ShelfDirectory(ws:ws,items:all,podcast:kind=="播客") }
         }
     }
-    private struct SearchKey:Hashable { let q:String; let gen:UUID?; let place:String; let owner:String }
+    private struct SearchKey:Hashable { let kind:String; let change:UUID?; let q:String; let gen:UUID?; let place:String; let owner:String }
     nonisolated static func search(_ items:[Article],_ q:String) async throws ->Set<String> {
         var result = Set<String>()
         for x in items {
@@ -206,7 +208,7 @@ struct ShelfFilters:View {
             }
             HStack {
                 Button("重置条件") {
-                    draft.group=""; draft.year=""; draft.venue=""; draft.status=""; draft.family=""
+                    draft.source=""; draft.group=""; draft.year=""; draft.venue=""; draft.status=""; draft.family=""; draft.reportState=""
                     place="全部"; owner="全部"
                 }.buttonStyle(.link)
                 Spacer()

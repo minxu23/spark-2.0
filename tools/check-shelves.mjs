@@ -8,7 +8,9 @@ export async function checkShelves({run,open,shot,errors}){
    const library=await run("data.filter(x=>['播客','信息','论文','会议'].includes(x.kind)).map(x=>({...x,subject:x.track||x.theme||(x.kind==='播客'?channelOf:feeds).get(x.s)||'',seen:read.has(x.id),noted:!!hasNote(x)}))")
    writeFileSync('.local/review/分类样例.json',JSON.stringify(library))
   }
-  for (const t of await run('tabs')){
+  const expected=['全部','剪藏','随手记','播客','会议','论文','信息','简报']
+  assert.deepEqual(await run("[...document.querySelectorAll('#tabs button')].map(b=>b.textContent.trim())"),expected)
+  for (const t of [...expected,'星标','稍后再读','报告']){
    await run("tab="+JSON.stringify(t)+";clear();draw();true")
    assert.deepEqual(errors,[])
    const dx=await run("$('#scroll').scrollWidth-$('#scroll').clientWidth")

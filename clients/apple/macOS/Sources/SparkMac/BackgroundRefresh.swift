@@ -20,15 +20,15 @@ import ServiceManagement
         }
     }
 
-    static func run(_ defaults:UserDefaults) async {
+    static func run(_ defaults:UserDefaults, scheduledAt:Date?=nil, update: (@Sendable (Subscription,LocalLibrary) async throws -> Int)? = nil) async {
         guard let location = target(defaults) else { return }
         let jobs = LibraryJobs(location,defaults:defaults)
         let feeds = jobs.subscriptions.filter(\.automatic)
-        guard jobs.autoTranscribe || !feeds.isEmpty else { return }
+        guard jobs.daily || jobs.weekly || jobs.autoTranscribe || !feeds.isEmpty else { return }
         do {
             let lib = try await LocalLibrary.load(LocalLibrary.scan(location))
             guard target(defaults) == location else { return }
-            await jobs.perform(feeds,library:lib,media:nil,automatic:true)
+            await jobs.perform(feeds,library:lib,media:nil,automatic:true,scheduledAt:scheduledAt,update:update)
         } catch { jobs.log = ["后台无法打开已授权的资料库，请检查路径和权限。"] }
         jobs.saveStatus()
     }
@@ -36,7 +36,9 @@ import ServiceManagement
 
 @main @MainActor enum SparkEntry {
     static func main() async {
-        if CommandLine.arguments.contains("--refresh-subscriptions") {
+        if CommandLine.arguments.dropFirst().first == "--episode-worker" {
+            await EpisodeWorker.run()
+        } else if CommandLine.arguments.contains("--refresh-subscriptions") {
             await BackgroundRefresh.run(.standard)
         } else { SparkMacApp.main() }
     }

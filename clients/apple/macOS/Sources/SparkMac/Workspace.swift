@@ -28,9 +28,12 @@ struct Destination: Equatable {
 @MainActor
 @Observable
 final class Workspace {
+    var services = [ServiceLink]()
+    let receipts: SyncReceipts
     var route = Destination(space: .today)
     private var history: [Destination] = []
-    var canGoBack: Bool { !history.isEmpty }
+    var inShelfDetail: Bool { route.space == .library && route.articleID == nil && category && catalog.parent != nil }
+    var canGoBack: Bool { inShelfDetail || !history.isEmpty }
     var shelfOrder = "最新在前"
     var meetingName:String?
     let catalog = ShelfCatalog()
@@ -54,7 +57,14 @@ final class Workspace {
     let quietDay: Bool
     private(set) var local: LocalLibrary?
     var isLocal: Bool { local != nil }
-    var canResume: Bool { !isLocal || resumeArticle.modified != nil }
+    var continuation:Article? {
+        guard isLocal else {return resumeArticle}
+        guard let id=recentlyRead.first(where:{ id in
+            jobs?.organization.entries[id]?.folded != true && (progress[id] ?? 1)<100 && progress[id] != 0
+        }) else {return nil}
+        return local?.articles.first{$0.id==id}
+    }
+    var canResume: Bool { continuation != nil }
     var journal: ReadingJournal?
     var jobs: LibraryJobs?
     var toolTab = "收录"
@@ -62,12 +72,22 @@ final class Workspace {
     func tools(_ tab:String) { toolTab = tab; showTools = true }
     var savedSpots: [String:ReadingSpot] = [:]
     var recentlyRead: [String] = []
+    var bilingualArticleID: String?
+    private var languageDefaults: UserDefaults?
+    var readingLanguage = "zh" {
+        didSet { languageDefaults?.set(readingLanguage, forKey: "spark2.reader.language") }
+    }
     var readerNotes: [ReaderNote] = []
     var readerJump: ReaderJump?
     var pendingCitation: ReviewExtract?
     init(quietDay: Bool = CommandLine.arguments.contains("--quiet-day"), local: LocalLibrary? = nil, defaults: UserDefaults? = nil) {
+        receipts = SyncReceipts(defaults)
+        languageDefaults = defaults ?? .standard
+        if let value = (defaults ?? .standard).string(forKey: "spark2.reader.language"),
+           ["zh","en","both"].contains(value) { readingLanguage = value }
         self.quietDay = quietDay
         if let local {
+            let local = local.bound(defaults)
             self.local = local
             progress = [:]
             journal = ReadingJournal(local.location, defaults: defaults)
@@ -93,7 +113,13 @@ final class Workspace {
         }
         resumeArticle = saved.last?.0 ?? evidence
     }
-    func toggleFlag(_ article: Article, star: Bool) {
+    func toggleFlag(_ article: Article, star: Bool, manual:Bool = true) {
+        if manual && star, let jobs, jobs.organization.history.contains(where:{$0.previousStars[article.id] != nil}) {
+            var changes = jobs.organization
+            for i in changes.history.indices { changes.history[i].previousStars.removeValue(forKey:article.id) }
+            changes.history.removeAll { $0.previousStars.isEmpty && $0.before.isEmpty }
+            jobs.organization=changes
+        }
         if star {
             stars.formSymmetricDifference([article.id])
             journal?.setFlag("star",article.id,value:stars.contains(article.id))
@@ -120,9 +146,13 @@ final class Workspace {
         resumeArticle = article
     }
 
-    func reload(_ refreshed: LocalLibrary) {
+    func reload(_ refreshed: LocalLibrary,editedPath:String?=nil) {
         guard local?.location == refreshed.location else { return }
+        let refreshed=refreshed.bound(journal?.preferences,editedPath:editedPath)
         local = refreshed
+        journal?.syncAliases()
+        let current=Dictionary(uniqueKeysWithValues:refreshed.articles.map{($0.id,$0)})
+        jobs?.sources = (jobs?.sources ?? []).compactMap{current[$0.id]}
         catalog.refresh(refreshed.articles)
         restoreReading()
         let ids = Set(refreshed.articles.map(\.id))
@@ -181,7 +211,7 @@ final class Workspace {
         if !selection.insert(article.id).inserted { selection.remove(article.id) }
     }
     var updates: [Article] {
-        articles.filter { (isLocal || !["简报", "报告", "随手记"].contains($0.kind)) &&
+        articles.filter { jobs?.organization.entries[$0.id]?.folded != true && (isLocal || !["简报", "报告", "随手记"].contains($0.kind)) &&
             (todayCategory == "全部" || $0.kind == todayCategory) }
     }
 
@@ -228,7 +258,15 @@ final class Workspace {
     let evidence = Article.samples[1]
 
     var articles: [Article] {
-        if let local { return local.articles }
+        if let local {
+            guard let entries=jobs?.organization.entries,!entries.isEmpty else {return local.articles}
+            return local.articles.map { item in
+                guard let entry=entries[item.id],!entry.tags.isEmpty else {return item}
+                var a=item
+                a.tags=orderedUnique(item.tags+entry.tags)
+                return a
+            }
+        }
         return reports + capturedLinks + Article.shelf.filter { !quietDay || $0.id != "brief" }
     }
     var selected: Article? { articles.first { $0.id == route.articleID } }
@@ -264,6 +302,7 @@ final class Workspace {
 
     func back() {
         if focus { focus = false; return }
+        if inShelfDetail { catalog.back(self); return }
         if let previous = history.popLast() {
             route = previous
             location = previous.paragraph

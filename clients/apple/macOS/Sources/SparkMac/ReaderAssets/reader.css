@@ -37,3 +37,9 @@ img,video,audio{display:block;max-width:100%;max-height:80vh;margin:1em auto;bor
 .focused{outline:2px solid var(--accent);outline-offset:4px;border-radius:2px}
 @media(max-width:540px){main{width:calc(100% - 38px);padding-top:26px}header h1{font-size:calc(28px * var(--scale))}}
 
+
+article > .translation-hidden{display:none!important}
+article > blockquote.translated-zh{border:0;padding:0;color:var(--ink);margin:var(--gap) 0}
+[data-language="both"] article > .original-en{margin-bottom:.35em}
+[data-language="both"] article > blockquote.translated-zh{margin-top:.35em;color:var(--muted)}
+[data-language="both"] article > .translated-zh > :first-child{margin-top:0}

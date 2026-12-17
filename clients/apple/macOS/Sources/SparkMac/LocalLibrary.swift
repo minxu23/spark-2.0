@@ -1,7 +1,8 @@
+import CryptoKit
 import Foundation
 import Darwin
 
-/// 只记住用户确认的位置和目录身份。原文和索引只在本次进程中使用。
+/// 只记住用户确认的位置和目录身份。资料库身份按目录与卷共同验证。
 struct LibraryLocation: Codable, Equatable, Sendable {
     let folder: URL
     let inode: UInt64
@@ -51,21 +52,29 @@ struct LibraryPreview: Sendable {
     var skipped = 0
 }
 
+extension LibraryLocation {
+    var storageID:String {"\(volume ?? "")|\(inode)|\(folder.path)"}
+}
+
 struct LocalLibrary: Sendable {
     let generation = UUID()
     let location: LibraryLocation
-    let articles: [Article]
+    var articles: [Article]
     let skipped: Int
     var prefix = ""
     var assets: [String: UInt64] = [:]
+    var index:TextIndex?
+    var reused=0
+    var records = [String:LibraryIndex.Record]()
     static let perFile = 8 * 1024 * 1024
     static let total = 256 * 1024 * 1024
 
     func matching(_ query: String) async throws -> [Article] {
         try await Task.sleep(for: .milliseconds(120))
-        return try articles.filter {
+        let ids=index?.candidates(query)
+        return try articles.enumerated().compactMap { i, article in
             try Task.checkCancellation()
-            return $0.matches(query)
+            return (ids?.contains(i) ?? true) && article.matches(query) ? article:nil
         }
     }
 
@@ -101,7 +110,11 @@ struct LocalLibrary: Sendable {
                 if file.hasDirectoryPath { paths.skipDescendants() }
                 continue
             }
-            guard !excluded(file.lastPathComponent), let info = try? file.resourceValues(forKeys: keys),
+            if excluded(file.lastPathComponent) {
+                if file.hasDirectoryPath { paths.skipDescendants() }
+                continue
+            }
+            guard let info = try? file.resourceValues(forKeys: keys),
                   info.isSymbolicLink != true, info.isAliasFile != true, info.isPackage != true,
                   info.isHidden != true else {
                 if file.hasDirectoryPath { paths.skipDescendants() }
@@ -135,7 +148,7 @@ struct LocalLibrary: Sendable {
         return result
     }
 
-    static func load(_ preview: LibraryPreview) async throws -> LocalLibrary {
+    static func load(_ preview: LibraryPreview, replacing old:LocalLibrary? = nil, cacheDirectory:URL? = nil) async throws -> LocalLibrary {
         let location = preview.location
         guard try LibraryLocation(location.folder) == location else { throw LibraryIssue.changed }
         let fd = open(location.folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
@@ -145,21 +158,29 @@ struct LocalLibrary: Sendable {
         guard fstat(fd, &st) == 0, UInt64(st.st_ino) == location.inode else { throw LibraryIssue.changed }
         let format = try SparkLibraryFormat(preview: preview, root: fd)
         var articles: [Article] = []
+        let prior = old?.location == location ? old : nil
+        let disk=LibraryDiskIndex(cacheDirectory,location:location)
+        let previous = prior?.records ?? [:]
+        var cache=[String:LibraryIndex.Record]()
+        var reused=0
         var available = total
         for entry in preview.files {
             try Task.checkCancellation()
-            if let article = autoreleasepool(invoking: { read(entry, root: fd, available: &available) }) {
+            if let article = autoreleasepool(invoking: { read(entry, root: fd, available: &available,disk:disk,previous:previous[entry.relative],cache:&cache,reused:&reused) }) {
                 articles.append(article)
             }
         }
         if !preview.files.isEmpty && articles.isEmpty { throw LibraryIssue.noReadableFiles }
-        let items = preview.sparkPrefix == nil ? articles : format.assemble(articles)
+        let items = attachTranscripts(preview.sparkPrefix == nil ? articles : format.assemble(articles),prefix:preview.sparkPrefix ?? "",preview:preview)
+        let index=try TextIndex(items, previous:disk == nil ? prior?.index:nil,disk:disk)
+        try Task.checkCancellation()
+        disk?.finish()
         return LocalLibrary(location: location, articles: items,
                             skipped: preview.skipped + preview.files.count - articles.count + format.warnings,
-                            prefix: preview.sparkPrefix ?? "", assets: preview.assets)
+                            prefix: preview.sparkPrefix ?? "", assets: preview.assets,index:index,reused:reused,records:cache)
     }
 
-    private static func read(_ entry: LibraryPreview.Entry, root: Int32, available: inout Int) -> Article? {
+    private static func read(_ entry: LibraryPreview.Entry, root: Int32, available: inout Int,disk:LibraryDiskIndex?,previous:LibraryIndex.Record?,cache:inout [String:LibraryIndex.Record],reused:inout Int) -> Article? {
         // 确认期间可能发生替换。按目录句柄打开，拒绝路径中任何一层的新符号链接。
         let fd = openat(root, entry.relative, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW_ANY)
         guard fd >= 0 else { return nil }
@@ -173,7 +194,20 @@ struct LocalLibrary: Sendable {
             let data = try handle.read(upToCount: limit + 1) ?? Data()
             guard data.count <= limit, !data.contains(0), let text = String(data: data, encoding: .utf8) else { return nil }
             available -= data.count
-            return Article.local(entry, text: text)
+            let digest=SHA256.hash(data:data)
+            if disk == nil,let previous,previous.date==entry.date,previous.digest==digest {
+                cache[entry.relative]=LibraryIndex.Record(inode:entry.inode,digest:digest,date:entry.date,article:previous.article)
+                reused+=1
+                return previous.article
+            }
+            let note:Article
+            if let disk {
+                let result=disk.cached("doc:"+entry.relative+":"+String(entry.date.timeIntervalSinceReferenceDate)+":"+Data(digest).base64EncodedString()) {Article.local(entry,text:text)}
+                note=result.0
+                if result.1 {reused+=1}
+            } else {note=Article.local(entry,text:text)}
+            cache[entry.relative]=LibraryIndex.Record(inode:entry.inode,digest:digest,date:entry.date,article:note)
+            return note
         } catch { return nil }
     }
 }
@@ -253,6 +287,9 @@ extension Article {
         note.meta = ShelfMetadata(meta)
         note.meta.collected = note.meta.collected ?? entry.date
         if category == "播客" {
+            if note.meta.subject.isEmpty, let raw=meta["话题"], let topics=try? JSONDecoder().decode([String].self,from:Data(raw.utf8)) {
+                note.meta.subject=topics.first ?? ""
+            }
             for match in body.prefix(100000).matches(of: /\]\(<?([^()<>\n]+?\.(?:mp3|m4a|wav|aac|flac|mp4|mov|jpg|jpeg|png|webp))>?(?:#[^)]*)?\)/.ignoresCase()) {
                 let path = String(match.1)
                 if path.contains(":") { continue }
@@ -298,7 +335,7 @@ extension Article {
         for part in parts.prefix(30) {
             for line in part.prefix(4096).split(separator:"\n") {
                 var text = line.trimmingCharacters(in:.whitespaces)
-                if text.hasPrefix("#") || text.hasPrefix("> 来源") || text.hasPrefix("- 发布时间") || text.hasPrefix("生成时间：") { continue }
+                if text.hasPrefix("#") || text.hasPrefix("> 来源") || text.hasPrefix("- 发布时间") || text.hasPrefix("- 收录时间") || text.hasPrefix("- 播出时间") || text.hasPrefix("生成时间：") { continue }
                 text = text.replacing(/!?\[[^\]]*\]\((?:<[^>]+>|[^)]*)\)/) { match in
                     let label = String(match.0.dropFirst().prefix { $0 != "]" })
                     if match.0.hasPrefix("!") || ["整理稿","完整文字记录","原链接","小结","文字记录"].contains(label)
@@ -306,10 +343,71 @@ extension Article {
                     return label
                 }.replacing(/\*\*|__|\x60|https?:\/\/\S+/,with:"")
                 .trimmingCharacters(in:CharacterSet(charactersIn:" \t>·-*|"))
+                text = text.replacing(/==|\[\^note-\d+\]/,with:"")
                 if text.isEmpty || text == title || ["核心结论","摘要","原文","要点","全文"].contains(text) { continue }
                 return String(text.prefix(140))
             }
         }
         return ""
+    }
+}
+
+extension LocalLibrary {
+    // Match local transcripts by an unambiguous attachment, never by episode title.
+    static func attachTranscripts(_ input:[Article],prefix:String,preview:LibraryPreview)->[Article] {
+        let transcripts=input.filter { !$0.meta.transcriptFor.isEmpty && $0.documents.first?.path.hasPrefix(prefix+"转写/")==true }
+        guard !transcripts.isEmpty else {return input}
+        var owners=[String:Set<Int>]()
+        for (i,item) in input.enumerated() where !item.meta.audio.isEmpty && item.meta.transcriptFor.isEmpty {
+            for doc in item.documents {
+                if let path=LibraryAsset.resolve(item.meta.audio,from:doc.path) {
+                    let url=preview.location.folder.appendingPathComponent(path)
+                    if preview.assets[path] == nil {
+                        owners[LibraryWriter.hash(path),default:[]].insert(i)
+                        continue
+                    }
+                    guard let attributes=try? url.resourceValues(forKeys:[.fileSizeKey,.contentModificationDateKey]) else {continue}
+                    let key=path + String(attributes.fileSize ?? 0) + String(attributes.contentModificationDate?.timeIntervalSince1970 ?? 0)
+                    let identity=LibraryWriter.hash(key)
+                    owners[identity,default:[]].insert(i)
+                    if !transcripts.contains(where:{$0.meta.transcriptFor==identity}) {
+                        let legacy=LibraryWriter.hash(path)
+                        if let date=attributes.contentModificationDate,
+                           transcripts.filter({$0.meta.transcriptFor==legacy && ($0.modified ?? .distantPast)>=date}).count==1 {
+                            owners[legacy,default:[]].insert(i)
+                        }
+                    }
+                }
+            }
+        }
+        var result=input
+        var consumed=Set<String>()
+        for transcript in transcripts {
+            guard let candidates=owners[transcript.meta.transcriptFor],candidates.count==1,
+                  let i=candidates.first,var part=transcript.documents.first,
+                  !result[i].documents.contains(where:{$0.tab=="transcript"}) else {continue}
+            part.tab="transcript"
+            part.label="文字记录"
+            let index=result[i].documents.count
+            if index == 1 && result[i].parts.isEmpty {
+                result[i].parts.append(.init(label:"正文",index:0))
+            }
+            result[i].parts.append(.init(label:"文字记录",index:result[i].sections.count))
+            result[i].sections+=transcript.sections
+            result[i].documents.append(part)
+            result[i].originals.merge(transcript.originals){ old,_ in old }
+            for var extract in transcript.excerpts {
+                extract.part=index
+                result[i].excerpts.append(extract)
+            }
+            result[i].tags = orderedUnique(result[i].tags + transcript.tags)
+            result[i].tagAliases = orderedUnique(result[i].tagAliases + transcript.tagAliases)
+            result[i].remark = orderedUnique([result[i].remark, transcript.remark]).joined(separator:"\n\n")
+            result[i].wasStarred = result[i].wasStarred || transcript.wasStarred
+            result[i].wasLater = result[i].wasLater || transcript.wasLater
+            if transcript.hasNotes {result[i].hasNotes=true}
+            consumed.insert(transcript.id)
+        }
+        return result.filter{ !consumed.contains($0.id) }
     }
 }
