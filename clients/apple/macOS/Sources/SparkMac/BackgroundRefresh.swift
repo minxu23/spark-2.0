@@ -9,14 +9,22 @@ import ServiceManagement
         return try? JSONDecoder().decode(LibraryLocation.self, from:data)
     }
     static func configure(_ enabled: Bool, library: LibraryLocation) throws {
-        let defaults = UserDefaults.standard
+        try configure(enabled,library:library,defaults:.standard) { register in
+            if register {
+                if service.status != .enabled && service.status != .requiresApproval { try service.register() }
+            } else if service.status != .notRegistered { try service.unregister() }
+        }
+    }
+
+    static func configure(_ enabled: Bool, library: LibraryLocation, defaults: UserDefaults,
+                          changeRegistration: (Bool) throws -> Void) throws {
         if enabled {
             let data = try JSONEncoder().encode(library)
-            if service.status != .enabled && service.status != .requiresApproval { try service.register() }
+            try changeRegistration(true)
             defaults.set(data, forKey:key)
         } else {
             defaults.removeObject(forKey:key)
-            if service.status != .notRegistered { try service.unregister() }
+            try changeRegistration(false)
         }
     }
 

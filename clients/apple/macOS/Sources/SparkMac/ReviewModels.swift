@@ -6,36 +6,8 @@ enum ModelService: String, Codable, CaseIterable, Sendable {
   case router = "OpenRouter"
   case claude = "Anthropic"
 
-  private var query: [String: Any] {
-    [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: "local.spark2.review", kSecAttrAccount as String: rawValue,
-    ]
-  }
-  func save(_ secret: String) throws {
-    let clean = secret.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !clean.isEmpty else { throw LibraryWriter.Failure("请填写密钥。") }
-    let attributes = [kSecValueData as String: Data(clean.utf8)]
-    var status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
-    if status == errSecItemNotFound {
-      var item = query
-      item[kSecValueData as String] = Data(clean.utf8)
-      item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-      status = SecItemAdd(item as CFDictionary, nil)
-    }
-    guard status == errSecSuccess else { throw LibraryWriter.Failure("无法保存到本机钥匙串。") }
-  }
-  private func secret() throws -> String {
-    var q = query
-    q[kSecReturnData as String] = true
-    var item: CFTypeRef?
-    guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess, let data = item as? Data,
-      let value = String(data: data, encoding: .utf8)
-    else {
-      throw LibraryWriter.Failure("请在「我的」中为所选服务设置密钥。")
-    }
-    return value
-  }
+  func save(_ secret: String) throws { try ModelCredentials(self).save(secret) }
+  private func secret() throws -> String { try ModelCredentials(self).secret() }
   func request(model: String, prompt: String, token: String) throws -> URLRequest {
     let url =
       self == .router
@@ -81,6 +53,54 @@ enum ModelService: String, Codable, CaseIterable, Sendable {
         "模型请求失败（HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)），请检查模型名、密钥和额度。")
     }
     return try parse(data)
+  }
+}
+
+struct ModelCredentials {
+  let service: String
+  let account: String
+  let storage: SecKeychain?
+
+  init(_ provider:ModelService, service:String = "local.spark2.review", storage:SecKeychain? = nil) {
+    self.service = service
+    self.account = provider.rawValue
+    self.storage = storage
+  }
+  private var query: [String: Any] {
+    var attributes: [String:Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service, kSecAttrAccount as String: account,
+    ]
+    if let storage { attributes[kSecMatchSearchList as String] = [storage] }
+    return attributes
+  }
+  func save(_ secret: String) throws {
+    let clean = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !clean.isEmpty else { throw LibraryWriter.Failure("请填写密钥。") }
+    let attributes = [kSecValueData as String: Data(clean.utf8)]
+    var status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+    if status == errSecItemNotFound {
+      var item = query
+      if let storage {
+        item.removeValue(forKey:kSecMatchSearchList as String)
+        item[kSecUseKeychain as String] = storage
+      }
+      item[kSecValueData as String] = Data(clean.utf8)
+      item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+      status = SecItemAdd(item as CFDictionary, nil)
+    }
+    guard status == errSecSuccess else { throw LibraryWriter.Failure("无法保存到本机钥匙串。") }
+  }
+  func secret() throws -> String {
+    var q = query
+    q[kSecReturnData as String] = true
+    var item: CFTypeRef?
+    guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess, let data = item as? Data,
+      let value = String(data: data, encoding: .utf8)
+    else {
+      throw LibraryWriter.Failure("请在「我的」中为所选服务设置密钥。")
+    }
+    return value
   }
 }
 

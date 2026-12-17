@@ -42,7 +42,13 @@ struct CaptionTests {
         let loc=try LibraryLocation(WorkflowTests().root())
         let library=try await LocalLibrary.load(LocalLibrary.scan(loc))
         let row=try episode("T0000000002",library:library)
-        let ok=try await EpisodeWriter.save(row,feed:feed,library:library,mode:.video,
+        await #expect(throws:URLError.self) {
+            try await EpisodeWriter.save(row,feed:feed,library:library,mode:.video,
+                subtitles:{_ in "已有字幕"},video:{_ in throw URLError(.timedOut)})
+        }
+        let failed = try await LocalLibrary.load(LocalLibrary.scan(loc))
+        #expect(failed.assets.isEmpty && failed.articles.isEmpty)
+        let ok=try await EpisodeWriter.save(row,feed:feed,library:failed,mode:.video,
             subtitles:{_ in "自动字幕测试。第二段文字。"},transcribe:{_ in Issue.record("已有字幕");return ""},
             video:{_ in .init(data:Data("fixture".utf8),ext:"mp4")})
         #expect(ok)
@@ -51,6 +57,47 @@ struct CaptionTests {
         #expect(try await Transcription.scan(loaded)==0)
         let text=try LibraryWriter.latest(loc,path:row.path)
         #expect(text.contains("## 内容摘要") && text.contains("## 整理稿"))
+    }
+
+    @Test(.enabled(if:ProcessInfo.processInfo.environment["SPARK_AUTHORIZED_VIDEO"] != nil))
+    func authorizedVideo() async throws {
+        let id = try #require(ProcessInfo.processInfo.environment["SPARK_AUTHORIZED_VIDEO"])
+        try #require(EpisodeIndex.video(id) == id)
+        let loc = try LibraryLocation(WorkflowTests().root())
+        let library = try await LocalLibrary.load(LocalLibrary.scan(loc))
+        let row = try episode(id,library:library)
+        let saved = try await EpisodeWriter.save(row,feed:feed,library:library,mode:.video,
+            transcribe:{_ in Issue.record("视频模式不应转写");throw CancellationError()},
+            video:{url in
+                let clip = try await OfflineCapture.video(url)
+                try #require(clip.data.dropFirst(4).prefix(4) == Data("ftyp".utf8))
+                print("PROBE mp4",clip.data.count)
+                return clip
+            })
+        try #require(saved)
+        let reopened = try await LocalLibrary.load(LocalLibrary.scan(loc))
+        #expect(!reopened.assets.isEmpty)
+        #expect(try LibraryWriter.latest(loc,path:row.path).contains("video_file:"))
+    }
+
+    @Test func interruptedAssetWrite() async throws {
+        let loc = try LibraryLocation(WorkflowTests().root())
+        let library = try await LocalLibrary.load(LocalLibrary.scan(loc))
+        let asset = OfflineCapture.Asset(data:Data("sample".utf8),ext:"mp4")
+        let path = "Spark/播客/测试.md"
+        let file = loc.folder.appendingPathComponent("Spark/播客/" + asset.name)
+        #expect(throws:LibraryIssue.self) {
+            try OfflineCapture.store(asset,at:path,library:library) { handle,data in
+                try handle.write(contentsOf:data.prefix(1))
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath:file.path))
+        try OfflineCapture.store(asset,at:path,library:library)
+        try OfflineCapture.store(asset,at:path,library:library)
+        #expect(try Data(contentsOf:file) == asset.data)
+        try Data("other".utf8).write(to:file)
+        #expect(throws:LibraryIssue.self) {try OfflineCapture.store(asset,at:path,library:library)}
+        #expect(try Data(contentsOf:file) == Data("other".utf8))
     }
 
     @Test func cueParsing() throws {

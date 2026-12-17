@@ -12,6 +12,12 @@ enum YouTubeCaptions {
         if text.contains("sign in") || text.contains("private video") || text.contains("403") {
             return .init(stage+"被 YouTube 拒绝，请检查视频访问权限。")
         }
+        if text.contains("requested format is not available") {
+            return .init(stage+"失败，未找到兼容的媒体格式。可改为仅取字幕。")
+        }
+        if text.contains("ffmpeg is not installed") {
+            return .init(stage+"需要 ffmpeg 合并音视频，请安装后重试。")
+        }
         if text.contains("timed out") || text.contains("unable to download") || text.contains("resolve") {
             return .init(stage+"失败，请检查网络后重试。")
         }
