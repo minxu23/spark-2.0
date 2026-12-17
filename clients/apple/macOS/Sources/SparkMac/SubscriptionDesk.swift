@@ -292,13 +292,20 @@ private struct SubscriptionActions:View {
                 Divider()
                 TextField("节目摘要模型（本机 Ollama）",text:$jobs.summaryModel)
                 Text("留空沿用本机问答模型。未设置时保留整理稿和摘录，可稍后补摘要。").font(.callout).foregroundStyle(Theme.muted)
+                Picker("发言人",selection:$jobs.speakerMode) {
+                    ForEach(SpeakerMode.allCases,id:\.self) { Text($0.rawValue) }
+                }.disabled(jobs.busy)
+                if jobs.speakerMode != .plain {
+                    Text(jobs.speakerMode == .channels ? "只适合每人各占一个独立声道的录音。":"需预装 pyannote 与离线模型，不自动下载。")
+                        .font(.callout).foregroundStyle(Theme.muted)
+                }
                 Button("转写音视频…"){
                     let panel=NSOpenPanel()
                     panel.allowedContentTypes=[.audio,.movie]
                     if panel.runModal() == .OK,let file=panel.url {jobs.run([],workspace:workspace,media:file);dismiss()}
                 }.disabled(jobs.busy)
                 Toggle("更新时自动转写其他音视频（跳过 YouTube 和已有文字稿）",isOn:$jobs.autoTranscribe).disabled(jobs.busy)
-                Text("使用本机 ffmpeg 和 Qwen3-ASR。音频下载每源上限 250 MB，单集上限 120 MB。").font(.callout).foregroundStyle(Theme.muted)
+                Text("已有稿件可用「转写音视频」手动补做分角色稿。音频下载每源上限 250 MB，单集上限 120 MB。").font(.callout).foregroundStyle(Theme.muted)
                 if !error.isEmpty {Text(error).foregroundStyle(.red)}
             }
         }.padding(26).frame(width:480).background(Theme.paper)

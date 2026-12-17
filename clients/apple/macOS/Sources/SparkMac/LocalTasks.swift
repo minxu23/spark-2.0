@@ -273,6 +273,7 @@ enum LocalTasks {
 
 @MainActor @Observable final class LibraryJobs {
     var translation = TranslationTask()
+    var translationRoot: URL?
     let service: LocalService
     private let key:String
     private let defaults:UserDefaults?
@@ -319,6 +320,9 @@ enum LocalTasks {
                 defaults?.set(data,forKey:key)
             }
         }
+    }
+    var speakerMode: SpeakerMode {
+        didSet { defaults?.set(speakerMode.rawValue,forKey:key+".speakerMode") }
     }
     var autoTranscribe:Bool {
         didSet { defaults?.set(autoTranscribe,forKey:key+".asr") }
@@ -403,6 +407,10 @@ enum LocalTasks {
     var reportTarget:Article?
     init(_ location:LibraryLocation, defaults:UserDefaults?) {
         service = LocalService(location)
+        if defaults === UserDefaults.standard {
+            translationRoot = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first?
+                .appendingPathComponent("Spark2/Translations",isDirectory:true)
+        }
         let id = LibraryWriter.hash(location.storageID)
         if let defaults, let data=defaults.data(forKey:LibrarySession.key),
            (try? JSONDecoder().decode(LibraryLocation.self,from:data)) == location {
@@ -427,6 +435,7 @@ enum LocalTasks {
         planner=defaults?.string(forKey:key+".planner."+selected.rawValue) ?? ""
         turns=(try? JSONDecoder().decode([ReviewTurn].self,from:defaults?.data(forKey:key+".turns") ?? Data())) ?? []
         organization=(try? JSONDecoder().decode(Organization.self,from:defaults?.data(forKey:key+".organization") ?? Data())) ?? Organization()
+        speakerMode = SpeakerMode(rawValue:defaults?.string(forKey:key+".speakerMode") ?? "") ?? .plain
         autoTranscribe = defaults?.bool(forKey:key+".asr") ?? false
         log = defaults?.stringArray(forKey:key+".status") ?? []
         subscriptions = (try? JSONDecoder().decode([Subscription].self,from:defaults?.data(forKey:"spark2.subscriptions." + id) ?? Data())) ?? []
@@ -543,11 +552,11 @@ enum LocalTasks {
             log.insert("正在本机转写音视频",at:0)
             do {
                 if let media {
-                    let added = try await Transcription.transcribe(media,library:library)
+                    let added = try await Transcription.transcribe(media,library:library,mode:speakerMode,authorized:authorized)
                     log.insert(added ? "已保存文字记录" : "已有文字记录",at:0)
                 } else {
                     let updated = try await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:library)
-                    let count = try await Transcription.scan(updated,authorized:authorized)
+                    let count = try await Transcription.scan(updated,mode:speakerMode,authorized:authorized)
                     log.insert("新增 \(count) 份文字记录",at:0)
                 }
             } catch { log.insert(Task.isCancelled ? "转写已停止" : error.localizedDescription,at:0) }

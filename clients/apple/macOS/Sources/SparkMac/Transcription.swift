@@ -48,25 +48,31 @@ enum Transcription {
         return try bytes(output,limit:32*1024*1024)
     }
 
-    static func recognize(_ url:URL) async throws -> String {
+    static func recognize(_ url:URL, mode:SpeakerMode = .plain) async throws -> String {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("SparkASR-" + UUID().uuidString)
         try FileManager.default.createDirectory(at:temp,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
         defer { try? FileManager.default.removeItem(at:temp) } // 仅本次生成的私有中间文件
         let audio = temp.appendingPathComponent("audio.wav")
         let tool = NSHomeDirectory() + "/.local/bin/mlx-qwen3-asr"
-        try await command("/opt/homebrew/bin/ffmpeg",["-nostdin","-v","error","-protocol_whitelist","file","-format_whitelist","mov,mp4,m4a,3gp,3g2,mj2,mp3,wav,flac,ogg,aac,matroska,webm,aiff","-i",url.path,"-vn","-ar","16000","-ac","1",audio.path],timeout:900)
+        let input = ["-nostdin","-v","error","-protocol_whitelist","file","-format_whitelist","mov,mp4,m4a,3gp,3g2,mj2,mp3,wav,flac,ogg,aac,matroska,webm,aiff","-i",url.path]
+        if mode != .channels {
+            try await command("/opt/homebrew/bin/ffmpeg",input+["-vn","-ar","16000","-ac","1",audio.path],timeout:900)
+        }
+        if mode != .plain {
+            return try await SpeakerTranscript.recognize(audio,mode:mode,tool:tool,temp:temp,input:input)
+        }
         try await command(tool,["--model","Qwen/Qwen3-ASR-1.7B","--output-dir",temp.path,"--output-format","txt","--no-progress",audio.path],timeout:7200)
         let text = try String(contentsOf:temp.appendingPathComponent("audio.txt"),encoding:.utf8).trimmingCharacters(in:.whitespacesAndNewlines)
         guard !text.isEmpty else { throw LibraryWriter.Failure("没有识别出语音。") }
         return text
     }
 
-    static func transcribe(_ file:URL,library:LocalLibrary,asset:LibraryAsset? = nil,authorized:@MainActor @Sendable () -> Bool = {true}) async throws -> Bool {
+    static func transcribe(_ file:URL,library:LocalLibrary,asset:LibraryAsset? = nil,mode:SpeakerMode = .plain,authorized:@MainActor @Sendable () -> Bool = {true}) async throws -> Bool {
         let fileName = file.deletingPathExtension().lastPathComponent
         let path = asset?.path ?? file.path
         let attributes = try file.resourceValues(forKeys:[.fileSizeKey,.contentModificationDateKey])
         let key = path + String(attributes.fileSize ?? 0) + String(attributes.contentModificationDate?.timeIntervalSince1970 ?? 0)
-        let target = library.prefix + "转写/" + LibraryWriter.hash(key) + ".md"
+        let target = library.prefix + "转写/" + LibraryWriter.hash(mode == .plain ? key : key + mode.rawValue) + ".md"
         if library.articles.contains(where:{ $0.originals[target] != nil }) { return false }
         let text:String
         if let asset {
@@ -84,8 +90,8 @@ enum Transcription {
                 remaining -= Int64(chunk.count)
             }
             try out.close()
-            text = try await recognize(copy)
-        } else { text = try await recognize(file) }
+            text = try await recognize(copy,mode:mode)
+        } else { text = try await recognize(file,mode:mode) }
         try Task.checkCancellation()
         var note = LibraryWriter.document(fileName+" · 文字记录",kind:path.contains("播客") ? "播客":"会议",source:"本机转写",body:"## 文字记录\n\n"+text)
         if let asset {
@@ -99,7 +105,7 @@ enum Transcription {
         return try LibraryWriter.write(library.location,path:target,text:note,deduplicate:true)
     }
 
-    static func scan(_ library:LocalLibrary,authorized:@MainActor @Sendable () -> Bool = {true}) async throws -> Int {
+    static func scan(_ library:LocalLibrary,mode:SpeakerMode = .plain,authorized:@MainActor @Sendable () -> Bool = {true}) async throws -> Int {
         var added = 0, failed = 0
         // YouTube acquisitions have their own explicit subtitle-first workflow.
         let handled=Set(library.articles.flatMap { article in
@@ -115,7 +121,7 @@ enum Transcription {
             guard let asset = library.asset(path),asset.mime.hasPrefix("audio/") || asset.mime.hasPrefix("video/") else { continue }
             try Task.checkCancellation()
             guard await authorized() else {throw CancellationError()}
-            do { if try await transcribe(library.location.folder.appendingPathComponent(path),library:library,asset:asset,authorized:authorized) { added += 1 } }
+            do { if try await transcribe(library.location.folder.appendingPathComponent(path),library:library,asset:asset,mode:mode,authorized:authorized) { added += 1 } }
             catch { try Task.checkCancellation(); failed += 1 }
         }
         if failed > 0 { throw LibraryWriter.Failure("新增 \(added) 份转写，\(failed) 份失败。请检查本机模型和音轨。") }

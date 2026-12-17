@@ -36,12 +36,13 @@ struct TranslatedTurn: Identifiable, Sendable {
 }
 
 extension EpisodeNotes {
+    var translationParts: [String] { EpisodeService.chunks(paragraphs,budget:2400) }
     /// Keep the original even when no speaker can be identified from the transcript.
     func translated(resume: [TranslatedTurn] = [],
-                    checkpoint: (TranslatedTurn) async -> Void = { _ in },
+                    checkpoint: (TranslatedTurn) async throws -> Void = { _ in },
                     using generate: (String) async throws -> String) async throws -> [TranslatedTurn] {
         var pairs = [TranslatedTurn]()
-        for (index, part) in EpisodeService.chunks(paragraphs, budget: 2400).enumerated() {
+        for (index, part) in translationParts.enumerated() {
             try Task.checkCancellation()
             if index < resume.count, resume[index].original == part {
                 pairs.append(resume[index])
@@ -52,7 +53,7 @@ extension EpisodeNotes {
             guard !text.isEmpty else { throw LibraryIssue.noReadableFiles }
             let pair = TranslatedTurn(id: index, original: part, translation: text)
             pairs.append(pair)
-            await checkpoint(pair)
+            try await checkpoint(pair)
         }
         return pairs
     }

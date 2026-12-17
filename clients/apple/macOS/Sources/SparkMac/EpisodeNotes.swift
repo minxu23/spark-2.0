@@ -94,9 +94,9 @@ extension EpisodeNotes {
         }
     }
 
-    func localTranslation(model:String, resume:[TranslatedTurn], checkpoint:@escaping @MainActor @Sendable (TranslatedTurn)->Void) async throws -> [TranslatedTurn] {
+    func localTranslation(model:String, resume:[TranslatedTurn], checkpoint:@escaping @MainActor @Sendable (TranslatedTurn) throws ->Void) async throws -> [TranslatedTurn] {
         try await processLocal(model:model,limit:3000) { generate in
-            try await translated(resume:resume,checkpoint: { await checkpoint($0) }) { part in
+            try await translated(resume:resume,checkpoint: { try await checkpoint($0) }) { part in
                 try await generate("逐句译成简体中文，保留原文中明确标注的说话人，未标注时不要猜测姓名。保留数字和专名，不要概括。",part)
             }
         }
