@@ -49,14 +49,7 @@ struct ReviewExtract: Sendable, Codable {
 
 extension Workspace {
     func extracts(_ item: Article) -> [ReviewExtract] {
-        var values = item.excerpts
-        for (part,doc) in item.documents.enumerated() {
-            for entry in journal?.marks(doc.path) ?? [] {
-                values.append(.init(part:part,text:entry.quote,comment:entry.comment,
-                                    label:entry.comment.isEmpty ? "本机划线":"本机批注",target:entry.id))
-            }
-        }
-        return values
+        item.excerpts + (journal?.privateExtracts(item) ?? [])
     }
     func cite(_ item: Article, _ extract: ReviewExtract) {
         open(item)
@@ -69,6 +62,8 @@ struct LocalReview: View {
     @Environment(ReaderPreferences.self) private var prefs
     @State private var copied = false
     @State private var expanded=Set<String>()
+    @State private var exporting = false
+    @State private var exportMessage = ""
     var body: some View {
         let items = workspace.selectedMaterials
         let groups = items.map { workspace.extracts($0) }
@@ -107,6 +102,10 @@ struct LocalReview: View {
                     HStack {
                         Button(item.title) { workspace.open(item) }.buttonStyle(.plain).font(.headline)
                         Spacer()
+                        Button("导出含批注的 Markdown…") { export(item) }
+                            .disabled(exporting || item.documents.isEmpty)
+                            .help("导出完整原文和私人划线、批注，不含附件")
+                            .accessibilityLabel("导出《\(item.title)》含私人批注的 Markdown")
                         MaterialButton(workspace:workspace,article:item)
                     }
                     Text(item.summary).foregroundStyle(Theme.muted).lineLimit(2)
@@ -128,5 +127,44 @@ struct LocalReview: View {
                 Button("继续选择资料") { workspace.go(.library) }.buttonStyle(.link)
             }
         }.onChange(of:workspace.selection) { copied = false }
+        .alert("导出含批注的 Markdown", isPresented: Binding(
+            get: { !exportMessage.isEmpty }, set: { if !$0 { exportMessage = "" } }
+        )) {
+            Button("好") { exportMessage = "" }
+        } message: { Text(verbatim: exportMessage) }
+    }
+
+    private func export(_ item: Article) {
+        guard !exporting else { return }
+        let generation = workspace.local?.generation
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = false
+        panel.prompt = "选择文件夹"
+        panel.message = "请选择资料库之外的文件夹。导出包含私人批注，不含附件。"
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        do {
+            guard workspace.local?.generation == generation,
+                  let current = workspace.selectedMaterials.first(where: { $0.id == item.id })
+            else { throw LibraryIssue.changed }
+            let plan = try ReviewMarkdownExport(article: current, journal: workspace.journal,
+                                                source: workspace.local?.location, folder: folder)
+            let alert = NSAlert()
+            alert.messageText = "导出《\(current.title)》的完整 Markdown？"
+            alert.informativeText = plan.confirmation
+            alert.addButton(withTitle: "取消")
+            alert.addButton(withTitle: "导出含私人批注的文件")
+            guard alert.runModal() == .alertSecondButtonReturn else { return }
+            guard workspace.local?.generation == generation else { throw LibraryIssue.changed }
+            exporting = true
+            Task {
+                defer { exporting = false }
+                do {
+                    try await Task.detached(priority: .userInitiated) { try plan.write() }.value
+                    exportMessage = "已导出独立文件，不含附件。\n" + plan.url.path
+                } catch { exportMessage = error.localizedDescription }
+            }
+        } catch { exportMessage = error.localizedDescription }
     }
 }

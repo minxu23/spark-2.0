@@ -3,6 +3,7 @@ import http.client
 import json
 import sqlite3
 
+from .assets import validated_rows
 from .workspace import Problem, require, uid, string
 
 
@@ -45,7 +46,7 @@ def pages(call, op, **data):
 
 def identity(call):
     info = call("capabilities")
-    require(info["version"] == 1, 409, "unsupported_version")
+    require(type(info.get("version")) is int and info["version"] == 1, 409, "unsupported_version")
     return info["workspace"], info["member"]
 
 
@@ -139,12 +140,14 @@ class Replica:
         self.check()
         remote = self.call("read", id=key)
         require(remote["owner"] == self.account[1], 403, "wrong_account")
-        require(remote["rev"] == revision, 409, "revision_conflict")
+        require(remote.get("id") == key, 409, "wrong_document")
+        require(type(remote.get("rev")) is int and remote["rev"] == revision, 409, "revision_conflict")
         with self.db:
             if keep_local:
                 require(self.db.execute("UPDATE files SET rev=?,request=? WHERE id=? AND request IS NOT NULL",
                                         (revision, uid(), key)).rowcount, 409, "no_draft")
             else:
+                validated_rows(key, remote["attachments"])
                 self.db.execute("INSERT OR REPLACE INTO extras VALUES(?,?,?)",
                                 (key, remote["archived"], json.dumps(remote["attachments"])))
                 self.db.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?,NULL)",

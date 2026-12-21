@@ -1,0 +1,311 @@
+import SwiftUI
+import SparkCore
+
+struct PersonalReader: Decodable, Sendable {
+    struct Mark: Decodable, Equatable, Sendable {
+        let section: String
+        let paragraph: Int
+        let note: String
+    }
+    let kind, id, body, summary, section: String
+    let rev, version, paragraph: Int
+    let marks: [Mark]
+
+    func lines(_ area: String) -> [String] {
+        SparkText.paragraphs(area == "body" ? body : summary)
+    }
+
+    func matches(_ origin: ReviewOrigin) -> Bool {
+        guard kind == origin.kind, ["doc","job"].contains(kind), id.utf8.elementsEqual(origin.id.utf8),
+              rev == origin.rev, version >= 0, version < Int.max, marks.count <= 100 else { return false }
+        let counts = ["body":lines("body").count, "summary":lines("summary").count]
+        func valid(_ area: String, _ index: Int) -> Bool {
+            index >= 0 && index < (counts[area] ?? 0)
+        }
+        var seen = Set<String>()
+        return valid(section, paragraph) && marks.allSatisfy {
+            valid($0.section, $0.paragraph) && $0.note.unicodeScalars.count <= 2000 &&
+            seen.insert("\($0.section)/\($0.paragraph)").inserted
+        }
+    }
+
+    func payload(_ area: String, _ index: Int) -> [String:Any] {
+        ["kind":kind,"id":id,"rev":rev,"version":version,"section":area,"paragraph":index,
+         "marks":marks.map { ["section":$0.section,"paragraph":$0.paragraph,"note":$0.note] as [String:Any] }]
+    }
+
+    func confirms(_ old: Self, _ area: String, _ index: Int) -> Bool {
+        matches(.init(kind:old.kind,id:old.id,rev:old.rev)) && version == old.version + 1 &&
+        section == area && paragraph == index && marks == old.marks
+    }
+}
+
+struct PersonalFields: Decodable, Equatable, Sendable {
+    var starred, later, read: Bool?
+    var remark: String?
+    var tags: [String]?
+
+    var valid: Bool {
+        let values = tags ?? []
+        return values.count <= 50 && Set(values).count == values.count &&
+            values.allSatisfy { !$0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && $0.unicodeScalars.count <= 64 } &&
+            (remark ?? "").unicodeScalars.count <= 4000
+    }
+
+    func changes(from old: Self) -> [String:Any] {
+        var result = [String:Any]()
+        if starred != old.starred { result["starred"] = starred }
+        if later != old.later { result["later"] = later }
+        if read != old.read { result["read"] = read }
+        if remark != old.remark { result["remark"] = remark }
+        if tags != old.tags { result["tags"] = tags }
+        return result
+    }
+
+    func rebased(from old: Self, onto current: Self) -> Self {
+        var value = current
+        if starred != old.starred { value.starred = starred }
+        if later != old.later { value.later = later }
+        if read != old.read { value.read = read }
+        if remark != old.remark { value.remark = remark }
+        if tags != old.tags { value.tags = tags }
+        return value
+    }
+}
+
+struct RemotePersonal: View {
+    let link: ServiceLink
+    let origin: ReviewOrigin
+    @State private var presented = false
+
+    var body: some View {
+        if link.info.continuity?.version == 1 && ["owner","member"].contains(link.info.role) {
+            Button("阅读与标记") { presented = true }
+                .sheet(isPresented:$presented) {
+                    PersonalSheet(link:link,origin:origin)
+                        .id(link.connectionSession.uuidString + "/\(origin)")
+                }
+                .onChange(of:link.connectionSession) { presented = false }
+                .onChange(of:origin) { presented = false }
+                .onDisappear { presented = false }
+        }
+    }
+}
+
+struct PersonalAccess: Decodable, Sendable {
+    struct Features: Decodable, Sendable { let version: Int; let personal: Bool }
+    let version: Int
+    let workspace, member, service, role: String
+    let paired: Bool
+    let continuity: Features
+    func accepts(_ info: ServiceConnection.Info) -> Bool {
+        version == 1 && continuity.version == 1 && continuity.personal &&
+        info.continuity?.version == 1 && workspace == info.workspace &&
+        member.utf8.elementsEqual(info.member.utf8) && service == info.service &&
+        paired == info.paired && role == info.role && ["owner","member"].contains(role)
+    }
+}
+
+struct PersonalStateReply: Decodable, Sendable {
+    // Non-position fields survive revisions. Only reader supplies anchors.
+    let version: Int
+    let fields: PersonalFields
+}
+
+private struct PersonalSheet: View {
+    typealias StateReply = PersonalStateReply
+    struct Receipt: Decodable, Sendable { let version: Int }
+    enum Action: Equatable { case load, progress, fields, verify }
+    enum Invalid: Error { case response }
+
+    let link: ServiceLink
+    let origin: ReviewOrigin
+    @Environment(\.dismiss) private var dismiss
+    @State private var reader: PersonalReader?
+    @State private var saved: StateReply?
+    @State private var draft = PersonalFields()
+    @State private var area = "body"
+    @State private var index = 0
+    @State private var notice = ""
+    @State private var conflict: Action?
+    @State private var operation: Task<Void,Never>?
+    @State private var generation = UUID()
+    private var target: [String:String] { ["kind":origin.kind,"id":origin.id] }
+
+    var body: some View {
+        VStack(alignment:.leading,spacing:12) {
+            HStack {
+                Text("阅读与标记 · " + link.label).font(.headline)
+                Spacer()
+                Button("关闭") { dismiss() }
+            }
+            if let reader, let saved {
+                HStack(alignment:.top) {
+                    reading(reader)
+                    Divider()
+                    editor(saved).frame(width:260)
+                }.disabled(operation != nil)
+            } else if operation == nil {
+                Button("重新读取") { run(.load) }
+            }
+            if !notice.isEmpty { Text(notice).foregroundStyle(.secondary) }
+        }
+        .padding().frame(width:800,height:540)
+        .task {
+            run(.load)
+            while !Task.isCancelled {
+                do { try await Task.sleep(for:.seconds(20)) } catch { return }
+                if reader != nil { run(.verify) }
+            }
+        }
+        .onDisappear {
+            generation = UUID()
+            operation?.cancel()
+            operation = nil
+            clear()
+        }
+    }
+
+    private func reading(_ item: PersonalReader) -> some View {
+        let lines = item.lines(area)
+        return VStack {
+            HStack {
+                ForEach(["body","summary"],id:\.self) { key in
+                    Button(key == "body" ? "正文" : "小结") { area = key; index = 0 }
+                        .disabled(item.lines(key).isEmpty || area == key)
+                }
+                Spacer()
+                Button("上一段") { index -= 1 }.disabled(index == 0)
+                Text("\(index + 1) / \(lines.count)")
+                Button("下一段") { index += 1 }.disabled(index + 1 >= lines.count)
+            }
+            ScrollView {
+                if lines.indices.contains(index) {
+                    Text(lines[index]).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
+                    ForEach(item.marks.filter { $0.section == area && $0.paragraph == index },id:\.paragraph) {
+                        Text($0.note.isEmpty ? "已划线" : $0.note).foregroundStyle(.secondary)
+                    }
+                }
+            }.id("\(area)/\(index)")
+            Text("当前为\(area == "body" ? "正文" : "小结") · 第 \(index + 1) 段")
+            if conflict == .progress {
+                Button("采用远端位置（\(item.section == "body" ? "正文" : "小结")第 \(item.paragraph + 1) 段）") {
+                    area = item.section; index = item.paragraph; conflict = nil; notice = ""
+                }
+            }
+            Button(conflict == .progress ? "确认以当前位置覆盖" : "保存阅读进度") { run(.progress) }
+                .disabled(conflict == .fields)
+        }
+    }
+
+    private func toggle(_ label: String, _ key: WritableKeyPath<PersonalFields,Bool?>) -> some View {
+        Toggle(label,isOn:Binding(get:{ draft[keyPath:key] ?? false },set:{ draft[keyPath:key] = $0 }))
+    }
+
+    private func editor(_ state: StateReply) -> some View {
+        ScrollView {
+            VStack(alignment:.leading) {
+                toggle("星标",\.starred)
+                toggle("稍后再读",\.later)
+                toggle("已读",\.read)
+                TextField("备注",text:Binding(get:{ draft.remark ?? "" },set:{ draft.remark = $0 }),axis:.vertical)
+                TextField("标签（每行一个）",text:Binding(
+                    get:{ (draft.tags ?? []).joined(separator:"\n") },
+                    set:{ draft.tags = $0.isEmpty ? [] : $0.components(separatedBy:"\n") }
+                ),axis:.vertical)
+                if !draft.valid { Text("备注最多 4000 字，标签最多 50 个，每个 1–64 字且不可重复。") }
+                if conflict == .fields {
+                    let f = state.fields
+                    Text("远端 · 星标 \(f.starred == true ? "是" : "否") · 稍后再读 \(f.later == true ? "是" : "否") · 已读 \(f.read == true ? "是" : "否")")
+                    Text(f.remark ?? "")
+                    Text((f.tags ?? []).joined(separator:"、"))
+                    Button("采用远端标记") { draft = f; conflict = nil; notice = "" }
+                }
+                Button(conflict == .fields ? "确认保存本地改动" : "保存个人标记") { run(.fields) }
+                    .disabled(!draft.valid || draft == state.fields || conflict == .progress)
+            }
+        }
+    }
+
+    private func authorize() async throws {
+        try Task.checkCancellation()
+        let a: PersonalAccess = try await link.api.call("capabilities")
+        try Task.checkCancellation()
+        guard a.accepts(link.info) else { throw Invalid.response }
+    }
+
+    private func read() async throws -> PersonalReader {
+        let item: PersonalReader = try await link.api.call("reader",target)
+        guard item.matches(origin) else { throw Invalid.response }
+        return item
+    }
+
+    private func fields() async throws -> StateReply {
+        let value: StateReply = try await link.api.call("personal_get",["target":target])
+        guard value.version >= 0, value.version < Int.max else { throw Invalid.response }
+        return value
+    }
+
+    private func clear() {
+        reader = nil; saved = nil; draft = PersonalFields(); conflict = nil
+        area = "body"; index = 0; notice = ""
+    }
+
+    private func run(_ action: Action) {
+        guard operation == nil else { return }
+        let token = generation
+        operation = Task {
+            defer { if generation == token { operation = nil } }
+            do {
+                try await authorize()
+                if action == .verify { _ = try await read(); return }
+                if action == .load {
+                    let state = try await fields()
+                    let item = try await read()
+                    try await authorize()
+                    reader = item; saved = state; draft = state.fields
+                    area = item.section; index = item.paragraph; notice = ""
+                    return
+                }
+                guard let old = reader, let base = saved else { throw Invalid.response }
+                do {
+                    if action == .progress {
+                        // Never replay reading_save. A lost reply falls through to reader reconciliation.
+                        let receipt: Receipt = try await link.api.call("reading_save",old.payload(area,index))
+                        guard receipt.version == old.version + 1 else { throw Invalid.response }
+                    } else {
+                        let request = UUID().uuidString
+                        let receipt: Receipt = try await ReviewDelivery.send {
+                            try await authorize()
+                            return try await link.api.call("personal_patch",[
+                                "target":target,"sourceRev":origin.rev,"baseVersion":base.version,
+                                "request":request,"set":draft.changes(from:base.fields),"remove":[String]()
+                            ])
+                        }
+                        guard receipt.version == base.version + 1 else { throw Invalid.response }
+                    }
+                } catch let error as ServiceConnection.Failure where error.code == 409 {
+                    // Compare the latest authorized snapshot before offering an explicit retry.
+                } catch is URLError {
+                    try Task.checkCancellation()
+                }
+                let item = try await read()
+                let state = action == .fields ? try await fields() : base
+                try await authorize()
+                if action == .progress {
+                    reader = item
+                    conflict = item.confirms(old,area,index) ? nil : .progress
+                } else {
+                    draft = draft.rebased(from:base.fields,onto:state.fields)
+                    saved = state
+                    conflict = draft == state.fields ? nil : .fields
+                }
+                notice = conflict == nil ? "已与远端核对一致" : "保存未确认或远端有更新，请核对后选择。"
+            } catch {
+                guard generation == token else { return }
+                clear()
+                notice = "无法核验账号、权限或资料版本，已清空页面。请重新打开资料。"
+            }
+        }
+    }
+}

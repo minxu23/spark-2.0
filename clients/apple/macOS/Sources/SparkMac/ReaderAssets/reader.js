@@ -11,6 +11,8 @@ let active, ready = false
 function jump(id) {
   const target = document.getElementById(id)
   if (!target) return
+  document.querySelector('#subtitle-viewer[open]')?.close()
+  episode?.reveal(target)
   if (target.closest('.translation-hidden')) {
     setLanguage('both')
     bridge({type:'revealTranslation'})
@@ -19,6 +21,7 @@ function jump(id) {
   active?.classList.remove('focused')
   target.classList.add('focused')
   active = target
+  if (ready && episode && target.getClientRects().length) bridge(spot())
   setTimeout(()=>target.classList.remove('focused'),1600)
 }
 function appearance(style) {
@@ -196,7 +199,7 @@ function translations(root,speech=false) {
     if (a.matches('h2') && (children[start]?.textContent.trim()==='原文' ||
         /^(读后感|参考文献|注释|相关链接)$/.test(a.textContent.trim()))) break
     if (!a.matches('p,ol,ul,blockquote,h1,h2,h3,h4,h5,h6') || a.matches('.part,.footnotes')) continue
-    const text=speech ? a.textContent.trim().replace(/^[^:：\n]{1,50}[:：]\s*/, '') : a.textContent.trim()
+    const text=speech ? a.textContent.trim().replace(/^[^:：\n]{1,50}[:：]\s*(?=\S)/, '') : a.textContent.trim()
     if (!text || text==='阅读原文') continue
     const han=(text.match(/\p{Script=Han}/gu)||[]).length
     if (!/[a-zA-Z]/.test(text) || han*5>text.length) continue
@@ -242,6 +245,12 @@ function indexPositions() {
   }
 }
 let languageAnchor
+function displayPairs(pairs,mode) {
+  for (const [a,b] of pairs) {
+    a.classList.toggle('translation-hidden',mode==='zh')
+    b.classList.toggle('translation-hidden',mode==='en')
+  }
+}
 function setLanguage(mode) {
   if (!['en','zh','both'].includes(mode)) return
   // A translation and its original have different block IDs. Preserve the initiating
@@ -253,28 +262,28 @@ function setLanguage(mode) {
   }
   document.documentElement.dataset.language=mode
   for (const p of parts) {
-    for (const [a,b] of p.pairs || []) {
-      a.classList.toggle('translation-hidden',mode==='zh')
-      b.classList.toggle('translation-hidden',mode==='en')
-    }
+    displayPairs(p.pairs || [],mode)
     p.visible=p.blocks.map((node,index)=>({node,index})).filter(x=>!x.node.closest('.translation-hidden'))
   }
+  episode?.visibility()
   if (pos) restore(pos)
   languageAnchor=pos ? {position:pos,y:scrollY} : null
 }
 function spot() {
-  const part = Math.max(0,parts.findLastIndex(s=>s.root.getBoundingClientRect().top<=5))
+  const inset=episode?.height() || 0
+  const activePart=parts.findLastIndex(s=>!s.root.hidden && s.root.getBoundingClientRect().top<=inset+5)
+  const part=activePart>=0 ? activePart : Math.max(0,parts.findIndex(s=>!s.root.hidden))
   const list=parts[part].visible
   let low=0, high=list.length
   while(low<high) {
     const middle=(low+high)>>1
-    if(list[middle].node.getBoundingClientRect().top<=5) low=middle+1
+    if(list[middle].node.getBoundingClientRect().top<=inset+5) low=middle+1
     else high=middle
   }
   const block = list[low-1]?.index ?? -1, rect=list[low-1]?.node.getBoundingClientRect()
   const extent = document.documentElement.scrollHeight-innerHeight
   let percent=extent>0 ? Math.min(100,Math.max(0,Math.round(scrollY*100/extent))) : 0
-  const offset=rect ? Math.min(1,Math.max(0,-rect.top/Math.max(rect.height,1))):0
+  const offset=rect ? Math.min(1,Math.max(0,(inset-rect.top)/Math.max(rect.height,1))):0
   if (readingLength && extent>0) {
     const range=parts[part].positions[block]
     const span=spans.get(parts[part].blocks[block])
@@ -282,11 +291,17 @@ function spot() {
     const units=range ? range.start + range.length*fraction : parts[part].start
     percent=scrollY>=extent-1 ? 100 : Math.min(99,Math.round(units*100/readingLength))
   }
-  return {type:'position',part,block,percent,offset}
+  if (episode && percent===100 && parts.some(p=>p.root.hidden || [...p.root.children].some(el=>el.hidden))) {
+    // The end of a short summary does not complete the whole episode.
+    const end=parts[part].positions?.[list.at(-1)?.index]
+    if (end && readingLength) percent=Math.min(100,Math.round(100*(end.start+end.length)/readingLength))
+    if (parts.at(-1).blocks.at(-1)?.closest('[hidden]')) percent=Math.min(99,percent)
+  }
+  return {type:'position',part,block,percent,offset,edition:episode?.current || null}
 }
-function restore(pos) {
+function restore(pos, withinEdition=false) {
   if(!pos || !parts[pos.part]) return
-  if(pos.block<0) { if(pos.part>0) parts[pos.part].root.scrollIntoView(); return }
+  if(pos.block<0) { if(episode) scrollTo(0,0); else if(pos.part>0) parts[pos.part].root.scrollIntoView(); return }
   let nodes = parts[pos.part].blocks
   if(pos.imported) {
     // 与旧手机 Markdown.stripPreamble 同步。手机的块号不包括文件头、来源和日期。
@@ -308,6 +323,7 @@ function restore(pos) {
   }
   const block = nodes[pos.block]
   if(!block) return
+  if (!withinEdition) episode?.reveal(block)
   const paired=counterparts.get(block.closest('.translation-hidden'))
   let visible=paired || block, fraction=pos.offset || 0
   const span=spans.get(block)
@@ -321,7 +337,7 @@ function restore(pos) {
     }
   }
   const rect = visible.getBoundingClientRect()
-  scrollTo(0,scrollY+rect.top+rect.height*fraction)
+  scrollTo(0,scrollY+rect.top+rect.height*fraction-(episode?.height() || 0))
 }
 async function showArticle(model) {
   appearance(model.style)
@@ -346,13 +362,18 @@ async function showArticle(model) {
   for(const [index,p] of parts.entries()) {
     p.blocks=blocks(p.root)
     if (model.kind==='剪藏' || model.kind==='信息') p.clipTitle=model.title
-    p.pairs=translations(p.root,model.docs[index].path?.split('/').includes('speech'))
+    const episode = model.kind==='播客' && [...p.root.children].some(e=>e.matches('h2') && e.textContent.trim()==='整理稿')
+    p.pairs=translations(p.root,episode || model.docs[index].path?.split('/').includes('speech'))
   }
   indexPositions()
   const available=parts.some(p=>p.pairs.length>0)
   const preference=await bridge({type:'bilingual',available})
   setLanguage(available ? preference : 'both')
   model.personal.forEach((entries,i)=>entries.forEach(mark=>applyMark(mark,i)))
+  if(model.kind==='播客') {
+    styleEpisode(model)
+  }
+  episode=makeEpisode(model,nav)
   await bridge({type:'notes',notes})
   if (model.citation) {
     const {part,target,quote,index,total} = model.citation
@@ -387,6 +408,7 @@ async function showArticle(model) {
     send()
   },{passive:true})
   ready=true
-  if (!model.saved) await bridge(spot())
+  episode?.progress()
+  if (!model.saved || (episode && model.citation && active?.getClientRects().length)) await bridge(spot())
   return notes.length
 }

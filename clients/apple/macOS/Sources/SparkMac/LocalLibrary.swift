@@ -7,6 +7,22 @@ struct LibraryLocation: Codable, Equatable, Sendable {
     let folder: URL
     let inode: UInt64
     let volume: String?
+    private let birthStamp: String?
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        folder = try values.decode(URL.self, forKey: .folder)
+        inode = try values.decode(UInt64.self, forKey: .inode)
+        volume = try values.decodeIfPresent(String.self, forKey: .volume)
+        if values.contains(.birthStamp) {
+            birthStamp = try values.decodeIfPresent(String.self, forKey: .birthStamp)
+        } else if let current = try? Self(folder), current.folder == folder,
+                  current.inode == inode, current.volume == volume {
+            birthStamp = current.birthStamp
+        } else {
+            birthStamp = nil
+        }
+    }
 
     init(_ url: URL) throws {
         guard url.isFileURL else { throw LibraryIssue.unavailable }
@@ -23,6 +39,8 @@ struct LibraryLocation: Codable, Equatable, Sendable {
         folder = root
         inode = UInt64(st.st_ino)
         volume = info.volumeUUIDString
+        let birth = st.st_birthtimespec
+        birthStamp = birth.tv_sec > 0 ? "\(birth.tv_sec)|\(birth.tv_nsec)" : nil
     }
 }
 
@@ -53,6 +71,12 @@ struct LibraryPreview: Sendable {
 }
 
 extension LibraryLocation {
+    // Reading state follows a directory rename. Other caches and service credentials stay path-scoped.
+    var readingStorageID: String {
+        guard let volume, !volume.isEmpty, let birthStamp else { return storageID }
+        return "directory|\(volume)|\(inode)|\(birthStamp)"
+    }
+
     var storageID:String {"\(volume ?? "")|\(inode)|\(folder.path)"}
 }
 
@@ -91,7 +115,11 @@ struct LocalLibrary: Sendable {
         var st = stat()
         if lstat(spark.path, &st) == 0, st.st_mode & S_IFMT == S_IFDIR {
             result.sparkPrefix = "Spark/"
-        } else if root.lastPathComponent == "Spark" || FileManager.default.fileExists(atPath: root.appendingPathComponent(".tags.json").path) {
+        } else if root.lastPathComponent == "Spark" || FileManager.default.fileExists(atPath: root.appendingPathComponent(".tags.json").path) ||
+                    ["播客","会议","信息","信息跟进","剪藏","论文","笔记","报告"].filter({ name in
+                        var info = stat()
+                        return lstat(root.appendingPathComponent(name).path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
+                    }).count >= 2 {
             result.sparkPrefix = ""
         }
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey,
@@ -126,6 +154,7 @@ struct LocalLibrary: Sendable {
                 result.attachments += 1
                 var fileStat = stat()
                 if LibraryAsset.types[file.pathExtension.lowercased()] != nil,
+                   TranscriptEvidence.permitted(relative.joined(separator: "/")),
                    !relative.contains(where: excluded), lstat(file.path, &fileStat) == 0,
                    fileStat.st_mode & S_IFMT == S_IFREG {
                     result.assets[relative.joined(separator: "/")] = UInt64(fileStat.st_ino)
@@ -202,7 +231,7 @@ struct LocalLibrary: Sendable {
             }
             let note:Article
             if let disk {
-                let result=disk.cached("doc:"+entry.relative+":"+String(entry.date.timeIntervalSinceReferenceDate)+":"+Data(digest).base64EncodedString()) {Article.local(entry,text:text)}
+                let result=disk.cached(LibraryIndex.documentCachePrefix+entry.relative+":"+String(entry.date.timeIntervalSinceReferenceDate)+":"+Data(digest).base64EncodedString()) {Article.local(entry,text:text)}
                 note=result.0
                 if result.1 {reused+=1}
             } else {note=Article.local(entry,text:text)}
@@ -274,18 +303,25 @@ extension Article {
         let title = [meta["title"] ?? "", heading, fileTitle].first { !$0.isEmpty } ?? fileTitle
         if !heading.isEmpty && heading == title { body = String(body.dropFirst(first.count)) }
         let sections = localSections(body)
-        var category = ([meta["kind"], meta["type"], meta["category"]].compactMap { $0 } + folder.components(separatedBy: "/"))
-            .first { categories.dropFirst().contains($0) } ?? "随手记"
-        let segments = folder.components(separatedBy: "/")
-        if segments.first == "output" { category = "报告" }
-        if segments.contains("信息跟进") { category = segments.last == "简报" ? "简报" : "信息" }
-        if segments.last == "笔记" { category = "随手记" }
+        let explicit = [meta["kind"], meta["type"], meta["category"]].compactMap { $0 }
+            .first { categories.dropFirst().contains($0) }
+        var segments = folder.components(separatedBy: "/")
+        if segments.first == "Spark" { segments.removeFirst() }
+        let inferred: String
+        switch segments.first {
+        case "output": inferred = "报告"
+        case "信息跟进": inferred = segments.dropFirst().first == "简报" ? "简报" : "信息"
+        case "报告": inferred = segments.dropFirst().first == "简报" ? "简报" : "报告"
+        case "笔记": inferred = "随手记"
+        default: inferred = segments.first { categories.dropFirst().contains($0) } ?? "随手记"
+        }
+        let category = explicit ?? inferred
         let summary = shelfSummary([meta["tldr"] ?? ""] + sections, title: title)
         let source = meta["source"].flatMap { $0.isEmpty ? nil : $0 } ?? (folder.isEmpty ? "本机" : folder)
         var note = Article(id: "local:" + entry.relative, kind: category, source: source,
                        title: title, summary: summary, sections: sections, modified: contentDate(meta, fileTitle) ?? entry.date)
+        note.sparkID = MarkdownIdentity(text).id
         note.meta = ShelfMetadata(meta)
-        note.meta.collected = note.meta.collected ?? entry.date
         if category == "播客" {
             if note.meta.subject.isEmpty, let raw=meta["话题"], let topics=try? JSONDecoder().decode([String].self,from:Data(raw.utf8)) {
                 note.meta.subject=topics.first ?? ""
@@ -357,33 +393,80 @@ extension LocalLibrary {
     static func attachTranscripts(_ input:[Article],prefix:String,preview:LibraryPreview)->[Article] {
         let transcripts=input.filter { !$0.meta.transcriptFor.isEmpty && $0.documents.first?.path.hasPrefix(prefix+"转写/")==true }
         guard !transcripts.isEmpty else {return input}
-        var owners=[String:Set<Int>]()
-        for (i,item) in input.enumerated() where !item.meta.audio.isEmpty && item.meta.transcriptFor.isEmpty {
-            for doc in item.documents {
-                if let path=LibraryAsset.resolve(item.meta.audio,from:doc.path) {
-                    let url=preview.location.folder.appendingPathComponent(path)
-                    if preview.assets[path] == nil {
-                        owners[LibraryWriter.hash(path),default:[]].insert(i)
-                        continue
-                    }
-                    guard let attributes=try? url.resourceValues(forKeys:[.fileSizeKey,.contentModificationDateKey]) else {continue}
-                    let key=path + String(attributes.fileSize ?? 0) + String(attributes.contentModificationDate?.timeIntervalSince1970 ?? 0)
-                    let identity=LibraryWriter.hash(key)
-                    owners[identity,default:[]].insert(i)
-                    if !transcripts.contains(where:{$0.meta.transcriptFor==identity}) {
-                        let legacy=LibraryWriter.hash(path)
-                        if let date=attributes.contentModificationDate,
-                           transcripts.filter({$0.meta.transcriptFor==legacy && ($0.modified ?? .distantPast)>=date}).count==1 {
-                            owners[legacy,default:[]].insert(i)
-                        }
-                    }
-                }
+        let (fingerprinted, legacy) = transcripts.reduce(into: ([Article](), [Article]())) { groups, transcript in
+            if transcript.meta.transcriptAudioPath != nil || transcript.meta.transcriptAudioSHA256 != nil || transcript.meta.transcriptAudioRevision != nil {
+                groups.0.append(transcript)
+            } else {
+                groups.1.append(transcript)
             }
         }
+        let byAudioPath = Dictionary(grouping: fingerprinted) { $0.meta.transcriptAudioPath ?? "" }
+        let byLegacyReference = Dictionary(grouping: legacy) { $0.meta.transcriptFor }
+        var ownersByPath = [String:Set<Int>]()
+        for (i,item) in input.enumerated() where !item.meta.audio.isEmpty && item.meta.transcriptFor.isEmpty {
+            for doc in item.documents {
+                guard let path = LibraryAsset.resolve(item.meta.audio,from:doc.path) else { continue }
+                ownersByPath[path, default: []].insert(i)
+            }
+        }
+
+        var ownersByTranscript = [String:Set<Int>]()
+        for (path, owners) in ownersByPath {
+            let attachment = Transcription.AttachmentPath(path, prefix:prefix, root:preview.location)
+            let oldPathOnly = attachment.legacyPaths.flatMap { byLegacyReference[LibraryWriter.hash($0)] ?? [] }
+            guard let inode = preview.assets[path] else {
+                for transcript in oldPathOnly { ownersByTranscript[transcript.id, default: []].formUnion(owners) }
+                continue
+            }
+            let candidates = attachment.references.flatMap { byAudioPath[$0] ?? [] }
+            guard !candidates.isEmpty || !byLegacyReference.isEmpty else { continue }
+            let url = preview.location.folder.appendingPathComponent(path)
+            guard let mime = LibraryAsset.types[url.pathExtension.lowercased()],
+                  mime.hasPrefix("audio/") || mime.hasPrefix("video/") else { continue }
+            let asset = LibraryAsset(path:path, mime:mime, location:preview.location, inode:inode)
+            guard let source = try? Transcription.AudioSource(url, asset:asset) else { continue }
+            defer { try? source.input.close() }
+
+            var matches: [Article] = []
+            if !candidates.isEmpty {
+                let revision = source.revision
+                // A matching revision is an on-disk digest cache. Conflicting values require rehashing.
+                let cached = Set(candidates.compactMap { item -> String? in
+                    guard item.meta.transcriptAudioRevision == revision,
+                          let digest = item.meta.transcriptAudioSHA256,
+                          digest.wholeMatch(of: /[a-f0-9]{64}/) != nil else { return nil }
+                    return digest
+                })
+                let digest = cached.count == 1 ? cached.first : try? source.digest()
+                if let digest {
+                    matches = candidates.filter { $0.meta.transcriptAudioSHA256 == digest }
+                }
+            }
+
+            if matches.isEmpty {
+                let oldMetadata = attachment.legacyPaths.flatMap {
+                    byLegacyReference[LibraryWriter.hash(source.legacyKey(path:$0))] ?? []
+                }
+                func isCurrent(_ transcript: Article) -> Bool {
+                    guard let notePath = transcript.documents.first?.path else { return false }
+                    let name = (notePath as NSString).lastPathComponent
+                    return (try? source.legacyTranscriptIsCurrent(preview.location, path:notePath, names:[name])) == true
+                }
+                matches = oldMetadata.filter(isCurrent)
+                if matches.isEmpty {
+                    let fallback = oldPathOnly.filter(isCurrent)
+                    if fallback.count == 1 { matches = fallback }
+                }
+            }
+
+            guard !matches.isEmpty, (try? source.requireCurrent()) != nil else { continue }
+            for transcript in matches { ownersByTranscript[transcript.id, default: []].formUnion(owners) }
+        }
+
         var result=input
         var consumed=Set<String>()
-        for transcript in transcripts {
-            guard let candidates=owners[transcript.meta.transcriptFor],candidates.count==1,
+        for transcript in fingerprinted + legacy {
+            guard let candidates=ownersByTranscript[transcript.id],candidates.count==1,
                   let i=candidates.first,var part=transcript.documents.first,
                   !result[i].documents.contains(where:{$0.tab=="transcript"}) else {continue}
             part.tab="transcript"

@@ -3,11 +3,49 @@ import Foundation
 @testable import SparkMac
 
 struct CaptionTests {
+    @Test func accessFailuresDoNotTriggerAudio() async throws {
+        let input = EpisodeWorker.Input(version:1, video:"a429xyz403b", allowAudio:true, stage:"collect", transcript:nil)
+        for (message, expected) in [("a429xyz403b Sign in to confirm", "youtube_access"),
+                                    ("HTTP Error 429", "youtube_limited"),
+                                    ("HTTP/2 429", "youtube_limited"),
+                                    ("HTTP/1.1 403 Forbidden", "youtube_access"),
+                                    ("HTTP Error 403", "youtube_access"),
+                                    ("a429xyz403b timed out", "unavailable")] {
+            do {
+                _ = try await EpisodeWorker.process(input, model:"", timedSubtitles:{ _ in
+                    throw YouTubeCaptions.failure("读取字幕列表",message)
+                }, transcribe:{ _ in Issue.record("未确认缺少字幕时不应请求音轨"); return "" })
+                Issue.record("应保留采集失败状态")
+            } catch let error as LibraryWriter.Failure {
+                #expect(error.sourceIssue?.rawValue == expected)
+                #expect(!error.localizedDescription.contains("a429xyz403b"))
+            }
+        }
+    }
+    @Test func restrictedEmptyListIsNotAbsentCaptions() async throws {
+        let data = Data(#"{"subtitles":{},"automatic_captions":{},"formats":[{}],"live_status":"not_live","availability":"needs_auth"}"#.utf8)
+        let input = EpisodeWorker.Input(version:1, video:"a429xyz403b", allowAudio:true, stage:"collect", transcript:nil)
+        do {
+            _ = try await EpisodeWorker.process(input,model:"",timedSubtitles:{ _ in
+                _ = try YouTubeCaptions.select(data)
+                throw LibraryIssue.changed
+            },transcribe:{ _ in Issue.record("受限时不能转写");return "" })
+            Issue.record("受限节目不能成功收录")
+        } catch let error as LibraryWriter.Failure {
+            #expect(error.sourceIssue == .access)
+        }
+    }
     @Test func selection() throws {
         let en=Data(#"{"language":"en","subtitles":{},"automatic_captions":{"en-orig":[{"ext":"vtt"}],"zh-Hans":[{"ext":"vtt"}],"en":[{"ext":"vtt"}]}}"#.utf8)
         #expect(try YouTubeCaptions.select(en).code=="en-orig")
+        let srt = Data(#"{"subtitles":{"en":[{"ext":"srt"}]},"automatic_captions":{}}"#.utf8)
+        #expect(try YouTubeCaptions.select(srt).format == "srt")
+        let both = Data(#"{"subtitles":{"en":[{"ext":"srt"},{"ext":"vtt"}]},"automatic_captions":{}}"#.utf8)
+        #expect(try YouTubeCaptions.select(both).format == "vtt")
         let manual=Data(#"{"subtitles":{"en-US":[{"ext":"vtt"}]},"automatic_captions":{"en-orig":[{"ext":"vtt"}]}}"#.utf8)
         #expect(try YouTubeCaptions.select(manual) == .init(code:"en-US",manual:true))
+        let noLanguage=Data(#"{"subtitles":{},"automatic_captions":{"ja-orig":[{"ext":"vtt"}],"en":[{"ext":"vtt"}],"zh-Hans":[{"ext":"vtt"}]}}"#.utf8)
+        #expect(try YouTubeCaptions.select(noLanguage) == .init(code:"ja-orig",manual:false))
         #expect(throws:YouTubeCaptions.NoTracks.self) {try YouTubeCaptions.select(Data(#"{"subtitles":{},"automatic_captions":{},"formats":[{}],"live_status":"not_live","availability":"public"}"#.utf8))}
         #expect(throws:LibraryWriter.Failure.self) {try YouTubeCaptions.select(Data("{}".utf8))}
         #expect(YouTubeCaptions.failure("下载字幕","HTTP Error 429").localizedDescription.contains("429"))
@@ -123,14 +161,17 @@ struct CaptionTests {
                     video:{_ in Issue.record("不应下载视频");throw CancellationError()})
                 #expect(ok)
                 let text=try LibraryWriter.latest(loc,path:row.path)
-                let summarized=text.contains("## 内容摘要（本机模型")
+                let summarized=text.contains("## 单集小结") && text.contains("\n> ") && text.contains("### 分段")
                 print("PROBE captions",i,text.count,summarized)
-                #expect(text.contains("spark_text_source: youtube") && text.contains("## 整理稿") && text.contains("## 内容摘要"))
+                #expect(text.contains("spark_text_source: youtube") && text.contains("## 整理稿") && (summarized || text.contains("## 内容摘要（原文摘录）")))
                 if !model.isEmpty {#expect(summarized)}
             } catch { Issue.record("第 \(i+1) 期失败 \(error.localizedDescription)") }
         }
         let loaded=try await LocalLibrary.load(LocalLibrary.scan(loc))
-        #expect(loaded.articles.count==ids.count && loaded.assets.isEmpty)
+        #expect(loaded.articles.count==ids.count)
+        for article in loaded.articles {
+            #expect(await TranscriptEvidence.read(article,in:loaded) != nil)
+        }
         for id in ids {#expect(try episode(String(id),library:loaded).status == .known)}
     }
 }

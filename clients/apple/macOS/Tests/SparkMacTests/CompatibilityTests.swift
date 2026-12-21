@@ -129,7 +129,8 @@ import AVFoundation
     @Test func offlineWebKit() async throws {
         _ = NSApplication.shared
         let local = try await LocalLibrary.load(LocalLibrary.scan(LibraryLocation(fixture())))
-        let ws = Workspace(local:local)
+        let prefs = try #require(UserDefaults(suiteName:"OfflineReaderTest.\(UUID())"))
+        let ws = Workspace(local:local,defaults:prefs)
         var article = try #require(local.articles.first)
         article.documents.append(.init(path:"Spark/论文/同稿.md", markdown:"==第二部分==[^note-1]\n\n[^note-1]: 另一篇的注释。"))
         ws.open(article)
@@ -168,14 +169,44 @@ import AVFoundation
             && document.images.length===1 && document.images[0].naturalWidth===\(pixels)
             """) as? Bool
         #expect(ok == true)
-        _ = try await web.evaluateJavaScript("document.querySelector('sup a').click();document.querySelector('.attachment').click();true")
+        let footnote: (id: String?, visible: Bool?) = try await withCheckedThrowingContinuation { continuation in
+            web.callAsyncJavaScript("""
+                const start = scrollY
+                document.querySelector('#part-0 a[data-footnote-ref]').click()
+                // The click sets focus synchronously, and its outline expires independently of scrolling.
+                const target = document.querySelector('.focused')
+                if (!target) return {id:'', visible:false}
+                const id = target.id
+                const reached = () => {
+                    const rect = target.getBoundingClientRect()
+                    return scrollY > start && rect.top >= 0 && rect.bottom <= innerHeight
+                }
+                const visible = reached() || await new Promise(resolve => {
+                    const finish = value => {
+                        clearTimeout(deadline)
+                        window.removeEventListener('scroll', onScroll)
+                        resolve(value)
+                    }
+                    const onScroll = () => { if (reached()) finish(true) }
+                    const deadline = setTimeout(() => finish(false), 5000)
+                    window.addEventListener('scroll', onScroll)
+                })
+                return {id, visible}
+                """, arguments:[:],in:nil,in:.page) { result in
+                continuation.resume(with:result.map { value in
+                    let state = value as? [String:Any]
+                    return (id: state?["id"] as? String, visible: state?["visible"] as? Bool)
+                })
+            }
+        }
+        #expect(footnote.id == "p0-user-content-fn-note-1")
+        #expect(footnote.visible == true)
+        _ = try await web.evaluateJavaScript("document.querySelector('.attachment').click();true")
         for _ in 0..<100 {
             if pdf != nil { break }
             try await Task.sleep(for:.milliseconds(25))
         }
         #expect(pdf?.document.pageCount == 3)
-        let target = try await web.evaluateJavaScript("document.querySelector('.focused')?.id") as? String
-        #expect(target == "p0-user-content-fn-note-1")
         _ = try await web.evaluateJavaScript("document.querySelector('mark').click();true")
         try await Task.sleep(for:.milliseconds(100))
         #expect(ws.route.inspector == .notes)
@@ -209,6 +240,9 @@ import AVFoundation
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_MEDIA_FIXTURE"] != nil))
     func media() async throws {
+        enum PlaybackEvent: Equatable, Sendable {
+            case ready, failed, progressed
+        }
         let folder = try #require(ProcessInfo.processInfo.environment["SPARK_MEDIA_FIXTURE"])
         let root = try fixture()
         for name in ["movie.mp4","audio.m4a"] {
@@ -220,19 +254,37 @@ import AVFoundation
             let asset = try #require(local.asset("Spark/论文/attachments/" + name))
             let media = try LibraryMedia(asset)
             let item = try #require(media.player.currentItem)
+            let (events, continuation) = AsyncStream.makeStream(of: PlaybackEvent.self)
+            let status = item.observe(\.status, options:[.initial]) { @Sendable observedItem, _ in
+                switch observedItem.status {
+                case .readyToPlay: continuation.yield(.ready)
+                case .failed: continuation.yield(.failed)
+                default: break
+                }
+            }
             media.player.isMuted = true
-            for _ in 0..<180 {
-                if item.status != .unknown { break }
-                try await Task.sleep(for:.milliseconds(25))
+            let timeObserver = media.player.addPeriodicTimeObserver(
+                forInterval:CMTime(value:1,timescale:30), queue:.main
+            ) { time in
+                if time.isNumeric && time.seconds > 0.1 { continuation.yield(.progressed) }
             }
-            try #require(item.status == .readyToPlay)
+            let deadline = Task {
+                try await Task.sleep(for:.seconds(15))
+                continuation.finish()
+            }
+            defer {
+                deadline.cancel()
+                continuation.finish()
+                status.invalidate()
+                media.player.removeTimeObserver(timeObserver)
+                media.player.pause()
+            }
+            var iterator = events.makeAsyncIterator()
+            let readiness = await iterator.next()
+            try #require(readiness == .ready, "\(name) 未就绪（\(String(describing:readiness))）")
             media.player.play()
-            for _ in 0..<100 {
-                if item.currentTime().seconds > 0.1 { break }
-                try await Task.sleep(for:.milliseconds(25))
-            }
-            #expect(item.currentTime().seconds > 0.1)
-            media.player.pause()
+            let progress = await iterator.next()
+            #expect(progress == .progressed, "\(name) 播放未超过 0.1 秒（\(String(describing:progress))）")
         }
     }
 
@@ -458,6 +510,16 @@ import AVFoundation
                 try await Task.sleep(for:.milliseconds(25))
             }
             try #require(c.loaded)
+            // 旧播客首次打开的是小结。通过实际入口进入双语整理稿，后续打开必须自行恢复。
+            if pass == 0 && article.kind == "播客" {
+                let draft = try await web.evaluateJavaScript("""
+                  (() => {
+                    document.querySelector('[data-edition="speech"]')?.click()
+                    return episode.current
+                  })()
+                  """) as? String
+                try #require(draft == "speech")
+            }
             try #require(ws.bilingualArticleID == article.id)
             if pass == 0 {
                 let output: [Int] = try await withCheckedThrowingContinuation { continuation in
@@ -477,7 +539,7 @@ import AVFoundation
                   const sel=getSelection()
                   sel.removeAllRanges();sel.addRange(r)
                   el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}))
-                  const b=tools.querySelectorAll('button')[comment?1:0]
+                  const b=[...tools.querySelectorAll('button')].find(button=>button.textContent===(comment?'写批注':'划线'))
                   if (!b) throw Error('missing controls')
                   b.click()
                   if(comment) {
@@ -493,7 +555,8 @@ import AVFoundation
                 for(const mode of ['zh','en','both','en','zh','both']){
                   setLanguage(mode)
                   await wait(45)
-                  const top=(mode==='zh'?zh:en).getBoundingClientRect().top
+                  const line=document.getElementById('episode-nav')?.getBoundingClientRect().bottom ?? 0
+                  const top=(mode==='zh'?zh:en).getBoundingClientRect().top-line
                   if(mode!=='both' && Math.abs(top)>5) throw Error('lost position '+mode+' '+top)
                   if(!!zh.getClientRects().length!==(mode!=='en') || !!en.getClientRects().length!==(mode!=='zh')) throw Error('wrong language')
                   if(mode==='en' && !en.querySelector('mark[id^="mine-"]')) await annotate(en,false)
@@ -670,7 +733,9 @@ import AVFoundation
               for(const mode of ['both','zh','en','both']){
                 setLanguage(mode)
                 const el=counterparts.get(match.closest('.translation-hidden')) || match
-                offsets.push(Math.round(el.getBoundingClientRect().top))
+                const line=document.getElementById('episode-nav')?.getBoundingClientRect().bottom ?? 0
+                if(!el.getClientRects().length) throw Error('hidden inherited anchor')
+                offsets.push(Math.round(el.getBoundingClientRect().top-line))
               }
               return offsets
             })()

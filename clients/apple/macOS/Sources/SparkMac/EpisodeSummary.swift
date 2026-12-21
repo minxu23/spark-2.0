@@ -5,71 +5,185 @@ extension EpisodeWriter {
     static func pendingSummary(_ original:String) -> Bool {
         guard original.hasPrefix("---\n"),let end=original.range(of:"\n---\n") else {return false}
         let header=original[..<end.lowerBound].split(separator:"\n")
-        return header.contains("spark_summary: pending") && header.contains("spark_subtitles: true")
+        return header.filter{$0.hasPrefix("spark_summary:")} == ["spark_summary: pending"]
+            && header.filter{$0.hasPrefix("spark_subtitles:")} == ["spark_subtitles: true"]
+            && !header.contains(where:{$0.hasPrefix("spark_edition:")})
     }
 
     static func summaryFailure(_ error:Error) -> String {
         if let failure=error as? LibraryWriter.Failure {return failure.localizedDescription}
-        if error is URLError {return "本机模型连接失败，请检查 Ollama。"}
-        return "未能更新摘要，请检查稿件是否有改动。"
+        if error is DecodingError {return "节目小结格式不完整，请继续整理。"}
+        if error is URLError {return "模型连接失败，请检查服务或网络。"}
+        return "未能完成节目整理，请检查稿件是否有改动。"
     }
 
     static func completeSummary(library:LocalLibrary,path:String,original:String,model:String,
         progress:@escaping @MainActor @Sendable (String)->Void = {_ in},
+        translationRoot:URL? = nil, approvedCloud:ModelConnection? = nil,
+        podcastPrompt:(@Sendable (String,String) async throws -> String)? = nil,
+        checkPodcastWrite: @MainActor @Sendable () throws -> Void = {},
         generate:@Sendable (EpisodeNotes,String,@MainActor @Sendable (String)->Void) async throws -> String? = {
             try await $0.localSummary(model:$1,progress:$2)
         }) async throws {
-        guard pendingSummary(original),let end=original.range(of:"\n---\n"),
-              let extract=original.range(of:"\n## 内容摘要（原文摘录）\n"),
-              let body=original.range(of:"\n## 整理稿\n"),
-              end.upperBound < extract.lowerBound,extract.upperBound < body.lowerBound else {throw LibraryIssue.changed}
+        let draft = try EpisodeDraft(original)
         try Task.checkCancellation()
-        let notes=EpisodeNotes(String(original[body.upperBound...]))
-        guard let summary=try await generate(notes,model,progress),!summary.isEmpty else {
+        guard try Data(LibraryWriter.latest(library.location,path:path).utf8) == Data(original.utf8) else {
+            throw LibraryWriter.Conflict()
+        }
+        let transcript = draft.transcript
+        let notes=EpisodeNotes(transcript)
+        guard !library.articles.contains(where: {
+            $0.originals[path] != nil && ($0.legacyEntry != nil || $0.documents.count > 1)
+        }) else {
+            throw LibraryWriter.Failure("这期节目包含独立稿件，请在阅读器中切换原有稿件。")
+        }
+        if ["播客","会议"].contains(where: { draft.header.contains("kind: \"" + $0 + "\"") || library.records[path]?.article.kind == $0 }) {
+            try await checkPodcastWrite()
+            let edition = try PodcastEdition(body:transcript)
+            if let approvedCloud {
+                guard approvedCloud.provider != .local, approvedCloud.podcast, !approvedCloud.model.isEmpty else {
+                    throw LibraryWriter.Failure("请检查节目整理模型。")
+                }
+                try draft.requireUnchangedTranscript()
+            }
+            // Edited titles are not covered by the consent check for sending caption text.
+            let localTitle = approvedCloud == nil && podcastPrompt == nil ? draft.titleHint : ""
+            let selectedModel = (approvedCloud?.description ?? model) +
+                (localTitle.isEmpty ? "" : "/title-v2/" + LibraryWriter.hash(localTitle))
+            let store = translationRoot.map {
+                TranslationStore(root:$0,location:library.location,path:path,model:PodcastEdition.version + "/" + selectedModel,parts:edition.source)
+            }
+            let chapters = translationRoot.map {
+                TranslationStore(root:$0,location:library.location,path:path,
+                    model:PodcastEdition.version + "/chapters/" + selectedModel,parts:PodcastEdition.chunks(edition.source))
+            }
+            func assemble(_ prompt:PodcastEdition.Prompt) async throws -> String {
+                let translations = try await edition.translations(store:store,progress:progress,using:prompt)
+                let (overview,sections) = try await edition.recap(duration:draft.duration,store:chapters,progress:progress,using:prompt)
+                return try edition.document(original:original,overview:overview,sections:sections,translations:translations)
+            }
+            let updated:String
+            if podcastPrompt != nil || approvedCloud != nil {
+                updated = try await assemble { instruction,part in
+                    try Task.checkCancellation()
+                    try await checkPodcastWrite()
+                    guard try LibraryWriter.latest(library.location,path:path).utf8.elementsEqual(original.utf8)
+                    else { throw LibraryWriter.Conflict() }
+                    if let podcastPrompt { return try await podcastPrompt(instruction,part) }
+                    guard let approvedCloud else { throw LibraryIssue.changed }
+                    return try await approvedCloud.generateJSON(instruction,part)
+                }
+            } else {
+                updated = try await notes.processLocal(model:model,limit:3000,json:true) { generate in
+                    try await assemble { instruction, material in
+                        try await generate(instruction + localTitle, material)
+                    }
+                }
+            }
+            try await MainActor.run {
+                try Task.checkCancellation()
+                try checkPodcastWrite()
+                try LibraryWriter.write(library.location,path:path,text:updated,expected:original)
+            }
+            return
+        }
+        try await checkPodcastWrite()
+        let result: String?
+        if let approvedCloud {
+            try draft.requireUnchangedTranscript()
+            result = try await ContentProcessing.summarize(notes,target:approvedCloud,approval:approvedCloud,
+                progress:progress,check:{
+                    try checkPodcastWrite()
+                    guard try LibraryWriter.latest(library.location,path:path).utf8.elementsEqual(original.utf8)
+                    else { throw LibraryWriter.Conflict() }
+                })
+        } else {
+            result = try await generate(notes,model,progress)
+        }
+        guard let summary=result,!summary.isEmpty else {
             throw LibraryWriter.Failure("请在订阅设置中指定已安装的本机摘要模型。")
         }
         try Task.checkCancellation()
         let tldr=String(decoding:try JSONEncoder().encode(String(summary.prefix(280))),as:UTF8.self)
-        let header=original[..<end.lowerBound].components(separatedBy:"\n").map { line in
+        let header=draft.header.map { line in
             if line=="spark_summary: pending" {return "spark_summary: complete"}
             if line.hasPrefix("tldr: ") {return "tldr: "+tldr}
             return line
         }.joined(separator:"\n")
-        let updated=header+original[end.lowerBound..<extract.lowerBound]
-            + "\n## 内容摘要（本机模型分段总结）\n\n"+summary+"\n\n## 原文摘录\n"
-            + original[extract.upperBound...]
-        try LibraryWriter.write(library.location,path:path,text:updated,expected:original)
+        let label = approvedCloud == nil ? "本机模型分段总结" : "云端模型分段总结"
+        let updated=header+draft.preface
+            + "\n## 内容摘要（\(label)）\n\n"+summary+"\n\n## 原文摘录\n"
+            + draft.extracts + "\n## 整理稿\n" + draft.transcript
+        try await MainActor.run {
+            try Task.checkCancellation()
+            try checkPodcastWrite()
+            try LibraryWriter.write(library.location,path:path,text:updated,expected:original)
+        }
     }
 }
 
 extension LibraryJobs {
-    var episodeModel:String {
-        let chosen=summaryModel.trimmingCharacters(in:.whitespacesAndNewlines)
-        return chosen.isEmpty && provider == .local ? model:chosen
+    func checkPodcastWrite(_ workspace:Workspace, location:LibraryLocation, path:String) throws {
+        guard workspace.jobs === self, service.permits(location) else {throw LibraryIssue.changed}
+        if let journal = workspace.journal, journal.annotated(path) || !journal.marks(path).isEmpty {
+            throw LibraryWriter.Failure("这篇稿件已有本机划线或批注，自动整理会改变标注位置。")
+        }
     }
 
-    func retrySummary(_ row:FeedResult,workspace:Workspace) {
+    var episodeModel:String {
+        let chosen=summaryModel.trimmingCharacters(in:.whitespacesAndNewlines)
+        if !chosen.isEmpty { return chosen }
+        let local = savedLocalModel.trimmingCharacters(in:.whitespacesAndNewlines)
+        return local.isEmpty ? "qwen3.8:27b-mlx" : local
+    }
+
+    func retrySummary(_ row:FeedResult,workspace:Workspace,approval:ModelConnection?=nil,
+                      podcastPrompt:(@Sendable (String,String) async throws -> String)?=nil) {
         guard row.needsSummary==true, let library=workspace.local, accepts(library.location),
               let source=subscriptions.first(where:{ feed in
-                  presentedFeeds.contains(feed.id) && results[feed.id]?.contains(where:{$0.path==row.path})==true
-              }),let i=results[source.id]?.firstIndex(where:{$0.path==row.path}) else {return}
+                  presentedFeeds.contains(feed.id) && results[feed.id]?.contains(where:{$0.id==row.id && $0.path==row.path})==true
+              }) else {return}
+        func pendingIndex() -> Int? {
+            results[source.id]?.firstIndex {
+                $0.id == row.id && $0.path == row.path && $0.episodeSparkID == row.episodeSparkID && $0.needsSummary == true
+            }
+        }
+        guard pendingIndex() != nil else {return}
+        let role: ModelRole = source.usesEpisodeModel ? .episode : .summary
+        let selected = target(role)
+        let cloud = selected.provider != .local ? selected : nil
+        guard cloud == approval else { importSummary="模型已变化，请重新确认。";return }
+        let localModel = selected.model
         busy=true
         importSummary=""
         importProgress="正在核对整理稿"
         task=Task {
             defer {busy=false;importProgress="";task=nil}
             do {
-                guard let original=library.articles.first(where:{$0.originals[row.path] != nil})?.originals[row.path],
-                      try LibraryWriter.latest(library.location,path:row.path)==original else {throw LibraryIssue.changed}
-                try await EpisodeWriter.completeSummary(library:library,path:row.path,original:original,model:episodeModel,
-                    progress:{[self] step in self.importProgress=step})
+                guard let article=library.articles.first(where:{$0.originals[row.path] != nil}),
+                      let original=article.originals[row.path],
+                      row.episodeSparkID.map({MarkdownIdentity(original).id == $0}) ?? true,
+                      row.video.map({EpisodeIndex.video(article.meta.episodeURL?.absoluteString ?? "")==$0}) ?? true else {
+                    throw LibraryIssue.changed
+                }
+                try await EpisodeWriter.completeSummary(library:library,path:row.path,original:original,model:localModel,
+                    progress:{[self] step in self.importProgress=step},translationRoot:translationRoot,approvedCloud:cloud,
+                    podcastPrompt:podcastPrompt,checkPodcastWrite:{
+                        guard self.target(role) == selected, self.subscriptions.contains(source),
+                              self.results[source.id]?.contains(where: { current in
+                                  current.id == row.id && current.path == row.path && current.video == row.video &&
+                                  current.episodeSparkID == row.episodeSparkID && current.needsSummary == true
+                              }) == true else { throw LibraryIssue.changed }
+                        try self.checkPodcastWrite(workspace,location:library.location,path:row.path)
+                    })
+                guard let i = pendingIndex() else {return}
                 results[source.id]?[i].needsSummary=false
                 results[source.id]?[i].error=nil
-                importSummary="已补齐摘要"
+                importSummary="已补齐整理稿与小结"
                 if let fresh=try? await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:library),
                    workspace.jobs === self {workspace.reload(fresh)}
             } catch {
-                if Task.isCancelled {return}
+                guard !Task.isCancelled, let i = pendingIndex() else {return}
                 results[source.id]?[i].error=EpisodeWriter.summaryFailure(error)
             }
             updateSummary(source)

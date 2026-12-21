@@ -1,0 +1,207 @@
+"""Member-scoped feed history. Network discovery runs outside SQLite transactions."""
+from datetime import datetime, timezone
+import json
+import re
+from urllib.parse import parse_qs, urlsplit
+
+from .subscription_sources import address, manage
+from .workspace import Problem, fingerprint, require
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS feed_rules(
+    source TEXT PRIMARY KEY, minutes INTEGER NOT NULL, collect INTEGER NOT NULL, due INTEGER NOT NULL,
+    revision INTEGER NOT NULL, enabled_at INTEGER NOT NULL, outcome TEXT DEFAULT '', queued INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS feed_due ON feed_rules(due) WHERE minutes>0;
+CREATE TABLE IF NOT EXISTS feed_single(owner TEXT,source TEXT PRIMARY KEY,kind TEXT,UNIQUE(owner,kind));
+CREATE TABLE IF NOT EXISTS feed_checks(
+    source TEXT PRIMARY KEY, checked INTEGER NOT NULL, error TEXT NOT NULL, generation INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS feed_items(
+    source TEXT, id TEXT, guid TEXT, title TEXT, url TEXT, published TEXT, video TEXT,
+    initial TEXT, PRIMARY KEY(source,id));
+CREATE INDEX IF NOT EXISTS feed_guid ON feed_items(source,guid);
+CREATE TABLE IF NOT EXISTS feed_history(
+    owner TEXT, id TEXT, ignored INTEGER DEFAULT 0, document TEXT DEFAULT '', failed INTEGER DEFAULT 0,
+    PRIMARY KEY(owner,id));
+CREATE TABLE IF NOT EXISTS feed_plans(
+    owner TEXT, id TEXT PRIMARY KEY, created INTEGER, version TEXT, changes TEXT,
+    confirmed INTEGER DEFAULT 0, receipt TEXT);
+"""
+
+
+def video_id(url):
+    parts = urlsplit(url)
+    host = parts.hostname
+    path = parts.path.strip("/").split("/")
+    if host == "youtu.be":
+        key = path[0]
+    elif host in {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"}:
+        if path == ["watch"]:
+            key = parse_qs(parts.query).get("v", [""])[0]
+        elif len(path) == 2 and path[0] in ("shorts", "live", "embed"):
+            key = path[1]
+        else:
+            return ""
+    else:
+        return ""
+    return key if re.fullmatch(r"[A-Za-z0-9_-]{11}", key) else ""
+
+
+def identity(url):
+    video = video_id(url)
+    return ("yt:" + video if video else "url:" + fingerprint(url)), video
+
+
+def timestamp(value):
+    try:
+        date = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if date.tzinfo is None:
+            date = date.replace(tzinfo=timezone.utc)
+        return int(date.timestamp())
+    except (OverflowError, ValueError, OSError):
+        return None
+
+
+def library(c, owner):
+    # Only explicit source metadata is evidence. A mention in a paragraph isn't.
+    found = {}
+    for row in c.execute("SELECT id,substr(body,1,4096) AS header FROM docs WHERE owner=?", (owner,)):
+        header = row["header"]
+        if header.startswith("---\n"):
+            header = header[4:].partition("\n---")[0]
+        else:
+            header = header.split("\n", 1)[0]
+        match = re.search(r'''(?im)^(?:链接|原文链接|url|source_url|link)[:：]\s*["']?(https?://[^\s"'<>]+)''', header)
+        if match:
+            try:
+                url = address({"url": match[1].split("#")[0]})
+                found[identity(url)[0]] = row["id"]
+            except Problem:
+                continue
+    return found
+
+
+def jobs(c, owner):
+    result = {}
+    rank = {"failed": 0, "processing": 1, "collected": 2}
+    for row in c.execute("SELECT id,state,payload FROM jobs WHERE owner=? ORDER BY rowid", (owner,)):
+        key = "yt:" + json.loads(row["payload"])["video"]
+        state = row["state"]
+        status = ("collected" if state == "done" else "failed" if state in ("failed","cancelled")
+                  else "processing")
+        if key not in result or rank[status] >= rank[result[key][0]]:
+            result[key] = status, row["id"]
+    return result
+
+
+def clip(c, owner, data):
+    urls = data.get("urls")
+    require(set(data) == {"urls"} and type(urls) is list and 0 < len(urls) <= 100)
+    for raw in urls:
+        url = address({"url":raw})
+        key, video = identity(url)
+        kind = "podcast" if video else "info"
+        c.execute("INSERT OR IGNORE INTO feed_single VALUES(?,?,?)", (owner, "single-" + fingerprint(owner+kind),kind))
+        source = c.execute("SELECT source FROM feed_single WHERE owner=? AND kind=?",(owner,kind)).fetchone()[0]
+        c.execute("INSERT OR IGNORE INTO feed_items VALUES(?,?,?,?,?,?,?,?)",
+                  (source,key,"",url[:500],url,"",video,"unknown"))
+
+
+def inbox(c, owner, space):
+    sources = manage(c, "subscription_sources", owner, {})["sources"]
+    for row in c.execute("SELECT source,kind FROM feed_single WHERE owner=? ORDER BY kind", (owner,)):
+        sources.append(dict(id=row["source"],kind=row["kind"],group="单次收录",name="单次收录 · "+
+                            ("播客" if row["kind"]=="podcast" else "信息"),url="",revision=1))
+    from .automation import describe
+    checks = []
+    for source in sources:
+        if not source["id"].startswith("single-"):
+            source.update(describe(c,source["id"]))
+        row = c.execute("SELECT * FROM feed_checks WHERE source=?", (source["id"],)).fetchone()
+        checks.append(row["generation"] if row else 0)
+        source["generation"] = checks[-1]
+        source.update(checked=row["checked"] if row else 0, error=row["error"] if row else "")
+    history = {row["id"]: row for row in c.execute("SELECT * FROM feed_history WHERE owner=?", (owner,))}
+    documents = library(c, owner)
+    tasks = jobs(c, owner)
+    items = {}
+    rows = c.execute("""SELECT i.* FROM feed_items i JOIN
+                        (SELECT id,kind,url FROM subscription_sources WHERE owner=? AND active
+                         UNION ALL SELECT source,kind,'' FROM feed_single WHERE owner=?) s
+                        ON i.source=s.id
+                        ORDER BY (i.video<>'' AND s.kind='podcast') DESC,
+                                 i.published DESC, (s.url=''), s.url, i.id""", (owner,owner))
+    for row in rows:
+        key = row["id"]
+        if key in items:
+            continue
+        record = history.get(key, {})
+        doc = (record["document"] if record else "") or documents.get(key, "")
+        state, job = tasks.get(key, (row["initial"], ""))
+        if doc:
+            state = "collected"
+        elif state not in ("collected", "processing") and record:
+            if record["ignored"]:
+                state = "ignored"
+            elif record["failed"]:
+                state = "failed"
+        items[key] = dict(id=key, source=row["source"], url=row["url"], video=row["video"],
+                          title=row["title"], published=row["published"], state=state, job=job, document=doc)
+    result = dict(sources=sources, items=sorted(items.values(), key=lambda item: item["published"], reverse=True), service=space.mode, episode=space.enabled)
+    result["version"] = fingerprint(json.dumps([checks, result], sort_keys=True))
+    return result
+
+
+def check_targets(snapshot, data):
+    ids = data.get("ids")
+    require(set(data) == {"ids"} and type(ids) is list and 0 < len(ids) <= 500
+            and all(isinstance(key, str) for key in ids) and len(set(ids)) == len(ids))
+    by_id = {source["id"]: source for source in snapshot["sources"]}
+    require(all(key in by_id for key in ids), 404, "source_not_found")
+    return [by_id[key] for key in ids if not key.startswith("single-")]
+
+
+def ingest(c, target, rows, now):
+    source = target["id"]
+    previous = target["checked"] or dict(target).get("enabled_at", 0)
+    accepted = 0
+    for item in rows:
+        try:
+            url = address({"url": item["url"].partition("#")[0]})
+        except Problem:
+            continue
+        key, video = identity(url)
+        guid = (item.get("guid") or "")[:2048]
+        if not video and guid:
+            prior = c.execute("SELECT id FROM feed_items WHERE source=? AND guid=? AND video=''",
+                              (source, guid)).fetchone()
+            if prior:
+                key = prior["id"]
+        published = (item.get("published") or "")[:80]
+        at = timestamp(published)
+        if at is None or at > now + 300:
+            initial = "unknown"
+        elif previous and at > previous:
+            initial = "new"
+        else:
+            initial = "backlog"
+        title = " ".join(item["title"].split())[:500] or url[:500]
+        c.execute("""INSERT INTO feed_items VALUES(?,?,?,?,?,?,?,?)
+                     ON CONFLICT(source,id) DO UPDATE SET title=excluded.title,url=excluded.url,
+                     published=excluded.published""", (source, key, guid, title, url, published, video, initial))
+        accepted += 1
+    require(not rows or accepted, 400, "invalid_feed")
+
+
+def record_check(c, target, rows, now):
+    error = ""
+    if rows is not None:
+        try:
+            ingest(c, target, rows, now)
+        except Problem:
+            error = "invalid_feed"
+    else:
+        error = "check_failed"
+    checked = target["checked"] if error else now
+    c.execute("""INSERT INTO feed_checks VALUES(?,?,?,1) ON CONFLICT(source) DO UPDATE SET
+                 checked=excluded.checked,error=excluded.error,generation=generation+1""",
+              (target["id"], checked, error))

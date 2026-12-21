@@ -25,10 +25,103 @@ struct Destination: Equatable {
     var inspector: Inspector?
 }
 
+enum ServiceConnectionStatus: Equatable {
+    case configured, verified, offline, authorizationExpired
+}
+
 @MainActor
 @Observable
 final class Workspace {
-    var services = [ServiceLink]()
+    var services = [ServiceLink]() {
+        didSet {
+            let sources = Set(services.map(\.searchSource))
+            serviceDraftSessions = serviceDraftSessions.filter { sources.contains($0.key) }
+            for source in sources where serviceDraftSessions[source] == nil {
+                serviceDraftSessions[source] = UUID()
+            }
+            interruptedDrafts.retainSources(sources)
+            let sessions = Set(services.map(\.connectionSession))
+            connectionStatuses = connectionStatuses.filter { sessions.contains($0.key) }
+            connectionChecks = connectionChecks.filter { sessions.contains($0.key) }
+        }
+    }
+    private var connectionStatuses = [UUID: ServiceConnectionStatus]()
+    private var connectionChecks = [UUID: UUID]()
+    private var interruptedDrafts = ServiceSearchDrafts()
+    private var serviceDraftSessions = [ServiceSearchResults.Source:UUID]()
+
+    func connectionStatus(for link: ServiceLink) -> ServiceConnectionStatus {
+        connectionStatuses[link.connectionSession] ?? .configured
+    }
+
+    func isCheckingConnection(_ link: ServiceLink) -> Bool {
+        connectionChecks[link.connectionSession] != nil
+    }
+
+    func checkConnection(_ link: ServiceLink) async {
+        let session = link.connectionSession
+        guard connectionChecks[session] == nil, services.contains(where: { $0.connectionSession == session }) else { return }
+        let check = UUID()
+        connectionChecks[session] = check
+        defer {
+            if connectionChecks[session] == check { connectionChecks[session] = nil }
+        }
+
+        let result: ServiceConnectionStatus
+        do {
+            let info = try await link.api.capabilities()
+            let expected = link.info
+            let matches = info.workspace.utf8.elementsEqual(expected.workspace.utf8)
+                && info.service == expected.service && info.member.utf8.elementsEqual(expected.member.utf8)
+                && info.role == expected.role && info.paired == expected.paired
+            result = matches ? .verified : .authorizationExpired
+        } catch is CancellationError {
+            return
+        } catch let failure as ServiceConnection.Failure where failure.code == 401 || failure.code == 403 {
+            result = .authorizationExpired
+        } catch {
+            result = .offline
+        }
+        guard !Task.isCancelled, connectionChecks[session] == check else { return }
+        connectionStatuses[session] = result
+    }
+
+    func serviceDraftSession(for link: ServiceLink) -> UUID? {
+        serviceDraftSessions[link.searchSource]
+    }
+
+    @discardableResult
+    func keepServiceDraft(_ text: String, for hit: ServiceSearchResults.Hit, session: UUID) -> Bool {
+        guard serviceDraftSession(for:hit.link) == session else { return false }
+        return interruptedDrafts.keep(text,for:hit)
+    }
+
+    func serviceDraftRevision(for hit: ServiceSearchResults.Hit, session: UUID) -> Int? {
+        guard serviceDraftSession(for:hit.link) == session else { return nil }
+        return interruptedDrafts.recovery(for:hit)?.revision
+    }
+
+    func recoverServiceDraft(for hit: ServiceSearchResults.Hit, session: UUID) async throws -> ServiceSearchDrafts.Draft? {
+        guard serviceDraftRevision(for:hit,session:session) != nil else { return nil }
+        let info = try await hit.link.api.capabilities()
+        try Task.checkCancellation()
+        let expected = hit.link.info
+        guard info.workspace.utf8.elementsEqual(expected.workspace.utf8),
+              info.service == expected.service, info.member.utf8.elementsEqual(expected.member.utf8),
+              info.role == expected.role, info.paired == expected.paired,
+              ["owner", "member"].contains(info.role) else { throw ServiceConnection.Failure(code:403) }
+        guard serviceDraftSession(for:hit.link) == session else { return nil }
+        let current = try await hit.readCurrent()
+        try Task.checkCancellation()
+        guard serviceDraftSession(for:hit.link) == session else { return nil }
+        return interruptedDrafts.recovery(for:.init(link:hit.link,doc:current))
+    }
+
+    func forgetServiceDraft(for hit: ServiceSearchResults.Hit, session: UUID) {
+        guard serviceDraftSession(for:hit.link) == session else { return }
+        interruptedDrafts.forget(hit)
+    }
+
     let receipts: SyncReceipts
     var route = Destination(space: .today)
     private var history: [Destination] = []
@@ -47,6 +140,7 @@ final class Workspace {
     }
     var search = ""
     var shelfQuery = ""
+    var shelfServiceLocation: ShelfServiceLocation = .local
     var shelfSearchRequest = 0
     var place = "全部"
     var ownership = "全部"
@@ -72,6 +166,8 @@ final class Workspace {
     func tools(_ tab:String) { toolTab = tab; showTools = true }
     var savedSpots: [String:ReadingSpot] = [:]
     var recentlyRead: [String] = []
+    var episodeLanguageID: String?
+    var episodeInfoRequest: UUID?
     var bilingualArticleID: String?
     private var languageDefaults: UserDefaults?
     var readingLanguage = "zh" {

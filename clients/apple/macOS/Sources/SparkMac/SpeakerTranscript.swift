@@ -44,7 +44,34 @@ struct SpeakerTranscript: Decodable {
         return lines.map{$0.trimmingCharacters(in:.whitespaces)}.joined(separator:"\n\n")
     }
 
+    static func recognition(_ segments:[Segment], unassigned:String? = nil) throws -> Transcription.Recognition {
+        let turns = try render(segments)
+        let text = turns + (unassigned.map { "\n\n## 未分角色原文\n\n" + $0 } ?? "")
+        func stamp(_ milliseconds:Int) -> String {
+            String(format:"%02d:%02d:%02d,%03d",milliseconds/3600000,milliseconds/60000%60,
+                   milliseconds/1000%60,milliseconds%1000)
+        }
+        var cues = [String]()
+        for segment in segments.sorted(by:{$0.start < $1.start}) {
+            let content = segment.text.trimmingCharacters(in:.whitespacesAndNewlines)
+            if content.isEmpty { continue }
+            guard (0...864000).contains(segment.start), (segment.start...864000).contains(segment.end),
+                  segment.end > segment.start else {
+                return .init(text:text,raw:unassigned ?? turns)
+            }
+            let start = Int((segment.start * 1000).rounded())
+            let end = Int((segment.end * 1000).rounded())
+            guard end > start else {return .init(text:text,raw:unassigned ?? turns)}
+            cues.append("\(cues.count+1)\n\(stamp(start)) --> \(stamp(end))\n\(content)")
+        }
+        return .init(text:text,raw:cues.joined(separator:"\n\n") + "\n",format:"srt")
+    }
+
     static func recognize(_ url:URL, mode:SpeakerMode, tool:String, temp:URL, input:[String]) async throws -> String {
+        try await recognizeWithSource(url,mode:mode,tool:tool,temp:temp,input:input).text
+    }
+
+    static func recognizeWithSource(_ url:URL, mode:SpeakerMode, tool:String, temp:URL, input:[String]) async throws -> Transcription.Recognition {
         let common = ["--model","Qwen/Qwen3-ASR-1.7B","--output-dir",temp.path,"--output-format","json","--no-progress"]
         if mode == .diarize {
             do {
@@ -54,8 +81,7 @@ struct SpeakerTranscript: Decodable {
                 throw LibraryWriter.Failure("自动区分失败，请检查本机 pyannote、离线模型和时间对齐工具。可选择普通转写。")
             }
             let result = try read(temp.appendingPathComponent("audio.json"))
-            let turns = try render(result.speaker_segments ?? [])
-            return turns + "\n\n## 未分角色原文\n\n" + result.text
+            return try recognition(result.speaker_segments ?? [],unassigned:result.text)
         }
         // Use only when each microphone has a dedicated, separate channel.
         let stereo = temp.appendingPathComponent("source.wav")
@@ -74,6 +100,6 @@ struct SpeakerTranscript: Decodable {
             guard let words = result.segments, !words.isEmpty else {throw LibraryWriter.Failure("声道缺少有效时间戳。")}
             turns += words.map { Segment(speaker:name,text:$0.text,start:$0.start,end:$0.end) }
         }
-        return try render(turns)
+        return try recognition(turns)
     }
 }

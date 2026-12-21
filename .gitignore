@@ -19,5 +19,7 @@ xcuserdata/
 .gradle/
 .cache/
 /temp/
+/clients/apple/macOS/temp/
 /.local/
 /artifacts/
+/test_valut/

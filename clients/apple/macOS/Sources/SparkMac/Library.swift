@@ -2,6 +2,7 @@ import Foundation
 
 struct Article: Identifiable, Sendable, Codable {
     var id: String
+    var sparkID: String? = nil
     let kind: String
     let source: String
     let title: String

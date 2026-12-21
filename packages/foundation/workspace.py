@@ -10,6 +10,11 @@ from contextlib import contextmanager
 
 
 DEFAULT_QUOTA = 100
+AUDITED_MEMBERSHIP = frozenset({
+    "account_export", "account_delete_request", "account_delete_cancel",
+    "invite", "invitations", "withdraw", "join", "revoke", "recover_member",
+    "recover_join", "pair", "redeem", "unpair", "rotate", "members", "devices", "audit", "guest_access",
+})
 
 
 class Problem(Exception):
@@ -27,6 +32,16 @@ def fingerprint(s):
     return hashlib.sha256(s.encode()).hexdigest()
 
 
+def new_credential(c, key):
+    require(re.fullmatch(r"[a-zA-Z0-9_-]{43,128}", key))
+    digest = fingerprint(key)
+    for table, column in (("members", "token"), ("devices", "secret"), ("invites", "secret"),
+                          ("pairing", "secret"), ("retired_tokens", "token")):
+        require(not c.execute(f"SELECT 1 FROM {table} WHERE {column}=?", (digest,)).fetchone(),
+                409, "invalid_credential")
+    return digest
+
+
 def uid():
     return uuid.uuid4().hex
 
@@ -42,9 +57,18 @@ def check_revision(row, data):
     require(type(revision) is int and revision == row["rev"], 409, "revision_conflict")
 
 
-def emit(c, who, action, target):
-    c.execute("INSERT INTO audit(actor,action,target,at) VALUES(?,?,?,?)",
-              (who, action, target, int(time.time())))
+def emit(c, who, action, target, result="success", *, invitation_id=None, at=None):
+    c.execute("INSERT INTO audit(actor,action,target,at,result,invitation_id) VALUES(?,?,?,?,?,?)",
+              (who, action, target, int(time.time()) if at is None else at, result, invitation_id))
+
+
+def cancel_jobs(c, owner, key=None):
+    # Revocation and individual cancellation must agree on which jobs still have a worker.
+    c.execute("""
+        UPDATE jobs SET state=CASE WHEN state IN ('queued','paused') THEN 'cancelled' ELSE 'cancelling' END,
+                        error=NULL
+        WHERE owner=? AND (? IS NULL OR id=?) AND state IN ('queued','running','paused','pausing')
+    """, (owner, key, key))
 
 
 class Workspace:
@@ -53,34 +77,107 @@ class Workspace:
         require(mode in ("local","team", "cloud") and quota > 0)
         self.path, self.mode, self.quota = path, mode, quota
         with self.transaction() as c:
-            c.executescript("""
+            from .subscription_history import SCHEMA
+            from . import continuity, reading
+            c.executescript(SCHEMA + """
+            CREATE TABLE IF NOT EXISTS subscription_sources(
+                id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
+                url TEXT NOT NULL, group_name TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
+                active INTEGER NOT NULL DEFAULT 1);
+            CREATE UNIQUE INDEX IF NOT EXISTS active_subscription ON subscription_sources(owner,kind,url) WHERE active;
             CREATE TABLE IF NOT EXISTS identity(id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS space(mode TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS account_deletions(member TEXT PRIMARY KEY,due INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY, role TEXT, token TEXT UNIQUE, expires INTEGER, active INTEGER);
-            CREATE TABLE IF NOT EXISTS invites(secret TEXT PRIMARY KEY,role TEXT,expires INTEGER);
-            CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY,actor TEXT,action TEXT,target TEXT,at INTEGER);
+            CREATE TABLE IF NOT EXISTS invites(
+              secret TEXT PRIMARY KEY,role TEXT,expires INTEGER,
+              id TEXT, recovery_member TEXT, closed INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS retired_tokens(token TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS audit(
+              seq INTEGER PRIMARY KEY,actor TEXT,action TEXT,target TEXT,at INTEGER,
+              result TEXT NOT NULL DEFAULT 'success',invitation_id TEXT);
             CREATE INDEX IF NOT EXISTS usage_by_actor ON audit(actor,at);
             CREATE INDEX IF NOT EXISTS activity_by_target ON audit(actor,target,at);
             CREATE TABLE IF NOT EXISTS jobs(
               id TEXT PRIMARY KEY,owner TEXT,request TEXT,payload TEXT,state TEXT,
               transcript TEXT,summary TEXT,highlights TEXT,source TEXT,error TEXT,created INTEGER,
               UNIQUE(owner,request));
+            CREATE TABLE IF NOT EXISTS job_versions(job TEXT PRIMARY KEY,revision INTEGER NOT NULL);
+            CREATE TRIGGER IF NOT EXISTS job_changed AFTER UPDATE OF state ON jobs
+            WHEN NEW.state != OLD.state BEGIN
+                INSERT INTO job_versions VALUES(NEW.id,2)
+                ON CONFLICT(job) DO UPDATE SET revision=revision+1;
+            END;
+            CREATE TABLE IF NOT EXISTS job_titles(
+              job TEXT PRIMARY KEY REFERENCES jobs(id), title TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS job_captions(
+              job TEXT PRIMARY KEY REFERENCES jobs(id),format TEXT NOT NULL,digest TEXT NOT NULL,body BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS docs(
               id TEXT PRIMARY KEY,owner TEXT,title TEXT,body TEXT,rev INTEGER,team INTEGER);
             CREATE TABLE IF NOT EXISTS assets(doc TEXT,name TEXT,body BLOB,digest TEXT,PRIMARY KEY(doc,name));
             CREATE TABLE IF NOT EXISTS trash(doc TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS grants(doc TEXT,member TEXT,expires INTEGER,PRIMARY KEY(doc,member));
             CREATE TABLE IF NOT EXISTS writes(owner TEXT,request TEXT,hash TEXT,result TEXT,PRIMARY KEY(owner,request));
-            """)
+            """ + reading.SCHEMA + continuity.SCHEMA)
             from . import devices
-            devices.initialize(c)
             c.execute("BEGIN IMMEDIATE")
+            if "frozen" not in {r[1] for r in c.execute("PRAGMA table_info(account_deletions)")}:
+                c.execute("ALTER TABLE account_deletions ADD COLUMN frozen INTEGER NOT NULL DEFAULT 0")
+            self.migrate_membership(c)
             if owner is not None:
                 require(len(owner) >= 32 and not c.execute("SELECT 1 FROM space").fetchone(),409,"already_initialized")
                 c.execute("INSERT INTO identity VALUES(?)",(uid(),))
                 c.execute("INSERT INTO space VALUES(?)",(mode,))
                 c.execute("INSERT INTO members VALUES('owner','owner',?,0,1)",(fingerprint(owner),))
             require(c.execute("SELECT 1 FROM space WHERE mode=?",(mode,)).fetchone(),409,"workspace_mismatch")
+            if self.mode == "cloud":
+                from . import publications
+                publications.initialize(c)
+            devices.initialize(c)
+            self.record_guest_expirations(c, int(time.time()))
+
+    @staticmethod
+    def migrate_membership(c):
+        audit_columns = {row["name"] for row in c.execute("PRAGMA table_info(audit)")}
+        if "result" not in audit_columns:
+            c.execute("ALTER TABLE audit ADD COLUMN result TEXT NOT NULL DEFAULT 'success'")
+        if "invitation_id" not in audit_columns:
+            c.execute("ALTER TABLE audit ADD COLUMN invitation_id TEXT")
+        # Keep the legacy five-column member layout. Seed existing generations once.
+        c.execute("CREATE TABLE IF NOT EXISTS member_versions(id TEXT PRIMARY KEY, rev INTEGER NOT NULL)")
+        c.execute("""
+            INSERT INTO member_versions
+            SELECT m.id,1+(m.active=0)+2*coalesce(history.n,0) FROM members m
+            LEFT JOIN (SELECT actor,count(*) AS n FROM audit
+                       WHERE action='recover_join' AND result='success' GROUP BY actor) history
+            ON history.actor=m.id WHERE m.id NOT IN (SELECT id FROM member_versions)
+        """)
+        invite_columns = {row["name"] for row in c.execute("PRAGMA table_info(invites)")}
+        if "id" not in invite_columns:
+            c.execute("ALTER TABLE invites ADD COLUMN id TEXT")
+            c.execute("UPDATE invites SET id='legacy-' || lower(hex(randomblob(16)))")
+        if "recovery_member" not in invite_columns:
+            c.execute("ALTER TABLE invites ADD COLUMN recovery_member TEXT")
+        if "closed" not in invite_columns:
+            c.execute("ALTER TABLE invites ADD COLUMN closed INTEGER NOT NULL DEFAULT 0")
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS invitation_id ON invites(id)")
+
+    @staticmethod
+    def record_guest_expirations(c, now):
+        c.execute("""
+            INSERT INTO audit(actor,action,target,at,result)
+            SELECT id,'guest_expired',id,expires,'denied' FROM members
+            WHERE role='guest' AND expires>0 AND expires<=?
+              AND (active OR EXISTS (
+                  SELECT 1 FROM audit WHERE action='revoke' AND result='success'
+                    AND actor='owner' AND target=members.id AND at>=members.expires
+              ))
+              AND NOT EXISTS (
+                  SELECT 1 FROM audit WHERE action='guest_expired'
+                    AND actor=members.id AND target=members.id AND at>=members.expires
+              )
+            ORDER BY expires,id
+        """, (now,))
 
     @contextmanager
     def transaction(self):
@@ -94,102 +191,371 @@ class Workspace:
             c.close()
 
     @staticmethod
-    def member(c, who):
+    def member(c, who, now=None):
+        if c.execute("SELECT 1 FROM account_deletions WHERE member=?", (who,)).fetchone():
+            return None
+        return Workspace.identity_member(c, who, now)
+
+    @staticmethod
+    def identity_member(c, who, now=None):
         return c.execute("SELECT * FROM members WHERE id=? AND active AND (expires=0 OR expires>?)",
-                         (who,int(time.time()))).fetchone()
+                         (who, int(time.time()) if now is None else now)).fetchone()
+
+    @staticmethod
+    def withdrawal_invite(c, key):
+        invite = c.execute("SELECT id,closed FROM invites WHERE id=?", (key,)).fetchone()
+        if invite is None:
+            # Older clients may still hold the original withdrawal handle.
+            invite = c.execute("SELECT id,closed FROM invites WHERE secret=? AND id LIKE 'legacy-%'",
+                               (key,)).fetchone()
+        return invite
+
+    def managed_target(self, c, op, key):
+        if op not in ("withdraw", "revoke", "recover_member", "unpair", "guest_access"):
+            return ""
+        if not isinstance(key, str) or not 0 < len(key) <= 128 or re.search(r"[\ud800-\udfff]", key):
+            return ""
+        if op == "withdraw":
+            row = self.withdrawal_invite(c, key)
+        elif op == "unpair":
+            row = c.execute("""
+                SELECT id FROM devices WHERE id=? UNION ALL SELECT id FROM pairing WHERE id=?
+            """, (key, key)).fetchone()
+        else:
+            row = c.execute("SELECT id FROM members WHERE id=?", (key,)).fetchone()
+        return row["id"] if row else ""
+
+    @staticmethod
+    def freeze_due(c, now):
+        # Called before authorization, while no request-specific writes exist.
+        # A rejected operation must not undo a deadline already observed.
+        changed = c.execute("UPDATE account_deletions SET frozen=1 WHERE frozen=0 AND due<=?", (now,))
+        if changed.rowcount:
+            c.commit()
+            c.execute("BEGIN IMMEDIATE")
 
     def call(self, op, token, data):
-        require(type(data) is dict)
-        require(isinstance(token,str) and token,403,"access_denied")
+        from . import publications, subscription_flow
+        if op in subscription_flow.OPERATIONS:
+            return subscription_flow.call(self, op, token, data)
+        event = {"actor": "", "target": "", "action": op if op in AUDITED_MEMBERSHIP or op in publications.OPERATIONS else None}
+        failure = None
         with self.transaction() as c:
             now = int(time.time())
-            from . import devices
-            if self.mode=="local":
-                require(op not in ("invite","join","share","revoke","pair","redeem","devices","unpair"),403,"local_only")
-            if op == "redeem":
-                return devices.redeem(c, token, data, now, self.member)
-            if op == "join":
-                invite = c.execute("SELECT * FROM invites WHERE secret=? AND expires>?",(fingerprint(token),now)).fetchone()
-                require(invite,403,"invalid_invitation")
-                new, key = uid(), secrets.token_urlsafe(32)
-                expires = invite["expires"] if invite["role"]=="guest" else 0
-                c.execute("INSERT INTO members VALUES(?,?,?,?,1)",(new,invite["role"],fingerprint(key),expires))
-                c.execute("DELETE FROM invites WHERE secret=?",(fingerprint(token),))
-                emit(c,new,"join",new)
-                return {"id":new,"token":key}
-            row = c.execute("SELECT id FROM members WHERE token=?",(fingerprint(token),)).fetchone()
-            paired = row is None
-            if paired:
-                row = c.execute("SELECT member FROM devices WHERE secret=? AND expires>?",
-                                (fingerprint(token), now)).fetchone()
-            user = self.member(c,row[0]) if row else None
-            require(user,403,"access_denied")
-            me, role = user["id"], user["role"]
-            if paired:
-                require(op in ("capabilities","read","search","versions","pull","put","archive","restore","preview","submit","jobs","status","cancel","retry"),
-                        403, "primary_only")
-            if op in ("pair","devices","unpair"):
-                require(role!="guest",403,"read_only")
-                return devices.manage(c, op, me, data, now)
-            if op == "rotate":
-                require(role=="member",403,"member_only")
-                # The caller keeps the new random credential before committing the rotation.
-                # A lost reply can be reconciled using capabilities with that credential.
-                key = string(data, "next")
-                require(re.fullmatch(r"[a-zA-Z0-9_-]{43,128}",key) and key!=token)
-                digest = fingerprint(key)
-                for table, column in (("members","token"),("devices","secret"),("invites","secret"),("pairing","secret")):
-                    require(not c.execute(f"SELECT 1 FROM {table} WHERE {column}=?", (digest,)).fetchone(),409,"invalid_credential")
-                c.execute("UPDATE members SET token=? WHERE id=?", (digest, me))
-                c.execute("DELETE FROM devices WHERE member=?", (me,))
-                c.execute("DELETE FROM pairing WHERE member=?", (me,))
-                emit(c,me,op,me)
-                return {"rotated":True}
-            if op=="capabilities":
-                return dict(version=1,service=self.mode,member=me,role=role,paired=paired,workspace=c.execute("SELECT id FROM identity").fetchone()[0],
-                            episode=self.enabled and role!="guest",quota=self.quota,remaining=self.remaining(c,me,now))
-            if op in ("invite","revoke","audit","members","withdraw"):
-                require(role=="owner",403,"owner_only")
-                if op=="members":
-                    return {"items":[dict(x) for x in c.execute("SELECT id,role,expires,active FROM members")]}
-                if op=="withdraw":
-                    key = string(data,"id")
-                    require(c.execute("DELETE FROM invites WHERE secret=?",(key,)).rowcount,404,"not_found")
-                    emit(c,me,op,key)
-                    return {"withdrawn":True}
-                if op=="audit":
-                    return {"events":[dict(x) for x in c.execute("SELECT * FROM audit ORDER BY seq DESC LIMIT 200")]}
-                if op=="invite":
-                    target = data.get("role")
-                    ttl = data.get("seconds",86400)
-                    require(target in ("member","guest") and type(ttl) is int and 0<ttl<=604800)
-                    key = secrets.token_urlsafe(32)
-                    c.execute("INSERT INTO invites VALUES(?,?,?)",(fingerprint(key),target,now+ttl))
-                    emit(c,me,op,target)
-                    return {"invitation":key,"id":fingerprint(key)}
-                target=string(data,"id")
-                require(target!=me and self.member(c,target),404,"unknown_member")
-                c.execute("DELETE FROM devices WHERE member=?", (target,))
-                c.execute("DELETE FROM pairing WHERE member=?", (target,))
-                c.execute("DELETE FROM grants WHERE member=?", (target,))
-                c.execute("UPDATE members SET active=0 WHERE id=?",(target,))
-                c.execute("UPDATE jobs SET state=CASE WHEN state='queued' THEN 'cancelled' ELSE 'cancelling' END WHERE owner=? AND state IN ('queued','running','cancelling')",(target,))
-                emit(c,me,op,target)
-                return {"revoked":True}
-            if op in ("preview","jobs","submit","status","cancel","retry"):
-                require(role!="guest",403,"read_only")
-                require(self.enabled or op in ("jobs","status","cancel"),503,"worker_disabled")
-                return self.job(c,op,me,data,now)
-            if op in ("search","versions","pull","read","put","share","archive","restore"):
-                return self.documents(c,op,user,data,now)
-            raise Problem(404,"unknown_operation")
+            self.freeze_due(c, now)
+            self.record_guest_expirations(c, now)
+            # Roll back a failed request while retaining any expiry events.
+            c.execute("SAVEPOINT request")
+            try:
+                result = self.dispatch(c, op, token, data, now, event)
+            except Exception as exc:
+                c.execute("ROLLBACK TO request")
+                if event["action"]:
+                    outcome = "denied" if isinstance(exc, Problem) and exc.code in (401, 403) else "failed"
+                    emit(c, event["actor"], event["action"], event["target"], outcome, at=now)
+                failure = exc
+            c.execute("RELEASE request")
+        if failure is not None:
+            raise failure
+        return result
 
-    def job(self,c,op,me,data,now):
+    def dispatch(self, c, op, token, data, now, event):
+        require(type(data) is dict)
+        event["target"] = self.managed_target(c, op, data.get("id"))
+        require(isinstance(token, str) and token, 403, "access_denied")
+        from . import devices
+        if self.mode == "local":
+            require(op not in ("invite", "invitations", "recover_member", "join", "recover_join", "share", "revoke",
+                               "pair", "redeem", "devices", "unpair", "guest_access"), 403, "local_only")
+        digest = fingerprint(token)
+        if op == "redeem":
+            pair = c.execute("SELECT id,member FROM pairing WHERE secret=?", (digest,)).fetchone()
+            if pair:
+                event.update(actor=pair["member"], target=pair["id"])
+            return devices.redeem(c, digest, data, now, self.member)
+        if op == "join":
+            return self.join(c, digest, now, event)
+        if op == "recover_join":
+            return self.recover_join(c, digest, data, now, event)
+        row = c.execute("SELECT * FROM members WHERE token=?", (digest,)).fetchone()
+        paired = row is None
+        device_label = None
+        if paired:
+            row = c.execute("SELECT member,label FROM devices WHERE secret=? AND expires>?",
+                            (digest, now)).fetchone()
+            device_label = row["label"] if row else None
+        user = self.identity_member(c, row[0], now) if row else None
+        if not user and not paired and row["role"] == "guest" and row["active"] and 0 < row["expires"] <= now:
+            event["actor"] = row["id"]
+        require(user, 403, "access_denied")
+        me, role = user["id"], user["role"]
+        event["actor"] = me
+        from . import account
+        eligible = self.mode == "cloud" and role == "member" and not paired
+        info = account.status(c, me, now)
+        state = info["deletionState"]
+        if state != "active":
+            require(eligible and (op == "capabilities" or
+                    (state == "pending" and op == "account_delete_cancel")), 403, "account_" + state)
+        from . import publications
+        can_publish = state == "active" and self.mode == "cloud" and role in ("owner", "member") and not paired
+        if op in publications.OPERATIONS:
+            require(can_publish, 403, "access_denied")
+            return publications.call(c, op, me, data, now)
+        if op in account.OPERATIONS:
+            require(eligible, 403, "access_denied")
+            return account.call(c, op, user, data, now, state)
+        if op == "rotate":
+            event["target"] = me
+        from . import continuity, reading
+        if op in reading.OPERATIONS:
+            return reading.call(c, op, user, data, now, device_label=device_label)
+        if op in continuity.OPERATIONS:
+            require(self.mode in ("team", "cloud"), 403, "local_only")
+            require(role != "guest", 403, "read_only")
+            workspace_id = c.execute("SELECT id FROM identity").fetchone()[0]
+            return continuity.call(c, op, user, data, now, workspace_id, device_label=device_label)
+        if paired:
+            require(op in ("capabilities", "read", "search", "versions", "pull", "put", "archive", "restore",
+                           "preview", "submit", "jobs", "status", "cancel", "retry", "pause", "resume", "job_batch"), 403, "primary_only")
+        if op in ("pair", "devices", "unpair"):
+            require(role != "guest", 403, "read_only")
+            return devices.manage(c, op, me, data, now)
+        if op == "rotate":
+            require(role == "member", 403, "member_only")
+            # The caller saves the replacement before rotating and can reconcile a lost reply.
+            key = string(data, "next")
+            require(key != token)
+            replacement = new_credential(c, key)
+            c.execute("INSERT INTO retired_tokens VALUES(?)", (digest,))
+            c.execute("UPDATE members SET token=? WHERE id=?", (replacement, me))
+            self.clear_devices(c, me)
+            emit(c, me, op, me)
+            return {"rotated": True}
+        from . import subscription_sources
+        can_manage_sources = state == "active" and self.mode in ("team", "cloud") and role in ("owner", "member") and not paired
+        if op in subscription_sources.OPERATIONS:
+            require(can_manage_sources, 403, "access_denied")
+            return subscription_sources.manage(c, op, me, data)
+        if op == "capabilities":
+            from . import tasks
+            available = state == "active"
+            return dict(version=1, publicationHistory=can_publish, accountSelfService=eligible, **info,
+                        continuity=continuity.capabilities(available, self.mode, role),
+                        documentImport=available and not paired and role in ("owner", "member"),
+                        reading=available, taskExecution=available, episodeTerms=tasks.episode_terms(), subscriptionSources=can_manage_sources,
+                        subscriptionAutomation=can_manage_sources, jobBatch=available and role != "guest", jobPause=available and self.enabled and role != "guest", service=self.mode, member=me, role=role, paired=paired,
+                        workspace=c.execute("SELECT id FROM identity").fetchone()[0],
+                        episode=available and self.enabled and role != "guest", quota=self.quota,
+                        remaining=self.remaining(c, me, now))
+        if op in ("invite", "invitations", "revoke", "recover_member", "audit", "members", "withdraw", "guest_access"):
+            require(role == "owner", 403, "owner_only")
+            return self.manage_membership(c, op, me, data, now)
+        if op in ("preview", "jobs", "submit", "status", "cancel", "retry", "pause", "resume", "job_batch"):
+            require(role != "guest", 403, "read_only")
+            if op == "job_batch":
+                from .tasks import batch
+                return batch(self, c, me, data, now)
+            require(self.enabled or op in ("jobs", "status", "cancel"), 503, "worker_disabled")
+            return self.job(c, op, me, data, now, device_label=device_label)
+        if op in ("search", "versions", "pull", "read", "put", "share", "archive", "restore"):
+            return self.documents(c, op, user, data, now)
+        raise Problem(404, "unknown_operation")
+
+    def join(self, c, digest, now, event):
+        invite = c.execute("SELECT * FROM invites WHERE secret=?", (digest,)).fetchone()
+        if invite:
+            event["target"] = invite["id"]
+        require(invite and not invite["recovery_member"] and not invite["closed"] and invite["expires"] > now,
+                403, "invalid_invitation")
+        member_id, key = uid(), secrets.token_urlsafe(32)
+        expires = invite["expires"] if invite["role"] == "guest" else 0
+        c.execute("INSERT INTO members VALUES(?,?,?,?,1)",
+                  (member_id, invite["role"], new_credential(c, key), expires))
+        c.execute("UPDATE invites SET closed=1 WHERE id=?", (invite["id"],))
+        emit(c, member_id, "join", invite["id"])
+        return {"id": member_id, "token": key}
+
+    def recover_join(self, c, digest, data, now, event):
+        require("invitation" in data and not (data.keys() - {"invitation", "next"}))
+        code = string(data, "invitation")
+        invite = c.execute("SELECT * FROM invites WHERE secret=?", (fingerprint(code),)).fetchone()
+        if invite:
+            event["target"] = invite["id"]
+        member = c.execute("SELECT id,role,active,expires FROM members WHERE token=?", (digest,)).fetchone()
+        if member:
+            event["actor"] = member["id"]
+        require(invite and member and member["role"] == "member" and not member["active"] and
+                not member["expires"] and invite["recovery_member"] == member["id"] and not invite["closed"] and
+                invite["expires"] > now, 403, "invalid_recovery")
+
+        # A client that saved the replacement can check capabilities after a lost reply.
+        key = string(data, "next") if "next" in data else secrets.token_urlsafe(32)
+        replacement = new_credential(c, key)
+        # Legacy revocations left outgoing shares dormant. Clear them before reactivation.
+        self.clear_access(c, member["id"])
+        c.execute("INSERT OR IGNORE INTO retired_tokens VALUES(?)", (digest,))
+        c.execute("UPDATE members SET token=?,active=1 WHERE id=?", (replacement, member["id"]))
+        c.execute("UPDATE invites SET closed=1 WHERE id=?", (invite["id"],))
+        c.execute("UPDATE member_versions SET rev=rev+1 WHERE id=?", (member["id"],))
+        emit(c, member["id"], "recover_join", invite["id"], at=now)
+        return {"id": member["id"], "token": key}
+
+    def manage_membership(self, c, op, me, data, now):
+        if op == "audit":
+            before = data.get("before")
+            if "before" in data:
+                require(type(before) is int and 0 < before < 1 << 63)
+            upper = (before if before is not None else 1 << 63) - 1
+            # Project legacy events without changing the original audit rows.
+            rows = list(c.execute("""
+                SELECT a.seq,a.actor,a.action,
+                       CASE WHEN a.action='withdraw' AND NOT EXISTS (
+                           SELECT 1 FROM invites WHERE id=a.target
+                       ) THEN '' ELSE a.target END AS target,
+                       COALESCE(guest.expires,a.at) AS at,
+                       CASE WHEN a.action='failed' AND a.result='success' THEN 'failed' ELSE a.result END AS result,
+                       a.invitation_id
+                FROM audit AS a
+                LEFT JOIN members AS guest ON a.action='guest_expired'
+                    AND a.actor=guest.id AND a.target=guest.id AND guest.role='guest'
+                    AND guest.expires>0 AND a.at>=guest.expires
+                WHERE a.seq<=? AND (guest.id IS NULL OR NOT EXISTS (
+                    SELECT 1 FROM audit AS earlier WHERE earlier.action='guest_expired'
+                        AND earlier.actor=guest.id AND earlier.target=guest.id
+                        AND earlier.at>=guest.expires AND earlier.seq<a.seq
+                ))
+                ORDER BY a.seq DESC LIMIT 201
+            """, (upper,)))
+            # Advance from the last visible event, after legacy projection.
+            return {"events": [{key: row[key] for key in row.keys()
+                                if key != "invitation_id" or row[key] is not None} for row in rows[:200]],
+                    "next": rows[199]["seq"] if len(rows) > 200 else None}
+        if op == "guest_access":
+            target = string(data, "id")
+            guest = c.execute("SELECT active,expires FROM members WHERE id=? AND role='guest'", (target,)).fetchone()
+            require(guest, 404, "unknown_member")
+            items, other_count = [], 0
+            if guest["active"] and (not guest["expires"] or guest["expires"] > now):
+                # The workspace owner may inspect their own shares. Other members' shares
+                # count toward guest access without exposing private document metadata.
+                rows = c.execute("""
+                    SELECT CASE WHEN d.owner=? THEN d.id END AS id,
+                           CASE WHEN d.owner=? THEN d.title END AS title,
+                           MIN(g.expires,COALESCE(NULLIF(?,0),g.expires)) AS expires
+                    FROM grants AS g
+                    JOIN docs AS d ON d.id=g.doc
+                    JOIN members AS author ON author.id=d.owner
+                    WHERE g.member=? AND g.expires>? AND author.active AND author.id NOT IN (SELECT member FROM account_deletions)
+                        AND (author.expires=0 OR author.expires>?)
+                        AND NOT EXISTS (SELECT 1 FROM trash WHERE doc=d.id)
+                    ORDER BY d.id
+                """, (me, me, guest["expires"], target, now, now))
+                for row in rows:
+                    if row["id"] is None:
+                        other_count += 1
+                    else:
+                        items.append(dict(row))
+            return {"items": items, "other_count": other_count}
+        if op == "members":
+            from . import account
+            items = []
+            for row in c.execute("""
+                SELECT id,role,expires,coalesce(rev,1) AS rev,
+                       CASE WHEN expires!=0 AND expires<=? THEN 0 ELSE active END AS active,due,frozen
+                FROM members LEFT JOIN member_versions USING(id)
+                LEFT JOIN account_deletions ON member=members.id
+            """, (now,)):
+                item = dict(row)
+                due = item.pop("due")
+                frozen = item.pop("frozen")
+                if due is not None:
+                    item.update(account.deadline(due, now, frozen))
+                items.append(item)
+            return {"items": items}
+        if op == "invitations":
+            rows = c.execute("""
+                SELECT id,role,expires,recovery_member FROM invites WHERE NOT closed AND expires>? ORDER BY expires,id
+            """, (now,))
+            return {"items": [{key: value for key, value in dict(row).items() if value is not None}
+                              for row in rows]}
+        if op == "withdraw":
+            key = string(data, "id")
+            invite = self.withdrawal_invite(c, key)
+            require(invite and not invite["closed"], 404, "not_found")
+            c.execute("UPDATE invites SET closed=1 WHERE id=?", (invite["id"],))
+            emit(c, me, op, invite["id"])
+            return {"withdrawn": True}
+        if op == "invite":
+            role = data.get("role")
+            ttl = data.get("seconds", 86400)
+            require(role in ("member", "guest") and type(ttl) is int and 0 < ttl <= 604800)
+            return self.issue_invitation(c, me, op, role, now + ttl)
+
+        target = string(data, "id")
+        member = c.execute("""
+            SELECT members.*,coalesce(rev,1) AS rev FROM members LEFT JOIN member_versions USING(id)
+            WHERE id=? AND id!=?
+        """, (target, me)).fetchone()
+        require(member, 404, "unknown_member")
+        # Legacy clients can only act in the first active/inactive cycle.
+        if "rev" in data or member["rev"] > 2:
+            check_revision(member, data)
+        if op == "recover_member":
+            require(member["role"] == "member" and not member["active"] and not member["expires"],
+                    409, "not_recoverable")
+            c.execute("UPDATE invites SET closed=1 WHERE recovery_member=? AND NOT closed", (target,))
+            return self.issue_invitation(c, me, op, "member", now + 300, recovery_member=target, at=now)
+
+        require(member["active"], 404, "unknown_member")
+        self.clear_access(c, target)
+        c.execute("INSERT OR IGNORE INTO retired_tokens VALUES(?)", (member["token"],))
+        c.execute("UPDATE members SET active=0 WHERE id=?", (target,))
+        cancel_jobs(c, target)
+        c.execute("""INSERT INTO member_versions VALUES(?,2)
+                     ON CONFLICT(id) DO UPDATE SET rev=rev+1""", (target,))
+        emit(c, me, op, target, at=now)
+        return {"revoked": True}
+
+    @staticmethod
+    def issue_invitation(c, me, op, role, expires, recovery_member=None, *, at=None):
+        invitation_id, key = uid(), secrets.token_urlsafe(32)
+        c.execute("INSERT INTO invites(secret,role,expires,id,recovery_member) VALUES(?,?,?,?,?)",
+                  (new_credential(c, key), role, expires, invitation_id, recovery_member))
+        emit(c, me, op, recovery_member or invitation_id, invitation_id=invitation_id if recovery_member else None, at=at)
+        return {"invitation": key, "id": invitation_id}
+
+    @staticmethod
+    def clear_devices(c, target):
+        c.execute("DELETE FROM devices WHERE member=?", (target,))
+        c.execute("DELETE FROM pairing WHERE member=?", (target,))
+
+    def clear_access(self, c, target):
+        self.clear_devices(c, target)
+        c.execute("DELETE FROM handoff_refs WHERE member=?", (target,))
+        c.execute("""UPDATE feed_rules SET minutes=0,collect=0,due=0,revision=revision+1
+                     WHERE source IN (SELECT id FROM subscription_sources WHERE owner=?)""", (target,))
+        c.execute("""
+            UPDATE docs SET team=0,rev=rev+1 WHERE owner=? AND
+            (team OR id IN (SELECT doc FROM grants))
+        """, (target,))
+        # Invalidate stale share requests while retaining the other recipients.
+        c.execute("""
+            UPDATE docs SET rev=rev+1 WHERE owner!=?
+            AND id IN (SELECT doc FROM grants WHERE member=?)
+        """, (target, target))
+        c.execute("DELETE FROM grants WHERE member=? OR doc IN (SELECT id FROM docs WHERE owner=?)",
+                  (target, target))
+
+    def job(self,c,op,me,data,now,device_label=None):
         from . import tasks
+        created = False
         if op=="jobs":
-            return tasks.recent(c, me)
+            return tasks.recent(self, c, me, now)
         if op=="preview":
             return tasks.preview(self.mode, data, self.remaining(c,me,now))
+        if op in ("submit", "resume", "retry"):
+            tasks.require_local_terms()
         if op=="submit":
             request=string(data,"request")
             payload=json.dumps(tasks.describe(data))
@@ -203,25 +569,52 @@ class Workspace:
                 c.execute("INSERT INTO jobs(id,owner,request,payload,state,created) VALUES(?,?,?,?,'queued',?)",
                           (key,me,request,payload,now))
                 emit(c,me,"submit",key)
+                created = True
         else:
             key=string(data,"id")
         row=c.execute("SELECT * FROM jobs WHERE id=? AND owner=?",(key,me)).fetchone()
         require(row,404,"unknown_job")
         state=row["state"]
-        if op=="cancel" and state in ("queued","running"):
-            state="cancelling" if state=="running" else "cancelled"
+        if op in ("pause", "resume"):
+            require(set(data) == {"id"})
+        if op == "pause":
+            # Let in-flight acquisition finish. Never restart a model call to simulate pause.
+            if state == "running" and not row["transcript"]:
+                state = "pausing"
+            elif state == "queued":
+                state = "paused"
+            else:
+                require(state in ("pausing", "paused"), 409, "not_pausable")
+        if op == "resume":
+            require(state == "paused", 409, "not_paused")
+            state = "queued"
+        if op == "cancel":
+            cancel_jobs(c, me, key)
+            state = c.execute("SELECT state FROM jobs WHERE id=?", (key,)).fetchone()[0]
         if op=="retry":
             require(state in ("failed","cancelled"),409,"not_retryable")
             self.check_quota(c,me,now)
             state="queued"
         if state!=row["state"]:
-            c.execute("UPDATE jobs SET state=?,error=NULL WHERE id=?",(state,key))
+            if op != "cancel":
+                c.execute("UPDATE jobs SET state=?,error=NULL WHERE id=?",(state,key))
             emit(c,me,op,key)
         result=dict(id=key,state=state,video=json.loads(row["payload"])["video"],stage="summarize" if row["transcript"] else "collect")
+        from .reading import has_text
+        result["execution"] = tasks.execution(self, state, result["stage"], row["error"],
+            self.remaining(c, me, now), has_text(row["transcript"]) or has_text(row["summary"]))
+        result["revision"] = tasks.revision(c, key)
+        if created or state != row["state"]:
+            from . import continuity
+            continuity.record_activity(c, me, "task", "job", key, result["revision"], 0, now, device_label)
+        title = c.execute("SELECT title FROM job_titles WHERE job=?", (key,)).fetchone()
+        if title:
+            result["title"] = title[0]
         if state=="failed":
             result["error"]=row["error"]
         if row["transcript"] and state in ("failed","done"):
             result.update({k:row[k] for k in ("transcript","summary","source","highlights")})
+            tasks.add_caption(c, result)
         return result
 
     def remaining(self,c,me,now):
@@ -233,11 +626,21 @@ class Workspace:
 
     def recover(self):
         # Only the exclusive service owner may recover interrupted jobs.
+        from . import continuity, tasks
         with self.transaction() as c:
+            affected = c.execute(
+                "SELECT id, owner FROM jobs WHERE state IN ('running','pausing','cancelling')"
+            ).fetchall()
             c.execute("UPDATE jobs SET state='failed',error='interrupted' WHERE state='running'")
+            c.execute("UPDATE jobs SET state='paused' WHERE state='pausing'")
             c.execute("UPDATE jobs SET state='cancelled' WHERE state='cancelling'")
+            now = int(time.time())
+            for item in affected:
+                continuity.record_activity(c, item["owner"], "task", "job", item["id"],
+                                           tasks.revision(c, item["id"]), 0, now, None)
 
     def step(self, execute):
+        from . import continuity, tasks
         # Release the database before running any external command.
         with self.transaction() as c:
             row=c.execute("SELECT * FROM jobs WHERE state='queued' ORDER BY created,id LIMIT 1").fetchone()
@@ -246,45 +649,62 @@ class Workspace:
             key, me = row["id"],row["owner"]
             if not self.member(c,me):
                 c.execute("UPDATE jobs SET state='cancelled' WHERE id=?",(key,))
+                continuity.record_activity(c, me, "task", "job", key, tasks.revision(c, key), 0, int(time.time()), None)
                 return True
             c.execute("UPDATE jobs SET state='running' WHERE id=?",(key,))
+            continuity.record_activity(c, me, "task", "job", key, tasks.revision(c, key), 0, int(time.time()), None)
             stage="summarize" if row["transcript"] else "collect"
             emit(c,me,stage,key)
+            if stage == "collect" and tasks.reuse_asr(c, row):
+                return True
         payload=json.loads(row["payload"])
         try:
             def cancelled():
                 with self.transaction() as db:
                     current = db.execute("SELECT state FROM jobs WHERE id=?", (key,)).fetchone()
-                    return not current or current[0] != "running" or not self.member(db, me)
+                    return not current or current[0] not in ("running", "pausing") or not self.member(db, me)
 
             task = dict(version=1, stage=stage, transcript=row["transcript"], **payload)
             result = execute.run(task, cancelled) if hasattr(execute, "run") else execute(task)
             require(type(result) is dict)
             error=result.get("error")
             if "error" in result:
-                require(error in ("no_captions","model_unavailable","unavailable","stage_failed"))
+                require(error in (
+                    "no_captions", "model_unavailable", "unavailable", "stage_failed",
+                    "youtube_access", "youtube_limited", "captions_pending", "captions_incomplete",
+                ))
             elif stage=="collect":
                 require(result.get("source")=="youtube" or (payload["allowAudio"] and result.get("source")=="local_asr"))
                 string(result,"transcript",8_000_000)
                 string(result,"highlights",20000)
+                caption = tasks.original_caption(result)
+                # Only the manuscript goes back through the worker's 16 MiB stdin.
+                summary_input = dict(task, stage="summarize", transcript=result["transcript"])
+                require(len(json.dumps(summary_input, ensure_ascii=False).encode()) <= 16_777_216)
             else:
                 string(result,"summary",10000)
         except Exception:
             error="stage_failed"
         with self.transaction() as c:
             state=c.execute("SELECT state FROM jobs WHERE id=?",(key,)).fetchone()[0]
-            if state!="running" or not self.member(c,me):
+            if state not in ("running", "pausing") or not self.member(c,me):
                 c.execute("UPDATE jobs SET state='cancelled' WHERE id=?",(key,))
                 emit(c,me,"cancelled",key)
             elif error:
                 c.execute("UPDATE jobs SET state='failed',error=? WHERE id=?",(error,key))
-                emit(c,me,"failed",key)
+                emit(c,me,"failed",key,"failed")
             elif stage=="collect":
-                c.execute("UPDATE jobs SET state='queued',transcript=?,source=?,highlights=? WHERE id=?",
-                          (result["transcript"],result["source"],result["highlights"],key))
+                next_state = "paused" if state == "pausing" else "queued"
+                c.execute("UPDATE jobs SET state=?,transcript=?,source=?,highlights=? WHERE id=?",
+                          (next_state,result["transcript"],result["source"],result["highlights"],key))
+                if caption is not None:
+                    c.execute("INSERT INTO job_captions(job,format,digest,body) VALUES(?,?,?,?)", (key, *caption))
+                    if result["source"] == "local_asr" and result.get("asrVerified") == "1":
+                        emit(c, me, "asr_verified", key)
             else:
                 c.execute("UPDATE jobs SET state='done',summary=? WHERE id=?",(result["summary"],key))
                 emit(c,me,"done",key)
+            continuity.record_activity(c, me, "task", "job", key, tasks.revision(c, key), 0, int(time.time()), None)
         return True
 
     def documents(self,c,op,user,data,now):
@@ -295,7 +715,7 @@ class Workspace:
         def visible(row):
             if row["owner"]==me:
                 return True
-            if archived(row["id"]) or not self.member(c,row["owner"]):
+            if archived(row["id"]) or not self.member(c,row["owner"],now):
                 return False
             if role!="guest" and row["team"]:
                 return True
@@ -307,6 +727,8 @@ class Workspace:
             if op=="read":
                 result["body"]=row["body"]
                 result["attachments"]=assets.read(c,row["id"])
+                result["shared"]=bool(row["team"] or c.execute(
+                    "SELECT 1 FROM grants WHERE doc=? AND expires>?",(row["id"],now)).fetchone())
             result["archived"]=archived(row["id"])
             return result
 
@@ -382,7 +804,7 @@ class Workspace:
         if scope=="member":
             targets = data.get("members", [data.get("member")])
             require(type(targets) is list and 0 < len(targets) <= 100)
-            require(all(isinstance(x,str) and x!=me and self.member(c,x) for x in targets))
+            require(all(isinstance(x,str) and x!=me and self.member(c,x,now) for x in targets))
             ttl=data.get("seconds",3600)
             require(type(ttl) is int and 0<ttl<=604800)
             c.executemany("INSERT INTO grants VALUES(?,?,?)", [(key,x,now+ttl) for x in set(targets)])

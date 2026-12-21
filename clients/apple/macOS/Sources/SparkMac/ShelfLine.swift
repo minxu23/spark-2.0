@@ -5,6 +5,7 @@ struct ShelfLine:View {
     let item:Article
     let number:Int
     @Environment(ReaderPreferences.self) var prefs
+    @Environment(EpisodeSupplementMenu.self) private var episodeMenu: EpisodeSupplementMenu?
     @State private var hover = false
     var news:Bool { item.kind=="信息" }
     var pod:Bool { item.kind=="播客" }
@@ -72,6 +73,9 @@ struct ShelfLine:View {
             Rectangle().fill(Theme.rule).frame(height:1)
         }.padding(.horizontal,10).background(hover ? Theme.sidebar:Color.clear,in:.rect(cornerRadius:7)).padding(.horizontal,-10)
             .onHover {hover=$0}
+            .contextMenu {
+                episodeMenu?.buttons(for: item, in: ws)
+            }
     }
 }
 

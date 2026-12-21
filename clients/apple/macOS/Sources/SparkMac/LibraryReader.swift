@@ -24,31 +24,60 @@ struct LibraryReader: View {
     @State private var media: LibraryMedia?
     @State private var external: URL?
     @State private var failed = false
+    @State private var related: [PeriodicReview.Related] = []
+
+    private var showsRelated: Bool {
+        article.kind != "简报" && !failed && prefs.layout.related && !prefs.layout.split
+            && !workspace.focus && workspace.route.inspector == nil
+    }
+
+    private var recommendationCandidates: [Article] {
+        guard showsRelated else { return [] }
+        return workspace.articles.filter { candidate in
+            candidate.id != article.id && workspace.jobs?.organization.entries[candidate.id]?.folded != true
+                && candidate.documents.contains { document in
+                    document.pdf != nil || document.video != nil || document.markdown.contains { !$0.isWhitespace }
+                }
+        }
+    }
 
     var body: some View {
-        let style = prefs.layout
+        let style = prefs.readingLayout(podcast: article.kind == "播客")
         let night = style.sheet == "深色" || (style.sheet == "跟随" && scheme == .dark)
-        Group {
-            if failed {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text("排版未能加载，正在显示原文。").foregroundStyle(.secondary)
-                        Text(article.title).font(.title)
-                        ForEach(article.documents.indices, id: \.self) { i in
-                            Text(verbatim: article.documents[i].markdown).textSelection(.enabled)
-                        }
-                    }.frame(maxWidth: style.width).padding(36)
+        let paper = Color(nsColor: ReaderSurface.color(style.sheet, night: night, palette: prefs.palette))
+        let candidates = recommendationCandidates
+        let readable = Set(candidates.map(\.id))
+        let items = related.filter { readable.contains($0.id) }
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let rail: CGFloat = article.kind == "播客" ? 0 : ReaderRecommendations.railWidth(width, textWidth: style.width, count: items.count)
+            let column = ReaderSurface.columnWidth(width, textWidth: style.width, rail: rail)
+            HStack(alignment: .top, spacing: 0) {
+                content(style: style, night: night, footer: rail > 0 ? [] : items)
+                    .frame(width: column, height: geometry.size.height)
+                    .scrollContentBackground(.hidden)
+                    .onGeometryChange(for: CGFloat.self) {
+                        let available = $0.size.width
+                        return min(style.width, max(1, available - 2 * ReaderSurface.horizontalInset(available)))
+                    } action: {
+                        if article.kind != "播客" || failed { textWidth = $0 }
+                    }
+                if rail > 0 {
+                    ReaderRecommendations(workspace: workspace, items: items)
+                        .rail(width: rail, height: geometry.size.height, topInset: ReaderSurface.topInset(column))
+                        .background(paper)
                 }
-            } else {
-                RichArticle(workspace: workspace, article: article, library: library, style: style,
-                            green: prefs.green, night: night, jump: workspace.readerJump, language: workspace.readingLanguage,
-                            pdf: $pdf, external: $external, failed: $failed, media:$media)
             }
+            .frame(maxWidth: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(style.background)
+        .background(paper)
+        .foregroundStyle(Theme.ink)
         .environment(\.colorScheme, night ? .dark : .light)
-        .onGeometryChange(for: CGFloat.self) { min(style.width,max(1,$0.size.width - 70)) } action: { textWidth = $0 }
+        .task(id: readable) {
+            guard !candidates.isEmpty else { return }
+            let result = await PeriodicReview.related(article, in: candidates, semantic: false)
+            if !Task.isCancelled, workspace.local?.generation == library.generation { related = result }
+        }
         .sheet(item:$media) { LibraryMediaPlayer(media:$0,title:article.title) }
         .sheet(item: $pdf) { item in
             VStack(spacing: 0) {
@@ -62,30 +91,101 @@ struct LibraryReader: View {
         }
         .alert("在浏览器中打开外部链接？", isPresented: Binding(get: { external != nil }, set: { if !$0 { external = nil } })) {
             Button("取消", role: .cancel) {}
-            Button("打开") { if let external { NSWorkspace.shared.open(external) } }
+            Button("打开") { if let external, ReaderPreferences.allowsBrowser { NSWorkspace.shared.open(external) } }
         } message: { Text(external?.absoluteString ?? "") }
+    }
+
+    @ViewBuilder private func content(style: ReaderPreferences.Layout, night: Bool,
+                                      footer: [PeriodicReview.Related]) -> some View {
+        if failed {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("排版未能加载，正在显示原文。").foregroundStyle(.secondary)
+                    Text(article.title).font(article.kind == "简报" ? prefs.briefFont(34 * style.scale, .bold) : .title)
+                    ForEach(article.documents.indices, id: \.self) { i in
+                        Text(verbatim: article.documents[i].markdown).textSelection(.enabled)
+                    }
+                    if article.kind == "简报" && !article.documents.isEmpty {
+                        Button("读完，返回今天 →") { workspace.completeLocalBrief(article, in: library) }
+                            .buttonStyle(.link)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                }.frame(maxWidth: style.width, alignment: .leading).padding(36)
+                    .frame(maxWidth: .infinity)
+            }
+        } else {
+            RichArticle(workspace: workspace, article: article, library: library, style: style,
+                        green: prefs.green, palette: prefs.palette, night: night, jump: workspace.readerJump, language: workspace.readingLanguage,
+                        pdf: $pdf, external: $external, failed: $failed, media: $media,
+                        episodeInfoRequest: article.kind == "播客" ? workspace.episodeInfoRequest : nil,
+                        measureTextWidth: { textWidth = $0 },
+                        trialFonts: prefs.trialFonts, footer: footer.map {
+                            .init(id: $0.id, label: $0.item.kind + "　·　" + $0.item.source,
+                                  title: $0.item.title, reason: $0.reason, saved: workspace.later.contains($0.id))
+                        }, closeRelated: { prefs.layout.related = false })
+        }
+    }
+}
+
+extension Workspace {
+    func recordReaderSpot(_ article: Article, _ spot: ReadingSpot) {
+        guard isLocal, route.articleID == article.id else { return }
+        // 旧库曾用进度判断已读。先保存旧状态，再更新本次的位置。
+        if article.kind == "简报", journal?.flag("briefRead", article.id) == nil {
+            let read = hasReadBrief(article)
+            journal?.setFlag("briefRead", article.id, value: read)
+        }
+        recordSpot(article, spot)
+    }
+
+    @discardableResult
+    func completeLocalBrief(_ article: Article, in library: LocalLibrary) -> Bool {
+        guard article.kind == "简报", !article.documents.isEmpty,
+              local?.generation == library.generation, selected?.id == article.id else { return false }
+        markTodayBriefRead(article)
+        go(.today)
+        return true
     }
 }
 
 struct PDFItem: Identifiable {
-    let id: String
+    let asset: LibraryAsset
     let document: PDFDocument
+    var id: String { asset.path }
+
+    @MainActor func owns(_ workspace: Workspace) -> Bool {
+        workspace.local?.location == asset.location && workspace.local?.assets[id] == asset.inode
+    }
+
+    @MainActor func savePage(_ page: Int, in workspace: Workspace) {
+        guard owns(workspace), page >= 0, page < document.pageCount else { return }
+        workspace.journal?.savePage(id, page)
+    }
 }
 
-/// WebKit 的内容进程看不到应用进程注册的自带字体。只提供固定的两个资源。
+/// WebKit 的内容进程通过本地 scheme 读取随包字体和本次试用的字体字节。
 @MainActor final class ReaderFonts: NSObject, WKURLSchemeHandler {
+    var trials: [String: ReaderPreferences.TrialFont] = [:]
+
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
-        guard let url = task.request.url, url.host == "bundle",
-              ["SourceHanSansCN-Medium.otf","LXGWWenKai-Regular.ttf"].contains(url.lastPathComponent),
-              let file = Bundle.module.url(forResource:url.lastPathComponent,withExtension:nil,subdirectory:"Fonts"),
-              let bytes = try? Data(contentsOf:file,options:.mappedIfSafe),
+        guard let url = task.request.url, let font = font(at: url),
               let response = HTTPURLResponse(url:url,statusCode:200,httpVersion:nil,headerFields:[
-                "Content-Type":"font/" + file.pathExtension, "Access-Control-Allow-Origin":"*",
-                "Content-Length":String(bytes.count)
+                "Content-Type":"font/" + font.format, "Access-Control-Allow-Origin":"*",
+                "Content-Length":String(font.bytes.count)
               ]) else { task.didFailWithError(URLError(.fileDoesNotExist)); return }
         task.didReceive(response)
-        task.didReceive(bytes)
+        task.didReceive(font.bytes)
         task.didFinish()
+    }
+
+    private func font(at url: URL) -> (bytes: Data, format: String)? {
+        if url.host == "trial", let font = trials.values.first(where: { url.path == "/" + $0.resource }) {
+            return (font.data, font.format)
+        }
+        guard url.host == "bundle", ["SourceHanSansCN-Medium.otf","LXGWWenKai-Regular.ttf"].contains(url.lastPathComponent),
+              let file = Bundle.module.url(forResource: url.lastPathComponent, withExtension: nil, subdirectory: "Fonts"),
+              let bytes = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
+        return (bytes, file.pathExtension)
     }
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
 }
@@ -103,13 +203,16 @@ struct PDFReader: NSViewRepresentable {
     }
     func makeNSView(context: Context) -> SafeView {
         let view = SafeView()
+        guard item.owns(workspace) else { return view }
         view.document = item.document
         view.autoScales = true
         let page = workspace.journal?.page(item.id) ?? 0
         if page > 0, page < item.document.pageCount, let target = item.document.page(at: page) {
             view.go(to: target)
         }
-        view.changed = { [weak workspace] n in workspace?.journal?.savePage(item.id,n) }
+        view.changed = { [weak workspace, item] n in
+            if let workspace { item.savePage(n, in: workspace) }
+        }
         NotificationCenter.default.addObserver(view, selector: #selector(SafeView.didChange),
                                                name: .PDFViewPageChanged, object: view)
         return view
@@ -117,16 +220,26 @@ struct PDFReader: NSViewRepresentable {
     func updateNSView(_ view: SafeView, context: Context) {}
     static func dismantleNSView(_ view: SafeView, coordinator: ()) {
         view.didChange()
+        view.changed = nil
         NotificationCenter.default.removeObserver(view)
     }
 }
 
 struct RichArticle: NSViewRepresentable {
+    struct RelatedLink: Encodable, Equatable {
+        let id: String
+        let label: String
+        let title: String
+        let reason: String
+        let saved: Bool
+    }
+
     let workspace: Workspace
     let article: Article
     let library: LocalLibrary
     let style: ReaderPreferences.Layout
     let green: Bool
+    var palette: AppPalette = .cloud
     let night: Bool
     let jump: ReaderJump?
     var language: String = "zh"
@@ -134,23 +247,38 @@ struct RichArticle: NSViewRepresentable {
     @Binding var external: URL?
     @Binding var failed: Bool
     var media: Binding<LibraryMedia?> = .constant(nil)
+    var episodeInfoRequest: UUID?
+    var measureTextWidth: (CGFloat) -> Void = { _ in }
+    var trialFonts: [String: ReaderPreferences.TrialFont] = [:]
+    var footer: [RelatedLink] = []
+    var closeRelated: () -> Void = {}
 
     var appearance: [String:String] {
         func face(_ name: String) -> String {
+            if let trial = trialFonts[name] { return trial.resource }
             if name == "LXGWWenKai-Regular" { return "SparkKai" }
             if name == "SourceHanSansCN-Medium" { return "SparkSans" }
+            if name == "system" && article.kind == "播客" { return "var(--episode-ui-font)" }
             guard name != "system", let font = NSFont(name: name, size: 16) else { return "system-ui" }
             return "\"\(font.familyName ?? name)\""
         }
-        let accent = green ? (night ? "#74DEB1" : "#006E48") : (night ? "#8DAEF0" : "#1A4394")
-        let ink = night ? "#EBEBEE" : "#292A28"
-        let paper = night ? "#202227" : style.sheet == "纯白" ? "#FFFFFF" : style.sheet == "暖纸" ? "#F5E8CF" : "#F0EEE9"
-        return ["paper":paper,"heading": face(style.heading), "body": face(style.body), "size":"\(style.size)px",
+        let accent = night ? (green ? "#74DEB1" : "#8DAEF0") : (green && !palette.green ? "#006E48" : palette.hex(palette.accent))
+        let ink = night ? "#EBEBEE" : palette.hex(palette.ink)
+        let defaultHeading = style.explicitHeading != true && style.heading == ReaderPreferences.Layout().heading
+        let heading = face(article.kind == "简报" && defaultHeading ? "system" : style.heading)
+        let signal = if night {
+            accent
+        } else if article.kind == "播客" && palette == .forest {
+            palette.hex(palette.control)
+        } else {
+            green ? "#06784E" : "#155BD7"
+        }
+        return ["episodeFocus":workspace.focus ? "1" : "0", "signal":signal, "paper":ReaderSurface.paper(style.sheet, night: night, palette: palette), "heading": heading, "body": face(style.body), "size":"\(style.size)px",
                 "width":"\(style.width)px", "line":"\(style.line)", "scale":"\(style.scale)",
                 "gap":"\(style.gap)em", "align":style.justified ? "justify" : "start",
                 "accent":accent, "headingInk":style.tinted ? accent : ink, "ink":ink,
-                "muted": night ? "#B6BAC2":"#64635E", "rule":night ? "#40444B":"#D9D7D2",
-                "mark":night ? "#63512D":"#F4DFAD", "panel":night ? "#363A40":"#FBFAF6"]
+                "muted": night ? "#B6BAC2":palette.hex(palette.muted), "rule":night ? "#40444B":palette.hex(palette.rule),
+                "mark":night ? "#63512D":"#F4DFAD", "panel":night ? "#363A40":palette.hex(palette.soft)]
     }
 
     static let page: String? = {
@@ -163,12 +291,163 @@ struct RichArticle: NSViewRepresentable {
         return try? """
         <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; media-src blob:; font-src data: spark-type:; base-uri 'none'; form-action 'none'">
-        <style>\(read("math.css"))\n\(read("reader.css"))</style></head>
+        <style>\(read("math.css"))\n\(read("reader.css"))\n\(layoutCSS)
+        \(read("episode-rail.css"))
+        \(read("episode-player.css"))
+        \(read("episode-type.css"))</style></head>
         <body><main><header></header></main>
         <script>\(read("markdown.js"))</script><script>\(read("math.js"))</script>
-        <script>\(read("reader.js"))</script><script>\(read("annotations.js"))</script></body></html>
+        <script>\(read("episode-rail.js"))</script><script>\(read("episode-type.js"))</script>
+        <script>\(read("episode-player.js"))</script>
+        <script>\(read("episode.js"))</script><script>\(read("reader.js"))</script><script>\(read("annotations.js"))</script>
+        <script>\(layoutScript)</script></body></html>
         """
     }()
+
+    private static let layoutCSS = """
+    @media(min-width:541px){main{padding-top:44px}}
+    @media(min-width:720px){main{width:min(calc(100% - 88px),var(--width))}}
+    @media(max-width:540px){main{width:min(calc(100% - 38px),var(--width))}}
+    [data-reader-kind="播客"] :is(main,.episode-row){max-width:var(--width)}
+    [data-reader-kind="播客"] main > .episode-type-heading > h1,
+    [data-reader-kind="播客"] main > .episode-type-body > :is(h1,h2,h3):not(.part,.episode-type-turn),
+    [data-reader-kind="播客"] .episode-type-points > li > strong:first-child,
+    [data-reader-kind="播客"] .episode-type-points > li > p:first-child > strong:first-child{font-family:var(--heading),var(--episode-ui)}
+    [data-reader-kind="播客"] main > article.episode-type-body > .episode-type-lead{font-size:var(--size);line-height:var(--line)}
+    [data-reader-kind="简报"] main > header{padding-bottom:0;margin-bottom:22px;border-bottom:0}
+    [data-reader-kind="简报"] article > .brief-stamp{color:var(--muted);font:13px/1.65 system-ui;text-align:start}
+    [data-reader-kind="简报"] article > :is(h1,h2):not(.part){
+      border-top:1px solid var(--rule);padding-top:18px;margin-top:28px;font-size:calc(22px * var(--scale))
+    }
+    [data-reader-kind="简报"] article > h3{font-size:calc(19px * var(--scale))}
+    [data-reader-kind="简报"] article a:not([data-footnote-ref]){
+      text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.22em
+    }
+    #reader-brief-end{border-top:1px solid var(--rule);margin-top:40px;padding-top:18px;text-align:end;font:600 14px/1.65 system-ui}
+    #reader-related{border-top:1px solid var(--rule);margin-top:40px;padding-top:18px;font:13px/1.65 system-ui}
+    #reader-related header{display:flex;justify-content:space-between;align-items:center;margin:0;padding:0;border:0}
+    #reader-related h2{font:bold 16px system-ui;color:var(--ink);margin:0}
+    #reader-related section{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:14px 0}
+    #reader-related section + section{border-top:1px solid var(--rule)}
+    #reader-related .source{grid-column:1;letter-spacing:0}
+    #reader-related .related-title{grid-column:1;text-align:start;font-weight:700;font-size:15px;color:var(--ink)}
+    #reader-related .related-save{grid-column:2;grid-row:1 / span 2;align-self:start}
+    #reader-related p{grid-column:1 / -1;margin:0;text-align:start;color:var(--muted)}
+    """
+
+    // 只在正文之外渲染推荐。分稿、双语配对和已有标注节点继续由原阅读脚本管理。
+    private static let layoutScript = """
+    const installedTrialFaces = new Set()
+    let readerLayoutChange = 0
+    function installTrialFaces(names) {
+      for (const name of names) {
+        if (installedTrialFaces.has(name)) continue
+        document.fonts.add(new FontFace(name, 'url(spark-type://trial/' + name + ')'))
+        installedTrialFaces.add(name)
+      }
+    }
+    function updateReaderLayout(style, fonts, mode, target) {
+      const change = ++readerLayoutChange
+      if (style) {
+        const current = document.documentElement.style
+        const changed = key => key in style && current.getPropertyValue('--' + key) !== style[key]
+        const reflows = ['heading','body','size','width','line','scale','gap','align','episodeFocus'].some(changed)
+        const fontChanged = ['heading','body'].some(changed)
+        const anchor = reflows && ready && parts.length && scrollY > 0 && !mode && !target ? spot() : null
+        installTrialFaces(fonts)
+        appearance(style)
+        episode?.rail.place()
+        if (anchor?.block >= 0 || anchor?.part > 0) {
+          restore(anchor)
+          const y = scrollY
+          const language = document.documentElement.dataset.language
+          if (fontChanged) document.fonts.ready.then(() => {
+            if (readerLayoutChange === change && scrollY === y && document.documentElement.dataset.language === language) restore(anchor)
+          })
+        }
+      }
+      if (mode) setLanguage(mode)
+      if (target) {
+        document.getElementById('reader-jump-status')?.remove()
+        if (document.getElementById(target)) {
+          jump(target)
+        } else {
+          const status = make('div','未能定位原文，仍可在「我的笔记」查看摘录。','message')
+          status.id = 'reader-jump-status'
+          status.setAttribute('role', 'status')
+          document.body.prepend(status)
+          status.style.cssText = 'position:fixed;bottom:16px;left:16px;right:16px;z-index:1'
+        }
+      }
+    }
+    function showReaderRelated(items) {
+      let footer = document.getElementById('reader-related')
+      const focused = footer?.contains(document.activeElement) ? document.activeElement.dataset.control : null
+      footer?.remove()
+      if (!items.length) return
+      footer = make('section')
+      footer.id = 'reader-related'
+      footer.setAttribute('aria-label', '相关阅读')
+      const header = make('header'), close = make('button', '×')
+      close.setAttribute('aria-label', '收起相关阅读')
+      close.onclick = () => bridge({type:'closeRelated'})
+      header.append(make('h2','相关阅读'), close)
+      footer.append(header)
+      for (const item of items) {
+        const row = make('section')
+        const title = make('button', item.title, 'related-title')
+        title.dataset.control = 'open:' + item.id
+        title.onclick = () => bridge({type:'openRelated', id:item.id})
+        const save = make('button', item.saved ? '已保存' : '稍后再读', 'related-save')
+        save.dataset.control = 'save:' + item.id
+        save.setAttribute('aria-label','稍后再读，' + item.title)
+        save.setAttribute('aria-pressed', item.saved)
+        save.onclick = () => bridge({type:'saveRelated', id:item.id})
+        row.append(make('div', item.label, 'source'), title, save, make('p', item.reason))
+        footer.append(row)
+      }
+      document.querySelector('main').append(footer)
+      episode?.rail.place()
+      if (focused) [...footer.querySelectorAll('button')].find(b => b.dataset.control === focused)?.focus({preventScroll:true})
+    }
+    function showReaderDocument(model) {
+      document.documentElement.dataset.readerKind = model.kind
+      const loaded = showArticle(model)
+      if (model.kind === '播客') {
+        const main = document.querySelector('main')
+        let lastWidth = 0
+        const observer = new ResizeObserver(([entry]) => {
+          const width = entry.contentRect.width
+          if (width <= 0 || width === lastWidth) return
+          lastWidth = width
+          bridge({type:'readerTextWidth',width}).catch(() => {})
+        })
+        observer.observe(main)
+      }
+      if (model.kind === '简报' && model.docs.length) {
+        const main = document.querySelector('main')
+        const lead = main.querySelector('article > p:first-child')
+        if (/^生成时间[：:]/.test(lead?.textContent.trim())) lead.classList.add('brief-stamp')
+        const footer = make('footer')
+        footer.id = 'reader-brief-end'
+        const finish = make('button', '读完，返回今天 →')
+        finish.onclick = async () => {
+          if (!ready) return
+          try {
+            await bridge(spot())
+            await bridge({type:'finishBrief'})
+          } catch {}
+        }
+        // 来源跳转前记住当前正文块，以便返回时恢复。
+        main.addEventListener('click', event => {
+          if (ready && event.target.closest?.('article a')) bridge(spot()).catch(() => {})
+        }, true)
+        footer.append(finish)
+        main.append(footer)
+      }
+      return loaded
+    }
+    """
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -181,34 +460,64 @@ struct RichArticle: NSViewRepresentable {
 
     func updateNSView(_ view: WKWebView, context: Context) {
         let c = context.coordinator
-        let changed = c.parent.style != style || c.parent.green != green || c.parent.night != night
-        let target = c.parent.jump?.id != jump?.id ? jump?.target : nil
-        if c.parent.language != language {
-            view.callAsyncJavaScript("setLanguage(mode)",arguments:["mode":language],in:nil,in:.page,completionHandler:nil)
-        }
+        if c.parent.jump?.id != jump?.id { c.pendingJump = jump?.target }
         c.parent = self
-        if changed && c.loaded {
-            view.callAsyncJavaScript("appearance(style)",arguments:["style":appearance],in:nil,in:.page,completionHandler:nil)
-        }
-        if let target {
-            view.callAsyncJavaScript("jump(target)",arguments:["target":target],in:nil,in:.page,completionHandler:nil)
-        }
+        c.applyUpdates(to: view)
     }
 
     @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
         var parent: RichArticle
         var loaded = false
         var lastError: String?
-        init(_ parent: RichArticle) { self.parent = parent }
+        var pendingJump: String?
+        private let fonts = ReaderFonts()
+        private var appliedAppearance: [String: String] = [:]
+        private var appliedLanguage = ""
+        private var appliedFooter: [RelatedLink] = []
+        private var handledEpisodeInfoRequest: UUID?
+        init(_ parent: RichArticle) {
+            self.parent = parent
+            handledEpisodeInfoRequest = parent.episodeInfoRequest
+        }
+
+        func applyUpdates(to view: WKWebView) {
+            view.underPageBackgroundColor = ReaderSurface.color(parent.style.sheet, night: parent.night, palette: parent.palette)
+            guard loaded else { return }
+            fonts.trials = parent.trialFonts
+            let appearance = parent.appearance
+            let language = parent.language
+            let target = pendingJump
+            if appliedAppearance != appearance || appliedLanguage != language || target != nil {
+                view.callAsyncJavaScript("updateReaderLayout(style, fonts, mode, target)", arguments: [
+                    "style": appliedAppearance != appearance ? appearance as Any : NSNull(),
+                    "fonts": fonts.trials.values.map(\.resource),
+                    "mode": appliedLanguage != language ? language : "",
+                    "target": target ?? ""
+                ], in: nil, in: .page, completionHandler: nil)
+                appliedAppearance = appearance
+                appliedLanguage = language
+                pendingJump = nil
+            }
+            if appliedFooter != parent.footer, let data = try? JSONEncoder().encode(parent.footer),
+               let model = try? JSONSerialization.jsonObject(with: data) {
+                view.callAsyncJavaScript("showReaderRelated(items)", arguments: ["items": model],
+                                         in: nil, in: .page, completionHandler: nil)
+                appliedFooter = parent.footer
+            }
+            if let request = parent.episodeInfoRequest, request != handledEpisodeInfoRequest {
+                handledEpisodeInfoRequest = request
+                view.evaluateJavaScript("window.showEpisodeInfo?.()", completionHandler: nil)
+            }
+        }
 
         func makeView() -> WKWebView {
             let config = WKWebViewConfiguration()
             config.websiteDataStore = .nonPersistent()
-            config.setURLSchemeHandler(ReaderFonts(), forURLScheme:"spark-type")
+            config.setURLSchemeHandler(fonts, forURLScheme:"spark-type")
             config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"spark")
             let view = WKWebView(frame:.zero,configuration:config)
             view.navigationDelegate = self
-            view.underPageBackgroundColor = .clear
+            view.underPageBackgroundColor = ReaderSurface.color(parent.style.sheet, night: parent.night, palette: parent.palette)
             if let page = RichArticle.page { view.loadHTMLString(page, baseURL:nil) }
             else { Task { parent.failed = true } }
             return view
@@ -219,18 +528,43 @@ struct RichArticle: NSViewRepresentable {
         }
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { parent.failed = true }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            Task { @MainActor [weak self, weak webView] in
+                guard let self, let webView else { return }
+                let article = parent.article
+                let library = parent.library
+                let transcript = await TranscriptEvidence.read(article, in: library)
+                guard parent.article.id == article.id, parent.library.generation == library.generation else { return }
+                render(webView, transcript: transcript)
+            }
+        }
+
+        private func render(_ webView: WKWebView, transcript: String?) {
             let article = parent.article
             let ws = parent.workspace
-            guard ws.selected?.id == article.id else { return }
+            guard ws.selected?.id == article.id, ws.local?.generation == parent.library.generation else { return }
             ws.readerNotes = []
             do {
                 let docs = try JSONSerialization.jsonObject(with: JSONEncoder().encode(article.documents))
                 let personal = article.documents.map { ws.journal?.marks($0.path) ?? [] }
-                var model: [String:Any] = ["title":article.title, "kind":article.kind, "docs":docs, "style":parent.appearance, "remark":article.remark,
+                fonts.trials = parent.trialFonts
+                appliedAppearance = parent.appearance
+                appliedLanguage = parent.language
+                var model: [String:Any] = ["title":article.title, "kind":article.kind, "docs":docs, "style":appliedAppearance, "remark":article.remark,
+                    "trialFaces":fonts.trials.values.map(\.resource),
                     "personal":try JSONSerialization.jsonObject(with: JSONEncoder().encode(personal)),
-                    "source":article.source + "　/　" + article.kind,
+                    "source":article.kind == "播客" ? article.source : article.source + "　/　" + article.kind,
                     "tags":article.tags.map { "#" + $0 }.joined(separator:"　"),
-                    "info":article.dateLabel + " 更新　·　本机资料"]
+                    "info":article.kind == "简报" ? article.briefDate.map {
+                        $0.formatted(.dateTime.year().month().day().locale(Locale(identifier: "zh_CN")))
+                    } ?? "" : article.dateLabel + " 更新　·　本机资料"]
+                if let transcript { model["rawTranscript"] = transcript }
+                if article.kind == "播客" {
+                    model["durationSeconds"] = article.meta.seconds
+                    model["episodeTopics"] = article.episodeList("话题")
+                    model["episodeGuests"] = article.episodeList("嘉宾")
+                    if let times = article.readerChapterTimes { model["chapterTimes"] = times }
+                    if let labels = article.readerChapterLabels { model["chapterLabels"] = labels }
+                }
                 if let saved = ws.savedSpots[article.id] {
                     model["saved"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(saved))
                 }
@@ -239,9 +573,12 @@ struct RichArticle: NSViewRepresentable {
                                          "index": e.occurrence, "total": e.count] as [String:Any]
                     ws.pendingCitation = nil
                 }
-                webView.callAsyncJavaScript("return await showArticle(model)",arguments:["model":model],in:nil,in:.page) { [weak self] result in
+                webView.callAsyncJavaScript("installTrialFaces(model.trialFaces); return await showReaderDocument(model)",
+                                           arguments:["model":model],in:nil,in:.page) { [weak self, weak webView] result in
                     switch result {
-                    case .success: self?.loaded = true
+                    case .success:
+                        self?.loaded = true
+                        if let webView { self?.applyUpdates(to: webView) }
                     case .failure(let error):
                         self?.lastError = String(describing:error)
                         self?.parent.failed = true
@@ -260,9 +597,45 @@ struct RichArticle: NSViewRepresentable {
                 replyHandler(nil,"页面已关闭"); return
             }
             switch type {
+            case "readerTextWidth":
+                if article.kind == "播客", let width = event["width"] as? Double, width.isFinite, width > 0 {
+                    parent.measureTextWidth(CGFloat(width))
+                }
+            case "finishBrief":
+                guard loaded, ws.completeLocalBrief(article, in: parent.library) else {
+                    replyHandler(nil, "简报已关闭")
+                    return
+                }
+            case "closeRelated":
+                if !parent.footer.isEmpty { parent.closeRelated() }
+            case "openRelated", "saveRelated":
+                guard let id = event["id"] as? String, parent.footer.contains(where: { $0.id == id }),
+                      let item = ws.articles.first(where: { $0.id == id }),
+                      ws.jobs?.organization.entries[id]?.folded != true else {
+                    replyHandler(nil, "推荐已更新")
+                    return
+                }
+                if type == "openRelated" { ws.open(item) }
+                else { ws.toggleFlag(item, star: false) }
             case "revealTranslation":
                 ws.readingLanguage = "both"
+            case "episodePlayer":
+                guard article.kind == "播客" else { replyHandler(nil,"并非播客"); return }
+                do {
+                    replyHandler(try episodePlayback(event: event, article: article,
+                                                     library: parent.library, workspace: ws), nil)
+                } catch { replyHandler(nil,"音轨不可用") }
+                return
+            case "episodeLanguage":
+                guard article.kind == "播客", ws.episodeLanguageID == article.id,
+                      ws.bilingualArticleID == article.id, let mode = event["mode"] as? String,
+                      ["zh", "en", "both"].contains(mode) else {
+                    replyHandler(nil,"当前稿件没有双语内容")
+                    return
+                }
+                ws.readingLanguage = mode
             case "bilingual":
+                ws.episodeLanguageID = event["inline"] as? Bool == true ? article.id : nil
                 ws.bilingualArticleID = event["available"] as? Bool == true ? article.id : nil
                 replyHandler(ws.readingLanguage,nil)
                 return
@@ -293,7 +666,7 @@ struct RichArticle: NSViewRepresentable {
                 if let n = event["part"] as? Int, article.documents.indices.contains(n),
                    let block = event["block"] as? Int, let percent = event["percent"] as? Int,
                    let offset = event["offset"] as? Double, offset.isFinite {
-                    ws.recordSpot(article, .init(part:n,block:block,offset:offset,percent:percent))
+                    ws.recordReaderSpot(article, .init(part:n,block:block,offset:offset,percent:percent,edition:event["edition"] as? String))
                 }
             case "asset":
                 guard let n = event["part"] as? Int, article.documents.indices.contains(n),
@@ -307,6 +680,7 @@ struct RichArticle: NSViewRepresentable {
                     replyHandler(["action":"open"],nil); return
                 }
                 if !inline, let url = Workspace.webURL(href) {
+                    guard ReaderPreferences.allowsBrowser else { replyHandler(nil, "外部浏览器已禁用"); return }
                     parent.external = url
                     replyHandler(["action":"external"],nil); return
                 }
@@ -327,12 +701,15 @@ struct RichArticle: NSViewRepresentable {
                     } catch { replyHandler(nil,"媒体不可用") }
                     return
                 }
+                let generation = parent.library.generation
                 Task {
                     do {
                         let bytes = try await asset.read()
+                        guard ws.local?.generation == generation, ws.selected?.id == article.id,
+                              parent.library.generation == generation else { throw LibraryIssue.changed }
                         if asset.mime == "application/pdf" {
                             guard let document = PDFDocument(data:bytes), document.pageCount > 0 else { throw LibraryIssue.unavailable }
-                            parent.pdf = PDFItem(id:path, document:document)
+                            parent.pdf = PDFItem(asset:asset, document:document)
                             replyHandler(["action":"open"],nil)
                         } else { replyHandler(["bytes":bytes.base64EncodedString(),"mime":asset.mime],nil) }
                     } catch { replyHandler(nil,"附件不可用") }

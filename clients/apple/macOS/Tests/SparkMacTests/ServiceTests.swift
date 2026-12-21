@@ -47,10 +47,10 @@ struct ServiceTests {
         let reopened = try await LocalLibrary.load(LocalLibrary.scan(location))
         #expect(try first(reopened).needsSummary == true)
         let original = try LibraryWriter.latest(location,path:row.path)
-        try await EpisodeWriter.completeSummary(library:reopened,path:row.path,original:original,model:"fixture",generate:{_,_,_ in "已生成摘要"})
+        try await EpisodeWriter.completeSummary(library:reopened,path:row.path,original:original,model:"fixture",podcastPrompt:PodcastEditionTests.mock)
         #expect(try LibraryWriter.latest(location,path:row.path).contains("spark_summary: complete"))
         await #expect(throws:(any Error).self) {
-            try await EpisodeWriter.completeSummary(library:reopened,path:row.path,original:original,model:"fixture",generate:{_,_,_ in "不可覆盖"})
+            try await EpisodeWriter.completeSummary(library:reopened,path:row.path,original:original,model:"fixture",podcastPrompt:PodcastEditionTests.mock)
         }
     }
 }

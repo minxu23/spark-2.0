@@ -1,0 +1,508 @@
+import SwiftUI
+import SparkCore
+
+typealias ReviewCapabilities = SparkCore.ContinuityCapabilities
+
+extension ReviewCapabilities {
+    var supported: Bool { supportsReview }
+
+    static func authorized(_ current: ServiceConnection.Info, for original: ServiceConnection.Info) -> Bool {
+        current.workspace == original.workspace && current.member == original.member &&
+        current.service == original.service && current.paired == original.paired &&
+        ["owner","member"].contains(current.role) && current.continuity?.supported == true
+    }
+}
+
+struct ReviewOrigin: Hashable, Sendable {
+    let kind, id: String
+    let rev: Int
+}
+
+struct ReviewSource: Codable, Hashable, Sendable {
+    let kind, id: String
+    let rev: Int
+    let section: String
+    let paragraph: Int
+    let quote: String
+    var origin: ReviewOrigin { .init(kind: kind, id: id, rev: rev) }
+}
+
+struct ReviewMaterial: Decodable, Sendable {
+    let kind, id, title, body, summary: String
+    let rev: Int
+
+    func paragraphs(_ section: String) -> [String] {
+        SparkText.paragraphs(section == "body" ? body : summary)
+    }
+
+    func matches(_ source: ReviewSource) -> Bool {
+        guard ["doc","job"].contains(kind), kind == source.kind, id == source.id,
+              rev == source.rev, ["body","summary"].contains(source.section) else { return false }
+        let lines = paragraphs(source.section)
+        return lines.indices.contains(source.paragraph) &&
+            SparkText.trimECMAScriptWhitespace(lines[source.paragraph]) ==
+            SparkText.trimECMAScriptWhitespace(SparkText.normalizeLineEndings(source.quote))
+    }
+}
+
+struct ReviewSession: Codable, Sendable {
+    struct Message: Codable, Sendable {
+        let id, role, text: String
+        let sourceIndices: [Int]
+    }
+    struct Content: Codable, Sendable {
+        let title: String
+        let messages: [Message]
+        let draft: String?
+    }
+    let version, confirmedAt: Int
+    let sources: [ReviewSource]
+    let content: Content
+
+    var valid: Bool {
+        version > 0 && (1...20).contains(sources.count) &&
+        (1...120).contains(content.title.unicodeScalars.count) &&
+        !SparkText.trimECMAScriptWhitespace(content.title).isEmpty &&
+        content.messages.allSatisfy { message in
+            ["user","assistant"].contains(message.role) &&
+            message.sourceIndices.allSatisfy { sources.indices.contains($0) }
+        }
+    }
+}
+
+struct ReviewPointer: Decodable, Sendable {
+    struct Target: Decodable, Sendable { let kind, id: String }
+    let type: String
+    let target: Target
+    let stateVersion: Int
+    let expires, confirmedAt: Int?
+    var title: String? = nil
+    func accepts(version: Int, now: Int, imported: Bool) -> Bool {
+        type == "review" && target.kind == "session" && !target.id.isEmpty &&
+        stateVersion > 0 && stateVersion == version && (!imported || (expires ?? 0) > now)
+    }
+}
+
+struct ReviewEntry: View {
+    let link: ServiceLink
+    var origin: ReviewOrigin? = nil
+    @State private var presented = false
+
+    var body: some View {
+        if let origin, link.info.continuity?.supportsPersonal == true {
+            RemotePersonal(link:link, origin:origin).id(link.connectionSession)
+        }
+        if link.info.continuity?.supported == true && ["owner","member"].contains(link.info.role) {
+            Button(origin == nil ? "最近复盘" : "选段复盘") { presented = true }
+                .sheet(isPresented: $presented) {
+                    RemoteReview(link: link, origin: origin)
+                }
+                .onDisappear { presented = false }
+        }
+    }
+}
+
+/// Retry only a lost transport response, with the same request and session IDs.
+enum ReviewDelivery {
+    @MainActor
+    static func send<T: Sendable>(_ operation: @MainActor () async throws -> T) async throws -> T {
+        do { return try await operation() }
+        catch let failure as URLError where [.timedOut, .networkConnectionLost].contains(failure.code) {
+            try Task.checkCancellation()
+            return try await operation()
+        }
+    }
+}
+
+struct RemoteReview: View {
+    struct Page: Decodable, Sendable { let items: [ReviewPointer] }
+    struct Receipt: Decodable, Sendable { let version: Int; let deleted: Bool? }
+    struct Ticket: Decodable, Sendable { let workspace, ref: String; let expires: Int }
+    struct Opened {
+        let id: String
+        let session: ReviewSession
+        let materials: [ReviewOrigin:ReviewMaterial]
+        let expiry: Int?
+    }
+    enum Failure: Error { case invalid }
+
+    let link: ServiceLink
+    let origin: ReviewOrigin?
+    var initialRef: String? = nil
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var material: ReviewMaterial?
+    @State private var selection: [ReviewSource] = []
+    @State private var recent: [ReviewPointer] = []
+    @State private var opened: Opened?
+    @State private var focus: Int?
+    @State private var input = ""
+    @State private var ticket: Ticket?
+    @State private var draft = ""
+    @State private var response = ""
+    @State private var syncDraft = false
+    @State private var busy = false
+    @State private var reviewFailed = false
+    @State private var confirm = false
+    @State private var generation = UUID()
+    @State private var operation: Task<Void,Never>?
+    private var palette: AppPalette { PaletteSelection.app.value }
+    private var now: Int { Int(Date().timeIntervalSince1970) }
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            HStack {
+                Text("复盘  ·  " + link.label).font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                if busy { ProgressView().controlSize(.small) }
+                Button("关闭") { reset(); dismiss() }
+            }
+            if reviewFailed { Text("无法确认访问权限、版本或引用有效性。请重新加载，保存前先检查最近复盘。") }
+            Group {
+                if let opened {
+                    sessionView(opened)
+                } else if let material {
+                    picker(material)
+                } else {
+                    Button("刷新最近复盘") { load(nil) }
+                    if link.info.continuity?.handoff == true {
+                        HStack {
+                            TextField("粘贴复盘接力引用", text: $input)
+                            Button("导入") {
+                                let ref = input.trimmingCharacters(in: .whitespacesAndNewlines)
+                                input = ""
+                                receive(ref)
+                            }.disabled(input.isEmpty)
+                        }
+                    }
+                    List(recent.indices, id: \.self) { index in
+                        let item = recent[index]
+                        Button {
+                            run { try await restore(item, imported: false) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(verbatim: item.title ?? "复盘会话").lineLimit(1)
+                                Text(Date(timeIntervalSince1970: Double(item.confirmedAt ?? 0)), style: .date)
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        }.buttonStyle(.plain).padding(.vertical, 4)
+                    }
+                }
+            }.disabled(busy)
+        }
+        .padding(22).frame(width: 660, height: 550)
+        .background(Theme.adaptive(palette.soft, 0x222321))
+        .tint(palette.controlColor)
+        .onAppear {
+            if let initialRef { receive(initialRef) } else { load(origin) }
+        }
+        .onDisappear { reset() }
+        .onChange(of: phase) { _, value in
+            if value != .active { reset(); dismiss() }
+        }
+        .task {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                if let ticket, ticket.expires <= now { self.ticket = nil }
+                if let expiry = opened?.expiry, expiry <= now { reset(); reviewFailed = true }
+            }
+        }
+        .task(id: generation) {
+            let token = generation
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(15))
+                    guard !busy else { continue }
+                    try await checkAccount()
+                    if let opened {
+                        let latest = try await fetch(opened.id)
+                        guard latest.version == opened.session.version else { throw Failure.invalid }
+                        _ = try await verify(latest)
+                    } else if let origin, material != nil {
+                        _ = try await read(origin)
+                    } else if !recent.isEmpty {
+                        let page: Page = try await link.api.call("continuity_list", ["type":"review","limit":20])
+                        try Task.checkCancellation()
+                        if generation == token { recent = page.items.filter { $0.accepts(version:$0.stateVersion, now:now, imported:false) } }
+                    }
+                } catch {
+                    if !Task.isCancelled && token == generation { reset(); reviewFailed = true }
+                    return
+                }
+            }
+        }
+    }
+
+    private func picker(_ item: ReviewMaterial) -> some View {
+        VStack(alignment: .leading) {
+            Text(item.title).lineLimit(2)
+            List {
+                ForEach(["body","summary"], id: \.self) { section in
+                    let lines = item.paragraphs(section)
+                    if !lines.isEmpty {
+                        Section(section == "body" ? "正文" : "摘要") {
+                            ForEach(lines.indices, id: \.self) { i in
+                                let source = ReviewSource(kind:item.kind, id:item.id, rev:item.rev,
+                                                          section:section, paragraph:i, quote:lines[i])
+                                Toggle(isOn: Binding(get: { selection.contains(source) }, set: { checked in
+                                    selection.removeAll { $0 == source }
+                                    if checked && selection.count < 20 { selection.append(source) }
+                                })) { Text(verbatim: lines[i]) }
+                                .disabled(selection.count >= 20 && !selection.contains(source))
+                            }
+                        }
+                    }
+                }
+            }
+            Toggle("同步本次草稿", isOn: $syncDraft)
+            if syncDraft { TextField("复盘草稿", text: $draft) }
+            Button("保存选段（\(selection.count)/20）") {
+                let sources = selection
+                let title = String(SparkText.trimECMAScriptWhitespace(item.title).unicodeScalars.prefix(120))
+                let content = ReviewSession.Content(title:title.isEmpty ? "选段复盘" : title, messages:[],
+                                                    draft:syncDraft && !draft.isEmpty ? draft : nil)
+                run {
+                    let id = UUID().uuidString
+                    try await save(id, 0, sources, content, expiry:nil)
+                }
+            }.disabled(selection.isEmpty || (syncDraft && draft.unicodeScalars.count > 32000))
+        }
+    }
+
+    private func sessionView(_ entry: Opened) -> some View {
+        let session = entry.session
+        return VStack(alignment: .leading, spacing: 14) {
+            Text(session.content.title).font(.title2.weight(.medium)).lineLimit(2)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(session.content.messages.indices, id: \.self) { i in
+                        let message = session.content.messages[i]
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(message.role == "user" ? "我的想法" : "Spark").font(.callout).foregroundStyle(.secondary)
+                            Text(verbatim: message.text).font(.body).lineSpacing(4).textSelection(.enabled)
+                            if !message.sourceIndices.isEmpty {
+                                ScrollView(.horizontal) {
+                                    HStack {
+                                        ForEach(message.sourceIndices, id: \.self) { index in
+                                            Button("查看原段 \(index + 1) ↗") { locate(entry, index) }
+                                                .buttonStyle(.link).accessibilityIdentifier("review.locate.\(index)")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let draft = session.content.draft { Text(verbatim: "同步草稿 · " + draft) }
+                    ForEach(session.sources.indices, id: \.self) { i in
+                        let source = session.sources[i]
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button("来源 \(i + 1) · \(source.section == "body" ? "正文" : "小结") 第 \(source.paragraph + 1) 段") { locate(entry, i) }
+                                .buttonStyle(.plain).foregroundStyle(.secondary).font(.callout)
+                            Text(verbatim: source.quote).lineSpacing(4).textSelection(.enabled)
+                        }.padding(.leading, 12).overlay(alignment:.leading) {
+                            Rectangle().fill(palette.accentColor.opacity(0.42)).frame(width:2)
+                        }
+                    }
+                }.frame(maxWidth:.infinity, alignment:.leading)
+            }
+            if let focus {
+                let source = session.sources[focus]
+                if let item = entry.materials[source.origin] {
+                    let lines = item.paragraphs(source.section)
+                    Divider()
+                    HStack {
+                        Text("原文 · " + item.title).lineLimit(1)
+                        Spacer()
+                        Button("收起原文") { self.focus = nil }.buttonStyle(.link)
+                    }
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment:.leading) {
+                                ForEach(lines.indices, id: \.self) { i in
+                                    Text(verbatim:lines[i]).textSelection(.enabled)
+                                        .lineSpacing(4).padding(.vertical,4).frame(maxWidth:.infinity,alignment:.leading)
+                                        .background(i == source.paragraph ? palette.accentColor.opacity(0.10) : .clear).id(i)
+                                }
+                            }
+                        }.onAppear { proxy.scrollTo(source.paragraph, anchor:.center) }
+                    }.id(focus)
+                }
+            }
+            HStack {
+                TextField("补充我的复盘想法", text: $response, axis: .vertical).lineLimit(1...3)
+                Button("保存想法") {
+                    let note = ReviewSession.Message(id:UUID().uuidString, role:"user", text:response,
+                                                     sourceIndices:Array(session.sources.indices))
+                    let content = ReviewSession.Content(title:session.content.title,
+                        messages:session.content.messages + [note], draft:session.content.draft)
+                    run { try await save(entry.id, session.version, session.sources, content, expiry:entry.expiry) }
+                }.disabled(!SparkText.hasVisibleText(response) || response.unicodeScalars.count > 32000 ||
+                           session.content.messages.count >= 200)
+            }
+            if let ticket { Text(verbatim:ticket.ref).textSelection(.enabled) }
+            HStack {
+                Button("最近复盘") { reset(); load(nil) }
+                if link.info.continuity?.handoff == true {
+                    Button("生成接力引用") {
+                        run {
+                            let value: Ticket = try await link.api.call("handoff_issue", [
+                                "type":"review", "target":target(entry.id), "stateVersion":session.version
+                            ])
+                            try Task.checkCancellation()
+                            guard value.workspace == link.id, value.expires > now else { throw Failure.invalid }
+                            ticket = value
+                        }
+                    }
+                }
+                Spacer()
+                Button("删除会话", role:.destructive) { confirm = true }
+                    .confirmationDialog("删除本人这次复盘？", isPresented:$confirm) {
+                        Button("删除", role:.destructive) {
+                            run {
+                                let receipt: Receipt = try await link.api.call("review_delete", [
+                                    "target":target(entry.id), "baseVersion":session.version, "request":UUID().uuidString
+                                ])
+                                try Task.checkCancellation()
+                                guard receipt.deleted == true else { throw Failure.invalid }
+                                reset()
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    private func save(_ id: String, _ version: Int, _ sources: [ReviewSource],
+                      _ content: ReviewSession.Content, expiry: Int?) async throws {
+        let request = UUID().uuidString
+        let receipt: Receipt = try await ReviewDelivery.send {
+            guard expiry.map({ $0 > now }) ?? true else { throw Failure.invalid }
+            return try await link.api.call("review_save", [
+                "target":target(id), "request":request, "baseVersion":version,
+                "sources":try wire(sources), "content":try wire(content)
+            ])
+        }
+        guard receipt.version == version + 1 else { throw Failure.invalid }
+        try await open(id, version:receipt.version, expiry:expiry)
+        response = ""
+        ticket = nil
+        focus = nil
+    }
+
+    private func locate(_ entry: Opened, _ index: Int) {
+        run {
+            try await open(entry.id, version:entry.session.version, expiry:entry.expiry)
+            focus = index
+        }
+    }
+
+    private func wire<T: Encodable>(_ value: T) throws -> Any {
+        try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
+    }
+
+    private func target(_ id: String) -> [String:String] { ["kind":"session","id":id] }
+
+    private func load(_ source: ReviewOrigin?) {
+        run {
+            if let source { material = try await read(source) }
+            else if link.info.continuity?.recent == true {
+                let page: Page = try await link.api.call("continuity_list", ["type":"review","after":"","limit":20])
+                try Task.checkCancellation()
+                recent = page.items.filter { $0.accepts(version:$0.stateVersion, now:now, imported:false) }
+            }
+        }
+    }
+
+    private func read(_ source: ReviewOrigin) async throws -> ReviewMaterial {
+        guard ["doc","job"].contains(source.kind) else { throw Failure.invalid }
+        let item: ReviewMaterial = try await link.api.call("reader", ["kind":source.kind,"id":source.id])
+        try Task.checkCancellation()
+        guard item.kind == source.kind, item.id == source.id, item.rev == source.rev else { throw Failure.invalid }
+        return item
+    }
+
+    private func fetch(_ id: String) async throws -> ReviewSession {
+        let session: ReviewSession = try await link.api.call("review_get", ["target":target(id)])
+        guard session.valid else { throw Failure.invalid }
+        return session
+    }
+
+    private func verify(_ session: ReviewSession) async throws -> [ReviewOrigin:ReviewMaterial] {
+        var items = [ReviewOrigin:ReviewMaterial]()
+        for source in session.sources {
+            if items[source.origin] == nil { items[source.origin] = try await read(source.origin) }
+            guard items[source.origin]?.matches(source) == true else { throw Failure.invalid }
+        }
+        return items
+    }
+
+    private func receive(_ ref: String) {
+        run {
+            guard link.info.continuity?.supportsHandoff == true else { throw Failure.invalid }
+            let pointer: ReviewPointer = try await link.api.call("handoff_resolve", ["ref":ref])
+            try await restore(pointer, imported:true)
+        }
+    }
+
+    private func restore(_ pointer: ReviewPointer, imported: Bool) async throws {
+        guard pointer.accepts(version:pointer.stateVersion, now:now, imported:imported) else { throw Failure.invalid }
+        try await open(pointer.target.id, version:pointer.stateVersion, expiry:imported ? pointer.expires : nil)
+    }
+
+    private func open(_ id: String, version: Int, expiry: Int?) async throws {
+        let session = try await fetch(id)
+        guard version == session.version else { throw Failure.invalid }
+        let items = try await verify(session)
+        try await checkAccount()
+        guard try await fetch(id).version == session.version else { throw Failure.invalid }
+        try Task.checkCancellation()
+        guard expiry.map({ $0 > now }) ?? true else { throw Failure.invalid }
+        material = nil
+        selection = []
+        draft = ""
+        if opened?.id != id { response = "" }
+        opened = Opened(id:id, session:session, materials:items, expiry:expiry)
+    }
+
+    private func reset() {
+        generation = UUID()
+        operation?.cancel()
+        operation = nil
+        busy = false
+        material = nil
+        opened = nil
+        selection = []
+        recent = []
+        focus = nil
+        input = ""
+        draft = ""
+        response = ""
+        syncDraft = false
+        ticket = nil
+        confirm = false
+    }
+
+    private func checkAccount() async throws {
+        let current = try await link.api.capabilities()
+        try Task.checkCancellation()
+        guard ReviewCapabilities.authorized(current, for:link.info) else { throw Failure.invalid }
+    }
+
+    private func run(_ action: @escaping @MainActor () async throws -> Void) {
+        guard !busy else { return }
+        let token = UUID()
+        generation = token
+        busy = true
+        reviewFailed = false
+        operation = Task {
+            do {
+                try await checkAccount()
+                try await action()
+                if generation == token { busy = false; operation = nil }
+            } catch {
+                if generation == token { reset(); reviewFailed = true }
+            }
+        }
+    }
+}

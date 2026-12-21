@@ -5,7 +5,7 @@ import AppKit
 final class LibrarySession {
     static let key = "localLibrary.location.v1"
     enum Phase {
-        case scanning, confirm(LibraryPreview), loading, failure(String)
+        case scanning, confirm(LibraryPreview), loading, stopping, failure(String)
     }
     private let defaults: UserDefaults?
     private(set) var workspace = Workspace()
@@ -15,6 +15,7 @@ final class LibrarySession {
     private var started = false
     private var task: Task<Void, Never>?
     var busy: Bool { choosing || phase != nil }
+    var stopping: Bool { if case .stopping = phase { true } else { false } }
 
     init(defaults: UserDefaults? = .standard) { self.defaults = defaults }
 
@@ -36,7 +37,7 @@ final class LibrarySession {
     }
 
     func choose() {
-        guard !choosing else { return }
+        guard !choosing, !stopping else { return }
         cancel()
         choosing = true
         let panel = NSOpenPanel()
@@ -56,6 +57,7 @@ final class LibrarySession {
     }
 
     func inspect(_ folder: URL, expected: LibraryLocation? = nil) {
+        guard !stopping else { return }
         cancel()
         phase = .scanning
         task = Task {
@@ -86,12 +88,25 @@ final class LibrarySession {
             ? FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask).first?.appendingPathComponent("Spark2/Index") : nil
         let library = try await LocalLibrary.load(preview,replacing:workspace.local,cacheDirectory:cache)
         try Task.checkCancellation()
+        guard !ServiceExit.isQuitting else { return }
         let saved = try JSONEncoder().encode(library.location)
         if workspace.local?.location == library.location {
             workspace.reload(library)
         } else {
-            workspace.jobs?.stopService()
+            if let jobs = workspace.jobs {
+                jobs.stopService()
+                if jobs.hasServiceWork {
+                    phase = .stopping
+                    await jobs.waitForServiceStop()
+                    guard !ServiceExit.isQuitting else { return }
+                    guard (try? LibraryLocation(library.location.folder)) == library.location else {
+                        jobs.service.resume()
+                        throw LibraryIssue.changed
+                    }
+                }
+            }
             workspace = Workspace(local: library, defaults: defaults)
+            workspace.jobs?.installModelDefaultsIfNeeded()
         }
         if welcome { workspace.go(.today) }
         welcome = false
@@ -106,6 +121,7 @@ final class LibrarySession {
     }
 
     func cancel() {
+        guard !stopping else { return }
         task?.cancel()
         task = nil
         phase = nil
@@ -114,16 +130,32 @@ final class LibrarySession {
     func resumeLibrary() { welcome = false }
 
     func returnToStart() {
+        guard !stopping else { return }
         cancel()
         welcome = true
     }
 
     func showDemo() {
+        guard !stopping else { return }
         cancel()
+        workspace.jobs?.stopService()
+        if let jobs = workspace.jobs, jobs.hasServiceWork {
+            phase = .stopping
+            task = Task {
+                await jobs.waitForServiceStop()
+                guard !ServiceExit.isQuitting else { return }
+                finishDemo()
+            }
+        } else {
+            finishDemo()
+        }
+    }
+
+    private func finishDemo() {
         defaults?.removeObject(forKey: Self.key)
         welcome = false
-        workspace.jobs?.stopService()
         workspace = Workspace()
+        phase = nil
     }
 
     private func fail(_ error: Error) {
@@ -131,13 +163,28 @@ final class LibrarySession {
     }
 }
 
+struct ConfigurationAction: Equatable {
+    let workspace: ObjectIdentifier
+    let perform: @MainActor () -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.workspace == rhs.workspace }
+}
+
 extension FocusedValues {
     @Entry var librarySession: LibrarySession?
+    @Entry var openConfiguration: ConfigurationAction?
 }
 
 struct LibraryCommands: Commands {
     @FocusedValue(\.librarySession) private var session
+    @FocusedValue(\.openConfiguration) private var openConfiguration
+
     var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("配置…") { openConfiguration?.perform() }
+                .keyboardShortcut(",", modifiers: .command)
+                .disabled(openConfiguration == nil)
+        }
         CommandGroup(after: .newItem) {
             Button("新建随手记"){session?.workspace.tools("收录")}
                 .keyboardShortcut("n",modifiers:[.command,.shift]).disabled(session?.workspace.local==nil)
@@ -166,7 +213,7 @@ struct LibraryWindow: View {
             .onAppear { session.restore() }
             .onDisappear { session.cancel() }
             .sheet(isPresented: Binding(get: { session.phase != nil }, set: { if !$0 { session.cancel() } })) {
-                LibraryDialog(session: session)
+                LibraryDialog(session: session).interactiveDismissDisabled(session.stopping)
             }
     }
 }
@@ -184,6 +231,11 @@ struct LibraryDialog: View {
                     else { Text("正在检查文件夹…") }
                     Spacer()
                     Button("取消") { session.cancel() }.keyboardShortcut(.cancelAction)
+                }
+            case .stopping:
+                HStack(spacing: 14) {
+                    ProgressView().controlSize(.small)
+                    Text("正在等待当前资料库的任务停止…")
                 }
             case .confirm(let preview):
                 Label("确认打开资料库", systemImage: "folder").font(.title2.bold())
@@ -208,7 +260,7 @@ struct LibraryDialog: View {
                     Spacer()
                     Button("取消") { session.cancel() }.keyboardShortcut(.cancelAction)
                     Button("打开资料库") { session.confirm() }.keyboardShortcut(.defaultAction)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.borderedProminent).tint(Theme.controlBlue)
                 }
             case .failure(let message):
                 Label("无法打开资料库", systemImage: "folder.badge.questionmark").font(.title2.bold())
@@ -218,11 +270,12 @@ struct LibraryDialog: View {
                     Spacer()
                     Button("取消") { session.cancel() }.keyboardShortcut(.cancelAction)
                     Button("选择文件夹…") { session.choose() }.keyboardShortcut(.defaultAction)
+                        .buttonStyle(.borderedProminent).tint(Theme.controlBlue)
                 }
             case nil: EmptyView()
             }
         }
-        .padding(26).frame(width: 480).background(Theme.paper).foregroundStyle(Theme.ink).tint(prefs.control)
+        .padding(26).frame(width: 480).background(Theme.paper).foregroundStyle(Theme.ink).tint(nil)
     }
 }
 
@@ -233,11 +286,12 @@ struct LibraryActions: View {
             Text(local.location.folder.path).textSelection(.enabled).lineLimit(3).truncationMode(.middle)
             Text("本机 · \(local.articles.count) 篇资料 · 跳过 \(local.skipped) 项").foregroundStyle(Theme.muted)
             Text("新笔记与阅读进度保存在本机，返回示例库后仍保留。").font(.caption).foregroundStyle(.secondary)
-            Button("刷新资料库") { session.refresh() }
+            Button("刷新资料库") { session.refresh() }.tint(nil)
         }
         Button("打开资料库…") { session.choose() }
+            .buttonStyle(.borderedProminent).tint(Theme.controlBlue)
         if session.workspace.local != nil {
-            Button("返回示例库") { session.showDemo() }.help("忘记当前文件夹位置。原文件不会改变。")
+            Button("返回示例库") { session.showDemo() }.tint(nil).help("忘记当前文件夹位置。原文件不会改变。")
         }
     }
 }

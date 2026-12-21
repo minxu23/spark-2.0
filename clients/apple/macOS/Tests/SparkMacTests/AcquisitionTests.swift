@@ -76,10 +76,80 @@ import Testing
         #expect(fresh.articles.first{$0.kind=="会议"}?.edition=="技术峰会 · 2025")
         try prefs.set(JSONEncoder().encode(loc),forKey:BackgroundRefresh.key)
         await jobs.perform([first],library:fresh,media:nil,automatic:true){_,_ in 0}
+        #expect(jobs.completed==0)
+        jobs.subscriptions[0].automatic=true
+        let enabled=jobs.subscriptions[0]
+        await jobs.perform([enabled],library:fresh,media:nil,automatic:true,scheduledAt:Date().addingTimeInterval(7200)){_,_ in 0}
         #expect(jobs.completed==1)
         prefs.set(Data(),forKey:BackgroundRefresh.key)
         await BackgroundRefresh.run(prefs)
         #expect(BackgroundRefresh.target(prefs)==nil)
+    }
+
+    @Test func shortAudioWriteDoesNotBlockLaterEpisodesAndCanResume() async throws {
+        let loc=try LibraryLocation(WorkflowTests().root())
+        let library=try await LocalLibrary.load(LocalLibrary.scan(loc))
+        let feed=Subscription(title:"合成节目",kind:"播客",url:url,download:true)
+        let entries=["a","b","c"].map {
+            FeedParser.Entry(title:$0,key:$0,enclosure:"https://example.org/"+$0+".wav")
+        }
+        let read:@Sendable (Subscription,LocalLibrary) async throws -> [FeedParser.Entry] = {_,_ in entries}
+        var rows=[FeedResult]()
+        await #expect(throws:LibraryWriter.Failure.self) {
+            try await LocalTasks.update(feed,library:library,record:{rows=$0},read:read,writeAudio:{file,data in
+                try file.write(contentsOf:data.first==98 ? Data(data.prefix(1)):data)
+            },fetch:{url,_,_ in .init(data:Data(url.lastPathComponent.utf8),ext:"wav")})
+        }
+        let reopened=try await LocalLibrary.load(LocalLibrary.scan(loc))
+        #expect(reopened.articles.count==3)
+        #expect(Set(reopened.articles.filter{!$0.meta.audio.isEmpty}.map(\.title))==["a","c"])
+        #expect(rows.filter{$0.error != nil}.map(\.title)==["b"])
+        let added=try await LocalTasks.update(feed,library:reopened,read:read,fetch:{url,_,_ in
+            #expect(url.lastPathComponent=="b.wav")
+            return .init(data:Data(url.lastPathComponent.utf8),ext:"wav")
+        })
+        #expect(added==0)
+        let finished=try await LocalLibrary.load(LocalLibrary.scan(loc))
+        #expect(finished.articles.count==3 && finished.articles.allSatisfy{!$0.meta.audio.isEmpty})
+    }
+
+    @Test func websiteRefreshSavesReadableArticlesAndRetriesOnlyTheFailure() async throws {
+        let loc=try LibraryLocation(WorkflowTests().root())
+        let blank=try await LocalLibrary.load(LocalLibrary.scan(loc))
+        let defaults=try #require(UserDefaults(suiteName:"ArticleBatch."+UUID().uuidString))
+        let feed=Subscription(title:"合成栏目",kind:"信息",url:URL(string:"https://example.invalid/news")!,format:"article")
+        let read:@Sendable (Bool,Subscription,LocalLibrary) async throws -> [FeedParser.Entry] = { recovered,feed,library in
+            try await FeedSource.articles(feed,library:library) { link,requiresBody in
+                if link==feed.url {
+                    #expect(!requiresBody)
+                    let markdown="""
+                    [甲](<https://example.invalid/news/a>)
+                    [乙](<https://example.invalid/news/b>)
+                    [丙](<https://example.invalid/news/c>)
+                    ![配图](<https://example.invalid/news/cover.png>)
+                    """
+                    return .init(title:"栏目",markdown:markdown,url:link)
+                }
+                #expect(requiresBody)
+                #expect(link.pathExtension.isEmpty)
+                if recovered { #expect(link.lastPathComponent=="b") }
+                let title=link.lastPathComponent
+                if !recovered && title=="b" {throw LibraryWriter.Failure("网页要求登录")}
+                return .init(title:title,markdown:"这是一篇合成文章的完整正文。",url:link)
+            }
+        }
+        let jobs=LibraryJobs(loc,defaults:defaults)
+        jobs.mergeFeeds([feed])
+        await jobs.perform([feed],library:blank,media:nil,automatic:false,read:{try await read(false,$0,$1)})
+        let reopened=try await LocalLibrary.load(LocalLibrary.scan(loc))
+        #expect(Set(reopened.articles.map(\.title))==["a","c"])
+        let resumed=LibraryJobs(loc,defaults:defaults)
+        #expect(resumed.unfinished.map(\.id)==[feed.id])
+        #expect(resumed.subscriptions.first?.result?.contains("1 篇网页正文读取失败")==true)
+        await resumed.perform(resumed.unfinished,library:reopened,media:nil,automatic:false,read:{try await read(true,$0,$1)})
+        #expect(resumed.unfinished.isEmpty)
+        let finished=try await LocalLibrary.load(LocalLibrary.scan(loc))
+        #expect(finished.articles.count==3 && Set(finished.articles.map(\.title))==["a","b","c"])
     }
 
     @Test func assets() async throws {
@@ -121,8 +191,68 @@ import Testing
         let pdf=OfflineCapture.Asset(data:doc as Data,ext:"pdf")
         let content=try OfflineCapture.paper(pdf)
         #expect(content.1.contains("原文摘要") && content.1.contains("第 1 页"))
-        try OfflineCapture.store(pdf,at:"Spark/论文/文.md",library:lib)
-        #expect(PDFDocument(url:root.appendingPathComponent("Spark/论文/"+pdf.name))?.pageCount==1)
+        let note = "Spark/论文/文.md"
+        let link = try OfflineCapture.storeAttachment(pdf, title:"研究 / [样稿] #1", at:note, library:lib)
+        #expect(link == "attachments/研究 样稿 1-" + pdf.name.prefix(12) + ".pdf")
+        let pdfPath = try #require(LibraryAsset.resolve(link, from:note))
+        let pdfFile = root.appendingPathComponent(pdfPath)
+        #expect(try Data(contentsOf:pdfFile) == pdf.data)
+        #expect(PDFDocument(url:pdfFile)?.pageCount == 1)
+        let draft = LibraryWriter.document("研究样稿", kind:"论文", source:"本机", body:"合成论文")
+        try LibraryWriter.write(loc, path:note, text:"---\npdf: \(link)\n" + draft.dropFirst(4))
+        let loaded = try await LocalLibrary.load(LocalLibrary.scan(loc))
+        #expect(loaded.records[note]?.article.documents.first?.pdf == link)
+        #expect(loaded.asset(pdfPath)?.mime == "application/pdf")
+    }
+
+    @Test func namedVideoChecksEveryByteAndReusesIdenticalFiles() async throws {
+        let root = try WorkflowTests().root()
+        let location = try LibraryLocation(root)
+        let library = try await LocalLibrary.load(LocalLibrary.scan(location))
+        let note = "Spark/剪藏/独立视频.md"
+        let title = "独立视频"
+        var bytes = Data(repeating: 65, count: 1_048_577)
+        let asset = OfflineCapture.Asset(data:bytes, ext:"mp4")
+        bytes[bytes.count - 1] = 66
+        let different = OfflineCapture.Asset(data:bytes, ext:"mp4")
+        let expected = "attachments/独立视频-" + asset.name.prefix(12) + ".mp4"
+        let folder = root.appendingPathComponent("Spark/剪藏/attachments")
+        let file = root.appendingPathComponent("Spark/剪藏/" + expected)
+
+        #expect(throws: LibraryIssue.changed) {
+            _ = try OfflineCapture.storeAttachment(asset, title:title, at:note, library:library) { handle, _ in
+                try handle.write(contentsOf:different.data)
+            }
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath:folder.path).isEmpty)
+        let link = try OfflineCapture.storeAttachment(asset, title:title, at:note, library:library)
+        #expect(link == expected)
+        let repeated = try OfflineCapture.storeAttachment(asset, title:title, at:note, library:library) { _, _ in
+            Issue.record("相同附件不应重新写入")
+        }
+        #expect(repeated == link)
+        let other = try OfflineCapture.storeAttachment(different, title:title, at:note, library:library)
+        #expect(other != link)
+
+        try different.data.write(to:file)
+        #expect(throws: LibraryIssue.changed) {
+            _ = try OfflineCapture.storeAttachment(asset, title:title, at:note, library:library)
+        }
+        #expect(try Data(contentsOf:file) == different.data)
+    }
+
+    @Test func attachmentTitleKeepsSafeRelativePathAndBoundedUnicodeName() async throws {
+        let location = try LibraryLocation(WorkflowTests().root())
+        let library = try await LocalLibrary.load(LocalLibrary.scan(location))
+        let note = "Spark/独立视频.md"
+        let asset = OfflineCapture.Asset(data:Data("abc".utf8), ext:"mp4")
+        let unnamed = try OfflineCapture.storeAttachment(asset, title:" .. / #%&[]()", at:note, library:library)
+        #expect(unnamed == "attachments/附件-ba7816bf8f01.mp4")
+        let long = try OfflineCapture.storeAttachment(asset, title:String(repeating:"👩🏽‍🔬", count:100),
+                                                      at:note, library:library)
+        #expect(long.hasSuffix("-ba7816bf8f01.mp4"))
+        #expect((long as NSString).lastPathComponent.utf8.count <= 255)
+        #expect(LibraryAsset.resolve(long, from:note) == "Spark/" + long)
     }
 
     @Test(.enabled(if:ProcessInfo.processInfo.environment["SPARK_ASR_TEST"]=="1"))

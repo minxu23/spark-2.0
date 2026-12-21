@@ -10,17 +10,19 @@ struct ReadingSpot: Codable, Sendable, Equatable {
     var percent: Int?
     var imported = false
     var tab: String?
+    var edition: String?
 }
 
 struct LocalMark: Codable, Sendable, Identifiable {
     var id: String
-    let block: Int
+    var block: Int
     let start: Int
     let quote: String
     var comment: String
     let total: Int
     let before: String
     let after: String
+    var documentDigest: String?
 }
 
 struct ReadingJournal {
@@ -28,6 +30,7 @@ struct ReadingJournal {
         var key: String
         var spot: ReadingSpot?
         var date: Double
+        var documentID: String?
     }
     var preferences:UserDefaults? {defaults}
     private let defaults: UserDefaults?
@@ -35,20 +38,35 @@ struct ReadingJournal {
     private var rows: [Row] = []
     private var pages: [String: Int] = [:]
     private var flags: [String: Bool] = [:]
-    private var aliases=[String:String]()
+    private var bindings: [String:DocumentBinding] = [:]
+    private var partsByArticle: [String:[String]] = [:]
+    private var groupedArticleIDs = Set<String>()
+    private var displacedAnchors = Set<String>()
     mutating func syncAliases() {
-        guard let data=defaults?.data(forKey:key+".bindings"),
-              let bindings=try? JSONDecoder().decode([String:DocumentBinding].self,from:data) else {return}
-        aliases=bindings.mapValues{String($0.id.dropFirst("local:".count))}
+        let snapshot = Self.loadBindings(key, defaults: defaults)
+        bindings = snapshot.filter { $0.value.active != false }
+        // Never expose a moved document's annotations through its abandoned path.
+        displacedAnchors = Set(snapshot.values.compactMap { binding -> String? in
+            guard binding.id.hasPrefix("local:") else { return nil }
+            return String(binding.id.dropFirst("local:".count))
+        }).subtracting(bindings.keys)
+        partsByArticle = Dictionary(bindings.values.compactMap { binding in
+            binding.articleParts.map { (binding.id, $0) }
+        }, uniquingKeysWith: { first, _ in first })
+        groupedArticleIDs = Set(bindings.values.lazy.filter(\.hasOwnedMultipleDrafts).map(\.id))
+    }
+    fileprivate static func loadBindings(_ key: String, defaults: UserDefaults?) -> [String:DocumentBinding] {
+        guard let data = defaults?.data(forKey: key + ".bindings") else { return [:] }
+        return (try? JSONDecoder().decode([String:DocumentBinding].self, from: data)) ?? [:]
     }
     private var memoryMarks: [String:[LocalMark]] = [:]
-    private static func digest(_ text: String) -> String {
+    fileprivate static func digest(_ text: String) -> String {
         Data(SHA256.hash(data: Data(text.utf8))).base64EncodedString()
     }
 
     init(_ location: LibraryLocation, defaults: UserDefaults?) {
         self.defaults = defaults
-        key = "spark2.reading." + Self.digest("\(location.volume ?? "")|\(location.inode)|\(location.folder.path)")
+        key = "spark2.reading." + Self.digest(location.readingStorageID)
         if let data = defaults?.data(forKey: key) {
             rows = (try? JSONDecoder().decode([Row].self, from: data)) ?? []
         }
@@ -66,27 +84,85 @@ struct ReadingJournal {
     func saved(_ items: [Article]) -> [(Article, ReadingSpot?)] {
         var index = [String:Article]()
         for item in items { index[Self.digest(item.id)] = item }
-        return rows.compactMap { row in index[row.key].map { ($0,row.spot) } }
+        return rows.compactMap { row in
+            guard let item = index[row.key] else { return nil }
+            guard var spot = row.spot else { return (item, nil) }
+            if let documentID = row.documentID {
+                guard let part = item.documents.firstIndex(where: {
+                    (bindings[$0.path]?.id ?? "local:" + $0.path) == documentID
+                })
+                else { return (item, nil) }
+                spot.part = part
+            } else if defaults != nil, item.documents.count > 1 || groupedArticleIDs.contains(item.id) {
+                // An article ID can survive tab reordering and splitting a group. Index zero may still be ambiguous.
+                return (item, nil)
+            } else if !item.documents.isEmpty, !item.documents.indices.contains(spot.part) {
+                return (item, nil)
+            }
+            return (item, spot)
+        }
+    }
+    func lastReadingDates(for ids: [String]) -> [String: Date] {
+        let index = Dictionary(ids.map { (Self.digest($0), $0) }, uniquingKeysWith: { first, _ in first })
+        return rows.reduce(into: [:]) { dates, row in
+            // Legacy reading positions store order in the date field. Only timestamped records count.
+            guard (946684800...4102444800).contains(row.date), let id = index[row.key] else { return }
+            let date = Date(timeIntervalSince1970: row.date)
+            dates[id] = max(dates[id] ?? date, date)
+        }
     }
     func page(_ path: String) -> Int { pages[Self.digest(path)] ?? 0 }
-    func marks(_ path: String) -> [LocalMark] {
-        let name = key + ".annotations." + Self.digest(aliases[path] ?? path)
+    private func markKey(_ path: String) -> String {
+        guard let id = bindings[path]?.id, id.hasPrefix("local:") else { return path }
+        return String(id.dropFirst("local:".count))
+    }
+    private func storedMarks(_ name: String) -> [LocalMark] {
         if let cached = memoryMarks[name] { return cached }
         guard let data = defaults?.data(forKey:name) else { return [] }
         return (try? JSONDecoder().decode([LocalMark].self,from:data)) ?? []
     }
-    func annotated(_ path: String) -> Bool { flags["marked" + Self.digest(aliases[path] ?? path)] == true }
+    func marks(_ path: String) -> [LocalMark] {
+        guard !displacedAnchors.contains(path) else { return [] }
+        let stored = storedMarks(key + ".annotations." + Self.digest(markKey(path)))
+        guard let binding = bindings[path] else { return stored }
+        return stored.map { mark in
+            guard (mark.documentDigest ?? binding.initialDigest ?? binding.digest) != binding.digest else { return mark }
+            // The reader retains the note with its quote when the block cannot safely be identified.
+            var unresolved = mark
+            unresolved.block = -1
+            return unresolved
+        }
+    }
+    func annotated(_ path: String) -> Bool {
+        !displacedAnchors.contains(path) && flag("marked", markKey(path)) == true
+    }
     mutating func save(_ mark: LocalMark, path: String) throws {
-        let name = key + ".annotations." + Self.digest(aliases[path] ?? path)
-        var existing = marks(path)
+        guard !displacedAnchors.contains(path) else { throw LibraryIssue.changed }
+        let binding = bindings[path]
+        if let defaults {
+            let snapshot = Self.loadBindings(key, defaults: defaults)
+            let latest = snapshot[path]
+            guard latest?.id == binding?.id, latest?.digest == binding?.digest,
+                  latest?.active != false else { throw LibraryIssue.changed }
+            if binding == nil, snapshot.values.contains(where: { $0.id == "local:" + path }) {
+                throw LibraryIssue.changed
+            }
+        }
+        let anchor = markKey(path)
+        let name = key + ".annotations." + Self.digest(anchor)
+        var existing = storedMarks(name)
         if existing.isEmpty, defaults?.data(forKey:name) != nil { throw CocoaError(.fileReadCorruptFile) }
         if let i = existing.firstIndex(where: { $0.id == mark.id }) {
             existing[i].comment = mark.comment
-        } else { existing.append(mark) }
+        } else {
+            var entry = mark
+            entry.documentDigest = binding?.digest
+            existing.append(entry)
+        }
         let bytes = try JSONEncoder().encode(existing)
         guard bytes.count <= 2 * 1024 * 1024 else { throw CocoaError(.fileWriteOutOfSpace) }
         if let defaults { defaults.set(bytes,forKey:name) } else { memoryMarks[name] = existing }
-        setFlag("marked",aliases[path] ?? path,value:true)
+        setFlag("marked",anchor,value:true)
     }
     func flag(_ name: String, _ id: String) -> Bool? { flags[name + Self.digest(id)] }
     mutating func setFlag(_ name: String, _ id: String, value: Bool) {
@@ -103,7 +179,9 @@ struct ReadingJournal {
         refreshSnapshot()
         let hashed = Self.digest(id)
         rows.removeAll { $0.key == hashed }
-        rows.append(.init(key: hashed, spot: spot, date: Date().timeIntervalSince1970))
+        let documents = partsByArticle[id] ?? []
+        let documentID = documents.indices.contains(spot.part) ? documents[spot.part] : nil
+        rows.append(.init(key: hashed, spot: spot, date: Date().timeIntervalSince1970, documentID: documentID))
         flush()
     }
     private mutating func flush() {
@@ -118,6 +196,7 @@ struct ReadingJournal {
 
     // 老手机按稿件页签保存块号。老电脑的 JSONL 只有阅读时间，不推算百分比。
     mutating func restore(_ data: Data, in library: LocalLibrary) throws -> ImportResult {
+        guard key == ReadingJournal(library.location, defaults: nil).key else { throw LibraryIssue.changed }
         refreshSnapshot()
         struct Positions: Decodable {
             struct Doc: Decodable { let path: String; let spots: [String:Int] }
@@ -132,10 +211,11 @@ struct ReadingJournal {
         var result = ImportResult()
         var index: [String:(Article,Int)] = [:]
         var episodes: [String:Article] = [:]
+        var duplicatePaths = Set<String>()
         var ambiguous = Set<String>()
         for article in library.articles {
             for (n,doc) in article.documents.enumerated() {
-                index[doc.path] = (article,n)
+                if index.updateValue((article,n), forKey: doc.path) != nil { duplicatePaths.insert(doc.path) }
                 if let entry = article.legacyEntry {
                     let parent = (doc.path as NSString).deletingLastPathComponent
                     let folder = ["notes","speech","transcripts"].contains((parent as NSString).lastPathComponent)
@@ -147,35 +227,43 @@ struct ReadingJournal {
             }
         }
         for key in ambiguous { episodes.removeValue(forKey:key) }
+        for path in duplicatePaths { index.removeValue(forKey: path) }
         func keyFor(_ path: String) -> String {
             library.location.folder.lastPathComponent == "Spark" && path.hasPrefix("Spark/")
                 ? String(path.dropFirst(6)) : path
         }
         // Older logs predate the 播客/会议 folders. Keep the entire source-relative path.
-        func matches<T>(_ path: String, in table: [String:T]) -> T? {
+        func match<T>(_ path: String, in table: [String:T], conflicts: Set<String>) -> (value: T?, unsafe: Bool) {
             let exact = keyFor(path)
-            if let hit=table[exact] { return hit }
             let prefix=library.location.folder.lastPathComponent == "Spark" ? "" : "Spark/"
             let rel=path.hasPrefix("Spark/") ? String(path.dropFirst(6)) : path
-            let pieces=rel.split(separator:"/",omittingEmptySubsequences:false)
-            guard pieces.count>=2, !pieces.contains(where:{$0.isEmpty || $0.hasPrefix(".") || $0=="保险箱"}) else {return nil}
+            let pieces=rel.components(separatedBy: "/")
+            guard !pieces.contains(where: { $0.isEmpty || LocalLibrary.excluded($0) }),
+                  !conflicts.contains(exact) else { return (nil, true) }
+            if let hit = table[exact] { return (hit, false) }
             var alternatives=[String]()
             if rel.hasPrefix("信息跟进/") {
                 alternatives.append("信息/"+rel.dropFirst("信息跟进/".count))
-            } else if !["播客","会议","信息","剪藏","论文","笔记","报告"].contains(String(pieces[0])) {
+            } else if pieces.count >= 2, !["播客","会议","信息","剪藏","论文","笔记","报告"].contains(pieces[0]) {
                 alternatives=["播客/"+rel,"会议/"+rel]
             }
-            let hits=([rel]+alternatives).compactMap { table[prefix+$0] }
-            return hits.count==1 ? hits.first : nil
+            let candidates = ([rel] + alternatives).map { prefix + $0 }
+            let hits = candidates.compactMap { table[$0] }
+            if hits.count > 1 || candidates.contains(where: conflicts.contains) { return (nil, true) }
+            return (hits.first, false)
         }
         var incoming = [String:Row]()
         let protected = Set(rows.filter { $0.spot != nil }.map(\.key))
-        if let positions = try? JSONDecoder().decode(Positions.self, from: data) {
+        let positions = try? JSONDecoder().decode(Positions.self, from: data)
+        if let positions {
             let counts = positions.docs.reduce(into:[String:Int]()) { values, doc in
-                if let (item,part) = matches(doc.path,in:index) {values[item.documents[part].path,default:0] += 1}
+                if let (item, part) = match(doc.path, in: index, conflicts: duplicatePaths).value {
+                    values[item.documents[part].path, default: 0] += 1
+                }
             }
             for (n, doc) in positions.docs.enumerated() {
-                guard let (item,i) = matches(doc.path,in:index), counts[item.documents[i].path] == 1 else { result.skipped += 1; continue }
+                guard let (item, i) = match(doc.path, in: index, conflicts: duplicatePaths).value,
+                      counts[item.documents[i].path] == 1 else { result.skipped += 1; continue }
                 let part = item.documents[i]
                 if let page = doc.spots["pdf"], page > 0, page < 1_000_000,
                    let pdf = part.pdf, let path = LibraryAsset.resolve(pdf, from: part.path),
@@ -192,7 +280,8 @@ struct ReadingJournal {
                 }
                 let spot = ReadingSpot(part: i, block: block, imported: true, tab: tab)
                 // Spark 1.0 ReadingPositions appends the most recently read document last.
-                incoming[key] = Row(key: key, spot: spot, date: Double(n))
+                let documentID = bindings[part.path]?.id ?? "local:" + part.path
+                incoming[key] = Row(key: key, spot: spot, date: Double(n), documentID: documentID)
             }
         } else {
             var parsed = false
@@ -200,14 +289,23 @@ struct ReadingJournal {
                 guard let ev = try? JSONDecoder().decode(Event.self, from: Data(line)),
                       (946684800...4102444800).contains(ev.at) else { result.skipped += 1; continue }
                 parsed = true
-                let found = ev.path.flatMap { matches($0,in:index)?.0 }
-                    ?? matches((ev.show ?? "") + "/" + (ev.entry ?? ""),in:episodes)
-                guard let found else { result.skipped += 1; continue }
+                let pathMatch = ev.path.map { match($0, in: index, conflicts: duplicatePaths) }
+                guard pathMatch?.unsafe != true else { result.skipped += 1; continue }
+                let fromPath = pathMatch?.value?.0
+                let fromEntry = match((ev.show ?? "") + "/" + (ev.entry ?? ""), in: episodes, conflicts: ambiguous).value
+                if let fromPath, let fromEntry, fromPath.id != fromEntry.id { result.skipped += 1; continue }
+                guard let found = fromPath ?? fromEntry else { result.skipped += 1; continue }
                 let key = Self.digest(found.id)
                 if protected.contains(key) { result.skipped += 1; continue }
                 if (incoming[key]?.date ?? 0) < ev.at { incoming[key] = Row(key: key, spot: nil, date: ev.at) }
             }
             guard parsed else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        if positions == nil {
+            for row in rows where (incoming[row.key]?.date ?? .infinity) <= row.date {
+                incoming.removeValue(forKey: row.key)
+                result.skipped += 1
+            }
         }
         rows.removeAll { incoming[$0.key] != nil }
         let keep = max(0,300 - rows.count)
@@ -244,76 +342,298 @@ struct ReadingImport: View {
 }
 
 extension ReadingJournal {
+    // Adopt a pre-rename namespace only at its original location and with a verified source file.
+    fileprivate static func migrateLegacyState(_ library: LocalLibrary, to key: String, defaults: UserDefaults) {
+        guard defaults.data(forKey: key + ".bindings") == nil else { return }
+        let legacy = "spark2.reading." + digest(library.location.storageID)
+        guard legacy != key else { return }
+        let old = loadBindings(legacy, defaults: defaults)
+        guard old.contains(where: { path, binding in
+            guard binding.active != false, let record = library.records[path] else { return false }
+            return binding.inode == record.inode && binding.digest == Data(record.digest).base64EncodedString()
+        }) else { return }
+        let values = defaults.dictionaryRepresentation()
+        guard !values.keys.contains(where: { $0 == key || $0.hasPrefix(key + ".") }) else { return }
+        for (name, value) in values where name == legacy || name.hasPrefix(legacy + ".") {
+            defaults.set(value, forKey: key + String(name.dropFirst(legacy.count)))
+        }
+    }
+
     static func exportState(_ location:LibraryLocation,defaults:UserDefaults = .standard)throws ->Data {
         let key=ReadingJournal(location,defaults:nil).key
         let values=defaults.dictionaryRepresentation().filter { $0.key==key || $0.key.hasPrefix(key+".") }
         let data=Dictionary(uniqueKeysWithValues:values.map { (String($0.key.dropFirst(key.count)),$0.value) })
         return try PropertyListSerialization.data(fromPropertyList:data,format:.binary,options:0)
     }
-    static func importState(_ data:Data,into location:LibraryLocation,defaults:UserDefaults = .standard)throws {
-        let key=ReadingJournal(location,defaults:nil).key
-        guard let values=try PropertyListSerialization.propertyList(from:data,format:nil) as? [String:Any] else {throw LibraryIssue.changed}
-        for (suffix,value) in values {
-            guard defaults.object(forKey:key+suffix)==nil else {throw LibraryIssue.changed}
+    static func validateBackupState(_ data: Data) throws {
+        _ = try decodedBackupState(data)
+    }
+
+    static func validateBackupBindings(_ data: Data, files: [String: UInt64]) throws {
+        _ = try decodedBackupState(data, files: files)
+    }
+
+    static func validateBackupContents(_ data: Data, hashes: [String: String]) throws {
+        _ = try decodedBackupState(data, hashes: hashes)
+    }
+
+    private static func decodedBackupState(
+        _ data: Data, files: [String: UInt64]? = nil, hashes: [String: String]? = nil,
+        clearInodes: Bool = false
+    ) throws -> [String: Any] {
+        guard var values = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        else { throw LibraryIssue.changed }
+        let decoder = JSONDecoder()
+        for (suffix, value) in values {
             switch suffix {
-            case ".bindings": guard let data=value as? Data else {throw LibraryIssue.changed}; _=try JSONDecoder().decode([String:DocumentBinding].self,from:data)
-            case ".flags": guard value is [String:Bool] else {throw LibraryIssue.changed}
-            case ".pages": guard value is [String:Int] else {throw LibraryIssue.changed}
+            case ".bindings":
+                guard let bytes = value as? Data else { throw LibraryIssue.changed }
+                let bindings = try decoder.decode([String: DocumentBinding].self, from: bytes)
+                if let files {
+                    for (path, binding) in bindings where binding.active != false {
+                        guard let inode = binding.inode, files[path] == inode else {
+                            throw LibraryWriter.Failure("阅读状态与当前稿件不匹配。请刷新资料库后重试备份。")
+                        }
+                    }
+                }
+                if let hashes {
+                    for (path, binding) in bindings where binding.active != false {
+                        guard hashes[path] == binding.digest else {
+                            throw LibraryWriter.Failure("阅读状态与稿件内容不匹配。请刷新原资料库后重新备份。")
+                        }
+                    }
+                }
+                if clearInodes {
+                    values[suffix] = try JSONEncoder().encode(bindings.mapValues { binding in
+                        var restored = binding
+                        // The destination has its own inodes.
+                        restored.inode = nil
+                        return restored
+                    })
+                }
+            case ".flags":
+                guard value is [String: Bool] else { throw LibraryIssue.changed }
+            case ".pages":
+                guard value is [String: Int] else { throw LibraryIssue.changed }
             case "":
-                guard let bytes=value as? Data else {throw LibraryIssue.changed}
-                _=try JSONDecoder().decode([Row].self,from:bytes)
+                guard let bytes = value as? Data else { throw LibraryIssue.changed }
+                _ = try decoder.decode([Row].self, from: bytes)
             default:
-                guard suffix.hasPrefix(".annotations."),let bytes=value as? Data else {throw LibraryIssue.changed}
-                _=try JSONDecoder().decode([LocalMark].self,from:bytes)
+                guard suffix.hasPrefix(".annotations."), let bytes = value as? Data else { throw LibraryIssue.changed }
+                _ = try decoder.decode([LocalMark].self, from: bytes)
             }
         }
-        for (suffix,value) in values {defaults.set(value,forKey:key+suffix)}
+        return values
+    }
+
+    static func importState(_ data: Data, into location: LibraryLocation, defaults: UserDefaults = .standard) throws {
+        let key = ReadingJournal(location, defaults: nil).key
+        let values = try decodedBackupState(data, clearInodes: true)
+        guard values.keys.allSatisfy({ defaults.object(forKey: key + $0) == nil }) else { throw LibraryIssue.changed }
+        for (suffix, value) in values { defaults.set(value, forKey: key + suffix) }
     }
 }
 
-private struct DocumentBinding:Codable {
-    let id:String
-    let digest:String
-    let title:String
-    let inode:UInt64
+fileprivate struct DocumentBinding: Codable, Equatable {
+    let id: String
+    let digest: String
+    let title: String
+    var inode: UInt64?
+    var initialDigest: String?
+    var articleParts: [String]?
+    var active: Bool?
+    var wasGrouped: Bool?
+    var sparkID: String?
+    var originalSize: Int?
+    var bodySamples: [String]?
+
+    // Bounded fingerprints of substantial non-heading lines. No source text is stored.
+    static func samples(_ body: String) -> [String] {
+        var samples = [String]()
+        for line in body.prefix(16384).split(separator: "\n") where !line.hasPrefix("#") {
+            let bytes = Data(line.utf8.prefix(24))
+            guard bytes.count >= 16 else { continue }
+            let hash = Data(SHA256.hash(data: bytes).prefix(16)).base64EncodedString()
+            if !samples.contains(hash) { samples.append(hash) }
+            if samples.count == 8 { break }
+        }
+        return samples
+    }
+
+    func continuesLegacyDraft(_ file: Self, original: String, key: String, defaults: UserDefaults) -> Bool {
+        guard sparkID == nil, file.sparkID == nil, title == file.title, active != false else { return false }
+        // Append-only edits must retain the entire previous file, including a nonempty body.
+        if let size = originalSize, size > 0, size < original.utf8.count,
+           let next = original.utf8.dropFirst(size).first, next == 10 || next == 13,
+           Data(SHA256.hash(data: Data(original.utf8.prefix(size)))).base64EncodedString() == digest {
+            return true
+        }
+        guard let old = bodySamples, let new = file.bodySamples else { return false }
+        let shared = Set(old).intersection(new).count
+        // A shared template alone cannot authorize transferring a private annotation.
+        guard shared >= 3, shared * 3 >= max(old.count, new.count) * 2, id.hasPrefix("local:") else { return false }
+        let anchor = String(id.dropFirst("local:".count))
+        let name = key + ".annotations." + ReadingJournal.digest(anchor)
+        guard let data = defaults.data(forKey: name),
+              let marks = try? JSONDecoder().decode([LocalMark].self, from: data),
+              !marks.isEmpty, marks.count <= 64 else { return false }
+        return marks.allSatisfy { mark in
+            let context = mark.before + mark.quote + mark.after
+            return mark.documentDigest == digest && !mark.quote.isEmpty && context.utf8.count >= 24 &&
+                original.range(of: context, options: .literal) != nil
+        }
+    }
+
+    var hasOwnedMultipleDrafts: Bool { wasGrouped == true || (articleParts?.count ?? 0) > 1 }
 }
 
 extension LocalLibrary {
-    // Associate state only after the legacy multi-file assembler has resolved paths.
-    func bound(_ defaults:UserDefaults?,editedPath:String?=nil) -> Self {
-        guard let defaults else {return self}
-        let key=ReadingJournal(location,defaults:nil).key+".bindings"
-        let old=(try? JSONDecoder().decode([String:DocumentBinding].self,from:defaults.data(forKey:key) ?? Data())) ?? [:]
-        let byDigest=Dictionary(grouping:old.values,by:\.digest).mapValues {Set($0.map(\.id))}
-        var updated=old
-        var copy=self
-        var assigned=Set<String>()
-        var digests=[String:String]()
+    func bound(_ defaults: UserDefaults?, editedPath: String? = nil) -> Self {
+        var copy = self
+        for i in copy.articles.indices { copy.articles[i].recountExcerptOccurrences() }
+        guard let defaults else { return copy }
+        let key = ReadingJournal(location, defaults: nil).key
+        ReadingJournal.migrateLegacyState(self, to: key, defaults: defaults)
+        let old = ReadingJournal.loadBindings(key, defaults: defaults)
+        var current: [String:DocumentBinding] = [:]
         for item in articles {
-            guard let path=item.documents.first?.path,let r=records[path] else {continue}
-            digests[path]=Data(r.digest).base64EncodedString()
-        }
-        let counts=Dictionary(grouping:digests.values,by:{$0})
-        let unchanged=Set(old.compactMap { path,value in digests[path]==value.digest ? value.id:nil })
-        for i in articles.indices {
-            let item=articles[i]
-            guard let path=item.documents.first?.path,let r=records[path],let digest=digests[path] else {continue}
-            let title=LibraryWriter.hash(item.title)
-            var id=old[path]?.id ?? item.id
-            if old[path]?.digest != digest && path != editedPath {
-                if let matches=byDigest[digest],matches.count==1,let candidate=matches.first,counts[digest]?.count==1 {
-                    id=candidate
-                } else if let previous=old[path], previous.title != title || previous.inode != r.inode && counts[previous.digest] != nil {
-                    id=item.id+"#"+LibraryWriter.hash(digest)
-                }
-                if unchanged.contains(id) {id=item.id+"#"+LibraryWriter.hash(digest)}
+            for doc in item.documents {
+                guard let record = records[doc.path] else { continue }
+                let body = record.article.documents.first?.markdown ?? ""
+                let legacy = record.article.sparkID == nil
+                let digest = Data(record.digest).base64EncodedString()
+                let unchanged = old[doc.path].flatMap { $0.digest == digest ? $0 : nil }
+                current[doc.path] = DocumentBinding(id: "local:" + doc.path,
+                    digest: digest,
+                    title: LibraryWriter.hash(record.article.title), inode: record.inode,
+                    sparkID: record.article.sparkID,
+                    originalSize: legacy && body.contains(where: { !$0.isWhitespace })
+                        ? record.article.originals[doc.path]?.utf8.count : nil,
+                    bodySamples: legacy ? (unchanged?.bodySamples ?? DocumentBinding.samples(body)) : nil)
             }
-            while !assigned.insert(id).inserted {id += "#"}
-            copy.articles[i].id=id
-            updated[path]=DocumentBinding(id:id,digest:digest,title:title,inode:r.inode)
         }
-        updated=updated.filter{digests[$0.key] != nil || !assigned.contains($0.value.id)}
-        if let data=try? JSONEncoder().encode(updated) {defaults.set(data,forKey:key)}
+        // Count source files before grouping. Inactive owners also veto ambiguous recovery.
+        let byUUID = Dictionary(grouping: old.values, by: \.sparkID)
+        let uuidCounts = records.values.reduce(into: [String:Int]()) { counts, record in
+            if let id = record.article.sparkID { counts[id, default: 0] += 1 }
+        }
+        let byDigest = Dictionary(grouping: old.values, by: \.digest)
+        let byInode = Dictionary(grouping: old.values, by: \.inode)
+        let digestCounts = Dictionary(grouping: current.values, by: \.digest)
+        let inodeCounts = Dictionary(grouping: current.values, by: \.inode)
+        var updated: [String:DocumentBinding] = [:]
+        var used = Set<String>()
+        let reserved = Set(old.values.map(\.id))
+        let paths = current.keys.sorted()
+
+        // Atomic saves can change the inode. Neither side may be a moved sibling.
+        func unchangedAtPath(_ prior: DocumentBinding, _ file: DocumentBinding) -> Bool {
+            guard prior.digest == file.digest else { return false }
+            if prior.inode == file.inode || prior.inode == nil { return true }
+            return prior.sparkID != nil && prior.sparkID == file.sparkID &&
+                inodeCounts[prior.inode] == nil && byInode[file.inode] == nil
+        }
+
+        func bind(_ path: String, _ previous: DocumentBinding? = nil) {
+            guard let file = current[path], updated[path] == nil else { return }
+            if let previous {
+                guard !used.contains(previous.id) else { return }
+                if let id = previous.sparkID {
+                    guard id == file.sparkID else { return }
+                    // Duplicate UUIDs may retain a proven path binding, never borrow another path's state.
+                    if uuidCounts[id] != 1 || byUUID[id]?.count != 1 {
+                        guard old[path]?.id == previous.id, previous.active != false,
+                              (path == editedPath || unchangedAtPath(previous, file))
+                        else { return }
+                    }
+                } else if file.sparkID != nil, previous.digest != file.digest, path != editedPath {
+                    return
+                }
+            }
+            let id = previous?.id ?? (reserved.contains(file.id) ? file.id + "#" + UUID().uuidString : file.id)
+            used.insert(id)
+            updated[path] = DocumentBinding(id: id, digest: file.digest, title: file.title, inode: file.inode,
+                initialDigest: previous?.initialDigest ?? previous?.digest ?? file.digest,
+                wasGrouped: previous?.hasOwnedMultipleDrafts == true ? true : nil, sparkID: file.sparkID,
+                originalSize: file.originalSize, bodySamples: file.bodySamples)
+        }
+
+        // Reuse the journal key even across atomic saves, renames and intervening scans.
+        for path in paths {
+            guard let id = current[path]?.sparkID, uuidCounts[id] == 1,
+                  let owners = byUUID[id], owners.count == 1 else { continue }
+            bind(path, owners.first)
+        }
+        // Retain unchanged files at their paths and edits confirmed by the writer.
+        for path in paths {
+            guard let prior = old[path], prior.active != false, let file = current[path] else { continue }
+            if unchangedAtPath(prior, file) || path == editedPath {
+                bind(path, prior)
+            }
+        }
+        for path in paths where updated[path] == nil {
+            guard let file = current[path], inodeCounts[file.inode]?.count == 1,
+                  let candidates = byInode[file.inode] else { continue }
+            let unchanged = candidates.filter { $0.digest == file.digest }
+            if unchanged.count == 1 {
+                bind(path, unchanged.first)
+            } else if let prior = candidates.first, candidates.count == 1,
+                      let original = records[path]?.article.originals[path],
+                      prior.continuesLegacyDraft(file, original: original, key: key, defaults: defaults) {
+                bind(path, prior)
+            }
+        }
+        // Imported bindings have no source inode. Restore them by path and contents first.
+        for path in paths where updated[path] == nil {
+            guard let prior = old[path], prior.active != false, prior.inode == nil,
+                  prior.digest == current[path]?.digest else { continue }
+            bind(path, prior)
+        }
+        for path in paths where updated[path] == nil {
+            guard let file = current[path] else { continue }
+            if digestCounts[file.digest]?.count == 1, let matches = byDigest[file.digest], matches.count == 1,
+               let prior = matches.first, prior.inode == nil {
+                bind(path, prior)
+            }
+            bind(path)
+        }
+
+        // Keep a grouped article's identity when its original primary document is still in the group.
+        let oldArticles = Set(old.values.filter { ($0.articleParts?.count ?? 0) > 1 }.map(\.id))
+        for i in articles.indices {
+            let documents = articles[i].documents
+            let ids = documents.map { updated[$0.path]?.id ?? "local:" + $0.path }
+            guard let first = documents.first else { continue }
+            let surviving = documents.filter { doc in updated[doc.path].map { oldArticles.contains($0.id) } == true }
+            let primary = surviving.count == 1 ? surviving[0] : first
+            guard let id = updated[primary.path]?.id else { continue }
+            copy.articles[i].id = id
+            updated[primary.path]?.articleParts = ids
+        }
+        // Keep displaced identities available for unambiguous restoration without reusing their IDs.
+        for (path, prior) in old where !used.contains(prior.id) {
+            var archived = prior
+            archived.active = false
+            let slot = updated[path] == nil ? path : "\0" + prior.id
+            updated[slot] = archived
+        }
+        if let data = try? JSONEncoder().encode(updated) { defaults.set(data, forKey: key + ".bindings") }
         return copy
+    }
+}
+
+extension Article {
+    // WebKit compares the literal quote in the Markdown token, including its Unicode representation.
+    mutating func recountExcerptOccurrences() {
+        var counts: [Int:[Data:Int]] = [:]
+        for i in excerpts.indices where excerpts[i].target == nil {
+            let part = excerpts[i].part
+            let quote = Data(excerpts[i].text.utf8)
+            excerpts[i].occurrence = counts[part, default: [:]][quote, default: 0]
+            counts[part, default: [:]][quote, default: 0] += 1
+        }
+        for i in excerpts.indices where excerpts[i].target == nil {
+            excerpts[i].count = counts[excerpts[i].part]?[Data(excerpts[i].text.utf8)] ?? 1
+        }
     }
 }

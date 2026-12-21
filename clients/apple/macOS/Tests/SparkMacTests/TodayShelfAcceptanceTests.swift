@@ -1,0 +1,109 @@
+import Foundation
+import Testing
+@testable import SparkMac
+
+@MainActor
+struct TodayShelfAcceptanceTests {
+    private let now = Date(timeIntervalSince1970: 1_800_043_200)
+
+    private func article(_ id: String, kind: String, date: Date, text: String = "合成正文") -> Article {
+        Article(id: "local:" + id, kind: kind, source: "合成资料", title: id,
+                summary: "合成摘要", sections: [text], modified: date)
+    }
+
+    @Test func briefHeadingJumpAndRereadKeepTheirReadState() throws {
+        let loc = try LibraryLocation(WorkflowTests().root())
+        var brief = article("本期简报", kind: "简报", date: now)
+        brief.sections += ["## 合成主题", "### 核心发现", "### 冲突标题", "### 冲突标题", "### 来源"]
+        brief.documents = [.init(path: "本期简报.md", markdown: brief.sections.joined(separator: "\n\n"))]
+        let source = article("原始资料", kind: "信息", date: now)
+        let library = LocalLibrary(location: loc, articles: [brief, source], skipped: 0)
+        let workspace = Workspace(local: library, defaults: nil)
+        workspace.go(.today)
+        workspace.open(source)
+        workspace.recordSpot(source, .init(part: 0, block: 0, percent: 25))
+        workspace.back()
+
+        #expect(brief.briefHeadings == ["合成主题", "核心发现", "来源"])
+        workspace.openTodayBrief(brief, heading: "来源")
+        #expect(workspace.pendingCitation?.text == "来源")
+        workspace.recordSpot(brief, .init(part: 0, block: 4, percent: 100))
+        workspace.open(source)
+        workspace.back()
+        #expect(workspace.selected?.id == brief.id)
+        workspace.back()
+        #expect(!TodayEdition(workspace, now: now).leadRead)
+
+        workspace.markTodayBriefRead(brief)
+        workspace.openTodayBrief(brief, fromStart: true)
+        #expect(workspace.savedSpots[brief.id] == nil)
+        workspace.recordSpot(brief, .init(part: 0, block: 0, percent: 10))
+        workspace.back()
+        workspace.restoreReading()
+
+        let read = TodayEdition(workspace, now: now)
+        #expect(read.lead?.id == brief.id)
+        #expect(read.leadRead)
+        #expect(read.resumeID == source.id)
+        #expect(read.list(workspace).isEmpty)
+        workspace.todayCategory = "简报"
+        #expect(read.list(workspace).isEmpty)
+    }
+
+    @Test func quietAndOldBriefUseRealDatesAndKeepDistinctIssues() throws {
+        let loc = try LibraryLocation(WorkflowTests().root())
+        let yesterday = try #require(Calendar.current.date(byAdding: .day, value: -1, to: now))
+        var old = article("上期简报", kind: "简报", date: now)
+        old.meta.published = yesterday
+        let earlier = article("旧随手记", kind: "随手记", date: yesterday)
+        let workspace = Workspace(local: LocalLibrary(location: loc, articles: [old, earlier], skipped: 0), defaults: nil)
+        let quiet = TodayEdition(workspace, now: now)
+        #expect(quiet.lead == nil)
+        #expect(quiet.freshCount == 0)
+        #expect(quiet.resumeID == nil)
+        #expect(quiet.list(workspace).map(\.id) == [old.id, earlier.id])
+
+        let current = article("本期简报", kind: "简报", date: now)
+        workspace.reload(LocalLibrary(location: loc, articles: [current, old, earlier], skipped: 0))
+        let edition = TodayEdition(workspace, now: now)
+        workspace.todayCategory = "简报"
+        #expect(edition.lead?.id == current.id)
+        #expect(edition.list(workspace).map(\.id) == [old.id])
+    }
+
+    @Test func oldChineseAndISOBriefStampsAgree() throws {
+        let yesterday = try #require(Calendar.current.date(byAdding: .day, value: -1, to: now))
+        let chinese = article("旧期", kind: "简报", date: now, text: "生成时间：2026年10月3日 08:20。")
+        let iso = article("信息简报 · 2026-10-03 08:20", kind: "简报", date: yesterday)
+        let expected = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 10, day: 3, hour: 8, minute: 20)))
+        #expect(chinese.briefDate == expected)
+        #expect(iso.briefDate == expected)
+    }
+
+    @Test func categorySearchAndStagedFiltersKeepTheSelection() async throws {
+        #expect(Article.shelfTabs == ["全部", "剪藏", "随手记", "播客", "会议", "论文", "信息", "简报"])
+        let loc = try LibraryLocation(WorkflowTests().root())
+        let conference = article("会议材料", kind: "会议", date: now, text: "合成电力数据")
+        let clipping = article("收录材料", kind: "剪藏", date: now, text: "合成电力假设")
+        let workspace = Workspace(local: LocalLibrary(location: loc, articles: [conference, clipping], skipped: 0), defaults: nil)
+        workspace.shelfQuery = "电力"
+        workspace.toggleMaterial(conference)
+        workspace.selectSearchCategory("剪藏")
+        let library = try #require(workspace.local)
+        let matches = try await workspace.libraryMatches(workspace.shelfQuery, in: library)
+        #expect(workspace.shelfQuery == "电力")
+        #expect(Set(matches.map(\.id)) == Set([conference.id, clipping.id]))
+        #expect(workspace.filteredShelf(matches).map(\.id) == [clipping.id])
+
+        var draft = LibraryFilterSelection(workspace)
+        draft.place = "本机"
+        draft.ownership = "仅自己"
+        #expect(workspace.place == "全部" && workspace.ownership == "全部")
+        draft.apply(to: workspace)
+        #expect(workspace.filteredShelf(matches).map(\.id) == [clipping.id])
+        LibraryFilterSelection().apply(to: workspace)
+        #expect(workspace.place == "全部" && workspace.ownership == "全部")
+        #expect(workspace.shelfQuery == "电力" && workspace.libraryScope == "剪藏")
+        #expect(workspace.selection == Set([conference.id]))
+    }
+}

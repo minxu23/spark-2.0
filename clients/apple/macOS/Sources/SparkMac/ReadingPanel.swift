@@ -10,17 +10,36 @@ struct ReadingPanel: View {
     let textWidth: CGFloat
     let relatedHint: String
     let brief: Bool
+    let podcast: Bool
     let done: () -> Void
 
     var body: some View {
         @Bindable var settings = prefs
+        let size = Binding(get: { prefs.readingLayout(podcast: podcast).size }, set: { prefs.setSize($0) })
+        let width = Binding(get: { prefs.readingLayout(podcast: podcast).width }, set: { prefs.setWidth($0) })
         VStack(spacing: 0) {
-            HStack {
-                if fonts { Button("‹ 返回") { fonts = false }.foregroundStyle(prefs.accent) }
-                Text(fonts ? "更多字体" : "阅读版式").font(.system(size: 16, weight: .semibold))
-                Spacer()
-                Button("完成", action: done).font(.system(size: 14, weight: .semibold)).foregroundStyle(prefs.accent)
+            Group {
+                if fonts {
+                    Text("更多字体")
+                        .frame(maxWidth: .infinity)
+                        .overlay(alignment: .leading) {
+                            Button("返回", systemImage: "chevron.left") { fonts = false }
+                                .accessibilityIdentifier("reading.fonts.back")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(prefs.accent)
+                                .keyboardShortcut(.cancelAction)
+                        }
+                } else {
+                    HStack {
+                        Text("阅读版式")
+                        Spacer()
+                        Button("完成", action: done)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(prefs.accent)
+                    }
+                }
             }
+            .font(.system(size: 16, weight: .semibold))
             .buttonStyle(.plain).padding(.horizontal, 18).frame(height: 48)
             Divider()
             ScrollView {
@@ -28,27 +47,29 @@ struct ReadingPanel: View {
                     if fonts {
                         fontLibrary
                     } else {
-                        fontPicker("标题字体", Binding(get: { brief ? prefs.briefHeading : prefs.layout.heading },
-                            set: { prefs.layout.heading = $0; prefs.layout.explicitHeading = true }))
+                        fontPicker("标题字体", Binding(get: { brief ? prefs.briefHeading : prefs.readingLayout(podcast: podcast).heading },
+                            set: { prefs.setHeading($0) }))
                         segments("标题大小", $settings.layout.scale, [("小", 0.85), ("标准", 1), ("大", 1.2)])
                         segments("标题颜色", $settings.layout.tinted, [("同正文", false), ("主题色", true)])
                         Rectangle().fill(Theme.rule).frame(height: 1).padding(.vertical, 3)
-                        fontPicker("正文字体", $settings.layout.body)
-                        range("正文字号", $settings.layout.size, 14...32, step: 1)
+                        fontPicker("正文字体", Binding(get: { prefs.readingLayout(podcast: podcast).body },
+                            set: { prefs.setBody($0) }))
+                        range("正文字号", size, ReaderPreferences.Layout.sizeRange, step: 1)
                         segments("正文对齐", $settings.layout.justified, [("左对齐", false), ("两端对齐", true)])
                         Button("更多字体与下载", systemImage: "plus") { fonts = true }
+                            .accessibilityIdentifier("reading.fonts.open")
                             .buttonStyle(.plain).foregroundStyle(prefs.accent).frame(height: 21.7)
                         Rectangle().fill(Theme.rule).frame(height: 1).padding(.vertical, 3)
                         segments("行距", $settings.layout.line, [("紧凑", 1.55), ("标准", 1.88), ("宽松", 2.15)])
-                        range("自定义行距", $settings.layout.line, 1.35...2.5, step: 0.01)
+                        range("自定义行距", $settings.layout.line, ReaderPreferences.Layout.lineRange, step: 0.01)
                         segments("段间距", $settings.layout.gap, [("小", 0.55), ("标准", 1), ("大", 1.55)])
-                        segments("正文宽度", $settings.layout.width, [("窄", 540), ("标准", 666), ("宽", 820)])
-                        range("自定义宽度", $settings.layout.width, 480...920, step: 2)
+                        segments("正文宽度", width, [("窄", 540), ("标准", podcast ? ReaderPreferences.Layout.podcastWidth : ReaderPreferences.Layout().width), ("宽", 820)])
+                        range("自定义宽度", width, ReaderPreferences.Layout.widthRange, step: 2)
                         Rectangle().fill(Theme.rule).frame(height: 1).padding(.vertical, 3)
                         papers
                         segments("阅读布局", $settings.layout.split, [("单栏", false), ("分栏", true)])
                         segments("相关阅读", $settings.layout.related, [("关闭", false), ("显示", true)])
-                        Text("正文宽 \(Int(textWidth)) 点" + (textWidth + 1 < prefs.layout.width ? " · 已适应窗口" : "") + (relatedHint.isEmpty || brief ? "" : " · " + relatedHint))
+                        Text("正文宽 \(Int(textWidth)) 点" + (textWidth + 1 < width.wrappedValue ? " · 已适应窗口" : "") + (relatedHint.isEmpty || brief ? "" : " · " + relatedHint))
                             .padding(.top, 2).font(.system(size: 12)).foregroundStyle(Theme.muted)
                     }
                 }
@@ -65,13 +86,15 @@ struct ReadingPanel: View {
             }
         }
         .background(Theme.sidebar)
-        .fileImporter(isPresented: $importing, allowedContentTypes: ["ttf", "otf"].compactMap { UTType(filenameExtension: $0) }) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: ReaderPreferences.fontExtensions.compactMap { UTType(filenameExtension: $0) }) { result in
             do {
                 imported = try prefs.addFont(result.get())
                 message = prefs.faces.first(where: { $0.id == imported })?.label ?? ""
             } catch {
+                let failure = error as NSError
+                if failure.domain == NSCocoaErrorDomain && failure.code == CocoaError.userCancelled.rawValue { return }
                 imported = nil
-                message = "未能读取字体，请选择解压后的 TTF 或 OTF 文件。"
+                message = "导入失败。请检查字体格式和大小，或改用系统可解析的 TTF、OTF 文件。"
             }
         }
     }
@@ -163,29 +186,47 @@ struct ReadingPanel: View {
 
     @ViewBuilder private var fontLibrary: some View {
         Text("从文件试用").font(.headline)
-        Text("仅在本次运行中加载，不上传，也不安装到系统。").foregroundStyle(Theme.muted)
-        Button("选择字体文件…") { importing = true }
+        Text("支持 TTF、OTF、WOFF、WOFF2，文件和声明的解压大小均限 32 MiB。字体仅在本次运行中使用。").foregroundStyle(Theme.muted)
+        Button { importing = true } label: {
+            Text("选择字体文件…")
+                .frame(maxWidth: .infinity, minHeight: 35)
+                .contentShape(Rectangle())
+                .background(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.rule))
+        }.buttonStyle(.plain)
         if !message.isEmpty { Text(message) }
         if let imported {
             HStack {
-                Button("用作标题") { prefs.layout.heading = imported; fonts = false }
-                Button("用作正文") { prefs.layout.body = imported; fonts = false }
+                Button("用作标题") { prefs.setHeading(imported); fonts = false }
+                Button("用作正文") { prefs.setBody(imported); fonts = false }
             }
         }
         Divider()
         Text("开源字体").font(.headline)
         Text("在发布页下载并解压，再选择字体文件。").foregroundStyle(Theme.muted)
-        ForEach(Self.downloads, id: \.1) { title, repo in
-            if let url = URL(string: "https://github.com/\(repo)/releases") {
-                Link(destination: url) { Label(title, systemImage: "arrow.up.right") }
-            }
+        ForEach(Self.downloads, id: \.repo) { font in
+            VStack(alignment: .leading, spacing: 5) {
+                if let url = URL(string: "https://github.com/\(font.repo)/releases") {
+                    Link(destination: url) { Text(font.title + " ↗").fontWeight(.semibold) }
+                        .foregroundStyle(prefs.accent)
+                        .disabled(!ReaderPreferences.allowsBrowser)
+                }
+                Text(font.description).font(.system(size: 12)).foregroundStyle(Theme.muted)
+            }.padding(.vertical, 5)
         }
+        Divider()
+        Text("系统字体").font(.headline)
+        Text("可用字体会出现在标题和正文菜单里。").foregroundStyle(Theme.muted)
+        Text(prefs.faces.filter { $0.id != "system" && prefs.trialFonts[$0.id] == nil }
+            .map(\.label).joined(separator: "、"))
+            .font(.system(size: 12)).foregroundStyle(Theme.muted)
     }
 
-    private static let downloads = [
-        ("霞鹜文楷屏幕阅读版", "lxgw/LxgwWenKai-Screen"), ("思源宋体", "adobe-fonts/source-han-serif"),
-        ("朱雀仿宋", "TrionesType/zhuque"), ("霞鹜文楷（已内置）", "lxgw/LxgwWenKai"),
-        ("思源黑体（已内置）", "adobe-fonts/source-han-sans")
+    private static let downloads: [(title: String, repo: String, description: String)] = [
+        ("霞鹜文楷屏幕阅读版", "lxgw/LxgwWenKai-Screen", "笔画稍厚，适合小字号"),
+        ("思源宋体", "adobe-fonts/source-han-serif", "字重丰富，适合篇名与长文"),
+        ("朱雀仿宋", "TrionesType/zhuque", "字形修长，适合散文与随笔"),
+        ("霞鹜文楷", "lxgw/LxgwWenKai", "已内置试排字体，发布页提供完整字体"),
+        ("思源黑体", "adobe-fonts/source-han-sans", "已内置试排字体，发布页提供完整字体")
     ]
 }
 
@@ -211,7 +252,7 @@ private struct ReadingRange: View {
 
     private var track: some View {
         let span = bounds.upperBound - bounds.lowerBound
-        let fraction = (value - bounds.lowerBound) / span
+        let fraction = min(1, max(0, (value - bounds.lowerBound) / span))
         return GeometryReader { geo in
             let travel = max(1, geo.size.width - 18)
             ZStack(alignment: .leading) {
@@ -261,7 +302,9 @@ private struct ReadingRange: View {
                             draft = formatted
                         }
                     }
-                    .onChange(of: value, initial: true) { _, _ in draft = formatted }
+                    .onChange(of: value, initial: true) { _, _ in
+                        if !editing { draft = formatted }
+                    }
                 Text(step < 1 ? "倍" : "点").font(.system(size: 12)).foregroundStyle(Theme.muted)
             }
             .padding(.horizontal, 5).frame(width: 54, height: 27)

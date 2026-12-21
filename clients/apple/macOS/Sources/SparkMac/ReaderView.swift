@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct ReaderView: View {
@@ -25,13 +26,17 @@ struct ReaderView: View {
     }
 
     var body: some View {
+        let night = style.sheet == "深色" || (style.sheet == "跟随" && scheme == .dark)
+        let paper = Color(nsColor: ReaderSurface.color(style.sheet, night: night, palette: prefs.palette))
         GeometryReader { geometry in
-            let side = !suggestions.isEmpty && geometry.size.width >= style.width + 354
-            let placement = suggestions.isEmpty ? "" : side ? "推荐在右侧" : "推荐在文末"
+            let items = suggestions.map { PeriodicReview.Related(item: $0, reason: reason($0)) }
+            let rail = ReaderRecommendations.railWidth(geometry.size.width, textWidth: style.width, count: items.count)
+            let column = ReaderSurface.columnWidth(geometry.size.width, textWidth: style.width, rail: rail)
+            let placement = items.isEmpty ? "" : rail > 0 ? "推荐在右侧" : "推荐在文末"
             HStack(alignment: .top, spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: style.gap * style.size) {
-                        header.padding(.top, 44).id(-1)
+                        header.padding(.top, ReaderSurface.topInset(column)).id(-1)
                         if isBrief {
                             ForEach(BriefStory.items.indices, id: \.self) { index in
                                 BriefSection(workspace: workspace, index: index, assistantName: assistantName).id(index)
@@ -66,22 +71,26 @@ struct ReaderView: View {
                                 Button(source.title) { workspace.open(source) }.buttonStyle(.link)
                             }
                         }
-                        if !side && !suggestions.isEmpty {
+                        if rail == 0 && !items.isEmpty {
                             Divider()
-                            recommendations
+                            ReaderRecommendations(workspace: workspace, items: items)
                         }
                     }
                     .scrollTargetLayout()
                     .textSelection(.enabled)
                     .frame(maxWidth: style.width, alignment: .leading)
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { textWidth = $0 }
-                    .padding(.horizontal, geometry.size.width >= 754 ? 44 : 26)
+                    .padding(.horizontal, ReaderSurface.horizontalInset(column))
                     .padding(.bottom, 180)
                     .frame(maxWidth: .infinity)
                 }
                 .scrollPosition(id: $visibleParagraph, anchor: .top)
                 .onScrollPhaseChange { old, new, context in
                     guard new == .idle, old == .interacting || old == .decelerating else { return }
+                    if isBrief {
+                        if let visibleParagraph { workspace.readPositions[article.id] = visibleParagraph }
+                        return
+                    }
                     let geometry = context.geometry
                     let offset = max(0, geometry.contentOffset.y)
                     let extent = max(1, geometry.contentSize.height - geometry.containerSize.height)
@@ -89,20 +98,19 @@ struct ReaderView: View {
                                             percent: offset >= extent - 1 ? 100 : Int(offset / extent * 100))
                 }
                 .scrollIndicators(.never)
-                if side {
-                    ScrollView {
-                        recommendations.padding(.leading, 25).padding(.trailing, 28).padding(.top, 5)
-                            .overlay(alignment: .leading) { Rectangle().fill(Theme.rule).frame(width: 1) }
-                    }
-                        .frame(width: min(310, geometry.size.width - style.width - 88))
-                        .padding(.vertical, 44)
+                .frame(width: column, height: geometry.size.height)
+                if rail > 0 {
+                    ReaderRecommendations(workspace: workspace, items: items)
+                        .rail(width: rail, height: geometry.size.height, topInset: ReaderSurface.topInset(column))
+                        .background(paper)
                 }
             }
+            .frame(maxWidth: .infinity)
             .onChange(of: placement, initial: true) { _, hint in relatedHint = hint }
         }
-        .background(style.background)
+        .background(paper)
         .foregroundStyle(Theme.ink)
-        .environment(\.colorScheme, style.sheet == "跟随" ? scheme : style.sheet == "深色" ? .dark : .light)
+        .environment(\.colorScheme, night ? .dark : .light)
         .onAppear {
             visibleParagraph = workspace.route.paragraph ?? workspace.readPositions[article.id] ?? -1
         }
@@ -181,8 +189,68 @@ struct ReaderView: View {
         default: return item.summary
         }
     }
+}
 
-    private var recommendations: some View {
+enum ReaderSurface {
+    static func paper(_ sheet: String, night: Bool, palette: AppPalette = .cloud) -> String {
+        if night { return "#202227" }
+        switch sheet {
+        case "跟随": return palette.hex(palette.paper)
+        case "纯白": return "#FFFFFF"
+        case "暖纸": return "#F5E8CF"
+        default: return "#F0EEE9"
+        }
+    }
+
+    static func color(_ sheet: String, night: Bool, palette: AppPalette = .cloud) -> NSColor {
+        let rgb = UInt32(paper(sheet, night: night, palette: palette).dropFirst(), radix: 16) ?? 0xF0EEE9
+        return NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255,
+                       green: CGFloat((rgb >> 8) & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1)
+    }
+
+    static func horizontalInset(_ column: CGFloat) -> CGFloat {
+        column >= 720 ? 44 : column > 540 ? 35 : 19
+    }
+
+    static func topInset(_ column: CGFloat) -> CGFloat {
+        column > 540 ? 44 : 26
+    }
+
+    static func columnWidth(_ available: CGFloat, textWidth: CGFloat, rail: CGFloat) -> CGFloat {
+        rail > 0 ? min(available - rail, textWidth + 88) : available
+    }
+}
+
+struct ReaderRecommendations: View {
+    let workspace: Workspace
+    let items: [PeriodicReview.Related]
+    @Environment(ReaderPreferences.self) private var prefs
+
+    static func fitsBesideArticle(_ available: CGFloat, textWidth: CGFloat) -> Bool {
+        available >= textWidth + 354
+    }
+
+    static func sideWidth(_ available: CGFloat, textWidth: CGFloat) -> CGFloat {
+        min(310, available - textWidth - 88)
+    }
+
+    static func railWidth(_ available: CGFloat, textWidth: CGFloat, count: Int) -> CGFloat {
+        guard count > 0, fitsBesideArticle(available, textWidth: textWidth) else { return 0 }
+        return sideWidth(available, textWidth: textWidth)
+    }
+
+    func rail(width: CGFloat, height: CGFloat, topInset: CGFloat) -> some View {
+        ScrollView {
+            self.padding(.leading, 25).padding(.trailing, 28)
+                .overlay(alignment: .leading) { Rectangle().fill(Theme.rule).frame(width: 1) }
+                .padding(.vertical, topInset)
+        }
+        .scrollIndicators(.never)
+        .frame(width: width, height: height)
+        .scrollContentBackground(.hidden)
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Text("相关阅读").font(.system(size: 16, weight: .bold)).tracking(0.48)
@@ -190,26 +258,27 @@ struct ReaderView: View {
                 Button("收起相关阅读", systemImage: "xmark") { prefs.layout.related = false }
                     .buttonStyle(.plain).labelStyle(.iconOnly)
             }
-            ForEach(suggestions) { item in
+            ForEach(items) { entry in
+                let item = entry.item
                 let saved = workspace.later.contains(item.id)
                 ZStack(alignment: .topTrailing) {
                     Button { workspace.open(item) } label: {
                         VStack(alignment: .leading, spacing: 7) {
                             Text(item.kind + "　·　" + item.source).font(.system(size: 12)).foregroundStyle(prefs.accent).padding(.trailing, 25).frame(minHeight: 20.4)
                             Text(item.title).font(.system(size: 15, weight: .bold)).lineSpacing(5).frame(minHeight: 23.25)
-                            Text(reason(item)).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                            Text(entry.reason).font(.system(size: 13)).foregroundStyle(Theme.muted)
                                 .lineSpacing(6).lineLimit(2).frame(minHeight: 22).offset(y: 3)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
                     }.buttonStyle(.plain)
                     Button {
-                        if saved { workspace.later.remove(item.id) } else { workspace.later.insert(item.id) }
+                        workspace.toggleFlag(item, star: false)
                     } label: {
                         Image(systemName: saved ? "bookmark.fill" : "bookmark")
                             .foregroundStyle(saved ? prefs.signal : Theme.muted).frame(width: 26, height: 26)
                     }.buttonStyle(.plain).accessibilityLabel((saved ? "移出稍后再读，" : "稍后再读，") + item.title)
                 }.padding(.vertical, 5).offset(y: 4)
-                if item.id != suggestions.last?.id { Divider() }
+                if item.id != items.last?.id { Divider() }
             }
         }
     }

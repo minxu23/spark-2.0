@@ -10,22 +10,37 @@ import SparkIngestion
     init(_ location: LibraryLocation) { self.location = location }
 
     func permits(_ candidate: LibraryLocation) -> Bool {
-        active && candidate == location && (try? LibraryLocation(location.folder)) == location
+        active && !ServiceExit.isQuitting && candidate == location && (try? LibraryLocation(location.folder)) == location
     }
 
     func close() { active = false }
+
+    func resume() { active = true }
 }
 
 extension LibraryJobs {
+    var hasServiceWork: Bool { busy || task != nil || translation.running }
+
     func accepts(_ location: LibraryLocation) -> Bool {
-        !busy && service.permits(location)
+        !hasServiceWork && service.permits(location)
     }
 
     func stopService() {
-        translation.stop()
-        translation = TranslationTask()
         service.close()
         task?.cancel()
+        translation.stop()
+    }
+
+    func waitForServiceStop() async {
+        let collection = task
+        await translation.waitForStop()
+        await collection?.value
+        // Some callers own their own task and expose only the busy flag.
+        while busy {
+            await withCheckedContinuation { continuation in
+                withObservationTracking { _ = busy } onChange: { continuation.resume() }
+            }
+        }
     }
 }
 
@@ -33,6 +48,8 @@ struct TranslatedTurn: Identifiable, Sendable {
     let id: Int
     let original: String
     let translation: String
+
+    var hasText: Bool { translation.contains { !$0.isWhitespace } }
 }
 
 extension EpisodeNotes {
@@ -41,20 +58,24 @@ extension EpisodeNotes {
     func translated(resume: [TranslatedTurn] = [],
                     checkpoint: (TranslatedTurn) async throws -> Void = { _ in },
                     using generate: (String) async throws -> String) async throws -> [TranslatedTurn] {
+        let parts = translationParts
         var pairs = [TranslatedTurn]()
-        for (index, part) in translationParts.enumerated() {
+        for (index, part) in parts.enumerated() {
             try Task.checkCancellation()
-            if index < resume.count, resume[index].original == part {
-                pairs.append(resume[index])
-                continue
-            }
+            guard index < resume.count, resume[index].id == index,
+                  resume[index].original.utf8.elementsEqual(part.utf8), resume[index].hasText else { break }
+            pairs.append(resume[index])
+        }
+        for (index, part) in parts.enumerated().dropFirst(pairs.count) {
+            try Task.checkCancellation()
             let text = try await generate(part).trimmingCharacters(in: .whitespacesAndNewlines)
             try Task.checkCancellation()
-            guard !text.isEmpty else { throw LibraryIssue.noReadableFiles }
+            guard !text.isEmpty else { throw LibraryWriter.Failure("本机模型未返回完整译文，可以从已保存的段落继续。") }
             let pair = TranslatedTurn(id: index, original: part, translation: text)
-            pairs.append(pair)
             try await checkpoint(pair)
+            pairs.append(pair)
         }
+        try Task.checkCancellation()
         return pairs
     }
 }

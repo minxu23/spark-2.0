@@ -2,20 +2,26 @@
 import base64
 import binascii
 import hashlib
+import unicodedata
+
 from .workspace import require, string
 
 
-def save(db, doc, items):
+def validated_rows(doc, items):
     require(type(items) is list and len(items) <= 32)
     seen = set()
+    rows = []
     total = 0
-    db.execute("DELETE FROM assets WHERE doc=?", (doc,))
     for item in items:
         require(type(item) is dict and set(item) == {"name", "data", "sha256"})
         name = string(item, "name", 180)
-        require(not name.startswith(".") and not any(x in name for x in ("/", "\\", ":", "\0")))
-        require(name.casefold() not in seen)
-        seen.add(name.casefold())
+        require(not name.startswith(".") and not any(char in name for char in "/\\:"))
+        require(not any(unicodedata.category(char) in ("Cc", "Cf", "Cs") for char in name))
+        # Match Spark's private-file name comparison while retaining the submitted spelling.
+        key = unicodedata.normalize("NFC", unicodedata.normalize("NFD", name).casefold())
+        require(key not in seen)
+        seen.add(key)
+        require(type(item["sha256"]) is str)
         try:
             raw = base64.b64decode(string(item, "data", 6_000_000), validate=True)
         except (binascii.Error, ValueError):
@@ -24,9 +30,22 @@ def save(db, doc, items):
         require(total <= 4 * 1024 * 1024, 413, "attachment_limit")
         digest = hashlib.sha256(raw).hexdigest()
         require(item["sha256"] == digest, 400, "checksum_mismatch")
-        db.execute("INSERT INTO assets VALUES(?,?,?,?)", (doc, name, raw, digest))
+        rows.append((doc, name, raw, digest))
+
+    return rows
+
+
+def save(db, doc, items):
+    rows = validated_rows(doc, items)
+    db.execute("DELETE FROM assets WHERE doc=?", (doc,))
+    db.executemany("INSERT INTO assets VALUES(?,?,?,?)", rows)
 
 
 def read(db, doc):
-    return [dict(name=row["name"], data=base64.b64encode(row["body"]).decode(), sha256=row["digest"])
-            for row in db.execute("SELECT * FROM assets WHERE doc=? ORDER BY name", (doc,))]
+    attachments = []
+    for row in db.execute("SELECT name, body, digest FROM assets WHERE doc=? ORDER BY name", (doc,)):
+        raw, digest = row["body"], row["digest"]
+        require(type(raw) is bytes and hashlib.sha256(raw).hexdigest() == digest,
+                500, "attachment_corrupt")
+        attachments.append(dict(name=row["name"], data=base64.b64encode(raw).decode(), sha256=digest))
+    return attachments

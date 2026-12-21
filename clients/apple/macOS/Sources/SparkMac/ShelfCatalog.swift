@@ -4,11 +4,13 @@ import Observation
 struct ShelfMetadata: Sendable, Codable {
     var author = "", venue = "", year = "", subject = "", series = "", speaker = "", format = ""
     var transcriptFor="", reportState="", reportType=""
+    var transcriptAudioPath: String?, transcriptAudioSHA256: String?, transcriptAudioRevision: String?
     var episodeURL: URL?
     var fingerprint=""
     var feedID="",feedSource=""
     var seconds = 0
     var audio = "", cover = ""
+    var eventDate: Date?
     var published: Date?
     var collected: Date?
     init(_ meta:[String:String] = [:]) {
@@ -22,8 +24,11 @@ struct ShelfMetadata: Sendable, Codable {
         }
         fingerprint=first("spark_feed_id")
         feedSource=first("source_url")
-        feedID=first("video_id","youtube_id","guid","episode_id")
+        feedID=first("video_id","youtube_id","guid","episode_id","spark_subscription_key")
         transcriptFor=first("transcript_for")
+        transcriptAudioPath=meta["transcript_audio_path"]
+        transcriptAudioSHA256=meta["transcript_audio_sha256"]
+        transcriptAudioRevision=meta["transcript_audio_revision"]
         reportState=first("status","状态")
         reportType=first("report_type","类型")
         author = first("authors","author","作者")
@@ -44,6 +49,7 @@ struct ShelfMetadata: Sendable, Codable {
         let parts = first("duration","duration_seconds","时长").split(separator:":")
         let duration = parts.reduce(0.0) { $0*60 + (Double($1) ?? 0) }
         if duration > 0 && duration < 864000 { seconds = Int(duration) }
+        eventDate = Article.contentDate(["date":first("event_date","事件日期")],"")
         published = Article.contentDate(["date":first("published","published_at","date","播出")],"")
         collected = Article.contentDate(["date":first("captured","captured_at","clipped_at","created_at")],"")
     }
@@ -56,33 +62,39 @@ struct ShelfMetadata: Sendable, Codable {
         if feedID.isEmpty {feedID=other.feedID}
         episodeURL = episodeURL ?? other.episodeURL
         if seconds == 0 { seconds = other.seconds }
+        eventDate = eventDate ?? other.eventDate
         published = published ?? other.published
         collected = collected ?? other.collected
     }
 }
 
 extension Article {
-    var shelfSubject:String { [meta.subject,tags.first ?? ""].first { !$0.isEmpty } ?? "未分组" }
+    var shelfSubject:String {
+        if let subject = [meta.subject, tags.first ?? ""].first(where: { !$0.isEmpty }) { return subject }
+        if kind == "会议" {
+            let track = Meeting.Classification(self).track
+            if !track.isEmpty { return track }
+        }
+        return "未分组"
+    }
     var showName:String {
         if !meta.series.isEmpty { return meta.series }
         let path = source.split(separator:"/")
         if let i = path.firstIndex(of:"播客"), i+1 < path.count { return String(path[i+1]) }
         return source
     }
-    var seriesName:String {
-        if !meta.series.isEmpty { return meta.series }
-        let raw = Meeting.name(self)
-        let stripped = raw.replacing(/\b20\d{2}\b/,with:"").trimmingCharacters(in:CharacterSet(charactersIn:" ·-_/()（）"))
-        return stripped.isEmpty ? raw : stripped
+    var seriesName:String { Meeting.Classification(self).series }
+    var eventYear:String { Meeting.Classification(self).year }
+    var edition:String {
+        let meeting = Meeting.Classification(self)
+        return [meeting.series,meeting.year].filter { !$0.isEmpty }.joined(separator:" · ")
     }
-    var eventYear:String {
-        let name = Meeting.name(self)
-        if let match = name.firstMatch(of:/\b20\d\d\b/) { return String(match.0) }
-        return meta.year
-    }
-    var edition:String { [seriesName,eventYear].filter { !$0.isEmpty }.joined(separator:" · ") }
     func shelfMatch(_ q:String) -> Bool {
-        let fields = [title,source,summary,meta.author,meta.venue,meta.year,meta.speaker,meta.series,meta.subject,meta.format,remark]+tags+tagAliases
+        var fields = [title,source,summary,meta.author,meta.venue,meta.year,meta.speaker,meta.series,meta.subject,meta.format,remark]+tags+tagAliases
+        if kind == "会议" {
+            let meeting = Meeting.Classification(self)
+            fields += [meeting.name, meeting.series, meeting.year, meeting.track]
+        }
         let text = fields.joined(separator:" ").lowercased()
         let query = q.lowercased()
         if text.replacingOccurrences(of:" ",with:"").contains(query.replacingOccurrences(of:" ",with:"")) { return true }
@@ -145,13 +157,48 @@ private extension Character {
         refresh(local.articles)
         audio.restore(local.articles.filter { $0.kind == "播客" && $0.track(local) != nil })
     }
-    func featuredEpisode(_ items:[Article],library:LocalLibrary?,history:[String],spots:[String:ReadingSpot]) -> Article? {
-        if let id=audio.active, let x=items.first(where:{$0.id==id}), x.track(library) != nil { return x }
-        if let x=items.first(where:{$0.track(library) != nil}) { return x }
-        for id in history where spots[id]?.canResume == true {
-            if let item=items.first(where:{$0.id==id}) { return item }
+    enum PodcastLead {
+        case playing(Article)
+        case reading(Article)
+        case listen(Article, resuming: Bool)
+        case latest(Article)
+
+        var article: Article {
+            switch self {
+            case .playing(let article), .reading(let article), .listen(let article, _), .latest(let article):
+                return article
+            }
         }
-        return items.first
+
+        var heading: String {
+            switch self {
+            case .playing: return "正在播放"
+            case .reading: return "接着读"
+            case .listen(_, let resuming): return resuming ? "接着听" : "开始收听"
+            case .latest: return "最新一期"
+            }
+        }
+    }
+
+    func podcastLead(_ items:[Article],library:LocalLibrary?,history:[String],spots:[String:ReadingSpot]) -> PodcastLead? {
+        if audio.playing, let id = audio.active, let item = items.first(where: { $0.id == id }),
+           item.track(library) != nil {
+            return .playing(item)
+        }
+        for id in history where spots[id]?.canResume == true {
+            if let item = items.first(where: { $0.id == id }) { return .reading(item) }
+        }
+        if let item = items.first(where: { spots[$0.id]?.canResume == true }) {
+            return .reading(item)
+        }
+        if let item = items.first(where: { $0.track(library) != nil }) {
+            return .listen(item, resuming: audio.elapsed(item) > 0)
+        }
+        return items.first.map { .latest($0) }
+    }
+
+    func featuredEpisode(_ items:[Article],library:LocalLibrary?,history:[String],spots:[String:ReadingSpot]) -> Article? {
+        podcastLead(items, library: library, history: history, spots: spots)?.article
     }
     func refresh(_ items:[Article]) {
         var counters:[String:Int] = [:]
@@ -233,11 +280,23 @@ extension Workspace {
         item.hasNotes || !item.remark.isEmpty || item.documents.contains { journal?.annotated($0.path) == true }
     }
     var categoryItems:[Article] {
-        articles.filter { jobs?.organization.entries[$0.id]?.folded != true && $0.kind == libraryScope && (place=="全部" || $0.place==place) && (ownership=="全部" || $0.ownership==ownership) }
+        let filtered=articles.filter { jobs?.organization.entries[$0.id]?.folded != true && $0.kind == libraryScope && (place=="全部" || $0.place==place) && (ownership=="全部" || $0.ownership==ownership) }
+        guard libraryScope=="信息",let jobs else {return filtered}
+        let groups=Dictionary(grouping:jobs.subscriptions.filter{$0.kind=="信息"},by:\.title)
+        return filtered.map { item in
+            var copy=item
+            if let matches=groups[item.source],matches.count==1,let feed=matches.first,feed.legacyGroup != nil {
+                copy.meta.subject=feed.groupName
+            }
+            return copy
+        }
     }
 }
 
 
 extension ReadingSpot {
-    var canResume: Bool { (percent ?? 0) > 0 && (percent ?? 0) < 100 }
+    var canResume: Bool {
+        if let percent { return percent > 0 && percent < 100 }
+        return imported && block > 0
+    }
 }

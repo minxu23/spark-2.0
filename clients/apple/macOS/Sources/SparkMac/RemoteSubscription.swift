@@ -1,0 +1,348 @@
+import Foundation
+
+extension ServiceConnection.Info {
+  var canAutomateSubscriptions: Bool {
+    canSubscribe && subscriptionAutomation == true
+  }
+
+  var canSubscribe: Bool {
+    subscriptionSources == true && !paired && ["owner", "member"].contains(role)
+  }
+}
+
+struct RemoteSubscription: Decodable, Sendable {
+  struct Source: Decodable, Identifiable, Sendable {
+    let id, name, kind, url, group, error: String
+    let revision, checked: Int
+    var interval, nextCheck, automationRevision, lastQueued: Int?
+    var autoCollect: Bool?
+    var lastRun: String?
+
+    var isFormal: Bool { !id.hasPrefix("single-") }
+  }
+  struct Item: Decodable, Identifiable, Sendable {
+    let id, source, title, url, published, video, state, job, document: String
+    var actionable: Bool { ["failed", "new", "backlog", "unknown"].contains(state) }
+  }
+  let sources: [Source]
+  let items: [Item]
+  let version, service: String
+  var episode: Bool
+
+  struct Section: Identifiable {
+    let source: Source
+    var id: String { source.id }
+    let ready: [Item]
+    let other: [Item]
+  }
+
+  func selectable(_ item: Item) -> Bool {
+    item.actionable && item.job.isEmpty && (episode || item.video.isEmpty)
+  }
+
+  func sections(_ sources: [Source], visible: [Item], filtered: Bool) -> [Section] {
+    let rows = Dictionary(grouping: visible, by: \.source)
+    var first = [Section]()
+    var rest = [Section]()
+    for source in sources {
+      let items = rows[source.id] ?? []
+      if filtered && items.isEmpty { continue }
+      let section = Section(
+        source: source, ready: items.filter(selectable),
+        other: items.filter { !selectable($0) })
+      if section.ready.isEmpty { rest.append(section) } else { first.append(section) }
+    }
+    return first + rest
+  }
+
+  struct Preview: Decodable, Sendable {
+    struct Group: Decodable, Sendable {
+      let source: String
+      let count: Int
+    }
+    let plan, service, model: String
+    let groups: [Group]
+    let count: Int
+    let expectedCalls: Int?
+    let paidModel: Bool?
+    let modelCost, audioUploadBytes: Int?
+    let result: String?
+
+    func permits(videos: Int) -> Bool {
+      if videos == 0 { return (expectedCalls ?? 0) == 0 }
+      return expectedCalls == videos && remaining >= Double(videos) && remaining.rounded() == remaining
+        && paidModel == false && modelCost == 0 && audioUploadBytes == 0 && result == "private"
+    }
+    let remaining: Double
+    let allowAudio: Bool
+  }
+  struct Saved: Decodable, Sendable { let plan: String }
+  struct Result: Decodable, Sendable {
+    struct Job: Decodable, Sendable { let id, state: String }
+    let jobs: [Job]
+    let documents: [String]
+    let failed: [String]?
+  }
+  enum Action { case select, ignore, restore }
+  struct Choices {
+    private(set) var actions = [String: Action]()
+    var audio = false
+
+    mutating func set(_ item: Item, _ action: Action, _ enabled: Bool, episode: Bool) {
+      if !enabled {
+        if actions[item.id] == action { actions[item.id] = nil }
+        return
+      }
+      guard action == .restore ? item.state == "ignored" : item.actionable else { return }
+      guard action != .select || (item.job.isEmpty && (episode || item.video.isEmpty)) else { return }
+      actions[item.id] = action
+    }
+
+    mutating func reconcile(_ box: RemoteSubscription) {
+      let old = actions
+      actions.removeAll()
+      for item in box.items {
+        if let action = old[item.id] { set(item, action, true, episode: box.episode) }
+      }
+    }
+
+    func ids(_ action: Action) -> [String] {
+      actions.filter { $0.value == action }.keys.sorted()
+    }
+  }
+}
+
+@MainActor @Observable
+final class RemoteSubscriptionModel {
+  typealias Box = RemoteSubscription
+  var inbox: Box?
+  private(set) var canAutomate = false
+  private var episodeQuota: Int?
+  private(set) var canAutoCollect = false
+  var choices = Box.Choices() {
+    didSet {
+      preview = nil
+      saved = nil
+    }
+  }
+  var preview: Box.Preview?
+  var saved: String?
+  var result: Box.Result?
+  var notice = ""
+  var busy = false
+  var detail = ""
+  var name = ""
+  var group = ""
+  var address = ""
+  var kind = "info"
+  var editing: Box.Source?
+  var pending: Box.Source?
+  var importing = false
+  var batch = ""
+  private var work: Task<Void, Never>?
+  private var generation = UUID()
+
+  func clearForm() {
+    name = ""
+    group = ""
+    address = ""
+    editing = nil
+    importing = false
+    batch = ""
+  }
+
+  func reset() {
+    generation = UUID()
+    work?.cancel()
+    work = nil
+    busy = false
+    inbox = nil
+    canAutomate = false
+    episodeQuota = nil
+    canAutoCollect = false
+    choices = .init()
+    result = nil
+    pending = nil
+    detail = ""
+    clearForm()
+    notice = ""
+  }
+
+  // Hide private data during a network outage. Only a verified reload can reveal the draft.
+  func suspend(_ error: Error) {
+    let code = (error as? ServiceConnection.Failure)?.code
+    if code == 401 || code == 403 {
+      reset()
+      notice = "订阅权限已失效，请重新连接。"
+      return
+    }
+    generation = UUID()
+    work?.cancel()
+    work = nil
+    busy = false
+    inbox = nil
+    canAutomate = false
+    episodeQuota = nil
+    canAutoCollect = false
+    pending = nil
+    detail = ""
+    preview = nil
+    saved = nil
+    notice = "无法核实订阅权限，请刷新。"
+  }
+
+  func verify(_ link: ServiceLink) async throws {
+    let info = try await link.api.capabilities()
+    guard info.canSubscribe, info.workspace.utf8.elementsEqual(link.info.workspace.utf8),
+      info.member.utf8.elementsEqual(link.info.member.utf8), info.service == link.info.service
+    else { throw ServiceConnection.Failure(code: 403) }
+    try Task.checkCancellation()
+    canAutomate = info.canAutomateSubscriptions
+    episodeQuota = info.canRunEpisodes ? info.remaining : nil
+    canAutoCollect = canAutomate && info.canRunEpisodes
+  }
+
+  func run(_ link: ServiceLink, _ action: @escaping @MainActor () async throws -> Void) {
+    guard !busy else { return }
+    busy = true
+    notice = ""
+    let stamp = generation
+    work = Task {
+      defer {
+        if stamp == generation {
+          busy = false
+          work = nil
+        }
+      }
+      var verified = false
+      do {
+        try Task.checkCancellation()
+        try await verify(link)
+        verified = true
+        try Task.checkCancellation()
+        try await action()
+      } catch {
+        guard generation == stamp else { return }
+        let code = (error as? ServiceConnection.Failure)?.code
+        if !verified || code == 401 || code == 403 {
+          suspend(error)
+          return
+        }
+        preview = nil
+        saved = nil
+        if code == 404 || code == 409 || (error as? URLError)?.code == .timedOut {
+          do { try await load(link) } catch {
+            guard generation == stamp else { return }
+            suspend(error)
+            return
+          }
+          notice = "来源可能重复、版本变化或请求超时。请核对最新清单再操作。"
+        } else {
+          notice = code == 400 ? "请检查输入。" : "请求失败，请刷新清单核对结果。"
+        }
+      }
+    }
+  }
+
+  func load(_ link: ServiceLink, check: [String]? = nil) async throws {
+    let box: Box
+    if let check, !check.isEmpty {
+      var latest: Box?
+      for start in stride(from: 0, to: check.count, by: 6) {
+        try Task.checkCancellation()
+        let batch = Array(check[start..<min(start + 6,check.count)])
+        let response: Box = try await link.api.call("subscription_check", ["ids": batch])
+        guard response.service == link.info.service else { throw ServiceConnection.Failure(code:403) }
+        latest = response
+      }
+      guard let latest else { throw ServiceConnection.Failure(code:400) }
+      box = latest
+    } else {
+      box = try await link.api.call("subscription_inbox")
+    }
+    try apply(box, from: link)
+  }
+
+  func schedule(_ draft: RemoteScheduleDraft, on link: ServiceLink, confirmed: Bool) async throws {
+    guard canAutomate else {
+      notice = "当前服务未开放自动更新设置。"
+      return
+    }
+    guard !draft.autoCollect || canAutoCollect else {
+      notice = "当前服务未开放自动加工。"
+      return
+    }
+    guard let source = inbox?.sources.first(where: { $0.id == draft.id }),
+      source.automationRevision == draft.revision else { throw ServiceConnection.Failure(code: 409) }
+    let updated = try await link.api.scheduleSubscription(draft, source: source, confirmed: confirmed)
+    try apply(updated, from: link)
+    notice = "自动更新设置已保存。"
+  }
+
+  private func apply(_ box: Box, from link: ServiceLink) throws {
+    try Task.checkCancellation()
+    guard box.service == link.info.service else { throw ServiceConnection.Failure(code: 403) }
+    var box = box
+    box.episode = box.episode && episodeQuota != nil
+    choices.reconcile(box)
+    inbox = box
+  }
+
+  func plan(_ link: ServiceLink, box: Box) async throws {
+    let selected = choices.ids(.select)
+    let audio =
+      choices.audio && box.items.contains { !$0.video.isEmpty && choices.actions[$0.id] == .select }
+    let value: Box.Preview = try await link.api.call(
+      "subscription_plan",
+      [
+        "version": box.version, "selected": selected, "ignore": choices.ids(.ignore),
+        "restore": choices.ids(.restore), "allowAudio": audio,
+      ])
+    let videos = box.items.filter { !$0.video.isEmpty && choices.actions[$0.id] == .select }.count
+    guard value.permits(videos: videos), videos <= (episodeQuota ?? 0),
+      value.service == box.service, value.allowAudio == audio, value.count == selected.count,
+      !value.plan.isEmpty
+    else { throw ServiceConnection.Failure(code: 409) }
+    preview = value
+  }
+
+  func confirm(_ link: ServiceLink) async throws {
+    guard let preview, saved == nil else { return }
+    guard (preview.expectedCalls ?? 0) <= (episodeQuota ?? 0) else { throw ServiceConnection.Failure(code: 409) }
+    let receipt: Box.Saved = try await link.api.call("subscription_confirm", ["plan": preview.plan])
+    guard receipt.plan == preview.plan else { throw ServiceConnection.Failure(code: 409) }
+    saved = receipt.plan
+    if preview.count == 0 {
+      choices = .init()
+      try await load(link)
+    }
+    notice = "计划已保存，尚未启动处理。"
+  }
+
+  func retryFailed() {
+    guard let inbox, let failed = result?.failed else { return }
+    let ids = Set(failed)
+    var draft = choices
+    var count = 0
+    for item in inbox.items where ids.contains(item.id) && inbox.selectable(item) {
+      guard draft.actions[item.id] != .ignore else { continue }
+      draft.set(item, .select, true, episode: inbox.episode)
+      count += 1
+    }
+    if count > 0 {
+      choices = draft
+      notice = "已选中 \(count) 条失败项，请核对全部选择后重新预览。"
+    } else {
+      notice = "暂无可重试项，请刷新清单或检查忽略记录。"
+    }
+  }
+
+  func start(_ link: ServiceLink) async throws {
+    guard let saved, let preview, preview.count > 0 else { return }
+    guard (preview.expectedCalls ?? 0) <= (episodeQuota ?? 0) else { throw ServiceConnection.Failure(code: 409) }
+    self.saved = nil
+    result = try await link.api.call("subscription_start", ["plan": saved]) as Box.Result
+    choices = .init()
+    try await load(link)
+  }
+}

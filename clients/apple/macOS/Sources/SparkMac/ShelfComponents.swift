@@ -5,6 +5,7 @@ struct SectionTabs: View {
     let categories: [String]
     @Binding var choice: String
     var inset: CGFloat = 10
+    var publicSceneIDs: [String: String] = [:]
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: inset == 12 ? 5 : 4) {
@@ -23,6 +24,7 @@ struct SectionTabs: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(on ? .isSelected : [])
+                    .publicSceneIdentifier(publicSceneIDs[kind], label: kind)
                 }
             }
         }.scrollIndicators(.hidden).fixedSize(horizontal: false, vertical: true)

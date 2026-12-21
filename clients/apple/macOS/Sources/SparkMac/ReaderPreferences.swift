@@ -4,21 +4,30 @@ import SwiftUI
 @MainActor @Observable
 final class ReaderPreferences {
     struct Layout: Equatable, Codable {
+        static let sizeRange = 14.0...32.0
+        static let lineRange = 1.35...2.5
+        static let widthRange = 480.0...920.0
+        static let podcastSize = 18.0
+        static let podcastWidth = 754.0
         var heading = "STSongti-SC-Regular"
         var explicitHeading: Bool?
+        static let podcastBody = "LXGWWenKai-Regular"
         var body = "STSongti-SC-Regular"
+        var explicitBody: Bool? = false
         var scale = 1.0
         var tinted = false
         var size = 19.0
+        var explicitSize: Bool?
         var justified = false
         var line = 1.88
         var gap = 1.0
         var width = 666.0
+        var explicitWidth: Bool?
         var sheet = "跟随"
         var split = false
         var related = true
 
-        var background: Color {
+        @MainActor var background: Color {
             switch sheet {
             case "云舞白": Theme.cloud
             case "纯白": .white
@@ -29,28 +38,51 @@ final class ReaderPreferences {
         }
     }
 
+    struct TrialFont {
+        let resource: String
+        let format: String
+        let data: Data
+    }
+
     static let preview = CommandLine.arguments.contains("--preview-reading")
+    static var allowsBrowser: Bool { ProcessInfo.processInfo.environment["SPARK_NO_BROWSER"] != "1" }
     private let defaults: UserDefaults?
     private static let key = "demo.reader.layout.v1"
     var layout: Layout {
         didSet {
             var saved = layout
-            if temporary.contains(saved.heading) { saved.heading = persistent.heading }
-            if temporary.contains(saved.body) { saved.body = persistent.body }
+            if trialFonts[saved.heading] != nil {
+                saved.heading = persistent.heading
+                saved.explicitHeading = persistent.explicitHeading
+            }
+            if trialFonts[saved.body] != nil {
+                saved.body = persistent.body
+                saved.explicitBody = persistent.explicitBody
+            }
             persistent = saved
             if let data = try? JSONEncoder().encode(saved) { defaults?.set(data, forKey: Self.key) }
         }
     }
-    var green: Bool {
-        didSet { defaults?.set(green, forKey: "demo.green") }
+    private let selection: PaletteSelection
+    var palette: AppPalette {
+        get { selection.value }
+        set {
+            selection.value = newValue
+            defaults?.set(newValue.rawValue, forKey: "appearance.palette")
+            defaults?.set(newValue.green, forKey: "demo.green")
+        }
     }
-    var accent: Color { green ? Theme.green : Theme.accent }
-    var signal: Color { green ? Theme.green : Theme.signalBlue }
-    var control: Color { green ? Theme.green : Theme.controlBlue }
+    var green: Bool {
+        get { palette.green }
+        set { palette = newValue ? .pine : .cloud }
+    }
+    var accent: Color { palette.accentColor }
+    var signal: Color { palette.signalColor }
+    var control: Color { palette.controlColor }
     private(set) var faces: [(id: String, label: String)] = []
-    private var temporary: Set<String> = []
+    private(set) var trialFonts: [String: TrialFont] = [:]
     private var persistent = Layout()
-    var usesTemporaryFont: Bool { temporary.contains(layout.heading) || temporary.contains(layout.body) }
+    var usesTemporaryFont: Bool { trialFonts[layout.heading] != nil || trialFonts[layout.body] != nil }
 
     private static let registerBundledFonts: Void = {
         for file in ["LXGWWenKai-Regular.ttf", "SourceHanSansCN-Medium.otf"] {
@@ -60,15 +92,21 @@ final class ReaderPreferences {
         }
     }()
 
-    init(defaults: UserDefaults? = .standard) {
+    init(defaults: UserDefaults? = .standard, selection: PaletteSelection = PaletteSelection()) {
         self.defaults = defaults
-        green = defaults?.bool(forKey: "demo.green") ?? false
+        self.selection = selection
+        selection.value = defaults?.string(forKey: "appearance.palette").flatMap(AppPalette.init(rawValue:))
+            ?? ((defaults?.bool(forKey: "demo.green") ?? false) ? .pine : .cloud)
         var value = Layout()
         if let data = defaults?.data(forKey: Self.key), let saved = try? JSONDecoder().decode(Layout.self, from: data) {
             value = saved
         } else if let old = defaults?.object(forKey: "demo.readingFontSize") as? Double {
-            value.size = min(32, max(14, old))
+            value.size = old
+            value.explicitSize = true
         }
+        value.size = Self.clamped(value.size, to: Layout.sizeRange, fallback: 19)
+        value.line = Self.clamped(value.line, to: Layout.lineRange, fallback: 1.88)
+        value.width = Self.clamped(value.width, to: Layout.widthRange, fallback: 666)
         _ = Self.registerBundledFonts
         let candidates = [
             ("STSongti-SC-Regular", "宋体"), ("LXGWWenKai-Regular", "霞鹜文楷"),
@@ -88,21 +126,131 @@ final class ReaderPreferences {
         faces = available + [("system", "系统字体")]
     }
 
+    static let fontExtensions = ["ttf", "otf", "woff", "woff2"]
+    static let fontLimit = 32 * 1024 * 1024
+
+    static func validFontHeader(_ data: Data, format: String) -> Bool {
+        guard (12...fontLimit).contains(data.count) else { return false }
+        func number(_ offset: Int, _ length: Int = 4) -> Int {
+            data.dropFirst(offset).prefix(length).reduce(0) { ($0 << 8) | Int($1) }
+        }
+        let signature = number(0)
+        switch format {
+        case "ttf": return signature == 0x00010000 || signature == 0x74727565
+        case "otf": return signature == 0x4f54544f
+        case "woff", "woff2":
+            let v2 = format == "woff2"
+            let header = v2 ? 48 : 44
+            guard data.count > header, signature == (v2 ? 0x774f4632 : 0x774f4646),
+                  [0x00010000, 0x4f54544f, 0x74727565].contains(number(4)),
+                  number(8) == data.count, number(14, 2) == 0 else { return false }
+            let tables = number(12, 2)
+            let expanded = number(16)
+            guard (1...4095).contains(tables), expanded <= fontLimit,
+                  expanded > 12 + 16 * tables else { return false }
+            if v2 {
+                return number(20) > 0 && header + tables * 2 + number(20) <= data.count
+            }
+            let directoryEnd = header + tables * 20
+            guard directoryEnd < data.count else { return false }
+            var total = 12 + tables * 16
+            for index in 0..<tables {
+                let entry = header + index * 20
+                let offset = number(entry + 4)
+                let compressed = number(entry + 8)
+                let original = number(entry + 12)
+                guard offset >= directoryEnd, offset + compressed <= data.count,
+                      compressed <= original else { return false }
+                total += (original + 3) & ~3
+            }
+            return total == expanded
+        default: return false
+        }
+    }
+
     func addFont(_ url: URL) throws -> String {
-        guard ["ttf", "otf"].contains(url.pathExtension.lowercased()) else { throw CocoaError(.fileReadUnsupportedScheme) }
+        let format = url.pathExtension.lowercased()
+        guard url.isFileURL, Self.fontExtensions.contains(format) else { throw CocoaError(.fileReadUnsupportedScheme) }
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
-        guard let provider = CGDataProvider(data: try Data(contentsOf: url) as CFData),
-              let font = CGFont(provider), let postScript = font.postScriptName as String? else {
+        let limit = Self.fontLimit
+        let file = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard file.isRegularFile == true, let size = file.fileSize, (1...limit).contains(size) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        guard let data = try handle.read(upToCount: limit + 1), data.count == size,
+              Self.validFontHeader(data, format: format),
+              let provider = CGDataProvider(data: data as CFData),
+              let font = CGFont(provider), let postScript = font.postScriptName as String?,
+              !postScript.isEmpty, postScript != "system", font.numberOfGlyphs > 1,
+              CTFontCopyTable(CTFontCreateWithGraphicsFont(font, 18, nil, nil), 0x636d6170, []) != nil else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        if let existing = trialFonts[postScript], existing.data != data {
             throw CocoaError(.fileReadCorruptFile)
         }
         if faces.contains(where: { $0.id == postScript }) { return postScript }
         if NSFont(name: postScript, size: 18) == nil {
-            guard CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) else { throw CocoaError(.fileReadCorruptFile) }
+            guard CTFontManagerRegisterGraphicsFont(font, nil) else { throw CocoaError(.fileReadCorruptFile) }
+            guard NSFont(name: postScript, size: 18)?.fontName == postScript else {
+                CTFontManagerUnregisterGraphicsFont(font, nil)
+                throw CocoaError(.fileReadCorruptFile)
+            }
         }
-        temporary.insert(postScript)
+        trialFonts[postScript] = TrialFont(resource: "trial-" + UUID().uuidString, format: format, data: data)
         faces.append((postScript, font.fullName as String? ?? postScript))
         return postScript
+    }
+
+    func setBody(_ name: String) {
+        var next = layout
+        next.body = name
+        next.explicitBody = true
+        layout = next
+    }
+
+    func setHeading(_ name: String) {
+        var next = layout
+        next.heading = name
+        next.explicitHeading = true
+        layout = next
+    }
+
+    func readingLayout(podcast: Bool) -> Layout {
+        guard podcast else { return layout }
+        let defaults = Layout()
+        var style = layout
+        // 旧版没有记录是否明确选过 19 或 666，按原默认值迁移。
+        if style.explicitSize != true && style.size == defaults.size { style.size = Layout.podcastSize }
+        if style.explicitWidth != true && style.width == defaults.width { style.width = Layout.podcastWidth }
+        // A missing flag belongs to an older saved layout. Preserve its font.
+        if style.explicitBody == false && style.body == defaults.body {
+            style.body = faces.contains { $0.id == Layout.podcastBody } ? Layout.podcastBody : "system"
+        }
+        if style.explicitHeading != true && style.heading == (faces.first?.id ?? "system") {
+            style.heading = "system"
+        }
+        return style
+    }
+
+    func setSize(_ size: Double) {
+        var next = layout
+        next.size = size
+        next.explicitSize = true
+        layout = next
+    }
+
+    func setWidth(_ width: Double) {
+        var next = layout
+        next.width = width
+        next.explicitWidth = true
+        layout = next
+    }
+
+    private static func clamped(_ value: Double, to bounds: ClosedRange<Double>, fallback: Double) -> Double {
+        value.isFinite ? min(bounds.upperBound, max(bounds.lowerBound, value)) : fallback
     }
 
     var briefHeading: String {

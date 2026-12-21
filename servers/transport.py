@@ -9,14 +9,15 @@ class Listener(ThreadingHTTPServer):
     daemon_threads = False
 
     def finish_request(self, request, address):
-        # Do the TLS handshake in the request thread with a deadline.
-        if self.context is None:
-            return super().finish_request(request, address)
-        request.settimeout(10)
         try:
+            if self.context is None:
+                return super().finish_request(request, address)
+            # Do the TLS handshake in the request thread with a deadline.
+            request.settimeout(10)
             with self.context.wrap_socket(request, server_side=True) as tls:
                 super().finish_request(tls, address)
         except (ssl.SSLError, TimeoutError, ConnectionError):
+            # The client can disconnect after the operation has committed.
             return
 
 

@@ -1,0 +1,124 @@
+"""Offline transport and parser tests."""
+from io import BytesIO
+import os
+import tempfile
+import socket
+import ssl
+import time
+import unittest
+from unittest.mock import patch
+
+from packages.foundation import subscription_fetch as fetch
+
+
+URL = "https://news.example/feed"
+
+
+def answer(ip):
+    return (socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 443))
+
+
+def ok(body, headers=b""):
+    return BytesIO(b"HTTP/1.1 200 OK\r\n" + headers + b"\r\n" + body)
+
+
+class SubscriptionFetchTests(unittest.TestCase):
+    def setUp(self):
+        home = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, HOME=home))
+        self.dns = self.enterContext(patch.object(fetch.socket, "getaddrinfo"))
+        self.dns.return_value = [answer("8.8.8.8")]
+        self.raw = self.enterContext(patch.object(fetch.socket, "socket")).return_value.__enter__.return_value
+        self.context = self.enterContext(patch.object(fetch.ssl, "SSLContext"))
+        self.wrap = self.context.return_value.wrap_socket
+        self.stream = self.wrap.return_value.__enter__.return_value
+
+    def test_rss_and_transport(self):
+        self.stream.makefile.return_value = ok(b"""<rss><channel><item><title>A</title>
+        <link>/article</link><guid>abc</guid><pubDate>Wed, 02 Oct 2002 08:00:00 GMT</pubDate>
+        <description><![CDATA[<p>Hello &amp; <b>world</b></p>]]></description>
+        </item><item><link>javascript:bad</link></item></channel></rss>""")
+        self.assertEqual(fetch.discover(URL), [dict(title="A", url="https://news.example/article",
+                         published="2002-10-02T08:00:00+00:00", guid="abc", summary="Hello & world")])
+        self.dns.assert_called_once()
+        self.raw.connect.assert_called_once_with(("8.8.8.8", 443))
+        self.context.assert_called_once_with(ssl.PROTOCOL_TLS_CLIENT)
+        self.context.return_value.load_default_certs.assert_called_once()
+        self.wrap.assert_called_once_with(self.raw, server_hostname="news.example")
+        self.assertIn(b"Host: news.example\r\nUser-Agent: Spark/1.0\r\n", self.stream.sendall.call_args.args[0])
+
+    def test_invalid_feed_does_not_become_an_empty_success(self):
+        self.stream.makefile.return_value = ok(b"<rss><channel><item><link>http://news.example/story</link></item></channel></rss>")
+        with self.assertRaises(ValueError):
+            fetch.discover(URL)
+        self.stream.makefile.return_value = ok(b"<rss><channel/></rss>")
+        self.assertEqual(fetch.discover(URL), [])
+
+    def test_youtube(self):
+        for path, query in [("channel/UC123/videos", "channel_id=UC123"), ("playlist?list=PL-x", "playlist_id=PL-x")]:
+            self.stream.makefile.return_value = ok(b"""<feed xmlns="urn:atom" xmlns:m="urn:media">
+            <entry><id>yt:1</id><title>Video</title><link rel="self" href="/self"/>
+            <link href="/watch?v=1"/><m:group><m:description>Info</m:description></m:group>
+            </entry></feed>""")
+            self.assertEqual(fetch.discover("https://youtube.com/" + path), [
+                dict(title="Video", url="https://www.youtube.com/watch?v=1", guid="yt:1",
+                     published="", summary="Info")])
+            self.assertIn(("/feeds/videos.xml?" + query).encode(), self.stream.sendall.call_args.args[0])
+
+    def test_handle_uses_only_canonical_feed(self):
+        channel = "UC" + "x"*22
+        self.stream.makefile.side_effect = [
+            ok(f'<link type="application/rss+xml" href="https://other.example/?channel_id={channel}">'.encode()),
+            ok(b"<feed/>"), ok(b"<html></html>")]
+        self.assertEqual(fetch.discover("https://youtube.com/@demo/videos"), [])
+        self.assertIn(("GET /feeds/videos.xml?channel_id=" + channel).encode(), self.stream.sendall.call_args.args[0])
+        self.assertEqual(self.wrap.call_args.kwargs["server_hostname"], "www.youtube.com")
+        with self.assertRaises(ValueError):
+            fetch.discover("https://youtube.com/@demo")
+
+    def test_ambiguous_channel_is_never_fetched(self):
+        first, second = "UC" + "x"*22, "UC" + "y"*22
+        self.stream.makefile.return_value = ok(
+            f'<link type="application/rss+xml" href="?channel_id={first}&amp;channel_id={second}">'.encode())
+        with self.assertRaisesRegex(ValueError, "Ambiguous channel"):
+            fetch.discover("https://youtube.com/@demo")
+        self.assertEqual(self.stream.sendall.call_count, 1)
+
+    def test_article_redirect(self):
+        self.stream.makefile.side_effect = [
+            BytesIO(b"HTTP/1.1 302 Found\r\nLocation: https://other.example/a\r\n\r\n"),
+            ok(b"<script>bad</script><p>First</p><p>Second</p>", b"Content-Type: text/html\r\n")]
+        self.assertEqual(fetch.article(URL), "First\nSecond")
+        self.assertEqual(self.wrap.call_args.kwargs["server_hostname"], "other.example")
+
+    def test_private_redirect(self):
+        self.dns.side_effect = [[answer("8.8.8.8")], [answer("8.8.8.8"), answer("10.0.0.1")]]
+        self.stream.makefile.return_value = BytesIO(b"HTTP/1.1 301 Moved\r\nLocation: /next\r\n\r\n")
+        with self.assertRaises(ValueError):
+            fetch.article(URL)
+        self.raw.connect.assert_called_once()
+
+    def test_invalid(self):
+        for url in ["http://news.example", "https://a@news.example", "https://localhost",
+                    "https://127.0.0.1", "https://[::1]", "https://[::ffff:127.0.0.1]",
+                    "https://169.254.169.254", "https://[64:ff9b::7f00:1]"]:
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                fetch.article(url)
+        self.dns.assert_not_called()
+
+    def test_limits(self):
+        for response in [ok(b"x"*33), ok(b"", b"Content-Length: 33\r\n"),
+                         ok(b"<!DOCTYPE rss><rss/>"), ok(b"", b"Content-Encoding: gzip\r\n")]:
+            self.stream.makefile.return_value = response
+            with patch.object(fetch, "_LIMIT", 32), self.assertRaises(ValueError):
+                fetch.discover(URL)
+
+    def test_dns_timeout(self):
+        def slow(*args, **kwargs):
+            time.sleep(.05)
+            return [answer("8.8.8.8")]
+        self.dns.side_effect = slow
+        with patch.object(fetch, "_TIMEOUT", .01), self.assertRaises(TimeoutError):
+            fetch.article(URL)
+        time.sleep(.07)
+        self.raw.connect.assert_not_called()

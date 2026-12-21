@@ -1,0 +1,119 @@
+"""Private source rules. The service holds the exclusive filesystem lock while polling."""
+import threading
+import time
+
+from . import subscription_history as history
+from .subscription_flow import _fetch, fetch
+from .workspace import emit, require, uid
+
+
+def describe(db, source):
+    row = db.execute("SELECT * FROM feed_rules WHERE source=?", (source,)).fetchone()
+    return dict(interval=row["minutes"] if row else 0,
+                autoCollect=bool(row and row["collect"]), nextCheck=row["due"] if row else 0,
+                automationRevision=row["revision"] if row else 0,
+                lastRun=row["outcome"] if row else "", lastQueued=row["queued"] if row else 0)
+
+
+def configure(space, db, owner, data, now):
+    require(set(data) == {"ids","revisions","interval","autoCollect"})
+    ids, versions = data["ids"], data["revisions"]
+    minutes, collect = data["interval"], data["autoCollect"]
+    require(type(minutes) is int and minutes in (0, 60, 360, 1440))
+    require(type(collect) is bool and (not collect or minutes > 0))
+    require(not collect or space.enabled, 503, "worker_disabled")
+    if collect:
+        from .tasks import require_local_terms
+        require_local_terms()
+    require(type(ids) is list and type(versions) is list and 0 < len(ids) == len(versions) <= 500)
+    require(all(type(key) is str for key in ids) and len(set(ids)) == len(ids))
+    for key, version in zip(ids, versions):
+        row = db.execute("SELECT kind FROM subscription_sources WHERE owner=? AND id=? AND active",
+                         (owner,key)).fetchone()
+        require(row, 404, "source_not_found")
+        require(not collect or row["kind"] == "podcast")
+        require(type(version) is int and describe(db,key)["automationRevision"] == version,
+                409, "revision_conflict")
+        db.execute("""INSERT INTO feed_rules(source,minutes,collect,due,revision,enabled_at)
+                      VALUES(?,?,?,?,?,?) ON CONFLICT(source) DO UPDATE SET minutes=excluded.minutes,
+                      collect=excluded.collect, due=excluded.due, revision=excluded.revision,
+                      enabled_at=excluded.enabled_at, outcome='', queued=0""",
+                   (key,minutes,collect,now if minutes else 0,version+1,now))
+        emit(db,owner,"schedule",key,at=now)
+
+
+def due(db, now):
+    return db.execute("""SELECT r.*,s.owner,s.url,s.revision AS source_version,
+                         coalesce(f.generation,0) AS generation, coalesce(f.checked,0) AS checked
+                         FROM feed_rules r JOIN subscription_sources s ON s.id=r.source
+                         JOIN members m ON m.id=s.owner LEFT JOIN feed_checks f ON f.source=r.source
+                         WHERE r.minutes>0 AND r.due<=? AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE member=m.id) AND s.active AND m.active
+                         AND m.role IN ('owner','member') AND (m.expires=0 OR m.expires>?)
+                         ORDER BY r.due,r.source LIMIT 1""", (now,now)).fetchone()
+
+
+def enqueue(space, db, rule, now, before):
+    owner, source = rule["owner"], rule["source"]
+    if not space.enabled:
+        return "disabled", 0
+    picked = []
+    for item in history.inbox(db,owner,space)["items"]:
+        if item["source"] != source or not item["video"] or item["state"] != "new":
+            continue
+        published = history.timestamp(item["published"])
+        if item["id"] in before or not published or not rule["enabled_at"] < published <= now:
+            continue
+        picked.append(item)
+    remaining = space.remaining(db,owner,now)
+    for item in picked[:remaining]:
+        job = space.job(db,"submit",owner,dict(video=item["video"],request="auto-"+uid(),
+                                               allowAudio=False),now)
+        db.execute("INSERT INTO job_titles(job,title) VALUES(?,?)",(job["id"],item["title"]))
+    return ("quota" if len(picked)>remaining else "queued" if picked else "checked",
+            min(remaining,len(picked)))
+
+
+def tick(space, clock=time.time, stop=None):
+    """Fetch one due source without holding a write lock. Publish only if its grant still matches."""
+    started = int(clock())
+    with space.transaction() as db:
+        rule = due(db,started)
+    if not rule:
+        return False
+    rows = _fetch((fetch.discover,rule["url"]))
+    now = int(clock())
+    with space.transaction() as db:
+        if stop and stop.is_set():
+            return False
+        current = due(db,now)
+        if current != rule:
+            return True
+        key = rule["source"]
+        before = set()
+        if rule["collect"]:
+            before = {r[0] for r in db.execute("SELECT id FROM feed_items WHERE source=?", (key,))}
+        history.record_check(db, dict(id=key, checked=rule["checked"],
+                                      enabled_at=rule["enabled_at"] if rule["collect"] else 0), rows, started)
+        error = db.execute("SELECT error FROM feed_checks WHERE source=?", (key,)).fetchone()[0]
+        outcome, count = ("failed" if error else "checked"), 0
+        if not error and rule["collect"]:
+            outcome,count = enqueue(space,db,rule,now,before)
+        db.execute("UPDATE feed_rules SET due=?,outcome=?,queued=? WHERE source=?",
+                   (now+rule["minutes"]*60,outcome,count,key))
+        emit(db,rule["owner"],"scheduled_check",key,"failed" if error else "success",at=now)
+    return True
+
+
+def start(space, stop):
+    def poll():
+        while not stop.is_set():
+            try:
+                if not tick(space,stop=stop):
+                    stop.wait(5)
+            except Exception as exc:
+                # Never include feed links, bearer credentials or downloaded text in diagnostics.
+                print("订阅调度异常", type(exc).__name__, flush=True)
+                stop.wait(60)
+    thread = threading.Thread(target=poll,name="subscription-scheduler",daemon=True)
+    thread.start()
+    return thread

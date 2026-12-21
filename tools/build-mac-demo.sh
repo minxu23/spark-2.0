@@ -9,6 +9,7 @@ mkdir -p "$output" "$project/.local/review"
 
 python3 "$project/tools/design.py"
 snapshots="$(mktemp -d "$project/.local/review/native.XXXXXX")"
+python3 "$project/tools/verify-baseline.py" begin "$snapshots/inputs.json"
 SPARK_SNAPSHOT_DIR="$snapshots" swift test --package-path "$package" --scratch-path "$scratch"
 python3 "$project/tools/check-mac-layout.py" "$snapshots"
 printf '本次样例窗口保存在 %s\n' "$snapshots"
@@ -38,20 +39,17 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+if [[ "${1:-}" = --beta ]]; then
+    plutil -replace CFBundleIdentifier -string local.spark2.macos.baseline14 "$app/Contents/Info.plist"
+    plutil -replace CFBundleShortVersionString -string 0.1.17 "$app/Contents/Info.plist"
+    plutil -replace CFBundleVersion -string 27 "$app/Contents/Info.plist"
+fi
 plutil -lint "$app/Contents/Info.plist"
 agents="$app/Contents/Library/LaunchAgents"
 mkdir -p "$agents"
-cat > "$agents/local.spark2.refresh.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict>
-<key>Label</key><string>local.spark2.refresh</string>
-<key>BundleProgram</key><string>Contents/MacOS/SparkMac</string>
-<key>ProgramArguments</key><array><string>SparkMac</string><string>--refresh-subscriptions</string></array>
-<key>StartInterval</key><integer>3600</integer>
-<key>ProcessType</key><string>Background</string>
-</dict></plist>
-PLIST
+cp "$package/LaunchAgents/local.spark2.refresh.plist" "$agents/"
 plutil -lint "$agents/local.spark2.refresh.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
+python3 "$project/tools/verify-baseline.py" finish "$app" "$snapshots/inputs.json"
 printf '%s\n' "$app"

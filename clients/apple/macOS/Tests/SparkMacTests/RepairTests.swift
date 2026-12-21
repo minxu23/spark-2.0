@@ -73,11 +73,34 @@ import Testing
     }
 
     @Test func largeBackup() async throws {
-        let (loc,_,_)=try await RoundOne().fixture()
-        let state=Data(repeating:255,count:7*1024*1024)
-        let backup=try await LibraryBackup.transfer(from:loc,to:WorkflowTests().root(),state:state,active:loc)
-        let restored=try await LibraryBackup.transfer(from:backup.0,to:WorkflowTests().root())
-        #expect(restored.1==state)
+        let loc = try LibraryLocation(WorkflowTests().root())
+        let prefs = try #require(UserDefaults(suiteName: "SparkBackup-Large-" + UUID().uuidString))
+        var journal = ReadingJournal(loc, defaults: prefs)
+        let minimumSize = 7 * 1024 * 1024
+        // Spread 7 MiB of comments across four documents to stay below the per-document limit.
+        let note = String(repeating: "Reading note. ", count: 128 * 1024)
+        for number in 1...4 {
+            let path = "Spark/信息/large-backup-\(number).md"
+            let quote = "Content \(number)"
+            try LibraryWriter.write(loc, path: path, text: "# Item \(number)\n\n\(quote)")
+            try journal.save(.init(id: "mark-\(number)", block: 1, start: 0, quote: quote,
+                                   comment: "\(number). \(note)", total: 1, before: "", after: ""), path: path)
+        }
+
+        let state = try ReadingJournal.exportState(loc, defaults: prefs)
+        try #require(state.count >= minimumSize)
+        let destination = try WorkflowTests().root()
+        let backup = try await LibraryBackup.transfer(from: loc, to: destination, state: state, active: loc)
+        let restored = try await LibraryBackup.transfer(from: backup.0, to: WorkflowTests().root())
+        #expect(restored.1 == state)
+
+        let invalid = Data(repeating: 0xff, count: minimumSize)
+        do {
+            _ = try await LibraryBackup.transfer(from: loc, to: destination, state: invalid, active: loc)
+            Issue.record("备份接受了损坏的阅读状态。")
+        } catch let error as LibraryWriter.Failure {
+            #expect(error.errorDescription == "阅读状态格式损坏，未创建副本。")
+        }
     }
 
     @Test func retryOnlySubtitles() async throws {

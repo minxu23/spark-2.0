@@ -1,64 +1,236 @@
 import AVFoundation
 import CryptoKit
 import Darwin
+import Dispatch
 import Foundation
+import os
 import PDFKit
 
 enum OfflineCapture {
   struct Asset: Sendable {
     let data: Data
     let ext: String
-    var name: String {
-      SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() + "." + ext
+    private let episodeTranscript: Bool
+
+    init(data: Data, ext: String, episodeTranscript: Bool = false) {
+      self.data = data
+      self.ext = ext
+      self.episodeTranscript = episodeTranscript
+    }
+
+    var name: String { name(for: SHA256.hash(data: data)) }
+
+    fileprivate func name(for digest: SHA256.Digest, stem: String? = nil) -> String {
+      let hex = digest.map { String(format: "%02x", $0) }.joined()
+      if let stem, !episodeTranscript {
+        return stem + "-" + hex.prefix(12) + "." + ext
+      }
+      return hex + (episodeTranscript ? ".spark." : ".") + ext
     }
   }
 
+  static func writeBytes(_ file: FileHandle, _ data: Data) throws {
+    try file.write(contentsOf: data)
+  }
+
   static func store(_ asset: Asset, at path: String, library: LocalLibrary,
-                    write: (FileHandle, Data) throws -> Void = { try $0.write(contentsOf:$1) }) throws {
+                    write: (FileHandle, Data) throws -> Void = writeBytes) throws {
+    try store(asset, at: path, library: library, create: .exclusive, write: write)
+  }
+
+  static func store(_ asset: Asset, at path: String, library: LocalLibrary,
+                    create: LibraryWriter.Exchange,
+                    write: (FileHandle, Data) throws -> Void = writeBytes) throws {
+    _ = try store(asset, at: path, library: library, create: create, createParents: true, write: write) { _ in }
+  }
+
+  static func storeAttachment(_ asset: Asset, title: String, at note: String, library: LocalLibrary,
+                              useParentAttachments: Bool = false,
+                              write: (FileHandle, Data) throws -> Void = writeBytes) throws -> String {
+    guard asset.ext == "pdf" || LibraryAsset.types[asset.ext]?.hasPrefix("video/") == true else {
+      throw LibraryIssue.protected
+    }
+    let folder = useParentAttachments ? "../attachments/" : "attachments/"
+    guard let path = LibraryAsset.resolve(folder + "attachment.md", from: note) else { throw LibraryIssue.protected }
+    let name = try store(asset, at: path, library: library, stem: attachmentStem(title),
+                         create: .exclusive, createParents: true, write: write) { _ in }
+    return folder + name
+  }
+
+  private static func attachmentStem(_ title: String, inPlace: Bool = false) -> String {
+    let illegal = CharacterSet.controlCharacters.union(.init(charactersIn: "\\/:*?\"<>|#^[]()%&\u{200B}"))
+    // In-place audio names also appear as unquoted front matter values.
+    let edges = CharacterSet(charactersIn: inPlace ? ". '!`@{}-" : ". ")
+    let clean = title.components(separatedBy: illegal).joined(separator: " ")
+      .split(whereSeparator: \.isWhitespace).joined(separator: " ").trimmingCharacters(in: edges)
+    var stem = ""
+    for character in clean {
+      guard stem.utf8.count + String(character).utf8.count <= 180 else { break }
+      stem.append(character)
+    }
+    stem = stem.trimmingCharacters(in: edges)
+    return stem.isEmpty ? "附件" : stem
+  }
+
+  private static func audioStem(_ original: String, path: String) -> String {
+    // The saved title can differ from the feed title when retrying an older episode.
+    let fields = original.dropFirst(4)
+    let end = fields.range(of: "\n---\n")?.lowerBound ?? fields.startIndex
+    for line in fields[..<end].split(separator: "\n") {
+      guard line.hasPrefix("title:") else { continue }
+      let raw = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+      let title = (try? JSONDecoder().decode(String.self, from: Data(raw.utf8))) ?? raw
+      if !title.isEmpty { return attachmentStem(title, inPlace: true) }
+      break
+    }
+    let filename = (path as NSString).lastPathComponent
+    return attachmentStem((filename as NSString).deletingPathExtension, inPlace: true)
+  }
+
+  nonisolated static func attachAudio(_ asset: Asset, at path: String, library: LocalLibrary, original: String,
+                                      authorized: @escaping @MainActor @Sendable () -> Bool,
+                                      write: @escaping @Sendable (FileHandle, Data) throws -> Void) async throws {
+    let cancelled = OSAllocatedUnfairLock(initialState: false)
+    do {
+      try await withTaskCancellationHandler {
+        try Task.checkCancellation()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+          DispatchQueue.global(qos: .utility).async {
+            continuation.resume(with: Result {
+              guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
+              guard LibraryAsset.types[asset.ext]?.hasPrefix("audio/") == true else { throw LibraryIssue.protected }
+              let stem = audioStem(original, path: path)
+              _ = try store(asset, at: path, library: library, stem: stem, create: authorizedRename(UInt32(RENAME_EXCL),
+                        authorized: authorized, cancelled: cancelled), createParents: false, write: write) { name in
+                let updated = "---\naudio_file: \(name)\n" + original.dropFirst(4)
+                try LibraryWriter.write(library.location, path: path, text: updated, expected: original,
+                  rename: authorizedRename(UInt32(RENAME_SWAP), authorized: authorized, cancelled: cancelled))
+              }
+            })
+          }
+        }
+      } onCancel: {
+        cancelled.withLock { $0 = true }
+      }
+    } catch {
+      guard await authorized(), !Task.isCancelled else { throw CancellationError() }
+      throw error
+    }
+  }
+
+  private static func authorizedRename(_ flags: UInt32, authorized: @escaping @MainActor @Sendable () -> Bool,
+                                       cancelled: OSAllocatedUnfairLock<Bool>) -> LibraryWriter.Exchange {
+    LibraryWriter.Exchange { dir, staged, destination in
+      // Called from the disk worker. Only the final check and rename run together on the main actor.
+      precondition(!Thread.isMainThread)
+      let (result, code) = try DispatchQueue.main.sync {
+        try MainActor.assumeIsolated {
+          guard authorized(), !cancelled.withLock({ $0 }) else { throw CancellationError() }
+          let result = renameatx_np(dir, staged, dir, destination, flags)
+          return (result, errno)
+        }
+      }
+      // Publication inspects errno for an exclusive rename that lost to another writer.
+      if result != 0 { errno = code }
+      return result
+    }
+  }
+
+  private static func store(_ asset: Asset, at path: String, library: LocalLibrary,
+                            stem: String? = nil,
+                            create: LibraryWriter.Exchange, createParents: Bool,
+                            write: (FileHandle, Data) throws -> Void,
+                            complete: (String) throws -> Void) throws -> String {
     guard LibraryAsset.types[asset.ext] != nil, !asset.data.isEmpty else {
       throw LibraryIssue.protected
     }
-    let (dir, _) = try LibraryWriter.directory(library.location, path, create: true)
+    let (dir, note) = try LibraryWriter.directory(library.location, path, create: createParents)
     defer { try? dir.close() }
     let fd = dir.fileDescriptor
-    let name = asset.name
+    let name = asset.name(for: SHA256.hash(data: asset.data), stem: stem)
+    func verifyContents(_ input: FileHandle) throws {
+      var info = stat()
+      guard fstat(input.fileDescriptor, &info) == 0, info.st_size == asset.data.count else {
+        throw LibraryIssue.changed
+      }
+      try input.seek(toOffset: 0)
+      // The filename digest is for naming only. Reuse and publication require exact bytes.
+      var offset = asset.data.startIndex
+      while offset < asset.data.endIndex {
+        guard let chunk = try input.read(upToCount: min(asset.data.endIndex - offset, 1_048_576)),
+              !chunk.isEmpty else {
+          throw LibraryIssue.changed
+        }
+        let end = offset + chunk.count
+        guard chunk == asset.data[offset..<end] else { throw LibraryIssue.changed }
+        offset = end
+      }
+      guard fstat(input.fileDescriptor, &info) == 0, info.st_size == asset.data.count else {
+        throw LibraryIssue.changed
+      }
+    }
     func verifyExisting() throws {
       let old = openat(fd, name, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
       guard old >= 0 else { throw LibraryIssue.changed }
       let input = FileHandle(fileDescriptor: old, closeOnDealloc: true)
       defer { try? input.close() }
-      var info = stat()
-      guard fstat(old, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-        info.st_size == asset.data.count,
-        try input.read(upToCount: asset.data.count + 1) == asset.data
-      else { throw LibraryIssue.changed }
+      guard LibraryWriter.ownsStage(fd, name, file: old) else { throw LibraryIssue.changed }
+      try verifyContents(input)
+      try LibraryWriter.requireCurrentParent(library.location, path: path, matching: fd)
+      guard LibraryWriter.ownsStage(fd, name, file: old) else { throw LibraryIssue.changed }
     }
     var info = stat()
-    if fstatat(fd,name,&info,AT_SYMLINK_NOFOLLOW) == 0 { return try verifyExisting() }
+    if fstatat(fd,name,&info,AT_SYMLINK_NOFOLLOW) == 0 {
+      try verifyExisting()
+      try complete(name)
+      return name
+    }
     guard errno == ENOENT else { throw LibraryIssue.unavailable }
-    // A short write must never reserve the final content hash.
+    // Verify the staged bytes before publishing under the final name.
     let temp = ".spark2-" + UUID().uuidString + ".part"
-    let f = openat(fd,temp,O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW_ANY | O_CLOEXEC,0o600)
+    try LibraryWriter.requireCurrentParent(library.location, path: path, matching: fd)
+    let f = openat(fd,temp,O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW_ANY | O_CLOEXEC,0o600)
     guard f >= 0 else { throw LibraryIssue.unavailable }
     let handle = FileHandle(fileDescriptor:f,closeOnDealloc:true)
-    var published = false
-    defer {
-      if !published { _ = unlinkat(fd,temp,0) }
-      try? handle.close()
+    defer { try? handle.close() }
+    let publication = LibraryWriter.Publication(
+      root: library.location, path: path, parent: fd, temp: temp, name: name, file: handle
+    ) { try verifyContents(handle) }
+    let published = try publication.publish(using: create) {
+      try write(handle, asset.data)
+      try handle.synchronize()
     }
-    try write(handle,asset.data)
-    try handle.synchronize()
-    var staged = stat()
-    guard try LibraryLocation(library.location.folder) == library.location,
-          fstat(f,&info) == 0, info.st_size == asset.data.count,
-          fstatat(fd,temp,&staged,AT_SYMLINK_NOFOLLOW) == 0,
-          staged.st_ino == info.st_ino else { throw LibraryIssue.changed }
-    if renameatx_np(fd,temp,fd,name,UInt32(RENAME_EXCL)) == 0 {
-      published = true
-    } else if errno == EEXIST {
-      try verifyExisting()
+    if !published { try verifyExisting() }
+    do {
+      try complete(name)
+    } catch {
+      // Rollback can run after revocation, and only acts on a file created by this transaction.
+      if published {
+        let current = try? LibraryWriter.read(fd, note)
+        var entry = stat()
+        let noteGone = fstatat(fd, note, &entry, AT_SYMLINK_NOFOLLOW) == -1 && errno == ENOENT
+        if noteGone || current.map({ !String(decoding: $0, as: UTF8.self).contains("\naudio_file: \(name)\n") }) == true {
+          rollbackAsset(fd, name: name, file: handle) { try verifyContents(handle) }
+        }
+      }
+      throw error
+    }
+    return name
+  }
+
+  private static func rollbackAsset(_ dir: Int32, name: String, file: FileHandle,
+                                    verify: () throws -> Void) {
+    let recovery = ".spark2-" + UUID().uuidString + ".part"
+    guard LibraryWriter.ownsStage(dir, name, file: file.fileDescriptor),
+          (try? verify()) != nil,
+          LibraryWriter.ownsStage(dir, name, file: file.fileDescriptor),
+          renameatx_np(dir, name, dir, recovery, UInt32(RENAME_EXCL)) == 0 else { return }
+    if LibraryWriter.ownsStage(dir, recovery, file: file.fileDescriptor),
+       (try? verify()) != nil,
+       LibraryWriter.ownsStage(dir, recovery, file: file.fileDescriptor) {
+      _ = unlinkat(dir, recovery, 0)
     } else {
-      throw LibraryIssue.unavailable
+      _ = renameatx_np(dir, recovery, dir, name, UInt32(RENAME_EXCL))
     }
   }
 
@@ -172,10 +344,9 @@ enum OfflineCapture {
           + "+bestaudio[protocol^=m3u8][ext=mp4][filesize_approx<=?20M]/"
           + "bestvideo[ext=mp4][vcodec^=avc1][height<=720][filesize<=?100M][filesize_approx<=?100M]"
           + "+bestaudio[ext=m4a][filesize<=?20M]",
-        "--concurrent-fragments", "3",
         "-o", file.path, "--",
         url.absoluteString,
-      ], timeout: 300, youtube:"下载视频")
+      ], timeout: 300, youtube:.video)
     let info = try file.resourceValues(forKeys: [
       .fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey,
     ])
@@ -190,39 +361,72 @@ enum OfflineCapture {
     return Asset(data: try Data(contentsOf: file, options: .mappedIfSafe), ext: "mp4")
   }
   static func subtitles(_ url: URL) async throws -> String {
+    try await timedSubtitles(url).text
+  }
+  static func timedSubtitles(_ url: URL) async throws -> CaptionTimeline {
     let (binary,folder) = try videoTask(url)
     defer {try? FileManager.default.removeItem(at:folder)}
     return try await YouTubeCaptions.fetch(url,binary:binary,folder:folder)
   }
   static func readCaptions(in folder: URL, languages:[String] = ["zh-Hans","zh","en-orig","en"]) throws -> String {
+    try readTimeline(in:folder,languages:languages).text
+  }
+  static func readTimeline(in folder: URL, languages:[String], format:String = "vtt") throws -> CaptionTimeline {
+    guard ["vtt","srt"].contains(format) else {throw LibraryIssue.protected}
     let files = try FileManager.default.contentsOfDirectory(
       at: folder, includingPropertiesForKeys: nil)
     for lang in languages {
-      guard let file = files.first(where: { $0.lastPathComponent == "video." + lang + ".vtt" }),
-        (try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) < 8_000_000
+      guard let file = files.first(where: { $0.lastPathComponent == "video." + lang + "." + format }) else {continue}
+      let info = try file.resourceValues(forKeys: [.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
+      guard info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? 0) < 8_000_000
       else { continue }
-      let raw = try String(contentsOf:file,encoding:.utf8)
+      let data = try Data(contentsOf:file)
+      if let timeline=parseCaptionData(data,format:format) {return timeline}
+    }
+    throw LibraryWriter.Failure("字幕轨道存在，但未读到有效文本，请重试。")
+  }
+
+  static func parseCaptionData(_ data:Data,format:String) -> CaptionTimeline? {
+      guard data.count < 8_000_000, let decoded = String(data:data,encoding:.utf8) else {return nil}
+      let raw = decoded
         .replacingOccurrences(of:"\r\n",with:"\n")
         .trimmingCharacters(in:CharacterSet(charactersIn:"\u{FEFF}"))
-      guard raw.hasPrefix("WEBVTT") else {continue}
+      guard format == "srt" || raw.hasPrefix("WEBVTT") else {return nil}
       var output=[String]()
-      var inCue=false
+      var seconds=[Int]()
+      var start = -1
+      var cueEnd: Int?
+      var lastCueEnd: Int?
       for rawLine in raw.components(separatedBy:.newlines) {
-        let line=rawLine.trimmingCharacters(in:.whitespaces)
-        if line.isEmpty {inCue=false;continue}
-        if line.contains("-->") {
-          inCue = line.firstMatch(of:/^(?:\d+:)?\d\d:\d\d\.\d{3}\s+-->\s+(?:\d+:)?\d\d:\d\d\.\d{3}/) != nil
+        if rawLine.isEmpty {
+          cueEnd = nil
           continue
         }
-        guard inCue else {continue}
+        let line=rawLine.trimmingCharacters(in:.whitespaces)
+        if line.isEmpty {continue}
+        if line.contains("-->") {
+          cueEnd = nil
+          if let timing = line.firstMatch(of:/^((?:\d+:)?[0-5]\d:[0-5]\d[.,]\d{3})\s+-->\s+((?:\d+:)?[0-5]\d:[0-5]\d[.,]\d{3})(?=\s|$)/),
+             let parsedStart = CaptionTimeline.time(timing.1),
+             let parsedEnd = CaptionTimeline.time(timing.2), parsedEnd >= parsedStart {
+            start = parsedStart
+            cueEnd = parsedEnd
+          }
+          continue
+        }
+        guard let cueEnd else {continue}
         // Preserve WebVTT voice annotations. A change of voice starts a turn.
         let value=line.replacingOccurrences(of:#"<v(?:\.[^ >]+)*\s+([^<>]{1,100})>"#,with:"&gt;&gt; $1: ",options:.regularExpression)
           .replacingOccurrences(of:"<[^>]+>",with:"",options:.regularExpression)
           .trimmingCharacters(in:.whitespaces)
-        if !value.isEmpty && value != output.last {output.append(value)}
+        guard !value.isEmpty else {continue}
+        lastCueEnd = max(lastCueEnd ?? cueEnd, cueEnd)
+        if value != output.last {output.append(value);seconds.append(start)}
       }
-      if !output.isEmpty { return output.joined(separator: "\n\n") }
-    }
-    throw LibraryWriter.Failure("字幕轨道存在，但未读到有效文本，请重试。")
+      if !output.isEmpty {
+        let original = Asset(data:data,ext:format,episodeTranscript:true)
+        return CaptionTimeline(lines:output,seconds:seconds,original:original,lastCueEnd:lastCueEnd)
+      }
+      return nil
   }
 }

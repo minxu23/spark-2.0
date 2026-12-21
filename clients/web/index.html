@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="cloud">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>订阅工作台 · Spark</title>
+  <link rel="stylesheet" href="/subscription.css">
+  <script type="module" src="/subscription.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span aria-hidden="true">✦</span> Spark</div>
+    <label>主题 <select id="theme">
+      <option value="cloud">云卷天青</option><option value="pine">松风白露</option>
+      <option value="ocean">星河入海</option><option value="forest">雨过山林</option>
+    </select></label>
+    <button id="disconnect" type="button" hidden>断开会话</button>
+  </header>
+  <section id="connection" class="connection panel">
+    <h1>订阅工作台</h1>
+    <p>输入此服务的访问令牌。关闭或刷新页面后需要重新输入。</p>
+    <form id="connect" autocomplete="off">
+      <label for="token">访问令牌</label>
+      <input id="token" type="password" required autocomplete="off" spellcheck="false">
+      <button class="primary">连接</button>
+    </form>
+  </section>
+  <div id="feedback" class="feedback" role="status" aria-live="polite" hidden></div>
+  <main id="workspace" hidden>
+    <header class="heading">
+      <div><p id="service" class="service"></p><h1 id="workspace-title" tabindex="-1">订阅工作台</h1></div>
+      <div id="check-actions" class="actions"></div>
+    </header>
+    <nav id="navigation" aria-label="Spark">
+      <button data-action="view" data-value="today">今天</button>
+      <button data-action="view" data-value="shelf">书架</button>
+      <button type="button" data-action="view" data-value="review">复盘</button>
+      <button data-action="view" data-value="overview">工作概览</button>
+      <button data-action="view" data-value="inbox">待处理</button>
+      <button data-action="view" data-value="sources">管理来源</button>
+      <button data-action="view" data-value="jobs">任务中心</button>
+      <button data-action="view" data-value="results">成果</button>
+      <button type="button" data-action="view" data-value="profile">我的</button>
+    </nav>
+    <form id="shelf-form" class="filters shelf-form" role="search" aria-label="搜索资料" hidden>
+      <label>搜索 <input id="shelf-query" type="search" placeholder="标题或正文" autocomplete="off"></label>
+      <button type="submit">搜索</button>
+    </form>
+    <details id="import-panel" hidden>
+      <summary>导入文稿</summary>
+      <form id="import-form" class="filters">
+        <label>选择文件 <input required id="import-file" type="file" accept=".md,.txt,.markdown" aria-describedby="import-help"></label>
+        <button type="submit">上传到私人书架</button>
+      </form>
+      <p id="import-help">仅上传所选的 UTF-8 文稿，最大 2 MB。不会上传关联附件或覆盖同名资料。</p>
+    </details>
+    <section id="filters" class="filters" aria-label="筛选">
+      <label>类型 <select id="kind"><option value="">全部类型</option><option value="info">信息</option><option value="podcast">播客</option></select></label>
+      <label>分组 <select id="group"></select></label>
+      <label id="source-label">来源 <select id="source"></select></label>
+      <label id="state-label">状态 <select id="state"></select></label>
+      <label>搜索 <input id="search" type="search" placeholder="标题或来源名称"></label>
+    </section>
+    <section id="job-filters" class="filters" aria-label="任务筛选" hidden>
+      <label>状态 <select id="job-state"></select></label>
+    </section>
+    <div id="failures"></div>
+    <div id="layout" class="layout">
+      <section id="main-list" aria-label="工作台内容"></section>
+      <aside id="detail" class="panel" aria-label="内容预览"></aside>
+    </div>
+    <footer id="selection" class="selection"></footer>
+  </main>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+</body>
+</html>

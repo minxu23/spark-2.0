@@ -1,0 +1,133 @@
+.episode-player {
+  --episode-button: var(--accent);
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0;
+  padding: 0 var(--subtitle-inset) 14px;
+  border-bottom: 1px solid var(--rule);
+  color: var(--muted);
+  font: 400 12px/1.4 var(--episode-ui-font);
+  font-variant-numeric: tabular-nums;
+}
+
+@supports (color: oklch(from red min(l, 0.54) c h)) {
+  .episode-player {
+    --episode-button: oklch(from var(--accent) min(l, 0.54) c h);
+  }
+}
+
+.episode-player [hidden] {
+  display: none;
+}
+
+/* The playback script uses is-compact until a local track is available. */
+.episode-player.is-compact {
+  display: none;
+}
+
+.episode-player-toggle {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--episode-button);
+  color: white;
+}
+
+.episode-player-toggle svg {
+  width: 18px;
+  height: 18px;
+}
+
+.episode-player-toggle:hover {
+  filter: brightness(1.15);
+}
+
+.episode-player-rate {
+  flex: none;
+  min-width: 4ch;
+  min-height: 30px;
+  padding: 0 3px;
+  border-radius: 5px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.episode-player-toggle:focus-visible,
+.episode-player-rate:focus-visible,
+.episode-player-track:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.episode-player-elapsed,
+.episode-player-duration {
+  flex: none;
+  min-width: 4ch;
+  white-space: nowrap;
+}
+
+.episode-player-elapsed {
+  color: var(--ink);
+}
+
+.episode-player-duration {
+  text-align: end;
+}
+
+.episode-player-track {
+  position: relative;
+  flex: 1 1 24px;
+  min-width: 20px;
+  height: 30px;
+  border-radius: 4px;
+  color: var(--rule);
+}
+
+.episode-player-track svg,
+.episode-player-track input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.episode-player-track svg {
+  fill: currentColor;
+  pointer-events: none;
+}
+
+.episode-player-track .episode-player-progress {
+  color: var(--accent);
+  clip-path: inset(0 calc(100% - var(--episode-progress, 0%)) 0 0);
+}
+
+.episode-player-track input {
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.episode-player-track input:disabled {
+  cursor: default;
+}
+
+.episode-player-status {
+  flex: 1 1 auto;
+}
+
+.episode-player-track:not([hidden]) ~ .episode-player-status {
+  flex-basis: 100%;
+}
+
+.episode-player-jump {
+  padding: 2px 0;
+  color: var(--accent);
+  font: inherit;
+}

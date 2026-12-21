@@ -1,0 +1,2607 @@
+// Install linkedom in an isolated test directory and expose its node_modules via NODE_PATH.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { test } = require("node:test");
+const { parseHTML } = require("linkedom");
+
+const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+const code = fs.readFileSync(path.join(__dirname, "subscription.js"), "utf8");
+
+const execution = actions => ({ location: "team", waitReason: "", actions: ["status", ...actions] });
+const freeTerms = { result: "private", paidModel: false, modelCost: 0, audioUploadBytes: 0 };
+
+function page(snapshot, respond, narrow = false, credential = () => "fixture-only", clock = Date) {
+  const { window, document } = parseHTML(html);
+  const $ = id => document.getElementById(id);
+  const calls = [], copied = [];
+  const select = Object.getPrototypeOf($("state"));
+  Object.defineProperty(select, "value", {
+    configurable: true,
+    get() { return [...this.options].find(option => option.selected)?.getAttribute("value") ?? ""; },
+    set(value) {
+      for (const option of this.options) option.removeAttribute("selected");
+      [...this.options].find(option => option.getAttribute("value") === value)?.setAttribute("selected", "");
+    }
+  });
+  const dialog = $("dialog");
+  Object.defineProperty(dialog, "open", { get: () => dialog.hasAttribute("open") });
+  dialog.showModal = () => dialog.setAttribute("open", "");
+  dialog.close = () => {
+    dialog.removeAttribute("open");
+    dialog.dispatchEvent(new window.Event("close"));
+  };
+  let focus;
+  let confirm = () => false;
+  window.confirm = message => confirm(message);
+  window.HTMLElement.prototype.focus = function () { focus = this; };
+  Object.defineProperty(document, "activeElement", { get: () => focus });
+  window.HTMLElement.prototype.getBoundingClientRect = function () { return { top: 0, bottom: 0 }; };
+  const timers = new Map();
+  let timerId = 0;
+  class FormData {
+    constructor(form) { this.form = form; }
+    get(name) { return this.form.querySelector(`[name="${name}"]`).value; }
+  }
+  const fetch = async (url, options) => {
+    assert.match(url, /^\/v1\/[a-z_]+$/);
+    assert.equal(options.headers.Authorization, "Bearer " + credential());
+    assert.equal(options.redirect, "error");
+    assert.equal(options.credentials, "omit");
+    const operation = url.split("/").at(-1);
+    const body = JSON.parse(options.body);
+    calls.push({ operation, body });
+    let reply = await respond?.(operation, body) ??
+      (operation === "capabilities" ? { subscriptionSources: true } : snapshot);
+    if (operation === "capabilities" && !reply.status) reply = {
+      reading: true, episode: true, episodeTerms: freeTerms, ...reply
+    };
+    const status = reply.status ?? 200;
+    return { ok: status === 200, status, json: async () => structuredClone(reply.status ? reply.body : reply) };
+  };
+  vm.runInNewContext(code, {
+    window, navigator: { clipboard: { writeText: async text => { copied.push(text); } } }, Date:clock, crypto: require("node:crypto").webcrypto, setInterval: () => 0, setTimeout: callback => { timers.set(++timerId, callback); return timerId; },
+    clearTimeout: id => timers.delete(id), document, fetch, TextEncoder, TextDecoder, AbortSignal, AbortController, FormData,
+    matchMedia: () => ({ matches: narrow })
+  });
+  const settle = async () => { for (let i = 0; i < 3; i++) await new Promise(setImmediate); };
+  const fire = async (el, type) => {
+    assert.ok(el, `missing element for ${type}`);
+    el.dispatchEvent(new window.Event(type, { bubbles: true, cancelable: true }));
+    await settle();
+  };
+  return {
+    $, document, calls, copied, fire, settle,
+    confirmWith: callback => { confirm = callback; },
+    flushTimers: async () => {
+      for (const [id, callback] of [...timers]) if (timers.delete(id)) callback();
+      await settle();
+    },
+    focus: () => focus,
+    connect: () => { $("token").value = credential(); return fire($("connect"), "submit"); },
+    click: (action, value) => fire([...document.querySelectorAll(`[data-action="${action}"]`)]
+      .find(el => !el.disabled && !el.hidden && (value === undefined || el.dataset.value === value)), "click"),
+    change: (id, value) => { $(id).value = value; return fire($(id), "change"); }
+  };
+}
+
+function fixture() {
+  // Source names can be read from the caller's isolated sample copy.
+  const sample = process.env.SPARK_WEB_SAMPLE;
+  const names = sample ? fs.readdirSync(path.join(sample, "信息"), { withFileTypes: true })
+    .filter(entry => entry.isDirectory()).map(entry => entry.name) : ["样例来源"];
+  const sources = Array.from({ length: 101 }, (_, i) => ({
+    id: `s${i}`, name: `${names[i % names.length]} ${i}`, kind: "info", group: i % 2 ? "乙组" : "甲组",
+    url: "https://fixture.invalid/feed", revision: 1, checked: 1760000000, error: i === 1 ? "检查失败" : ""
+  }));
+  const item = (id, source, state, extra = {}) => ({
+    id, source, state, title: `样例 ${id}`, video: "", document: "", job: "", url: "", published: "", ...extra
+  });
+  return {
+    sources, version: "v1", service: "team", episode: false,
+    items: [
+      ...Array.from({ length: 23 }, (_, i) => item(`done${i}`, i ? "s0" : "s100", "collected", { job: `job${i}` })),
+      item("news", "s100", "new"), item("backlog", "s99", "backlog"),
+      item("video", "s3", "new", { video: "abcdefghijk" }), item("ignored", "s0", "ignored")
+    ]
+  };
+}
+
+test("101 个来源、待选优先、跨组草稿、先保存再启动、部分失败可重试", async () => {
+  const snapshot = fixture();
+  let planned = [];
+  const app = page(snapshot, (op, body) => {
+    if (op === "subscription_plan") {
+      planned = body.selected;
+      return { plan: "preview", count: planned.length, groups: planned.map(id => ({
+        source: snapshot.items.find(item => item.id === id).source, count: 1
+      })), allowAudio: false, model: "仅抓取正文", service: "team", remaining: 7 };
+    }
+    if (op === "subscription_confirm") return { plan: "preview" };
+    if (op === "subscription_start") {
+      snapshot.items.find(item => item.id === "news").state = "failed";
+      Object.assign(snapshot.items.find(item => item.id === "backlog"), { state: "collected", document: "doc" });
+      return { jobs: [], documents: ["doc"], failed: ["news"] };
+    }
+    if (op === "status") return { id: "job0", state: "done", summary: "节目小结" };
+    if (op === "reader") return { status: 404, body: { error: "unknown_operation" } };
+    if (op === "read") return { title: "私人文档", body: "<script>escape</script>" };
+  });
+  await app.connect();
+  assert.equal(app.$("token").value, "");
+  assert.equal(app.$("main-list").querySelector("details").dataset.source, "s100");
+  const history = app.$("main-list").querySelector('[data-history="s100"]');
+  assert.equal(history.hasAttribute("open"), false);
+  assert.match(history.textContent, /已收录 1 条/);
+  assert.equal(history.querySelector("[data-select]"), null);
+  assert.equal(app.$("main-list").querySelector('[data-action="detail"]').dataset.value, "news");
+  assert.equal(app.document.querySelectorAll("[data-select]").length, 2);
+  await app.click("job", "job0");
+  assert.match(app.$("dialog").textContent, /节目小结/);
+  await app.click("close");
+  await app.change("group", "group:甲组");
+  await app.click("select-visible");
+  await app.change("group", "group:乙组");
+  assert.match(app.$("selection").textContent, /筛选外 1/);
+  await app.click("select-visible");
+  await app.click("preview");
+  assert.deepEqual(planned, ["news", "backlog"]);
+  await app.click("confirm-plan");
+  assert.equal(app.calls.some(call => call.operation === "subscription_start"), false);
+  await app.click("abandon");
+  assert.match(app.$("selection").textContent, /已选 2/);
+  await app.click("preview");
+  await app.click("confirm-plan");
+  await app.click("start");
+  assert.deepEqual(app.calls.find(call => call.operation === "subscription_start").body, { plan: "preview" });
+  assert.match(app.$("feedback").textContent, /1 条收录失败/);
+  await app.click("document", "doc");
+  assert.equal(app.$("dialog").querySelector("script"), null);
+  assert.equal(app.$("dialog").querySelector("pre").textContent, "<script>escape</script>");
+  await app.click("close");
+  await app.click("failed-items");
+  assert.match(app.$("selection").textContent, /已选 1/);
+  assert.equal(app.$("state").value, "failed");
+  await app.click("preview");
+  assert.deepEqual(planned, ["news"]);
+  assert.equal(app.calls.filter(call => call.operation === "subscription_start").length, 1);
+});
+
+test("四主题、窄窗返回、部分检查失败与权限撤销", async () => {
+  const snapshot = fixture();
+  const app = page(snapshot, operation => operation === "subscription_check" ?
+    { status: 403, body: { error: "access_denied" } } : undefined, true);
+  await app.connect();
+  for (const theme of ["cloud", "pine", "ocean", "forest"]) {
+    await app.change("theme", theme);
+    assert.equal(app.document.documentElement.dataset.theme, theme);
+  }
+  await app.click("detail", "news");
+  assert.match(app.$("dialog").textContent, /样例 news/);
+  await app.click("close");
+  assert.equal(app.focus().dataset.value, "news");
+  await app.click("retry-check");
+  assert.deepEqual(app.calls.at(-1).body, { ids: ["s1"] });
+  assert.equal(app.$("workspace").hidden, true);
+  assert.equal(app.$("main-list").textContent, "");
+  assert.match(app.$("feedback").textContent, /已撤销/);
+});
+
+test("来源编辑携带版本，选择与忽略互斥，陈旧计划保留仍有效的草稿", async () => {
+  const snapshot = fixture();
+  const app = page(snapshot, (operation, body) => {
+    if (operation === "subscription_save") {
+      Object.assign(snapshot.sources.find(source => source.id === body.id), body, { revision: 2 });
+      return snapshot.sources.find(source => source.id === body.id);
+    }
+    if (operation === "subscription_plan") return { status: 409, body: { error: "inbox_changed" } };
+  });
+  await app.connect();
+  await app.click("view", "sources");
+  await app.click("edit", "s1");
+  app.$("source-form").querySelector('[name="name"]').value = "新名称";
+  await app.fire(app.$("source-form"), "submit");
+  const save = app.calls.find(call => call.operation === "subscription_save");
+  assert.deepEqual(save.body, { id: "s1", revision: 1, name: "新名称", group: "乙组" });
+  await app.click("view", "inbox");
+  await app.click("select-visible");
+  await app.click("ignore", "news");
+  await app.click("restore", "ignored");
+  await app.click("preview");
+  assert.deepEqual(app.calls.find(call => call.operation === "subscription_plan").body,
+    { version: "v1", selected: ["backlog"], ignore: ["news"], restore: ["ignored"], allowAudio: false });
+  assert.match(app.$("selection").textContent, /已选 1[\s\S]*待忽略 1[\s\S]*待恢复 1/);
+  assert.match(app.$("feedback").textContent, /重新读取清单/);
+});
+
+test("无权限不读取清单，闲置撤权后可重新连接", async () => {
+  let permitted = false;
+  const app = page(fixture(), op => op === "capabilities" ? {subscriptionSources: permitted} : undefined);
+  await app.connect();
+  assert.equal(app.calls.length, 1);
+  assert.equal(app.$("token").disabled, false);
+  permitted = true;
+  await app.connect();
+  assert.equal(app.$("workspace").hidden, false);
+  permitted = false;
+  await app.fire(app.document, "visibilitychange");
+  assert.equal(app.$("workspace").hidden, true);
+  assert.equal(app.$("main-list").textContent, "");
+  assert.equal(app.$("token").disabled, false);
+});
+
+test("重连可回到最近任务，筛选、刷新阶段并查看服务端成果", async () => {
+  const snapshot = fixture();
+  const job = { id: "job0", state: "running", stage: "collect", video: "abcdefghijk" };
+  const app = page(snapshot, op => {
+    if (op === "jobs") return { items: [job, { id: "other", state: "failed", stage: "summarize" }] };
+    if (op === "status") return { ...job, summary: "<script>小结</script>", transcript: "整理稿样例" };
+  });
+  await app.connect();
+  await app.click("view", "jobs");
+  assert.deepEqual(app.calls.at(-1), { operation: "jobs", body: {} });
+  assert.match(app.$("main-list").textContent, /样例 done0[\s\S]*处理中 · 采集/);
+  await app.change("job-state", "failed");
+  assert.doesNotMatch(app.$("main-list").textContent, /job0/);
+  assert.match(app.$("main-list").textContent, /other/);
+  job.state = "done";
+  job.stage = "summarize";
+  await app.click("reload-jobs");
+  assert.equal(app.$("job-state").value, "failed");
+  await app.change("job-state", "done");
+  await app.click("job", "job0");
+  assert.deepEqual(app.calls.at(-1), { operation: "status", body: { id: "job0" } });
+  assert.equal(app.$("dialog").querySelector("script"), null);
+  assert.match(app.$("dialog").textContent, /已完成 · 整理[\s\S]*<script>小结<\/script>[\s\S]*整理稿样例/);
+  await app.click("close");
+  assert.equal(app.focus().dataset.value, "job0");
+  await app.fire(app.$("disconnect"), "click");
+  assert.equal(app.$("main-list").textContent, "");
+  assert.equal(app.$("dialog").textContent, "");
+  assert.equal(app.$("job-state").value, "");
+  await app.connect();
+  await app.click("view", "jobs");
+  assert.match(app.$("main-list").textContent, /已完成 · 整理/);
+});
+
+test("能力开关、排队暂停恢复、采集步后暂停及两种暂停状态取消", async () => {
+  let jobPause = false;
+  const job = { id: "job0", state: "queued", stage: "collect" };
+  const app = page(fixture(), op => {
+    if (op === "capabilities") return { subscriptionSources: true, episode: true, taskExecution: true, jobPause };
+    if (op === "jobs") return { items: [job] };
+    if (op === "subscription_inbox") return;
+    if (op === "pause") job.state = job.state === "running" ? "pausing" : "paused";
+    if (op === "resume") job.state = "queued";
+    if (op === "cancel") job.state = job.state === "pausing" ? "cancelling" : "cancelled";
+    const actions = { queued: ["pause", "cancel"], running: job.stage === "collect" ? ["pause", "cancel"] : ["cancel"],
+      paused: ["resume", "cancel"], pausing: ["cancel"] };
+    return { ...job, execution: execution(actions[job.state] ?? []) };
+  });
+  await app.connect();
+  await app.click("view", "jobs");
+  await app.click("job", "job0");
+  const action = name => app.$("dialog").querySelector(`[data-action="${name}"]`);
+  assert.equal(action("pause"), null);
+  jobPause = true;
+  await app.fire(app.document, "visibilitychange");
+  await app.click("job", "job0");
+  await app.click("pause");
+  assert.deepEqual(app.calls.at(-1), { operation: "pause", body: { id: "job0" } });
+  assert.match(app.$("main-list").textContent, /已暂停/);
+  await app.click("resume");
+  assert.deepEqual(app.calls.at(-1), { operation: "resume", body: { id: "job0" } });
+  assert.match(app.$("main-list").textContent, /排队中/);
+  job.state = "running";
+  await app.click("job", "job0");
+  await app.click("pause");
+  assert.match(app.$("dialog").textContent, /正在暂停[\s\S]*当前采集步骤结束后暂停/);
+  assert.equal(action("resume"), null);
+  await app.click("cancel");
+  assert.match(app.$("dialog").textContent, /确认取消任务/);
+  await app.click("confirm-cancel");
+  assert.match(app.$("dialog").textContent, /正在取消/);
+  job.state = "paused";
+  job.stage = "summarize";
+  await app.click("job", "job0");
+  await app.click("cancel");
+  assert.match(app.$("dialog").textContent, /确认取消任务/);
+  await app.click("confirm-cancel");
+  assert.match(app.$("dialog").textContent, /已取消/);
+  job.state = "running";
+  await app.click("job", "job0");
+  assert.match(app.$("dialog").textContent, /处理中 · 整理/);
+  assert.equal(action("pause"), null);
+});
+
+test("失败原因安全显示，重试须确认额度，快速连点只发一次", async () => {
+  const job = { id: "job0", state: "failed", stage: "summarize", error: "<script>处理失败</script>" };
+  let remaining = 0;
+  let finish;
+  const app = page(fixture(), op => {
+    if (op === "capabilities") return { subscriptionSources: true, episode: true, taskExecution: true, remaining };
+    if (op === "jobs") return { items: [job] };
+    if (op === "retry") return new Promise(resolve => {
+      finish = () => { job.state = "queued"; delete job.error; resolve({ ...job, execution: execution([]) }); };
+    });
+    if (op === "status") return { ...job, execution: execution(job.state === "failed" ? ["retry"] : []) };
+  });
+  await app.connect();
+  await app.click("view", "jobs");
+  await app.click("job", "job0");
+  assert.match(app.$("dialog").textContent, /失败原因 · <script>处理失败<\/script>/);
+  assert.equal(app.$("dialog").querySelector("script"), null);
+  await app.click("prepare-retry");
+  assert.equal(app.$("dialog").querySelector('[data-action="retry"]').disabled, true);
+  await app.click("job", "job0");
+  remaining = 3;
+  await app.click("prepare-retry");
+  assert.match(app.$("dialog").textContent, /当前剩余额度 3 次/);
+  assert.equal(app.calls.some(call => call.operation === "retry"), false);
+  const confirm = app.$("dialog").querySelector('[data-action="retry"]');
+  await Promise.all([app.fire(confirm, "click"), app.fire(confirm, "click")]);
+  assert.deepEqual(app.calls.filter(call => call.operation === "retry"), [{ operation: "retry", body: { id: "job0" } }]);
+  finish();
+  await new Promise(setImmediate);
+  assert.match(app.$("dialog").textContent, /排队中/);
+});
+
+test("暂停时进入整理阶段，冲突后刷新状态且不再次提交", async () => {
+  const job = { id: "job0", state: "running", stage: "collect" };
+  const app = page(fixture(), op => {
+    if (op === "capabilities") return { subscriptionSources: true, episode: true, taskExecution: true, jobPause: true };
+    if (op === "jobs") return { items: [job] };
+    if (op === "pause") {
+      job.stage = "summarize";
+      return { status: 409, body: { error: "not_pausable" } };
+    }
+    if (op === "status") return { ...job, execution: execution(job.stage === "collect" ? ["pause", "cancel"] : ["cancel"]) };
+  });
+  await app.connect();
+  await app.click("view", "jobs");
+  await app.click("job", "job0");
+  await app.click("pause");
+  assert.deepEqual(app.calls.slice(-2).map(call => call.operation), ["pause", "status"]);
+  assert.match(app.$("dialog").textContent, /处理中 · 整理[\s\S]*已刷新任务状态/);
+  assert.equal(app.$("dialog").querySelector('[data-action="pause"]'), null);
+});
+
+test("有原任务的失败视频退出选择并重试原任务，仍可忽略和恢复", async () => {
+  const snapshot = fixture();
+  snapshot.episode = true;
+  const video = snapshot.items.find(item => item.id === "video");
+  const news = snapshot.items.find(item => item.id === "news");
+  news.state = "failed";
+  const job = { id: "existing", video: video.video, state: "failed", stage: "collect", error: "字幕未取得" };
+  const app = page(snapshot, (op, body) => {
+    if (op === "capabilities") return { subscriptionSources: true, episode: true, taskExecution: true, remaining: 2 };
+    if (op === "status") return { ...job, execution: execution(job.state === "failed" ? ["retry"] : []) };
+    if (op === "retry") return { ...job, state: "queued", error: "", execution: execution([]) };
+    if (op === "subscription_plan") return {
+      plan: "preview", service: "team", count: body.selected.length, groups: [], allowAudio: false, remaining: 2
+    };
+  });
+  await app.connect();
+  const selectVideo = () => app.$("main-list").querySelector('[data-select="video"]');
+  selectVideo().checked = true;
+  await app.fire(selectVideo(), "change");
+  assert.match(app.$("selection").textContent, /已选 1/);
+  Object.assign(video, { state: "failed", job: job.id });
+  await app.click("reload");
+  assert.match(app.$("selection").textContent, /已选 0/);
+  assert.equal(selectVideo(), null);
+
+  await app.change("state", "failed");
+  await app.click("select-visible");
+  assert.match(app.$("selection").textContent, /已选 1/);
+  await app.click("preview");
+  assert.deepEqual(app.calls.at(-1).body.selected, ["news"]);
+  await app.click("close");
+
+  const original = app.$("main-list").querySelector('[data-action="job"][data-value="existing"]');
+  assert.equal(original.textContent, "查看原任务");
+  await app.fire(original, "click");
+  assert.match(app.$("dialog").textContent, /字幕未取得/);
+  await app.click("prepare-retry");
+  await app.click("retry");
+  assert.deepEqual(app.calls.at(-1), { operation: "retry", body: { id: "existing" } });
+  await app.click("close");
+  await app.click("ignore", "video");
+  video.state = "ignored";
+  await app.click("preview");
+  assert.deepEqual(app.calls.at(-1).body.ignore, ["video"]);
+  await app.click("close");
+  await app.click("reload");
+  await app.change("state", "ignored");
+  await app.click("restore", "video");
+  await app.click("preview");
+  assert.deepEqual(app.calls.at(-1).body.restore, ["video"]);
+  assert.deepEqual(app.calls.at(-1).body.selected, ["news"]);
+  assert.equal(app.calls.some(call => call.operation === "subscription_start"), false);
+});
+
+for (const [error, stage, message] of [
+  ["captions_pending", "collect", /字幕可能还在生成/],
+  ["captions_incomplete", "collect", /字幕或转写未覆盖完整节目，未作为完整稿保存。请重试采集/],
+  ["youtube_access", "collect", /需要登录验证。未改用音轨/],
+  ["youtube_limited", "collect", /YouTube 暂时限流，请稍后重试/],
+  ["unavailable", "collect", /连接超时或服务不可用/],
+  ["no_captions", "collect", /未取得字幕，请检查来源和转写授权/],
+  ["model_unavailable", "summarize", /文稿已保留。请检查服务端小结模型后重试/]
+]) {
+  test(`节目故障 ${error} 刷新后待处理，重试原任务且完成后可重开`, async () => {
+    const snapshot = fixture();
+    const video = snapshot.items.find(item => item.id === "video");
+    snapshot.items = [video];
+    snapshot.sources = snapshot.sources.filter(source => source.id === video.source);
+    snapshot.episode = true;
+    const job = { id: "original", video: video.video, state: "failed", stage, error, allowAudio: false };
+    if (stage === "summarize") job.transcript = "保留的离线字幕";
+    Object.assign(video, { state: "failed", job: job.id });
+
+    const respond = op => {
+      if (op === "capabilities") return { subscriptionSources: true, episode: true, taskExecution: true, remaining: 2 };
+      if (op === "jobs") return { items: [job] };
+      if (op === "status") return { ...job, execution: execution(job.state === "failed" ? ["retry"] : []) };
+      if (op === "retry") {
+        job.state = "queued";
+        delete job.error;
+        video.state = "processing";
+        return { ...job, execution: execution([]) };
+      }
+      if (op === "subscription_check") {
+        snapshot.version = "refreshed";
+        return snapshot;
+      }
+    };
+    const app = page(snapshot, respond);
+    await app.connect();
+    await app.change("state", "attention");
+    await app.click("check");
+    assert.ok(app.calls.some(call => call.operation === "subscription_check"));
+    assert.match(app.$("main-list").textContent, /样例 video[\s\S]*失败[\s\S]*查看原任务/);
+    assert.equal(app.$("main-list").querySelector('[data-select="video"]'), null);
+    assert.match(app.$("selection").textContent, /已选 0/);
+    await app.click("job", job.id);
+    assert.match(app.$("dialog").textContent, message);
+    const stageLabel = stage === "collect" ? "采集" : "整理";
+    assert.match(app.$("dialog").textContent, new RegExp(`失败 · ${stageLabel}`));
+    await app.click("job", job.id);
+    assert.match(app.$("dialog").textContent, message);
+    if (stage === "summarize") assert.match(app.$("dialog").textContent, /保留的离线字幕/);
+    await app.click("prepare-retry");
+    assert.equal(app.$("dialog").querySelector("#allow-audio"), null);
+    const mutations = () => app.calls.filter(call =>
+      ["retry", "submit", "subscription_plan", "subscription_confirm", "subscription_start"].includes(call.operation));
+    assert.deepEqual(mutations(), []);
+    await app.click("retry");
+    assert.deepEqual(mutations(), [{ operation: "retry", body: { id: "original" } }]);
+    assert.match(app.$("dialog").textContent, new RegExp(`排队中 · ${stageLabel}`));
+    assert.doesNotMatch(app.$("dialog").textContent, /失败原因/);
+
+    Object.assign(job, { state: "done", stage: "summarize", transcript: "保留的离线字幕", summary: "离线小结" });
+    video.state = "collected";
+    const reopened = page(snapshot, respond);
+    await reopened.connect();
+    await reopened.click("view", "results");
+    await reopened.click("job", job.id);
+    assert.deepEqual(reopened.calls.at(-1), { operation: "status", body: { id: "original" } });
+    assert.match(reopened.$("dialog").textContent, /已完成 · 整理[\s\S]*离线小结[\s\S]*保留的离线字幕/);
+  });
+}
+
+test("切换任务筛选清空选择，批量暂停、恢复和取消仅提交当次所选版本", async () => {
+  let items = [
+    { id: "job0", state: "queued", revision: 3, execution: execution(["pause", "cancel"]) },
+    { id: "job1", state: "running", stage: "collect", revision: 7, execution: execution(["pause", "cancel"]) },
+    { id: "job2", state: "running", stage: "summarize", revision: 2 }
+  ];
+  const app = page(fixture(), (op, body) => {
+    if (op === "capabilities") return { subscriptionSources: true, taskExecution: true, jobPause: true, jobBatch: true };
+    if (op === "jobs") return { items };
+    if (op === "job_batch") {
+      const state = { pause: "paused", resume: "queued", cancel: "cancelled" }[body.action];
+      const chosen = new Map(body.items.map(item => [item.id, item.revision]));
+      items = items.map(job => {
+        if (!chosen.has(job.id)) return job;
+        assert.equal(job.revision, chosen.get(job.id));
+        return { ...job, state, revision: job.revision + 1,
+          execution: execution(state === "paused" ? ["resume", "cancel"] : state === "queued" ? ["pause", "cancel"] : []) };
+      });
+      return { items };
+    }
+  });
+  await app.connect();
+  await app.click("view", "jobs");
+  await app.change("job-state", "queued");
+  await app.click("select-jobs");
+  await app.change("job-state", "running");
+  assert.match(app.$("main-list").textContent, /已选 0 条/);
+  assert.equal(app.$("main-list").querySelector('[data-action="prepare-batch"]'), null);
+  const checkbox = app.$("main-list").querySelector('[data-job-select="job1"]');
+  checkbox.checked = true;
+  await app.fire(checkbox, "change");
+  await app.click("prepare-batch", "pause");
+  assert.deepEqual(app.calls.at(-1), { operation: "job_batch",
+    body: { action: "pause", items: [{ id: "job1", revision: 7 }] } });
+  assert.match(app.$("main-list").textContent, /已选 0 条/);
+  await app.change("job-state", "paused");
+  await app.click("select-jobs");
+  await app.click("prepare-batch", "resume");
+  assert.equal(app.calls.at(-1).body.action, "resume");
+  await app.change("job-state", "queued");
+  await app.click("select-jobs");
+  await app.click("prepare-batch", "cancel");
+  assert.equal(app.calls.at(-1).body.action, "resume");
+  assert.match(app.$("dialog").textContent, /确认批量取消/);
+  await app.click("confirm-batch");
+  assert.deepEqual(app.calls.at(-1).body, { action: "cancel",
+    items: [{ id: "job0", revision: 3 }, { id: "job1", revision: 9 }] });
+});
+
+test("批量取消确认前刷新了任务版本时，整批旧确认作废", async () => {
+  let items = [
+    { id: "job0", state: "queued", revision: 3, execution: execution(["cancel"]) },
+    { id: "job1", state: "queued", revision: 7, execution: execution(["cancel"]) }
+  ];
+  const app = page(fixture(), op => {
+    if (op === "capabilities") return { subscriptionSources: true, taskExecution: true, jobPause: true, jobBatch: true };
+    if (op === "jobs") return { items };
+    if (op === "job_batch") return { items };
+  });
+  await app.connect();
+  await app.click("view", "jobs");
+  await app.click("select-jobs");
+  await app.click("prepare-batch", "cancel");
+  items = [{ ...items[0], revision: 4 }, items[1]];
+  await app.click("reload-jobs");
+  await app.click("confirm-batch");
+  assert.equal(app.calls.filter(call => call.operation === "job_batch").length, 0);
+  assert.equal(app.$("dialog").open, false);
+  assert.match(app.$("feedback").textContent, /请重新选择/);
+  await app.click("select-jobs");
+  await app.click("prepare-batch", "cancel");
+  await app.click("confirm-batch");
+  assert.deepEqual(app.calls.filter(call => call.operation === "job_batch"), [{
+    operation: "job_batch",
+    body: { action: "cancel", items: [{ id: "job0", revision: 4 }, { id: "job1", revision: 7 }] }
+  }]);
+});
+
+test("批量重试显示额度与 100 条边界，409 只刷新任务并清除旧选择", async () => {
+  let remaining = 99;
+  let items = Array.from({ length: 100 }, (_, i) => ({ id: `job${i}`, state: "failed", revision: i, execution: execution(["retry"]) }));
+  const app = page(fixture(), (op, body) => {
+    if (op === "capabilities") return { subscriptionSources: true, taskExecution: true, jobPause: true, jobBatch: true, remaining };
+    if (op === "jobs") return { items };
+    if (op === "job_batch") {
+      assert.equal(body.action, "retry");
+      assert.equal(body.items.length, 100);
+      items = items.map(job => ({ ...job, revision: job.revision + 1, state: "queued", execution: execution([]) }));
+      return { status: 409, body: { error: "conflict" } };
+    }
+  });
+  await app.connect();
+  await app.click("view", "jobs");
+  await app.click("select-jobs");
+  await app.click("prepare-batch", "retry");
+  assert.match(app.$("dialog").textContent, /剩余额度 99 次，本批重试需要 100 次/);
+  assert.ok(app.$("dialog").querySelector('[data-action="confirm-batch"]').disabled);
+  await app.click("close");
+  remaining = 100;
+  await app.click("prepare-batch", "retry");
+  await app.click("confirm-batch");
+  assert.deepEqual(app.calls.slice(-2).map(call => call.operation), ["job_batch", "jobs"]);
+  assert.equal(app.calls.filter(call => call.operation === "job_batch").length, 1);
+  assert.match(app.$("feedback").textContent, /已刷新任务/);
+  assert.match(app.$("main-list").textContent, /已选 0 条[\s\S]*排队中/);
+});
+
+test("来源自动检查、单独确认开启字幕加工、运行记录和规则冲突", async () => {
+  const snapshot = fixture();
+  Object.assign(snapshot.sources[0], { kind: "podcast", automationRevision: 4, interval: 0, autoCollect: false });
+  Object.assign(snapshot.sources[1], { automationRevision: 1, interval: 60, autoCollect: false,
+    nextCheck: 1760003600, lastRun: "quota", lastQueued: 2 });
+  snapshot.sources.push({ ...snapshot.sources[0], id: "single-0" });
+  let conflict = false;
+  const app = page(snapshot, (op, body) => {
+    if (op === "capabilities") return { subscriptionSources: true, subscriptionAutomation: true };
+    if (op === "subscription_schedule") {
+      if (conflict) return { status: 409, body: { error: "conflict" } };
+      const source = snapshot.sources.find(source => source.id === body.ids[0]);
+      Object.assign(source, { interval: body.interval, autoCollect: body.autoCollect,
+        automationRevision: source.automationRevision + 1, nextCheck: 1760003600, lastRun: "checked" });
+      return snapshot;
+    }
+  }, true);
+  await app.connect();
+  for (const theme of ["cloud", "pine", "ocean", "forest"]) {
+    await app.change("theme", theme);
+    assert.equal(app.document.documentElement.dataset.theme, theme);
+  }
+  await app.click("view", "sources");
+  assert.equal(app.$("main-list").querySelector('[data-value="single-0"]'), null);
+  await app.click("schedule", "s1");
+  assert.match(app.$("dialog").textContent, /下次[\s\S]*额度不足[\s\S]*最近入队 · 2 条/);
+  assert.equal(app.$("dialog").querySelector("[name=autoCollect]"), null);
+  app.$("schedule-form").querySelector("select").value = "1440";
+  await app.fire(app.$("schedule-form"), "submit");
+  assert.deepEqual(app.calls.at(-1).body, { ids: ["s1"], revisions: [1], interval: 1440, autoCollect: false });
+  await app.click("schedule", "s0");
+  app.$("schedule-form").querySelector("select").value = "360";
+  app.$("schedule-form").querySelector("[name=autoCollect]").checked = true;
+  await app.fire(app.$("schedule-form"), "submit");
+  assert.equal(app.calls.filter(call => call.operation === "subscription_schedule").length, 1);
+  assert.match(app.$("dialog").textContent, /确认开启自动加工[\s\S]*新增视频[\s\S]*只取字幕/);
+  await app.click("confirm-schedule");
+  assert.deepEqual(app.calls.at(-1).body, { ids: ["s0"], revisions: [4], interval: 360, autoCollect: true });
+  assert.match(app.$("main-list").textContent, /每 6 小时 · 自动加工 · 下次/);
+  conflict = true;
+  await app.click("schedule", "s0");
+  app.$("schedule-form").querySelector("select").value = "0";
+  await app.fire(app.$("schedule-form"), "submit");
+  assert.deepEqual(app.calls.slice(-2), [
+    { operation: "subscription_schedule", body: { ids: ["s0"], revisions: [5], interval: 0, autoCollect: false } },
+    { operation: "subscription_inbox", body: {} }
+  ]);
+  assert.match(app.$("feedback").textContent, /已重新读取清单/);
+});
+
+test("工作概览跳转需处理、失败、任务和成果，旧服务及撤权隐藏新增控件", async () => {
+  const snapshot = fixture();
+  snapshot.items.push({ id: "docrow", title: "历史成果", source: "s0", state: "collected", document: "doc0" });
+  Object.assign(snapshot.sources[0], { kind: "podcast", automationRevision: 2, interval: 0 });
+  let caps = { subscriptionSources: true };
+  const app = page(snapshot, op => {
+    if (op === "capabilities") return caps;
+    if (op === "jobs") return { items: [{ id: "job0", state: "failed", revision: 1 }, { id: "late", state: "done", revision: 2 }] };
+  });
+  await app.connect();
+  await app.click("view", "overview");
+  assert.match(app.$("main-list").textContent, /需处理 · 2[\s\S]*失败任务 · 1/);
+  await app.click("attention");
+  assert.equal(app.$("state").value, "attention");
+  await app.click("view", "overview");
+  await app.click("failed-jobs");
+  assert.equal(app.$("job-state").value, "failed");
+  assert.equal(app.$("main-list").querySelector("[data-job-select]"), null);
+  await app.click("view", "overview");
+  await app.click("view", "jobs");
+  assert.equal(app.$("job-state").value, "");
+  await app.click("view", "overview");
+  await app.click("view", "results");
+  assert.match(app.$("main-list").textContent, /已完成[\s\S]*历史成果/);
+  await app.click("view", "sources");
+  assert.equal(app.$("main-list").querySelector('[data-action="schedule"]'), null);
+  caps = { ...caps, subscriptionAutomation: true, jobBatch: true };
+  await app.fire(app.document, "visibilitychange");
+  await app.click("schedule", "s0");
+  caps = { subscriptionSources: true };
+  await app.fire(app.document, "visibilitychange");
+  assert.equal(app.$("dialog").open, false);
+  assert.equal(app.$("main-list").querySelector('[data-action="schedule"]'), null);
+  caps = { ...caps, jobBatch: true, subscriptionAutomation: true, episode: false };
+  await app.fire(app.document, "visibilitychange");
+  await app.click("schedule", "s0");
+  assert.ok(app.$("schedule-form").querySelector("[name=autoCollect]").disabled);
+  await app.click("close");
+  await app.click("view", "jobs");
+  assert.equal(app.$("main-list").querySelector('[data-job-select="job0"]'), null);
+  assert.ok(app.calls.every(call => !["subscription_schedule", "job_batch"].includes(call.operation)));
+});
+
+const shelfItem = (kind, id, title = id) => ({ kind, id, title, rev: "r1", updated: 1760000000 });
+const readingItem = (kind, id, extra = {}) => ({
+  ...shelfItem(kind, id), body: " 第一段\r\n \t\r\n  <script>第二段</script>\r\n\r\n第三段 ",
+  summary: kind === "job" ? "小结第一段\n\n小结第二段" : "", version: 1, section: "body", paragraph: 0, marks: [], ...extra
+});
+const callsFor = (app, op) => app.calls.filter(call => call.operation === op).map(call => call.body);
+const searchShelf = async (app, query) => {
+  app.$("shelf-query").value = query;
+  await app.fire(app.$("shelf-form"), "submit");
+};
+const typeNote = async (app, note) => {
+  app.$("reader-note").value = note;
+  await app.fire(app.$("reader-note"), "input");
+};
+
+test("今天本地零时，书架服务端搜索、双向分页，过期及失败的清单清空", async () => {
+  let finishSlow;
+  let fail = false;
+  const app = page(fixture(), (op, body) => {
+    if (op !== "shelf") return;
+    if (body.query === "旧请求") return new Promise(resolve => { finishSlow = resolve; });
+    if (fail) return { status: 503, body: { error: "fixture unavailable" } };
+    return body.after ? { items: [shelfItem("job", "episode", "下一页")], next: null } :
+      { items: [shelfItem("doc", "doc", "<script>标题</script>")], next: "opaque&next" };
+  });
+  await app.connect();
+  const midnight = new Date();
+  midnight.setHours(0, 0, 0, 0);
+  await app.click("view", "today");
+  assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "", after: "", today: midnight.getTime() / 1000 });
+  await app.click("view", "shelf");
+  assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "", after: "", today: 0 });
+  await searchShelf(app, "  正文 匹配  ");
+  assert.match(app.$("main-list").textContent, /<script>标题<\/script>/);
+  assert.equal(app.$("main-list").querySelector("script"), null);
+  await app.click("shelf-next");
+  assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "正文 匹配", after: "opaque&next", today: 0 });
+  assert.match(app.$("main-list").textContent, /下一页[\s\S]*第 2 页/);
+  assert.equal(app.$("main-list").querySelector('[data-action="shelf-next"]').disabled, true);
+  await app.click("shelf-prev");
+  assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "正文 匹配", after: "", today: 0 });
+  await searchShelf(app, "旧请求");
+  assert.doesNotMatch(app.$("main-list").textContent, /标题/);
+  fail = true;
+  await searchShelf(app, "新请求");
+  assert.match(app.$("main-list").textContent, /服务暂不可用/);
+  finishSlow({ items: [shelfItem("doc", "stale", "旧响应")], next: null });
+  await app.settle();
+  assert.doesNotMatch(app.$("main-list").textContent, /旧响应|标题/);
+  fail = false;
+  await app.click("shelf-retry");
+  assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "新请求", after: "", today: 0 });
+});
+
+test("成果和书架统一打开，窄窗四主题、节目切稿和阅读进度重开定位", async () => {
+  const snapshot = fixture();
+  snapshot.items.push({ id: "result", title: "文档成果", source: "s0", state: "collected", document: "doc" });
+  const episode = readingItem("job", "job0", { section: "summary", paragraph: 1 });
+  const app = page(snapshot, (op, body) => {
+    if (op === "capabilities") return stage15Caps("team");
+    if (op === "jobs") return { items: [{ id: "job0", state: "done", execution: execution(["reader"]) }] };
+    if (op === "shelf") return { items: [shelfItem("doc", "doc"), shelfItem("job", "job0")], next: null };
+    if (op === "reader") return body.kind === "doc" ? readingItem("doc", "doc") : episode;
+    if (op === "reading_save") {
+      assert.equal(body.version, episode.version);
+      Object.assign(episode, { ...body, version: episode.version + 1 });
+      return { version: episode.version };
+    }
+  }, true);
+  await app.connect();
+  await app.click("view", "results");
+  await app.click("document", "doc");
+  assert.equal(app.$("reader-p-2").querySelector(".reader-text").textContent, "第三段");
+  await app.click("close");
+  assert.equal(app.focus().dataset.value, "doc");
+  await app.click("episode-reader", "job0");
+  assert.equal(app.$("reader-progress").textContent, "第 2 段，共 2 段");
+  assert.equal(app.$("reader-p-1").querySelector(".reader-text").textContent, "小结第二段");
+  for (const theme of ["cloud", "pine", "ocean", "forest"]) {
+    await app.change("theme", theme);
+    assert.equal(app.document.documentElement.dataset.theme, theme);
+    assert.equal(app.$("reader-progress").textContent, "第 2 段，共 2 段");
+  }
+  await app.click("reader-section", "body");
+  assert.equal(app.$("reader-p-1").querySelector("script"), null);
+  assert.equal(app.$("reader-p-1").querySelector(".reader-text").textContent, "<script>第二段</script>");
+  const pane = app.$("reader-scroll");
+  pane.scrollTop = 42;
+  app.$("reader-p-2").getBoundingClientRect = () => ({ bottom: 100 });
+  await app.fire(pane, "scroll");
+  await app.flushTimers();
+  assert.deepEqual(callsFor(app, "reading_save"), [{
+    kind: "job", id: "job0", rev: "r1", version: 1, section: "body", paragraph: 2, marks: []
+  }]);
+  await app.fire(app.$("dialog"), "cancel");
+  assert.equal(app.focus().dataset.action, "episode-reader");
+  await app.click("view", "shelf");
+  await app.click("episode-reader", "job0");
+  assert.equal(app.$("reader-progress").textContent, "第 3 段，共 3 段");
+  await app.click("close");
+  assert.equal(app.focus().dataset.value, "job0");
+  await app.click("document", "doc");
+  assert.deepEqual(callsFor(app, "reader"), [
+    { kind: "doc", id: "doc" }, { kind: "job", id: "job0" }, { kind: "job", id: "job0" }, { kind: "doc", id: "doc" }
+  ]);
+});
+
+test("切稿和返回保留未提交批注，保存与移除使用同段唯一标记并确认删除批注", async () => {
+  const episode = readingItem("job", "episode");
+  const app = page(fixture(), (op, body) => {
+    if (op === "shelf") return { items: [shelfItem("job", "episode")], next: null };
+    if (op === "reader") return episode;
+    if (op === "reading_save") {
+      assert.equal(body.version, episode.version);
+      Object.assign(episode, { ...body, version: episode.version + 1 });
+      return { version: episode.version };
+    }
+  });
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("episode-reader", "episode");
+  await app.click("reader-mark", "1");
+  await app.click("reader-note", "1");
+  await typeNote(app, "<script>待保存</script>");
+  await app.click("reader-section", "summary");
+  await app.click("reader-note", "0");
+  await typeNote(app, "小结草稿");
+  await app.click("reader-section", "body");
+  await app.click("reader-note", "1");
+  assert.equal(app.$("reader-note").value, "<script>待保存</script>");
+  await app.fire(app.$("reader-note-form"), "submit");
+  assert.equal(app.$("dialog").querySelector("script"), null);
+  assert.equal(app.$("reader-p-1").querySelector(".reader-note").textContent, "<script>待保存</script>");
+  assert.deepEqual(episode.marks, [{ section: "body", paragraph: 1, note: "<script>待保存</script>" }]);
+  const count = callsFor(app, "reading_save").length;
+  let confirmation;
+  app.confirmWith(message => { confirmation = message; return false; });
+  await app.click("reader-mark", "1");
+  assert.match(confirmation, /划线和批注/);
+  assert.equal(callsFor(app, "reading_save").length, count);
+  app.confirmWith(() => true);
+  await app.click("reader-mark", "1");
+  assert.deepEqual(episode.marks, []);
+  await app.click("close");
+  await app.click("episode-reader", "episode");
+  await app.click("reader-section", "summary");
+  await app.click("reader-note", "0");
+  assert.equal(app.$("reader-note").value, "小结草稿");
+  await typeNote(app, "字".repeat(2001));
+  await app.fire(app.$("reader-note-form"), "submit");
+  assert.match(app.$("dialog").textContent, /最多 2000 字/);
+  await typeNote(app, "𠮷".repeat(2000));
+  await app.fire(app.$("reader-note-form"), "submit");
+  assert.equal(episode.marks[0].note, "𠮷".repeat(2000));
+});
+
+for (const changed of ["rev", "version"]) {
+  test(`未提交批注重开时校验 ${changed}，断网保留、冲突仅可复制、撤权清除`, async () => {
+    let doc = readingItem("doc", "doc", { body: "原首段\n\n原第二段", paragraph: 1 });
+    let offline = false;
+    let revoked = false;
+    const app = page(fixture(), op => {
+      if (op === "shelf") return { items: [shelfItem("doc", "doc")], next: null };
+      if (op === "reader") {
+        if (offline) throw new Error("fixture offline");
+        return revoked ? { status: 403, body: { error: "revoked" } } : doc;
+      }
+      if (op === "reading_save") assert.fail("重开草稿不应写入阅读状态");
+    });
+    await app.connect();
+    await app.click("view", "shelf");
+    await app.click("document", "doc");
+    await app.click("reader-note", "1");
+    await typeNote(app, "未提交原第二段批注");
+    await app.click("close");
+
+    offline = true;
+    await app.click("document", "doc");
+    assert.match(app.$("dialog").textContent, /连接中断/);
+    assert.equal(app.$("dialog").querySelector("textarea"), null);
+    offline = false;
+    await app.click("reader-reload");
+    await app.click("reader-note", "1");
+    assert.equal(app.$("reader-note").value, "未提交原第二段批注");
+    await app.click("close");
+
+    doc = changed === "rev"
+      ? { ...doc, rev: "r2", body: "新增首段\n\n原首段\n\n原第二段" }
+      : { ...doc, version: 2, marks: [{ section: "body", paragraph: 1, note: "他端已保存批注" }] };
+    await app.click("document", "doc");
+    assert.match(app.$("dialog").textContent, /版本冲突 · 仅供复制/);
+    assert.equal(app.$("dialog").querySelector("textarea[readonly]").value, "未提交原第二段批注");
+    await app.click("reader-note", "1");
+    assert.equal(app.$("reader-note").value, changed === "rev" ? "" : "他端已保存批注");
+    await app.click("close");
+
+    revoked = true;
+    await app.click("document", "doc");
+    assert.match(app.$("dialog").textContent, /访问权限已撤销/);
+    assert.equal(app.$("dialog").querySelector("textarea"), null);
+    await app.click("close");
+    revoked = false;
+    await app.click("view", "shelf");
+    await app.click("document", "doc");
+    assert.equal(app.$("dialog").querySelector("textarea[readonly]"), null);
+    assert.equal(callsFor(app, "reading_save").length, 0);
+  });
+}
+
+test("断网保存后同页重试成功，未提交的另一段批注随回执更新版本", async () => {
+  let doc = readingItem("doc", "doc");
+  let offline = true;
+  const app = page(fixture(), (op, body) => {
+    if (op === "shelf") return { items: [shelfItem("doc", "doc")], next: null };
+    if (op === "reader") return doc;
+    if (op === "reading_save") {
+      if (offline) throw new Error("fixture offline");
+      assert.equal(body.version, doc.version);
+      doc = { ...doc, ...body, version: 2 };
+      return { version: doc.version };
+    }
+  });
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", "doc");
+  await app.click("reader-note", "0");
+  await typeNote(app, "另一段未提交批注");
+  await app.click("reader-mark", "1");
+  await app.click("close");
+  await app.click("document", "doc");
+  assert.match(app.$("dialog").textContent, /阅读状态未能保存/);
+  offline = false;
+  await app.click("reader-retry-save");
+  const saves = callsFor(app, "reading_save");
+  assert.equal(saves.length, 2);
+  assert.deepEqual(saves[0], saves[1]);
+  assert.equal(app.$("dialog").querySelector("textarea[readonly]"), null);
+  await app.click("reader-note", "0");
+  assert.equal(app.$("reader-note").value, "另一段未提交批注");
+});
+
+test("阅读器跳过仅有 BOM 的空段，并把 CR 和 CRLF 规范为 LF", async () => {
+  const items = [
+    readingItem("doc", "bom", { body: "甲\n\n\uFEFF\n\n乙" }),
+    readingItem("doc", "lines", { body: "甲\r乙\r\n丙\r\r丁" })
+  ];
+  const app = page(fixture(), (op, { id }) => {
+    if (op === "shelf") return { items, next: null };
+    if (op === "reader") return items.find(item => item.id === id);
+  });
+  await app.connect();
+  await app.click("view", "shelf");
+  for (const [id, expected] of [["bom", ["甲", "乙"]], ["lines", ["甲\n乙\n丙", "丁"]]]) {
+    await app.click("document", id);
+    assert.deepEqual([...app.$("reader-scroll").querySelectorAll(".reader-text")].map(el => el.textContent), expected);
+    assert.match(app.$("reader-progress").textContent, /共 2 段/);
+    await app.click("close");
+  }
+});
+
+test("保存断网保留可复制内容，明确重试遇到 409 后保留草稿并禁止覆盖最新版", async () => {
+  let offline = true;
+  let accessOffline = false;
+  let readerOffline = false;
+  let doc = readingItem("doc", "doc", { body: "旧正文" });
+  const app = page(fixture(), (op, body) => {
+    if (op === "capabilities" && accessOffline) throw new Error("fixture offline");
+    if (op === "shelf") return { items: [shelfItem("doc", "doc")], next: null };
+    if (op === "reader") {
+      if (readerOffline) throw new Error("fixture offline");
+      return doc;
+    }
+    if (op === "reading_save") {
+      if (offline) throw new Error("fixture offline");
+      if (body.version !== doc.version) return { status: 409, body: { error: "conflict" } };
+      assert.fail("不得使用最新版自动重放旧草稿");
+    }
+  });
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", "doc");
+  await app.click("reader-note", "0");
+  await typeNote(app, "离线草稿");
+  await app.fire(app.$("reader-note-form"), "submit");
+  assert.doesNotMatch(app.$("dialog").textContent, /旧正文/);
+  assert.equal(app.$("dialog").querySelector("textarea[readonly]").value, "离线草稿");
+  accessOffline = true;
+  await app.fire(app.document, "visibilitychange");
+  assert.equal(app.$("dialog").querySelector("textarea[readonly]").value, "离线草稿");
+  await app.click("close");
+  readerOffline = true;
+  await app.click("document", "doc");
+  assert.match(app.$("dialog").textContent, /连接中断/);
+  assert.doesNotMatch(app.$("dialog").textContent, /离线草稿|旧正文/);
+  assert.equal(app.$("dialog").querySelector("textarea[readonly]"), null);
+  assert.equal(app.$("dialog").querySelector('[data-action="reader-retry-save"]'), null);
+  readerOffline = false;
+  await app.click("reader-reload");
+  assert.equal(callsFor(app, "reading_save").length, 1);
+  assert.equal(callsFor(app, "reader").length, 3);
+  assert.equal(app.$("dialog").querySelector("textarea[readonly]").value, "离线草稿");
+  await app.click("reader-retry-save");
+  assert.equal(callsFor(app, "reading_save").length, 1);
+  accessOffline = false;
+  offline = false;
+  doc = readingItem("doc", "doc", { body: "最新正文", version: 2, marks: [{ section: "body", paragraph: 0, note: "其他设备批注" }] });
+  await app.click("reader-retry-save");
+  assert.deepEqual(callsFor(app, "reading_save")[0], callsFor(app, "reading_save")[1]);
+  assert.equal(app.$("dialog").querySelector("textarea[readonly]").value, "离线草稿");
+  assert.match(app.$("dialog").textContent, /服务端进度或批注已更新/);
+  assert.equal(callsFor(app, "reader").length, 3);
+  await app.click("reader-reload");
+  assert.equal(app.$("dialog").querySelector("textarea[readonly]").value, "离线草稿");
+  assert.match(app.$("dialog").textContent, /最新正文[\s\S]*其他设备批注/);
+  assert.equal(callsFor(app, "reading_save").length, 2);
+});
+
+test("断网待重试的批注重开时发现版本冲突，直接显示最新版和只读副本", async () => {
+  let doc = readingItem("doc", "doc");
+  const app = page(fixture(), op => {
+    if (op === "shelf") return { items: [shelfItem("doc", "doc")], next: null };
+    if (op === "reader") return doc;
+    if (op === "reading_save") throw new Error("fixture offline");
+  });
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", "doc");
+  await app.click("reader-note", "0");
+  await typeNote(app, "待重试批注");
+  await app.fire(app.$("reader-note-form"), "submit");
+  await app.click("close");
+  doc = { ...doc, version: 2, marks: [{ section: "body", paragraph: 0, note: "最新版批注" }] };
+  await app.click("document", "doc");
+  assert.equal(app.$("dialog").querySelector('[data-action="reader-retry-save"]'), null);
+  assert.equal(app.$("dialog").querySelector("textarea[readonly]").value, "待重试批注");
+  assert.equal(app.$("reader-p-0").querySelector(".reader-note").textContent, "最新版批注");
+  assert.equal(callsFor(app, "reading_save").length, 1);
+});
+
+for (const status of [403, 404]) {
+  test(`重开待保存草稿时先校验 reader，遇到 ${status} 清除草稿`, async () => {
+    let delayReader = false;
+    let finishReader;
+    const app = page(fixture(), (op, body) => {
+      if (op === "shelf") return { items: [shelfItem("doc", "shared", "共享标题")], next: null };
+      if (op === "reader" && delayReader) return new Promise(resolve => { finishReader = resolve; });
+      if (op === "reader") return readingItem("doc", body.id, { body: "共享正文" });
+      if (op === "reading_save") throw new Error("fixture offline");
+    });
+    await app.connect();
+    await app.click("view", "shelf");
+    await app.click("document", "shared");
+    await app.click("reader-note", "0");
+    await typeNote(app, "仅本地保存的草稿");
+    await app.fire(app.$("reader-note-form"), "submit");
+    assert.equal(app.$("dialog").querySelector("textarea[readonly]").value, "仅本地保存的草稿");
+    await app.click("close");
+    delayReader = true;
+    await app.click("document", "shared");
+    assert.deepEqual(callsFor(app, "reader"), [
+      { kind: "doc", id: "shared" }, { kind: "doc", id: "shared" }
+    ]);
+    assert.match(app.$("dialog").textContent, /正在打开资料/);
+    assert.doesNotMatch(app.$("dialog").textContent, /草稿|共享正文/);
+    assert.equal(app.$("dialog").querySelector('[data-action="reader-retry-save"]'), null);
+
+    finishReader({ status, body: { error: "revoked" } });
+    await app.settle();
+    assert.match(app.$("dialog").textContent, /访问权限已撤销/);
+    assert.doesNotMatch(app.$("dialog").textContent, /草稿|共享正文/);
+    assert.doesNotMatch(app.$("main-list").textContent, /共享标题/);
+    assert.equal(callsFor(app, "read").length, 0);
+    assert.equal(callsFor(app, "reading_save").length, 1);
+
+    await app.click("close");
+    delayReader = false;
+    await app.click("view", "shelf");
+    await app.click("document", "shared");
+    await app.click("reader-note", "0");
+    assert.equal(app.$("reader-note").value, "");
+  });
+}
+
+test("重开待保存草稿时迟到的授权响应无法带回旧会话草稿", async () => {
+  let delayReader = false;
+  let finishReader;
+  const app = page(fixture(), (op, body) => {
+    if (op === "shelf") return { items: [shelfItem("doc", "shared")], next: null };
+    if (op === "reader" && delayReader) return new Promise(resolve => { finishReader = resolve; });
+    if (op === "reader") return readingItem("doc", body.id, { body: "当前会话正文" });
+    if (op === "reading_save") throw new Error("fixture offline");
+  });
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", "shared");
+  await app.click("reader-note", "0");
+  await typeNote(app, "旧会话待保存草稿");
+  await app.fire(app.$("reader-note-form"), "submit");
+  await app.click("close");
+  delayReader = true;
+  await app.click("document", "shared");
+  await app.fire(app.$("disconnect"), "click");
+  delayReader = false;
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", "shared");
+  finishReader(readingItem("doc", "shared", { body: "旧会话迟到正文" }));
+  await app.settle();
+  assert.match(app.$("dialog").textContent, /当前会话正文/);
+  assert.doesNotMatch(app.$("dialog").textContent, /旧会话待保存草稿|旧会话迟到正文/);
+  assert.equal(app.$("dialog").querySelector('[data-action="reader-retry-save"]'), null);
+});
+
+test("保存串行使用最新版本，失败可用原版本重试，403 和 404 清理批注与内容", async () => {
+  let doc = readingItem("doc", "doc");
+  let finish;
+  let offline = false;
+  let denied;
+  const app = page(fixture(), (op, body) => {
+    if (op === "shelf") return { items: [shelfItem("doc", "doc")], next: null };
+    if (op === "reader") return denied ? { status: denied, body: { error: "revoked" } } : doc;
+    if (op === "reading_save") {
+      if (denied) return { status: denied, body: { error: "revoked" } };
+      if (offline) throw new Error("offline");
+      assert.equal(body.version, doc.version);
+      const save = () => {
+        doc = { ...doc, ...body, version: doc.version + 1 };
+        return { version: doc.version };
+      };
+      if (body.version === 1) return new Promise(resolve => { finish = () => resolve(save()); });
+      return save();
+    }
+  });
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", "doc");
+  await app.click("reader-mark", "0");
+  await app.click("reader-mark", "1");
+  await app.click("close");
+  assert.equal(callsFor(app, "reading_save").length, 1);
+  assert.equal(app.$("dialog").open, true);
+  finish();
+  await app.settle();
+  assert.equal(app.$("dialog").open, false);
+  assert.deepEqual(callsFor(app, "reading_save").map(body => body.version), [1, 2]);
+  assert.equal(doc.marks.length, 2);
+  await app.click("document", "doc");
+  offline = true;
+  await app.click("reader-mark", "2");
+  assert.match(app.$("dialog").textContent, /未能保存/);
+  offline = false;
+  await app.click("reader-retry-save");
+  assert.equal(app.$("reader-p-2").querySelector(".underlined")?.textContent, "第三段");
+  assert.equal(doc.marks.length, 3);
+  await app.click("reader-note", "2");
+  await typeNote(app, "撤权后应清空");
+  denied = 403;
+  await app.fire(app.$("reader-note-form"), "submit");
+  assert.match(app.$("dialog").textContent, /访问权限已撤销/);
+  assert.doesNotMatch(app.$("dialog").textContent, /撤权后应清空|第三段/);
+  await app.click("close");
+  assert.equal(app.$("main-list").querySelector('[data-action="document"]'), null);
+  await app.click("view", "shelf");
+  denied = 404;
+  await app.click("document", "doc");
+  assert.match(app.$("dialog").textContent, /资料已不可用/);
+  assert.equal(callsFor(app, "read").length, 0);
+  denied = null;
+  await app.click("close");
+  await app.click("view", "shelf");
+  await app.click("document", "doc");
+  await app.click("reader-note", "2");
+  assert.equal(app.$("reader-note").value, "");
+});
+
+test("断开清除草稿和延迟中的旧阅读响应，重连后只显示当前会话正文", async () => {
+  let finish;
+  let delayed = false;
+  const app = page(fixture(), (op, { id } = {}) => {
+    if (op === "shelf") return { items: [shelfItem("doc", "doc")], next: null };
+    if (op === "reader" && delayed) return new Promise(resolve => { finish = resolve; });
+    if (op === "reader") return readingItem("doc", id, { body: "当前会话正文" });
+  });
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", "doc");
+  await app.click("reader-note", "0");
+  await typeNote(app, "旧会话草稿");
+  await app.click("close");
+  delayed = true;
+  await app.click("document", "doc");
+  await app.fire(app.$("disconnect"), "click");
+  assert.equal(app.$("dialog").textContent, "");
+  assert.equal(app.$("main-list").textContent, "");
+  delayed = false;
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", "doc");
+  finish(readingItem("doc", "doc", { body: "迟到的旧正文" }));
+  await app.settle();
+  assert.match(app.$("dialog").textContent, /当前会话正文/);
+  assert.doesNotMatch(app.$("dialog").textContent, /迟到的旧正文/);
+  await app.click("reader-note", "0");
+  assert.equal(app.$("reader-note").value, "");
+});
+
+test("100 条后仍能编辑现有批注，异常清单响应不会触发旧文档接口", async () => {
+  const body = Array.from({ length: 101 }, (_, index) => `段落 ${index + 1}`).join("\n\n");
+  const marks = Array.from({ length: 100 }, (_, paragraph) => ({ section: "body", paragraph, note: "" }));
+  const app = page(fixture(), (op, { id } = {}) => {
+    if (op === "shelf") return { items: [shelfItem("doc", "doc"), shelfItem("doc", "bad")], next: null };
+    if (op === "reader") return id === "doc" ? readingItem("doc", "doc", { body, marks }) : fixture();
+    if (op === "reading_save") return { version: 2 };
+  });
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", "doc");
+  await app.click("reader-mark", "100");
+  assert.match(app.$("dialog").textContent, /最多保留 100 条/);
+  assert.equal(callsFor(app, "reading_save").length, 0);
+  await app.click("reader-note", "99");
+  await typeNote(app, "修改已有标记");
+  await app.fire(app.$("reader-note-form"), "submit");
+  const saved = callsFor(app, "reading_save").at(-1);
+  assert.equal(saved.marks.length, 100);
+  assert.deepEqual(saved.marks.filter(mark => mark.paragraph === 99), [{ section: "body", paragraph: 99, note: "修改已有标记" }]);
+  await app.click("close");
+  await app.click("document", "bad");
+  assert.match(app.$("dialog").textContent, /阅读内容格式不匹配/);
+  assert.equal(callsFor(app, "read").length, 0);
+});
+
+test("权限轮询批量检查书架文档，清除正文、标题和两篇草稿，保留节目与其他文档", async () => {
+  let availability = "offline";
+  let finishSave;
+  const items = [shelfItem("doc", "shared", "共享标题"), shelfItem("doc", "archived", "归档标题"),
+    shelfItem("doc", "kept", "保留标题"), shelfItem("job", "archived", "同编号节目")];
+  const app = page(fixture(), (op, body) => {
+    if (op === "shelf") return { items, next: null };
+    if (op === "reader") return readingItem(body.kind, body.id, { title: "打开的共享标题", body: "共享正文" });
+    if (op === "reading_save") return new Promise(resolve => { finishSave = resolve; });
+    if (op === "versions") {
+      if (availability === "offline") throw new Error("fixture offline");
+      if (availability === "revoked") return { kept: 2 };
+      return { shared: 3, archived: 4, kept: 2 };
+    }
+  });
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", "archived");
+  await app.click("reader-note", "0");
+  await typeNote(app, "归档草稿");
+  await app.click("close");
+  await app.click("document", "shared");
+  await app.click("reader-note", "0");
+  await typeNote(app, "正在保存的草稿");
+  await app.fire(app.$("reader-note-form"), "submit");
+  await app.click("reader-note", "0");
+  await typeNote(app, "尚未保存的草稿");
+  await app.fire(app.document, "visibilitychange");
+  assert.deepEqual(callsFor(app, "versions"), [{ ids: ["shared", "archived", "kept"] }]);
+  assert.match(app.$("dialog").textContent, /打开的共享标题[\s\S]*共享正文/);
+  assert.equal(app.$("reader-note").value, "尚未保存的草稿");
+  assert.match(app.$("main-list").textContent, /归档标题/);
+
+  availability = "revoked";
+  await app.fire(app.document, "visibilitychange");
+  assert.match(app.$("dialog").textContent, /访问权限已撤销/);
+  assert.doesNotMatch(app.$("dialog").textContent, /共享标题|共享正文|草稿/);
+  assert.doesNotMatch(app.$("main-list").textContent, /共享标题|归档标题/);
+  assert.match(app.$("main-list").textContent, /保留标题[\s\S]*同编号节目/);
+  assert.equal(app.$("workspace").hidden, false);
+
+  finishSave({ status: 409, body: { error: "conflict" } });
+  await app.settle();
+  assert.match(app.$("dialog").textContent, /访问权限已撤销/);
+  assert.doesNotMatch(app.$("dialog").textContent, /草稿|最新版/);
+  await app.click("close");
+  assert.equal(app.focus(), app.$("shelf-query"));
+
+  availability = "restored";
+  await app.click("view", "shelf");
+  for (const id of ["shared", "archived"]) {
+    await app.click("document", id);
+    await app.click("reader-note", "0");
+    assert.equal(app.$("reader-note").value, "");
+    await app.click("close");
+  }
+});
+
+test("成果里的打开请求也受单篇权限轮询保护，迟到正文无法恢复标题或内容", async () => {
+  const snapshot = fixture();
+  snapshot.items.push({ id: "result", title: "共享成果标题", source: "s0", state: "collected", document: "shared" });
+  let finishOpen;
+  const app = page(snapshot, op => {
+    if (op === "reader") return new Promise(resolve => { finishOpen = resolve; });
+    if (op === "versions") return {};
+  });
+  await app.connect();
+  await app.click("view", "results");
+  await app.click("document", "shared");
+  assert.match(app.$("dialog").textContent, /正在打开/);
+  await app.fire(app.document, "visibilitychange");
+  assert.deepEqual(callsFor(app, "versions"), [{ ids: ["shared"] }]);
+  finishOpen(readingItem("doc", "shared", { body: "迟到正文", title: "迟到标题" }));
+  await app.settle();
+  assert.match(app.$("dialog").textContent, /访问权限已撤销/);
+  assert.doesNotMatch(app.$("dialog").textContent, /迟到/);
+  assert.doesNotMatch(app.$("main-list").textContent, /共享成果标题/);
+});
+
+test("权限轮询期间换页，先发出的分页响应无法重新展示已撤权文档", async () => {
+  let finishVersions;
+  let finishNext;
+  const doc = shelfItem("doc", "shared", "过期共享标题");
+  const app = page(fixture(), (op, body) => {
+    if (op === "shelf" && body.after) return new Promise(resolve => { finishNext = resolve; });
+    if (op === "shelf") return { items: [doc], next: "next" };
+    if (op === "versions") return new Promise(resolve => { finishVersions = resolve; });
+  });
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.fire(app.document, "visibilitychange");
+  await app.click("shelf-next");
+  finishVersions({});
+  await app.settle();
+  finishNext({ items: [doc, shelfItem("doc", "visible", "下一页保留标题")], next: null });
+  await app.settle();
+  assert.doesNotMatch(app.$("main-list").textContent, /过期共享标题/);
+  assert.match(app.$("main-list").textContent, /下一页保留标题[\s\S]*第 2 页/);
+});
+
+test("旧会话的权限轮询结果不会影响重连后打开的同编号文档", async () => {
+  const pending = [];
+  const app = page(fixture(), (op, body) => {
+    if (op === "shelf") return { items: [shelfItem("doc", "shared", "当前标题")], next: null };
+    if (op === "reader") return readingItem("doc", body.id, { body: "当前正文" });
+    if (op === "versions") return new Promise(resolve => pending.push(resolve));
+  });
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.fire(app.document, "visibilitychange");
+  await app.fire(app.$("disconnect"), "click");
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", "shared");
+  await app.fire(app.document, "visibilitychange");
+  assert.equal(pending.length, 2);
+  pending[0]({});
+  await app.settle();
+  assert.match(app.$("dialog").textContent, /当前正文/);
+  assert.match(app.$("main-list").textContent, /当前标题/);
+  await app.fire(app.document, "visibilitychange");
+  assert.equal(pending.length, 2);
+  pending[1]({ shared: 7 });
+  await app.settle();
+  assert.match(app.$("dialog").textContent, /当前正文/);
+});
+
+test("Team 与 Cloud 按私人订阅权限决定工作台入口，设备任务权限不能代替订阅权限", async () => {
+  for (const service of ["team", "cloud"]) {
+    for (const [role, paired] of [["owner", false], ["member", false], ["guest", false],
+                                  ["owner", true], ["member", true]]) {
+      const canOpen = !paired && role !== "guest";
+      const snapshot = { ...fixture(), service };
+      const app = page(snapshot, op => {
+        if (op === "capabilities") return {
+          role, paired, service, subscriptionSources: canOpen, subscriptionAutomation: canOpen,
+          jobBatch: role !== "guest", episode: role !== "guest", jobPause: role !== "guest"
+        };
+      });
+      await app.connect();
+      assert.equal(app.$("workspace").hidden, !canOpen);
+      assert.equal(app.$("token").value, "");
+      assert.equal(callsFor(app, "subscription_inbox").length, Number(canOpen));
+      if (!canOpen) {
+        assert.deepEqual(app.calls.map(call => call.operation), ["capabilities"]);
+        assert.match(app.$("feedback").textContent, /订阅权限|私人订阅/);
+        assert.equal(app.$("main-list").textContent, "");
+      }
+    }
+  }
+});
+
+test("同一页面换号、切换服务和访客拒绝后均不保留旧订阅", async () => {
+  let identity;
+  const app = page(fixture(), op => {
+    if (op === "capabilities") return {
+      member: identity.name, service: identity.service, subscriptionSources: !identity.guest
+    };
+    if (op === "subscription_inbox") {
+      const snapshot = fixture();
+      snapshot.service = identity.service;
+      snapshot.sources[0].name = identity.name;
+      return snapshot;
+    }
+  }, false, () => "fixture-" + identity.name);
+  const names = [];
+  for (identity of [{ name: "甲专属", service: "team" }, { name: "乙专属", service: "team" },
+                    { name: "丙专属", service: "cloud" }, { name: "访客", service: "cloud", guest: true }]) {
+    await app.connect();
+    if (!identity.guest) {
+      await app.click("view", "sources");
+      assert.ok(app.$("main-list").textContent.includes(identity.name));
+    }
+    for (const old of names) assert.ok(!app.$("workspace").textContent.includes(old));
+    if (!identity.guest) await app.fire(app.$("disconnect"), "click");
+    assert.equal(app.$("main-list").textContent, "");
+    names.push(identity.name);
+  }
+});
+
+const reviewControls = (app, action) => [...app.document.querySelectorAll(`[data-action="${action}"]`)]
+  .filter(el => !el.hidden && !el.disabled);
+const openReview = app => app.click("view", "review");
+const reviewText = app => app.$("dialog").open ? app.$("dialog").textContent : app.$("main-list").textContent;
+const reviewSnapshot = { sources: [], items: [], version: "v1", service: "team", episode: false };
+const reviewDoc = { kind: "doc", id: "review-doc" };
+
+test("阅读器可切换选材，复盘先重验权限，报告引用回跳原段并可移除选材", async () => {
+  const doc = readingItem(reviewDoc.kind, reviewDoc.id, {
+    body: "点两次取消的材料\n\n未选的材料\n\n用于报告的第三段"
+  });
+  let finishRecheck;
+  const app = page(reviewSnapshot, op => {
+    if (op === "shelf") return { items: [shelfItem(doc.kind, doc.id)], next: null };
+    if (op === "reader") {
+      if (callsFor(app, "reader").length === 2) {
+        return new Promise(resolve => { finishRecheck = resolve; });
+      }
+      return doc;
+    }
+  });
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", doc.id);
+  await app.click("reader-pick", "0");
+  await app.click("reader-pick", "0");
+  await app.click("reader-pick", "2");
+  await app.click("close");
+
+  await openReview(app);
+  assert.deepEqual(callsFor(app, "reader"), [reviewDoc, reviewDoc]);
+  assert.doesNotMatch(reviewText(app), /用于报告的第三段/);
+  assert.equal(typeof finishRecheck, "function");
+  await app.fire(app.document, "visibilitychange");
+  assert.equal(callsFor(app, "reader").length, 2);
+  assert.doesNotMatch(reviewText(app), /用于报告的第三段/);
+  finishRecheck(doc);
+  await app.settle();
+  assert.match(reviewText(app), /用于报告的第三段/);
+  assert.doesNotMatch(reviewText(app), /点两次取消的材料|未选的材料/);
+  assert.equal(reviewControls(app, "review-cite").length, 0);
+
+  await app.click("review-build");
+  assert.match(reviewText(app), /用于报告的第三段/);
+  assert.doesNotMatch(reviewText(app), /点两次取消的材料|未选的材料/);
+  assert.deepEqual(reviewControls(app, "review-cite").map(button => button.dataset.value), ["0"]);
+  await app.click("review-cite", "0");
+  assert.equal(app.$("dialog").open, true);
+  assert.equal(app.$("reader-progress").textContent, "第 3 段，共 3 段");
+  assert.equal(app.$("reader-p-2").querySelector(".reader-text").textContent, "用于报告的第三段");
+  await app.click("close");
+
+  await openReview(app);
+  await app.click("review-remove");
+  assert.doesNotMatch(reviewText(app), /用于报告的第三段/);
+  assert.equal(reviewControls(app, "review-cite").length, 0);
+});
+
+for (const change of ["rev", 403, 404]) {
+  test(`复盘重验收到 ${change} 后清除失效材料和已有报告引用`, async () => {
+    const doc = readingItem(reviewDoc.kind, reviewDoc.id, { body: "失效前保留在报告的段落" });
+    let changed = false;
+    const app = page(reviewSnapshot, op => {
+      if (op === "shelf") return { items: [shelfItem(doc.kind, doc.id)], next: null };
+      if (op === "reader") {
+        if (!changed) return doc;
+        if (change === "rev") return { ...doc, rev: "r2", body: "同段号上的新版内容" };
+        return { status: change, body: { error: "revoked" } };
+      }
+    });
+    await app.connect();
+    await app.click("view", "shelf");
+    await app.click("document", doc.id);
+    await app.click("reader-pick", "0");
+    await app.click("close");
+    await openReview(app);
+    await app.click("review-build");
+    assert.match(reviewText(app), /失效前保留在报告的段落/);
+    assert.equal(reviewControls(app, "review-cite").length, 1);
+
+    if (app.$("dialog").open) await app.click("close");
+    await app.click("view", "shelf");
+    changed = true;
+    const reads = callsFor(app, "reader").length;
+    await openReview(app);
+    assert.deepEqual(callsFor(app, "reader").slice(reads), [reviewDoc]);
+    assert.doesNotMatch(reviewText(app), /失效前保留在报告的段落|同段号上的新版内容/);
+    assert.equal(reviewControls(app, "review-remove").length, 0);
+    assert.equal(reviewControls(app, "review-cite").length, 0);
+  });
+}
+
+test("同页换号清空复盘选材和报告，即使新账号可读同编号同版本的文档", async () => {
+  let account = "first";
+  const oldText = "旧账号的私人复盘段落";
+  const app = page(reviewSnapshot, op => {
+    if (op === "capabilities") return { member: account, service: "team", subscriptionSources: true };
+    if (op === "shelf") return { items: [shelfItem(reviewDoc.kind, reviewDoc.id)], next: null };
+    if (op === "reader") return readingItem(reviewDoc.kind, reviewDoc.id, {
+      body: account === "first" ? oldText : "新账号的同编号段落"
+    });
+  }, false, () => "fixture-" + account);
+
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", reviewDoc.id);
+  await app.click("reader-pick", "0");
+  await app.click("close");
+  await openReview(app);
+  await app.click("review-build");
+  assert.ok(reviewText(app).includes(oldText));
+  assert.equal(reviewControls(app, "review-cite").length, 1);
+  if (app.$("dialog").open) await app.click("close");
+  await app.fire(app.$("disconnect"), "click");
+  assert.ok(!app.document.body.textContent.includes(oldText));
+
+  account = "second";
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", reviewDoc.id);
+  assert.equal(app.$("reader-p-0").querySelector(".reader-text").textContent, "新账号的同编号段落");
+  await app.click("close");
+  const reads = callsFor(app, "reader").length;
+  await openReview(app);
+  assert.equal(callsFor(app, "reader").length, reads);
+  assert.doesNotMatch(reviewText(app), /旧账号的私人复盘段落|新账号的同编号段落/);
+  assert.equal(reviewControls(app, "review-remove").length, 0);
+  assert.equal(reviewControls(app, "review-cite").length, 0);
+});
+
+test("旧服务不支持 reader 时仍可读取正文，且不显示选材控件", async () => {
+  const snapshot = { ...reviewSnapshot, items: [{
+    id: "legacy-result", title: "旧服务成果", source: "legacy-source", state: "collected", document: reviewDoc.id
+  }], sources: [{ id: "legacy-source", name: "旧服务样例来源", kind: "info" }] };
+  const app = page(snapshot, op => {
+    if (op === "reader") return { status: 404, body: { error: "unknown_operation" } };
+    if (op === "read") return { title: "旧服务成果", body: "旧服务返回的正文" };
+  });
+  await app.connect();
+  await app.click("view", "results");
+  await app.click("document", reviewDoc.id);
+  assert.deepEqual(callsFor(app, "reader"), [reviewDoc]);
+  assert.deepEqual(callsFor(app, "read"), [{ id: reviewDoc.id }]);
+  assert.equal(app.$("dialog").querySelector("pre").textContent, "旧服务返回的正文");
+  assert.equal(app.$("dialog").querySelector('[data-action="reader-pick"]:not([hidden])'), null);
+});
+
+test("我的 · 不显示完整标识、权限可刷新、换空间立即清空", async () => {
+  const caps = { member:"private-123456", role:"owner", workspace:"A", service:"team",
+    subscriptionSources:true, quota:12, remaining:3, jobPause:true };
+  const app = page(fixture(), op => op === "capabilities" ? caps : undefined);
+  await app.connect();
+  await app.click("view","profile");
+  const content = () => app.$("main-list").textContent;
+  assert.match(content(), /所有者/);
+  assert.match(content(), /…123456/);
+  assert.doesNotMatch(content(), /private-/);
+  assert.match(content(), /剩余 3 次/);
+  caps.remaining = 0;
+  await app.click("profile-refresh");
+  assert.match(content(), /剩余 0 次/);
+  assert.equal(app.focus().dataset.action, "profile-refresh");
+  caps.workspace = "B";
+  await app.fire(app.document, "visibilitychange");
+  assert.ok(app.$("workspace").hidden);
+  assert.equal(content(),"");
+});
+
+test("旧服务未声明阅读与费用能力，隐藏新入口，仍可管理信息来源", async () => {
+  const snapshot = fixture();
+  snapshot.episode = true;
+  const app = page(snapshot, op => op === "capabilities" ?
+    { subscriptionSources:true, reading:undefined, episodeTerms:undefined } : undefined);
+  await app.connect();
+  for (const value of ["today","shelf","review"]) {
+    assert.ok(app.$("navigation").querySelector('[data-value="'+value+'"]').hidden);
+  }
+  assert.equal(app.$("main-list").querySelector('[data-select="video"]'), null);
+  await app.click("view","profile");
+  assert.equal(app.$("main-list").querySelector('[data-value="review"]'),null);
+  await app.fire(app.$("main-list").querySelector('[data-value="sources"]'),"click");
+  assert.ok(app.$("main-list").textContent.includes(snapshot.sources[0].name));
+});
+
+async function episodePlan(changes = {}) {
+  const snapshot = fixture();
+  snapshot.episode = true;
+  const caps = { subscriptionSources:true, service:"team", remaining:3, episodeTerms:freeTerms };
+  const app = page(snapshot, op => {
+    if (op === "capabilities") return caps;
+    if (op === "subscription_plan") return { plan:"p", groups:[], count:1, service:"team",
+      remaining:3, allowAudio:false, expectedCalls:1, ...freeTerms, ...changes };
+    if (op === "subscription_confirm") return { plan:"p" };
+    if (op === "subscription_start") return { jobs:[], documents:[], failed:[] };
+  });
+  await app.connect();
+  const checkbox = app.$("main-list").querySelector('[data-select="video"]');
+  checkbox.checked = true;
+  await app.fire(checkbox, "change");
+  await app.click("preview");
+  return { app, caps };
+}
+
+test("费用、上传、归属、额度或服务不匹配，不能保存节目计划", async () => {
+  for (const change of [{paidModel:true},{paidModel:undefined},{modelCost:0.01},{audioUploadBytes:1},
+    {result:"shared"},{service:"cloud"},{remaining:0},{expectedCalls:0}]) {
+    const {app} = await episodePlan(change);
+    assert.ok(!app.$("dialog").open);
+    assert.match(app.$("feedback").textContent,/无法确认/);
+    assert.ok(!app.calls.some(c => c.operation === "subscription_confirm"));
+  }
+});
+
+test("保存、启动分开确认，收费条件变化阻断，免费任务只启动一次", async () => {
+  for (const step of ["save","start","free"]) {
+    const {app,caps} = await episodePlan();
+    assert.match(app.$("dialog").textContent,/模型费用 0/);
+    const changed = {...freeTerms,paidModel:true};
+    if (step === "save") caps.episodeTerms = changed;
+    await app.click("confirm-plan");
+    const count = op => app.calls.filter(c => c.operation === op).length;
+    assert.equal(count("subscription_confirm"),step === "save" ? 0 : 1);
+    assert.equal(count("subscription_start"),0);
+    if (step === "save") continue;
+    if (step === "start") caps.episodeTerms = changed;
+    await app.click("start");
+    assert.equal(count("subscription_start"),step === "free" ? 1 : 0);
+  }
+});
+
+test("恢复前复核本地处理条款，费用变更时保留取消入口", async () => {
+  const caps = {subscriptionSources:true, taskExecution:true, jobPause:true, episode:true, episodeTerms:freeTerms};
+  const job = {id:"paused-1",video:"abcdefghijk",state:"paused",revision:1,stage:"collect",execution:execution(["resume","cancel"])};
+  const app = page(fixture(), op => {
+    if (op === "capabilities") return caps;
+    if (op === "jobs") return {items:[job]};
+    if (op === "status") return job;
+  });
+  await app.connect();
+  await app.click("view","jobs");
+  await app.click("job",job.id);
+  caps.episodeTerms = {...freeTerms,modelCost:2};
+  await app.click("resume");
+  assert.ok(!app.calls.some(c => c.operation === "resume"));
+  await app.click("job",job.id);
+  assert.equal(app.$("dialog").querySelector('[data-action="resume"]'),null);
+  assert.ok(app.$("dialog").querySelector('[data-action="cancel"]'));
+});
+
+const stage15Video = "Stg15_-Test";
+const stage15Caps = service => ({
+  service, subscriptionSources: true, taskExecution: true, jobPause: true, remaining: 3
+});
+const stage15Job = (id, location, state, waitReason, actions, extra = {}) => ({
+  id, state, stage: "collect", video: stage15Video,
+  execution: { location, waitReason, actions }, ...extra
+});
+const dialogActions = app => [...app.$("dialog").querySelectorAll("button[data-action]")]
+  .filter(button => !button.hidden && !button.disabled).map(button => button.dataset.action);
+const executionFacts = app => Object.fromEntries([...app.$("dialog").querySelectorAll(".execution-facts > div")]
+  .map(row => [row.querySelector("dt").textContent, row.querySelector("dd").textContent]));
+
+test("第15阶段：任务列表和详情以服务端允许的动作为准", async () => {
+  const entries = [
+    stage15Job("paused-only-cancel", "team", "paused", "paused", ["cancel"]),
+    stage15Job("failed-no-retry", "team", "failed", "model_unavailable", ["status"]),
+    stage15Job("done-no-reader", "team", "done", "", ["status"])
+  ];
+  const app = page(fixture(), (op, { id }) => {
+    if (op === "capabilities") return stage15Caps("team");
+    if (op === "jobs") return { items: entries };
+    if (op === "status") return entries.find(job => job.id === id);
+    if (op === "cancel") return stage15Job(id, "team", "cancelled", "", []);
+  });
+  await app.connect();
+  await app.click("view", "jobs");
+  await app.click("job", entries[0].id);
+  assert.deepEqual(callsFor(app, "status"), []);
+  assert.equal(executionFacts(app).等待原因, "任务已暂停");
+  assert.deepEqual(dialogActions(app), ["copy-job-id", "close", "cancel"]);
+  await app.click("cancel");
+  await app.click("back-job");
+  assert.deepEqual(callsFor(app, "status"), []);
+  assert.deepEqual(callsFor(app, "cancel"), []);
+  await app.click("cancel");
+  await app.click("confirm-cancel");
+  assert.deepEqual(callsFor(app, "cancel"), [{ id: entries[0].id }]);
+  assert.deepEqual(dialogActions(app), ["copy-job-id", "close"]);
+  await app.click("close");
+
+  await app.click("job", entries[1].id);
+  assert.deepEqual(dialogActions(app), ["copy-job-id", "close", "job"]);
+  assert.deepEqual(callsFor(app, "status"), [{ id: entries[1].id }]);
+  assert.deepEqual(callsFor(app, "retry"), []);
+  await app.click("close");
+
+  await app.click("view", "results");
+  assert.equal(app.$("main-list").querySelector('[data-action="episode-reader"][data-value="done-no-reader"]'), null);
+  await app.click("job", entries[2].id);
+  assert.deepEqual(dialogActions(app), ["copy-job-id", "close", "job"]);
+  assert.deepEqual(callsFor(app, "reader"), []);
+});
+
+test("第15阶段：刷新状态替换等待原因和可用动作，使用取消及重试回执", async () => {
+  const id = "stage15-refresh";
+  let job = stage15Job(id, "cloud", "queued", "queued", ["status", "pause", "cancel"]);
+  const app = page({ ...fixture(), service: "cloud" }, op => {
+    if (op === "capabilities") return stage15Caps("cloud");
+    if (op === "jobs") return { items: [job] };
+    if (op === "status") return job;
+    if (op === "cancel") return stage15Job(id, "cloud", "cancelling", "cancel_requested", ["status"]);
+    if (op === "retry") return stage15Job(id, "cloud", "queued", "queued", ["status", "pause", "cancel"]);
+  });
+  await app.connect();
+  await app.click("view", "jobs");
+  await app.click("job", id);
+  assert.deepEqual(executionFacts(app), { 执行位置: "Cloud · 云端服务", 等待原因: "等待队列处理" });
+  assert.deepEqual(dialogActions(app), ["copy-job-id", "close", "job", "pause", "cancel"]);
+
+  job = stage15Job(id, "cloud", "queued", "worker_disabled", ["status", "cancel"]);
+  await app.click("job", id);
+  assert.equal(executionFacts(app).等待原因, "执行器未启用");
+  assert.deepEqual(dialogActions(app), ["copy-job-id", "close", "job", "cancel"]);
+
+  const code = "<script>other_error</script>";
+  job = stage15Job(id, "local", "running", code, ["status", "cancel"], { stage: "summarize" });
+  await app.click("job", id);
+  assert.deepEqual(executionFacts(app), { 执行位置: "本机", 等待原因: code });
+  assert.equal(app.$("dialog").querySelector("script"), null);
+
+  await app.click("cancel");
+  await app.click("confirm-cancel");
+  assert.deepEqual(app.calls.at(-1), { operation: "cancel", body: { id } });
+  assert.equal(executionFacts(app).等待原因, "等待取消任务");
+  assert.deepEqual(dialogActions(app), ["copy-job-id", "close", "job"]);
+
+  job = stage15Job(id, "cloud", "failed", "model_unavailable", ["status", "retry"], { stage: "summarize" });
+  await app.click("job", id);
+  assert.equal(executionFacts(app).等待原因, "整理模型不可用");
+  await app.click("prepare-retry");
+  await app.click("retry");
+  assert.deepEqual(app.calls.at(-1), { operation: "retry", body: { id } });
+  assert.equal(executionFacts(app).等待原因, "等待队列处理");
+  assert.deepEqual(dialogActions(app), ["copy-job-id", "close", "job", "pause", "cancel"]);
+});
+
+test("第15阶段：成果经任务详情打开阅读器，校验原视频链接并返回焦点", async () => {
+  const id = "stage15-result";
+  const job = stage15Job(id, "team", "done", "", ["status", "reader"], {
+    stage: "summarize", title: "合成节目成果", summary: "任务详情小结", transcript: "任务详情整理稿"
+  });
+  let readerVideo = stage15Video;
+  const app = page(fixture(), op => {
+    if (op === "capabilities") return stage15Caps("team");
+    if (op === "jobs") return { items: [job] };
+    if (op === "status") return job;
+    if (op === "reader") return readingItem("job", id, { video: readerVideo, body: "阅读器整理稿" });
+  });
+  await app.connect();
+  await app.click("view", "results");
+  const resultButton = () => app.$("main-list").querySelector('[data-action="job"][data-value="stage15-result"]');
+  for (const video of [stage15Video, undefined, "Stg15_-Tes", "Stg15_-Test\n", "Stg15?Test1", "https://example.invalid/watch"]) {
+    readerVideo = video;
+    await app.fire(resultButton(), "click");
+    assert.deepEqual(app.calls.at(-1), { operation: "status", body: { id } });
+    assert.equal(app.focus(), app.$("dialog-title"));
+    assert.match(app.$("dialog").textContent, /任务详情小结[\s\S]*任务详情整理稿/);
+    assert.equal(executionFacts(app).等待原因, "无");
+
+    await app.click("job-reader", id);
+    assert.deepEqual(app.calls.at(-1), { operation: "reader", body: { kind: "job", id } });
+    assert.equal(app.$("reader-p-0").querySelector(".reader-text").textContent, "阅读器整理稿");
+    assert.equal(app.focus(), app.$("dialog-title"));
+    const links = [...app.$("dialog").querySelectorAll("a[href]")];
+    if (video === stage15Video) {
+      assert.equal(links.length, 1);
+      const [original] = links;
+      assert.equal(original.getAttribute("href"), "https://www.youtube.com/watch?v=Stg15_-Test");
+      assert.equal(original.getAttribute("target"), "_blank");
+      assert.deepEqual(original.getAttribute("rel").split(/\s+/).sort(), ["noopener", "noreferrer"]);
+      assert.equal(original.getAttribute("referrerpolicy"), "no-referrer");
+    } else {
+      assert.deepEqual(links, [], `video=${JSON.stringify(video)}`);
+    }
+    await app.click("close");
+    assert.equal(app.$("dialog").open, false);
+    assert.equal(app.focus(), resultButton());
+  }
+});
+
+test("第15阶段：旧服务仅能按 ID 查询，不推测任务动作", async () => {
+  const id = "legacy-done";
+  const job = { id, state: "done", revision: 4, execution: execution(["reader", "pause", "cancel"]) };
+  const app = page(fixture(), op => {
+    if (op === "capabilities") return { service: "team", subscriptionSources: true, jobPause: true, jobBatch: true };
+    if (op === "jobs") return { items: [{ ...job, id: "legacy-listed" }] };
+    if (op === "status") return job;
+  });
+  await app.connect();
+  await app.click("view", "jobs");
+  assert.equal(app.$("main-list").querySelector("[data-job-select]"), null);
+  app.$("job-lookup-id").value = id;
+  await app.fire(app.$("job-lookup"), "submit");
+  assert.deepEqual(callsFor(app, "status"), [{ id }]);
+  assert.deepEqual(executionFacts(app), { 执行位置: "服务未提供", 等待原因: "服务未提供" });
+  assert.deepEqual(dialogActions(app), ["copy-job-id", "close", "job"]);
+  await app.click("job", id);
+  assert.deepEqual(callsFor(app, "status"), [{ id }, { id }]);
+  await app.click("close");
+  await app.click("view", "results");
+  assert.equal(app.$("main-list").querySelector('[data-action="episode-reader"]'), null);
+  assert.deepEqual(callsFor(app, "reader"), []);
+});
+
+for (const [service, location] of [["team", "Team · 团队服务"], ["cloud", "Cloud · 云端服务"]]) {
+  test(`第15阶段：${service} 计划显示执行位置及私人成果去向，并核对启动回执`, async () => {
+    const id = `stage15-${service}`;
+    const snapshot = { ...fixture(), service, episode: true };
+    const job = stage15Job(id, service, "queued", "queued", ["status", "pause", "cancel"], {
+      title: "合成订阅节目"
+    });
+    const plan = { ...freeTerms, plan: "preview15", service, count: 1, expectedCalls: 1, groups: [],
+      allowAudio: false, remaining: 3 };
+    const app = page(snapshot, op => {
+      if (op === "capabilities") return stage15Caps(service);
+      if (op === "subscription_plan") return plan;
+      if (op === "subscription_confirm") return { plan: plan.plan };
+      if (op === "subscription_start") return { jobs: [job], documents: [], failed: [] };
+      if (op === "status") return job;
+    });
+    await app.connect();
+    const checkbox = app.$("main-list").querySelector('[data-select="video"]');
+    checkbox.checked = true;
+    await app.fire(checkbox, "change");
+    await app.click("preview");
+    assert.deepEqual(callsFor(app, "subscription_plan").map(body => body.selected), [["video"]]);
+    const planFacts = { 执行位置: location, 结果去向: "当前账号的私人成果，可在工作台的「成果」查看" };
+    assert.deepEqual(executionFacts(app), planFacts);
+    await app.click("confirm-plan");
+    assert.deepEqual(callsFor(app, "subscription_confirm"), [{ plan: "preview15" }]);
+    assert.deepEqual(executionFacts(app), planFacts);
+    assert.deepEqual(callsFor(app, "subscription_start"), []);
+
+    await app.click("start");
+    assert.deepEqual(callsFor(app, "subscription_start"), [{ plan: "preview15" }]);
+    assert.match(app.$("main-list").textContent, /收录成果与提交回执[\s\S]*合成订阅节目[\s\S]*排队中/);
+    await app.click("job", id);
+    assert.deepEqual(callsFor(app, "status"), [{ id }]);
+    assert.deepEqual(executionFacts(app), { 执行位置: location, 等待原因: "等待队列处理" });
+  });
+}
+
+test("我的 · 配对码生成、已配对设备解绑与断开清空", async () => {
+  let deviceList = [{ id: "dev-1", label: "iPhone 17", expires: 1802592000 }];
+  const caps = {
+    member: "member-123456", role: "member", workspace: "ws-1", service: "team",
+    version: 1, paired: false, subscriptionSources: true, quota: 12, remaining: 10
+  };
+  const app = page(fixture(), (op, body) => {
+    if (op === "capabilities") return caps;
+    if (op === "devices") return { items: deviceList };
+    if (op === "pair") return { id: "pair-1", pairing: "ONE_TIME_PAIR_CODE_12345678901234567890", expires: 1800000300 };
+    if (op === "unpair") {
+      deviceList = deviceList.filter(item => item.id !== body.id);
+      return { revoked: true };
+    }
+  });
+  app.confirmWith(() => true);
+  await app.connect();
+  await app.click("view", "profile");
+  assert.deepEqual(callsFor(app, "devices"), [{}]);
+  assert.match(app.$("main-list").textContent, /iPhone 17/);
+
+  await app.click("device-pair");
+  assert.deepEqual(callsFor(app, "pair"), [{}]);
+  assert.equal(app.$("pairing-code").textContent, "ONE_TIME_PAIR_CODE_12345678901234567890");
+
+  await app.click("device-unpair", "dev-1");
+  assert.deepEqual(callsFor(app, "unpair"), [{ id: "dev-1" }]);
+  assert.doesNotMatch(app.$("main-list").textContent, /iPhone 17/);
+  assert.match(app.$("main-list").textContent, /尚未配对移动设备/);
+
+  await app.click("profile-disconnect");
+  assert.equal(app.$("pairing-code"), null);
+  assert.equal(app.$("main-list").textContent, "");
+});
+
+test("今天 · continuity.recent 开启时显示继续阅读并可直接打开，旧服务不请求", async () => {
+  const recentItem = {
+    activityID: "act-1",
+    type: "reading",
+    target: { kind: "doc", id: "doc-cont" },
+    title: "跨端续读文章",
+    stateVersion: 2,
+    sourceRev: 1,
+    confirmedAt: 1760000000,
+    deviceLabel: "MacBook Pro"
+  };
+  const docBody = {
+    kind: "doc", id: "doc-cont", title: "跨端续读文章", rev: 1, updated: 1760000000,
+    body: "第一段\n\n第二段", summary: "", section: "body", paragraph: 1, marks: [], version: 2
+  };
+  const modernApp = page(fixture(), op => {
+    if (op === "capabilities") return {
+      version: 1, service: "team", role: "member", paired: false, workspace: "ws", member: "member",
+      subscriptionSources: true,
+      reading: true,
+      continuity: { version: 1, recent: true, personal: true, exactMarks: false, review: false, handoff: true }
+    };
+    if (op === "shelf") return { items: [], next: null };
+    if (op === "continuity_list") return { items: [recentItem], next: null };
+    if (op === "reader") return docBody;
+  });
+  await modernApp.connect();
+  await modernApp.click("view", "today");
+  assert.deepEqual(callsFor(modernApp, "continuity_list"), [{ type: "reading", limit: 5 }]);
+  const section = modernApp.$("main-list").querySelector(".continuity-recent");
+  assert.ok(section);
+  assert.match(section.textContent, /继续阅读[\s\S]*跨端续读文章[\s\S]*MacBook Pro/);
+  await modernApp.fire(section.querySelector('button[data-action="document"]'), "click");
+  assert.deepEqual(callsFor(modernApp, "reader"), [{ kind: "doc", id: "doc-cont" }]);
+  assert.equal(modernApp.$("reader-p-1").querySelector(".reader-text").textContent, "第二段");
+
+  const legacyApp = page(fixture(), op => {
+    if (op === "capabilities") return { subscriptionSources: true, reading: true };
+    if (op === "shelf") return { items: [], next: null };
+  });
+  await legacyApp.connect();
+  await legacyApp.click("view", "today");
+  assert.deepEqual(callsFor(legacyApp, "continuity_list"), []);
+  assert.equal(legacyApp.$("main-list").querySelector(".continuity-recent"), null);
+});
+
+function syncedReview(version = 1, service = "team") {
+  const doc = readingItem("doc", "example", {rev:3,body:"开头\n\n完整引用"});
+  const state = {doc,now:100000,expires:101,member:"A", continuity:{version,recent:true,review:true,handoff:true}};
+  const app = page({...reviewSnapshot, service}, (op, body) => {
+    if (op === "capabilities") return {version:1, service, role:"member", paired:false, workspace:"ws",
+      member:state.member, subscriptionSources:true, continuity:state.continuity};
+    if (op === "shelf") return {items:[doc],next:null};
+    if (op === "reader") return state.denied ? {status:403,body:{error:"forbidden"}} : doc;
+    if (op === "continuity_list") return {items:state.item ? [state.item] : []};
+    if (op === "review_save") {
+      if (state.fail) return {status:503,body:{error:"retry"}};
+      state.item = {type:"review",target:body.target,stateVersion:1,title:body.content.title};
+      state.remote = {sources:body.sources,content:body.content,version:1,confirmedAt:123};
+      return {version:1,confirmedAt:123};
+    }
+    if (op === "review_get") return state.remote;
+    if (op === "versions") return {example:doc.rev};
+    if (op === "handoff_issue") return {ref:"opaque",workspace:"w",expires:9999999999};
+    if (op === "handoff_resolve") return {...state.item,expires:state.expires};
+    if (op === "review_delete") { state.item = null; return {version:2,deleted:true}; }
+  }, false, undefined, class extends Date { static now() { return state.now; } });
+  return {app,state};
+}
+async function selectReview(app) {
+  await app.connect();
+  await app.click("view","shelf");
+  await app.click("document","example");
+  await app.click("reader-pick","1");
+  await app.click("close");
+  await openReview(app);
+}
+test("复盘保存重试复用请求、最近恢复、接力重读、消息定位和删除", async () => {
+  const {app,state} = syncedReview();
+  await selectReview(app);
+  app.$("review-draft").value = "同步草稿";
+  await app.fire(app.$("review-draft"),"input");
+  state.fail = true;
+  await app.click("review-save");
+  state.fail = false;
+  await app.click("review-save");
+  const [first,second] = callsFor(app,"review_save");
+  assert.deepEqual(first,second);
+  assert.equal(first.baseVersion,0);
+  assert.deepEqual(first.sources,[{kind:"doc",id:"example",rev:3,section:"body",paragraph:1,quote:"完整引用"}]);
+  assert.deepEqual(first.content,{title:"复盘摘录",messages:[],draft:"同步草稿"});
+  assert.equal(first.target.kind,"session");
+  assert.deepEqual(callsFor(app,"continuity_list").at(-1),{type:"review",limit:5});
+  await app.click("review-issue");
+  assert.deepEqual(callsFor(app,"handoff_issue"),[{type:"review",target:first.target,stateVersion:1}]);
+  assert.match(reviewText(app),/opaque/);
+  await app.click("review-clear");
+  state.remote.content.messages = [
+    {id:"question",role:"user",text:"合成问题",sourceIndices:[]},
+    {id:"m",role:"assistant",text:"合成回答",sourceIndices:[0]}
+  ];
+  await app.click("review-open");
+  assert.match(reviewText(app),/合成回答/);
+  await app.click("review-cite","0");
+  assert.equal(app.$("dialog").querySelector(".review-focus .reader-text").textContent,"完整引用");
+  await app.click("close");
+  app.$("review-ref").value = "opaque";
+  await app.click("review-resolve");
+  assert.deepEqual(callsFor(app,"handoff_resolve"),[{ref:"opaque"}]);
+  assert.equal(app.$("review-draft").value,"同步草稿");
+  app.confirmWith(() => true);
+  await app.click("review-delete");
+  const [deletion] = callsFor(app,"review_delete");
+  assert.ok(deletion.request);
+  assert.deepEqual(deletion,{target:first.target,baseVersion:1,request:deletion.request});
+  assert.doesNotMatch(reviewText(app),/完整引用|合成回答|同步草稿/);
+});
+test("生成摘录报告前先复核会话，远端删除后清除引用和已同步草稿", async () => {
+  const {app,state} = syncedReview();
+  await selectReview(app);
+  app.$("review-draft").value = "已同步草稿";
+  await app.fire(app.$("review-draft"),"input");
+  await app.click("review-save");
+  const { target } = callsFor(app,"review_save")[0];
+  state.item = null;
+  state.remote = {status:404,body:{error:"not_found"}};
+  const start = app.calls.length;
+  await app.click("review-build");
+  assert.deepEqual(app.calls.slice(start), [{operation:"review_get",body:{target}}]);
+  assert.doesNotMatch(reviewText(app),/完整引用|已同步草稿|摘录报告 ·|恢复 ·/);
+  assert.equal(app.$("review-draft"),null);
+});
+test("复盘可恢复 NFC 引文并定位仍使用组合字符的原段", async () => {
+  const {app,state} = syncedReview();
+  const decomposed = "Cafe\u0301 原段";
+  const composed = "Café 原段";
+  state.doc.body = "开头\n\n" + decomposed;
+  await selectReview(app);
+  await app.click("review-save");
+  assert.equal(callsFor(app,"review_save")[0].sources[0].quote,composed);
+  await app.click("review-build");
+  assert.match(reviewText(app),/摘录报告 · 1 段/);
+  await app.click("review-clear");
+  await app.click("review-open");
+  assert.ok(reviewText(app).includes(composed));
+  await app.click("review-cite","0");
+  assert.equal(app.$("dialog").querySelector(".review-focus .reader-text").textContent,decomposed);
+});
+for (const change of ["撤权","改稿","错段","过期"]) test("复盘恢复阻止" + change, async () => {
+  const {app,state} = syncedReview();
+  await selectReview(app);
+  await app.click("review-save");
+  state.remote.content.draft = "隐私草稿";
+  if (change === "撤权") state.denied = true;
+  if (change === "改稿") state.doc.rev++;
+  if (change === "错段") state.doc.body = "开头\n\n替代内容";
+  if (change === "过期") state.item = {status:404,body:{error:"not_found"}};
+  app.$("review-ref").value = "opaque";
+  await app.click("review-resolve");
+  assert.doesNotMatch(reviewText(app),/完整引用|隐私草稿|替代内容/);
+  assert.equal(app.$("review-draft"),null);
+});
+test("未知连续性版本只允许本地摘录",async () => {
+  const {app} = syncedReview("1");
+  await selectReview(app);
+  await app.click("review-build");
+  assert.match(reviewText(app),/完整引用/);
+  assert.equal(reviewControls(app,"review-save").length,0);
+  assert.deepEqual(callsFor(app,"continuity_list"),[]);
+});
+test("打开原段后改稿清除阅读器与复盘缓存",async () => {
+  const {app,state} = syncedReview();
+  await selectReview(app);
+  await app.click("review-save");
+  await app.click("review-open");
+  await app.click("review-cite","0");
+  state.doc.rev++;
+  await app.fire(app.document,"visibilitychange");
+  assert.equal(app.$("dialog").open,false);
+  assert.doesNotMatch(app.$("dialog").textContent + reviewText(app),/完整引用/);
+});
+test("并发改动保留仍获授权的本地草稿，另存为新会话",async () => {
+  const {app,state} = syncedReview();
+  await selectReview(app);
+  await app.click("review-save");
+  app.$("review-draft").value = "未保存";
+  await app.fire(app.$("review-draft"),"input");
+  state.remote.version++;
+  await app.fire(app.document,"visibilitychange");
+  assert.equal(app.$("review-draft").value,"未保存");
+  await app.click("review-save");
+  const [first,second] = callsFor(app,"review_save");
+  assert.notEqual(first.target.id,second.target.id);
+  assert.equal(second.baseVersion,0);
+});
+
+for (const change of ["已删除","改版","同版本改文","同版本换源","切号"]) test("点击原段前复核 " + change, async () => {
+  const {app,state} = syncedReview();
+  await selectReview(app);
+  await app.click("review-save");
+  await app.click("review-open");
+  const reads = callsFor(app,"reader").length;
+  const gets = callsFor(app,"review_get").length;
+  if (change === "已删除") state.remote = {status:404,body:{}};
+  if (change === "改版") state.remote.version++;
+  if (change === "同版本改文") state.remote.content.title = "替换";
+  if (change === "同版本换源") state.remote.sources[0].paragraph = 0;
+  if (change === "切号") state.member = "B";
+  await app.click("review-cite","0");
+  assert.equal(callsFor(app,"review_get").length,gets + Number(change !== "切号"));
+  assert.equal(callsFor(app,"reader").length,reads);
+  assert.doesNotMatch(reviewText(app),/完整引用|恢复 ·/);
+});
+for (const expires of [undefined,100,"101",101.5]) test("拒绝接力期限 " + expires, async () => {
+  const {app,state} = syncedReview();
+  await selectReview(app);
+  await app.click("review-save");
+  state.expires = expires;
+  app.$("review-ref").value = "opaque";
+  await app.click("review-resolve");
+  assert.doesNotMatch(reviewText(app),/完整引用|恢复 ·/);
+});
+test("接力到期立即关闭原段并清空会话", async () => {
+  const {app,state} = syncedReview();
+  await selectReview(app);
+  await app.click("review-save");
+  app.$("review-ref").value = "opaque";
+  await app.click("review-resolve");
+  await app.click("review-cite","0");
+  assert.equal(app.$("dialog").open,true);
+  state.now = 101000;
+  await app.flushTimers();
+  assert.equal(app.$("dialog").open,false);
+  assert.doesNotMatch(app.$("dialog").textContent + reviewText(app),/完整引用|恢复 ·/);
+});
+test("接力读取会话途中到期不展示迟到响应", async () => {
+  const {app,state} = syncedReview();
+  await selectReview(app);
+  await app.click("review-save");
+  const original = state.remote;
+  let finish;
+  state.remote = new Promise(resolve => { finish = resolve; });
+  app.$("review-ref").value = "opaque";
+  await app.click("review-resolve");
+  state.now = 101000;
+  finish(original);
+  await app.settle();
+  assert.doesNotMatch(reviewText(app),/完整引用|恢复 ·/);
+  assert.equal(app.$("review-draft"),null);
+});
+test("未打开会话也在返回前台时清理失效近期标题", async () => {
+  const {app,state} = syncedReview();
+  await selectReview(app);
+  await app.click("review-save");
+  await app.click("review-clear");
+  assert.match(reviewText(app),/恢复 ·/);
+  state.item = null;
+  await app.fire(app.document,"visibilitychange");
+  assert.doesNotMatch(reviewText(app),/恢复 ·/);
+});
+
+test("第15阶段：列表外的本人任务可按 ID 查询、复制并打开同 ID 成果", async () => {
+  const id = "older-than-list";
+  const job = stage15Job(id, "team", "done", "", ["status", "reader"]);
+  const app = page(fixture(), (op, body) => {
+    if (op === "capabilities") return stage15Caps("team");
+    if (op === "jobs") return { items: [] };
+    if (op === "status") return body.id === id ? job : { status: 403, body: { error: "access_denied" } };
+    if (op === "reader") return readingItem("job", id, { body: "历史任务成果" });
+  });
+  await app.connect();
+  await app.click("view", "jobs");
+  const lookup = async value => {
+    app.$("job-lookup-id").value = value;
+    await app.fire(app.$("job-lookup"), "submit");
+  };
+  await lookup("other-member");
+  assert.equal(app.$("dialog").open, false);
+  assert.match(app.$("feedback").textContent, /任务不存在或不可访问/);
+  await lookup(" " + id + " ");
+  assert.deepEqual(callsFor(app, "status"), [{ id: "other-member" }, { id }]);
+  await app.click("copy-job-id", id);
+  assert.deepEqual(app.copied, [id]);
+  await app.click("job-reader", id);
+  assert.deepEqual(callsFor(app, "reader"), [{ kind: "job", id }]);
+  assert.match(app.$("dialog").textContent, /历史任务成果/);
+  await app.click("close");
+  assert.equal(app.focus().id, "job-lookup-id");
+  assert.deepEqual(app.calls.map(call => call.operation),
+    ["capabilities", "subscription_inbox", "jobs", "status", "status", "reader"]);
+});
+
+function personalReader(version = 1) {
+  const item = readingItem("doc", "personal-doc", { rev: 9, version: 12 });
+  const state = { member: "member-a", version: 3, fields: {}, item };
+  const app = page(fixture(), (op, body) => {
+    if (op === "capabilities") return { version: 1, subscriptionSources: true, service: "team", role: "member",
+      workspace: "fixture-workspace", member: state.member, paired: false, continuity: { version, personal: true } };
+    if (op === "shelf") return { items: [item], next: null };
+    if (op === "reader") return item;
+    if (op === "versions") return { [item.id]: item.rev };
+    if (op === "personal_get") return state.load?.() ?? { version: state.version, fields: state.fields };
+    if (op === "personal_patch") {
+      if (state.writeError) return { status: state.writeError, body: { error: "fixture_error" } };
+      assert.equal(body.baseVersion, state.version);
+      for (const key of body.remove) delete state.fields[key];
+      Object.assign(state.fields, body.set);
+      return { version: ++state.version, confirmedAt: 100 };
+    }
+    if (op === "reading_save") return { version: ++item.version };
+  });
+  const open = async () => {
+    await app.connect();
+    await app.click("view", "shelf");
+    await app.click("document", item.id);
+  };
+  const save = () => app.fire(app.$("reader-personal-form"), "submit");
+  return { app, state, open, save };
+}
+
+test("第16阶段：个人状态独立版本，重试沿用请求，进度与标记仍走 reading_save", async () => {
+  const { app, state, open, save } = personalReader();
+  await open();
+  const target = { kind: "doc", id: state.item.id };
+  assert.deepEqual(callsFor(app, "personal_get"), [{ target }]);
+  for (const flag of ["starred", "read", "later"]) app.$("reader-personal-" + flag).checked = true;
+  app.$("reader-personal-tags").value = "论文\n待复查\n论文";
+  app.$("reader-personal-remark").value = "<script>合成备注</script>";
+  state.writeError = 503;
+  await save();
+  state.writeError = null;
+  await save();
+  const [first, retry] = callsFor(app, "personal_patch");
+  assert.match(first.request, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(first, retry);
+  assert.deepEqual(first, { target, sourceRev: 9, baseVersion: 3, request: first.request,
+    set: { starred: true, read: true, later: true, tags: ["论文", "待复查"], remark: "<script>合成备注</script>" }, remove: [] });
+  assert.equal(app.$("dialog").querySelector("script"), null);
+
+  await app.click("reader-position", "1");
+  await app.click("reader-mark", "1");
+  const reading = callsFor(app, "reading_save");
+  assert.ok(reading.length >= 1);
+  assert.equal(reading[0].version, 12);
+  assert.ok(reading.some(write => write.marks.some(mark => mark.paragraph === 1)));
+  await app.click("close");
+  await app.click("document", state.item.id);
+  assert.equal(app.$("reader-personal-remark").value, "<script>合成备注</script>");
+  app.$("reader-personal-tags").value = "";
+  app.$("reader-personal-remark").value = "";
+  await save();
+  const clear = callsFor(app, "personal_patch").at(-1);
+  assert.equal(clear.baseVersion, 4);
+  assert.deepEqual(clear.set, {});
+  assert.deepEqual(clear.remove, ["tags", "remark"]);
+});
+
+test("第16阶段：个人状态冲突回读最新值，换号时拒绝写入", async () => {
+  const { app, state, open, save } = personalReader();
+  await open();
+  app.$("reader-personal-remark").value = "过期的编辑";
+  state.writeError = 409;
+  state.version++;
+  state.fields.remark = "另一端已保存";
+  await save();
+  assert.equal(app.$("reader-personal-remark").value, "另一端已保存");
+  assert.match(app.$("reader-personal-status").textContent, /最新版/);
+  assert.equal(callsFor(app, "personal_patch").length, 1);
+  app.$("reader-personal-remark").value = "不应发送";
+  state.member = "member-b";
+  await save();
+  assert.equal(callsFor(app, "personal_patch").length, 1);
+  assert.equal(app.$("dialog").textContent, "");
+});
+
+test("第16阶段：迟到的个人状态跨身份丢弃，未知连续性版本保持阅读", async () => {
+  const { app, state, open } = personalReader();
+  let respond;
+  state.load = () => new Promise(resolve => { respond = resolve; });
+  await open();
+  state.member = "member-b";
+  await app.fire(app.document, "visibilitychange");
+  respond({ version: 3, fields: { remark: "前账号私有备注" } });
+  await app.settle();
+  assert.equal(app.$("dialog").textContent, "");
+  const legacy = personalReader("1");
+  await legacy.open();
+  assert.deepEqual(callsFor(legacy.app, "personal_get"), []);
+  assert.equal(legacy.app.$("reader-personal-form"), null);
+  assert.match(legacy.app.$("dialog").textContent, /第一段/);
+});
+
+test("private import requires confirmation, preserves receipt on a lost response and clears on switch", async () => {
+  const caps = { version:1, service:"team", role:"member", paired:false, member:"one", workspace:"w",
+    subscriptionSources:true, reading:true, documentImport:true };
+  let attempts = 0;
+  const app = page(fixture(), (op, body) => {
+    if (op === "capabilities") return caps;
+    if (op === "shelf") return {items:[], next:""};
+    if (op === "versions") return { [body.ids[0]]:attempts === 3 ? 2 : 1 };
+    if (op === "put") {
+      if (++attempts === 1) throw new Error("lost");
+      return { id:body.id, rev:1 };
+    }
+  });
+  await app.connect();
+  await app.click("view","shelf");
+  const file = app.$("import-file");
+  const submit = () => app.fire(app.$("import-form"),"submit");
+  assert.equal(app.$("import-panel").hidden, false);
+  file.files = [{name:"资料.md",size:4,arrayBuffer:async () => Buffer.from("测试")}];
+  await app.fire(file, "change");
+  assert.equal(attempts, 0);
+  await submit();
+  await app.click("view","today");
+  await app.fire(app.$("disconnect"),"click");
+  await app.connect();
+  await app.click("view","shelf");
+  await app.fire(file, "change");
+  await submit();
+  const writes = callsFor(app,"put");
+  assert.equal(writes.length,2);
+  assert.deepEqual(writes[0],writes[1]);
+  assert.equal(writes[0].base,0);
+  assert.equal(writes[0].body,"测试");
+  assert.equal(writes[0].title,"资料");
+  await submit();
+  assert.match(app.$("feedback").textContent,/已归档/);
+  caps.member = "two";
+  await submit();
+  assert.equal(attempts,3);
+  assert.equal(app.$("workspace").hidden,true);
+});
+
+test("legacy server cannot receive a private file", async () => {
+  const app = page(fixture(), op => op === "capabilities" ?
+    { version:1, service:"team", role:"member", paired:false, member:"one", workspace:"w", subscriptionSources:true } : undefined);
+  await app.connect();
+  await app.click("view","shelf");
+  assert.equal(app.$("import-panel").hidden,true);
+  await app.fire(app.$("import-form"),"submit");
+  assert.deepEqual(callsFor(app,"put"),[]);
+});
+
+for (const service of ["team", "cloud"]) {
+  test(`G5 ${service} 主会话：只有 404 unknown_operation 才回退，只读正文`, async () => {
+    for (const [status, error] of [[403, "access_denied"], [403, "unknown_operation"],
+      [404, "not_found"], [404, "unknown_operation"]]) {
+      const target = { kind: "doc", id: "g5-doc" };
+      const app = page({ ...reviewSnapshot, service }, op => {
+        if (op === "capabilities") return { service, subscriptionSources: true, reading: true };
+        if (op === "shelf") return { items: [{ ...target, title: "合成文档标题" }], next: null };
+        if (op === "reader") return { status, body: { error } };
+        if (op === "read") return { title: "只读标题", body: "旧接口合成正文", marks: [{ note: "不可展示的批注" }] };
+      });
+      await app.connect();
+      await app.click("view", "shelf");
+      await app.click("document", target.id);
+      assert.deepEqual(callsFor(app, "reader"), [target]);
+      const fallback = status === 404 && error === "unknown_operation";
+      assert.deepEqual(callsFor(app, "read"), fallback ? [{ id: target.id }] : []);
+      if (fallback) {
+        assert.equal(app.$("dialog").querySelector("pre").textContent, "旧接口合成正文");
+        assert.deepEqual(dialogActions(app), ["close"]);
+        assert.doesNotMatch(app.$("dialog").textContent, /不可展示的批注/);
+      } else {
+        assert.match(app.$("dialog").textContent, /访问权限已撤销/);
+        assert.doesNotMatch(app.document.body.textContent, /合成文档标题|旧接口合成正文/);
+      }
+      await app.click("close");
+      assert.deepEqual(callsFor(app, "reading_save"), []);
+    }
+  });
+
+  test(`G5 ${service} 主会话：复盘写入前重新检查能力并清空旧会话`, async () => {
+    for (const [action, operation, continuity] of [
+      ["review-save", "review_save", undefined],
+      ["review-delete", "review_delete", { version: 1, recent: true, review: false, handoff: true }],
+      ["review-issue", "handoff_issue", { version: 2, recent: true, review: true, handoff: true }]
+    ]) {
+      const { app, state } = syncedReview(1, service);
+      await selectReview(app);
+      app.$("review-draft").value = "仅在旧会话显示的草稿";
+      await app.fire(app.$("review-draft"), "input");
+      await app.click("review-save");
+      app.confirmWith(() => true);
+      state.continuity = continuity;
+      const before = app.calls.length;
+      await app.click(action);
+      assert.deepEqual(app.calls.slice(before), [{ operation: "capabilities", body: {} }]);
+      assert.equal(callsFor(app, operation).length, operation === "review_save" ? 1 : 0);
+      assert.equal(app.$("review-draft"), null);
+      assert.doesNotMatch(reviewText(app), /完整引用|仅在旧会话显示的草稿/);
+      assert.equal(reviewControls(app, "review-save").length, 0);
+    }
+  });
+}
+
+test("G5 旧服务明确不支持 review 时停用当前连接的远端复盘", async () => {
+  const { app, state } = syncedReview();
+  await selectReview(app);
+  await app.click("review-save");
+  state.remote = { status: 404, body: { error: "unknown_operation" } };
+  const before = app.calls.length;
+  await app.click("review-build");
+  assert.deepEqual(app.calls.slice(before).map(call => call.operation), ["review_get"]);
+  assert.doesNotMatch(reviewText(app), /完整引用|恢复 ·/);
+  assert.equal(reviewControls(app, "review-save").length, 0);
+  await app.fire(app.document, "visibilitychange");
+  assert.equal(reviewControls(app, "review-save").length, 0);
+  assert.equal(reviewControls(app, "review-open").length, 0);
+
+  await app.click("view", "shelf");
+  await app.click("document", "example");
+  await app.click("reader-pick", "1");
+  await app.click("close");
+  await openReview(app);
+  assert.match(reviewText(app), /完整引用/);
+  assert.equal(reviewControls(app, "review-save").length, 0);
+  assert.deepEqual(callsFor(app, "read"), []);
+});
+
+test("G5 最近阅读在撤权或能力缺失后隐藏旧标题，迟到的活动列表无效", async () => {
+  const target = { kind: "doc", id: "recent-doc" };
+  const activity = { target, title: "旧续读标题", confirmedAt: 100 };
+  let recent = true, versions = { [target.id]: 1 };
+  let defer, resolveRecent;
+  const app = page(reviewSnapshot, op => {
+    if (op === "capabilities") return { version: 1, service: "team", role: "member", paired: false,
+      workspace: "ws", member: "member", subscriptionSources: true, continuity: { version: 1, recent } };
+    if (op === "continuity_list") {
+      if (defer) return new Promise(resolve => { resolveRecent = resolve; });
+      return { items: [activity] };
+    }
+    if (op === "shelf") return { items: [], next: null };
+    if (op === "versions") return versions;
+  });
+  await app.connect();
+  await app.click("view", "today");
+  assert.match(reviewText(app), /旧续读标题/);
+  versions = {};
+  await app.fire(app.document, "visibilitychange");
+  assert.deepEqual(callsFor(app, "versions"), [{ ids: [target.id] }]);
+  assert.doesNotMatch(reviewText(app), /旧续读标题/);
+
+  defer = true;
+  await app.click("view", "today");
+  recent = false;
+  await app.fire(app.document, "visibilitychange");
+  resolveRecent({ items: [{ ...activity, title: "迟到的旧标题" }] });
+  await app.settle();
+  recent = true;
+  await app.fire(app.document, "visibilitychange");
+  assert.equal(app.$("main-list").querySelector(".continuity-recent"), null);
+});
+
+test("G5 阅读能力消失时禁止回放待保存批注并移除草稿", async () => {
+  const item = readingItem("doc", "g5-draft", { body: "不可再见的旧正文" });
+  let reading = true;
+  const app = page(reviewSnapshot, op => {
+    if (op === "capabilities") return { subscriptionSources: true, reading };
+    if (op === "shelf") return { items: [item], next: null };
+    if (op === "reader") return item;
+    if (op === "reading_save") throw Error("离线");
+  });
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", item.id);
+  await app.click("reader-note", "0");
+  await typeNote(app, "前次未确认的批注");
+  await app.fire(app.$("reader-note-form"), "submit");
+  assert.equal(app.$("dialog").querySelector("textarea[readonly]").value, "前次未确认的批注");
+  reading = undefined;
+  await app.click("reader-retry-save");
+  assert.equal(callsFor(app, "reading_save").length, 1);
+  assert.equal(app.$("workspace").hidden, true);
+  assert.equal(app.$("dialog").innerHTML, "");
+});
+
+for (const deletionState of ["pending", "frozen"]) {
+  test(`G5 Cloud 主会话：${deletionState} 清除旧内容且拒绝重新载入`, async () => {
+    const item = readingItem("doc", "g5-account", { body: "旧账号的合成正文" });
+    const snapshot = { ...fixture(), service: "cloud" };
+    const caps = { version: 1, service: "cloud", role: "member", paired: false, workspace: "ws",
+      member: "member", subscriptionSources: true, reading: true, accountSelfService: true, deletionState: "active" };
+    const app = page(snapshot, op => {
+      if (op === "capabilities") return caps;
+      if (op === "shelf") return { items: [item], next: null };
+      if (op === "reader") return item;
+    });
+    await app.connect();
+    await app.click("view", "shelf");
+    await app.click("document", item.id);
+    assert.match(reviewText(app), /旧账号的合成正文/);
+    caps.deletionState = deletionState;
+    const before = app.calls.length;
+    await app.fire(app.document, "visibilitychange");
+    assert.equal(app.$("workspace").hidden, true);
+    assert.doesNotMatch(app.document.body.textContent, /旧账号的合成正文/);
+    assert.equal(app.$("dialog").innerHTML, "");
+    await app.connect();
+    assert.deepEqual(app.calls.slice(before).map(call => call.operation), ["capabilities", "capabilities"]);
+  });
+}
+
+test("G5 旧任务能力在确认取消前消失时只保留状态查询", async () => {
+  const id = "g5-cancel";
+  const caps = stage15Caps("team");
+  const job = { id, title: "合成任务", state: "queued", execution: execution(["cancel"]) };
+  const app = page(fixture(), op => {
+    if (op === "capabilities") return caps;
+    if (op === "jobs") return { items: [job] };
+    if (op === "status") return job;
+  });
+  await app.connect();
+  await app.click("view", "jobs");
+  await app.click("job", id);
+  await app.click("cancel", id);
+  delete caps.taskExecution;
+  await app.click("confirm-cancel", id);
+  assert.deepEqual(callsFor(app, "cancel"), []);
+  await app.click("job", id);
+  assert.deepEqual(dialogActions(app), ["copy-job-id", "close", "job"]);
+});
+
+test("G5 待保存草稿无法通过旧正文接口重新取得或提交", async () => {
+  const item = readingItem("doc", "g5-legacy-draft", { body: "旧文稿" });
+  let legacy = false;
+  const app = page(reviewSnapshot, op => {
+    if (op === "shelf") return { items: [item], next: null };
+    if (op === "reader") return legacy ? { status: 404, body: { error: "unknown_operation" } } : item;
+    if (op === "read") return item;
+  });
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", item.id);
+  await app.click("reader-note", "0");
+  await typeNote(app, "仅在访问已核验时可见的旧草稿");
+  await app.click("close");
+  legacy = true;
+  await app.click("document", item.id);
+  assert.match(reviewText(app), /无法校验待保存草稿/);
+  assert.doesNotMatch(reviewText(app), /旧文稿|仅在访问已核验时可见的旧草稿/);
+  assert.equal(app.$("dialog").querySelector("textarea"), null);
+  assert.deepEqual(callsFor(app, "read"), []);
+  assert.deepEqual(callsFor(app, "reading_save"), []);
+});
+
+test("G5 Team 旧身份快照禁止签发配对码，账号自助不适用", async () => {
+  const caps = { version: 1, service: "team", role: "member", paired: false,
+    workspace: "ws", member: "member", subscriptionSources: true, accountSelfService: false };
+  const app = page(fixture(), op => {
+    if (op === "capabilities") return caps;
+    if (op === "devices") return { items: [] };
+  });
+  await app.connect();
+  await app.click("view", "profile");
+  delete caps.version;
+  const before = app.calls.length;
+  await app.click("device-pair");
+  assert.deepEqual(app.calls.slice(before), [{ operation: "capabilities", body: {} }]);
+  assert.equal(app.$("main-list").querySelector('[data-action="device-pair"]'), null);
+  assert.equal(app.calls.some(call => call.operation.startsWith("account_")), false);
+});
+
+test("G5 订阅自动化缺失时禁止保存仅检查规则", async () => {
+  const snapshot = fixture();
+  snapshot.sources[0].automationRevision = 1;
+  const caps = { service: "team", subscriptionSources: true, subscriptionAutomation: true };
+  const app = page(snapshot, op => op === "capabilities" ? caps : undefined);
+  await app.connect();
+  await app.click("view", "sources");
+  await app.click("schedule", snapshot.sources[0].id);
+  delete caps.subscriptionAutomation;
+  app.$("schedule-form").querySelector("select").value = "1440";
+  await app.fire(app.$("schedule-form"), "submit");
+  assert.deepEqual(callsFor(app, "subscription_schedule"), []);
+  assert.equal(app.$("dialog").open, false);
+  assert.equal(app.$("main-list").querySelector('[data-action="schedule"]'), null);
+});
+
+test("G5 Cloud 写入收到 account_frozen 时立即清空页面且不再请求旧接口", async () => {
+  const item = readingItem("doc", "g5-frozen-write", { title: "冻结前标题", body: "冻结前正文" });
+  const app = page({ ...reviewSnapshot, service: "cloud" }, op => {
+    if (op === "capabilities") return { service: "cloud", subscriptionSources: true, deletionState: "active" };
+    if (op === "shelf") return { items: [item], next: null };
+    if (op === "reader") return item;
+    if (op === "reading_save") return { status: 403, body: { error: "account_frozen" } };
+  });
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", item.id);
+  const before = app.calls.length;
+  await app.click("reader-mark", "0");
+  assert.deepEqual(app.calls.slice(before).map(call => call.operation), ["capabilities", "reading_save"]);
+  assert.equal(app.$("workspace").hidden, true);
+  assert.equal(app.$("dialog").innerHTML, "");
+  assert.doesNotMatch(app.document.body.textContent, /冻结前标题|冻结前正文/);
+});
+
+test("import permission polling removes selected files immediately and restores the empty picker", async () => {
+  const caps = {version:1,service:"team",workspace:"w",role:"member",member:"m",paired:false,
+                reading:true,documentImport:true,subscriptionSources:true};
+  const app = page(fixture(), op => op === "capabilities" ? caps : op === "shelf" ? {items:[],next:""} : undefined);
+  await app.connect();
+  await app.click("view","shelf");
+  app.$("import-file").value = "private.md";
+  for (const enabled of [false,true]) {
+    caps.documentImport = enabled;
+    await app.fire(app.document,"visibilitychange");
+    assert.equal(app.$("import-panel").hidden,!enabled);
+    assert.equal(app.$("import-file").value,"");
+  }
+  assert.deepEqual(callsFor(app,"put"),[]);
+});

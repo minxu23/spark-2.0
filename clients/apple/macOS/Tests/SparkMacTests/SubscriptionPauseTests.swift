@@ -1,0 +1,53 @@
+import Foundation
+import Testing
+@testable import SparkMac
+
+@MainActor struct SubscriptionPauseTests {
+    @Test(arguments:["限流","机器人验证","私有视频","字幕待生成"])
+    func mixedBatch(_ reason:String) async throws {
+        let (_,library,_)=try await RoundOne().fixture()
+        let defaults=try #require(UserDefaults(suiteName:"pause."+UUID().uuidString))
+        let workspace=Workspace(local:library,defaults:defaults)
+        let jobs=try #require(workspace.jobs)
+        let feeds=["one","two","rss"].map { name in
+            Subscription(title:name,kind:"信息",url:URL(string:name=="rss" ? "https://example.org/feed":"https://www.youtube.com/@"+name)!,format:name=="rss" ? "rss":"youtube")
+        }
+        let entries=Dictionary(uniqueKeysWithValues:feeds.enumerated().map { n,feed in
+            let id="V000000000"+String(n)
+            let entry=FeedParser.Entry(title:feed.title,link:feed.isYouTube ? "https://www.youtube.com/watch?v="+id:"https://example.org/article",key:feed.isYouTube ? "yt:video:"+id:"article")
+            return (feed.id,[entry])
+        })
+        jobs.subscriptions=feeds
+        jobs.presentedFeeds=feeds.map(\.id)
+        var selection=Set<String>()
+        for feed in feeds {
+            let rows=try FeedResult.discover(entries[feed.id]!,feed:feed,library:library,previous:[],index:EpisodeIndex(library))
+            jobs.results[feed.id]=rows
+            selection.insert(try #require(rows.first).choice(feed))
+        }
+        let second=jobs.results[feeds[1].id]
+        let mode:EpisodeMode=["机器人验证","字幕待生成"].contains(reason) ? .video:.subtitles
+        let plan=SubscriptionPlan(feeds:feeds,rows:jobs.results,selected:selection,scope:[],mode:mode,target:jobs.episodeTarget)
+        jobs.collect(selection,mode:mode,workspace:workspace,plan:plan,timedSubtitles:{ _ in
+            throw LibraryWriter.Failure(reason,sourceIssue:reason=="限流" ? .limited:(reason=="字幕待生成" ? .pending:.access),pauseYouTube:reason=="机器人验证")
+        },video:{_ in
+            #expect(reason=="字幕待生成")
+            return .init(data:Data("fixture".utf8),ext:"mp4")},read:{feed,_ in entries[feed.id]!})
+        await jobs.task?.value
+        let first=try #require(jobs.results[feeds[0].id]?.first)
+        #expect(first.error?.contains(reason)==true)
+        #expect(jobs.results[feeds[2].id]?.first?.selectable == false)
+        if reason=="私有视频" {
+            #expect(jobs.results[feeds[1].id]?.first?.error==reason)
+        } else if reason != "字幕待生成" {
+            #expect(jobs.results[feeds[1].id]==second)
+            #expect(jobs.importSummary.contains("YouTube 已暂停"))
+        }
+        if reason=="字幕待生成" {
+            #expect(first.needsCaptions==true)
+            let latest=try #require(workspace.local)
+            let refreshed=try FeedResult.discover(entries[feeds[0].id]!,feed:feeds[0],library:latest,previous:[first],index:EpisodeIndex(latest))
+            #expect(refreshed.first?.error==first.error)
+        }
+    }
+}

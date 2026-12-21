@@ -1,0 +1,364 @@
+import Foundation
+
+public struct ContinuityCapabilities: Codable, Sendable, Equatable {
+    public let version: Int
+    public let recent: Bool
+    public let personal: Bool
+    public let exactMarks: Bool
+    public let review: Bool
+    public let handoff: Bool
+
+    public init(version: Int = 1, recent: Bool, personal: Bool, exactMarks: Bool, review: Bool, handoff: Bool) {
+        self.version = version
+        self.recent = recent
+        self.personal = personal
+        self.exactMarks = exactMarks
+        self.review = review
+        self.handoff = handoff
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, recent, personal, exactMarks, review, handoff
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try? decoder.container(keyedBy: CodingKeys.self)
+        version = (try? fields?.decode(Int.self, forKey: .version)) ?? 0
+        recent = (try? fields?.decode(Bool.self, forKey: .recent)) == true
+        personal = (try? fields?.decode(Bool.self, forKey: .personal)) == true
+        exactMarks = (try? fields?.decode(Bool.self, forKey: .exactMarks)) == true
+        review = (try? fields?.decode(Bool.self, forKey: .review)) == true
+        handoff = (try? fields?.decode(Bool.self, forKey: .handoff)) == true
+    }
+
+    public var isSupported: Bool { version == 1 }
+    public var supportsRecent: Bool { isSupported && recent }
+    public var supportsPersonal: Bool { isSupported && personal }
+    public var supportsExactMarks: Bool { isSupported && exactMarks }
+    public var supportsReview: Bool { isSupported && review }
+    public var supportsHandoff: Bool { isSupported && handoff }
+}
+
+public struct EpisodeTerms: Codable, Sendable, Equatable {
+    public let paidModel: Bool
+    public let modelCost: Int
+    public let audioUploadBytes: Int
+    public let result: String
+
+    public init(paidModel: Bool, modelCost: Int, audioUploadBytes: Int, result: String) {
+        self.paidModel = paidModel
+        self.modelCost = modelCost
+        self.audioUploadBytes = audioUploadBytes
+        self.result = result
+    }
+
+    public var isLocalFreePrivate: Bool {
+        !paidModel && modelCost == 0 && audioUploadBytes == 0 && result == "private"
+    }
+}
+
+public struct Capabilities: Codable, Sendable, Equatable {
+    public let version: Int
+    public let workspace: String
+    public let service: String
+    public let member: String
+    public let role: String
+    public let paired: Bool
+    public let episode: Bool
+    public let quota: Int?
+    public let remaining: Int
+    public let reading: Bool?
+    public let taskExecution: Bool?
+    public let episodeTerms: EpisodeTerms?
+    public let subscriptionSources: Bool?
+    public let subscriptionAutomation: Bool?
+    public let jobBatch: Bool?
+    public let jobPause: Bool?
+    public let accountSelfService: Bool?
+    public let publicationHistory: Bool?
+    public let deletionState: String?
+    public let deletionDueAt: Int?
+    public let continuity: ContinuityCapabilities?
+
+    public var parsedService: ServiceMode? { ServiceMode(rawValue: service) }
+    public var parsedRole: ServiceRole? { ServiceRole(rawValue: role) }
+    public var isActive: Bool { deletionState == nil || deletionState == "active" }
+}
+
+public struct PairingReceipt: Codable, Sendable, Equatable {
+    public let id: String
+    public let pairing: String
+    public let expires: Int
+}
+
+public struct PairedDevice: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let label: String
+    public let expires: Int
+}
+
+public struct PairedDeviceList: Codable, Sendable, Equatable {
+    public let items: [PairedDevice]
+}
+
+public struct RedeemedDevice: Codable, Sendable, Equatable {
+    public let id: String
+    public let token: String
+    public let expires: Int
+}
+
+public struct UnpairReceipt: Codable, Sendable, Equatable {
+    public let revoked: Bool
+}
+
+public struct ShelfItem: Codable, Sendable, Equatable, Identifiable {
+    public let kind: ResourceKind
+    public let id: String
+    public let title: String
+    public let rev: Int
+    public let updated: Int
+
+    public var sourceRevision: SourceRevision { SourceRevision(rawValue: rev) }
+}
+
+public struct ShelfPage: Codable, Sendable, Equatable {
+    public let items: [ShelfItem]
+    public let next: String?
+}
+
+public enum ReadingSection: String, Codable, Sendable, Hashable {
+    case body
+    case summary
+}
+
+public struct ReadingMark: Codable, Sendable, Equatable {
+    public let section: ReadingSection
+    public let paragraph: Int
+    public let note: String
+
+    public init(section: ReadingSection, paragraph: Int, note: String) {
+        self.section = section
+        self.paragraph = paragraph
+        self.note = note
+    }
+}
+
+public struct ReaderDocument: Codable, Sendable, Equatable, Identifiable {
+    public let kind: ResourceKind
+    public let id: String
+    public let title: String
+    public let rev: Int
+    public let updated: Int
+    public let body: String
+    public let summary: String
+    public let section: ReadingSection
+    public let paragraph: Int
+    public let marks: [ReadingMark]
+    public let version: Int
+    public let owner: String?
+    public let shared: Bool?
+    public let video: String?
+
+    public var sourceRevision: SourceRevision { SourceRevision(rawValue: rev) }
+    public var readingVersion: ReadingStateVersion { ReadingStateVersion(rawValue: version) }
+}
+
+public struct ReadingSaveReceipt: Codable, Sendable, Equatable {
+    public let version: Int
+
+    public var readingVersion: ReadingStateVersion { ReadingStateVersion(rawValue: version) }
+}
+
+public enum ContinuityType: String, Codable, Sendable, Hashable {
+    case reading
+    case task
+    case review
+}
+
+public struct ContinuityTarget: Codable, Sendable, Equatable, Hashable {
+    public let kind: String
+    public let id: String?
+
+    public init(kind: String, id: String? = nil) {
+        self.kind = kind
+        self.id = id
+    }
+
+    public static func session(id: String) -> ContinuityTarget {
+        ContinuityTarget(kind: "session", id: id)
+    }
+
+    public static func preferences() -> ContinuityTarget {
+        ContinuityTarget(kind: "preferences", id: nil)
+    }
+
+    public static func resource(kind: ResourceKind, id: String) -> ContinuityTarget {
+        ContinuityTarget(kind: kind.rawValue, id: id)
+    }
+}
+
+public struct ContinuityActivity: Codable, Sendable, Equatable, Identifiable {
+    public let activityID: String
+    public let type: ContinuityType
+    public let target: ContinuityTarget
+    public let title: String
+    public let stateVersion: Int
+    public let sourceRev: Int?
+    public let confirmedAt: Int
+    public let deviceLabel: String?
+
+    public var id: String { activityID }
+}
+
+public struct ContinuityPage: Codable, Sendable, Equatable {
+    public let items: [ContinuityActivity]
+    public let next: String?
+}
+
+public struct PersonalPosition: Codable, Sendable, Equatable {
+    public let rev: Int?
+    public let section: ReadingSection?
+    public let paragraph: Int?
+    public let page: Int?
+    public let ms: Int?
+
+    public init(rev: Int? = nil, section: ReadingSection? = nil, paragraph: Int? = nil, page: Int? = nil, ms: Int? = nil) {
+        self.rev = rev
+        self.section = section
+        self.paragraph = paragraph
+        self.page = page
+        self.ms = ms
+    }
+}
+
+public struct PersonalAppearance: Codable, Sendable, Equatable {
+    public let theme: String?
+    public let language: String?
+    public let titleFont: String?
+    public let bodyFont: String?
+
+    public init(theme: String? = nil, language: String? = nil, titleFont: String? = nil, bodyFont: String? = nil) {
+        self.theme = theme
+        self.language = language
+        self.titleFont = titleFont
+        self.bodyFont = bodyFont
+    }
+}
+
+public struct PersonalFields: Codable, Sendable, Equatable {
+    public let read: Bool?
+    public let starred: Bool?
+    public let later: Bool?
+    public let tags: [String]?
+    public let remark: String?
+    public let positions: [String: PersonalPosition]?
+    public let appearance: PersonalAppearance?
+
+    public init(
+        read: Bool? = nil,
+        starred: Bool? = nil,
+        later: Bool? = nil,
+        tags: [String]? = nil,
+        remark: String? = nil,
+        positions: [String: PersonalPosition]? = nil,
+        appearance: PersonalAppearance? = nil
+    ) {
+        self.read = read
+        self.starred = starred
+        self.later = later
+        self.tags = tags
+        self.remark = remark
+        self.positions = positions
+        self.appearance = appearance
+    }
+}
+
+public struct PersonalState: Codable, Sendable, Equatable {
+    public let version: Int
+    public let sourceRev: Int?
+    public let fields: PersonalFields
+
+    public var personalVersion: PersonalStateVersion { PersonalStateVersion(rawValue: version) }
+    public var sourceRevision: SourceRevision? { sourceRev.map(SourceRevision.init(rawValue:)) }
+}
+
+public struct PersonalPatchReceipt: Codable, Sendable, Equatable {
+    public let version: Int
+    public let confirmedAt: Int
+
+    public var personalVersion: PersonalStateVersion { PersonalStateVersion(rawValue: version) }
+}
+
+public struct HandoffReceipt: Codable, Sendable, Equatable {
+    public let workspace: String
+    public let ref: String
+    public let expires: Int
+}
+
+public struct HandoffResolution: Codable, Sendable, Equatable {
+    public let type: ContinuityType
+    public let target: ContinuityTarget
+    public let stateVersion: Int
+    public let sourceRev: Int?
+    public let expires: Int
+}
+
+public struct ServiceFailure: Error, LocalizedError, Equatable, Sendable {
+    public let statusCode: Int
+    public let serverError: String?
+
+    public init(statusCode: Int, serverError: String? = nil) {
+        self.statusCode = statusCode
+        self.serverError = serverError
+    }
+
+    public var errorDescription: String? {
+        switch statusCode {
+        case 401, 403: "凭据已失效或权限不足，请重新连接。"
+        case 404: "内容已移除或不再共享。"
+        case 409: "版本已变化或请求冲突，请保留草稿并重新读取。"
+        case 413: "资料超过服务允许的大小。"
+        case 429: "已达到本账号的任务限额。"
+        case 503: "此服务暂不可用。"
+        default: serverError ?? "无法完成请求，请检查地址、协议版本和服务状态。"
+        }
+    }
+}
+
+/// Offline persistence is strictly scoped by document ownership.
+public enum OfflineCachePolicy {
+    public static func permitsPersistentCache(owner: String?, member: String, role: ServiceRole) -> Bool {
+        guard role != .guest, !member.isEmpty, let owner, !owner.isEmpty else {
+            return false
+        }
+        return owner == member
+    }
+}
+
+public enum SharedEditAction: Equatable, Sendable {
+    case readOnly
+    case directSave
+    case warnUnshare
+    case warnUnshareRequiresPrimaryReshare
+}
+
+/// Editing or renaming a document via `put` revokes existing shares on the server.
+public enum SharedEditPolicy {
+    public static func plan(
+        owner: String?,
+        member: String,
+        shared: Bool?,
+        paired: Bool,
+        service: ServiceMode
+    ) -> SharedEditAction {
+        guard !member.isEmpty, let owner, owner == member else {
+            return .readOnly
+        }
+        // Conservative on Team when the server did not report `shared` explicitly.
+        let mayBeShared = (shared == true) || (service == .team && shared == nil)
+        guard mayBeShared else {
+            return .directSave
+        }
+        return paired ? .warnUnshareRequiresPrimaryReshare : .warnUnshare
+    }
+}

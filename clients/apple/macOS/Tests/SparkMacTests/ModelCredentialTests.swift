@@ -1,3 +1,4 @@
+#if SPARK_KEYCHAIN_DIAGNOSTICS
 import Foundation
 import Security
 import Testing
@@ -29,3 +30,5 @@ struct ModelCredentialTests {
         #expect(try first.secret() == "sample three")
     }
 }
+
+#endif

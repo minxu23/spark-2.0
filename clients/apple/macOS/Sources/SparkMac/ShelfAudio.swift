@@ -24,8 +24,11 @@ extension Article {
     var active:String?
     var position = 0.0
     var duration = 0.0
+    private(set) var playbackID = UUID()
     var playing = false
     var failure:String?
+    private var rates: [String:Float] = [:]
+    func playbackRate(for id:String) -> Float { rates[id] ?? 1 }
 
     func configure(_ defaults:UserDefaults?,key:String) {
         self.defaults = defaults
@@ -67,11 +70,28 @@ extension Article {
         media?.player.seek(to:CMTime(seconds:position,preferredTimescale:600))
         persist()
     }
+    func seek(_ article:Article, to time:Double, duration total:Double) {
+        guard time.isFinite else { return }
+        if active != article.id {
+            close()
+            active = article.id
+            duration = total
+        }
+        seek(time)
+    }
+    func cyclePlaybackRate(for id:String) {
+        let previous = playbackRate(for: id)
+        let playbackRate:Float = previous >= 2 ? 1 : previous + 0.25
+        rates[id] = playbackRate
+        guard active == id, let player = media?.player else { return }
+        player.defaultRate = playbackRate
+        if playing { player.rate = playbackRate }
+    }
     func toggle(_ x:Article,library:LocalLibrary?,start:Double? = nil) {
+        failure = nil
         if active == x.id && playing && start == nil {
             media?.player.pause(); playing = false; persist(); return
         }
-        failure = nil
         if active != x.id || media == nil {
             guard let asset = x.track(library), let stream = try? LibraryMedia(asset) else {
                 failure = "音轨不可用，请检查附件。"; return
@@ -92,6 +112,7 @@ extension Article {
                     let t = player.currentTime().seconds
                     guard t.isFinite else { continue }
                     if self.duration>0 && t>=self.duration-0.05 {
+                        player.pause()
                         self.playing = false; self.seek(0); continue
                     }
                     let changed = Int(self.position/5) != Int(t/5)
@@ -100,6 +121,8 @@ extension Article {
                 }
             }
         } else if let start { seek(start) }
+        media?.player.defaultRate = playbackRate(for:x.id)
+        playbackID = UUID()
         media?.player.play(); playing = true
     }
 }
@@ -198,12 +221,7 @@ struct ShelfPlayer:View {
             Text(Self.stamp(preview ?? time))
                 .frame(minWidth:total>=6000 ? 41:34,alignment:.trailing)
             PlaybackSlider(time:time,duration:total,color:prefs.control,preview:$preview) { value in
-                if audio.active != article.id {
-                    audio.close()
-                    audio.active=article.id
-                    audio.duration=total
-                }
-                audio.seek(value)
+                audio.seek(article, to:value, duration:total)
             }.frame(height:28).id(article.id)
             Text(total>0 ? Self.stamp(total):"--:--")
         }.font(.system(size:12).monospacedDigit()).foregroundStyle(Theme.muted)

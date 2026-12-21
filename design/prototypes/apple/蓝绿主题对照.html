@@ -1,0 +1,226 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Spark · 全局配色对照</title><style>
+/* 由 tools/design.py 生成 */
+:root {
+  --sidebar: 212px;
+  --compact: 176px;
+  --bar: 60px;
+  --brand: 26px;
+  --wordmark: 23px;
+  --icon: 18px;
+  --row: 37px;
+  --gap: 3px;
+  --inset: 14px;
+  --corner: 8px;
+}
+body {
+  --ink: #292a28;
+  --mut: #64635e;
+  --rule: #d9d7d2;
+  --bg: #f0eee9;
+  --side: #e6e4de;
+  --t: #1a4394;
+  --signal: #155bd7;
+  --control: #2050b0;
+  --onControl: #ffffff;
+  --soft: #fbfaf6;
+  --gold: #914b29;
+  --mark: #f4dfad;
+}
+body.dark {
+  --ink: #ebebee;
+  --mut: #b6bac2;
+  --rule: #40444b;
+  --bg: #202227;
+  --side: #191b20;
+  --t: #8daef0;
+  --signal: #779ce0;
+  --control: #6d93d8;
+  --onControl: #202227;
+  --soft: #363a40;
+  --gold: #f3b48c;
+  --mark: #63512d;
+}
+body[data-theme=green] {
+  --t: #006e48;
+  --signal: #006e48;
+  --control: #006e48;
+  --onControl: #ffffff;
+}
+body.dark[data-theme=green] {
+  --t: #74deb1;
+  --signal: #74deb1;
+  --control: #74deb1;
+  --onControl: #202227;
+}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.65 -apple-system,"PingFang SC",sans-serif}button,select{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border-radius:7px;padding:7px 10px}button{display:inline-flex;align-items:center;gap:9px;text-align:left}button:hover,select:hover{background:var(--side)}svg{vertical-align:middle}aside{position:fixed;inset:0 auto 0 0;width:212px;background:var(--side);padding:22px 14px;display:flex;flex-direction:column;gap:4px;overflow:auto}aside button{gap:14px;min-height:38px}aside button:hover,.on{background:var(--soft);color:var(--t)}.logo{font:bold 24px Georgia;padding:12px 9px 22px}.logo svg,.on svg,.blue{color:var(--signal)}.traffic{background:#fc655b;border-radius:50%;height:11px;width:11px;margin:0 10px 7px;box-shadow:19px 0 #f4bd4d,38px 0 #63c550;flex:none}small,.muted{color:var(--mut);font-size:13px}aside small{margin:22px 10px 5px}main{margin-left:212px}header,.flex{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}header{border-bottom:1px solid var(--rule);padding:10px 3%;height:61px}article{max-width:1190px;margin:auto;padding:30px 5% 110px}h1{font-size:32px;margin:0 0 18px}h2{font-size:19px;margin:22px 0 12px}h3{margin:0;font-size:16px}.grid{display:grid;grid-template-columns:minmax(0,1fr) 235px;gap:38px}.rail{border-left:1px solid var(--rule);padding-left:25px}.rail h2:first-child{margin-top:0}.card{background:var(--soft);border:1px solid var(--rule);padding:22px 25px;border-radius:14px}.headline{font:700 28px/1.42 "Songti SC",serif;margin:14px 0 5px}.risk{color:var(--gold)}p{margin:8px 0 15px;line-height:1.85}.metric{display:flex;gap:25px;margin:18px 0;border-block:1px solid var(--rule);padding:13px 0;flex-wrap:wrap}.metric b{display:block;font:600 21px/1.5 Georgia,"PingFang SC"}.primary,.primary:hover{background:var(--control);color:white;padding:8px 15px}.item{display:flex;width:100%;padding:15px 0;gap:16px;border-bottom:1px solid var(--rule);border-radius:0}.item span{flex:1}.item small{display:block}.item i{font:12px -apple-system,sans-serif;color:var(--mut);background:var(--side);padding:5px 8px;border-radius:5px}.rail .item{padding:12px 0}.rail .item i{display:none}.tabs{display:flex;gap:7px;flex-wrap:wrap;margin:8px 0 14px}.tabs button{padding:5px 9px}.tabs .on{border-bottom:2px solid var(--signal);background:none;border-radius:0}.switch{border-radius:20px;background:var(--side);padding:3px 12px}.active{color:white;background:var(--control)}footer{position:fixed;bottom:14px;left:calc(50% + 106px);transform:translateX(-50%);white-space:nowrap;background:var(--soft);border:1px solid var(--rule);border-radius:14px;padding:5px 11px;box-shadow:0 4px 20px #392f1c14;font-size:13px}dialog{color:inherit;background:var(--soft);border:1px solid var(--rule);border-radius:16px;padding:27px;width:min(520px,92vw)}dialog::backdrop{background:#23232140}blockquote{margin:16px 0;border-left:3px solid var(--signal);padding:10px 16px;background:var(--bg)}.mobile{display:none}.desk .grid{grid-template-columns:minmax(240px,35%) 1fr}.desk .rail{grid-column:1;grid-row:1;border:0;border-right:1px solid var(--rule);padding:0 20px 0 0}.desk .body{grid-column:2}.desk article{max-width:1350px;padding-inline:3%}
+@media(max-width:1050px){aside{width:175px}main{margin-left:175px}.grid{gap:20px;grid-template-columns:minmax(0,1fr) 185px}.rail{padding-left:15px}.headline{font-size:24px}.metric{gap:15px}}
+@media(max-width:850px){aside{display:none}main{margin:0}.mobile{display:flex;position:fixed;inset:auto 0 0;background:var(--soft);justify-content:space-around;border-top:1px solid var(--rule)}.mobile button{flex-direction:column;gap:1px;font-size:12px;min-width:64px}.grid,.desk .grid{display:flex;flex-direction:column}.rail,.desk .rail{border:none;padding:0}.card{padding:16px}.metric{justify-content:space-between;gap:5px}.metric b{font-size:18px}footer{left:50%;bottom:63px;font-size:12px;padding:3px}footer select{padding:6px 2px;max-width:102px}article{padding:16px 4% 135px}header{padding:5px 2%;height:52px}h1{font-size:26px;margin:0 0 10px}.item{gap:9px}.headline{font-size:23px}button{min-height:44px}header small{font-size:11px}}
+ .digest{padding:0 0 13px;border-bottom:1px solid var(--rule)}.digest .flex{margin-bottom:5px}.briefline{display:block;width:100%;padding:6px 0;line-height:1.7;font-size:15px;border-radius:3px}.briefline strong{font-weight:600;margin-right:10px;color:var(--t)}.briefline .risk{color:var(--gold)}.briefline:hover{text-decoration:underline;text-underline-offset:4px;background:transparent}.digest .more{font-size:13px;padding:4px 0;color:var(--t)}@media(max-width:600px){.briefline{font-size:14px;min-height:44px}.digest .more{min-height:36px}}
+.digest{background:#1f3a5f;color:white;padding:16px 16px 10px;border:0;border-radius:16px}
+.digest .flex{margin-bottom:8px}
+.digest .blue,.digest small,.digest .more{color:rgb(255 255 255 / 85%);font-size:12px}
+.digest .blue{font-weight:500}
+.digest .briefline{min-height:40px;border-radius:0;border-top:1px solid #ffffff30;color:#fffffff0}
+.digest .briefline strong{color:white;font-weight:650}
+.digest .risk:before{content:"!";display:inline-grid;place-items:center;border:1.4px solid white;border-radius:50%;font:700 11px/1 sans-serif;width:13px;height:13px;margin-right:6px;vertical-align:2px}
+.digest .more{padding:4px 0;font-size:13px}
+.digest button:hover,.digest button:focus-visible{color:white;background:#ffffff0d;text-decoration:underline;text-underline-offset:4px;outline-color:white}
+@media(max-width:600px){.digest .briefline{min-height:44px;font-size:14px;line-height:1.55;padding-block:8px}.digest .flex{gap:4px}}
+.digest{padding-top:7px}.digest .briefline:first-child{border:0}.digest .digestFoot{margin:1px 0 0}.digestFoot small{margin-left:auto}body{--bg:#f6f8fc;--side:#edf1f8;--ink:#172842;--mut:#586b84;--rule:#dbe3ef;--soft:white;--t:#184a9d;--signal:#155bd7;--control:#2050b0;--gold:#a14221;--wash:#e2ebfe;--hero:linear-gradient(113deg,#0d2851,#163e75 53%,#376eb6 83%,#8daedc)}
+body.green{--bg:#fcfdfd;--side:#eff3f3;--ink:#18292c;--mut:#576e6a;--rule:#dce6e3;--t:#155b4e;--signal:#006e48;--control:#126851;--wash:#dcf1e9;--hero:linear-gradient(113deg,#103b37,#15594e 53%,#348576 83%,#90c2ad)}
+.logo svg{color:var(--signal)}body.green :is(aside,header,.mobile) svg{color:var(--signal)}aside .on,.mobile .on,.switch.active{background:var(--wash);color:var(--t)}aside .on{font-weight:600}footer{display:flex;align-items:center;gap:5px}footer .on{background:var(--wash)}footer button{font-size:13px;min-height:34px}footer button i{height:11px;width:11px;border-radius:50%}.sky{position:absolute;right:0;bottom:0;height:100%;width:41%;z-index:-1;pointer-events:none;mask-image:linear-gradient(to right,transparent,black 55%)}
+.digest{position:relative;isolation:isolate;overflow:hidden;background:var(--hero);padding:15px 22px 10px}.digest .briefline{border:0;max-width:80%}.digest .digestFoot small{display:none}.digest .risk:before{content:"";background:#ffcc89;border:0;width:7px;height:7px;vertical-align:3px}
+.watch .digest{border-radius:0;background:none;color:var(--ink);padding:0}.watch .digest .briefline{max-width:none;color:inherit;border-bottom:1px solid var(--rule);padding:12px 0}.watch .digest strong{color:var(--ink);display:inline-block;min-width:84px}.watch .digest .risk{color:var(--gold)}.watch .digest .risk:before{display:none}.watch .digest button:hover{color:var(--t);background:var(--side)}.watch .digest small{color:var(--mut)}.kind{display:inline-block;font-style:normal;font-size:12px;padding:2px 7px;background:var(--wash);color:var(--t);border-radius:5px;margin-right:13px}.kind.warn{color:#983d19;background:#fbe9df}.watch .rail .item{font-size:13px}.rail h2{font-size:17px}.watch h2{margin-top:0}.watch .rail h2:not(:first-child),.watch .body h2:not(:first-child){margin-top:25px}.watch .grid{grid-template-columns:minmax(0,1fr) 270px}.watch .digest .digestFoot{display:none}
+@media(max-width:1050px){.watch .grid{grid-template-columns:minmax(0,1fr) 195px}.watch .digest strong{min-width:0}}
+@media(max-width:850px){.digest{padding:10px 15px}.digest .briefline{max-width:none}.sky{width:125px;height:50px}.watch .digest .briefline{font-size:13px}.kind{margin-right:6px}footer{gap:1px}footer button{padding-inline:7px}footer select{max-width:90px}.watch .rail{display:block}}
+</style><div id="root"></div><dialog id="modal"></dialog><script>
+const SparkDesign = {
+  "light": {
+    "ink": "#292a28",
+    "mut": "#64635e",
+    "rule": "#d9d7d2",
+    "bg": "#f0eee9",
+    "side": "#e6e4de",
+    "t": "#1a4394",
+    "signal": "#155bd7",
+    "control": "#2050b0",
+    "onControl": "#ffffff",
+    "soft": "#fbfaf6",
+    "gold": "#914b29",
+    "mark": "#f4dfad"
+  },
+  "dark": {
+    "ink": "#ebebee",
+    "mut": "#b6bac2",
+    "rule": "#40444b",
+    "bg": "#202227",
+    "side": "#191b20",
+    "t": "#8daef0",
+    "signal": "#779ce0",
+    "control": "#6d93d8",
+    "onControl": "#202227",
+    "soft": "#363a40",
+    "gold": "#f3b48c",
+    "mark": "#63512d"
+  },
+  "layout": {
+    "sidebar": 212,
+    "compact": 176,
+    "bar": 60,
+    "brand": 26,
+    "wordmark": 23,
+    "icon": 18,
+    "row": 37,
+    "gap": 3,
+    "inset": 14,
+    "corner": 8
+  },
+  "stroke": 1.65,
+  "paths": {
+    "本机文件夹": "M2 7V5.5A1.5 1.5 0 0 1 3.5 4h5l2.5 3h9.5A1.5 1.5 0 0 1 22 8.5v10A1.5 1.5 0 0 1 20.5 20h-17A1.5 1.5 0 0 1 2 18.5V7ZM2 10h20",
+    "团队服务器": "M4 3.5h16a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2ZM4 13.5h16a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2ZM6 7h.4M6 17h.4",
+    "云端空间": "M6.5 19a5 5 0 0 1-.9-9.92A7 7 0 0 1 19 10a4.55 4.55 0 0 1-.6 9Z",
+    "今天": "M12 2v2m7 1-2 2m5 5h-2M5 5l2 2m-5 5h2m2 4a6 6 0 1 1 12 0M2 16h20M6 20h12",
+    "书架": "M3 4h4v16H3zM10 4h3v16h-3zM15 5l4-1 3 15-4 1z",
+    "复盘": "M3 10a9 9 0 1 1 2 8M3 4v6h6m3-3v6l4 2",
+    "我的": "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M8 19a4 4 0 0 1 8 0M9 9a3 3 0 1 0 6 0 3 3 0 0 0-6 0",
+    "搜索": "M17 17l5 5M2 10a8 8 0 1 0 16 0 8 8 0 1 0-16 0",
+    "收录": "M12 4v16M4 12h16",
+    "返回": "M15 5l-7 7 7 7",
+    "关闭": "M6 6l12 12M6 18 18 6",
+    "展开": "M9 5l7 7-7 7",
+    "侧栏": "M3 4h18v16H3zM9 4v16",
+    "稍后再读": "M5 3h14v18l-7-5-7 5z",
+    "星标": "M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z",
+    "我的笔记": "M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h3",
+    "主题": "M9 3L5 21M19 3l-4 18M3 9h18M2 15h18",
+    "报告": "M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h4",
+    "发出": "M12 20V4M5 11l7-7 7 7",
+    "分析": "M4 20v-7m8 7V4m8 16V9",
+    "任务": "M4 6l2 2 4-5M4 16l2 2 4-5M13 6h8m-8 10h8",
+    "专注": "M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6",
+    "切换": "M2 5h20v14H2zM8 5v14m6-14v14",
+    "会议": "M4 5h16v15H4zM4 10h16M8 3v4m8-4v4",
+    "设置": "M4 7h5m4 0h7M4 17h10m4 0h2M9 5h4v4H9zm5 10h4v4h-4z",
+    "spark": "M11 1Q11 11 1 12Q11 13 11 23Q12 13 22 12Q12 11 11 1M20 1Q20 5 16 5Q20 5 20 9Q20 5 24 5Q20 5 20 1"
+  },
+  "green": {
+    "t": "#006e48",
+    "signal": "#006e48",
+    "control": "#006e48",
+    "onControl": "#ffffff"
+  },
+  "greenDark": {
+    "t": "#74deb1",
+    "signal": "#74deb1",
+    "control": "#74deb1",
+    "onControl": "#202227"
+  }
+};
+const nav=['今天','书架','复盘','我的'],states=['风险预警','重大变化','无重大变化','来源异常'],q=new URLSearchParams(location.search)
+let page=0,t=0,s=0,v=+(q.get('variant')==='B'),tab=0,read={},done={},filter=0,flags=[[true,true,false],[true,true,false]]
+const icon=k=>'<svg width="19" height="19" viewBox="0 0 24 24" fill="'+(k==='spark'?'currentColor':'none')+'" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="'+SparkDesign.paths[k]+'"/></svg>'
+const b=(label,act,c='')=>'<button class="'+c+'" onclick="'+act+'">'+label+'</button>',go=i=>{page=i;tab=filter=0;render();scrollTo(0,0)},sel=(arr,n,act)=>'<select aria-label="'+arr[0]+'" onchange="'+act+'">'+arr.map((x,i)=>'<option '+(i===n?'selected':'')+' value="'+i+'">'+x+'</option>').join('')+'</select>'
+const item=(tag,title,sub,act)=>b('<i>'+tag+'</i><span><strong>'+title+'</strong><small>'+sub+'</small></span>›',act,'item')
+const msg=(title,body,action='')=>{modal.innerHTML='<div class="flex"><h3>'+title+'</h3>'+b(icon('关闭'),'modal.close()')+'</div>'+body+action;modal.showModal()}
+const info=(title,body)=>msg(title,'<p>'+body+'</p>')
+let expanded=false;function sky(){return '<svg class="sky" viewBox="0 0 430 200" preserveAspectRatio="xMaxYMax meet"><defs><linearGradient id="orb" x2="0" y2="1"><stop stop-color="#ffe3ba"/><stop offset="1" stop-color="#ffd9a4" stop-opacity=".15"/></linearGradient></defs><circle cx="309" cy="85" r="36" fill="url(#orb)"/>'+Array.from({length:45},(_,i)=>'<path d="M-10 '+(170+i)+' Q110 '+(118+i*3)+' 230 '+(125+i*2)+' T455 '+(45+i*3.7)+'" fill="none" stroke="#d1e6ff" opacity=".38" stroke-width=".7"/>').join('')+Array.from({length:25},(_,i)=>'<circle cx="'+(60+i*73%370)+'" cy="'+(10+i*41%90)+'" r="'+(i%4===0?1.2:.65)+'" fill="#fff" opacity=".65"/>').join('')+'</svg>'}
+
+let green=false,watch=false
+function theme(g){green=g;document.body.classList.toggle('green',g);render()}
+function render(){
+document.body.classList.toggle('watch',watch&&page===0)
+
+let name=t?'远岚 · 研发二期':'云川半导体',key=t+'-'+s,r=s===0,quiet=s===2,fail=s===3
+let title=fail?'跟踪尚未完成':quiet?'算力扩张，先要过电力这一关':t?(r?'两份意向书，只能确认一家验收':'第二家客户已提交验收单'):(r?'毛利率连续两个季度低于 40%':'云川首次披露海外业务收入')
+let text=fail?'上次成功检查在昨天 18:30。缺少最新材料，暂时无法判断项目变化。':quiet?'电网接入周期拉长，数据中心正在重新选择建设地点。':t?(r?'第二期投入要求两家客户完成验收。另一家只提供了意向邮件，暂不满足拨款条件。':'新增一份签署文件。请负责人核实验收范围和日期，原决议保持不变。'):(r?'本季毛利率降至 38%，触及你设定的复核条件。需要核对降价和新品爬坡各自的影响。':'海外收入占比达 24%。首次有数据可用于检验海外增长假设，尚缺上年同期对照。')
+let source=t?(r?'客户验收单 A · 第 2 页':'客户验收单 B · 第 3 页'):(r?'第三季度报告 · 第 16 页':'海外业务公告 · 第 3 页')
+let proof=t?(r?'客户 A 已签署一期验收单。客户 B 邮件原文为「拟于月底安排现场验收」，尚无签章。':'客户 B 已签章，验收范围为一期测试设备。'):(r?'第二季度报告第 14 页列示毛利率 39%。第三季度报告第 16 页列示毛利率 38%。两期均为合并报表单季口径。':'本报告期海外市场营业收入占总营业收入的 24%，未披露上年同期拆分。')
+window.proof=()=>msg(source,'<p>模拟原文 · '+name+'</p><blockquote>'+proof+'</blockquote><small>12 月 18 日收录 · 原始版本 1</small><p>核对后再更新判断。关闭可返回原位置。</p>')
+let metrics=(t?(r?['已验收|1 家','前置条件|2 家','尚缺|1 家']:['新增|1 份','累计|2 份','待核验|1 份']):(r?['上季|39%','本季|38%','复核阈值|40%']:['海外收入|24%','同比|未披露'])).map(x=>'<span><small>'+x.split('|')[0]+'</small><b>'+x.split('|')[1]+'</b></span>').join('')
+let status=done[key]?'已记录复核意见':read[key]?'已阅 · 待复核':'待复核'
+let card='<div class="card"><div class="flex"><b class="'+(r||fail?'risk':'blue')+'">'+icon(quiet?'今天':'分析')+'　'+(quiet?'今日简报':states[s])+'</b><small>'+(quiet?'3 篇精选':name+' · 09:42')+'</small></div><div class="headline">'+title+'</div><p>'+text+'</p>'+(quiet||fail?'':'<div class="metric">'+metrics+'</div>')+'<div class="flex">'+(quiet?b('阅读简报','brief()','primary'):fail?b('查看数据源','go(3)','primary'):b(done[key]?'查看复核记录':'复核判断','go(2)','primary')+b('核对原文','proof()','blue')+(read[key]||done[key]?'<small>'+status+'</small>':b('标为已阅',`read['${key}']=true;render()`)))+'</div></div>'
+window.brief=()=>info('今日简报','多地电网接入排期延长。企业开始比较自建电源与异地部署的成本。接下来关注新增容量和实际投运时间。')
+let events=item('日历','12 月 22 日',t?'二期评审 · 陈宁负责':'管理层交流会 · 关注成本','info(\'复核日历\',\'12 月 22 日 10:00 · 核对项目进度与尚缺证据。\')')+item('日历','12 月 28 日','月度研究复盘','go(2)')
+let list=[['信息','算力扩张，先要过电力这一关','行业观察 · 09:10'],['会议','从机柜到电网，重新计算 AI 的成本','OCP 技术交流 · 08:36'],['论文','小模型如何从大模型中学会推理？','研究笔记 · 07:18']]
+let updates=list.map((x,i)=>filter&&filter!==i+1?'':item(...x,i?"info('"+x[1]+"','"+['','高密度机柜改变了供电、散热和冗余设计。','研究比较不同规模模型在相同推理预算下的表现。'][i]+"')":'brief()')).join('')
+let tabs=(arr,n,k)=>'<div class="tabs">'+arr.map((x,i)=>b(x,k+'='+i+';render()',n===i?'on':'')).join('')+'</div>'
+let rail='<h2>近期事件</h2>'+events+'<h2>继续阅读</h2>'+item('会议','从机柜到电网，重新计算 AI 的成本','已读 63% · 接着读',"info('从机柜到电网','高密度机柜改变了供电、散热和冗余设计。')")
+let lines=[
+['算力基建','两地并网延期，机房投产或推迟。','核对电网接入批复与施工时间表，区分已延期和存在延期风险的项目。'],
+['具身智能','跨场景抓取成功率从 61% 升至 74%。','同一组测试任务的结果。尚缺外部团队复现，不能推断真实产线表现。'],
+['先进封装','扩产计划提前一季，设备交期仍未确认。','下一步跟踪设备订单与实际到厂日期。'],
+['端侧模型','新版推理框架开放测试，功耗数据尚未公布。','待对照同一设备、同一模型的能耗测试。'],
+['机器人','两家厂商开始仓储试点，尚未披露订单。','试点不等于正式采购，等待客户确认。']]
+if(quiet)lines=[]
+else if(fail) lines.unshift([name,'跟踪来源中断，昨天 18:30 后的变化尚未核实。',null])
+else if(flags[t][s])lines.unshift([name,t?(r?'仅一家完成验收，二期投入条件未满足。':'第二份验收单已收到，待负责人核验。'):(r?'毛利率降至 38%，连续两季低于 40% 复核线。':'首次披露海外收入占比，达 24%。'),null])
+window.detail=i=>{let [a,x,y]=lines[i];if(!y){if(fail)go(3);else msg(name,'<h2>'+title+'</h2><p>'+text+'</p><div class="metric">'+metrics+'</div><blockquote>'+proof+'</blockquote><small>'+source+' · 模拟摘录</small><p></p>'+b('进入复盘','modal.close();go(2)','primary')+(read[key]||done[key]?'　'+status:b('标为已阅',`read['${key}']=true;modal.close();render()`)));return}info(a,x+' '+y)}
+let digest='<div class="digest">'+(quiet?b('<strong>晨读</strong>算力扩张，先要过电力这一关。','brief()','briefline'):lines.slice(0,expanded?lines.length:3).map(([a,x,y],i)=>b('<strong class="'+(!y&&(r||fail)?'risk':'')+'">'+a+'</strong>'+x+(!y&&!fail&&(done[key]||read[key])?'　<small>'+status+'</small>':''),'detail('+i+')','briefline')).join(''))+'<div class="flex digestFoot">'+(lines.length>3?b(expanded?'收起 ↑':'另有 '+(lines.length-3)+' 条动态 ↓','expanded=!expanded;render()','more'):'')+'<small>'+(quiet?'跟踪方向暂无重大变化':'共 '+lines.length+' 条')+' · 09:42</small></div>'+'</div>'
+let body=digest+'<h2>最新更新</h2>'+tabs(['全部','信息','会议','论文'],filter,'filter')+updates
+let evidence=fail?item('异常','最新资料未取得','检查跟踪来源','go(3)'):quiet?item('资料','上次研究记录','12 月 15 日 · 未发现新证据','info(\'上次研究记录\',\'保持原判断，等待下次披露。\')'):item('原文',source,'12 月 18 日 · 查看摘录','proof()')
+if(page===1){
+body='<small>研究项目　/　'+(t?'内部立项':'个人自选')+'</small><div class="headline">'+name+'</div>'+tabs(['概览','判断与证据','事件日历','历史报告'],tab,'tab')+[card,'<h2>原判断</h2><p>'+(t?'两家客户验收后，再评估是否进入二期。':s===1?'海外业务将持续增长。':'新品放量后，毛利率有望稳定在 40% 以上。')+'</p>'+evidence+item('复核',done[key]||'查看判断变化',status,'go(2)'),events,item('报告','首次研究与评估依据','12 月 01 日 · 版本 1',"info('首次研究','初始记录保留原始假设，后续更新另存为新版本。')")+(done[key]?item('记录',done[key],'12 月 19 日','go(2)'):'')][tab]
+rail='<h2>项目资料</h2>'+evidence+'<h2>下次复核</h2>'+events}
+if(page===2){
+body='<small>'+name+'　/　'+(t?'独立评审':'投资逻辑检验')+'</small><div class="headline">'+(quiet?'月度研究回顾':title)+'</div><p>'+text+'</p>'+evidence
+if(s<2)body+='<h2>'+(t?'评审分歧':'两种解释')+'</h2><div class="card"><b>'+(t?'项目组意见':'支持原判断')+'</b><p>'+(t?'可先准备二期资源，降低交接成本。':r?'新品爬坡可能暂时推高成本，需核对良率变化。':'海外业务已贡献近四分之一的收入。')+'</p><b class="risk">'+(t?'风险评审意见':'挑战原判断')+'</b><p>'+(t?'未核实全部验收单前，保留拨款限制。':r?'产品降价可能产生长期压力，需核实分产品售价。':'单期收入占比尚不足以证明持续增长。')+'</p><small>模拟评审草稿 · 所有推断均待核实</small></div><h2>我的复核意见</h2>'+(done[key]?'<p class="blue">'+done[key]+' · 已留档</p>':b(t?'要求补充核验':r?'登记为受到挑战':'登记为部分支持','record(0)','primary')+b('保留原判断','record(1)'))
+rail='<h2>复核范围</h2><p>'+name+'<br>12 月 1 日至 19 日<br>'+(t?'指定成员 · 仅本机处理':'个人资料 · 本机处理')+'</p><h2>原始依据</h2>'+item('记录','首次确认 · 12 月 1 日','查看原判断','go(1);tab=1;render()')+'<h2>下一步</h2>'+events}
+window.record=i=>{let x=i?'保留原判断':t?'要求补充核验':r?'受到挑战':'部分支持';window.save=()=>{done[key]=x;modal.close();render()};msg('记录复核意见','<p>'+x+'。原判断及证据版本保留，下一次复核为 12 月 22 日。</p><small>仅更新本次原型，不触发交易或审批。</small><p></p>',b('确认记录','save()','primary'))}
+if(page===3){
+body='<small>研究偏好　/　'+name+'</small><h2>今天的提醒</h2>'+['风险预警','重大变化','一般更新单独提醒'].map((x,i)=>'<div class="item"><span>'+x+'<small>'+['触及复核条件时优先显示','新披露影响项目时显示','关闭时合并进简报'][i]+'</small></span>'+b(flags[t][i]?'已开启':'已关闭','flags[t]['+i+']=!flags[t]['+i+'];render()','switch '+(flags[t][i]?'active':''))+'</div>').join('')+'<h2>来源与任务</h2>'+item('跟踪',t?'项目资料与验收文件':'公司公告与财务报告',fail?'检查失败 · 最近成功于昨日 18:30':'09:42 已检查 · 本机执行',"info('检查记录','"+(fail?'来源暂不可用，下次检查前保留缺口，不能认定无变化。':'已完成去重检查，未向外部模型发送资料。')+"')")+item('定时','每天 09:30','本机离线时暂停，恢复后补检',"info('任务范围','仅检查当前项目。未配置外部付费查询。')")
+rail='<h2>资料权限</h2><p>'+(t?'仅指定成员可读。项目职责不扩大资料权限。':'仅本人可见。持仓与私人笔记不随原文分享。')+'</p><h2>模型处理</h2><p>仅本机处理<br>外部查询关闭<br>排除保险箱</p>'}
+if(!page){
+if(watch){
+let rows=lines.map(([a,x,y],i)=>b('<i class="kind '+(!y&&r?'warn':'')+'">'+(!y&&r?'预警':i<3?'变化':'跟进')+'</i><strong class="'+(!y&&r?'risk':'')+'">'+a+'</strong>'+x+(!y&&(read[key]||done[key])?'　<small>'+status+'</small>':''),'detail('+i+')','briefline')).join('')
+body='<h2>关注动态</h2><div class="digest">'+(rows||b('暂无重大变化 · 阅读晨报','brief()'))+'</div><h2>近期事件</h2>'+events
+rail='<h2>最新更新</h2>'+updates+'<h2>继续阅读</h2>'+item('会议','从机柜到电网，重新计算 AI 的成本','已读 63%','brief()')
+}else body=body.replace('<div class="digest">','<div class="digest">'+sky())
+}
+let choices=b('<i style="background:#155bd7"></i>强调蓝','theme(false)',green?'':'on')+b('<i style="background:#006e48"></i>松绿','theme(true)',green?'on':'')
+if(page===3)body='<h2>外观</h2><div class="tabs">'+choices+'</div>'+body
+let links=nav.map((x,i)=>b(icon(x)+x,'go('+i+')',page===i?'on':'')).join('')
+root.innerHTML='<aside><div class="traffic"></div><div class="logo">'+icon('spark')+' Spark</div>'+links.slice(0,links.lastIndexOf('<button'))+'<small>研究项目</small>'+b(icon('主题')+name,'go(1)')+b(icon('报告')+'研究报告','go(1);tab=3;render()')+b(icon('任务')+'事件日历','go(1);tab=2;render()')+'<div style="flex:1"></div>'+links.slice(links.lastIndexOf('<button'))+'</aside><main class="'+(v?'desk':'')+'"><header>'+sel(['个人证券','企业投资'],t,'t=+this.value;render()')+'<small>'+(t?'指定成员 · 示例':'仅自己 · 示例')+'　·　本机　'+b(icon('设置'),'go(3)')+'</small></header><article><div class="flex"><h1>'+nav[page]+'</h1><small>12 月 19 日　星期六</small></div><div class="grid"><section class="body">'+body+'</section><section class="rail">'+rail+'</section></div></article></main><footer>'+choices+sel(['B 晨报','C 观察台'],Number(watch),'watch=!!+this.value;go(0)')+sel(states,s,'s=+this.value;render()')+'</footer><nav class="mobile">'+links+'</nav>'
+}
+render()
+</script></html>

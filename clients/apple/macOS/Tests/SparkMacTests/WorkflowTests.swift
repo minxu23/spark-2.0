@@ -52,7 +52,7 @@ struct WorkflowTests {
         #expect(hits.first?.kind == "播客")
         #expect(hits.first?.matches("p.mp3") == true)
         let path = LibraryWriter.path(updated,kind:"报告",title:"阅读复盘")
-        #expect(path.hasPrefix("output/复盘/"))
+        #expect(path.hasPrefix("Spark/报告/复盘/"))
         try LibraryWriter.write(location,path:path,text:"## 本周回顾")
         let result = try await LocalLibrary.load(LocalLibrary.scan(location))
         #expect(result.articles.contains { $0.kind == "报告" })

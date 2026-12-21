@@ -1,0 +1,62 @@
+import Foundation
+import Testing
+@testable import SparkMac
+
+struct YouTubeCaptionSelectionTests {
+    private func listing(
+        language: String? = nil,
+        manual: [String: String] = [:],
+        automatic: [String: String] = [:]
+    ) throws -> Data {
+        var info: [String: Any] = [
+            "subtitles": manual.mapValues { [["ext": $0]] },
+            "automatic_captions": automatic.mapValues { [["ext": $0]] },
+            "formats": [[:]], "live_status": "not_live", "availability": "public"
+        ]
+        info["language"] = language
+        return try JSONSerialization.data(withJSONObject: info)
+    }
+
+    @Test func ignoresUnrelatedManualAndPrefersUploaderRegionalTrack() throws {
+        let unrelated = try listing(language: "en", manual: ["fr": "vtt"],
+                                    automatic: ["en-orig": "vtt", "en": "vtt"])
+        #expect(try YouTubeCaptions.select(unrelated) == .init(code: "en-orig", manual: false))
+        let related = try listing(language: "en", manual: ["en-US": "srt", "fr": "vtt"],
+                                  automatic: ["en-orig": "vtt"])
+        #expect(try YouTubeCaptions.select(related) == .init(code: "en-US", manual: true, format: "srt"))
+    }
+
+    @Test(arguments: ["zh-Hant", "zh-TW", "zh-HK", "zh-MO"])
+    func chineseScriptsMatchIndependently(traditional: String) throws {
+        let simplified = try listing(language: "zh-Hans", manual: [traditional: "vtt"],
+                                     automatic: ["zh-CN-orig": "vtt", "zh-Hans": "vtt"])
+        #expect(try YouTubeCaptions.select(simplified).code == "zh-CN-orig")
+        let traditionalOnly = try listing(language: traditional, manual: ["zh-CN": "vtt"],
+                                          automatic: ["zh-Hant-orig": "vtt", "zh": "vtt"])
+        #expect(try YouTubeCaptions.select(traditionalOnly).code == "zh-Hant-orig")
+    }
+
+    @Test func exactOriginalWinsOverRegionalOriginalAndOrdinaryAutomatic() throws {
+        let data = try listing(language: "en-US", automatic: [
+            "en": "vtt", "en-US": "vtt", "en-GB-orig": "vtt", "en-US-orig": "srt", "ko-orig": "vtt"
+        ])
+        #expect(try YouTubeCaptions.select(data) == .init(code: "en-US-orig", manual: false, format: "srt"))
+    }
+
+    @Test func usesOrdinarySourceTrackBeforeDubbedRecognition() throws {
+        let data = try listing(language: "ko", automatic: ["ko": "vtt", "en-orig": "vtt"])
+        #expect(try YouTubeCaptions.select(data).code == "ko")
+    }
+
+    @Test func infersUnlistedLanguageFromUniqueOriginalFamily() throws {
+        let data = try listing(manual: ["fr": "vtt"],
+                               automatic: ["ja-orig": "vtt", "ja-JP-orig": "vtt", "en": "vtt"])
+        #expect(try YouTubeCaptions.select(data).code == "ja-orig")
+    }
+
+    @Test func unsuitableTracksDoNotConfirmAbsence() throws {
+        let data = try listing(language: "en", manual: ["en": "json3", "fr": "vtt"],
+                               automatic: ["ja-orig": "vtt"])
+        #expect(throws: LibraryWriter.Failure.self) { try YouTubeCaptions.select(data) }
+    }
+}

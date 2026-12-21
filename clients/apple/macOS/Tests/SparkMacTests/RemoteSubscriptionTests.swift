@@ -1,0 +1,231 @@
+import Foundation
+import Testing
+
+@testable import SparkMac
+
+@MainActor
+struct RemoteSubscriptionTests {
+  typealias Box = RemoteSubscription
+  func link(_ status: Int = 200, partial: Bool = false) throws -> ServiceLink {
+    let info = ServiceConnection.Info(
+      version: 1, workspace: "w", service: "team", member: "m", role: "member", paired: false,
+      episode: false, subscriptionSources: true, remaining: 3)
+    let api = try ServiceConnection(
+      address: "https://fixture.invalid", token: String(repeating: "x", count: 32)
+    ) { request in
+      let url = try #require(request.url)
+      #expect(request.httpMethod == "POST")
+      #expect(request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Bearer ") == true)
+      let body = try #require(
+        JSONSerialization.jsonObject(with: request.httpBody!) as? [String: Any])
+      let json: String
+      switch url.path {
+      case "/v1/capabilities":
+        json =
+          #"{"version":1,"workspace":"w","service":"team","member":"m","role":"member","paired":false,"episode":false,"subscriptionSources":true,"remaining":3}"#
+      case "/v1/subscription_check", "/v1/subscription_inbox":
+        if url.path.hasSuffix("check") {
+          #expect(body["ids"] as? [String] == ["s"])
+        } else {
+          #expect(body.isEmpty)
+        }
+        json =
+          #"{"version":"v","service":"team","episode":false,"sources":[{"id":"s","name":"N","kind":"info","group":"g","url":"u","checked":0,"revision":1,"error":""}],"items":[{"id":"i","source":"s","title":"T","url":"u","published":"","video":"","state":"new","job":"","document":""}]}"#
+      case "/v1/subscription_plan":
+        #expect(body["selected"] as? [String] == ["i"])
+        #expect(body["allowAudio"] as? Bool == false)
+        #expect(body["version"] as? String == "v")
+        json =
+          #"{"plan":"p","groups":[{"source":"s","count":1}],"count":1,"service":"team","model":"M","allowAudio":false,"remaining":2.5}"#
+      case "/v1/subscription_confirm":
+        #expect(body["plan"] as? String == "p")
+        json = #"{"plan":"p"}"#
+      case "/v1/subscription_start":
+        #expect(body["plan"] as? String == "p")
+        json =
+          partial
+          ? #"{"jobs":[],"documents":["d"],"failed":["i"]}"# : #"{"jobs":[],"documents":["d"]}"#
+      case "/v1/status":
+        #expect(body["id"] as? String == "job")
+        json = #"{"id":"job","state":"done","stage":"done","summary":"摘要","transcript":"完整文稿"}"#
+      default: throw ServiceConnection.Failure(code: 400)
+      }
+      return (
+        Data(json.utf8),
+        HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+      )
+    }
+    return ServiceLink(api: api, info: info)
+  }
+
+  @Test func privateDocument() async throws {
+    let m = RemoteSubscriptionModel()
+    let l = try link()
+    try await m.verify(l)
+    try await m.load(l, check: ["s"])
+    let box = try #require(m.inbox)
+    m.choices.set(box.items[0], .select, true, episode: false)
+    try await m.plan(l, box: box)
+    try await m.start(l)
+    #expect(m.result == nil)
+    try await m.confirm(l)
+    #expect(m.saved == "p")
+    #expect(m.result == nil)
+    try await m.start(l)
+    #expect(m.result?.documents == ["d"])
+    #expect(m.saved == nil)
+  }
+
+  @Test func states() {
+    for state in [
+      "failed", "new", "unknown", "backlog", "processing", "ignored", "collected", "other",
+    ] {
+      let item = Box.Item(
+        id: "i", source: "s", title: "", url: "", published: "", video: "v", state: state, job: "",
+        document: "")
+      var c = Box.Choices()
+      c.set(item, .select, true, episode: false)
+      #expect(c.actions.isEmpty)
+      c.set(item, .select, true, episode: true)
+      #expect(
+        (c.ids(.select).count == 1) == ["new", "unknown", "backlog", "failed"].contains(state))
+      c.set(item, .ignore, true, episode: true)
+      #expect(c.ids(.select).isEmpty)
+      c.set(item, .restore, true, episode: true)
+      #expect((c.ids(.restore).count == 1) == (state == "ignored"))
+    }
+  }
+
+  @Test func failedVideoWithJobUsesExistingTask() {
+    let existing = Box.Item(id: "i", source: "s", title: "", url: "", published: "", video: "v",
+                            state: "failed", job: "job", document: "")
+    let fresh = Box.Item(id: "i", source: "s", title: "", url: "", published: "", video: "v",
+                         state: "failed", job: "", document: "")
+    let box = Box(sources: [], items: [existing], version: "v", service: "team", episode: true)
+    var draft = Box.Choices()
+    draft.set(fresh, .select, true, episode: true)
+    draft.reconcile(box)
+    #expect(draft.ids(.select).isEmpty)
+    #expect(!box.selectable(existing))
+    #expect(box.selectable(fresh))
+  }
+
+  @Test func revoked() async throws {
+    let m = RemoteSubscriptionModel()
+    try await m.load(link())
+    m.detail = "private"
+    m.run(try link(403)) { Issue.record("unexpected action") }
+    while m.busy { await Task.yield() }
+    #expect(m.inbox == nil)
+    #expect(m.detail.isEmpty)
+  }
+
+  @Test func switchSession() async throws {
+    let m = RemoteSubscriptionModel()
+    let l = try link()
+    try await m.load(l)
+    let box = try #require(m.inbox)
+    m.choices.set(box.items[0], .select, true, episode: false)
+    try await m.plan(l, box: box)
+    try await m.confirm(l)
+    m.run(l) { try await m.load(l) }
+    m.reset()
+    await Task.yield()
+    #expect(m.inbox == nil)
+    #expect(m.preview == nil)
+    #expect(m.saved == nil)
+    #expect(m.choices.actions.isEmpty)
+  }
+
+  @Test func gate() throws {
+    for (paired, role, flag, allowed) in [
+      (false, "owner", true, true), (true, "owner", true, false), (false, "guest", true, false),
+      (false, "member", false, false),
+    ] {
+      let info = ServiceConnection.Info(
+        version: 1, workspace: "w", service: "cloud", member: "m", role: role, paired: paired,
+        episode: false, subscriptionSources: flag, remaining: 0)
+      #expect(info.canSubscribe == allowed)
+    }
+    let legacy =
+      #"{"version":1,"workspace":"w","service":"team","member":"m","role":"member","paired":false,"episode":false,"remaining":0}"#
+    let info = try JSONDecoder().decode(ServiceConnection.Info.self, from: Data(legacy.utf8))
+    #expect(!info.canSubscribe)
+  }
+
+  @Test func priorityAtScale() {
+    let sources = (0..<101).map {
+      Box.Source(
+        id: String($0), name: "N", kind: "info", url: "", group: "g", error: "", revision: 1,
+        checked: 0)
+    }
+    func item(_ id: String, _ source: String, _ state: String, video: String = "") -> Box.Item {
+      Box.Item(
+        id: id, source: source, title: id, url: "", published: "", video: video, state: state,
+        job: "", document: "")
+    }
+    let history = (0..<23).map { item("h\($0)", "100", "collected") }
+    let items =
+      history + [
+        item("video", "0", "new", video: "v"), item("a", "100", "new"), item("b", "99", "failed"),
+      ]
+    let box = Box(sources: sources, items: items, version: "v", service: "team", episode: false)
+    let rows = box.sections(sources, visible: items, filtered: false)
+    #expect(rows.count == 101)
+    #expect(rows.prefix(2).map(\.id) == ["99", "100"])
+    #expect(rows[1].ready.map(\.id) == ["a"])
+    #expect(rows[1].other.count == 23)
+    let collected = box.sections(sources, visible: history, filtered: true)
+    #expect(collected.map(\.id) == ["100"])
+    #expect(collected.first?.other.count == 23)
+  }
+
+  @Test func partialRetryAndDraft() async throws {
+    let m = RemoteSubscriptionModel()
+    let l = try link(partial: true)
+    try await m.load(l)
+    let box = try #require(m.inbox)
+    m.name = "未保存名称"
+    m.batch = "未保存导入"
+    m.choices.set(box.items[0], .select, true, episode: false)
+    try await m.load(l, check: ["s"])
+    #expect(m.choices.ids(.select) == ["i"])
+    try await m.plan(l, box: box)
+    try await m.confirm(l)
+    try await m.start(l)
+    #expect(m.result?.failed == ["i"])
+    #expect(m.choices.actions.isEmpty)
+    m.choices.set(box.items[0], .ignore, true, episode: false)
+    m.retryFailed()
+    #expect(m.choices.ids(.ignore) == ["i"])
+    m.choices.set(box.items[0], .ignore, false, episode: false)
+    m.retryFailed()
+    #expect(m.choices.ids(.select) == ["i"])
+    #expect(m.saved == nil)
+    #expect(m.preview == nil)
+    #expect(m.name == "未保存名称")
+    #expect(m.batch == "未保存导入")
+    try await m.plan(l, box: box)
+    #expect(m.preview?.count == 1)
+  }
+
+  @Test func openCompletedJob() async throws {
+    let job = try await link().api.job("job")
+    #expect(job.summary == "摘要")
+    #expect(job.transcript == "完整文稿")
+  }
+
+  @Test func temporaryOutage() async throws {
+    let m = RemoteSubscriptionModel()
+    let l = try link()
+    try await m.load(l)
+    m.name = "草稿"
+    m.suspend(URLError(.timedOut))
+    #expect(m.inbox == nil)
+    try await m.verify(l)
+    try await m.load(l)
+    #expect(m.name == "草稿")
+    m.suspend(ServiceConnection.Failure(code: 403))
+    #expect(m.name.isEmpty)
+  }
+}

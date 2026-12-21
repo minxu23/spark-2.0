@@ -73,6 +73,7 @@ async function saveMark(mark,part) {
     } else applyMark(mark,part)
     closeTools()
     getSelection().removeAllRanges()
+    episode?.rail.refreshNotes()
     await bridge({type:'notes',notes})
   } catch {
     tools.append(make('div','保存失败，请检查选区长度或本机存储空间。','message'))
@@ -83,9 +84,9 @@ function editNote(mark,part,rect) {
   const field=make('textarea')
   field.placeholder='写下你的想法…'
   field.maxLength=8000
-  field.value=mark.comment
+  field.defaultValue=mark.comment || ''
   tools.append(field,make('div','仅保存在本机，不修改原文件。','hint'))
-  action('取消',closeTools)
+  action('取消',()=>{if(!tools.dataset.saving) closeTools()})
   action('保存批注',()=>{
     if(field.value.trim()) {
       const updated={...mark,comment:field.value.trim()}
@@ -95,9 +96,36 @@ function editNote(mark,part,rect) {
   placeTools(rect)
   field.focus()
 }
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!tools.hidden){e.preventDefault();closeTools()}})
-document.addEventListener('pointerdown',e=>{if(!tools.contains(e.target))closeTools()})
-document.addEventListener('mouseup',e=>{
+function pendingAnnotation() {
+  const field=tools.querySelector('textarea')
+  return tools.dataset.saving || (field && field.value!==field.defaultValue)
+}
+function preserveAnnotation(event) {
+  if (!pendingAnnotation()) return false
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  const hint=tools.querySelector('.hint')
+  if(hint) hint.textContent='请先保存或取消批注。'
+  tools.querySelector('textarea')?.focus({preventScroll:true})
+  return true
+}
+document.addEventListener('keydown',e=>{
+  if(tools.hidden || e.isComposing) return
+  if(e.key==='Escape') {
+    if(!preserveAnnotation(e)) { e.preventDefault(); closeTools() }
+  } else if(e.target.closest('#episode-nav') && e.key!=='Tab') preserveAnnotation(e)
+},true)
+for (const type of ['pointerdown','click','mouseup']) {
+  document.addEventListener(type,e=>{
+    if(tools.hidden || tools.contains(e.target)) return
+    if(!preserveAnnotation(e) && type==='pointerdown') closeTools()
+  },true)
+}
+document.addEventListener('mouseup',selectionTools)
+document.addEventListener('keyup',e=>{
+  if(episode?.verify && e.key==='Shift' && !pendingAnnotation() && tools.hidden) selectionTools(e,true)
+})
+function selectionTools(e,keyboard=false) {
   if(!ready || tools.contains(e.target)) return
   const selection=getSelection()
   if(!selection.rangeCount || selection.isCollapsed) return
@@ -108,7 +136,16 @@ document.addEventListener('mouseup',e=>{
   const block=blocks.findLastIndex(el=>el.contains(range.commonAncestorContainer))
   if(block<0) return
   const node=blocks[block], text=node.textContent, quote=range.toString()
-  if(!quote.trim() || quote.length>8192) return
+  if(!quote.trim()) return
+  const rect=range.getBoundingClientRect()
+  closeTools()
+  if(episode?.verify) {
+    const verify=action('查看原话',()=>episode.verify(node))
+    verify.setAttribute('aria-haspopup','dialog')
+    placeTools(rect)
+    if(keyboard) verify.focus({preventScroll:true})
+  }
+  if(quote.length>8192) return
   const prefix=document.createRange()
   prefix.selectNodeContents(node)
   prefix.setEnd(range.startContainer,range.startOffset)
@@ -116,9 +153,7 @@ document.addEventListener('mouseup',e=>{
   if(text.slice(start,start+quote.length)!==quote || !textRanges(node,start,quote.length).length) return
   const mark={id:'',quote,block,start,total:occurrenceCount(text,quote),comment:'',
     before:text.slice(Math.max(0,start-24),start),after:text.slice(start+quote.length,start+quote.length+24)}
-  const rect=range.getBoundingClientRect()
-  closeTools()
   action('划线',()=>saveMark(mark,part)).title='仅保存在本机'
   action('写批注',()=>editNote(mark,part,rect))
   placeTools(rect)
-})
+}

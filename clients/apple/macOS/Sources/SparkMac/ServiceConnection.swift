@@ -2,10 +2,42 @@ import Foundation
 
 /// v1 credentials never enter defaults, URL parameters, diagnostics or redirect requests.
 struct ServiceConnection: Sendable {
+    struct EpisodeTerms: Decodable, Sendable {
+        let paidModel: Bool
+        let modelCost, audioUploadBytes: Int
+        let result: String
+
+        var localOnly: Bool {
+            !paidModel && modelCost == 0 && audioUploadBytes == 0 && result == "private"
+        }
+    }
     struct Info: Decodable, Sendable {
         let version: Int
         let workspace, service, member, role: String
         let paired, episode: Bool
+        var subscriptionSources: Bool? = nil
+        var episodeTerms: EpisodeTerms? = nil
+        var canRunEpisodes: Bool { episode && episodeTerms?.localOnly == true && ["owner", "member"].contains(role) }
+        var accountSelfService: Bool? = nil
+        var publicationHistory: Bool? = nil
+        var canPublish: Bool { service == "cloud" && !paired && ["owner","member"].contains(role) && publicationHistory == true }
+        var deletionState: String? = nil
+        var deletionDueAt: Int? = nil
+        var canManageAccount: Bool {
+            service == "cloud" && !paired && role == "member" && accountSelfService == true
+        }
+        var continuity: ReviewCapabilities? = nil
+        var taskExecution: Bool? = nil
+        var canReadJobs: Bool {
+            version == 1 && ["team", "cloud"].contains(service) && ["owner", "member"].contains(role)
+        }
+        var canUseTaskExecution: Bool {
+            canReadJobs && taskExecution == true && (deletionState == nil || deletionState == "active")
+        }
+        var canSubmitJob: Bool { canUseTaskExecution && canRunEpisodes }
+        var jobPause: Bool? = nil
+        var jobBatch: Bool? = nil
+        var subscriptionAutomation: Bool? = nil
         let remaining: Int
     }
     struct Document: Decodable, Identifiable, Sendable {
@@ -13,20 +45,127 @@ struct ServiceConnection: Sendable {
         let rev: Int
         let body: String?
         let archived: Bool
+        let attachments: [ServiceAttachments.Wire]?
+
+        init(id: String, owner: String, title: String, rev: Int, body: String?, archived: Bool,
+             attachments: [ServiceAttachments.Wire]? = nil) {
+            self.id = id
+            self.owner = owner
+            self.title = title
+            self.rev = rev
+            self.body = body
+            self.archived = archived
+            self.attachments = attachments
+        }
     }
     struct Job: Decodable, Identifiable, Sendable {
         let id, state, stage: String
         let video, summary, transcript, error, source: String?
+        var title: String? = nil
+        var revision: Int? = nil
+        var execution: Execution? = nil
+
+        struct Execution: Decodable, Sendable {
+            let location, waitReason: String
+            let actions: [String]
+        }
+        var failureDescription: String? {
+            switch error {
+            case "youtube_access": "YouTube 拒绝访问，可能需要登录验证。未改用音轨。"
+            case "youtube_limited": "YouTube 暂时限流，请稍后重试。"
+            case "captions_pending": "近期发布，字幕可能还在生成，请稍后重试。"
+            case "captions_incomplete": "字幕或转写未覆盖完整节目，未作为完整稿保存。请重试采集。"
+            case "no_captions": "未取得字幕，请检查来源和转写授权。"
+            case "model_unavailable": "文稿已保留。请检查服务端小结模型后重试。"
+            case "interrupted": "服务中断，可重试当前步骤。"
+            case "unavailable": "连接超时或服务不可用，请检查网络后重试。"
+            case "stage_failed": "当前步骤失败，请检查服务后重试。"
+            default: error
+            }
+        }
+        var rawTranscriptBase64, rawTranscriptFormat, rawTranscriptSHA256: String?
+
+        enum Action: String, CaseIterable {
+            case status, cancel, retry, pause, resume
+
+            var title: String {
+                switch self {
+                case .status: "查看"
+                case .cancel: "取消"
+                case .retry: "重试…"
+                case .pause: "暂停"
+                case .resume: "恢复"
+                }
+            }
+        }
+
+        func allows(_ action: Action, info: Info, batch: Bool = false) -> Bool {
+            guard info.canReadJobs else { return false }
+            let receipt = executionReceipt(for: info)
+            if action == .status { return receipt?.actions.contains("status") ?? true }
+            guard receipt?.actions.contains(action.rawValue) == true,
+                  !batch || info.canManageJobBatch else { return false }
+            switch action {
+            case .status: return true
+            case .cancel: return ["queued", "running", "paused", "pausing"].contains(state)
+            case .retry: return info.canSubmitJob && info.remaining > 0 && ["failed", "cancelled"].contains(state)
+            case .pause: return info.jobPause == true && (state == "queued" || (state == "running" && stage == "collect"))
+            case .resume: return info.canSubmitJob && info.jobPause == true && state == "paused"
+            }
+        }
+
+        func executionReceipt(for info: Info) -> Execution? {
+            guard info.canUseTaskExecution, execution?.location == info.service else { return nil }
+            return execution
+        }
+
+        func canOpenResult(info: Info) -> Bool {
+            state == "done" && executionReceipt(for: info)?.actions.contains("reader") == true
+        }
+
+        var progressLabel: String {
+            let stageLabel = ["collect": "获取字幕", "summarize": "生成摘要"][stage] ?? "未知阶段"
+            let stateLabel = [
+                "queued": "等待中", "running": "处理中", "pausing": "本阶段结束后暂停",
+                "paused": "已暂停", "cancelling": "正在取消", "cancelled": "已取消",
+                "failed": "失败", "done": "已完成",
+            ][state] ?? "未知状态"
+            return stageLabel + " · " + stateLabel
+        }
+
+        func originalTranscript() throws -> EpisodeTranscript? {
+            if rawTranscriptBase64 == nil && rawTranscriptFormat == nil && rawTranscriptSHA256 == nil {
+                return nil // Older v1 workers only supplied the formatted manuscript.
+            }
+            guard let encoded = rawTranscriptBase64, let format = rawTranscriptFormat,
+                  let digest = rawTranscriptSHA256,
+                  encoded.utf8.count <= ((LocalLibrary.perFile + 2) / 3) * 4,
+                  (source == "local_asr" ? format == "txt" : ["vtt","srt","txt"].contains(format)),
+                  let data = Data(base64Encoded:encoded), data.base64EncodedString() == encoded else {
+                throw LibraryIssue.changed
+            }
+            let original = try EpisodeTranscript(.init(data:data,ext:format,episodeTranscript:true))
+            guard original.digest == digest else { throw LibraryIssue.changed }
+            return original
+        }
     }
     struct ListPage<T: Decodable & Sendable>: Decodable, Sendable {
         let items: [T]
         let next: String?
     }
     struct Revision: Decodable, Sendable { let id: String; let rev: Int }
-    struct Preview: Decodable, Sendable {
+    struct Preview: Decodable, Sendable, Equatable {
         let service, video, result, policy: String
         let paidModel, allowAudio: Bool
         let remaining: Int
+        let modelCost, audioUploadBytes: Int
+
+        func permits(service expected: String, video id: String?, audio: Bool) -> Bool {
+            service == expected && !expected.isEmpty && video == id && allowAudio == audio &&
+            policy == (audio ? "captions_then_confirmed_absence" : "captions_only") &&
+            result == "private" && !paidModel && modelCost == 0 && audioUploadBytes == 0 &&
+            remaining > 0
+        }
     }
     struct Credential: Decodable, Sendable { let token: String }
     struct Failure: LocalizedError {
@@ -46,7 +185,10 @@ struct ServiceConnection: Sendable {
 
     let endpoint: URL
     private let token: String
-    init(address: String, token: String) throws {
+    typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    private let transport: Transport
+
+    init(address: String, token: String, transport: @escaping Transport = ServiceConnection.transmit) throws {
         guard let parts = URLComponents(string:address), let host = parts.host, !host.isEmpty,
               parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
               ["","/"].contains(parts.path),
@@ -55,9 +197,10 @@ struct ServiceConnection: Sendable {
         else { throw Failure(code:400) }
         self.endpoint = url
         self.token = token
+        self.transport = transport
     }
 
-    func call<T: Decodable & Sendable>(_ op: String, _ payload: [String:Any] = [:]) async throws -> T {
+    static func transmit(_ request: URLRequest) async throws -> (Data, URLResponse) {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.httpShouldSetCookies = false
@@ -65,13 +208,19 @@ struct ServiceConnection: Sendable {
         config.timeoutIntervalForResource = 30
         let session = URLSession(configuration:config,delegate:NoRedirect(),delegateQueue:nil)
         defer { session.invalidateAndCancel() }
+        return try await session.data(for:request)
+    }
+
+    func call<T: Decodable & Sendable>(_ op: String, _ payload: [String:Any] = [:]) async throws -> T {
         var request = URLRequest(url:endpoint.appending(path:"v1").appending(path:op))
         request.httpMethod = "POST"
         request.setValue("application/json",forHTTPHeaderField:"Content-Type")
         request.setValue("Bearer " + token,forHTTPHeaderField:"Authorization")
         request.setValue("Spark/1.0",forHTTPHeaderField:"User-Agent")
-        request.httpBody = try JSONSerialization.data(withJSONObject:payload)
-        let (bytes,response) = try await session.data(for:request)
+        let body = try JSONSerialization.data(withJSONObject:payload,options:.withoutEscapingSlashes)
+        guard body.count <= 16 * 1024 * 1024 else { throw Failure(code:413) }
+        request.httpBody = body
+        let (bytes,response) = try await transport(request)
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             throw Failure(code:(response as? HTTPURLResponse)?.statusCode ?? 0)
@@ -80,20 +229,44 @@ struct ServiceConnection: Sendable {
         return try JSONDecoder().decode(T.self,from:bytes)
     }
 
+    func requestClosure(reentered: String) async throws -> CloudAccountState {
+        guard !reentered.isEmpty, reentered == token else { throw Failure(code: 403) }
+        return try await call("account_delete_request", ["primaryToken": reentered, "confirm": true])
+    }
+
     func capabilities() async throws -> Info {
-        let info:Info = try await call("capabilities")
+        var info:Info = try await call("capabilities")
         guard info.version == 1, ["team","cloud"].contains(info.service) else {throw Failure(code:400)}
+        if info.continuity?.version != 1 { info.continuity = nil }
         return info
+    }
+
+    func job(_ id: String) async throws -> Job {
+        try await requestJob(id, action: .status)
+    }
+
+    func applyJobAction(_ action: Job.Action, to job: Job, info: Info, confirmed: Bool) async throws -> Job {
+        guard action != .status, job.allows(action, info: info),
+              !action.requiresConfirmation || confirmed else { throw Failure(code: 403) }
+        return try await requestJob(job.id, action: action)
+    }
+
+    private func requestJob(_ id: String, action: Job.Action) async throws -> Job {
+        try Task.checkCancellation()
+        let job: Job = try await call(action.rawValue, ["id": id])
+        guard job.id.utf8.elementsEqual(id.utf8) else { throw Failure(code: 404) }
+        return job
     }
 
     func search(_ query:String) async throws -> [Document] {
         var after = ""
         var items = [Document]()
+        var cursors: Set<String> = [""]
         repeat {
             let page: ListPage<Document> = try await call("search",["query":query,"after":after])
             items += page.items.filter{!$0.archived}
             guard let next = page.next else {return items}
-            guard next != after, items.count < 100000, !page.items.isEmpty else {throw Failure(code:400)}
+            guard cursors.insert(next).inserted, items.count < 100000, !page.items.isEmpty else {throw Failure(code:400)}
             after = next
         } while true
     }
@@ -114,14 +287,21 @@ struct ServiceConnection: Sendable {
         return item
     }
 
-    func save(id:String, base:Int, title:String, body:String, request:String) async throws -> Revision {
-        try await call("put",["id":id,"base":base,"title":title,"body":body,"request":request])
+    func save(id:String, base:Int, title:String, body:String, request:String,
+              attachments: ServiceAttachments = .empty) async throws -> Revision {
+        var payload: [String:Any] = ["id":id,"base":base,"title":title,"body":body,"request":request]
+        if !attachments.items.isEmpty {
+            guard attachments.isLocalSelection else { throw Failure(code:400) }
+            payload["attachments"] = attachments.payload
+        }
+        return try await call("put",payload)
     }
 }
 
 struct ServiceLink: Identifiable, Sendable {
     let api: ServiceConnection
     let info: ServiceConnection.Info
+    let connectionSession = UUID()
     var id: String { info.workspace }
     var name: String { info.service == "team" ? "Spark Team" : "Spark Cloud" }
     var label: String { name + " · " + (api.endpoint.host ?? "") + " · " + String(info.member.prefix(8)) }

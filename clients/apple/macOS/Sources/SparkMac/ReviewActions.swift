@@ -8,6 +8,19 @@ struct ReviewTurn: Codable, Identifiable {
   var paragraphs: [String:Int]? = nil
   var anchors: [String:EvidenceAnchor]? = nil
   var references: [String:EvidenceAnchor]? = nil
+  var question: String? = nil
+  var relationReasons: [String: String]? = nil
+
+  var dialogue: (question: String?, answer: String) {
+    if let question {
+      let prefix = question + "\n\n"
+      guard text.hasPrefix(prefix) else { return (nil, text) }
+      return (question, String(text.dropFirst(prefix.count)))
+    }
+    // The existing format stores the question before the first blank line.
+    guard let boundary = text.range(of: "\n\n") else { return (nil, text) }
+    return (String(text[..<boundary.lowerBound]), String(text[boundary.upperBound...]))
+  }
 
   func citations(_ index:Int) -> [(String,EvidenceAnchor?)] {
     let prefix=String(index+1)
@@ -25,6 +38,36 @@ struct ReviewTurn: Codable, Identifiable {
       node = turns.first { $0.id == turn.parent }
     }
     return parts.reversed().joined(separator: "\n\n")
+  }
+}
+
+struct ReviewReadingActivity {
+  struct Day: Identifiable {
+    let id: Date
+    let count: Int
+  }
+
+  let days: [Day]
+  let articleIDs: Set<String>
+
+  init(dates: [String: Date], now: Date, calendar: Calendar) {
+    let today = calendar.startOfDay(for: now)
+    let week = (-6...0).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
+    let dateRange = (week.first ?? today)...now
+    let included = dates.filter { dateRange.contains($0.value) }
+    let byDay = Dictionary(grouping: included.values, by: calendar.startOfDay(for:))
+    articleIDs = Set(included.keys)
+    days = week.map { Day(id: $0, count: byDay[$0]?.count ?? 0) }
+  }
+}
+
+struct ReviewLayout {
+  let margin: CGFloat
+  let isCompact: Bool
+
+  init(width: CGFloat) {
+    margin = min(52, max(24, 24 + (width - 680) * 28 / 320))
+    isCompact = width - 2 * margin < 760
   }
 }
 
@@ -116,7 +159,7 @@ struct OrganizationSheet: View {
       }
       Picker("操作", selection: $action) {
         ForEach(["折叠", "展开", "加标签", "星标"], id: \.self) { Text($0) }
-      }.pickerStyle(.segmented)
+      }.secondaryPicker().pickerStyle(.segmented)
       if action == "加标签" { TextField("标签名", text: $tag) }
       TextField("输入关键词查找全库，留空仅使用本次选材", text: $query)
       HStack {

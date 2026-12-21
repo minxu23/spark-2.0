@@ -3,6 +3,21 @@ import Testing
 @testable import SparkMac
 
 @MainActor struct LocalLibraryTests {
+    nonisolated private static let sampleRoot = (0..<6).reduce(URL(fileURLWithPath: #filePath)) { url, _ in
+        url.deletingLastPathComponent()
+    }.appendingPathComponent("test_valut", isDirectory: true)
+
+    @Test(.enabled(if: FileManager.default.fileExists(atPath: sampleRoot.path)))
+    func projectSampleLibrary() async throws {
+        let root = Self.sampleRoot
+        try #require(root.resolvingSymlinksInPath().standardizedFileURL == root.standardizedFileURL)
+        let library = try await LocalLibrary.load(LocalLibrary.scan(LibraryLocation(root)))
+        let counts = Dictionary(grouping: library.articles, by: \.kind).mapValues { $0.count }
+        print("本地测试资料库", counts, "跳过", library.skipped)
+        #expect(Set(counts.keys) == ["播客", "会议", "论文", "随手记", "信息", "简报", "剪藏", "报告"])
+        #expect(library.skipped == 0)
+    }
+
     private func fixture() throws -> URL {
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("SparkFixture-" + UUID().uuidString, isDirectory: true)
@@ -14,6 +29,17 @@ import Testing
         let url = root.appendingPathComponent(name)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    @Test func categoryNamesInSourceFoldersDoNotReclassifyDocuments() async throws {
+        let root = try fixture()
+        try put("Spark/信息/笔记/a.md", in: root, text: "# 甲")
+        try put("Spark/会议/信息跟进/b.md", in: root, text: "# 乙")
+        try put("Spark/信息跟进/简报/c.md", in: root, text: "# 丙")
+        try put("Spark/笔记/d.md", in: root, text: "---\nkind: 论文\n---\n# 丁")
+        let library = try await LocalLibrary.load(LocalLibrary.scan(LibraryLocation(root)))
+        let kinds = Dictionary(uniqueKeysWithValues: library.articles.map { ($0.title, $0.kind) })
+        #expect(kinds == ["甲":"信息", "乙":"会议", "丙":"简报", "丁":"论文"])
     }
 
     @Test func readsOnlyConfirmedMarkdown() async throws {

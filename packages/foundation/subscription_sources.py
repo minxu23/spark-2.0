@@ -1,0 +1,82 @@
+"""Private source registry. This operation never fetches a URL or edits library files."""
+from ipaddress import IPv6Address
+import re
+from urllib.parse import urlsplit, urlunsplit
+
+from .workspace import Problem, require, string, uid
+
+OPERATIONS = ("subscription_sources", "subscription_save", "subscription_unsubscribe")
+FIELDS = 'id, revision, name, kind, url, group_name AS "group"'
+
+
+def address(data):
+    url = string(data, "url", 2048)
+    require("#" not in url and "\\" not in url and url.isprintable()
+            and not any(char.isspace() for char in url))
+    require(not re.search(r'%(?![0-9a-fA-F]{2})|[<>"^`{|}]', url))
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+        host = parts.hostname or ""
+        require(parts.scheme == "https" and host and parts.username is None
+                and "%" not in host and port != 0 and not parts.netloc.endswith(":"))
+        if "[" in parts.netloc:
+            require(re.fullmatch(r"\[[0-9a-fA-F:.]+\](?::[0-9]+)?", parts.netloc))
+            host = f"[{IPv6Address(host)}]"
+        else:
+            if not host.isascii():
+                encoded = host.encode("idna")
+                # Never silently map a Unicode hostname to a different spelling.
+                require(encoded.decode("idna") == host)
+                host = encoded.decode("ascii")
+            host = host.removesuffix(".")
+            require(len(host) <= 253 and all(
+                re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                for label in host.split(".")))
+    except ValueError as error:
+        raise Problem(400, "invalid_request") from error
+    if port and port != 443:
+        host += f":{port}"
+    return urlunsplit(("https", host, parts.path or "/", parts.query, ""))
+
+
+def manage(c, op, owner, data):
+    if op == "subscription_sources":
+        require(not data)
+        rows = c.execute(f"SELECT {FIELDS} FROM subscription_sources WHERE owner=? AND active "
+                         "ORDER BY group_name, name, id", (owner,))
+        return {"sources": [dict(row) for row in rows]}
+
+    editing = "id" in data or op == "subscription_unsubscribe"
+    if editing:
+        key = string(data, "id")
+        row = c.execute("SELECT revision FROM subscription_sources WHERE owner=? AND id=? AND active",
+                        (owner, key)).fetchone()
+        require(row, 404, "source_not_found")
+        revision = data.get("revision")
+        require(type(revision) is int and revision == row["revision"], 409, "revision_conflict")
+        if op == "subscription_unsubscribe":
+            require(set(data) == {"id", "revision"})
+            c.execute("UPDATE subscription_sources SET active=0, revision=revision+1 WHERE owner=? AND id=?",
+                      (owner, key))
+            return {"unsubscribed": True}
+
+    name = string(data, "name").strip()
+    group = data.get("group", "")
+    require(name.isprintable() and isinstance(group, str) and len(group) <= 128 and group.isprintable())
+    if editing:
+        require(set(data) == {"id", "revision", "name", "group"})
+        c.execute("UPDATE subscription_sources SET name=?,group_name=?,revision=revision+1 WHERE owner=? AND id=?",
+                  (name, group.strip(), owner, key))
+    else:
+        require(data.keys() <= {"name", "kind", "url", "group"})
+        kind = data.get("kind")
+        require(kind in ("podcast", "info"))
+        url = address(data)
+        key = uid()
+        saved = c.execute("INSERT INTO subscription_sources(id,owner,name,kind,url,group_name) "
+                          "VALUES(?,?,?,?,?,?) ON CONFLICT(owner,kind,url) WHERE active DO NOTHING",
+                          (key, owner, name, kind, url, group.strip()))
+        require(saved.rowcount == 1, 409, "duplicate_source")
+    return dict(c.execute(f"SELECT {FIELDS} FROM subscription_sources WHERE owner=? AND id=?",
+                          (owner, key)).fetchone())

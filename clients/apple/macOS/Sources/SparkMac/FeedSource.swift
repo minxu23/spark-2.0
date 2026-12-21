@@ -1,11 +1,17 @@
 import Foundation
 
 enum FeedSource {
+    struct IncompleteArticles: Error {
+        let entries:[FeedParser.Entry]
+        let failures:Int
+        var message:String {"有 \(failures) 篇网页正文读取失败，可重新刷新。"}
+    }
+
     static func legacy(_ data:Data,location:LibraryLocation,explicit:Bool=false) throws -> [Subscription] {
         guard data.count<=8_000_000,let list=try JSONSerialization.jsonObject(with:data) as? [[String:Any]] else {
             throw LibraryWriter.Failure("请选择旧版 subscriptions.json 清单。")
         }
-        let root=location.folder.resolvingSymlinksInPath().standardizedFileURL.path
+        guard let root=pathComponents(location.folder.path) else {throw LibraryIssue.unavailable}
         let formatter=DateFormatter()
         formatter.locale=Locale(identifier:"en_US_POSIX")
         formatter.dateFormat="yyyy-MM-dd'T'HH:mm:ss"
@@ -13,22 +19,82 @@ enum FeedSource {
         for x in list {
             guard let name=x["name"] as? String,!name.isEmpty,
                   let raw=x["url"] as? String,var components=URLComponents(string:raw),
-                  let kind=x["kind"] as? String, ["track","podcast"].contains(kind) else {continue}
+                  let kind=x["kind"] as? String, ["track","podcast","conference"].contains(kind) else {continue}
+            let output=(x["output_dir"] as? String).flatMap(pathComponents)
+            let meetingBase = output.flatMap { nestedMeetingBase(output:$0,root:root) }
             if !explicit {
-                guard let output=x["output_dir"] as? String,output.hasPrefix("/") else {continue}
-                let dir=URL(fileURLWithPath:output, isDirectory:true).resolvingSymlinksInPath().standardizedFileURL.path
-                guard dir==root || dir==root+"/Spark" else {continue}
+                guard let output,output.starts(with:root) else {continue}
+                var relative=output.dropFirst(root.count)
+                if relative.first=="Spark" {relative=relative.dropFirst()}
+                if relative.count>1 {
+                    guard meetingBase != nil,kind != "track" else {continue}
+                } else if let category=relative.first,!["会议","播客","信息","信息跟进"].contains(category) {
+                    continue
+                }
             }
             if components.scheme=="http" {components.scheme="https"}
             guard let url=components.url,LocalTasks.valid(url) else {continue}
             let format=x["source_type"] as? String ?? "rss"
             let checked=x["last_checked_at"] as? String ?? ""
-            rows.append(Subscription(title:name,kind:kind=="track" ? "信息":"播客",url:url,
-                format:format,legacyGroup:x["category"] as? String,ignored:x["ignored_ids"] as? [String],
+            let folder=legacyFolder(x,output:output,root:root,meetingBase:meetingBase)
+            let folderCategory=folder?.components(separatedBy:"/").first
+            let container=folderCategory.flatMap{["会议","播客"].contains($0) ? $0:nil} ?? output?.last
+            let category=kind=="track" ? "信息":(kind=="conference" || container=="会议" || meetingBase != nil ? "会议":"播客")
+            rows.append(Subscription(id:(x["id"] as? String).flatMap(legacyID) ?? UUID(),
+                title:name,kind:category,url:url,
+                format:format,legacyGroup:x["category"] as? String,ignored:x["ignored_ids"] as? [String] ?? [],
                 lastChecked:ISO8601DateFormatter().date(from:checked) ?? formatter.date(from:checked),
-                imported:true))
+                imported:true,
+                boundary:(x["backlog_cutoff"] as? String).flatMap { FeedParser.Entry.day($0) }.map {
+                    FeedBoundary(day:$0,skipped:Set(x["backlog_skip"] as? [String] ?? []))
+                },archiveName:folder?.split(separator:"/").last.map(String.init),
+                skipShorts:x["skip_shorts"] as? Bool,legacyFolder:folder))
         }
         return rows
+    }
+
+    private static func legacyID(_ raw:String)->UUID? {
+        if let id=UUID(uuidString:raw) {return id}
+        guard raw.wholeMatch(of:/[0-9A-Fa-f]{32}/) != nil else {return nil}
+        let bytes=Array(raw)
+        return UUID(uuidString:[0..<8,8..<12,12..<16,16..<20,20..<32].map{String(bytes[$0])}.joined(separator:"-"))
+    }
+
+    private static func pathComponents(_ raw:String)->[String]? {
+        let parts=raw.split(separator:"/").map(String.init)
+        guard raw.hasPrefix("/"),!raw.contains("\0"),
+              !parts.contains(where:{$0=="." || $0==".."}) else {return nil}
+        if let first=parts.first,["tmp","var","etc"].contains(first) {return ["/","private"]+parts}
+        return ["/"]+parts
+    }
+
+    private static func nestedMeetingBase(output:[String],root:[String])->[String]? {
+        guard output.starts(with:root) else {return nil}
+        let base=output.dropFirst(root.count).first=="Spark" ? root+["Spark"]:root
+        let relative=Array(output.dropFirst(base.count))
+        guard relative.first=="会议",relative.count>1,Subscription.validArchiveHierarchy(relative) else {return nil}
+        return base
+    }
+
+    private static func legacyFolder(_ row:[String:Any],output:[String]?,root:[String],meetingBase:[String]?)->String? {
+        guard let output,let folder=(row["folder"] as? String).flatMap(pathComponents) else {return nil}
+        if let meetingBase {
+            guard folder.starts(with:output) else {return nil}
+            let relative=Array(folder.dropFirst(meetingBase.count))
+            return Subscription.validArchiveHierarchy(relative) ? relative.joined(separator:"/"):nil
+        }
+        let categories=["会议","播客","信息","信息跟进"]
+        var base=output
+        if let category=output.last,categories.contains(category),output != root {
+            // Spark 1.0 can resolve an existing show in a sibling category.
+            base.removeLast()
+            guard folder.count>base.count,categories.contains(folder[base.count]) else {return nil}
+        }
+        guard folder.starts(with:base) else {return nil}
+        var relative=Array(folder.dropFirst(base.count))
+        if relative.first=="Spark",output.last != "Spark" {relative.removeFirst()}
+        guard Subscription.validArchiveHierarchy(relative) else {return nil}
+        return relative.joined(separator:"/")
     }
 
     static func youtubeFeed(_ url:URL,html:String="") throws -> URL {
@@ -50,13 +116,44 @@ enum FeedSource {
         let base=source.path.trimmingCharacters(in:CharacterSet(charactersIn:"/"))
         let prefix = base.isEmpty ? "/" : "/"+base+"/"
         var seen=Set<URL>()
-        return body.matches(of:/\]\(<(https:\/\/[^>\n]+)>\)/).compactMap { m -> URL? in
-            guard var c=URLComponents(string:String(m.1)),c.host==source.host,c.port==source.port,
+        return body.matches(of:/(!?)\[[^\]\n]*\]\(<(https:\/\/[^>\n]+)>\)/).compactMap { m -> URL? in
+            guard m.1.isEmpty,var c=URLComponents(string:String(m.2)),c.host==source.host,c.port==source.port,
                   c.path.hasPrefix(prefix),c.path.count>prefix.count else{return nil}
             c.fragment=nil
             guard let url=c.url,LocalTasks.valid(url),seen.insert(url).inserted else {return nil}
             return url
         }
+    }
+
+    @MainActor static func articles(_ feed:Subscription,library:LocalLibrary,
+        capture:(URL,Bool) async throws -> WebCapture.Page) async throws -> [FeedParser.Entry] {
+        let page=try await capture(feed.url,false)
+        let urls=links(page.markdown,source:page.url)
+        guard !urls.isEmpty else {throw LibraryWriter.Failure("未发现文章链接，请检查栏目地址。")}
+        let known=Set(library.articles.filter{$0.source==feed.title}.compactMap {
+            EpisodeIndex.address($0.meta.episodeURL?.absoluteString ?? "")
+        })
+        var entries=[FeedParser.Entry]()
+        var failures=0
+        for link in urls.prefix(12) {
+            try Task.checkCancellation()
+            if let address=EpisodeIndex.address(link.absoluteString),known.contains(address) {continue}
+            do {
+                let article=try await capture(link,true)
+                guard !article.title.isEmpty,!article.markdown.isEmpty else {
+                    throw LibraryWriter.Failure("未提取到可读正文。")
+                }
+                entries.append(.init(title:article.title,link:link.absoluteString,body:article.markdown,key:link.absoluteString))
+                if entries.count==FeedBoundary.limit {break}
+            } catch {
+                try Task.checkCancellation()
+                if error is CancellationError {throw error}
+                failures+=1
+            }
+        }
+        try Task.checkCancellation()
+        if failures>0 {throw IncompleteArticles(entries:entries,failures:failures)}
+        return entries
     }
 
     static func entries(_ feed:Subscription,library:LocalLibrary) async throws -> [FeedParser.Entry] {
@@ -71,25 +168,15 @@ enum FeedSource {
                 url=try youtubeFeed(url,html:String(decoding:html,as:UTF8.self))
             }
         case "article":
-            let page=try await WebCapture().capture(url)
-            let urls=links(page.markdown,source:page.url)
-            guard !urls.isEmpty else {throw LibraryWriter.Failure("未发现文章链接，请检查栏目地址。")}
-            let known=Set(library.articles.filter{$0.source == feed.title}.compactMap{$0.meta.episodeURL})
-            var entries=[FeedParser.Entry]()
-            for link in urls.prefix(12) where !known.contains(link) {
-                try Task.checkCancellation()
-                let article=try await WebCapture().capture(link)
-                guard !article.title.isEmpty else {continue}
-                entries.append(.init(title:article.title,link:link.absoluteString,body:article.markdown,key:link.absoluteString))
-                if entries.count==3 {break}
+            return try await articles(feed,library:library) { link,requiresBody in
+                try await WebCapture().capture(link,requiresBody:requiresBody)
             }
-            return entries
         case "substack":
             url=url.deletingLastPathComponent().appendingPathComponent("feed")
         case nil,"rss","atom":break
         default:throw LibraryWriter.Failure("请改用 RSS 或 Atom 地址。")
         }
         let bytes=try await LocalTasks.fetch(url)
-        return try FeedParser().parse(bytes)
+        return try FeedParser().parse(bytes,source:url)
     }
 }

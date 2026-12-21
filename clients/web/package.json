@@ -1,0 +1,6 @@
+{
+  "name": "spark-subscriptions",
+  "private": true,
+  "scripts": { "test": "node --test subscription.test.cjs" },
+  "devDependencies": { "linkedom": "0.18.13" }
+}

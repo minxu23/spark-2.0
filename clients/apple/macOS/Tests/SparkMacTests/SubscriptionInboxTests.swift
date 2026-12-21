@@ -81,6 +81,84 @@ import Testing
         let fresh=try await LocalLibrary.load(LocalLibrary.scan(loc))
         #expect(try LocalTasks.store(source,library:fresh,entries:posts)==0)
     }
+
+    @Test func refreshRetainsAnUnfinishedEpisodeOutsideTheCurrentFeed() async throws {
+        let loc=try LibraryLocation(WorkflowTests().root())
+        let blank=try await LocalLibrary.load(LocalLibrary.scan(loc))
+        let entries=try sample()
+        let original=try VideoRefresh(feed:feed,entries:entries,previous:[],library:blank,index:EpisodeIndex(blank))
+        let episode=try #require(original.rows.last)
+        try await EpisodeWriter.save(episode,feed:feed,library:blank,mode:.subtitles,subtitles:{_ in "保留这期字幕，稍后整理。"})
+        let reopened=try await LocalLibrary.load(LocalLibrary.scan(loc))
+        let first=try VideoRefresh(feed:feed,entries:entries,previous:original.rows,library:reopened,index:EpisodeIndex(reopened))
+        #expect(first.rows.first{$0.id==episode.id}?.needsSummary==true)
+        let previous=try JSONDecoder().decode([FeedResult].self,from:JSONEncoder().encode(first.rows))
+        for incoming in [Array(entries.dropLast()), []] {
+            let refreshed=try VideoRefresh(feed:feed,entries:incoming,previous:previous,library:reopened,index:EpisodeIndex(reopened))
+            let pending=try #require(refreshed.rows.first{$0.id==episode.id})
+            #expect(pending.needsSummary==true && pending.path==episode.path)
+            #expect(!refreshed.rows.pendingIDs.contains(episode.id))
+        }
+    }
+
+    @Test func ignoredAdjacentReuploadStaysOutOfInbox() async throws {
+        let loc=try LibraryLocation(WorkflowTests().root())
+        let lib=try await LocalLibrary.load(LocalLibrary.scan(loc))
+        var source=feed
+        source.ignored=["https://youtu.be/V0000000001?t=12"]
+        func video(_ n:Int,title:String="研究访谈 · 嘉宾问答",duration:String="600")->FeedParser.Entry {
+            let id=String(format:"V%010d",n)
+            return .init(title:title,link:"https://www.youtube.com/watch?v="+id,key:"yt:video:"+id,duration:duration)
+        }
+        let duplicate=video(2,title:"研究访谈  ·  嘉宾问答")
+        let differentLength=video(3,duration:"601")
+        let separator=video(4,title:"另一节目")
+        let separateEpisode=video(5)
+        let items=[duplicate,video(1),differentLength,separator,separateEpisode]
+        let previous=[FeedResult(duplicate,path:"previous.md",video:duplicate.videoID,status:.pending)]
+        let refresh=try VideoRefresh(feed:source,entries:items,previous:previous,library:lib,index:EpisodeIndex(lib))
+        #expect(Set(refresh.rows.filter{$0.older==true && $0.ignored != true}.map(\.id))==["V0000000003","V0000000004","V0000000005"])
+        #expect(refresh.added==0 && refresh.rows.pendingIDs.isEmpty)
+    }
+
+    @Test func shortVideosSkipOrIncludeLocalExtractWithoutModel() async throws {
+        let loc=try LibraryLocation(WorkflowTests().root())
+        let lib=try await LocalLibrary.load(LocalLibrary.scan(loc))
+        let shorts=FeedParser.Entry(title:"短视频",link:"https://www.youtube.com/shorts/V0000000001",key:"yt:video:V0000000001")
+        let exact=FeedParser.Entry(title:"三分钟",link:"https://youtu.be/V0000000002",key:"yt:video:V0000000002",duration:"03:00")
+        let long=FeedParser.Entry(title:"三分钟以上",link:"https://youtu.be/V0000000003",key:"yt:video:V0000000003",duration:"180.1")
+        let unknown=FeedParser.Entry(title:"时长未知",link:"https://youtu.be/V0000000004",key:"yt:video:V0000000004",duration:"0")
+        var skipping=feed
+        skipping.skipShorts=true
+        let skipped=try VideoRefresh(feed:skipping,entries:[shorts,exact,long,unknown],previous:[],library:lib,index:EpisodeIndex(lib))
+        #expect(Set(skipped.rows.filter{$0.older==true}.map(\.id))==["V0000000003","V0000000004"])
+        let shown=try VideoRefresh(feed:feed,entries:[shorts,exact,long,unknown],previous:[],library:lib,index:EpisodeIndex(lib))
+        #expect(Set(shown.rows.filter{$0.short==true}.map(\.id))==["V0000000001","V0000000002"])
+        let row=try #require(shown.rows.first{$0.id=="V0000000002"})
+        try await EpisodeWriter.save(row,feed:feed,library:lib,mode:.subtitles,subtitles:{_ in "这是短视频字幕。"})
+        let text=try LibraryWriter.latest(loc,path:row.path)
+        #expect(text.contains("short: true") && text.contains("## 整理稿"))
+        #expect(!text.contains("spark_summary:") && text.contains("## 内容摘要（原文摘录）"))
+    }
+
+    @Test func sameDayBacklogUsesTimeOnlyWhenBothSidesHaveIt() async throws {
+        let loc=try LibraryLocation(WorkflowTests().root())
+        let lib=try await LocalLibrary.load(LocalLibrary.scan(loc))
+        func video(_ n:Int,_ published:String)->FeedParser.Entry {
+            let id=String(format:"V%010d",n)
+            return .init(title:"节目 \(n)",link:"https://youtu.be/"+id,key:"yt:video:"+id,published:published)
+        }
+        let processed=video(1,"2026-01-02T12:00:00.100Z")
+        #expect(try LocalTasks.store(feed,library:lib,entries:[processed])==1)
+        let saved=try await LocalLibrary.load(LocalLibrary.scan(loc))
+        let before=video(2,"2026-01-02T12:00:00.001Z")
+        let equal=video(3,"2026-01-02T12:00:00.100Z")
+        let dayOnly=video(4,"2026-01-02")
+        let dayBefore=video(5,"2026-01-01")
+        let edited=try VideoRefresh(feed:feed,entries:[equal,processed,before,dayOnly,dayBefore],previous:[],library:saved,index:EpisodeIndex(saved))
+        #expect(edited.rows.pendingIDs==["V0000000003","V0000000004"])
+        #expect(Set(edited.rows.filter{$0.older==true && $0.selectable}.map(\.id))==["V0000000002","V0000000005"])
+    }
 }
 
 extension SubscriptionInboxTests {
@@ -101,7 +179,8 @@ extension SubscriptionInboxTests {
             let edition=TodayEdition(ws,now:now)
             #expect(ws.continuation?.id==articles[2].id)
             #expect(edition.lead?.id==(quiet ? nil:articles[1].id))
-            let visible=edition.list(ws).map(\.id)+[edition.lead?.id,ws.continuation?.id].compactMap{$0}
+            #expect(edition.highlights.count == (quiet ? 0 : 3))
+            let visible = edition.list(ws).map(\.id) + edition.highlights.map(\.id) + [ws.continuation?.id].compactMap { $0 }
             ws.todayCategory=articles[1].kind
             #expect(!edition.list(ws).contains{$0.id==edition.lead?.id})
             ws.todayCategory="全部"
@@ -111,5 +190,23 @@ extension SubscriptionInboxTests {
                 try await ShelfTests().capture(WorkspaceView(workspace:ws).environment(ReaderPreferences(defaults:nil)),CGSize(width:1340,height:820),URL(fileURLWithPath:dir),quiet ? "今天暂无":"今天首读")
             }
         }
+    }
+}
+
+extension SubscriptionInboxTests {
+    @Test(arguments:[401,403,429]) func refreshDefersOtherYouTubeFeedsOnly(_ status:Int) async throws {
+        let loc = try LibraryLocation(WorkflowTests().root())
+        let lib = try await LocalLibrary.load(LocalLibrary.scan(loc))
+        let prefs = UserDefaults(suiteName:"refresh."+UUID().uuidString)!
+        let ws = Workspace(local:lib,defaults:prefs)
+        let jobs = try #require(ws.jobs)
+        let another = Subscription(title:"第二个频道",kind:"播客",url:URL(string:"https://www.youtube.com/@second")!,format:"youtube")
+        let firstID = feed.id
+        jobs.subscriptions = [feed,another]
+        await jobs.perform([feed,another],library:lib,media:nil,automatic:false,videoEntries:{ source,_ in
+            #expect(source.id == firstID)
+            throw YouTubeCaptions.failure("检查频道","HTTP Error "+String(status))
+        })
+        #expect(jobs.log.contains { $0.contains("第二个频道") && $0.contains("未检查") })
     }
 }

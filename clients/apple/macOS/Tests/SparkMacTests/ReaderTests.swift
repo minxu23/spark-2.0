@@ -16,7 +16,7 @@ import SwiftUI
             }
         }
         let colors = [prefs.signal, prefs.accent, prefs.control, Theme.onControl]
-        #expect(colors.map { rgb($0, .light) } == [0x155BD7, 0x1A4394, 0x2050B0, 0xFFFFFF])
+        #expect(colors.map { rgb($0, .light) } == [0x155BD7, 0x1A4394, 0x076AEB, 0xFFFFFF])
         #expect(colors.map { rgb($0, .dark) } == [0x779CE0, 0x8DAEF0, 0x6D93D8, 0x202227])
         let surfaces = [Theme.paper, Theme.sidebar, Theme.soft, Theme.ink, Theme.muted, Theme.rule, Theme.mark]
         #expect(surfaces.map { rgb($0, .light) } == [0xF0EEE9, 0xE6E4DE, 0xFBFAF6, 0x292A28, 0x64635E, 0xD9D7D2, 0xF4DFAD])

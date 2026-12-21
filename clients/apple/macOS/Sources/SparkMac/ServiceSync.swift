@@ -1,12 +1,14 @@
+import Darwin
 import Foundation
 
-/// Selective sync exchanges the displayed text only. Legacy and personal originals
-/// are never overwritten. Downloads live in a dedicated managed Markdown copy.
+/// Receipts identify the last managed copy without storing its contents or personal reading state.
 @MainActor final class SyncReceipts {
     struct Receipt: Codable {
         let remote: String
         let revision: Int
         let content: String
+        var bundle: ServiceAttachments.Bundle? = nil
+        var attachmentFingerprint: String? = nil
     }
     private let defaults: UserDefaults?
     private var volatile = [String:Receipt]()
@@ -27,6 +29,67 @@ import Foundation
 }
 
 @MainActor struct ServiceSync {
+    struct Outgoing: Sendable {
+        let id: String
+        let title: String
+        let body: String
+
+        init(_ article: Article) {
+            id = article.id
+            title = Self.withoutReadingNotes(article.title)
+            body = Self.withoutReadingNotes(article.sections.joined(separator:"\n\n"))
+        }
+
+        // The legacy library embeds reading notes in the Markdown that supplies sections.
+        private static func withoutReadingNotes(_ text: String) -> String {
+            guard ["[^note-","==","读后感","以前的划线","备注","服务同步附件"].contains(where:text.contains) else {
+                return text
+            }
+            let source = text.replacingOccurrences(of:"\r\n",with:"\n") as NSString
+            let full = NSRange(location:0,length:source.length)
+            let masked = NSMutableString(string:source as String)
+            for match in code.matches(in:source as String,range:full).reversed() {
+                let span = source.substring(with:match.range)
+                let mask = String(decoding:span.utf16.map { $0 == 10 ? $0 : UInt16(0xE000) },as:UTF16.self)
+                masked.replaceCharacters(in:match.range,with:mask)
+            }
+            let result = NSMutableString(string:source as String)
+            for match in personal.matches(in:masked as String,range:full).reversed() {
+                let quote = match.range(at:1)
+                if quote.location != NSNotFound {
+                    let clean = source.substring(with:quote)
+                        .replacingOccurrences(of:#"\[\^note-[^\]\n]+\]"#,with:"",options:.regularExpression)
+                    result.replaceCharacters(in:match.range,with:clean)
+                } else {
+                    result.deleteCharacters(in:match.range)
+                }
+            }
+            return result as String
+        }
+
+        private static let code = try! NSRegularExpression(
+            pattern:#"(?m)^ {0,3}(\x60{3,})[^\x60\n]*\n[\s\S]*?^ {0,3}\1\x60*[ \t]*$|^ {0,3}(~{3,})[^\n]*\n[\s\S]*?^ {0,3}\2~*[ \t]*$|(\x60+)[^\n]*?\3"#
+        )
+        private static let personal = try! NSRegularExpression(
+            pattern:#"(?m)^ {0,3}#{1,2}[ \t]+(?:读后感|以前的划线|服务同步附件)[ \t#]*(?:\n|\z)[\s\S]*?(?=^#{1,2}[ \t]|\z)|^[ \t]*(?:\[\^note-[^\]\n]+\]:|-[ \t]+备注[：:])[^\n]*(?:\n(?:[ \t]*\n)*(?: {0,3}\t| {4})[^\n]*)*(?:\n|\z)|\[\^note-[^\]\n]+\]|(?<!=)==([^=\n](?:=?[^=\n])*)==(?!=)"#
+        )
+    }
+
+    struct Download: Identifiable, Sendable {
+        let id: String
+        let revision: Int
+        let title: String
+        let body: String
+        let attachments: ServiceAttachments
+        fileprivate let account: String
+        fileprivate let content: String
+    }
+
+    struct SavedDownload {
+        let path: String
+        let attachmentFolder: URL?
+    }
+
     let link: ServiceLink
     let library: LocalLibrary
     let book: SyncReceipts
@@ -36,68 +99,291 @@ import Foundation
     }
 
     private var account: String {
-        digest([library.location.storageID, link.id, link.info.member])
+        var endpoint = URLComponents(url:link.api.endpoint,resolvingAgainstBaseURL:false)
+        if let host = endpoint?.host { endpoint?.host = host.lowercased() }
+        endpoint?.path = ""
+        if let scheme = endpoint?.scheme, endpoint?.port == (scheme == "https" ? 443 : 80) {
+            endpoint?.port = nil
+        }
+        let address = endpoint?.string ?? link.api.endpoint.absoluteString
+        return digest([library.location.storageID,address,link.id,link.info.member])
     }
 
-    func copyPath(_ key:String) -> String {
-        library.prefix + "笔记/服务同步/" + digest([account,key]) + ".md"
+    private func hasEntry(_ name: String, in parent: Int32) throws -> Bool {
+        var entry = stat()
+        if fstatat(parent,name,&entry,AT_SYMLINK_NOFOLLOW) == 0 { return true }
+        guard errno == ENOENT else { throw LibraryIssue.unavailable }
+        return false
     }
 
-    private func header(_ doc:ServiceConnection.Document, _ body:String) throws -> String {
-        let title = doc.title.components(separatedBy:.newlines).joined(separator:" ")
+    // Only replace a verified pending record. Completed records remain plain filenames.
+    private func reserveCopy(_ value: String, as reservation: String, beside path: String, in parent: Int32,
+                             replacing pending: Data? = nil) throws {
+        let root = library.location
+        try LibraryWriter.requireCurrentParent(root,path:path,matching:parent)
+        let original = try pending.map { bytes in
+            let fd = openat(parent,reservation,O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
+            guard fd >= 0 else { throw LibraryWriter.Conflict() }
+            let handle = FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+            guard LibraryWriter.ownsStage(parent,reservation,file:fd) else { throw LibraryWriter.Conflict() }
+            return (file:handle,bytes:bytes)
+        }
+        defer { try? original?.file.close() }
+        let stage = ".spark2-" + UUID().uuidString + (original == nil ? ".part" : ".bak")
+        let fd = openat(parent,stage,O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW_ANY | O_CLOEXEC,0o600)
+        guard fd >= 0 else { throw LibraryIssue.unavailable }
+        let file = FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+        defer { try? file.close() }
+        let bytes = Data(value.utf8)
+        let publication = LibraryWriter.Publication(root:root,path:path,parent:parent,temp:stage,
+                                                    name:reservation,file:file) {
+            try file.seek(toOffset:0)
+            guard try file.read(upToCount:256) == bytes else { throw LibraryIssue.changed }
+        }
+        // Publication verifies the same descriptor before and after the rename.
+        guard try publication.publish(using:original == nil ? .exclusive : .disk,original:original,prepare:{
+            try file.write(contentsOf:bytes)
+            try file.synchronize()
+        }) else { throw LibraryWriter.Conflict() }
+        guard fsync(parent) == 0 else { throw LibraryIssue.unavailable }
+    }
+
+    private func header(_ plan: Download) throws -> String {
+        let title = plan.title.components(separatedBy:.newlines).joined(separator:" ")
         let encoded = String(decoding:try JSONEncoder().encode(title),as:UTF8.self)
         return """
         ---
         title: \(encoded)
         kind: 随手记
         source: \(link.name)
-        sync_revision: \(doc.rev)
-        sync_digest: \(LibraryWriter.hash(body))
+        sync_revision: \(plan.revision)
+        sync_digest: \(LibraryWriter.hash(plan.body))
         ---
 
         """
     }
 
-    func accept(_ doc:ServiceConnection.Document) throws {
+    func previewDownload(_ doc: ServiceConnection.Document) throws -> Download {
         guard doc.owner == link.info.member, !doc.archived, let body = doc.body else {
             throw ServiceConnection.Failure(code:403)
         }
-        let path = copyPath(doc.id)
-        let previous = try? LibraryWriter.latest(library.location,path:path)
-        let fileKey = digest([account,"download",path])
-        let text = try header(doc,body)+body
-        if let previous {
-            guard let last = book[fileKey], last.revision <= doc.rev,
-                  last.content == LibraryWriter.hash(previous) else {throw LibraryWriter.Conflict()}
-            if previous == text {return}
+        guard !doc.id.isEmpty, doc.rev > 0, !body.contains("\0") else {
+            throw ServiceConnection.Failure(code:400)
         }
-        try LibraryWriter.write(library.location,path:path,text:text,expected:previous)
-        book[fileKey] = .init(remote:doc.id,revision:doc.rev,content:LibraryWriter.hash(text))
-        book[digest([account,"local:"+path])] = .init(remote:doc.id,revision:doc.rev,content:"")
+        let attachments = try ServiceAttachments(received:doc.attachments ?? [])
+        return Download(id:doc.id, revision:doc.rev, title:doc.title, body:body, attachments:attachments,
+                        account:account, content:digest([doc.title,body,attachments.fingerprint]))
+    }
+
+    func confirmDownload(_ preview: Download, separateCopy: Bool = false,
+                         authorized: () throws -> Void = {}) async throws -> SavedDownload {
+        guard preview.account == account else { throw LibraryIssue.changed }
+        let current = try previewDownload(await link.api.read(preview.id))
+        guard current.id == preview.id, current.revision == preview.revision, current.content == preview.content else {
+            throw ServiceConnection.Failure(code:409)
+        }
+        try authorized()
+        return try store(current,separateCopy:separateCopy)
+    }
+
+    @discardableResult func accept(_ doc:ServiceConnection.Document, afterReservation: () throws -> Void = {}) throws -> SavedDownload {
+        let plan = try previewDownload(doc)
+        guard plan.attachments.items.isEmpty else {
+            throw LibraryWriter.Failure("请先预览，再确认下载附件。")
+        }
+        return try store(plan,separateCopy:false,afterReservation:afterReservation)
+    }
+
+    private func store(_ plan: Download, separateCopy: Bool, afterReservation: () throws -> Void = {}) throws -> SavedDownload {
+        try Task.checkCancellation()
+        let key = separateCopy ? digest([plan.id,String(plan.revision),plan.content,"remote copy"]) : plan.id
+        // Copies from before endpoint scoping have no service address to verify ownership against.
+        let legacy = digest([account,key]) + ".md"
+        let identity = separateCopy ? digest([account,"download copy",key]) : digest([account,"download",key])
+        let reservation = ".spark2-sync-" + identity
+        let prefix = library.prefix + "笔记/服务同步/"
+        let root = library.location
+        let (directory, _) = try LibraryWriter.directory(root,prefix + legacy,create:true)
+        defer { try? directory.close() }
+        let parent = directory.fileDescriptor
+        guard flock(parent,LOCK_EX | LOCK_NB) == 0 else { throw LibraryWriter.Conflict() }
+        let reserved = try hasEntry(reservation,in:parent)
+        let marker = "pending-v1\n"
+        let record = reserved ? try LibraryWriter.read(parent,reservation,limit:255) : nil
+        let pending = record?.starts(with:marker.utf8) == true
+        let name: String
+        if pending {
+            name = LibraryWriter.readableMarkdownName(plan.title,identity:identity)
+        } else if let bytes = record {
+            guard let saved = String(data:bytes,encoding:.utf8), Subscription.validArchiveComponent(saved),
+                  saved == legacy || saved.hasSuffix(" - " + identity + ".md"),
+                  try hasEntry(saved,in:parent) else { throw LibraryWriter.Conflict() }
+            name = saved
+        } else if try hasEntry(legacy,in:parent) || book[digest([account,"download",prefix + legacy])] != nil {
+            name = legacy
+        } else {
+            name = LibraryWriter.readableMarkdownName(plan.title,identity:identity)
+        }
+        let path = prefix + name
+        let previous: String?
+        if try hasEntry(name,in:parent) {
+            guard reserved || name == legacy else { throw LibraryWriter.Conflict() }
+            let bytes = try LibraryWriter.read(parent,name)
+            guard let existing = String(data:bytes,encoding:.utf8) else { throw LibraryWriter.Conflict() }
+            previous = existing
+        } else {
+            guard (!reserved || pending), name != legacy else { throw LibraryWriter.Conflict() }
+            previous = nil
+        }
+        let fileKey = digest([account,"download",path])
+        let last = book[fileKey]
+        let bundle = plan.attachments.bundle(beside:path)
+        let attachmentText = bundle.map { plan.attachments.markdown(for:$0) } ?? ""
+        let text = try header(plan) + plan.body + attachmentText
+        let textHash = LibraryWriter.hash(text)
+        guard text.utf8.count <= LocalLibrary.perFile else { throw ServiceConnection.Failure(code:413) }
+        let sameText = previous.map { LibraryWriter.hash($0) == textHash } ?? false
+        let intent = marker + digest([identity,name,String(plan.revision),plan.content,textHash])
+        if pending {
+            guard record == Data(intent.utf8), last == nil, previous == nil || sameText,
+                  book[digest([account,"download",prefix + legacy])] == nil,
+                  try !hasEntry(legacy,in:parent) else { throw LibraryWriter.Conflict() }
+        }
+        guard last.map({ $0.remote == plan.id && $0.revision <= plan.revision }) ?? true else {
+            throw LibraryWriter.Conflict()
+        }
+        if !sameText {
+            if let previous {
+                guard !separateCopy, let last, last.revision < plan.revision,
+                      last.content == LibraryWriter.hash(previous) else { throw LibraryWriter.Conflict() }
+            } else if last != nil {
+                throw LibraryWriter.Conflict()
+            }
+        }
+        try last?.bundle?.check(in:root,beside:path)
+        if sameText {
+            try bundle?.check(in:root,beside:path)
+            try LibraryWriter.requireCurrentParent(root,path:path,matching:parent)
+            if !reserved { try reserveCopy(name,as:reservation,beside:path,in:parent) }
+        } else {
+            // Attachments were already published before the pending record was created.
+            if pending { try bundle?.check(in:root,beside:path) }
+            else if let bundle { try plan.attachments.publish(bundle,in:root,beside:path) }
+            try LibraryWriter.write(root,path:path,text:text,expected:previous) {
+                try Task.checkCancellation()
+                try last?.bundle?.check(in:root,beside:path)
+                try bundle?.check(in:root,beside:path)
+                try LibraryWriter.requireCurrentParent(root,path:path,matching:parent)
+                if pending {
+                    guard try LibraryWriter.read(parent,reservation,limit:255) == record else {
+                        throw LibraryWriter.Conflict()
+                    }
+                } else if !reserved {
+                    try reserveCopy(previous == nil ? intent : name,as:reservation,beside:path,in:parent)
+                    if previous == nil { try afterReservation() }
+                }
+                try Task.checkCancellation()
+            }
+        }
+        if pending || previous == nil {
+            guard try LibraryWriter.read(parent,name) == Data(text.utf8) else { throw LibraryWriter.Conflict() }
+            try bundle?.check(in:root,beside:path)
+            try reserveCopy(name,as:reservation,beside:path,in:parent,replacing:Data(intent.utf8))
+        }
+        let attachmentFingerprint = plan.attachments.fingerprint
+        book[fileKey] = .init(remote:plan.id,revision:plan.revision,content:textHash,bundle:bundle,
+                              attachmentFingerprint:attachmentFingerprint)
+        if !separateCopy {
+            book[digest([account,"local:"+path])] = .init(remote:plan.id,revision:plan.revision,content:"",
+                                                          attachmentFingerprint:attachmentFingerprint)
+        }
+        let folder = bundle.map {
+            root.folder.appendingPathComponent(path).deletingLastPathComponent().appendingPathComponent($0.folder)
+        }
+        return SavedDownload(path:path,attachmentFolder:folder)
     }
 
     func send(_ article:Article) async throws -> ServiceConnection.Revision {
-        let body = article.sections.joined(separator:"\n\n")
-        let binding = digest([account,article.id])
+        try await send(Outgoing(article),attachments:.empty)
+    }
+
+    func send(_ plan: Outgoing, attachments: ServiceAttachments = .empty,
+              replacingAttachments: Bool = false) async throws -> ServiceConnection.Revision {
+        guard !plan.body.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, !plan.body.contains("\0"),
+              !plan.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+            throw LibraryWriter.Failure("发送需要标题和正文。")
+        }
+        let binding = digest([account,plan.id])
         let receipt = book[binding]
         let key = receipt?.remote ?? binding
         let base = receipt?.revision ?? 0
-        let content = digest([article.title,body])
+        let expectedAttachments = attachments.items.isEmpty
+            ? receipt?.attachmentFingerprint ?? ServiceAttachments.empty.fingerprint
+            : attachments.fingerprint
+        var fields = [plan.title,plan.body]
+        if !attachments.items.isEmpty { fields.append(attachments.fingerprint) }
+        let content = digest(fields)
         if receipt?.content == content {
-            let actual = try await link.api.read(key)
-            guard actual.rev == base, actual.body == body, actual.title == article.title else {
-                throw ServiceConnection.Failure(code:409)
-            }
+            try await verifySend(plan,attachmentFingerprint:expectedAttachments,id:key,revision:base)
             return .init(id:key,rev:base)
         }
+        if base > 0, !attachments.items.isEmpty, !replacingAttachments {
+            let current = try await link.api.read(key)
+            guard current.owner == link.info.member else { throw ServiceConnection.Failure(code:403) }
+            guard current.rev >= base else { throw ServiceConnection.Failure(code:409) }
+            let difference = current.rev - base
+            guard difference == 0 || difference == 1 else { throw ServiceConnection.Failure(code:409) }
+            if difference == 0 {
+                guard let wire = current.attachments else { throw ServiceConnection.Failure(code:409) }
+                let previous = try ServiceAttachments(received:wire)
+                guard receipt?.attachmentFingerprint == previous.fingerprint else {
+                    throw ServiceConnection.Failure(code:409)
+                }
+                let selected = Dictionary(uniqueKeysWithValues:attachments.items.map { ($0.id,$0.sha256) })
+                guard previous.items.allSatisfy({ selected[$0.id] == $0.sha256 }) else {
+                    throw LibraryWriter.Failure("此次发送会移除或替换远端现有附件。请补齐原附件，或在预览中确认替换。")
+                }
+            }
+            // At base + 1 the put can only replay its original request or fail the revision check.
+        }
         let request = digest([key,String(base),content])
-        let revision = try await link.api.save(id:key,base:base,title:article.title,body:body,request:request)
-        let actual = try await link.api.read(key)
-        guard actual.rev == revision.rev, actual.body == body, actual.title == article.title else {
+        let revision = try await link.api.save(id:key,base:base,title:plan.title,body:plan.body,
+                                               request:request,attachments:attachments)
+        guard revision.id == key, revision.rev > base, revision.rev - base == 1 else {
             throw ServiceConnection.Failure(code:409)
         }
-        book[binding] = .init(remote:key,revision:revision.rev,content:content)
+        try await verifySend(plan,attachmentFingerprint:expectedAttachments,id:key,revision:revision.rev)
+        if let latest = book[binding], latest.revision > revision.rev {
+            throw ServiceConnection.Failure(code:409)
+        }
+        book[binding] = .init(remote:key,revision:revision.rev,content:content,attachmentFingerprint:expectedAttachments)
         return revision
+    }
+
+    private func verifySend(_ plan: Outgoing, attachmentFingerprint: String, id: String, revision: Int) async throws {
+        let actual = try await link.api.read(id)
+        guard actual.owner == link.info.member, actual.rev == revision,
+              actual.body?.utf8.elementsEqual(plan.body.utf8) == true, actual.title.utf8.elementsEqual(plan.title.utf8),
+              let wire = actual.attachments
+        else { throw ServiceConnection.Failure(code:409) }
+        let returned = try ServiceAttachments(received:wire)
+        guard returned.fingerprint == attachmentFingerprint else { throw ServiceConnection.Failure(code:409) }
+    }
+}
+
+extension LibraryWriter {
+    static func readableMarkdownName(_ title: String, identity: String) -> String {
+        let unsafe = CharacterSet.controlCharacters.union(.init(charactersIn:"/\\:*?\"<>|"))
+        let clean = title.decomposedStringWithCanonicalMapping.components(separatedBy:unsafe)
+            .joined(separator:" ").split(whereSeparator:\.isWhitespace).joined(separator:" ")
+        let visible = clean.drop(while:{ $0 == "." || $0 == " " })
+        let suffix = " - " + identity + ".md"
+        var bytes = 0
+        let stem = visible.prefix { character in
+            bytes += String(character).utf8.count
+            return bytes <= 255 - suffix.utf8.count
+        }.trimmingCharacters(in:.whitespacesAndNewlines)
+        return (stem.isEmpty ? "未命名" : stem) + suffix
     }
 }
 
@@ -110,25 +396,71 @@ extension ServiceLink {
 
 extension ServiceSync {
     /// Admit results only for a verified job. A legacy manuscript always wins.
-    func importEpisode(_ job:ServiceConnection.Job, title:String, kind:String) async throws -> LocalLibrary {
+    func importEpisode(_ job:ServiceConnection.Job, title:String, kind:String, feed:Subscription?=nil, published:String="",
+                       authorized: @MainActor () -> Bool = { true }) async throws -> LocalLibrary {
         guard job.state == "done", let video = job.video, EpisodeIndex.video(video) == video,
               let summary = job.summary, !summary.isEmpty, let transcript = job.transcript, !transcript.isEmpty,
               let source = job.source, ["youtube","local_asr"].contains(source) else {
             throw LibraryIssue.noReadableFiles
         }
+        let fd=open(library.location.folder.path,O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+        guard fd>=0 else {throw LibraryIssue.changed}
+        defer {close(fd)}
+        var identity=stat()
+        guard fstat(fd,&identity)==0,UInt64(identity.st_ino)==library.location.inode else {throw LibraryIssue.changed}
+        guard flock(fd,LOCK_EX | LOCK_NB)==0 else {throw LibraryWriter.Failure("资料库正在更新，请稍后重试。")}
         let fresh = try await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:library)
-        guard EpisodeIndex(fresh).videos[video] == nil else {
-            throw LibraryWriter.Failure("本机已有这期节目，已保留原稿。")
+        let category = kind == "会议" ? "会议":"播客"
+        let subscription=feed ?? Subscription(title:link.name,kind:category,url:URL(string:"https://www.youtube.com")!)
+        let url = "https://www.youtube.com/watch?v=" + video
+        let entry=FeedParser.Entry(title:title,link:url,key:"yt:video:"+video,published:published)
+        let index=EpisodeIndex(fresh)
+        let saved = index.savedPath(entry,feed:subscription,library:fresh)
+        if index.known(entry,feed:subscription) || saved != nil {
+            let duplicate = LibraryWriter.Failure("本机已有这期节目，已保留原稿。")
+            let key = entry.identityHash(subscription)
+            let matches = fresh.articles.filter { $0.meta.feedID == key }
+            guard let original = try job.originalTranscript(), matches.count == 1,
+                  let path = saved, index.videos[video] == path,
+                  let snapshot = matches[0].originals[path],
+                  MarkdownIdentity(snapshot).id != nil,
+                  TranscriptEvidence.reference(snapshot) == original.link,
+                  let target = LibraryAsset.resolve(original.link,from:path),
+                  fresh.asset(target) == nil else { throw duplicate }
+
+            // Index matches alone can include legacy URLs or filename guesses.
+            let header = snapshot.split(omittingEmptySubsequences:false,whereSeparator:{ $0.isNewline })
+                .dropFirst().prefix { $0 != "---" }
+            for (field,value) in [("spark_video",video),("spark_subscription_key",key),
+                                  ("spark_text_source",source),("url","\""+url+"\"")] {
+                let lines = header.filter { line in
+                    line.prefix { $0 != ":" }.trimmingCharacters(in:.whitespaces) == field
+                }
+                guard lines.count == 1, lines.first == Substring(field+": "+value) else { throw duplicate }
+            }
+            try Task.checkCancellation()
+            guard authorized() else { throw CancellationError() }
+            let current = try LibraryWriter.latest(fresh.location,path:path)
+            guard current.utf8.elementsEqual(snapshot.utf8) else { throw LibraryIssue.changed }
+            try original.store(beside:path,in:fresh)
+            guard authorized() else { throw CancellationError() }
+            return try await LocalLibrary.load(LocalLibrary.scan(fresh.location),replacing:fresh)
         }
         let safeTitle = title.components(separatedBy:.newlines).joined(separator:" ")
-        let category = kind == "会议" ? "会议":"播客"
-        let path = fresh.prefix + category + "/" + LibraryWriter.hash("youtube:" + video) + ".md"
-        let url = "https://www.youtube.com/watch?v=" + video
+        let path = subscription.archivePath(fresh,title:safeTitle,published:published,identity:entry.identity)
         let body = "## 内容摘要（" + link.name + "）\n\n" + summary + "\n\n## 整理稿\n\n" + transcript
-        let raw = LibraryWriter.document(safeTitle,kind:category,source:link.name,body:body,link:url)
-        let text = "---\nspark_subtitles: true\nspark_summary: complete\nspark_text_source: " + source + "\n" + raw.dropFirst(4)
+        let original = try job.originalTranscript()
+        let raw = LibraryWriter.document(safeTitle,kind:subscription.archiveCategory,source:subscription.title,
+                                         body:body,link:url,published:published,transcript:original?.link)
+        let text = "---\nspark_video: " + video + "\n" + entry.identityField(subscription) + subscription.groupField
+            + "spark_subtitles: true\nspark_summary: complete\nspark_text_source: " + source + "\n" + raw.dropFirst(4)
         try Task.checkCancellation()
-        try LibraryWriter.write(fresh.location,path:path,text:text)
+        guard authorized() else {throw CancellationError()}
+        try LibraryWriter.write(fresh.location,path:path,text:text) {
+            try original?.store(beside:path,in:fresh)
+            try Task.checkCancellation()
+            guard authorized() else {throw CancellationError()}
+        }
         return try await LocalLibrary.load(LocalLibrary.scan(fresh.location),replacing:fresh)
     }
 }

@@ -1,0 +1,51 @@
+import Testing
+import SwiftUI
+import AppKit
+@testable import SparkMac
+
+@MainActor struct PaletteTests {
+    @Test func migrateAndRestore() throws {
+        let key = "spark.palette.tests." + UUID().uuidString
+        let store = try #require(UserDefaults(suiteName: key))
+        defer { store.removePersistentDomain(forName: key) }
+        store.set(true, forKey: "demo.green")
+        let prefs = ReaderPreferences(defaults: store)
+        #expect(prefs.palette == .pine)
+        #expect(AppPalette.allCases.map(\.title) == ["云卷天青","松风白露","星河入海","雨过山林"])
+        for p in AppPalette.allCases {
+            prefs.palette = p
+            #expect(ReaderPreferences(defaults: store).palette == p)
+            #expect(ReaderSurface.paper("跟随", night: false, palette: p) == p.hex(p.paper))
+            #expect(ReaderSurface.paper("云舞白", night: false, palette: p) == "#F0EEE9")
+            #expect(ThemeArtwork.images[p]?.isValid == true)
+        }
+    }
+
+    @Test func briefRows() {
+        var article = Article.samples[0]
+        article.sections = ["## 用电", "**原文要点：** 需等待并网。", "## 设备", "- 来源：[资料](a.md)"]
+        let rows = article.todayLines(headings: ["用电", "设备"])
+        #expect(rows.map(\.text) == ["需等待并网。", ""])
+        #expect(article.todayLines(headings: []).first?.topic == article.title)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_PALETTE_DIR"] != nil))
+    func snapshots() async throws {
+        _ = NSApplication.shared
+        let dir = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["SPARK_PALETTE_DIR"]))
+        let old = PaletteSelection.app.value
+        defer { PaletteSelection.app.value = old }
+        let prefs = ReaderPreferences(defaults: nil, selection: .app)
+        let ws = Workspace()
+        for palette in AppPalette.allCases {
+            prefs.palette = palette
+            try await ShelfTests().capture(WorkspaceView(workspace: ws).environment(prefs),
+                CGSize(width: 1260, height: 820), dir, palette.title)
+        }
+        ws.todayCategory = "播客"
+        try await ShelfTests().capture(WorkspaceView(workspace: ws).environment(prefs),
+            CGSize(width: 920, height: 760), dir, "窄窗口")
+        try await ShelfTests().capture(ProfileAppearancePanel(canPreview: true, preview: {}).environment(prefs),
+            CGSize(width: 450, height: 440), dir, "外观")
+    }
+}

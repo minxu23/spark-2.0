@@ -22,15 +22,19 @@ import Testing
   #expect(old.contains("待核对"))
  }
  @Test func payloadCitation() async throws {
-  let (_,lib,_)=try await RoundOne().fixture()
-  let ws=Workspace(local:lib,defaults:nil)
-  var items=[Article]()
-  for i in 1...8 {
+  let location=try LibraryLocation(WorkflowTests().root())
+  let paths=(1...8).map { "Spark/论文/doc\($0).md" }
+  for (index,path) in paths.enumerated() {
+   let i=index+1
    let title=String(repeating:"A",count:138)+String(i)
    let summary=String(repeating:"B",count:200)
    let section=String(repeating:"C",count:1849)
-   items.append(Article(id:"doc\(i)",kind:"论文",source:"test",title:title,summary:summary,sections:[section]))
+   let document=LibraryWriter.document(title,kind:"论文",source:"test",body:section)
+   try LibraryWriter.write(location,path:path,text:"---\ntldr: \(summary)\n"+document.dropFirst(4))
   }
+  let lib=try await LocalLibrary.load(LocalLibrary.scan(location))
+  let ws=Workspace(local:lib,defaults:nil)
+  let items=try paths.map { path in try #require(lib.records[path]?.article) }
   var sent=false
   let question=String(repeating:"q",count:7500)+"\n历史对话（仅供理解问题）\n"+String(repeating:"h",count:8900)
   let answer=try await ReviewAgent.answer(question,workspace:ws,selection:items,progress:{_ in}) { q,c in

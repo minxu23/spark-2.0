@@ -188,23 +188,23 @@ struct ShelfFilters:View {
                 Picker("研究主题",selection:$draft.group) {
                     Text("全部").tag("")
                     ForEach(orderedUnique(all.map(\.shelfSubject)),id:\.self) { Text($0) }
-                }
+                }.secondaryPicker()
                 Picker("发表年份",selection:$draft.year) {
                     Text("全部").tag("")
                     ForEach(orderedUnique(all.map(\.meta.year)).sorted(by:>),id:\.self) { Text($0) }
-                }
+                }.secondaryPicker()
                 Picker("期刊与会议",selection:$draft.venue) {
                     Text("全部").tag("")
                     ForEach(orderedUnique(all.map(\.meta.venue)).sorted(),id:\.self) { Text($0) }
-                }
+                }.secondaryPicker()
             }
             Picker("阅读状态",selection:$draft.status) {
                 Text("全部").tag("")
                 ForEach(["未读","已读","有笔记"],id:\.self) { Text($0) }
-            }
+            }.secondaryPicker()
             if !ws.isLocal {
-                Picker("位置",selection:$place) { ForEach(["全部"]+Article.places,id:\.self){ Text($0) } }
-                Picker("归属",selection:$owner) { ForEach(["全部","仅自己","与我共享","公共订阅"],id:\.self){ Text($0) } }
+                Picker("位置",selection:$place) { ForEach(["全部"]+Article.places,id:\.self){ Text($0) } }.secondaryPicker()
+                Picker("归属",selection:$owner) { ForEach(["全部","仅自己","与我共享","公共订阅"],id:\.self){ Text($0) } }.secondaryPicker()
             }
             HStack {
                 Button("重置条件") {

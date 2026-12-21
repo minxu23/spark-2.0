@@ -1,0 +1,136 @@
+import Foundation
+import SparkIngestion
+
+struct ContentProcessing {
+    struct Reply: Decodable { let text: String }
+
+    static func cloudText(_ target: ModelConnection, approval: ModelConnection?,
+                          instruction: String, part: String,
+                          check: @MainActor @Sendable () throws -> Void,
+                          send: (@Sendable (String,String) async throws -> String)? = nil) async throws -> String {
+        guard target == approval, target.provider != .local, target.podcast, !target.model.isEmpty else {
+            throw LibraryWriter.Failure("模型已变化，请重新确认。")
+        }
+        try Task.checkCancellation()
+        try await check()
+        let prompt = instruction + #" 返回 {"text":"结果"}。"#
+        let raw: String
+        if let send { raw = try await send(prompt,part) }
+        else { raw = try await target.generateJSON(prompt,part) }
+        try Task.checkCancellation()
+        try await check()
+        let text = try JSONDecoder().decode(Reply.self,from:Data(raw.utf8)).text
+            .split(whereSeparator: \.isWhitespace).joined(separator:" ")
+        guard !text.isEmpty else { throw LibraryIssue.noReadableFiles }
+        return text
+    }
+
+    static func summarize(_ notes: EpisodeNotes, target: ModelConnection, approval: ModelConnection?,
+                          progress: @MainActor @Sendable (String) -> Void,
+                          check: @MainActor @Sendable () throws -> Void) async throws -> String {
+        func instruction(_ final: Bool) -> String {
+            final ? "用简体中文写一段不超过 260 字的摘要，交代核心结论、方法、关键证据及局限，忠于原文。" :
+                "用简体中文提取本段观点和证据，保留专名和关键数字，限 180 字。"
+        }
+        if target.provider == .local {
+            guard approval == nil else { throw LibraryIssue.changed }
+            return try await notes.processLocal(model:target.model) { generate in
+                try await EpisodeService.summarize(notes.paragraphs,progress:progress) { part,final in
+                    try await check()
+                    return try await generate(instruction(final),part)
+                }
+            }
+        }
+        return try await EpisodeService.summarize(notes.paragraphs,progress:progress) { part,final in
+            try await cloudText(target,approval:approval,instruction:instruction(final),part:part,check:check)
+        }
+    }
+
+    struct Document {
+        let path: String
+        let original: String
+        let body: String
+        private let fields: [String]
+
+        init(path: String, original: String) throws {
+            guard path.hasSuffix(".md"), !original.contains("\r"), !original.hasPrefix("\u{FEFF}"), !original.contains("%%"),
+                  !original.contains("<!--"), !original.contains("[^note-"), !original.contains("==") else {
+                throw LibraryIssue.changed
+            }
+            self.path = path
+            self.original = original
+            if original.hasPrefix("---\n") {
+                guard let end = original.range(of:"\n---\n")
+                else { throw LibraryIssue.changed }
+                let metadata = String(original[..<end.lowerBound].dropFirst(4))
+                fields = metadata.isEmpty ? [] : metadata.components(separatedBy:"\n")
+                body = String(original[end.upperBound...])
+            } else {
+                fields = []
+                body = original
+            }
+            // Replace only an unambiguous, single-line scalar.
+            for (index, field) in fields.enumerated() where field.hasPrefix("tldr:") {
+                let value = field.dropFirst(5).trimmingCharacters(in:.whitespaces)
+                guard !value.isEmpty, !value.hasPrefix("'"), !value.hasPrefix("&"),
+                      !value.hasPrefix("*"), !value.hasPrefix("["), !value.hasPrefix("{"),
+                      !value.hasPrefix("#"),
+                      !value.hasPrefix("\"") || (try? JSONDecoder().decode(String.self,from:Data(value.utf8))) != nil,
+                      fields.dropFirst(index + 1).first(where:{ !$0.isEmpty })?.first?.isWhitespace != true
+                else { throw LibraryIssue.changed }
+            }
+            let summaries = fields.filter { $0.hasPrefix("tldr:") }
+            guard summaries.count <= 1, !fields.contains("spark_summary: pending"),
+                  !fields.contains(where: { $0.hasPrefix("spark_subtitles:") }),
+                  body.split(separator:"\n").contains(where:{ !$0.hasPrefix("#") && !$0.trimmingCharacters(in:.whitespaces).isEmpty }),
+                  summaries.allSatisfy({ !$0.contains("|") && !$0.contains(">") && $0 != "tldr:" })
+            else { throw LibraryIssue.changed }
+        }
+
+        init(_ article: Article) throws {
+            guard article.kind != "播客", !article.hasNotes, article.excerpts.isEmpty,
+                  article.legacyEntry == nil, article.originals.count == 1, let item = article.originals.first
+            else { throw LibraryIssue.changed }
+            try self.init(path:item.key,original:item.value)
+        }
+
+        func updated(_ summary: String) throws -> String {
+            let line = summary.split(whereSeparator:\.isWhitespace).joined(separator:" ")
+            guard !line.isEmpty else { throw LibraryIssue.noReadableFiles }
+            let value = "tldr: " + String(decoding:try JSONEncoder().encode(String(line.prefix(280))),as:UTF8.self)
+            var header = fields
+            if let i = header.firstIndex(where:{ $0.hasPrefix("tldr:") }) { header[i] = value }
+            else { header.append(value) }
+            return "---\n" + header.joined(separator:"\n") + "\n---\n" + body
+        }
+    }
+}
+
+extension LibraryJobs {
+    func rewriteSummary(_ article: Article, workspace: Workspace, approval: ModelConnection?) {
+        guard !busy, let library = workspace.local, accepts(library.location) else { return }
+        let selected = target(.quality)
+        busy = true
+        task = Task {
+            defer { busy = false; importProgress = ""; task = nil }
+            do {
+                let doc = try ContentProcessing.Document(article)
+                let check: @MainActor @Sendable () throws -> Void = { [self] in
+                    try Task.checkCancellation()
+                    guard target(.quality) == selected, workspace.local?.generation == library.generation,
+                          try LibraryWriter.latest(library.location,path:doc.path).utf8.elementsEqual(doc.original.utf8)
+                    else { throw LibraryIssue.changed }
+                    try checkPodcastWrite(workspace,location:library.location,path:doc.path)
+                }
+                try check()
+                let summary = try await ContentProcessing.summarize(EpisodeNotes(doc.body),target:selected,
+                    approval:approval,progress:{ [self] in importProgress = $0 },check:check)
+                try check()
+                try LibraryWriter.write(library.location,path:doc.path,text:doc.updated(summary),expected:doc.original)
+                importSummary = "已重写摘要"
+                let fresh = try await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:library)
+                if workspace.jobs === self, workspace.local?.generation == library.generation { workspace.reload(fresh) }
+            } catch { importSummary = Task.isCancelled ? "已取消" : "重写摘要失败，请检查模型、资料或批注是否变化。" }
+        }
+    }
+}

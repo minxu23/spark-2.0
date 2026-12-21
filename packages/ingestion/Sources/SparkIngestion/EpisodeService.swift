@@ -2,7 +2,8 @@ import Foundation
 
 /// Transport failures and malformed tracks must never trigger media downloads.
 public struct NoCaptionTracks: LocalizedError {
-    public init() {}
+    public let videoDuration: Int?
+    public init(videoDuration:Int? = nil) { self.videoDuration = videoDuration }
     public var errorDescription: String? { "平台确认没有字幕。可选择「无字幕时转写」在本机处理。" }
 }
 
@@ -14,11 +15,17 @@ public enum EpisodeService {
     }
 
     public static func acquire(_ url: URL, allowAudio: Bool,
+        cachedASR: String? = nil,
         subtitles: @Sendable (URL) async throws -> String,
         transcribe: @Sendable (URL) async throws -> String,
         progress: @MainActor @Sendable (String) -> Void
     ) async throws -> Transcript {
         try Task.checkCancellation()
+        if allowAudio, let cachedASR, !cachedASR.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+            await progress("复用已核验的本机转写")
+            try Task.checkCancellation()
+            return Transcript(source:.local_asr,text:cachedASR)
+        }
         await progress("正在核对并下载字幕")
         let result: Transcript
         do {

@@ -1,44 +1,96 @@
 import AppKit
+import Darwin
 import ServiceManagement
 
 @MainActor enum BackgroundRefresh {
     static let service = SMAppService.agent(plistName: "local.spark2.refresh.plist")
     static let key = "spark2.background.library"
-    static func target(_ defaults: UserDefaults) -> LibraryLocation? {
-        guard let data = defaults.data(forKey:key) else { return nil }
-        return try? JSONDecoder().decode(LibraryLocation.self, from:data)
+
+    struct Authorization: Codable, Equatable, Sendable {
+        let location: LibraryLocation
+        let generation: UUID?
     }
+
+    static func authorization(_ defaults: UserDefaults) -> Authorization? {
+        guard let data = defaults.data(forKey:key) else { return nil }
+        let decoder = JSONDecoder()
+        if let current = try? decoder.decode(Authorization.self, from:data), current.generation != nil {
+            return current
+        }
+        // Older releases stored only the location. Keep that grant until it is changed.
+        return (try? decoder.decode(LibraryLocation.self, from:data)).map {
+            Authorization(location:$0,generation:nil)
+        }
+    }
+
+    static func target(_ defaults: UserDefaults) -> LibraryLocation? {
+        authorization(defaults)?.location
+    }
+
+    static func isCurrent(_ grant:Authorization,defaults:UserDefaults) -> Bool {
+        // The app and its launch agent have separate preference caches.
+        defaults.synchronize() && authorization(defaults) == grant
+    }
+
     static func configure(_ enabled: Bool, library: LibraryLocation) throws {
         try configure(enabled,library:library,defaults:.standard) { register in
             if register {
                 if service.status != .enabled && service.status != .requiresApproval { try service.register() }
-            } else if service.status != .notRegistered { try service.unregister() }
+            } else if service.status != .notRegistered && service.status != .notFound {
+                try service.unregister()
+            }
         }
     }
 
     static func configure(_ enabled: Bool, library: LibraryLocation, defaults: UserDefaults,
                           changeRegistration: (Bool) throws -> Void) throws {
         if enabled {
-            let data = try JSONEncoder().encode(library)
-            try changeRegistration(true)
+            let data = try JSONEncoder().encode(Authorization(location:library,generation:UUID()))
+            let previous = defaults.data(forKey:key)
             defaults.set(data, forKey:key)
+            do {
+                // RunAtLoad can start the worker as soon as registration succeeds.
+                guard defaults.synchronize() else { throw CocoaError(.fileWriteUnknown) }
+                try changeRegistration(true)
+            } catch {
+                defaults.set(previous, forKey:key)
+                _ = defaults.synchronize()
+                throw error
+            }
         } else {
             defaults.removeObject(forKey:key)
+            let saved = defaults.synchronize()
             try changeRegistration(false)
+            guard saved else { throw CocoaError(.fileWriteUnknown) }
         }
     }
 
-    static func run(_ defaults:UserDefaults, scheduledAt:Date?=nil, update: (@Sendable (Subscription,LocalLibrary) async throws -> Int)? = nil) async {
-        guard let location = target(defaults) else { return }
-        let jobs = LibraryJobs(location,defaults:defaults)
+    static func runUntilStopped(_ operation: @escaping @MainActor @Sendable () async -> Void) async {
+        let previous = signal(SIGTERM,SIG_IGN)
+        let work = Task { await operation() }
+        let stop = DispatchSource.makeSignalSource(signal:SIGTERM)
+        stop.setEventHandler { @Sendable in work.cancel() }
+        stop.activate()
+        defer {
+            _ = signal(SIGTERM,previous)
+            stop.cancel()
+        }
+        await withTaskCancellationHandler {
+            await work.value
+        } onCancel: {
+            work.cancel()
+        }
+    }
+
+    static func run(_ defaults:UserDefaults, scheduledAt:Date?=nil,
+                    update: (@Sendable (Subscription,LocalLibrary) async throws -> Int)? = nil,
+                    read:@Sendable (Subscription,LocalLibrary) async throws -> [FeedParser.Entry] = FeedSource.entries) async {
+        guard !Task.isCancelled, defaults.synchronize(), let grant = authorization(defaults) else { return }
+        let jobs = LibraryJobs(grant.location,defaults:defaults)
         let feeds = jobs.subscriptions.filter(\.automatic)
         guard jobs.daily || jobs.weekly || jobs.autoTranscribe || !feeds.isEmpty else { return }
-        do {
-            let lib = try await LocalLibrary.load(LocalLibrary.scan(location))
-            guard target(defaults) == location else { return }
-            await jobs.perform(feeds,library:lib,media:nil,automatic:true,scheduledAt:scheduledAt,update:update)
-        } catch { jobs.log = ["后台无法打开已授权的资料库，请检查路径和权限。"] }
-        jobs.saveStatus()
+        await jobs.perform(feeds,library:nil,media:nil,automatic:true,scheduledAt:scheduledAt,
+                           grant:grant,update:update,read:read)
     }
 }
 
@@ -47,7 +99,7 @@ import ServiceManagement
         if CommandLine.arguments.dropFirst().first == "--episode-worker" {
             await EpisodeWorker.run()
         } else if CommandLine.arguments.contains("--refresh-subscriptions") {
-            await BackgroundRefresh.run(.standard)
+            await BackgroundRefresh.runUntilStopped { await BackgroundRefresh.run(.standard) }
         } else { SparkMacApp.main() }
     }
 }

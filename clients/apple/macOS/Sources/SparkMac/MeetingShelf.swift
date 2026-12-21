@@ -3,11 +3,47 @@ import SwiftUI
 struct Meeting: Identifiable {
     let id: String
     let articles: [Article]
-    static func name(_ article:Article) -> String {
-        let bits = article.source.split(separator:"/")
-        if let index = bits.firstIndex(of:"会议"), index+1 < bits.count { return String(bits[index+1]) }
-        return article.source
+    struct Classification {
+        let name: String
+        let series: String
+        let year: String
+        let track: String
+
+        init(_ article: Article) {
+            // Legacy imports may keep only the track in source.
+            func folders(_ path: String, file: Bool) -> [String]? {
+                var parts = path.split(separator: "/").map(String.init)
+                if file && !parts.isEmpty { parts.removeLast() }
+                guard let root = parts.firstIndex(of: "会议") else { return nil }
+                var result = Array(parts.dropFirst(root + 1))
+                if let last = result.last, ["speech", "transcripts"].contains(last) { result.removeLast() }
+                return result.isEmpty ? nil : result
+            }
+            let local = article.id.hasPrefix("local:") ? String(article.id.dropFirst(6)) : article.id
+            var parts = article.documents.lazy.compactMap { folders($0.path, file: true) }.first
+                ?? folders(local, file: true) ?? folders(article.source, file: false) ?? [article.source]
+            let yearOnly = /(?:19|20)[0-9]{2}年?/
+            var raw = parts.removeFirst()
+            var directoryYear = ""
+            if raw.wholeMatch(of: yearOnly) != nil && !parts.isEmpty {
+                directoryYear = String(raw.prefix(4))
+                raw = parts.removeFirst()
+            } else if let next = parts.first, next.wholeMatch(of: yearOnly) != nil {
+                directoryYear = String(parts.removeFirst().prefix(4))
+            }
+            let token = /(?:^|[ _·(（-])((?:19|20)[0-9]{2})年?(?![0-9])/
+            let embedded = raw.firstMatch(of: token)
+            let clean = raw.replacing(token, with: " ").trimmingCharacters(in: CharacterSet(charactersIn: " ·-_/()（）"))
+            year = embedded.map { String($0.1) } ?? (directoryYear.isEmpty ? article.meta.year : directoryYear)
+            name = directoryYear.isEmpty || embedded != nil ? raw : raw + " " + directoryYear
+            track = parts.first ?? ""
+            let declared = article.meta.series
+            series = declared.isEmpty || parts.contains(declared) || declared == raw
+                ? (clean.isEmpty ? raw : clean) : declared
+        }
     }
+
+    static func name(_ article: Article) -> String { article.edition }
     static func grouped(_ items:[Article]) -> [Meeting] {
         let groups = Dictionary(grouping:items.filter { $0.kind == "会议" },by:name)
         var seen = Set<String>()
@@ -18,20 +54,17 @@ struct Meeting: Identifiable {
             return Meeting(id:id,articles:groups[id] ?? [])
         }
     }
-    var year:String {
-        if let year = id.firstMatch(of:/\b(20\d\d)\b/) { return String(year.1) }
-        if let date = articles.first?.modified { return String(Calendar.current.component(.year,from:date)) }
-        return articles.first?.id == "grid" ? "2026" : ""
-    }
-    var lines:String {
-        let clean = id.replacing(/\b20\d\d\b/,with:"").trimmingCharacters(in:.whitespaces)
-        let words = clean.split(separator:" ",maxSplits:2)
-        return words.isEmpty ? id : words.joined(separator:"\n")
+    var year: String { articles.first?.eventYear ?? "" }
+    private var series: String { articles.first?.seriesName ?? id }
+    var lines: String {
+        let words = series.split(separator: " ", maxSplits: 2)
+        return words.isEmpty ? series : words.joined(separator: "\n")
     }
     var color:Color {
         let colors:[UInt32] = [0x315867,0x814A3D,0x315F52,0x66638A,0x4A474B,0xA9582D,0x40506A,0x39625E,0x774962,0x665D3B]
         let fixed = ["OCP":0,"All-In":1,"Agentic":2,"AI":3,"Frontier":4,"YC":5,"Mistral":6,"Open":7,"Design":8,"Future":9]
-        let index = fixed[String(id.prefix { $0 != " " })] ?? id.utf8.reduce(0) { ($0*31 + Int($1)) % colors.count }
+        let title = series
+        let index = fixed[String(title.prefix { $0 != " " })] ?? title.utf8.reduce(0) { ($0*31 + Int($1)) % colors.count }
         let hex = colors[index]
         return Color(red:Double(hex>>16)/255,green:Double(hex>>8 & 255)/255,blue:Double(hex & 255)/255)
     }

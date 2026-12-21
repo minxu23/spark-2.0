@@ -1,18 +1,26 @@
 import SwiftUI
 
+extension Workspace {
+    func resumePodcastReading(_ article: Article) {
+        // The local reader restores the full saved spot, including the edition and block offset.
+        open(article)
+    }
+}
+
 extension ShelfPage {
     func podcasts(_ items:[Article],_ all:[Article])->some View {
         let groups = Dictionary(grouping:all,by:\.showName)
         let topics = topicsForShelf(all)
         let names = orderedUnique(items.map(\.showName))
         let resume = view.mode=="首页" && !view.filtered && ws.shelfQuery.isEmpty
-        let active = resume ? catalog.featuredEpisode(items,library:ws.local,history:ws.recentlyRead,spots:ws.savedSpots) : nil
+        let lead = resume ? catalog.podcastLead(items,library:ws.local,history:ws.recentlyRead,spots:ws.savedSpots) : nil
         let selected = groups[view.source]?.first
-        let list = items.filter { $0.id != active?.id }
+        let list = items.filter { $0.id != lead?.article.id }
         let pins = (catalog.shows.isEmpty ? Array(names.prefix(4)) : catalog.shows).compactMap { groups[$0]?.first }
         return Group {
             if selected==nil && view.mode=="节目" {
                 scrolling {
+                    PodcastChapterBackfillEntry(workspace: ws)
                     HStack {
                         link("‹　返回单集"){change { $0.mode="首页" }}
                         Text("\(names.count) 档节目").font(.system(size:12)).foregroundStyle(Theme.muted)
@@ -30,6 +38,7 @@ extension ShelfPage {
                 }
             } else {
                 columns {
+                    PodcastChapterBackfillEntry(workspace: ws)
                     if let selected {
                         let on = catalog.shows.contains(selected.showName)
                         HStack {
@@ -47,9 +56,9 @@ extension ShelfPage {
                                 Text(selected.shelfSubject+"　·　共 \(groups[selected.showName]?.count ?? 0) 期").foregroundStyle(Theme.muted)
                             }
                         }.padding(.bottom,32)
-                    } else if let active {
-                        heading(active.track(ws.local) != nil ? (catalog.audio.active==active.id ? "接着听":"开始收听") : (ws.savedSpots[active.id]?.canResume != true ? "最新一期":"接着读")){MaterialButton(workspace:ws,article:active)}
-                        PodcastFeature(ws:ws,x:active,width:width).padding(.top,22).padding(.bottom,26)
+                    } else if let lead {
+                        heading(lead.heading) { MaterialButton(workspace:ws,article:lead.article) }
+                        podcastFeature(lead).padding(.top,22).padding(.bottom,26)
                     } else if !resume {
                         HStack {
                             link("‹　全部节目"){ws.resetFilters()}
@@ -57,7 +66,7 @@ extension ShelfPage {
                             choice("全部主题",topics,\.group)
                         }.padding(.bottom,18)
                     }
-                    if !list.isEmpty || active==nil {
+                    if !list.isEmpty || lead==nil {
                     heading(resume ? "最近更新" : "\(list.count) 期单集"){
                         if resume && width>=770 { link("全部单集"){change { $0.mode="单集" }} }
                         else { link("节目目录"){change { $0.source="";$0.mode="节目" };catalog.parent=nil} }
@@ -85,6 +94,35 @@ extension ShelfPage {
             }
         }
     }
+
+    @ViewBuilder private func podcastFeature(_ lead: ShelfCatalog.PodcastLead) -> some View {
+        if case .reading(let article) = lead {
+            let side = width < 770 ? 86.0 : min(184, max(128, (width + (width > 940 ? 212 : 176)) * 0.12))
+            HStack(spacing: width < 940 ? 16 : 25) {
+                Button { ws.resumePodcastReading(article) } label: {
+                    ShowArt(ws:ws,x:article).frame(width:side,height:side)
+                }.accessibilityLabel("继续阅读《\(article.title)》")
+                VStack(alignment:.leading, spacing:11) {
+                    Text(article.showName+"　·　"+article.dateLabel).font(.system(size:12)).foregroundStyle(Theme.muted)
+                    Button { ws.resumePodcastReading(article) } label: {
+                        Text(article.title).font(.system(size:min(29,max(20,(width+212)*0.018)),weight:.bold))
+                            .multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
+                    }
+                    if width >= 940 {
+                        Text(article.summary).font(.system(size:14)).foregroundStyle(Theme.muted).lineLimit(2)
+                    }
+                    Button { ws.resumePodcastReading(article) } label: {
+                        Label("继续阅读", systemImage:"text.alignleft")
+                            .font(.system(size:13,weight:.semibold))
+                            .foregroundStyle(prefs.accent)
+                    }.padding(.top,width >= 940 ? 19 : 14)
+                }
+            }
+        } else {
+            PodcastFeature(ws:ws,x:lead.article,width:width)
+        }
+    }
+
     func showTile(_ x:Article,_ count:Int)->some View {
         Button { catalog.drill(x.showName,workspace:ws) } label:{
             VStack(alignment:.leading,spacing:3) {
@@ -194,7 +232,10 @@ extension ShelfPage {
                         .foregroundStyle(view.mode==name ? prefs.accent:Theme.muted)
                         .frame(width:54,height:28)
                         .background(view.mode==name ? Theme.soft:Color.clear,in:.rect(cornerRadius:6))
+                        .contentShape(Rectangle())
                 }
+                .accessibilityIdentifier("meeting.mode." + name)
+                .accessibilityAddTraits(view.mode == name ? .isSelected : [])
             }
         }.padding(3).background(Theme.sidebar,in:.rect(cornerRadius:9))
     }
@@ -229,5 +270,39 @@ struct MeetingTile:View {
                 }.font(.system(size:12)).frame(height:18).foregroundStyle(Theme.muted)
             }.contentShape(Rectangle())
         }.onHover {hover=$0}.help(x.edition)
+    }
+}
+
+private struct PodcastChapterBackfillEntry: View {
+    let workspace: Workspace
+    @State private var showing = false
+
+    var body: some View {
+        if workspace.isLocal, workspace.jobs != nil {
+            ProfileRow(title: "补齐章节短标题", symbol: "list.bullet.indent", id: "shelf.chapterBackfill") {
+                showing = true
+            }
+            .padding(.bottom, 14)
+            .sheet(isPresented: $showing) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("补齐章节短标题").font(.title2.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        Button("关闭") { showing = false }
+                    }
+                    .buttonStyle(.automatic)
+                    .padding([.horizontal, .top], 20)
+                    ScrollView {
+                        ChapterBackfillView(workspace: workspace)
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 20)
+                    }
+                }
+                .frame(minWidth: 340, idealWidth: 620, minHeight: 320, idealHeight: 580)
+                .foregroundStyle(Theme.ink)
+                .background(Theme.paper)
+            }
+        }
     }
 }

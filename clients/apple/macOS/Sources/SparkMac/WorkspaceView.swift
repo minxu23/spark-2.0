@@ -1,11 +1,16 @@
+import AppKit
 import SwiftUI
 
 struct WorkspaceView: View {
     @Environment(ReaderPreferences.self) private var prefs
+    @Environment(\.isEnabled) private var isEnabled
     @State private var workspace: Workspace
+    @State private var relationIndex = ContentRelationIndex()
+    @State private var episodeMenu = EpisodeSupplementMenu()
 
     let session: LibrarySession?
-    init(workspace: Workspace = Workspace(), editingLayout: Bool = false, session: LibrarySession? = nil) {
+    init(workspace: Workspace = Workspace(), editingLayout: Bool = false, session: LibrarySession? = nil, initialManagement: ManagementRoute? = nil) {
+        _managementPath = State(initialValue: initialManagement.map { [$0] } ?? [])
         self.session = session
         _editingLayout = State(initialValue: editingLayout)
         _workspace = State(initialValue: workspace)
@@ -16,8 +21,14 @@ struct WorkspaceView: View {
     @State private var sourceQuery = ""
     @State private var showSidebar = true
     @State private var showSearch = false
-    @State private var places = false
     @State private var showServices = false
+    @State private var profilePanel: ProfilePanel?
+    @State private var pendingProfilePanel: ProfilePanel?
+    @State private var managementPath: [ManagementRoute] = []
+    @State private var profilePath: [ProfileDestination] = []
+    @State private var configurationReturn: ConfigurationReturn?
+    @State private var previewAppearanceAfterDismissal = false
+    @State private var chooseLibraryAfterDismissal = false
     @State private var searchServices = false
     @State private var listPosition: String?
     @State private var showCapture = false
@@ -26,10 +37,13 @@ struct WorkspaceView: View {
     @State private var textWidth: CGFloat = 666
     @State private var relatedHint = ""
     @State private var profileTrial = false
+    @State private var sampleReviewAnswers: [Bool: SampleReviewAnswer] = [:]
+    @State private var reviewPage = "问答"
+    @State private var showSampleReviewReports = false
 
     private func finishLayout() {
         editingLayout = false
-        if profileTrial { workspace.go(.profile) }
+        if profileTrial { workspace.back() }
         profileTrial = false
     }
 
@@ -38,7 +52,17 @@ struct WorkspaceView: View {
         return trimmed.isEmpty ? "Spark" : trimmed
     }
 
-    var body: some View {
+    private var offersAssistantShortcut: Bool {
+        workspace.selected != nil || workspace.route.space != .review
+    }
+
+    private var canOpenConfiguration: Bool {
+        isEnabled && session?.busy != true && profilePanel == nil && !showServices &&
+            !showSearch && !showCapture && !workspace.showTools && workspace.previewTitle == nil &&
+            workspace.catalog.audio.failure == nil
+    }
+
+    private var workspaceContent: some View {
         GeometryReader { geometry in
             let width = geometry.size.width
             let formatting = editingLayout && workspace.selected != nil
@@ -69,25 +93,40 @@ struct WorkspaceView: View {
                             }
                             if formatting {
                                 Divider()
-                                ReadingPanel(textWidth: textWidth, relatedHint: split && prefs.layout.related ? "分栏时隐藏推荐" : relatedHint, brief: article.id == "brief", done: finishLayout).frame(width: 324)
+                                ReadingPanel(textWidth: textWidth, relatedHint: split && prefs.layout.related ? "分栏时隐藏推荐" : relatedHint, brief: article.id == "brief", podcast: workspace.local != nil && article.kind == "播客", done: finishLayout).frame(width: 324)
                             } else if let inspector = workspace.route.inspector {
                                 Divider()
                                 inspectorPanel(inspector, article: article).frame(width: width >= 960 ? 284 : 240)
                             }
                         } else {
-                            page(wide: width >= 1050, compactReview: width <= 1000)
+                            page(wide: width >= 1050)
                         }
                     }
                     .frame(maxHeight: .infinity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-
+            .sheet(item: $profilePanel, onDismiss: profilePanelDidDismiss) { panel in
+                // Derive presentation size from the host, including on the first frame.
+                profilePresentation(panel, hostSize: geometry.size)
+            }
+            .sheet(isPresented:Binding(get:{ workspace.showTools },set:{ workspace.showTools = $0 })) {
+                if let jobs = workspace.jobs, let library = workspace.local {
+                    LibraryTools(workspace:workspace,library:library,jobs:jobs,tab:workspace.toolTab)
+                }
+            }
+            .environment(\.libraryToolsHostWidth, width)
         }
+    }
+
+    var body: some View {
+        workspaceContent
+        .environment(episodeMenu)
         .ignoresSafeArea(.container, edges: .top)
+        .safeAreaInset(edge: .bottom, spacing: 0) { episodeSupplementStatus }
         .safeAreaInset(edge:.bottom) {
             let audio = workspace.catalog.audio
-            if let id = audio.active, let item = workspace.articles.first(where:{$0.id==id}),
+            if workspace.selected?.kind != "播客", let id = audio.active, let item = workspace.articles.first(where:{$0.id==id}),
                workspace.selected != nil || workspace.libraryScope != "播客" || workspace.route.space != .library || workspace.catalog.view.filtered || workspace.catalog.view.mode != "首页" || !workspace.shelfQuery.isEmpty {
                 HStack(spacing:18) {
                     Text(item.title).lineLimit(1)
@@ -103,15 +142,26 @@ struct WorkspaceView: View {
         .background(Theme.paper)
         .foregroundStyle(Theme.ink)
         .tint(prefs.control)
+        .sheet(item: $episodeMenu.confirmation) { request in
+            VStack(alignment: .leading, spacing: 14) {
+                Text(request.rewrite ? "允许发送文章正文？" : "允许发送节目文稿？").font(.headline)
+                Text(request.title).fontWeight(.medium)
+                Text(request.disclosure).foregroundStyle(.secondary)
+                HStack {
+                    Spacer()
+                    Button("取消", role: .cancel) { episodeMenu.confirmation = nil }
+                        .keyboardShortcut(.cancelAction)
+                    Button(request.rewrite ? "发送并重写摘要" : "发送并\(request.action.title)") { episodeMenu.confirm(request, in: workspace) }
+                }
+            }
+            .padding(20)
+            .frame(width: 420, alignment: .leading)
+        }
+        .onChange(of: episodeMenu.running?.busy) { episodeMenu.finishIfIdle() }
         .sheet(isPresented: $showServices) { ServicePanel(workspace: workspace,initialTab:searchServices ? "统一搜索":"连接") }
         .onChange(of:showServices) { if !showServices { searchServices = false } }
         .sheet(isPresented: $showSearch) { searchSheet }
         .sheet(isPresented: $showCapture) { captureSheet }
-        .sheet(isPresented:Binding(get:{ workspace.showTools },set:{ workspace.showTools = $0 })) {
-            if let jobs = workspace.jobs, let library = workspace.local {
-                LibraryTools(workspace:workspace,library:library,jobs:jobs,tab:workspace.toolTab)
-            }
-        }
         .onDisappear { workspace.catalog.audio.close() }
         .task(id:ObjectIdentifier(workspace)) {
             guard let jobs = workspace.jobs else { return }
@@ -133,15 +183,22 @@ struct WorkspaceView: View {
             if let title = workspace.previewTitle { preview(title) }
         }
         .background {
+            if offersAssistantShortcut {
+                WorkspaceKeyEquivalents(
+                    assistantAction: openAssistant
+                ).frame(width: 1, height: 1).accessibilityHidden(true)
+            }
             ForEach(Array(Space.allCases.enumerated()), id: \.element) { index, space in
                 Button(space.rawValue) {
                     editingLayout = false
                     if space == .library { workspace.libraryScope = "全部"; workspace.resetFilters() }
+                    if space == .profile || space == .library { clearManagement() }
                     workspace.go(space)
                 }.keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
                     .hidden().accessibilityHidden(true)
             }
         }
+        .focusedSceneValue(\.openConfiguration, canOpenConfiguration ? ConfigurationAction(workspace:ObjectIdentifier(workspace), perform:openConfiguration) : nil)
         .onAppear {
             if ReaderPreferences.preview && !CommandLine.arguments.contains("--sample-shelves") && workspace.selected == nil {
                 workspace.open(workspace.evidence)
@@ -150,6 +207,10 @@ struct WorkspaceView: View {
         }
         .onChange(of: workspace.route) { _, route in
             if route.articleID == nil || route.inspector != nil { editingLayout = false }
+            if route.space != .profile {
+                configurationReturn = nil
+                clearManagement()
+            }
         }
         .onChange(of: editingLayout) { _, editing in
             if !editing { profileTrial = false }
@@ -158,7 +219,34 @@ struct WorkspaceView: View {
             if editingLayout { finishLayout() }
             else if workspace.focus { workspace.focus = false }
             else if let inspector = workspace.route.inspector { workspace.toggleInspector(inspector) }
-            else { workspace.back() }
+            else { goBack() }
+        }
+    }
+
+    @ViewBuilder private var episodeSupplementStatus: some View {
+        if episodeMenu.running != nil || episodeMenu.result != nil {
+            VStack(spacing: 0) {
+                Divider()
+                HStack(spacing: 10) {
+                    if let jobs = episodeMenu.running {
+                        ProgressView().controlSize(.small).accessibilityHidden(true)
+                        Text(episodeMenu.progressLabel)
+                        if !jobs.importProgress.isEmpty {
+                            Text(jobs.importProgress).foregroundStyle(.secondary)
+                        }
+                    } else if let result = episodeMenu.result {
+                        Text(result)
+                        Spacer()
+                        Button("关闭任务提示", systemImage: "xmark") { episodeMenu.result = nil }
+                            .labelStyle(.iconOnly).buttonStyle(.plain)
+                    }
+                }
+                .font(.callout)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 8)
+            }
+            .background(Theme.paper)
         }
     }
 
@@ -172,10 +260,10 @@ struct WorkspaceView: View {
             if !sidebarVisible {
                 Color.clear.frame(width: 68, height: 1).accessibilityHidden(true)
             }
-            if workspace.canGoBack || workspace.focus {
+            if configurationReturn != nil || workspace.canGoBack || workspace.focus || !managementPath.isEmpty || !profilePath.isEmpty {
                 toolbarButton("返回", symbol: "chevron.left") {
                     editingLayout = false
-                    workspace.back()
+                    goBack()
                 }
                     .keyboardShortcut("[", modifiers: .command)
             } else if width >= 960 {
@@ -202,12 +290,21 @@ struct WorkspaceView: View {
             } label: {
                 HStack(spacing: 8) {
                     ToolbarIcon(symbol: "books.vertical")
-                    Text(workspace.category ? "书架" : workspace.local?.location.folder.lastPathComponent ?? "全部资料").font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                    if let article = workspace.selected, article.kind == "播客" {
+                        HStack(spacing: 8) {
+                            Text("播客").fontWeight(.medium).fixedSize()
+                            Text("/").foregroundStyle(Theme.muted).accessibilityHidden(true)
+                            Text(article.source).lineLimit(1).truncationMode(.middle)
+                        }.font(.system(size: 13))
+                    } else {
+                        Text(workspace.category ? "书架" : workspace.local?.location.folder.lastPathComponent ?? "全部资料")
+                            .font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                    }
                 }.padding(.horizontal, 8).frame(height: 36).contentShape(Rectangle())
             }.help("打开统一书架")
             Spacer()
             if let article = workspace.selected {
-                if workspace.isLocal && workspace.bilingualArticleID == article.id {
+                if workspace.isLocal && workspace.bilingualArticleID == article.id && workspace.episodeLanguageID != article.id {
                     let language = Binding(get: { workspace.readingLanguage }, set: { workspace.readingLanguage = $0 })
                     ViewThatFits(in: .horizontal) {
                         ReadingLanguageControl(language: language)
@@ -215,13 +312,16 @@ struct WorkspaceView: View {
                             Text("中文").tag("zh")
                             Text("英文").tag("en")
                             Text("中英对照").tag("both")
-                        }.pickerStyle(.menu).labelsHidden().menuIndicator(.visible).tint(Theme.ink).fixedSize()
+                        }.secondaryPicker().pickerStyle(.menu).labelsHidden().menuIndicator(.visible).fixedSize()
                     }.buttonStyle(.automatic).layoutPriority(1).help("切换中文、英文或中英对照")
                 }
                 if !workspace.isLocal && article.id != "brief" && !workspace.focus && !prefs.layout.split && workspace.route.inspector == nil {
                     Button("相关阅读", systemImage: "rectangle.split.3x1") { prefs.layout.related.toggle() }
                         .labelStyle(.iconOnly).foregroundStyle(prefs.layout.related ? prefs.signal : Theme.muted)
                         .frame(width: 36, height: 36).help("相关阅读")
+                }
+                if let library = workspace.local, article.kind != "简报", !workspace.focus {
+                    ReaderRelationButton(workspace: workspace, library: library, articleID: article.id, index: relationIndex)
                 }
                 toolbarButton(workspace.focus ? "退出专注" : "专注", symbol: "viewfinder") {
                     workspace.route.inspector = nil
@@ -231,6 +331,30 @@ struct WorkspaceView: View {
                 toolbarButton(workspace.stars.contains(article.id) ? "取消星标" : "加星标",
                               symbol: workspace.stars.contains(article.id) ? "star.fill" : "star") {
                     workspace.toggleFlag(article,star:true)
+                }
+                if workspace.isLocal && article.kind == "播客" {
+                    toolbarButton("节目资料", symbol: "info.circle") {
+                        workspace.episodeInfoRequest = UUID()
+                    }
+                    .accessibilityIdentifier("reader.episode.info")
+                }
+                if workspace.isLocal {
+                    if !episodeMenu.actions(for: article, in: workspace).isEmpty {
+                        Menu {
+                            episodeMenu.buttons(for: article, in: workspace)
+                        } label: {
+                            ToolbarIcon(symbol: "ellipsis")
+                                .frame(width: 36, height: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .tint(nil)
+                        .accessibilityLabel("更多")
+                        .accessibilityIdentifier("reader.episode.more")
+                        .help("更多")
+                    }
                 }
                 Button {
                     if editingLayout { finishLayout() }
@@ -250,25 +374,20 @@ struct WorkspaceView: View {
                 if workspace.isLocal { MaterialButton(workspace:workspace,article:article) }
                 if workspace.isLocal {
                     Button("编辑") { workspace.tools("编辑") }
-                    Button(displayName) { workspace.selection.insert(article.id); workspace.go(.review) }.keyboardShortcut("j")
                 }
-                if !workspace.isLocal {
-                    Button {
-                        openAssistant()
-                    } label: {
-                        HStack(spacing: 8) {
-                            SparkMark().fill(prefs.signal).frame(width: 18, height: 18).accessibilityHidden(true)
-                            Text(displayName)
-                        }
-                            .lineLimit(1)
-                            .padding(.horizontal, 8)
-                            .frame(height: 36)
-                            .contentShape(Rectangle())
+                Button(action: openAssistant) {
+                    HStack(spacing: 8) {
+                        SparkMark().fill(prefs.signal).frame(width: 18, height: 18).accessibilityHidden(true)
+                        Text(displayName)
                     }
-                    .foregroundStyle(prefs.accent)
-                    .keyboardShortcut("j")
-                    .help("打开\(displayName)（⌘J）")
-                } else {
+                    .lineLimit(1)
+                    .padding(.horizontal, 8)
+                    .frame(height: 36)
+                    .contentShape(Rectangle())
+                }
+                .foregroundStyle(prefs.accent)
+                .help("打开\(displayName)（⌘J）")
+                if workspace.isLocal {
                     let saved = workspace.later.contains(article.id)
                     toolbarButton(saved ? "移出稍后再读" : "稍后再读", symbol: saved ? "bookmark.fill" : "bookmark") {
                         workspace.toggleFlag(article,star:false)
@@ -283,47 +402,26 @@ struct WorkspaceView: View {
                         }
                     }.padding(.trailing,17)
                     Menu {
-                        Button("外观设置") { workspace.go(.profile) }
+                        Button("外观设置") { profilePanel = .appearance }
+                        Button("资料来源…") { profilePanel = .sources }
                         if workspace.isLocal {
                             Button("订阅与任务") { workspace.tools("订阅") }
-                            Button("资料与服务…") { showServices = true }
+                            Button("资料与服务…") { profilePanel = .connection }
                             Button("收录") { workspace.tools("收录") }
                             refreshActions
                         }
                         if let session { Button("打开资料库…") { session.choose() } }
                     } label: { ToolbarIcon(symbol:"slider.horizontal.3").frame(width:36,height:36) }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("设置与任务")
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(nil).accessibilityLabel("设置与任务")
                     Button("搜索资料") { workspace.shelfSearchRequest += 1 }.keyboardShortcut("k").frame(width:0).clipped().opacity(0)
                 } else {
-                Button { places.toggle() } label: {
+                Button { profilePanel = .sources } label: {
                     HStack(spacing: 10) {
                         Circle().fill(prefs.signal).frame(width: 7, height: 7)
-                        Text(workspace.isLocal ? "本机资料库" : "3 个位置").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                        Text(ProfileSources(workspace).toolbarLabel).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                            .lineLimit(1)
                     }.padding(.horizontal, 10).frame(height: 36).contentShape(Rectangle())
-                }
-                .help("资料库位置")
-                .popover(isPresented: $places) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(workspace.isLocal ? "本机资料库" : "示例资料位置").font(.headline)
-                        if workspace.isLocal {
-                            Button("资料与服务…") { places = false; showServices = true }.buttonStyle(.link)
-                        }
-                        ForEach(workspace.isLocal ? [] : Article.places, id: \.self) { place in
-                            Button(place) {
-                                places = false
-                                workspace.resetFilters()
-                                workspace.place = place
-                                workspace.libraryScope = "全部"
-                                workspace.go(.library)
-                            }
-                        }
-                        if let session {
-                            Divider()
-                            LibraryActions(session: session).buttonStyle(.link)
-                        }
-                    }.padding(18).frame(width: 290)
-                    .onChange(of: session?.busy) { _, busy in if busy == true { places = false } }
-                }
+                }.help("资料来源").accessibilityIdentifier("profile.toolbar.sources")
                 toolbarButton("搜索资料", symbol: "magnifyingglass") {
                     if workspace.route.space == .library { workspace.shelfSearchRequest += 1 }
                     else { showSearch = true }
@@ -346,9 +444,7 @@ struct WorkspaceView: View {
         .frame(height: 59)
         .background(Theme.paper)
         .background {
-            if workspace.selected == nil {
-                Button("打开助手", action: openAssistant).keyboardShortcut("j").hidden()
-            } else {
+            if workspace.selected != nil {
                 Button("搜索", action: { showSearch = true }).keyboardShortcut("k").hidden()
             }
         }
@@ -365,8 +461,7 @@ struct WorkspaceView: View {
     }
 
     private func openAssistant() {
-        if workspace.selected != nil { workspace.toggleInspector(.assistant) }
-        else { workspace.go(.review) }
+        workspace.activateReviewAssistant()
     }
 
     private var captureSheet: some View {
@@ -480,6 +575,7 @@ struct WorkspaceView: View {
             }
             .scrollIndicators(.never)
             navigation("我的", systemImage: Space.profile.symbol, selected: workspace.route.space == .profile) {
+                clearManagement()
                 workspace.go(.profile)
             }
             .padding(.bottom, 18)
@@ -506,15 +602,18 @@ struct WorkspaceView: View {
 
     private func navigation(_ title: String, systemImage: String, selected: Bool,
                             action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            clearManagement()
+            action()
+        } label: {
             HStack(spacing: 11) {
-                ToolbarIcon(symbol: systemImage).foregroundStyle(selected ? prefs.signal : Theme.ink)
-                Text(title).lineLimit(1).truncationMode(.middle).foregroundStyle(selected && prefs.green ? prefs.accent : Theme.ink)
+                ToolbarIcon(symbol: systemImage).foregroundStyle(selected || prefs.green ? prefs.signal : Theme.ink)
+                Text(title).lineLimit(1).truncationMode(.middle).foregroundStyle(selected ? prefs.accent : Theme.ink)
             }
                 .font(.system(size: 14, weight: selected ? .semibold : .regular))
                 .frame(maxWidth: .infinity, minHeight: 37, alignment: .leading)
                 .padding(.horizontal, 10)
-                .background(selected ? Theme.soft : Color.clear, in: .rect(cornerRadius: 7))
+                .background(selected ? Theme.selection : Color.clear, in: .rect(cornerRadius: 7))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -523,88 +622,203 @@ struct WorkspaceView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    @ViewBuilder private func page(wide: Bool, compactReview: Bool) -> some View {
+    @ViewBuilder private func page(wide: Bool) -> some View {
         switch workspace.route.space {
         case .library:
-            LibraryList(workspace: workspace, position: $listPosition, compact: false)
+            if let route = managementPath.last {
+                management(route).id(route.isPublic ? .subscriptions : route)
+            } else {
+                LibraryList(workspace: workspace, position: $listPosition, compact: false, discover: navigateManagement)
+            }
         case .today:
             TodayView(workspace: workspace, wide: wide)
         case .review:
             if workspace.isLocal, let jobs=workspace.jobs {
-                ResearchDesk(workspace:workspace,jobs:jobs,name:displayName,compact:compactReview)
+                ResearchDesk(workspace:workspace,jobs:jobs,name:displayName,page:$reviewPage,relationIndex:relationIndex)
             } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    Text("复盘").font(.system(size: 34, weight: .bold)).accessibilityAddTraits(.isHeader)
-                    if workspace.continuing, let original = workspace.articles.first(where: { $0.id == "hypothesis" }) {
-                        Button("接续 12 月 8 日的复盘 · " + original.title) { workspace.open(original) }
-                            .buttonStyle(.link)
-                        Text("原判断 · " + original.sections.joined()).foregroundStyle(Theme.muted)
-                    } else if !workspace.isLocal && !workspace.selection.isEmpty {
-                        Text("本次复盘 · 已选 \(workspace.selection.count) 篇").font(.headline)
-                        ForEach(workspace.selectedMaterials) { article in
-                            HStack {
-                                Button(article.title) { workspace.open(article) }.buttonStyle(.plain)
-                                Spacer()
-                                MaterialButton(workspace: workspace, article: article)
-                            }
-                        }
-                        Button("从书架选择") { workspace.go(.library) }.buttonStyle(.link)
-                    }
-                        AssistantBox(workspace: workspace, displayName: displayName)
-                        HStack(spacing: 10) {
-                            ForEach(["阅读复盘", "剪藏复盘", "来龙去脉", "观点检验"], id: \.self) { title in
-                                Button(title) { workspace.previewTitle = title }.controlSize(.large)
-                            }
-                        }
-                    if workspace.articles.contains(where: { $0.kind == "报告" }) {
-                        Divider()
-                        Text("最近的复盘").font(.title3.bold())
-                    }
-                    ForEach(workspace.articles.filter { $0.kind == "报告" }) { article in
-                        ArticleRow(article: article) { workspace.open(article) }
-                    }
-                }
-                .padding(32).frame(maxWidth: 850, alignment: .leading).frame(maxWidth: .infinity)
-            }
+                let continuing = workspace.continuing
+                SampleReviewDesk(workspace: workspace, name: displayName,
+                                 answer: Binding(get: { sampleReviewAnswers[continuing] },
+                                                 set: { sampleReviewAnswers[continuing] = $0 }),
+                                 showsReports: $showSampleReviewReports)
             }
         case .profile:
-            @Bindable var settings = prefs
-            Form {
-                Section("阅读与外观") {
-                    Button("阅读版式 · 实时预览") {
-                        guard let article = workspace.isLocal ? workspace.articles.first : workspace.evidence else { return }
-                        workspace.open(article)
-                        profileTrial = true
-                        editingLayout = true
-                    }
-                    .disabled(workspace.articles.isEmpty)
-                    Picker("主题色", selection: $settings.green) {
-                        Text("强调蓝").tag(false)
-                        Text("松绿").tag(true)
-                    }.pickerStyle(.segmented).frame(maxWidth: 250)
-                }
-                Section("阅读助手") {
-                    TextField("助手名称", text: $assistantName)
-                }
-                if let jobs=workspace.jobs {
-                    ModelPanel(jobs:jobs)
-                    Section("内容更新") {
-                        Toggle("生成每日简报",isOn:Binding(get:{jobs.daily},set:{jobs.daily=$0}))
-                        Toggle("生成每周复盘",isOn:Binding(get:{jobs.weekly},set:{jobs.weekly=$0}))
-                        Text("摘录本机资料。手动刷新可生成每日简报。定时任务在当日 20 点后生成简报，在周末最后一天 20 点后生成周报。每期保留首份，不覆盖编辑。").font(.caption)
-                        Button("订阅与任务"){workspace.tools("订阅")}
-                    }
-                }
-                if let library=workspace.local {BackupPanel(library:library)}
-                Section("当前资料") {
-                    if !workspace.isLocal { Text("内置示例库。报告、星标和阅读位置在当前窗口内保留。") }
-                    if let session { LibraryActions(session: session) }
-                    if workspace.isLocal { ReadingImport(workspace: workspace) }
+            if let route = managementPath.last {
+                management(route).id(route.isPublic ? .subscriptions : route)
+            } else {
+                ProfilePage(workspace: workspace, session: session, assistantName: displayName,
+                            path: $profilePath, navigate: navigateManagement) { profilePanel = $0 }
+            }
+        }
+    }
+
+    private func clearManagement() {
+        profilePath.removeAll()
+        managementPath.removeAll()
+    }
+
+    private func openConfiguration() {
+        guard canOpenConfiguration, NSApp.keyWindow?.isSheet != true,
+              NSApp.keyWindow?.attachedSheet == nil else { return }
+        if (workspace.route.space != .profile || workspace.route.articleID != nil), configurationReturn == nil {
+            configurationReturn = ConfigurationReturn(workspace)
+        }
+        clearManagement()
+        editingLayout = false
+        workspace.focus = false
+        workspace.location = nil
+        workspace.route = Destination(space: .profile)
+    }
+
+    private func navigateManagement(_ route: ManagementRoute) {
+        if workspace.route.space == .library, !route.isPublic {
+            workspace.go(.profile)
+            managementPath = [route]
+        } else if route.isPublic, managementPath.last?.isPublic == true {
+            managementPath[managementPath.count - 1] = route
+        } else if let index = managementPath.firstIndex(of: route) {
+            managementPath = Array(managementPath.prefix(index + 1))
+        } else {
+            managementPath.append(route)
+        }
+    }
+
+    @ViewBuilder private func management(_ route: ManagementRoute) -> some View {
+        let present: (ProfilePanel) -> Void = { profilePanel = $0 }
+        let back: () -> Void = { if !managementPath.isEmpty { managementPath.removeLast() } }
+        let previous: String = switch managementPath.dropLast().last {
+        case .jobs: "任务中心"
+        case .sync: "连接与同步"
+        case .team: "Spark Team"
+        case .subscriptions: "公共订阅"
+        case .square: "广场"
+        case nil: workspace.route.space == .library ? "书架" : "我的"
+        }
+        switch route {
+        case .jobs:
+            ManagementJobs(workspace: workspace, present: present, back: back, backTitle: previous)
+        case .sync:
+            ManagementSync(workspace: workspace, navigate: navigateManagement, present: present, back: back, backTitle: previous)
+        case .subscriptions, .square:
+            ManagementSubscriptions(workspace: workspace, route: route, backTitle: previous,
+                                    navigate: navigateManagement, back: back)
+        case .team(let id):
+            if let link = workspace.services.first(where: { $0.id == id && $0.info.service == "team" }) {
+                ManagementTeam(workspace: workspace, link: link, navigate: navigateManagement, present: present, back: back, backTitle: previous)
+                    .id(link.connectionSession)
+            } else {
+                Button("连接已断开，返回我的", action: back)
+            }
+        }
+    }
+
+    private func goBack() {
+        if workspace.selected == nil, !managementPath.isEmpty {
+            managementPath.removeLast()
+        } else if workspace.route.space == .profile, workspace.selected == nil, !profilePath.isEmpty {
+            profilePath.removeLast()
+        } else if workspace.route.space == .profile, workspace.route.articleID == nil,
+                  let previous = configurationReturn {
+            configurationReturn = nil
+            previous.restore(in: workspace)
+        } else {
+            workspace.back()
+        }
+    }
+
+    private func profilePanelDidDismiss() {
+        if chooseLibraryAfterDismissal {
+            chooseLibraryAfterDismissal = false
+            session?.choose()
+            return
+        }
+        if let pendingProfilePanel {
+            self.pendingProfilePanel = nil
+            profilePanel = pendingProfilePanel
+            return
+        }
+
+        guard previewAppearanceAfterDismissal else { return }
+        previewAppearanceAfterDismissal = false
+        if workspace.selected != nil {
+            editingLayout = true
+            return
+        }
+        guard let article = workspace.isLocal ? workspace.articles.first : workspace.evidence else { return }
+        workspace.open(article)
+        profileTrial = true
+        editingLayout = true
+    }
+
+    @ViewBuilder private func profilePresentation(_ panel: ProfilePanel, hostSize: CGSize) -> some View {
+        switch panel {
+        case .appearance:
+            ProfileAppearancePanel(canPreview: !workspace.articles.isEmpty) {
+                previewAppearanceAfterDismissal = true
+                profilePanel = nil
+            }
+        case .sources:
+            profileSourcesPresentation
+        case .connection, .teamConnection, .search, .tasks:
+            ServicePanel(workspace: workspace, initialTab: panel.serviceTab,
+                         initialConnectionMethod: panel.connectionMethod)
+        case .devices(let id):
+            if let link = workspace.services.first(where: { $0.id == id }),
+               ProfileIdentity(link: link).canManageDevices {
+                ProfileDevicePanel(link: link).id(link.connectionSession)
+            }
+        case .models:
+            ProfileModelPanel(jobs: workspace.jobs, assistantName: $assistantName, hostSize: hostSize)
+        case .privacy:
+            if let library = workspace.local { PrivacySection(workspace: workspace, library: library) }
+        case .publicSubscriptions:
+            PublicSubscriptionViews(workspace: workspace)
+                .frame(width: min(940, max(480, hostSize.width - 96)))
+        case .closing(let id):
+            if let link = workspace.services.first(where: { $0.id == id && $0.info.service == "cloud" }) {
+                if link.info.canManageAccount {
+                    CloudAccountPanel(link: link).id(link.connectionSession)
+                } else {
+                    ProfileClosingPanel(account: ProfileIdentity(link: link), local: workspace.local)
                 }
             }
-            .formStyle(.grouped)
         }
+    }
+
+    private var profileSourcesPresentation: some View {
+        ProfileSourcesPanel(workspace: workspace,
+                            chooseLibrary: session == nil ? nil : chooseProfileLibrary,
+                            openLibrary: browseProfileLibrary,
+                            openService: browseProfileService,
+                            manage: manageProfileConnections)
+    }
+
+    private func chooseProfileLibrary() {
+        chooseLibraryAfterDismissal = true
+        profilePanel = nil
+    }
+
+    private func browseProfileLibrary() {
+        profilePanel = nil
+        workspace.resetFilters()
+        workspace.libraryScope = "全部"
+        workspace.go(.library)
+    }
+
+    private func browseProfileService(_ service: ServiceLink) {
+        profilePanel = nil
+        workspace.go(.profile)
+        clearManagement()
+        if service.info.service == "team" {
+            navigateManagement(.team(service.id))
+        } else {
+            profilePath = [.cloudDesk(service.id)]
+        }
+    }
+
+    private func manageProfileConnections() {
+        pendingProfilePanel = .connection
+        profilePanel = nil
     }
 
     private func inspectorPanel(_ inspector: Inspector, article: Article) -> some View {
@@ -616,6 +830,7 @@ struct WorkspaceView: View {
                     Button("关闭面板", systemImage: "xmark") { workspace.toggleInspector(inspector) }
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderless)
+                        .keyboardShortcut(.cancelAction)
                 }
                 Text(article.title).font(.subheadline).foregroundStyle(Theme.muted)
                 if inspector == .assistant {
@@ -690,6 +905,61 @@ struct WorkspaceView: View {
             }
         }
         .padding(26).frame(width: 460)
+    }
+}
+
+@MainActor
+struct ConfigurationReturn {
+    private let route: Destination
+    private let location: Int?
+    private let focus: Bool
+
+    init(_ workspace: Workspace) {
+        route = workspace.route
+        location = workspace.location
+        focus = workspace.focus
+    }
+
+    func restore(in workspace: Workspace) {
+        if let articleID = route.articleID, !workspace.articles.contains(where: { $0.id == articleID }) {
+            workspace.route = Destination(space: route.space)
+            workspace.location = nil
+            workspace.focus = false
+        } else {
+            workspace.route = route
+            workspace.location = location
+            workspace.focus = focus
+        }
+    }
+}
+
+private struct WorkspaceKeyEquivalents: NSViewRepresentable {
+    @Environment(\.isEnabled) private var isEnabled
+    let assistantAction: @MainActor () -> Void
+
+    func makeNSView(context: Context) -> KeyView { KeyView() }
+
+    func updateNSView(_ view: KeyView, context: Context) {
+        view.assistant = isEnabled ? assistantAction : nil
+    }
+
+    final class KeyView: NSView {
+        var assistant: (@MainActor () -> Void)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            guard let window, window.attachedSheet == nil,
+                  event.type == .keyDown,
+                  event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command else {
+                return super.performKeyEquivalent(with: event)
+            }
+            guard event.charactersIgnoringModifiers?.lowercased() == "j", let assistant else {
+                return super.performKeyEquivalent(with: event)
+            }
+            if !event.isARepeat { assistant() }
+            return true
+        }
     }
 }
 

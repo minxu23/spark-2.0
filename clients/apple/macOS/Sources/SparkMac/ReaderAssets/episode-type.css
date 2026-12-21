@@ -1,0 +1,268 @@
+main:has(> .episode-type-heading), #subtitle-viewer {
+  --episode-ui: var(--episode-ui-font, -apple-system, "PingFang SC", sans-serif);
+}
+
+main > .episode-type-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding-bottom: 0;
+  border-bottom: 0;
+  margin-bottom: 16px;
+}
+
+main .episode-type-date {
+  font: 13px/1.65 var(--episode-ui);
+  margin: 0;
+  letter-spacing: normal;
+}
+
+main .episode-type-source {
+  display: none;
+}
+
+.has-editions main:has(> .episode-type-heading) {
+  padding-top: calc(var(--edition-height) + 21px);
+}
+
+main .episode-type-date {
+  color: var(--muted);
+  margin-top: 6px;
+}
+
+main > .episode-type-heading > h1 {
+  color: var(--headingInk);
+  font-family: var(--episode-ui);
+  font-size: calc(29px * var(--scale));
+  font-weight: 670;
+  line-height: 1.36;
+  letter-spacing: -.019em;
+  margin: 0;
+}
+
+main > .episode-type-body > :is(h1, h2, h3):not(.part) {
+  font-family: var(--episode-ui);
+  font-size: calc(22px * var(--scale));
+  line-height: 1.4;
+  margin: 24px 0 16px;
+  letter-spacing: -.01em;
+}
+
+main > .episode-type-body > :is(h1, h2, h3):nth-child(1 of :not(.part, [hidden], .translation-hidden, .episode-type-redundant)) {
+  margin-top: 0;
+}
+
+/* A zero-height block still has a position for the reader's existing ordered
+   block index. Existing marks, links and footnotes keep their heading visible. */
+main > .episode-type-body > .episode-type-redundant:not(.focused, :target, :has(mark, a, sup, button, img)) {
+  block-size: 0;
+  overflow: clip;
+  visibility: hidden;
+  margin: 0;
+}
+
+main > .episode-type-body > p,
+main > .episode-type-body > .translated-zh > p {
+  margin-block: calc(var(--gap) * .56) calc(var(--gap) * 1.22);
+}
+
+.has-editions[data-language="both"] main > .episode-type-body > p.original-en {
+  color: var(--muted);
+  margin-bottom: .35em;
+}
+
+main .episode-type-speaker {
+  display: block;
+  font: 600 calc(13px * var(--scale))/1.65 var(--episode-ui);
+  color: var(--ink);
+  margin-block: calc(var(--gap) * .7) calc(var(--gap) * .56);
+}
+
+main > .episode-type-body > p.episode-type-turn,
+main > article.episode-type-body > h3.episode-type-turn:not(.part),
+main > .episode-type-body > blockquote > p.episode-type-turn {
+  font: 600 calc(13px * var(--scale))/1.65 var(--episode-ui);
+  color: var(--ink);
+  text-align: start;
+  margin-block: calc(var(--gap) * 1.25) calc(var(--gap) * .5);
+}
+
+.episode-type-turn-time {
+  margin-inline-start: .45em;
+  font-family: var(--episode-ui);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.episode-type-turn-time:not(a *) {
+  color: var(--muted);
+}
+
+.episode-type-body > ul.episode-type-metadata {
+  font: calc(13px * var(--scale))/1.5 var(--episode-ui);
+  color: var(--muted);
+  margin-block: calc(var(--gap) * .7) var(--gap);
+  padding-inline-start: 1.4em;
+  text-align: start;
+}
+
+.episode-type-metadata > li + li {
+  margin-block-start: .12em;
+}
+
+.episode-type-metadata > li > p {
+  text-align: start;
+}
+
+.episode-type-body > .episode-type-points {
+  list-style-position: inside;
+  padding-inline-start: 0;
+}
+
+.episode-type-body > ul.episode-type-points {
+  counter-reset: episode-point;
+}
+
+.episode-type-points > li {
+  position: relative;
+  border-top: 1px solid var(--rule);
+  padding-block: calc(var(--gap) * 1.22);
+  padding-inline-start: calc(44px * var(--scale));
+  margin: 0;
+}
+
+.episode-type-body > ol.episode-type-points {
+  list-style-type: decimal-leading-zero;
+  list-style-position: outside;
+  padding-inline-start: 1.55em;
+}
+
+ol.episode-type-points > li {
+  padding-inline-start: 0;
+}
+
+ul.episode-type-points > li {
+  counter-increment: episode-point;
+}
+
+ul.episode-type-points > li::marker {
+  content: "";
+}
+
+ul.episode-type-points > li::before {
+  content: counter(episode-point, decimal-leading-zero);
+  position: absolute;
+  inset-inline-start: 0;
+}
+
+ul.episode-type-points > li::before,
+ol.episode-type-points > li::marker {
+  color: var(--accent);
+  font: 600 calc(15px * var(--scale))/var(--line) var(--episode-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.episode-type-points > li > strong:first-child,
+.episode-type-points > li > p:first-child > strong:first-child {
+  font-family: var(--episode-ui);
+  font-size: calc(17px * var(--scale));
+  color: var(--headingInk);
+}
+
+.episode-type-point-title {
+  display: block;
+  margin-block-end: calc(var(--gap) * .5);
+  color: var(--headingInk);
+  font: 650 calc(17px * var(--scale))/var(--line) var(--episode-ui);
+}
+
+main > article.episode-type-body > .episode-type-lead {
+  font-size: calc(20px * var(--scale));
+  line-height: 1.8;
+  color: var(--ink);
+  border: 0;
+  padding: 0;
+  text-align: start;
+}
+
+/* Render the title above the adjacent lead while the indexed heading stays in source order. */
+main > .episode-type-body > [data-episode-points-heading]:has(+ .episode-type-points-heading:not([hidden], .focused, :target)):not(:has(+ .episode-type-points-heading :is(mark, a)))::before {
+  content: attr(data-episode-points-heading);
+  display: block;
+  font: 670 calc(22px * var(--scale))/1.4 var(--heading), var(--episode-ui);
+  letter-spacing: -.01em;
+  color: var(--headingInk);
+  margin-block-end: 12px;
+}
+
+main > .episode-type-body > [data-episode-points-heading]:not([hidden], .translation-hidden) +
+  .episode-type-points-heading:not(.part, [hidden], .focused, :target, :has(mark, a)) {
+  block-size: 0;
+  margin: 0;
+  overflow: clip;
+}
+
+main > article.episode-type-body > ul.episode-type-metadata:not(:is(.focused, :target, :focus-within), :has(mark, .focused, :target)),
+main > article.episode-type-body > ul.episode-type-metadata:not(.focused, :target) >
+  li:not(.focused, :target, :focus-within, :has(mark, .focused, :target)) {
+  block-size: 0;
+  overflow: clip;
+  visibility: hidden;
+  margin-block: 0;
+  padding-block: 0;
+}
+
+main > #episode-info {
+  border-top: 1px solid var(--rule);
+  margin-block: 16px 32px;
+  scroll-margin-top: calc(var(--edition-height, 0px) + 24px);
+  color: var(--ink);
+  font: 14px/1.65 var(--episode-ui);
+}
+
+#episode-info > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: fit-content;
+  padding-block: 18px;
+  cursor: pointer;
+  font-weight: 550;
+}
+
+#episode-info > summary::-webkit-details-marker {
+  display: none;
+}
+
+#episode-info > summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+#episode-info[open] > summary::after {
+  transform: rotate(225deg);
+}
+
+#episode-info > dl {
+  display: grid;
+  grid-template-columns: min(104px, 32%) minmax(0, 1fr);
+  gap: 10px;
+  margin: 3px 0;
+}
+
+#episode-info dt {
+  color: var(--muted);
+}
+
+#episode-info dd {
+  margin: 0;
+}
+
+#subtitle-viewer > [role="region"] > div:not(.message, .cue),
+#subtitle-viewer .cue > div {
+  font-family: var(--body), var(--episode-ui);
+  font-weight: 400;
+}

@@ -1,26 +1,40 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Credentials and permission-scoped results are confined to this window's workspace.
+@MainActor
 struct ServicePanel: View {
     @Bindable var workspace: Workspace
     @Environment(\.dismiss) private var dismiss
     var initialTab = "连接"
     var initialVideo = ""
+    var initialConnectionMethod = "访问令牌"
     @State private var tab = "连接"
     @State private var recipient = ""
-    @State private var stale = false
-    @State private var confirmShare = false
+    @State private var pendingShare: ShareConfirmation?
     @State private var address = ""
     @State private var token = ""
+    @State private var recoveryCode = ""
+    @State private var recoveryInFlight = false
+    @State private var recoveryCredential = ""
+    @State private var revealRecoveryCredential = false
+    @State private var recoveryUnconfirmed = false
     @State private var issued = ""
     @State private var method = "访问令牌"
     @State private var selected = ""
     @State private var message = ""
     @State private var busy = false
+    @State private var compact = false
     @State private var task: Task<Void,Never>?
+    @State private var searchTask: Task<Void,Never>?
     @State private var query = ""
     @State private var local = [Article]()
-    @State private var hits = [Hit]()
+    @State private var localGeneration: UUID?
+    @State private var searchGeneration = UUID()
+    @State private var didSearch = false
+    @State private var searchedAllSpaces = false
+    @State private var searchResults = ServiceSearchResults()
     @State private var detail: Hit?
     @State private var video = ""
     @State private var audio = false
@@ -28,111 +42,260 @@ struct ServicePanel: View {
     @State private var request = ""
     @State private var jobs = [ServiceConnection.Job]()
     @State private var result: ServiceConnection.Job?
+    @State private var openedJobResult: ServiceConnection.JobResult?
+    @State private var taskID = ""
     @State private var publishing: Article?
-    @State private var checkGeneration = UUID()
+    @State private var pulling: PullPreview?
+    @State private var taskInfo: ServiceConnection.Info?
+    @State private var taskSession: UUID?
+    @State private var pendingJob: String?
+    @State private var retryPlan: JobConfirmation?
+    @State private var batchPlan: BatchConfirmation?
+    @State private var batchMode = false
+    @State private var batchSelection = Set<String>()
+    @State private var showTaskForm = false
+    @State private var workSection: RemoteWorkSection = .overview
+    @State private var overviewInbox: RemoteSubscription?
+    @State private var subscriptionScope: RemoteSubscriptionScope = .all
+
+    private struct BatchConfirmation {
+        let session: UUID
+        let batch: RemoteJobBatch
+        let remaining: Int
+    }
+
+    private struct JobConfirmation {
+        let session: UUID
+        let id: String
+        let action: ServiceConnection.Job.Action
+        let remaining: Int
+    }
     @State private var draft = ""
+    @State private var detailDraftSession: UUID?
     @State private var editKey = ""
     @State private var editRequest = ""
 
-    struct Hit: Identifiable {
-        let link: ServiceLink
-        let doc: ServiceConnection.Document
-        var id: String { link.id + "/" + doc.id }
+    private struct SearchCheck: Equatable {
+        let generation: UUID
+        let sources: [ServiceSearchResults.Source]
     }
+
+    private struct PullPreview: Identifiable {
+        let id = UUID()
+        let plan: ServiceSync.Download
+        let location: LibraryLocation
+        var saved: ServiceSync.SavedDownload?
+        var conflict = false
+        var notice = ""
+    }
+
+    private struct ShareConfirmation: Identifiable {
+        let id = UUID()
+        let hit: Hit
+        let session: UUID
+        let recipient: String
+        var scope: String { recipient.isEmpty ? "team" : "member" }
+    }
+
+    private typealias Hit = ServiceSearchResults.Hit
+    private var searchSources: [ServiceSearchResults.Source] { workspace.services.map(\.searchSource) }
     private var current: ServiceLink? { workspace.services.first { $0.id == selected } }
+    private var hasShareRecipient: Bool { !recipient.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }
+    private var controlRow: AnyLayout {
+        compact ? AnyLayout(VStackLayout(alignment:.leading, spacing:8)) : AnyLayout(HStackLayout(spacing:12))
+    }
+
+    private func panelCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment:.leading, spacing:12, content:content)
+            .frame(maxWidth:.infinity, alignment:.leading)
+            .padding(16)
+            .background(Theme.soft, in:RoundedRectangle(cornerRadius:10))
+            .overlay {
+                RoundedRectangle(cornerRadius:10).strokeBorder(Theme.rule)
+                    .allowsHitTesting(false)
+            }
+    }
 
     var body: some View {
-        VStack(alignment:.leading,spacing:16) {
+        VStack(alignment:.leading,spacing:0) {
             HStack {
                 Text("资料与服务").font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
-                if busy { ProgressView().controlSize(.small) }
-                Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                if let link = current {
+                    ReviewEntry(link: link).id(link.connectionSession)
+                }
+                if busy || searchTask != nil { ProgressView().controlSize(.small) }
+                Button("关闭") {
+                    closeDetail()
+                    dismiss()
+                }.keyboardShortcut(.cancelAction).disabled(recoveryInFlight)
             }
+            .padding(.bottom, 12)
             Picker("", selection:$tab) {
-                ForEach(["连接","统一搜索","远端任务","成员与设备"],id:\.self) { Text($0) }
-            }.labelsHidden().pickerStyle(.segmented).disabled(busy)
-            Group {
+                ForEach((["连接","统一搜索","远端任务"] + (workspace.services.contains { $0.info.canSubscribe } ? ["订阅"] : []) + ["成员与设备"]),id:\.self) { Text($0) }
+            }.secondaryPicker().labelsHidden().pickerStyle(.segmented).disabled(busy)
+            .padding(.bottom, 14)
+            Divider()
+            VStack(alignment:.leading, spacing:12) {
                 switch tab {
                 case "连接": connections
                 case "统一搜索": search
+                case "订阅":
+                    destination
+                    if let link = current, link.info.canSubscribe {
+                        RemoteSubscriptionView(link: link, initialScope: subscriptionScope, single: { url in
+                            workSection = .jobs
+                            tab = "远端任务"
+                            video = url
+                            showTaskForm = true
+                        }, openTasks: { id in
+                            workSection = .jobs
+                            pendingJob = id
+                            tab = "远端任务"
+                        })
+                        .id(link.connectionSession)
+                        .id(workspace.local?.generation)
+                    } else {
+                        Text("当前连接未开放订阅。")
+                    }
                 case "成员与设备":
                     destination
                     if let link = current { ServiceMembers(link:link).id(link.id) }
                 default: tasks
                 }
             }.disabled(busy).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-            Text(message).foregroundStyle(.secondary).textSelection(.enabled)
+            .padding(.top, 20)
+            if !message.isEmpty {
+                Divider().padding(.top, 8)
+                Text(message).foregroundStyle(Theme.muted).textSelection(.enabled)
+                    .fixedSize(horizontal:false, vertical:true)
+                    .padding(.top, 8)
+            }
         }
-        .padding(24).frame(width:680,height:504).background(Theme.paper)
-        .onAppear { selected = workspace.services.first?.id ?? ""; tab = initialTab; video = initialVideo }
-        .onDisappear { task?.cancel(); token = "" }
-        .onChange(of:tab) { clear(); message = ""; issued = ""; token = "" }
-        .task(id:checkGeneration) {
-            while !Task.isCancelled {
-                do { try await Task.sleep(for:.seconds(5)) } catch { return }
-                if busy {continue}
-                if tab == "统一搜索" && detail == nil && publishing == nil && !hits.isEmpty {
-                    // Only recheck matched IDs. Do not resend the query in the background.
-                    for link in workspace.services where hits.contains(where:{$0.link.id == link.id}) {
-                        do {
-                            let valid = try await link.api.visibleVersions(hits.filter{$0.link.id == link.id}.map{$0.doc.id})
-                            guard !Task.isCancelled else {return}
-                            if busy { continue }
-                            hits.removeAll { $0.link.id == link.id && valid[$0.doc.id] != $0.doc.rev }
-                        } catch {
-                            if !Task.isCancelled { hits.removeAll { $0.link.id == link.id } }
-                        }
-                    }
-                } else if tab == "远端任务", let link=current, result != nil || !jobs.isEmpty {
-                    do {
-                        _ = try await link.api.capabilities()
-                    } catch {
-                        if !Task.isCancelled { jobs = []; result = nil; message = "任务授权无法核实。" }
-                    }
+        .padding(20)
+        .frame(maxWidth:800)
+        .frame(minWidth:440, idealWidth:800, maxWidth:.infinity,
+               minHeight:360, idealHeight:600, maxHeight:.infinity, alignment:.top)
+        .onGeometryChange(for:Bool.self) { $0.size.width < 680 } action: { compact = $0 }
+        .background(Theme.paper)
+        .tint(PaletteSelection.app.value.controlColor)
+        .interactiveDismissDisabled(recoveryInFlight)
+        .onAppear {
+            selected = workspace.services.first?.id ?? ""
+            tab = initialTab
+            video = initialVideo
+            method = initialConnectionMethod
+            if !initialVideo.isEmpty {
+                workSection = .jobs
+                showTaskForm = true
+            }
+        }
+        .onDisappear {
+            task?.cancel(); clearSearch(); token = ""
+            recoveryCode = ""; issued = ""; clearRecoveryCredential()
+        }
+        .onChange(of:tab) {
+            clear(); message = ""; issued = ""; token = ""; recoveryCode = ""; revealRecoveryCredential = false
+            if tab != "订阅" { subscriptionScope = .all }
+        }
+        .onChange(of:method) { token = ""; recoveryCode = "" }
+        .task(id:SearchCheck(generation:searchGeneration,sources:searchSources)) {
+            await withTaskGroup(of:Void.self) { group in
+                for link in workspace.services {
+                    group.addTask { await checkSearchSource(link) }
                 }
             }
         }
-        .onChange(of:selected) { preview = nil; jobs = []; result = nil; detail = nil }
-        .onChange(of:query) { hits = []; local = []; detail = nil }
+        .onChange(of:searchSources) {
+            searchResults.retainSources(Set(searchSources))
+            closeInvalidDetail()
+        }
+        .onChange(of:workspace.local?.generation) {
+            local = []; localGeneration = nil; publishing = nil
+        }
+        .onChange(of: current?.connectionSession) {
+            preview = nil
+            pendingJob = nil
+            taskID = ""
+            clearJobs()
+            closeDetail()
+            if current == nil { selected = workspace.services.first?.id ?? "" }
+        }
+        .onChange(of:query) { clearSearch(); message = "" }
         .onChange(of:video) { preview = nil }
         .onChange(of:audio) { preview = nil }
-        .confirmationDialog("共享原始正文与附件？",isPresented:$confirmShare) {
-            if let hit = detail {
-                Button("确认共享") { share(hit,scope:recipient.isEmpty ? "team":"member") }
-                Button("取消",role:.cancel) {}
-            }
-        } message: { Text(recipient.isEmpty ? "所有当前及以后加入的团队成员都可阅读。" : "授权给 "+recipient+"，一小时后失效。") }
-        .task(id:detail?.id) {
-            while let hit = detail, !Task.isCancelled {
-                do {
-                    try await Task.sleep(for:.seconds(5))
-                    if busy {continue}
-                    let latest = try await hit.link.api.visibleVersions([hit.doc.id])
-                    guard !Task.isCancelled else {return}
-                    if latest[hit.doc.id] != hit.doc.rev {
-                        if hit.doc.owner == hit.link.info.member && draft != hit.doc.body {
-                            stale = true; message = "版本已变化。请复制草稿后再返回。"
-                        } else { clear(); message = "版本已变化，请重新搜索。" }
-                        return
-                    }
-                } catch {
-                    guard !Task.isCancelled else {return}
-                    if error is URLError && hit.doc.owner == hit.link.info.member && draft != hit.doc.body {
-                        hits = []; message = "连接中断，已保留当前草稿。恢复后可重试。"
-                        continue
-                    }
-                    clear(); message = "当前授权无法核实，已关闭正文。"
-                    return
-                }
-            }
+        .onChange(of:recipient) { pendingShare = nil }
+        .sheet(item:$pendingShare) { plan in
+            shareSheet(plan)
         }
     }
 
     private func clear() {
-        checkGeneration = UUID()
-        detail = nil; local = []; hits = []; jobs = []; result = nil
-        publishing = nil; draft = ""; preview = nil; recipient = ""; stale = false
+        clearSearch()
+        clearJobs()
+        preview = nil
+    }
+
+    private func clearJobs() {
+        jobs = []
+        result = nil
+        openedJobResult = nil
+        taskInfo = nil
+        taskSession = nil
+        retryPlan = nil
+        batchPlan = nil
+        batchMode = false
+        batchSelection = []
+        overviewInbox = nil
+    }
+
+    private func clearSearch() {
+        searchTask?.cancel(); searchTask = nil
+        searchGeneration = UUID()
+        didSearch = false; searchedAllSpaces = false; local = []; localGeneration = nil
+        searchResults = ServiceSearchResults(); publishing = nil
+        closeDetail()
+    }
+
+    @discardableResult
+    private func closeDetail(keepingDraft: Bool = true) -> Bool {
+        let kept: Bool
+        if keepingDraft, let hit = detail, let session = detailDraftSession {
+            kept = workspace.keepServiceDraft(draft,for:hit,session:session)
+        } else { kept = false }
+        pulling = nil
+        detail = nil; detailDraftSession = nil; draft = ""; recipient = ""; pendingShare = nil
+        editKey = ""; editRequest = ""
+        return kept
+    }
+
+    private func isCurrent(_ hit: Hit) -> Bool {
+        tab == "统一搜索" && searchSources.contains(hit.link.searchSource) && searchResults.contains(hit)
+    }
+
+    private func closeInvalidDetail() {
+        if let hit = detail, !isCurrent(hit) || workspace.serviceDraftSession(for:hit.link) != detailDraftSession {
+            message = closeDetail()
+                ? "正文已关闭。草稿已保留，重新打开有编辑权限的原文后可恢复。"
+                : "当前结果已失效，已关闭正文。"
+        }
+    }
+
+    private func checkSearchSource(_ link: ServiceLink) async {
+        while !Task.isCancelled {
+            do { try await Task.sleep(for:.seconds(5)) } catch { return }
+            guard tab == "统一搜索", searchSources.contains(link.searchSource) else { continue }
+            let ids = searchResults.ids(for:link)
+            guard !ids.isEmpty else { continue }
+            let generation = searchGeneration
+            // Recheck the matched IDs even while a result is open or another source is offline.
+            let versions = try? await ServiceSearchResults.visibleVersions(ids,on:link)
+            guard !Task.isCancelled, generation == searchGeneration,
+                  searchSources.contains(link.searchSource) else { continue }
+            searchResults.reconcile(link, versions:versions)
+            closeInvalidDetail()
+        }
     }
 
     private func run(_ action: @escaping @MainActor () async throws -> Void) {
@@ -145,8 +308,7 @@ struct ServicePanel: View {
                 if let failure = error as? ServiceConnection.Failure, failure.code == 409 {
                     message = failure.localizedDescription
                 } else if error is URLError {
-                    hits = []; jobs = []; result = nil
-                    if detail?.doc.owner != detail?.link.info.member { detail = nil }
+                    clearJobs()
                     message = "连接中断。提交结果未确认，可用原请求重试。"
                 } else {
                     clear()
@@ -157,37 +319,122 @@ struct ServicePanel: View {
     }
 
     private var connections: some View {
-        VStack(alignment:.leading,spacing:12) {
-            Label("本机资料库",systemImage:"internaldrive").font(.headline)
-            ForEach(workspace.services) { link in
-                HStack {
-                    Label(link.label,systemImage:"network")
-                    Spacer()
-                    Button("断开") {
-                        workspace.services.removeAll { $0.id == link.id }
-                        selected = workspace.services.first?.id ?? ""
-                        clear()
+        ScrollView {
+            VStack(alignment:.leading, spacing:18) {
+                VStack(alignment:.leading, spacing:10) {
+                    Text("连接与服务").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                    VStack(alignment:.leading, spacing:0) {
+                        HStack(spacing:10) {
+                            Label("本机资料库", systemImage:"internaldrive").font(.headline)
+                            Spacer()
+                            Text(workspace.local == nil ? "未打开" : "本机可用")
+                                .font(.caption).foregroundStyle(Theme.muted)
+                        }
+                        .padding(12)
+                        ForEach(workspace.services) { link in
+                            Divider().overlay(Theme.rule)
+                            HStack(spacing:12) {
+                                serviceIdentity(link)
+                                Spacer(minLength:4)
+                                if link.id == selected {
+                                    Text("当前空间").font(.caption).foregroundStyle(PaletteSelection.app.value.accentColor)
+                                }
+                                Button("断开") {
+                                    workspace.services.removeAll { $0.id == link.id }
+                                    selected = workspace.services.first?.id ?? ""
+                                    clear()
+                                }
+                            }
+                            .padding(12)
+                        }
+                    }
+                    .background(Theme.soft, in:RoundedRectangle(cornerRadius:10))
+                    .overlay {
+                        RoundedRectangle(cornerRadius:10).strokeBorder(Theme.rule)
+                            .allowsHitTesting(false)
+                    }
+                    if workspace.services.isEmpty {
+                        Label("未连接远端服务", systemImage:"network.slash")
+                            .font(.callout).foregroundStyle(Theme.muted)
                     }
                 }
+                panelCard { connectionForm }
             }
-            Divider()
+            .frame(maxWidth:.infinity, alignment:.leading)
+            .padding(.trailing, 6)
+        }
+    }
+
+    private func roleLabel(_ link: ServiceLink) -> String {
+        let role = ServiceMembership.Role(rawValue:link.info.role)?.title ?? "未知角色"
+        return link.info.paired ? role + " · 已配对设备" : role
+    }
+
+    private func serviceIdentity(_ link: ServiceLink) -> some View {
+        Label {
+            VStack(alignment:.leading, spacing:3) {
+                Text(link.name).font(.headline)
+                Text(roleLabel(link) + " · " + (link.api.endpoint.host ?? "") + " · " + String(link.info.member.prefix(8)))
+                    .font(.caption).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal:false, vertical:true)
+            }
+        } icon: {
+            Image(systemName:link.info.service == "team" ? "server.rack" : "cloud")
+                .foregroundStyle(PaletteSelection.app.value.signalColor).accessibilityHidden(true)
+        }
+    }
+
+    private var connectionForm: some View {
+        VStack(alignment:.leading,spacing:12) {
             if !issued.isEmpty {
-                Text("请安全保存你的个人访问令牌，仅显示一次。")
-                HStack {
+                VStack(alignment:.leading, spacing:8) {
+                    Text("请安全保存你的个人访问令牌，仅显示一次。")
                     Text(verbatim:issued).textSelection(.enabled)
                     Button("隐藏") {issued=""}
                 }
+                .frame(maxWidth:.infinity, alignment:.leading)
+                .padding(12).background(Theme.sidebar, in:RoundedRectangle(cornerRadius:8))
             }
-            Text("连接 Spark Team 或 Spark Cloud").font(.headline)
-            TextField("HTTPS 服务地址",text:$address)
+            if !recoveryCredential.isEmpty {
+                VStack(alignment:.leading,spacing:5) {
+                    Text(recoveryUnconfirmed
+                         ? "暂时无法核验恢复结果。请先保存这份新凭据，服务恢复后用它验证连接。"
+                         : "账号已恢复，请安全保存新的个人主凭据。")
+                    if revealRecoveryCredential {
+                        Text(verbatim:recoveryCredential).textSelection(.enabled)
+                    }
+                    HStack {
+                        Button(revealRecoveryCredential ? "遮盖新凭据" : "显示新凭据") {
+                            revealRecoveryCredential.toggle()
+                        }
+                        Button("关闭凭据提示") { clearRecoveryCredential() }
+                    }
+                }
+                .frame(maxWidth:.infinity, alignment:.leading)
+                .padding(12).background(Theme.sidebar, in:RoundedRectangle(cornerRadius:8))
+            }
+            Text("连接 Spark Team 或 Spark Cloud").font(.headline).accessibilityAddTraits(.isHeader)
+            VStack(alignment:.leading, spacing:5) {
+                Text("服务地址").font(.subheadline.weight(.semibold))
+                TextField("HTTPS 服务地址",text:$address)
+            }
             Picker("凭据",selection:$method) {
                 Text("访问令牌").tag("访问令牌")
                 Text("设备配对码").tag("设备配对码")
                 Text("邀请凭据").tag("邀请凭据")
-            }.pickerStyle(.segmented).labelsHidden()
-            SecureField(method,text:$token)
-            Text("凭据仅在本次会话中使用。连接后不会自动上传本机资料。").foregroundStyle(.secondary)
-            Button("连接") {
+                Text("恢复成员").tag("恢复成员")
+            }.secondaryPicker().pickerStyle(.segmented).labelsHidden()
+            .frame(maxWidth:.infinity, alignment:.leading)
+            SecureField(method == "恢复成员" ? "移除前的个人主凭据" : method,text:$token)
+            if method == "恢复成员" {
+                SecureField("所有者签发的恢复码",text:$recoveryCode)
+                Label("需同时提供原成员的旧主凭据和恢复码。成功后旧主凭据失效。",
+                      systemImage:"exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(Theme.gold)
+            }
+            Label("凭据仅在本次会话中使用。连接后不会自动上传本机资料。", systemImage:"lock")
+                .font(.callout).foregroundStyle(Theme.muted)
+            Button(method == "恢复成员" ? "恢复并连接" : "连接") {
                 run {
                     var api = try ServiceConnection(address:address,token:token)
                     token = ""
@@ -198,217 +445,986 @@ struct ServicePanel: View {
                     } else if method == "设备配对码" {
                         let key:ServiceConnection.Credential = try await api.call("redeem",["label":"Mac"])
                         api = try ServiceConnection(address:address,token:key.token)
+                    } else if method == "恢复成员" {
+                        let code = recoveryCode
+                        recoveryCode = ""
+                        try await recoverConnection(api, code:code)
+                        return
                     }
                     let info = try await api.capabilities()
-                    let link = ServiceLink(api:api,info:info)
-                    guard !workspace.services.contains(where:{$0.id == link.id}) else {
-                        message = "该空间已连接。切换账号请先断开。"; return
-                    }
-                    workspace.services.append(link)
-                    selected = link.id
-                    address = ""
-                    message = "已连接 " + link.label
+                    attachService(api, info:info)
                 }
-            }.disabled(address.isEmpty || token.isEmpty)
+            }.buttonStyle(.borderedProminent).disabled(address.isEmpty || token.isEmpty ||
+                       (method == "恢复成员" && (recoveryCode.isEmpty || !recoveryCredential.isEmpty)))
         }.textFieldStyle(.roundedBorder)
     }
 
+    private func recoverConnection(_ previous: ServiceConnection, code: String) async throws {
+        guard !workspace.services.contains(where:{ link in
+            let endpoint = link.api.endpoint
+            return endpoint.scheme == previous.endpoint.scheme && endpoint.host == previous.endpoint.host
+                && endpoint.port == previous.endpoint.port
+        }) else {
+            message = "请先断开此服务，再以原成员身份恢复。"
+            return
+        }
+        recoveryInFlight = true
+        defer { recoveryInFlight = false }
+        let candidate = try ServiceConnection.makeRecoveryCredential()
+        let replacement = try ServiceConnection(address:previous.endpoint.absoluteString, token:candidate)
+        let info = try await previous.completeMemberRecovery(invitation:code, next:candidate, replacement:replacement)
+        recoveryCredential = candidate
+        recoveryUnconfirmed = info == nil
+        if let info { attachService(replacement, info:info) }
+    }
+
+    private func clearRecoveryCredential() {
+        recoveryCredential = ""; revealRecoveryCredential = false; recoveryUnconfirmed = false
+    }
+
+    private func attachService(_ api: ServiceConnection, info: ServiceConnection.Info) {
+        let link = ServiceLink(api:api,info:info)
+        guard !workspace.services.contains(where:{$0.id == link.id}) else {
+            message = "该空间已连接。切换账号请先断开。"; return
+        }
+        workspace.services.append(link)
+        selected = link.id
+        address = ""
+        message = "已连接 " + link.label
+    }
+
     @ViewBuilder private var destination: some View {
-        if workspace.services.isEmpty {Text("请先连接服务。").foregroundStyle(.secondary)}
-        else {
-            Picker("执行位置",selection:$selected) {
-                ForEach(workspace.services) { link in Text(link.label).tag(link.id) }
+        if workspace.services.isEmpty {
+            Label("请先连接服务。", systemImage:"network.slash")
+                .foregroundStyle(Theme.muted)
+                .frame(maxWidth:.infinity, alignment:.leading)
+                .padding(12).background(Theme.sidebar, in:RoundedRectangle(cornerRadius:8))
+        } else {
+            controlRow {
+                if let link = current {
+                    serviceIdentity(link).frame(maxWidth:.infinity, alignment:.leading)
+                }
+                Picker("执行位置",selection:$selected) {
+                    ForEach(workspace.services) { link in Text(link.label).tag(link.id) }
+                }.secondaryPicker()
+                .fixedSize(horizontal:false, vertical:true)
+                if let link = current, link.info.role != "guest" {
+                    ServiceArchiveButton(link:link).id(link.id)
+                }
             }
+            .frame(maxWidth:.infinity, alignment:.leading)
+            .padding(12).background(Theme.sidebar, in:RoundedRectangle(cornerRadius:8))
         }
     }
 
     @ViewBuilder private var search: some View {
-        if let hit = detail {
-            HStack {
-                Button("返回") { detail = nil; draft = "" }
-                Text(hit.link.label).foregroundStyle(.secondary).lineLimit(1)
-                Spacer()
-                if hit.doc.owner == hit.link.info.member {
-                    Button("同步到本机") { pull(hit) }.disabled(stale || draft != hit.doc.body)
-                    Button("保存到原空间") {
-                        run {
-                            let key = LibraryWriter.hash(draft)
-                            if editKey != key { editRequest = UUID().uuidString; editKey = key }
-                            _ = try await hit.link.api.save(id:hit.doc.id,base:hit.doc.rev,title:hit.doc.title,body:draft,request:editRequest)
-                            clear(); message = "已保存为私人版本。"
-                        }
-                    }.disabled(stale || draft == hit.doc.body || draft.isEmpty)
+        if let hit = detail, isCurrent(hit), let session = detailDraftSession,
+           workspace.serviceDraftSession(for:hit.link) == session {
+            controlRow {
+                Button("返回") { _ = closeDetail() }
+                serviceIdentity(hit.link).frame(maxWidth:.infinity, alignment:.leading)
+                if hit.isOwned {
+                    HStack(spacing:8) {
+                        Button("预览下载…") { previewPull(hit) }
+                            .disabled(hit.isEdited(draft))
+                            .sheet(item:$pulling) { opened in
+                                if let state = pulling, state.id == opened.id, canPull(hit) {
+                                    downloadSheet(hit,state)
+                                }
+                            }
+                        Button("保存到原空间") {
+                            perform(hit) { generation in
+                                let key = LibraryWriter.hash(draft)
+                                if editKey != key { editRequest = UUID().uuidString; editKey = key }
+                                _ = try await hit.link.api.save(id:hit.doc.id,base:hit.doc.rev,title:hit.doc.title,body:draft,request:editRequest)
+                                finishMutation(hit,generation:generation,savedDraft:true,message:"已保存为私人版本。")
+                            }
+                        }.buttonStyle(.borderedProminent).disabled(!hit.isEdited(draft) || draft.isEmpty)
+                    }
                 }
             }
-            Text(verbatim:hit.doc.title).font(.headline)
-            Text(hit.doc.owner == hit.link.info.member ? "我的正文 · 可编辑" : "分享者 " + hit.doc.owner + " · 仅阅读").foregroundStyle(.secondary)
-            if hit.doc.owner == hit.link.info.member {
-                Text("编辑后仅自己可见，原共享授权将失效。").foregroundStyle(.secondary)
+            .padding(12).background(Theme.sidebar, in:RoundedRectangle(cornerRadius:8))
+            ReviewEntry(link: hit.link, origin: .init(kind: "doc", id: hit.doc.id, rev: hit.doc.rev))
+                .id("\(hit.link.connectionSession)-\(hit.doc.id)-\(hit.doc.rev)")
+                .disabled(hit.isOwned && hit.isEdited(draft))
+            Text(verbatim:hit.doc.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            if hit.isOwned {
+                Label("我的正文 · 可编辑", systemImage:"pencil").font(.subheadline.weight(.semibold))
+                Label("编辑后仅自己可见，原共享授权将失效。", systemImage:"exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(Theme.gold)
+                if let revision = workspace.serviceDraftRevision(for:hit,session:session) {
+                    Button("恢复版本 \(revision) 的草稿…") {
+                        perform(hit) { generation in
+                            guard let saved = try await workspace.recoverServiceDraft(for:hit,session:session),
+                                  generation == searchGeneration, canEdit(hit), !Task.isCancelled else { return }
+                            workspace.forgetServiceDraft(for:hit,session:session)
+                            draft = saved.text
+                            message = saved.revision == hit.doc.rev ? "草稿已恢复。" : "已载入旧版本草稿，请核对后保存。"
+                        }
+                    }.disabled(hit.isEdited(draft))
+                }
                 TextEditor(text:$draft)
                 if !hit.link.info.paired {
-                    HStack {
+                    controlRow {
                         TextField(hit.link.info.service == "team" ? "成员编号，留空共享给整个团队" : "成员编号",text:$recipient)
-                        Button("共享…") { confirmShare = true }
-                            .disabled(hit.link.info.service != "team" && recipient.isEmpty)
-                        Button("转为私有") { share(hit,scope:"private") }
-                    }.disabled(stale || draft != hit.doc.body)
+                            .textFieldStyle(.roundedBorder)
+                        HStack(spacing:8) {
+                            Button("共享…") { previewShare(hit,session:session) }
+                                .disabled(recipient.isEmpty ? hit.link.info.service != "team" : !hasShareRecipient)
+                            Button("转为私有") { share(hit,scope:"private") }
+                        }
+                    }
+                    .padding(10).background(Theme.sidebar, in:RoundedRectangle(cornerRadius:8))
+                    .disabled(hit.isEdited(draft))
                 }
             } else {
-                ScrollView { Text(verbatim:hit.doc.body ?? "").textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading) }
+                panelCard {
+                    Label("仅允许阅读", systemImage:"lock").font(.headline)
+                    Text("分享者 " + hit.doc.owner).font(.callout).foregroundStyle(Theme.muted)
+                    Text("此面板提供只读正文。共享授权由原资料所有者管理。")
+                        .font(.callout).foregroundStyle(Theme.muted)
+                }
+                ScrollView {
+                    Text(verbatim:hit.doc.body ?? "")
+                        .font(.body).lineSpacing(4).textSelection(.enabled)
+                        .frame(maxWidth:640, alignment:.leading)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth:.infinity)
+                }
             }
         } else if let article = publishing {
             destination
-            Text("发送下方标题与正文。已同步的内容会更新远端版本，并转为私有。").foregroundStyle(.secondary)
-            Text(article.title).font(.headline)
-            ScrollView { Text(verbatim:article.sections.joined(separator:"\n\n")).textSelection(.enabled) }
-            HStack {
-                Button("返回") { publishing = nil }
-                if let link = current {
-                    Button("确认发送至 " + link.name) {
-                        run {
-                            guard let library = workspace.local else {throw LibraryIssue.unavailable}
-                            _ = try await ServiceSync(link:link,library:library,book:workspace.receipts).send(article)
-                            clear(); message = "私人副本已保存。"
-                        }
-                    }.disabled(link.info.role == "guest")
+            ServiceSendPreview(plan:ServiceSync.Outgoing(article),link:current,compact:compact,back:{ publishing = nil }) {
+                plan,link,attachments,replacing in
+                sendPreview(plan,link,attachments:attachments,replacing:replacing)
+            }.id(current?.id)
+        } else {
+            let sources = Set(searchSources)
+            let hits = searchResults.hits.filter { sources.contains($0.link.searchSource) }
+            let copies = ServiceSearchResults.copies(in:hits)
+            let localHits = localGeneration == workspace.local?.generation ? local : []
+            controlRow {
+                TextField("搜索资料",text:$query).textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("搜索资料").accessibilityIdentifier("service.search.query")
+                HStack(spacing:8) {
+                    Button("搜索本机") { find() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    Button("搜索所有空间") { find(includingServices:true) }.disabled(sources.isEmpty)
                 }
             }
-        } else {
-            HStack {
-                TextField("搜索本机和已连接的空间",text:$query).textFieldStyle(.roundedBorder)
-                Button("搜索") { find() }.keyboardShortcut(.defaultAction)
+            if !sources.isEmpty {
+                Text("搜索所有空间会将查询词发给已连接的服务。").foregroundStyle(.secondary)
             }
-            Text("点击搜索会把查询词发送到所有已连接的空间。").foregroundStyle(.secondary)
+            if didSearch {
+                HStack {
+                    Text(searchedAllSpaces ? "所有已连接空间" : "本机")
+                        .font(.headline).accessibilityAddTraits(.isHeader)
+                    Text("共 \(localHits.count + hits.count) 篇").foregroundStyle(Theme.muted)
+                    if Set(hits.map(\.id.workspace)).count > 1 {
+                        Button("核对正文副本") { compareCopies(hits) }.disabled(searchTask != nil)
+                    }
+                }
+            }
+            if !searchResults.unavailable.isDisjoint(with:sources) {
+                VStack(alignment:.leading, spacing:4) {
+                    Label("部分空间无法访问，已隐藏该空间的结果。", systemImage:"exclamationmark.circle")
+                        .foregroundStyle(Theme.gold)
+                    Text(workspace.services.filter { searchResults.unavailable.contains($0.searchSource) }
+                        .map(\.label).joined(separator:"、"))
+                        .font(.caption).foregroundStyle(Theme.muted)
+                }
+                .frame(maxWidth:.infinity, alignment:.leading)
+                .padding(10).background(Theme.sidebar, in:RoundedRectangle(cornerRadius:8))
+            }
             ScrollView {
-                LazyVStack(alignment:.leading,spacing:12) {
+                LazyVStack(alignment:.leading,spacing:0) {
+                    if !didSearch {
+                        searchSourceList
+                    }
                     ForEach(hits) { hit in
                         Button {
-                            run {
-                                let doc = try await hit.link.api.read(hit.doc.id)
-                                hits = []; detail = Hit(link:hit.link,doc:doc)
-                                editKey = ""; draft = doc.body ?? ""; stale = false; recipient = ""
+                            guard let session = workspace.serviceDraftSession(for:hit.link) else { return }
+                            perform(hit) { generation in
+                                let doc = try await hit.readCurrent()
+                                guard generation == searchGeneration, isCurrent(hit), !Task.isCancelled,
+                                      workspace.serviceDraftSession(for:hit.link) == session else { return }
+                                closeDetail()
+                                searchResults.recordBody(doc,for:hit)
+                                detail = Hit(link:hit.link,doc:doc)
+                                detailDraftSession = session
+                                draft = doc.body ?? ""
                             }
-                        } label: { Text(hit.link.name + "　" + hit.doc.title) }.buttonStyle(.plain)
+                        } label: {
+                            VStack(alignment:.leading, spacing:4) {
+                                Text(verbatim:hit.doc.title).font(.headline)
+                                Text(hit.link.label + " · " + (hit.isOwned ? "我的正文" : "共享 · 仅阅读"))
+                                    .font(.caption).foregroundStyle(Theme.muted)
+                                if copies.contains(hit.id) {
+                                    Text("跨空间正文副本").font(.caption).foregroundStyle(Theme.muted)
+                                }
+                            }
+                            .frame(maxWidth:.infinity, alignment:.leading)
+                            .padding(.vertical, 9).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(hit.link.label + "　" + hit.doc.title)
+                        .accessibilityValue((hit.isOwned ? "我的正文" : "共享 · 仅阅读")
+                                            + (copies.contains(hit.id) ? " · 跨空间正文副本" : ""))
+                        Divider().overlay(Theme.rule)
                     }
-                    ForEach(local) { article in
+                    ForEach(localHits) { article in
                         HStack {
-                            Button("本机　" + article.title) { dismiss(); workspace.open(article) }.buttonStyle(.plain)
+                            Button {
+                                guard localGeneration == workspace.local?.generation else { return }
+                                dismiss(); workspace.open(article)
+                            } label: {
+                                VStack(alignment:.leading, spacing:4) {
+                                    Text(verbatim:article.title).font(.headline)
+                                    Text("本机").font(.caption).foregroundStyle(Theme.muted)
+                                }
+                                .frame(maxWidth:.infinity, alignment:.leading).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("本机　" + article.title)
                             Spacer()
                             if current != nil && !article.sections.isEmpty {
-                                Button("发送副本…") { publishing = article }
+                                Button("发送副本…") {
+                                    guard localGeneration == workspace.local?.generation else { return }
+                                    publishing = article
+                                }
+                                .accessibilityIdentifier("service.search.send-copy")
                             }
                         }
+                        .padding(.vertical, 9)
+                        Divider().overlay(Theme.rule)
                     }
-                }.frame(maxWidth:.infinity,alignment:.leading)
+                    if didSearch, searchTask == nil, hits.isEmpty, localHits.isEmpty {
+                        Text("没有符合条件的资料。").foregroundStyle(Theme.muted)
+                            .padding(.vertical, 12)
+                    }
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(.trailing, 6)
             }
         }
     }
 
-    private func pull(_ hit:Hit) {
+    private var searchSourceList: some View {
+        VStack(alignment:.leading, spacing:10) {
+            Text("资料来源").font(.headline).accessibilityAddTraits(.isHeader)
+            Label(workspace.local == nil ? "本机资料库未打开" : "本机资料库", systemImage:"internaldrive")
+            ForEach(workspace.services) { link in
+                Divider().overlay(Theme.rule)
+                serviceIdentity(link)
+            }
+        }
+        .frame(maxWidth:.infinity, alignment:.leading)
+        .padding(12).background(Theme.sidebar, in:RoundedRectangle(cornerRadius:8))
+    }
+
+    private func sendPreview(_ plan: ServiceSync.Outgoing, _ link: ServiceLink,
+                             attachments: ServiceAttachments, replacing: Bool) {
         run {
+            guard let library = workspace.local, library.generation == localGeneration,
+                  current?.searchSource == link.searchSource, publishing?.id == plan.id else { return }
+            do {
+                let revision = try await ServiceSync(link:link,library:library,book:workspace.receipts)
+                    .send(plan,attachments:attachments,replacingAttachments:replacing)
+                try Task.checkCancellation()
+                clear()
+                message = "私人副本已保存 · 版本 \(revision.rev)"
+            } catch {
+                guard !Task.isCancelled else { return }
+                message = error is URLError ? "连接中断。可以用当前预览重试。" : error.localizedDescription
+            }
+        }
+    }
+
+    private func previewPull(_ hit: Hit) {
+        perform(hit) { generation in
             guard let library = workspace.local, let jobs = workspace.jobs,
-                  jobs.accepts(library.location) else {throw LibraryIssue.unavailable}
-            let doc = try await hit.link.api.read(hit.doc.id)
-            guard doc.rev == hit.doc.rev, jobs.accepts(library.location) else {throw LibraryIssue.changed}
-            try ServiceSync(link:hit.link,library:library,book:workspace.receipts).accept(doc)
-            let fresh = try await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:library)
-            guard jobs.service.permits(library.location) else {throw LibraryIssue.changed}
-            workspace.reload(fresh)
-            message = "已同步到本机随手记的「服务同步」目录。"
-        }
-    }
-
-    private func share(_ hit: Hit, scope:String) {
-        run {
-            let _:ServiceConnection.Revision = try await hit.link.api.call("share",["id":hit.doc.id,"rev":hit.doc.rev,"scope":scope,"member":recipient])
-            clear()
-            message = "共享范围已更新。"
-        }
-    }
-
-    private func find() {
-        run {
-            clear()
-            local = try await workspace.local?.matching(query) ?? []
-            var data = [Hit]()
-            var failed = [String]()
-            for link in workspace.services {
-                do {
-                    let items = try await link.api.search(query)
-                    data += items.map { Hit(link:link,doc:$0) }
-                } catch { failed.append(link.name) }
+                  jobs.accepts(library.location), canPull(hit) else { throw LibraryIssue.unavailable }
+            let doc = try await hit.readCurrent()
+            guard generation == searchGeneration, canPull(hit), workspace.jobs === jobs, jobs.accepts(library.location) else {
+                throw LibraryIssue.changed
             }
             try Task.checkCancellation()
-            hits = data
-            message = failed.isEmpty ? "共 \(local.count+hits.count) 篇" : "无法访问 " + failed.joined(separator:"、")
+            let plan = try ServiceSync(link:hit.link,library:library,book:workspace.receipts).previewDownload(doc)
+            pulling = PullPreview(plan:plan,location:library.location)
         }
     }
 
-    @ViewBuilder private var tasks: some View {
-        destination
-        if let link = current {
+    private func canEdit(_ hit: Hit) -> Bool {
+        guard let session = detailDraftSession, workspace.serviceDraftSession(for:hit.link) == session else { return false }
+        return isCurrent(hit) && detail?.id == hit.id && detail?.doc.rev == hit.doc.rev &&
+            detail?.link.searchSource == hit.link.searchSource && hit.isOwned
+    }
+
+    private func canPull(_ hit: Hit) -> Bool {
+        canEdit(hit) && !hit.isEdited(draft)
+    }
+
+    private func downloadSheet(_ hit: Hit, _ state: PullPreview) -> some View {
+        VStack(alignment:.leading,spacing:12) {
+            Text("下载到本机").font(.title2.bold())
+            serviceIdentity(hit.link)
+            Text("原始版本 \(state.plan.revision) · 目标 本机资料库").foregroundStyle(Theme.muted)
+            Text(verbatim:state.plan.title).font(.headline)
+            ScrollView {
+                VStack(alignment:.leading,spacing:10) {
+                    ServiceAttachmentList(attachments:state.plan.attachments,empty:"此版本无附件。")
+                    Text(verbatim:state.plan.body).textSelection(.enabled)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }
+            if !state.notice.isEmpty { Text(state.notice).foregroundStyle(.secondary) }
             HStack {
-                TextField("YouTube 视频编号或链接",text:$video).textFieldStyle(.roundedBorder)
-                Toggle("确认无字幕时转写",isOn:$audio)
-                Button("预览") {
-                    run {
-                        guard let id = EpisodeIndex.video(video) else {message = "请检查视频编号。";return}
-                        preview = try await link.api.call("preview",["video":id,"allowAudio":audio])
-                        guard preview?.video == id, preview?.allowAudio == audio else {
-                            preview = nil; throw ServiceConnection.Failure(code:400)
+                Spacer()
+                if state.saved != nil {
+                    Button("完成") { pulling = nil }.keyboardShortcut(.defaultAction)
+                    if let folder = state.saved?.attachmentFolder, workspace.local?.location == state.location {
+                        Button("在访达中显示附件") {
+                            NSWorkspace.shared.activateFileViewerSelecting([folder])
                         }
-                        request = link.episodeRequest(video:id,audio:audio)
                     }
-                }.disabled(!link.info.episode)
-            }
-            Text("预览仅发送视频编号和转写选项。不会上传本机音视频。").foregroundStyle(.secondary)
-            if let plan = preview {
-                Text("私人结果 · 授权额度剩余 \(plan.remaining) 次 · 服务端下载量未知 · 不调用付费模型")
-                Button("提交到 " + link.name) {
-                    run {
-                        let job:ServiceConnection.Job = try await link.api.call("submit",["request":request,"video":plan.video,"allowAudio":plan.allowAudio])
-                        result = job; preview = nil; message = "服务已接收任务 " + job.id
-                    }
-                }.disabled(plan.paidModel || plan.result != "private" || plan.service != link.info.service)
-            }
-            HStack {
-                Button("刷新任务") {
-                    run {
-                        let page: ServiceConnection.ListPage<ServiceConnection.Job> = try await link.api.call("jobs")
-                        jobs = page.items; result = nil
+                } else {
+                    Button("取消",role:.cancel) { pulling = nil }.keyboardShortcut(.cancelAction)
+                    if state.conflict {
+                        Button("另存远端副本") { confirmPull(hit,state,separateCopy:true) }
+                            .buttonStyle(.borderedProminent).disabled(!canPull(hit))
+                    } else {
+                        Button("确认下载") { confirmPull(hit,state,separateCopy:false) }
+                            .buttonStyle(.borderedProminent).disabled(!canPull(hit))
                     }
                 }
-                if !link.info.episode { Text("当前连接不能提交任务。").foregroundStyle(.secondary) }
-            }
-            ScrollView {
-                LazyVStack(alignment:.leading,spacing:10) {
-                    if let job = result {
-                        taskRow(link,job)
-                        if job.state == "done" && job.transcript != nil {
-                            Button("收录到本机书架") { collect(link,job) }
-                        }
-                        if let summary = job.summary { Text(verbatim:summary).textSelection(.enabled) }
-                        if let body = job.transcript { Text(verbatim:body).textSelection(.enabled) }
+                if busy { ProgressView().controlSize(.small) }
+            }.disabled(busy)
+        }
+        .padding(20)
+        .frame(minWidth:380, idealWidth:560, maxWidth:.infinity,
+               minHeight:300, idealHeight:440, maxHeight:.infinity)
+        .background(Theme.paper)
+        .interactiveDismissDisabled(busy)
+    }
+
+    private func confirmPull(_ hit: Hit, _ state: PullPreview, separateCopy: Bool) {
+        run {
+            do {
+                guard let library = workspace.local, library.location == state.location,
+                      let jobs = workspace.jobs, jobs.accepts(state.location) else { throw LibraryIssue.changed }
+                let saved = try await ServiceSync(link:hit.link,library:library,book:workspace.receipts)
+                    .confirmDownload(state.plan,separateCopy:separateCopy) {
+                        guard pulling?.id == state.id, canPull(hit), workspace.jobs === jobs,
+                              jobs.accepts(state.location) else { throw LibraryIssue.changed }
                     }
-                    ForEach(jobs.filter{$0.id != result?.id}) { job in
-                        taskRow(link,job)
+                guard pulling?.id == state.id else { return }
+                pulling?.saved = saved
+                pulling?.notice = separateCopy ? "已在「服务同步」另存远端副本。" : "已同步到本机随手记的「服务同步」目录。"
+                let fresh = try await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:library)
+                if workspace.jobs === jobs, jobs.service.permits(library.location) { workspace.reload(fresh) }
+            } catch is LibraryWriter.Conflict {
+                guard pulling?.id == state.id else { return }
+                pulling?.conflict = true
+                pulling?.notice = separateCopy ? "另存位置已有不同内容，已保留现有文件。" : "本机副本或附件已变化。可另存远端版本，保留两份。"
+            } catch {
+                guard !Task.isCancelled, pulling?.id == state.id else { return }
+                if pulling?.saved != nil {
+                    pulling?.notice = "文件已下载，书架未能刷新。"
+                } else if searchResults.invalidate(hit,after:error) {
+                    closeInvalidDetail()
+                } else {
+                    pulling?.notice = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func previewShare(_ hit: Hit, session: UUID) {
+        let plan = ShareConfirmation(hit:hit,session:session,recipient:recipient)
+        guard canConfirmShare(plan) else { return }
+        pendingShare = plan
+    }
+
+    private func canConfirmShare(_ plan: ShareConfirmation) -> Bool {
+        let hit = plan.hit
+        return detailDraftSession == plan.session && canEdit(hit) && !hit.isEdited(draft) &&
+            !hit.link.info.paired && plan.recipient.utf8.elementsEqual(recipient.utf8) &&
+            (plan.scope == "team" ? hit.link.info.service == "team" : hasShareRecipient)
+    }
+
+    private func shareSheet(_ plan: ShareConfirmation) -> some View {
+        ServiceConfirmationSheet(
+            title:"共享原始正文与附件？",
+            fields:[
+                .init(name:"对象", value:plan.hit.doc.title),
+                .init(name:"受影响的来源", value:plan.hit.link.label + " · 版本 \(plan.hit.doc.rev)"),
+                .init(name:"阅读范围", value:plan.scope == "team"
+                      ? "当前及以后加入的团队成员" : "成员 " + plan.recipient + " · 一小时后失效")
+            ],
+            note:"确认后，这份来源的原始正文与附件将按所选范围开放阅读。",
+            confirmTitle:"确认共享",
+            cancel:{ if pendingShare?.id == plan.id { pendingShare = nil } },
+            confirm:{
+                guard pendingShare?.id == plan.id, canConfirmShare(plan) else { return }
+                pendingShare = nil
+                share(plan.hit,scope:plan.scope,confirmation:plan)
+            })
+    }
+
+    private func share(_ hit: Hit, scope:String, confirmation: ShareConfirmation? = nil) {
+        guard canEdit(hit), !hit.isEdited(draft), !hit.link.info.paired else { return }
+        let member = confirmation?.recipient ?? recipient
+        perform(hit) { generation in
+            if let confirmation, !canConfirmShare(confirmation) { return }
+            let _:ServiceConnection.Revision = try await hit.link.api.call("share",["id":hit.doc.id,"rev":hit.doc.rev,"scope":scope,"member":member])
+            finishMutation(hit,generation:generation,message:"共享范围已更新。")
+        }
+    }
+
+    private func finishMutation(_ hit: Hit, generation: UUID, savedDraft: Bool = false, message: String) {
+        guard generation == searchGeneration, !Task.isCancelled else { return }
+        if savedDraft {
+            if let session = detailDraftSession { workspace.forgetServiceDraft(for:hit,session:session) }
+            if canEdit(hit) { closeDetail(keepingDraft:false) }
+        }
+        searchResults.remove(hit)
+        closeInvalidDetail()
+        self.message = message
+    }
+
+    private func perform(_ hit: Hit, action: @escaping @MainActor (UUID) async throws -> Void) {
+        let generation = searchGeneration
+        run {
+            guard generation == searchGeneration, isCurrent(hit) else { return }
+            let versions = try? await ServiceSearchResults.visibleVersions([hit.doc.id],on:hit.link)
+            guard generation == searchGeneration, isCurrent(hit), !Task.isCancelled else { return }
+            guard let versions else {
+                searchResults.reconcile(hit.link,versions:nil)
+                closeInvalidDetail()
+                return
+            }
+            do {
+                try hit.checkVersion(versions)
+                try await action(generation)
+            } catch {
+                guard generation == searchGeneration, searchSources.contains(hit.link.searchSource), !Task.isCancelled else { return }
+                if isCurrent(hit) { message = error.localizedDescription }
+                _ = searchResults.invalidate(hit,after:error)
+                closeInvalidDetail()
+            }
+        }
+    }
+
+    private func compareCopies(_ hits: [Hit]) {
+        let generation = searchGeneration
+        run {
+            for hit in hits where hit.bodyDigest == nil && isCurrent(hit) {
+                guard generation == searchGeneration, !Task.isCancelled else { return }
+                do {
+                    let doc = try await hit.readCurrent()
+                    guard generation == searchGeneration, isCurrent(hit), !Task.isCancelled else { continue }
+                    searchResults.recordBody(doc,for:hit)
+                } catch {
+                    guard generation == searchGeneration, searchSources.contains(hit.link.searchSource), !Task.isCancelled else { continue }
+                    _ = searchResults.invalidate(hit,after:error)
+                }
+            }
+        }
+    }
+
+    private func find(includingServices: Bool = false) {
+        clearSearch()
+        searchedAllSpaces = includingServices
+        message = ""
+        let generation = searchGeneration
+        let submittedQuery = query
+        let library = workspace.local
+        let services = workspace.services
+        searchTask = Task { @MainActor in
+            defer { if generation == searchGeneration { searchTask = nil } }
+            let matches = (try? await library?.matching(submittedQuery)) ?? []
+            guard generation == searchGeneration, submittedQuery == query, !Task.isCancelled else { return }
+            if library?.generation == workspace.local?.generation {
+                local = matches; localGeneration = library?.generation
+            }
+            didSearch = true
+            await ServiceSearchResults.search(submittedQuery,services:services,includingServices:includingServices) { link, documents in
+                guard generation == searchGeneration, submittedQuery == query,
+                      searchSources.contains(link.searchSource) else { return }
+                if let documents { searchResults.add(documents,from:link) }
+                else { searchResults.reconcile(link,versions:nil) }
+            }
+        }
+    }
+
+    private var tasks: some View {
+        ScrollView {
+            VStack(alignment:.leading, spacing:18) {
+                Text("远端任务").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                destination
+                if let link = current {
+                    if !link.info.canReadJobs {
+                        Text("当前连接无权查看或操作任务。").foregroundStyle(Theme.muted)
+                    } else {
+                        RemoteWorkNavigation(selection: workSection, select: selectWorkSection)
+                        if !batchMode { taskLookup(link) }
+                        if workSection == .overview {
+                            panelCard {
+                                HStack {
+                                    Text("工作概览").font(.headline).accessibilityAddTraits(.isHeader)
+                                    Spacer()
+                                    Button("刷新概览") { refreshTasks(link) }
+                                }
+                                if taskSession == link.connectionSession {
+                                    RemoteWorkOverview(jobs: jobs, inbox: overviewInbox, open: selectWorkSection,
+                                        openPending: { openSubscription(.pending) },
+                                        openCollected: { openSubscription(.collected) })
+                                }
+                            }
+                        } else {
+                            if workSection == .jobs && !batchMode && currentTaskInfo(link).canSubmitJob {
+                                DisclosureGroup("提交视频任务", isExpanded: $showTaskForm) { taskForm(link) }
+                            }
+                            taskHistory(link)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth:.infinity, alignment:.leading)
+            .padding(.trailing, 6)
+        }
+        .task(id: current?.connectionSession) {
+            guard let link = current, link.info.canReadJobs else { return }
+            if let id = pendingJob {
+                pendingJob = nil
+                taskID = id
+                loadJob(link, id: id)
+            } else {
+                refreshTasks(link)
+            }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard !busy, taskSession == link.connectionSession else { continue }
+                do {
+                    let info = try await checkedTaskInfo(link)
+                    if !busy {
+                        taskInfo = info
+                        if let result, !result.canOpenResult(info: info) { openedJobResult = nil }
+                        if !info.canSubscribe { overviewInbox = nil }
+                        if !info.canManageJobBatch {
+                            batchPlan = nil
+                            batchMode = false
+                            batchSelection = []
+                        }
+                    }
+                } catch {
+                    guard isCurrentTasks(link) else { return }
+                    if busy { continue }
+                    clearJobs()
+                    message = "任务授权无法核实，请刷新。"
+                }
+            }
+        }
+        .alert("确认\(retryPlan?.action == .retry ? "重试" : "取消")远端任务？", isPresented: Binding(
+            get: { retryPlan != nil }, set: { if !$0 { retryPlan = nil } }
+        ), presenting: retryPlan) { plan in
+            Button(plan.action == .retry ? "确认重试" : "取消任务",
+                   role: plan.action == .cancel ? .destructive : nil) {
+                guard let link = current, link.connectionSession == plan.session else { return }
+                update(link, id: plan.id, action: plan.action, confirmed: true)
+            }
+            Button("返回", role: .cancel) {}
+        } message: { plan in
+            if plan.action == .retry {
+                Text("当前剩余授权额度 \(plan.remaining) 次。重试将消耗 1 次额度。")
+            }
+        }
+        .alert("确认批量\(batchPlan?.batch.action == .retry ? "重试" : "取消")？", isPresented: Binding(
+            get: { batchPlan != nil }, set: { if !$0 { batchPlan = nil } }
+        ), presenting: batchPlan) { plan in
+            Button(plan.batch.action == .retry ? "确认重试" : "取消任务",
+                   role: plan.batch.action == .cancel ? .destructive : nil) {
+                guard let link = current, link.connectionSession == plan.session else { return }
+                executeBatch(plan.batch, on: link, confirmed: true)
+            }
+            Button("返回", role: .cancel) {}
+        } message: { plan in
+            if plan.batch.action == .retry {
+                Text("已选 \(plan.batch.items.count) 项。预计使用 \(plan.batch.items.count) 次额度，当前剩余 \(plan.remaining) 次。")
+            } else {
+                Text("将取消所选的 \(plan.batch.items.count) 项任务。")
+            }
+        }
+    }
+
+    private func selectWorkSection(_ section: RemoteWorkSection) {
+        guard workSection != section else { return }
+        workSection = section
+        result = nil
+        openedJobResult = nil
+        batchSelection = []
+        batchMode = false
+        if section == .overview, let link = current { refreshTasks(link) }
+    }
+
+    private func openSubscription(_ scope: RemoteSubscriptionScope) {
+        subscriptionScope = scope
+        tab = "订阅"
+    }
+
+    private func taskForm(_ link: ServiceLink) -> some View {
+        panelCard {
+            Text("视频字幕与转写").font(.headline).accessibilityAddTraits(.isHeader)
+            controlRow {
+                TextField("YouTube 视频编号或链接",text:$video).textFieldStyle(.roundedBorder)
+                HStack(spacing:8) {
+                    Toggle("确认无字幕时转写",isOn:$audio)
+                    Button("预览") {
+                        run {
+                            guard let id = EpisodeIndex.video(video) else {message = "请检查视频编号。";return}
+                            preview = nil
+                            guard try await checkedTaskInfo(link).canSubmitJob else {
+                                throw ServiceConnection.Failure(code: 403)
+                            }
+                            let choice = audio
+                            let plan: ServiceConnection.Preview = try await link.api.call("preview",["video":id,"allowAudio":choice])
+                            guard isCurrentTasks(link), EpisodeIndex.video(video) == id, audio == choice else { return }
+                            guard plan.video == id, plan.allowAudio == choice else {
+                                throw ServiceConnection.Failure(code:400)
+                            }
+                            request = link.episodeRequest(video:id,audio:choice)
+                            preview = plan
+                        }
+                    }.disabled(!link.info.episode)
+                }
+            }
+            Label("预览仅发送视频编号和转写选项。不会上传本机音视频。", systemImage:"lock")
+                .font(.callout).foregroundStyle(Theme.muted)
+            if let plan = preview {
+                Divider()
+                Text("提交前核对").font(.subheadline.weight(.semibold))
+                Text("执行位置：\(link.label)")
+                    .font(.callout).fixedSize(horizontal:false, vertical:true)
+                Text("授权额度剩余 \(plan.remaining) 次").font(.callout).foregroundStyle(Theme.muted)
+                let permitted = plan.permits(service:link.info.service, video:EpisodeIndex.video(video), audio:audio)
+                if permitted {
+                    Label("私人结果，不调用付费模型，模型费为零，不上传音频。服务端下载量未知。",
+                          systemImage:"exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(Theme.gold)
+                } else {
+                    Label("额度不足或预览与当前服务、字幕策略或费用限制不符，无法提交。",
+                          systemImage:"exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(Theme.gold)
+                }
+                Button("提交到 " + link.name) {
+                    run {
+                        let currentInfo = try await checkedTaskInfo(link)
+                        guard currentInfo.canSubmitJob, currentInfo.remaining > 0 else {
+                            preview = nil
+                            message = "节目处理条件或额度已变化，请更新服务并重新预览。"
+                            return
+                        }
+                        guard isCurrentTasks(link), preview == plan,
+                            plan.permits(service:link.info.service, video:EpisodeIndex.video(video), audio:audio)
+                        else { return }
+                        let job:ServiceConnection.Job = try await link.api.call("submit",["request":request,"video":plan.video,"allowAudio":plan.allowAudio])
+                        guard isCurrentTasks(link) else { return }
+                        taskInfo = currentInfo
+                        taskSession = link.connectionSession
+                        showJob(job)
+                        if !jobs.contains(where: { $0.id == job.id }) { jobs.insert(job, at: 0) }
+                        preview = nil; message = "服务已接收任务 " + job.id
+                    }
+                }.buttonStyle(.borderedProminent)
+                    .disabled(!permitted)
+            }
+        }
+    }
+
+    private func taskHistory(_ link: ServiceLink) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("任务记录").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if taskInfo?.canManageJobBatch == true, workSection != .results, !jobs.isEmpty {
+                    Button(batchMode ? "退出批量" : "批量管理") {
+                        batchMode.toggle()
+                        batchSelection = []
+                        if batchMode {
+                            result = nil
+                            openedJobResult = nil
+                        }
+                    }
+                }
+                Button("刷新任务") { refreshTasks(link) }
+            }
+            if taskSession == link.connectionSession {
+                let visible = jobs.filter(workSection.includes)
+                let batchInfo = batchMode ? taskInfo : nil
+                if let batchInfo { batchToolbar(link, batchInfo, visible) }
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    if let job = result {
+                        taskRow(link, job)
+                        HStack {
+                            Text("任务编号 " + job.id).font(.caption).textSelection(.enabled)
+                            Spacer()
+                            Button("关闭详情") {
+                                result = nil
+                                openedJobResult = nil
+                            }
+                        }
+                        if job.canOpenResult(info: currentTaskInfo(link)),
+                           let rev = openedJobResult?.rev ?? job.revision {
+                            ReviewEntry(link: link, origin: .init(kind: "job", id: job.id, rev: rev))
+                                .id("\(link.connectionSession)-\(job.id)-\(rev)")
+                        }
+                        if let material = openedJobResult, job.canOpenResult(info: currentTaskInfo(link)) {
+                            if job.transcript != nil {
+                                Button("收录到本机书架") { collect(link, job) }
+                            }
+                            if !material.summary.isEmpty { Text(verbatim: material.summary).textSelection(.enabled) }
+                            if !material.body.isEmpty { Text(verbatim: material.body).textSelection(.enabled) }
+                        }
+                    }
+                    ForEach(visible.filter { $0.id != result?.id }) { job in
+                        if let batchInfo {
+                            Toggle(isOn: batchBinding(job)) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(job.title ?? job.video ?? job.id).lineLimit(2)
+                                    Text(job.progressLabel).font(.caption).foregroundStyle(Theme.muted)
+                                }
+                            }
+                            .toggleStyle(.checkbox)
+                            .disabled(!RemoteJobBatch.isSelectable(job, info: batchInfo)
+                                || (batchSelection.count >= RemoteJobBatch.limit
+                                && !batchSelection.contains(job.id)))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                        } else {
+                            taskRow(link, job)
+                        }
+                    }
+                    if visible.isEmpty && result == nil {
+                        Text("此分类暂无任务。").font(.callout).foregroundStyle(Theme.muted)
                     }
                 }
             }
         }
+    }
+
+    private func currentTaskInfo(_ link: ServiceLink) -> ServiceConnection.Info {
+        taskInfo ?? link.info
+    }
+
+    private func taskLookup(_ link: ServiceLink) -> some View {
+        let id = taskID.trimmingCharacters(in: .whitespacesAndNewlines)
+        return HStack {
+            TextField("任务 ID", text: $taskID)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { if !id.isEmpty { loadJob(link, id: id) } }
+            Button("查询任务") { loadJob(link, id: id) }.disabled(id.isEmpty)
+        }
+    }
+
+    private func loadJob(_ link: ServiceLink, id: String, openResult: Bool = false) {
+        runJob(link) { info in
+            if workSection == .overview { workSection = .jobs }
+            let job = try await link.api.job(id)
+            guard isCurrentTasks(link) else { return }
+            taskSession = link.connectionSession
+            showJob(job)
+            if openResult {
+                let material = try await link.api.jobResult(job, info: info)
+                guard isCurrentTasks(link), result?.id == job.id else { return }
+                openedJobResult = material
+            }
+        }
+    }
+
+    private func isCurrentTasks(_ link: ServiceLink) -> Bool {
+        !Task.isCancelled && tab == "远端任务" && current?.connectionSession == link.connectionSession
+    }
+
+    private func checkedTaskInfo(_ link: ServiceLink) async throws -> ServiceConnection.Info {
+        let info = try await link.api.capabilities()
+        guard isCurrentTasks(link), info.canReadJobs,
+              info.workspace.utf8.elementsEqual(link.info.workspace.utf8),
+              info.member.utf8.elementsEqual(link.info.member.utf8),
+              info.service == link.info.service, info.paired == link.info.paired else {
+            throw ServiceConnection.Failure(code: 403)
+        }
+        return info
+    }
+
+    private func runJob(_ link: ServiceLink, work: @escaping @MainActor (ServiceConnection.Info) async throws -> Void) {
+        run {
+            do {
+                let info = try await checkedTaskInfo(link)
+                taskInfo = info
+                try await work(info)
+            } catch {
+                guard isCurrentTasks(link) else { return }
+                clearJobs()
+                switch (error as? ServiceConnection.Failure)?.code {
+                case 404, 409:
+                    message = "任务状态已变化，请刷新核对。"
+                case 401, 403, 429, 503:
+                    message = error.localizedDescription
+                default:
+                    message = "无法确认任务状态，请刷新核对结果。"
+                }
+            }
+        }
+    }
+
+    private func refreshTasks(_ link: ServiceLink) {
+        runJob(link) { info in
+            let focused = taskSession == link.connectionSession ? result?.id : nil
+            let page = try await link.api.recentJobs()
+            var inbox: RemoteSubscription?
+            if workSection == .overview, info.canSubscribe, link.info.canSubscribe {
+                do {
+                    let box: RemoteSubscription = try await link.api.call("subscription_inbox")
+                    guard box.service == info.service else { throw ServiceConnection.Failure(code: 403) }
+                    inbox = box
+                } catch {
+                    if isCurrentTasks(link) { message = "订阅概览暂不可用，请刷新。" }
+                }
+            }
+            var detail: ServiceConnection.Job?
+            if let focused {
+                do {
+                    detail = try await link.api.job(focused)
+                } catch let error as ServiceConnection.Failure where error.code == 404 {
+                    if isCurrentTasks(link) { message = "该任务已不可用。" }
+                }
+            }
+            guard isCurrentTasks(link) else { return }
+            jobs = page.items
+            overviewInbox = inbox
+            batchSelection = []
+            result = detail
+            openedJobResult = nil
+            taskSession = link.connectionSession
+        }
+    }
+
+    private func batchBinding(_ job: ServiceConnection.Job) -> Binding<Bool> {
+        Binding(get: { batchSelection.contains(job.id) }, set: { selected in
+            if selected {
+                guard batchSelection.count < RemoteJobBatch.limit, job.revision != nil else { return }
+                batchSelection.insert(job.id)
+            } else {
+                batchSelection.remove(job.id)
+            }
+        })
+    }
+
+    private func batchToolbar(_ link: ServiceLink, _ info: ServiceConnection.Info,
+                              _ visible: [ServiceConnection.Job]) -> some View {
+        let selected = visible.filter { batchSelection.contains($0.id) }
+        let selectable = visible.filter { RemoteJobBatch.isSelectable($0, info: info) }
+            .prefix(RemoteJobBatch.limit).map(\.id)
+        return ViewThatFits(in: .horizontal) {
+            HStack {
+                batchSelectionControls(selectable)
+                batchActions(link, info, selected)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                batchSelectionControls(selectable)
+                batchActions(link, info, selected)
+            }
+        }.controlSize(.small)
+    }
+
+    private func batchSelectionControls(_ selectable: [String]) -> some View {
+        HStack {
+            Text("已选 \(batchSelection.count) / \(RemoteJobBatch.limit)")
+                .foregroundStyle(Theme.muted)
+            Button("全选当前") { batchSelection = Set(selectable) }
+                .disabled(selectable.isEmpty)
+            Button("清空") { batchSelection = [] }.disabled(batchSelection.isEmpty)
+        }
+    }
+
+    private func batchActions(_ link: ServiceLink, _ info: ServiceConnection.Info,
+                              _ selected: [ServiceConnection.Job]) -> some View {
+        Menu("批量操作") {
+            ForEach(RemoteJobBatch.actions, id: \.self) { action in
+                let batch = RemoteJobBatch(action: action, jobs: selected, info: info)
+                Button(action == .cancel ? "取消…" : action.title) {
+                    guard let batch else { return }
+                    if action.requiresConfirmation {
+                        runJob(link) { fresh in
+                            try checkBatchPermission(batch, info: fresh)
+                            batchPlan = BatchConfirmation(session: link.connectionSession, batch: batch,
+                                                          remaining: fresh.remaining)
+                        }
+                    } else {
+                        executeBatch(batch, on: link, confirmed: false)
+                    }
+                }.disabled(batch == nil)
+            }
+        }.disabled(selected.isEmpty)
+    }
+
+    private func executeBatch(_ batch: RemoteJobBatch, on link: ServiceLink, confirmed: Bool) {
+        runJob(link) { info in
+            try checkBatchPermission(batch, info: info)
+            if batch.action == .retry, info.remaining < batch.items.count {
+                message = "剩余额度 \(info.remaining) 次，所选任务需要 \(batch.items.count) 次。"
+                return
+            }
+            let latest = try await link.api.recentJobs()
+            guard isCurrentTasks(link) else { return }
+            let selected = latest.items.filter { job in
+                batch.items.contains { $0.id == job.id && $0.revision == job.revision }
+            }
+            guard selected.count == batch.items.count,
+                  RemoteJobBatch(action: batch.action, jobs: selected, info: info) != nil else {
+                jobs = latest.items
+                batchSelection = []
+                message = "任务状态或授权已变化，请核对后重新选择。"
+                return
+            }
+            let update = try await link.api.applyBatch(batch, confirmed: confirmed)
+            guard isCurrentTasks(link) else { return }
+            jobs = update.page.items
+            result = nil
+            openedJobResult = nil
+            batchSelection = []
+            message = update.conflict ? "任务版本已变化，已刷新清单。请核对后重新选择。"
+                : "已更新 \(batch.items.count) 项任务。"
+        }
+    }
+
+    private func checkBatchPermission(_ batch: RemoteJobBatch, info: ServiceConnection.Info) throws {
+        guard info.canManageJobBatch, ![.retry, .resume].contains(batch.action) || info.canSubmitJob else {
+            throw ServiceConnection.Failure(code: 403)
+        }
+    }
+
+    private func showJob(_ job: ServiceConnection.Job) {
+        result = job
+        openedJobResult = nil
+        if let index = jobs.firstIndex(where: { $0.id == job.id }) { jobs[index] = job }
     }
 
     private func collect(_ link:ServiceLink,_ job:ServiceConnection.Job) {
-        run {
+        runJob(link) { info in
             guard let library = workspace.local, let queue = workspace.jobs, queue.accepts(library.location),
-                  let video = job.video else {throw LibraryIssue.unavailable}
-            let confirmed:ServiceConnection.Job = try await link.api.call("status",["id":job.id])
-            guard confirmed.video == video, queue.accepts(library.location) else {throw LibraryIssue.changed}
+                  let video = job.video, let shown = openedJobResult else {throw LibraryIssue.unavailable}
+            let confirmed = try await link.api.job(job.id)
+            let material = try await link.api.jobResult(confirmed, info: info)
+            guard isCurrentTasks(link), material.rev == shown.rev, confirmed.revision == material.rev,
+                  confirmed.video == video, workspace.jobs === queue,
+                  queue.accepts(library.location) else {throw LibraryIssue.changed}
             let feed = queue.subscriptions.first { queue.results[$0.id]?.contains(where:{$0.video==video}) == true }
             let row = feed.flatMap { queue.results[$0.id]?.first(where:{$0.video==video}) }
             queue.busy = true
             defer { queue.busy = false }
-            let next = try await ServiceSync(link:link,library:library,book:workspace.receipts).importEpisode(confirmed,title:row?.title ?? "YouTube "+video,kind:feed?.kind ?? "播客")
+            let next = try await ServiceSync(link:link,library:library,book:workspace.receipts).importEpisode(
+                confirmed,title:row?.title ?? confirmed.title ?? "YouTube "+video,kind:feed?.kind ?? "播客",feed:feed,published:row?.published ?? "",
+                authorized: {
+                    current?.connectionSession == link.connectionSession && workspace.jobs === queue
+                        && queue.service.permits(library.location)
+                })
             guard queue.service.permits(library.location) else {return}
             workspace.reload(next)
             if let feed, let index = queue.results[feed.id]?.firstIndex(where:{$0.video==video}),
@@ -422,35 +1438,404 @@ struct ServicePanel: View {
         }
     }
 
-    private func taskRow(_ link:ServiceLink,_ job:ServiceConnection.Job) -> some View {
-        ServiceTaskRow(job:job,action:{ command in update(link,job,command) })
+    private func taskRow(_ link: ServiceLink, _ job: ServiceConnection.Job) -> some View {
+        ServiceTaskRow(job: job, info: currentTaskInfo(link), action: { action in
+            if action == .status { loadJob(link, id: job.id) }
+            else { update(link, id: job.id, action: action) }
+        }, openResult: { loadJob(link, id: job.id, openResult: true) })
     }
 
-    private func update(_ link:ServiceLink,_ job:ServiceConnection.Job,_ command:String) {
-        run {
-            let latest: ServiceConnection.Job = try await link.api.call(command,["id":job.id])
-            result = latest
-            jobs.removeAll { $0.id == latest.id }
+    private func update(_ link: ServiceLink, id: String, action: ServiceConnection.Job.Action, confirmed: Bool = false) {
+        runJob(link) { info in
+            let currentJob = try await link.api.job(id)
+            guard isCurrentTasks(link) else { return }
+            showJob(currentJob)
+            guard currentJob.allows(action, info: info) else {
+                message = "当前任务状态或授权不支持此操作。"
+                return
+            }
+            guard action != .status else { return }
+            if action.requiresConfirmation && !confirmed {
+                retryPlan = JobConfirmation(session: link.connectionSession, id: id, action: action,
+                                            remaining: info.remaining)
+                return
+            }
+            let updated = try await link.api.applyJobAction(action, to: currentJob, info: info, confirmed: confirmed)
+            guard isCurrentTasks(link) else { return }
+            showJob(updated)
+        }
+    }
+}
+
+struct ServiceSearchResults {
+    struct Source: Hashable, Sendable {
+        let workspace: Data
+        let endpoint: URL
+        let member: Data
+        let role: String
+        let paired: Bool
+        let service: String
+
+        init(workspace: String, endpoint: URL, member: String, role: String, paired: Bool, service: String) {
+            self.workspace = Data(workspace.utf8)
+            self.endpoint = endpoint
+            self.member = Data(member.utf8)
+            self.role = role
+            self.paired = paired
+            self.service = service
+        }
+    }
+
+    struct Hit: Identifiable, Sendable {
+        struct ID: Hashable, Sendable {
+            let workspace: Data
+            let document: Data
+        }
+
+        let link: ServiceLink
+        let doc: ServiceConnection.Document
+        fileprivate(set) var bodyDigest: String? = nil
+
+        init(link: ServiceLink, doc: ServiceConnection.Document) {
+            self.link = link
+            self.doc = doc
+        }
+
+        var id: ID { ID(workspace:Data(link.id.utf8),document:Data(doc.id.utf8)) }
+        var isOwned: Bool { doc.owner.utf8.elementsEqual(link.info.member.utf8) }
+
+        func isEdited(_ text: String) -> Bool {
+            doc.body.map { !$0.utf8.elementsEqual(text.utf8) } ?? false
+        }
+
+        func checkVersion(_ versions: [Data:Int]) throws {
+            guard let rev = versions[id.document] else { throw ServiceConnection.Failure(code:404) }
+            guard rev == doc.rev else { throw ServiceConnection.Failure(code:409) }
+        }
+
+        func readCurrent(
+            using read: @Sendable (ServiceLink,String) async throws -> ServiceConnection.Document = { try await $0.api.read($1) }
+        ) async throws -> ServiceConnection.Document {
+            let current = try await read(link,doc.id)
+            guard current.id.utf8.elementsEqual(doc.id.utf8), current.owner.utf8.elementsEqual(doc.owner.utf8), !current.archived else {
+                throw ServiceConnection.Failure(code:404)
+            }
+            guard current.rev == doc.rev else { throw ServiceConnection.Failure(code:409) }
+            return current
+        }
+
+        fileprivate func sameVersion(as other: Hit) -> Bool {
+            id == other.id && doc.rev == other.doc.rev && link.searchSource == other.link.searchSource
+        }
+    }
+
+    private(set) var hits = [Hit]()
+    private(set) var unavailable = Set<Source>()
+
+    mutating func add(_ documents: [ServiceConnection.Document], from link: ServiceLink) {
+        unavailable.remove(link.searchSource)
+        var positions = Dictionary(uniqueKeysWithValues:hits.enumerated().map { ($0.element.id,$0.offset) })
+        for doc in documents where !doc.archived {
+            // A result row retains metadata only. The body is fetched when opened.
+            let metadata = ServiceConnection.Document(id:doc.id,owner:doc.owner,title:doc.title,rev:doc.rev,body:nil,archived:false)
+            let hit = Hit(link:link,doc:metadata)
+            if let index = positions[hit.id] {
+                if hits[index].doc.rev < doc.rev { hits[index] = hit }
+            } else {
+                positions[hit.id] = hits.count
+                hits.append(hit)
+            }
+        }
+    }
+
+    func contains(_ hit: Hit) -> Bool {
+        hits.contains { $0.sameVersion(as:hit) }
+    }
+
+    mutating func remove(_ hit: Hit) {
+        hits.removeAll { $0.sameVersion(as:hit) }
+    }
+
+    mutating func recordBody(_ document: ServiceConnection.Document, for hit: Hit) {
+        guard document.id.utf8.elementsEqual(hit.doc.id.utf8), document.rev == hit.doc.rev,
+              document.owner.utf8.elementsEqual(hit.doc.owner.utf8), !document.archived,
+              let body = document.body, !body.isEmpty,
+              let index = hits.firstIndex(where:{ $0.sameVersion(as:hit) }) else { return }
+        hits[index].bodyDigest = LibraryWriter.hash(body)
+    }
+
+    static func copies(in hits: [Hit]) -> Set<Hit.ID> {
+        var workspaces = [String:Set<Data>]()
+        for hit in hits {
+            if let digest = hit.bodyDigest { workspaces[digest,default:[]].insert(hit.id.workspace) }
+        }
+        return Set(hits.compactMap { hit in
+            guard let digest = hit.bodyDigest, let spaces = workspaces[digest], spaces.count > 1 else { return nil }
+            return hit.id
+        })
+    }
+
+    func ids(for link: ServiceLink) -> [String] {
+        let source = link.searchSource
+        return hits.filter { $0.link.searchSource == source }.map(\.doc.id)
+    }
+
+    mutating func reconcile(_ link: ServiceLink, versions: [Data:Int]?) {
+        let source = link.searchSource
+        if versions == nil { unavailable.insert(source) }
+        hits.removeAll { $0.link.searchSource == source && versions?[$0.id.document] != $0.doc.rev }
+    }
+
+    @discardableResult
+    mutating func invalidate(_ hit: Hit, after error: Error) -> Bool {
+        switch (error as? ServiceConnection.Failure)?.code {
+        case 404,409: remove(hit)
+        case 401,403: reconcile(hit.link,versions:nil)
+        default:
+            guard error is URLError || error is DecodingError else { return false }
+            reconcile(hit.link,versions:nil)
+        }
+        return true
+    }
+
+    mutating func retainSources(_ sources: Set<Source>) {
+        hits.removeAll { !sources.contains($0.link.searchSource) }
+        unavailable.formIntersection(sources)
+    }
+
+    static func visibleVersions(_ ids: [String], on link: ServiceLink) async throws -> [Data:Int] {
+        var exact = Set<Data>()
+        var equivalent = Set<String>()
+        var batch = [String]()
+        var collisions = [String]()
+        for id in ids where exact.insert(Data(id.utf8)).inserted {
+            if equivalent.insert(id).inserted { batch.append(id) }
+            else { collisions.append(id) }
+        }
+        // The v1 response keys are JSON strings. Keep Swift-equivalent IDs in separate responses.
+        let primary = try await link.api.visibleVersions(batch)
+        var versions = Dictionary(uniqueKeysWithValues:primary.map { (Data($0.key.utf8),$0.value) })
+        for id in collisions {
+            let response = try await link.api.visibleVersions([id])
+            if let (key,rev) = response.first, key.utf8.elementsEqual(id.utf8) { versions[Data(key.utf8)] = rev }
+        }
+        return versions
+    }
+
+    static func loadMatches(_ link: ServiceLink, query: String) async throws -> [ServiceConnection.Document] {
+        var after = ""
+        var documents = [ServiceConnection.Document]()
+        while true {
+            let page: ServiceConnection.ListPage<ServiceConnection.Document> = try await link.api.call("search",["query":query,"after":after])
+            documents += page.items.filter { !$0.archived }
+            guard let next = page.next else { break }
+            guard !next.utf8.elementsEqual(after.utf8), documents.count < 100000, !page.items.isEmpty else {
+                throw ServiceConnection.Failure(code:400)
+            }
+            after = next
+        }
+        let versions = try await visibleVersions(documents.map(\.id),on:link)
+        return documents.filter { versions[Data($0.id.utf8)] == $0.rev }
+    }
+
+    @MainActor
+    static func search(
+        _ query: String, services: [ServiceLink], includingServices: Bool = false,
+        load: @escaping @Sendable (ServiceLink,String) async throws -> [ServiceConnection.Document] = { link, query in
+            try await loadMatches(link,query:query)
+        },
+        receive: (ServiceLink,[ServiceConnection.Document]?) -> Void
+    ) async {
+        guard includingServices, !Task.isCancelled else { return }
+        await withTaskGroup(of:(ServiceLink,[ServiceConnection.Document]?).self) { group in
+            for link in services {
+                group.addTask { (link,try? await load(link,query)) }
+            }
+            for await (link,documents) in group {
+                guard !Task.isCancelled else { return }
+                receive(link,documents)
+            }
+        }
+    }
+}
+
+struct ServiceSearchDrafts {
+    struct Draft {
+        let revision: Int
+        let text: String
+    }
+
+    private struct Key: Hashable {
+        let source: ServiceSearchResults.Source
+        let id: ServiceSearchResults.Hit.ID
+
+        init(_ hit: ServiceSearchResults.Hit) {
+            source = hit.link.searchSource
+            id = hit.id
+        }
+    }
+
+    private var drafts = [Key:Draft]()
+
+    mutating func keep(_ text: String, for hit: ServiceSearchResults.Hit) -> Bool {
+        guard hit.isOwned, !hit.doc.archived, hit.isEdited(text) else { return false }
+        drafts[Key(hit)] = Draft(revision:hit.doc.rev,text:text)
+        return true
+    }
+
+    func recovery(for hit: ServiceSearchResults.Hit) -> Draft? {
+        guard hit.isOwned, !hit.doc.archived, hit.doc.body != nil else { return nil }
+        return drafts[Key(hit)]
+    }
+
+    mutating func forget(_ hit: ServiceSearchResults.Hit) {
+        drafts.removeValue(forKey:Key(hit))
+    }
+
+    mutating func retainSources(_ sources: Set<ServiceSearchResults.Source>) {
+        drafts = drafts.filter { sources.contains($0.key.source) }
+    }
+}
+
+extension ServiceLink {
+    var searchSource: ServiceSearchResults.Source {
+        .init(workspace:id,endpoint:api.endpoint,member:info.member,role:info.role,paired:info.paired,service:info.service)
+    }
+}
+
+private struct ServiceSendPreview: View {
+    let plan: ServiceSync.Outgoing
+    let link: ServiceLink?
+    let compact: Bool
+    let back: () -> Void
+    let send: (ServiceSync.Outgoing,ServiceLink,ServiceAttachments,Bool) -> Void
+    @State private var picking = false
+    @State private var attachments = ServiceAttachments.empty
+    @State private var replacing = false
+    @State private var selectionError: String?
+
+    var body: some View {
+        VStack(alignment:.leading, spacing:10) {
+            preview
+        }
+    }
+
+    @ViewBuilder private var preview: some View {
+        Text("发送预览").font(.headline)
+        Text("更新远端版本后，该副本仅自己可见。").foregroundStyle(.secondary)
+        Text(verbatim:plan.title).font(.headline)
+        HStack {
+            Button("选择附件…") { picking = true }
+            if !attachments.items.isEmpty || selectionError != nil {
+                Button("清空所选") {
+                    attachments = .empty
+                    selectionError = nil
+                    replacing = false
+                }
+            }
+        }.fileImporter(isPresented:$picking,allowedContentTypes:[.item],allowsMultipleSelection:true) { result in
+            do {
+                let files = try result.get()
+                guard !files.isEmpty else { return }
+                attachments = try ServiceAttachments(selected:files)
+                selectionError = nil
+                replacing = false
+            } catch {
+                attachments = .empty
+                replacing = false
+                selectionError = error.localizedDescription
+            }
+        }
+        if let selectionError { Text(selectionError).foregroundStyle(.secondary) }
+        if !attachments.items.isEmpty {
+            Toggle("允许移除或替换远端现有附件",isOn:$replacing)
+        }
+        ScrollView {
+            VStack(alignment:.leading,spacing:10) {
+                ServiceAttachmentList(attachments:attachments,empty:"未选择本机附件。远端现有附件会保留。")
+                Text(verbatim:plan.body).textSelection(.enabled)
+            }.frame(maxWidth:.infinity,alignment:.leading)
+        }
+        let actions = compact ? AnyLayout(VStackLayout(alignment:.trailing, spacing:8)) : AnyLayout(HStackLayout(spacing:8))
+        actions {
+            Button("返回",action:back)
+            if let link {
+                Button("确认发送至 " + link.label) { send(plan,link,attachments,replacing) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(link.info.role == "guest" || plan.body.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || selectionError != nil)
+            }
+        }
+        .frame(maxWidth:.infinity, alignment:.trailing)
+    }
+}
+
+private struct ServiceAttachmentList: View {
+    let attachments: ServiceAttachments
+    let empty: String
+
+    var body: some View {
+        if attachments.items.isEmpty {
+            Text(empty).foregroundStyle(.secondary)
+        } else {
+            Text("\(attachments.items.count) 件附件 · 合计 \(attachments.byteCount) 字节").font(.headline)
+            ForEach(attachments.items) { item in
+                VStack(alignment:.leading,spacing:2) {
+                    Text(verbatim:item.label + " · \(item.bytes.count) 字节")
+                    Text(verbatim:"SHA-256 " + item.sha256)
+                        .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
         }
     }
 }
 
 private struct ServiceTaskRow: View {
-    let job:ServiceConnection.Job
-    let action:(String)->Void
-    private var state:String {
-        ["queued":"等待中","running":"处理中","cancelling":"正在取消","cancelled":"已取消","failed":"失败","done":"已完成"][job.state] ?? "未知"
-    }
+    let job: ServiceConnection.Job
+    let info: ServiceConnection.Info
+    let action: (ServiceConnection.Job.Action) -> Void
+    let openResult: () -> Void
+
     var body: some View {
-        HStack {
-            Text(job.video ?? String(job.id.prefix(12)))
-            Text(job.stage == "collect" ? "获取字幕" : "生成摘要")
-            Text(state).foregroundStyle(.secondary)
-            if let error = job.error {Text(error).font(.caption)}
-            Spacer()
-            Button("查看"){action("status")}
-            if ["queued","running"].contains(job.state) { Button("取消"){action("cancel")} }
-            if ["failed","cancelled"].contains(job.state) { Button("重试"){action("retry")} }
+        VStack(alignment:.leading, spacing:8) {
+            ViewThatFits(in: .horizontal) {
+                HStack { heading; Spacer(minLength: 8); actions }
+                VStack(alignment: .leading, spacing: 6) { heading; actions }
+            }
+            if let error = job.failureDescription {
+                Text(verbatim:error).font(.caption).foregroundStyle(Theme.gold)
+                    .fixedSize(horizontal:false, vertical:true)
+            }
         }
+        .padding(12)
+        .background(Theme.soft, in:RoundedRectangle(cornerRadius:8))
+    }
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(job.title ?? job.video ?? String(job.id.prefix(12))).font(.headline).lineLimit(2)
+            Text(job.progressLabel).font(.caption).foregroundStyle(Theme.muted)
+            if let receipt = job.executionReceipt(for: info) {
+                let location = receipt.location == "team" ? "Team 执行" : "Cloud 执行"
+                let reason = ["worker_disabled": "执行器未启用", "quota_exhausted": "额度已用完"][receipt.waitReason]
+                Text(reason.map { location + " · " + $0 } ?? location)
+                    .font(.caption).foregroundStyle(Theme.muted)
+            }
+        }
+    }
+
+    private var actions: some View {
+        HStack {
+            Button("复制任务 ID") {
+                let board = NSPasteboard.general
+                board.clearContents()
+                board.setString(job.id, forType: .string)
+            }
+            if job.canOpenResult(info: info) { Button("打开成果", action: openResult) }
+            ForEach(ServiceConnection.Job.Action.allCases, id: \.self) { command in
+                if job.allows(command, info: info) {
+                    Button(command == .cancel ? "取消…" : command.title) { action(command) }
+                }
+            }
+        }.controlSize(.small)
     }
 }

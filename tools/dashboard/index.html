@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spark 2.0 · 开发进度</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f3ef;color:#292a28;font:14px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;--blue:#1a4394;--line:#deddd7;--mute:#696a66}main{max-width:1130px;margin:auto;padding:0 clamp(15px,4vw,45px) 42px}
+header,.row,nav,.brand,button,summary{display:flex;align-items:center;gap:10px}header,.row{justify-content:space-between}header{height:70px;border-bottom:1px solid var(--line)}.brand{font:bold 21px Georgia;letter-spacing:-.5px}.star{background:#155bd7;mask:url(/spark.svg) center/contain no-repeat;width:25px;height:25px}button,a{color:var(--blue);cursor:pointer;text-decoration:none}button{font:inherit;border:none;background:transparent;padding:0;justify-content:center}button:hover,a:hover{color:#155bd7}button:focus-visible,summary:focus-visible{outline:2px solid #155bd7}#refresh{background:#2050b0;color:white;padding:7px 14px;border-radius:8px;font-weight:550;gap:7px}#refresh:hover{background:#163e8d}#refresh:disabled{opacity:.6}small,.muted{font-size:12px;color:var(--mute);font-weight:400}h1,h2,h3,p{margin:0}h1{font-size:26px;letter-spacing:-.7px}h2{font-size:17px}h3{font-size:15px}p{line-height:1.8}#stamp{margin:9px 0 18px;text-align:right;font-variant-numeric:tabular-nums}.hero{padding:21px 22px;background:#e6edf9;border-radius:14px;color:#18355e}.hero h1{margin:5px 0;line-height:1.4}.hero p{font-size:13px}.hero .row{flex-wrap:wrap}.version{background:#fff9;border-radius:6px;padding:2px 8px;font:600 13px/1.6 ui-monospace,monospace}.kicker{font-weight:600;color:var(--blue);font-size:13px}
+.rail{display:flex;gap:5px;margin:18px 0 0}.rail button{flex:1;display:grid;gap:6px;font:500 12px/1.2 ui-monospace,monospace;color:#626c80;min-width:0;justify-content:stretch}.rail button:before{content:"";height:5px;border-radius:5px;background:#c7d2e3}.rail button.now{font-weight:800;color:#154eb5}.rail button.now:before,.rail button:hover:before{background:#155bd7}.rail button.release:before{background:#829cc5}.rail button:hover{color:#155bd7}
+nav{border-bottom:1px solid var(--line);gap:22px;margin:16px 0 18px;overflow:auto}nav button{padding:9px 1px 10px;color:var(--mute);white-space:nowrap;border-bottom:2px solid transparent}nav .active{color:var(--blue);border-color:#155bd7;font-weight:600}
+.panel{border-radius:12px;background:#fffefa;border:1px solid #e4e2db;padding:17px 19px;margin-bottom:14px;min-width:0}.panel>.row:first-child{margin-bottom:8px}.panel p{font-size:13px;color:#585b60}.grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:18px}.grid>div{min-width:0}summary{cursor:pointer;list-style:none;padding:14px 0;gap:12px;line-height:1.5;font-weight:550}summary::-webkit-details-marker{display:none}summary:after{content:"";width:6px;height:6px;border-right:1.5px solid #7b7e82;border-bottom:1.5px solid #7b7e82;transform:rotate(-45deg);margin:0 4px 0 auto;flex:none}details[open]>summary:after{transform:rotate(45deg)}details+details,.docs a+a{border-top:1px solid #e9e7df}details p{padding:0 0 13px}summary:hover{color:var(--blue)}.badge{color:#4e5c72;background:#eceff3;padding:3px 7px;border-radius:6px;font-size:12px;flex:none;white-space:nowrap;font-weight:550}.blue{background:#e3ecfc;color:#174699}.green{background:#e1efe7;color:#2b6546}.gold{color:#8b4d23;background:#f7e9da}.name{flex:1;min-width:0}.name small{display:block;margin-top:4px}.docs a{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;padding:10px 0}.docs small{flex:none}.nums{display:flex;gap:35px;margin:12px 0}.nums b{display:block;font:600 25px/1.4 ui-monospace,monospace}code{color:var(--blue);font-size:12px;overflow-wrap:anywhere}footer{font-size:12px;color:var(--mute);margin-top:6px}#error:not(:empty){background:#f5e1cf;padding:12px;margin-bottom:12px;border-radius:8px}.source{padding:14px 0;font-size:13px}.update{font-size:12px;color:var(--blue)}.panel details:last-child:not([open]) summary{padding-bottom:4px}.panel .lead{margin-top:10px}.log{font-size:12px;border-top:1px solid var(--line);padding-top:10px}#changes{padding-bottom:10px}#changes:empty{display:none}
+@media(max-width:770px){.grid{display:block}.hero{padding:17px}.panel{padding:14px 16px}nav{gap:18px}header{height:59px}h1{font-size:22px}#stamp{margin:8px 0 13px}}
+@media(max-width:430px){nav{justify-content:space-between;gap:6px;font-size:13px}.panel{padding:13px}.brand{font-size:18px}.rail{gap:3px}summary{gap:8px}.hero{padding:14px}#refresh{padding:6px 10px}.row{flex-wrap:wrap}}
+</style>
+<main>
+<header><div class="brand"><i class="star"></i>Spark 2.0</div>
+<button id="refresh"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10a8 8 0 1 0-2 8M20 4v6h-6"/></svg><span>刷新进度</span></button></header>
+<div class="muted" id="stamp" role="status">正在读取开发排期…</div><div id="error" role="alert"></div><div class="update" id="changes" aria-live="polite"></div>
+<div id="top"></div><nav></nav><div id="view"></div>
+<footer>数据来自本机开发排期与 Git。刷新仅重新读取记录，不运行测试或修改进度。</footer>
+</main>
+<script>
+const $=s=>document.querySelector(s)
+const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+let data,tab=0
+const tabs=['当前任务','阶段排期','移动接口','验收文档']
+const done=s=>!/(未通过|未验|未完成|待验|部分)/.test(s)&&/已验|通过|已完成/.test(s)
+const badge=(s,c='')=>'<span class="badge '+c+'">'+esc(s)+'</span>'
+const doc=name=>'/docs/'+encodeURIComponent(name)
+const link=name=>'<a target="_blank" rel="noopener" href="'+doc(name)+'">正式排期 ↗</a>'
+function fold(id,label,title,sub,detail,color='',open=false){
+ return '<details id="'+id+'" '+(open?'open':'')+'><summary>'+badge(label,color)+'<span class="name">'+esc(title)+(sub?'<small>'+esc(sub)+'</small>':'')+'</span></summary>'+detail+'</details>'
+}
+const para=s=>'<p>'+esc(s)+'</p>'
+const panel=(title,extra,content)=>'<section class="panel"><div class="row"><h2>'+esc(title)+'</h2>'+extra+'</div>'+content+'</section>'
+function documents(all){
+ let rows=data.docs.filter(([n])=>all||/验收|复验|复核|核对/.test(n))
+ if(!all)rows=rows.slice(0,4)
+ return panel(all?'项目文档':'近期验收',all?'<small>按修改时间排序</small>':'<button class="update" data-tab="3">全部 ↗</button>',
+ '<div class="docs">'+rows.map(([n,t])=>'<a target="_blank" rel="noopener" href="'+doc(n)+'">'+esc(n.slice(0,-3))+'<small>'+esc(t.slice(5,10))+' ↗</small></a>').join('')+'</div>')
+}
+function repository(){
+ const r=data.repo
+ if(!r)return panel('工作区','',para('暂时无法读取 Git。'))
+ const [sha,date,title]=r.commit
+ return panel('工作区','<code>⑂ '+esc(r.branch)+'</code>',
+ '<div class="nums"><div><b>'+r.tracked+'</b><small>已跟踪变更</small></div><div><b>'+r.untracked+'</b><small>未跟踪条目</small></div></div><div class="log">最近提交　<code>'+esc(sha)+'</code>　'+esc(date)+'</div>'+para(title))
+}
+function render(stage='',previous=null){
+ const {tasks,stages,mobile,summary,current,version}=data
+ const isCurrent=n=>current===n||(!stages.some(([id])=>id===current)&&current.match(/^\d+/)?.[0]===n)
+ const next=tasks.find(([k])=>!done(k)&&current&&k.includes(current))
+ const currentStage=stages.find(([n])=>isCurrent(n))
+ const planTime=data.docs.find(([n])=>n==='开发排期.md')?.[1]||data.date
+ $('#stamp').textContent='排期 '+planTime+'　·　刷新 '+data.refreshed.slice(11)
+ $('#top').innerHTML='<section class="hero"><div class="row"><div class="kicker">开发进度　/　'+(current?'下一项 '+esc(current):'当前计划')+'</div>'+(version?'<span class="version">Beta '+esc(version)+'</span>':'')+'</div><h1>'+esc(next?.[1]||currentStage?.[1]||'Spark 开发排期')+'</h1>'+para(currentStage?.[4]||summary)+'<div class="rail">'+stages.map(([n,title])=>'<button title="'+esc(title)+'" aria-label="第 '+esc(n)+' 阶段 '+esc(title)+'" data-stage="'+esc(n)+'" class="'+(isCurrent(n)?'now':title.includes('同步发布')?'release':'')+'">'+esc(n)+'</button>').join('')+'</div></section>'
+ if(data.evidence){
+   const {name,time,scope}=data.evidence
+   $('#top').insertAdjacentHTML('beforeend','<div class="panel lead" style="margin:12px 0 0"><div class="row"><h3>'+esc(current)+' · '+(name.includes('核对')?'已有核对记录':'已有验收记录')+'</h3><small>'+esc(time)+'</small></div>'+para(scope)+'<a class="update" target="_blank" rel="noopener" href="'+doc(name)+'">'+esc(name.slice(0,-3))+' ↗</a></div>')
+ }
+ $('nav').innerHTML=tabs.map((t,i)=>'<button data-tab="'+i+'" class="'+(tab===i?'active':'')+'" aria-pressed="'+(tab===i)+'">'+t+'</button>').join('')
+ if(current==='14B' && version==='0.1.10' && data.evidence?.name==='第14阶段B权限核对.md'){
+   $('#top').insertAdjacentHTML('beforeend',panel('14B · Web 测试快照','<small>12 月 21 日 14:41</small>',
+     para('Web 测试 48 项通过，覆盖段落选材、摘录报告回跳、改稿与撤权、换号清理。报告仅在本次会话有效。')+
+     '<small>来源为 web20/test.log，阶段整体验收仍待确认。</small>'))
+ }
+ let body=''
+ if(tab===0){
+ const make=(complete)=>tasks.map(([k,t,g],i)=>{
+ if(done(k)!==complete)return ''
+ const code=k.match(/\b\d+[A-Z]?\b/)?.[0]
+ return fold('task'+i,code||k.split(' ')[0],t,k,para(g),complete?'green':code===current?'blue':'',next?.[0]===k)
+ }).join('')
+ body='<div class="grid"><div>'+panel('下一批任务','<small>展开查看完成判据</small>',make(false)||para('当前批次已验收'))+
+ (make(true)?panel('已验收事项',badge(tasks.filter(([k])=>done(k)).length+' 项','green'),make(true)):'')+
+ panel('进度说明',link('开发排期.md'),para(summary))+'</div><div>'+repository()+documents(false)+'</div></div>'
+ }else if(tab===1){
+ body=panel('阶段排期',link('开发排期.md'),stages.map(([n,t,g,s,d])=>fold('s'+n,n,t,s,(d?para(d):'')+para('验收目标 · '+g),isCurrent(n)?'blue':/未达|受阻/.test(s)?'gold':'',stage?stage===n:isCurrent(n))).join(''))
+ }else if(tab===2){
+ body=panel('移动端交付与验收',link('开发排期.md'),mobile.map(([k,g],i)=>fold('m'+i,k.split(' ')[0],k.split(' ').slice(1).join(' '),'',para(g),k.startsWith(current)?'blue':'',current?k.startsWith(current):i===0)).join('')||para('请查看正式排期。'))
+ }else body=documents(true)
+ $('#view').innerHTML=body
+ if(previous)document.querySelectorAll('details').forEach(el=>el.open=previous.has(el.id))
+ if(stage)$('#s'+stage)?.scrollIntoView({block:'center'})
+}
+async function refresh(){
+ const btn=$('#refresh')
+ btn.disabled=true;btn.querySelector('span').textContent='读取中…'
+ try{
+ const r=await fetch('/progress',{cache:'no-store',signal:AbortSignal.timeout(15000)})
+ if(!r.ok)throw Error()
+ const fresh=await r.json()
+ const parts=fresh.tasks.filter(([key])=>/^20[A-C]\b/.test(key))
+ if(parts.length===3&&fresh.stages.some(([n])=>n==='20')){
+   fresh.stages=fresh.stages.flatMap(row=>row[0]!=='20'?[row]:parts.map(([key,title,goal])=>{
+     const [id,...state]=key.split(' ')
+     return [id,title,goal,state.join(' '),'']
+   }))
+ }
+ const pending=fresh.tasks.find(([k])=>!done(k)&&/\d+[A-Z]/.test(k))
+ if(!fresh.current&&pending)fresh.current=pending[0].match(/\d+[A-Z]/)[0]
+ const phase=fresh.current.match(/^(\d+)([A-Z])$/)
+ const report=phase&&fresh.docs.find(([n])=>n.startsWith('第'+phase[1]+'阶段'+phase[2])&&/验收|核对/.test(n))
+ if(report){
+   const [name,time]=report
+   const response=await fetch(doc(name),{cache:'no-store',signal:AbortSignal.timeout(4000)}).catch(()=>null)
+   const text=response?.ok?await response.text():''
+   const scope=(text.match(/^## 范围\s+([^\n]+)/m)?.[1]||text.match(/^# [^\n]+\n\s*([^#|\n][^\n]*)/m)?.[1]||'').replace(/\[([^\]]+)\]\([^)]+\)/g,'$1')
+   fresh.evidence={name,time,scope:scope||'具体范围见验收记录。'}
+ }
+ const changed=data&&['summary','stages','tasks','mobile','repo','docs','evidence'].some(k=>JSON.stringify(fresh[k])!==JSON.stringify(data[k]))
+ const old=data&&!changed?new Set([...document.querySelectorAll('details[open]')].map(el=>el.id)):null
+ $('#changes').textContent=!data?'':changed?'已更新最新记录':'已刷新，内容无变化'
+ data=fresh;render('',old);$('#error').textContent=''
+ }catch{
+ $('#changes').textContent=''
+ if(!data)$('#stamp').textContent='尚未取得进度'
+ $('#error').textContent='读取失败。'+(data?'已保留上次结果。':'')+'请确认本机看板服务正在运行，且开发排期表格完整，再点击刷新。'
+ }finally{btn.disabled=false;btn.querySelector('span').textContent='刷新进度'}
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button')
+ if(!b)return
+ if(b.id==='refresh')return refresh()
+ tab=b.dataset.stage?1:Number(b.dataset.tab)
+ render(b.dataset.stage)
+ if(!b.dataset.stage)window.scrollTo(0,0)
+})
+refresh()
+</script></html>

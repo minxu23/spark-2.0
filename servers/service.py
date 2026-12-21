@@ -88,7 +88,8 @@ def service(root, mode, *, initialize=False, execute=None, quota=DEFAULT_QUOTA):
                 and (initialize or db.is_file()), 403, "missing_or_unsafe_state")
         secret = key.read_text()
         space = Workspace(db, mode, secret if initialize else None, enabled=bool(execute), quota=quota)
-        space.call("capabilities", secret, {})
+        identity = space.call("capabilities", secret, {})
+        require(identity["role"] == "owner" and not identity["paired"], 403, "owner_primary_required")
         space.recover()
         stop = threading.Event()
 
@@ -109,12 +110,16 @@ def service(root, mode, *, initialize=False, execute=None, quota=DEFAULT_QUOTA):
         thread = threading.Thread(target=consume, daemon=True)
         if execute:
             thread.start()
+        from packages.foundation import automation
+        scheduler = automation.start(space, stop) if mode in ("team","cloud") else None
         session = Session(space, secret)
         try:
             yield session
         finally:
             session.close()
             stop.set()
+            if scheduler:
+                scheduler.join()
             if execute:
                 thread.join()
 
@@ -126,6 +131,35 @@ class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
         self.connection.settimeout(10)
+
+    def do_GET(self):
+        # Serve only the shipped client entry points, never a directory or arbitrary path.
+        assets = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
+                  "/subscription.js": ("subscription.js", "text/javascript"),
+                  "/subscription.css": ("subscription.css", "text/css")}
+        asset = assets.get(self.path.partition("?")[0])
+        if not asset:
+            self.send_error(404)
+            return
+        path = Path(__file__).resolve().parents[1] / "clients" / "web" / asset[0]
+        if path.is_symlink() or not path.is_file():
+            self.send_error(404)
+            return
+        try:
+            content = path.read_bytes()
+        except OSError:
+            self.send_error(503)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", asset[1] + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; "
+                         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        self.end_headers()
+        self.wfile.write(content)
 
     def do_POST(self):
         try:
