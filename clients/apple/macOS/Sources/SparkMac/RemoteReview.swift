@@ -269,6 +269,14 @@ struct RemoteReview: View {
         }
     }
 
+    // Use the same AppKit accessibility bridge as the profile rows. SwiftUI
+    // link buttons can disappear from the AX tree inside nested scroll views.
+    private func reviewLink(_ title: String, id: String, action: @escaping @MainActor () -> Void) -> some View {
+        Text(verbatim: title).foregroundStyle(palette.accentColor)
+            .fixedSize().padding(.vertical, 2).accessibilityHidden(true)
+            .overlay { ProfileRowButton(title: title, help: nil, id: id, action: action) }
+    }
+
     private func sessionView(_ entry: Opened) -> some View {
         let session = entry.session
         return VStack(alignment: .leading, spacing: 14) {
@@ -285,8 +293,9 @@ struct RemoteReview: View {
                                 ScrollView(.horizontal) {
                                     HStack {
                                         ForEach(message.sourceIndices, id: \.self) { index in
-                                            Button("查看原段 \(index + 1) ↗") { locate(entry, index) }
-                                                .buttonStyle(.link).accessibilityIdentifier("review.locate.\(index)")
+                                            reviewLink("查看原段 \(index + 1) ↗", id: "review.locate.\(index)") {
+                                                locate(entry, index)
+                                            }
                                         }
                                     }
                                 }
@@ -314,7 +323,7 @@ struct RemoteReview: View {
                     HStack {
                         Text("原文 · " + item.title).lineLimit(1)
                         Spacer()
-                        Button("收起原文") { self.focus = nil }.buttonStyle(.link)
+                        reviewLink("收起原文", id: "review.source.close") { self.focus = nil }
                     }
                     ScrollViewReader { proxy in
                         ScrollView {
@@ -322,7 +331,16 @@ struct RemoteReview: View {
                                 ForEach(lines.indices, id: \.self) { i in
                                     Text(verbatim:lines[i]).textSelection(.enabled)
                                         .lineSpacing(4).padding(.vertical,4).frame(maxWidth:.infinity,alignment:.leading)
-                                        .background(i == source.paragraph ? palette.accentColor.opacity(0.10) : .clear).id(i)
+                                        .background {
+                                            if i == source.paragraph {
+                                                palette.accentColor.opacity(0.10)
+                                                #if DEBUG
+                                                if InstalledWindowCheck.requested {
+                                                    ReviewParagraphProbe().allowsHitTesting(false)
+                                                }
+                                                #endif
+                                            }
+                                        }.id(i)
                                 }
                             }
                         }.onAppear { proxy.scrollTo(source.paragraph, anchor:.center) }
@@ -506,3 +524,14 @@ struct RemoteReview: View {
         }
     }
 }
+
+#if DEBUG
+private struct ReviewParagraphProbe: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        view.identifier = NSUserInterfaceItemIdentifier("review.focusedParagraph")
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+#endif

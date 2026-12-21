@@ -9,6 +9,27 @@ enum InstalledWindowCheck {
     private enum Failure: Error { case isolation, timeout, capture, route }
     static var requested: Bool { CommandLine.arguments.contains("--verify-installed-windows") }
 
+    private static func waitForControl(_ id: String, in sheet: NSWindow, press: Bool = false) async throws {
+        func ready(_ view: NSView) -> Bool {
+            guard !view.isHiddenOrHasHiddenAncestor else { return false }
+            if !view.visibleRect.isEmpty {
+                if let button = view as? NSButton, button.accessibilityIdentifier() == id, button.isEnabled {
+                    return !press || button.accessibilityPerformPress()
+                }
+                if !press && view.identifier?.rawValue == id { return true }
+            }
+            for child in view.subviews where ready(child) { return true }
+            return false
+        }
+        let deadline = ContinuousClock.now + .seconds(6)
+        repeat {
+            if let view = sheet.contentView, ready(view) { return }
+            try await Task.sleep(for: .milliseconds(100))
+        } while ContinuousClock.now < deadline
+        print("Missing review control", id)
+        throw Failure.route
+    }
+
     static func run(_ session: LibrarySession, prefs: ReaderPreferences) async {
         do {
             let env = ProcessInfo.processInfo.environment
@@ -140,24 +161,11 @@ enum InstalledWindowCheck {
                     let sheet = NSWindow(contentViewController: NSHostingController(
                         rootView: RemoteReview(link:link, origin:nil, initialRef:ref)))
                     window.beginSheet(sheet, completionHandler: { _ in })
-                    try await Task.sleep(for:.seconds(1))
+                    try await waitForControl("review.locate.0", in: sheet, press: false)
                     try await capture("remote-review")
-                    var visited = Set<ObjectIdentifier>()
-                    func pressCitation(_ node: AnyObject) -> Bool {
-                        guard visited.insert(ObjectIdentifier(node)).inserted else { return false }
-                        if node.accessibilityIdentifier?() == "review.locate.0" {
-                            return node.accessibilityPerformPress?() == true
-                        }
-                        for child in node.accessibilityChildren?() ?? [] {
-                            if pressCitation(child as AnyObject) { return true }
-                        }
-                        if let view = node as? NSView {
-                            for child in view.subviews where pressCitation(child) { return true }
-                        }
-                        return false
-                    }
-                    guard let view = sheet.contentView, pressCitation(view) else { throw Failure.route }
-                    try await Task.sleep(for:.milliseconds(350))
+                    try await waitForControl("review.locate.0", in: sheet, press: true)
+                    try await waitForControl("review.source.close", in: sheet)
+                    try await waitForControl("review.focusedParagraph", in: sheet)
                     try await capture("remote-source")
                     window.endSheet(sheet)
                     try await Task.sleep(for:.milliseconds(500))
