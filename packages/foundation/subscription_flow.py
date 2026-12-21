@@ -1,8 +1,11 @@
 """Preview, confirm and execute are separate, versioned operations."""
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, wait
 from contextlib import contextmanager
+from functools import partial
 from http.client import HTTPException
+from queue import Empty, SimpleQueue
+from threading import Thread
 from xml.etree.ElementTree import ParseError
 import json
 import time
@@ -14,6 +17,8 @@ from .workspace import Problem, require, string, uid
 
 OPERATIONS = {"subscription_" + op for op in ("inbox","schedule","clip","check","plan","confirm","start")}
 ACTIONABLE = {"new", "backlog", "unknown", "failed"}
+# Both clients give up after 30 seconds. YouTube requests are spaced 5 seconds apart.
+CHECK_WAIT = 20
 
 
 @contextmanager
@@ -35,10 +40,51 @@ def _fetch(pair):
         return None
 
 
+def _discover_all(targets, discover):
+    """Use daemon threads, so a long YouTube cooldown cannot hold up the request or a shutdown."""
+    queue = SimpleQueue()
+    futures = [Future() for _ in targets]
+    for pair in zip(targets, futures):
+        queue.put(pair)
+
+    def work():
+        while True:
+            try:
+                target, future = queue.get_nowait()
+            except Empty:
+                return
+            try:
+                future.set_result(discover(target))
+            except Exception as error:
+                future.set_exception(error)
+
+    for _ in range(min(6, len(targets))):
+        Thread(target=work, daemon=True).start()
+    return futures
+
+
+def _record_later(space, token, owner, target, started, future):
+    """Apply the same identity and version checks as a result that arrives in time."""
+    try:
+        rows = future.result()
+        with authorized(space, token) as (c, current, _):
+            require(owner == current, 403, "access_denied")
+            latest = history.check_targets(history.inbox(c, owner, space), {"ids": [target["id"]]})
+            require(latest == [target], 409, "sources_changed")
+            history.record_check(c, target, rows, started)
+    except Problem:
+        pass  # Access or the source changed while waiting, so the result no longer applies.
+    finally:
+        history.CHECKING.discard(target["id"])
+
+
 def check(space, token, data):
     with authorized(space, token) as (c, owner, started):
         before = history.inbox(c, owner, space)
-        targets = history.check_targets(before, data)
+        # A repeated click must not queue a source that is still being checked.
+        targets = [target for target in history.check_targets(before, data)
+                   if target["id"] not in history.CHECKING]
+
     def discover(target):
         with authorized(space, token) as (db, current, _):
             require(current == owner, 403, "access_denied")
@@ -46,13 +92,20 @@ def check(space, token, data):
                                (owner, target["id"], target["revision"])).fetchone(), 409, "sources_changed")
         return _fetch((fetch.discover, target["url"]))
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        results = list(pool.map(discover, targets))
+    futures = _discover_all(targets, discover)
+    finished = wait(futures, CHECK_WAIT).done
+    ready = [(target, future.result()) for target, future in zip(targets, futures) if future in finished]
+    for target, future in zip(targets, futures):
+        if future not in finished:
+            history.CHECKING.add(target["id"])
+            future.add_done_callback(partial(_record_later, space, token, owner, target, started))
     with authorized(space, token) as (c, current, _):
         require(owner == current, 403, "access_denied")
-        latest = history.check_targets(history.inbox(c, owner, space), data)
-        require(latest == targets, 409, "sources_changed")
-        for target, rows in zip(targets, results):
+        if ready:
+            latest = history.check_targets(history.inbox(c, owner, space),
+                                           {"ids": [target["id"] for target, _ in ready]})
+            require(latest == [target for target, _ in ready], 409, "sources_changed")
+        for target, rows in ready:
             history.record_check(c, target, rows, started)
         return history.inbox(c, owner, space)
 

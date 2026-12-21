@@ -91,6 +91,14 @@ class SubscriptionFetchTests(unittest.TestCase):
         self.assertEqual(fetch.article(URL), "First\nSecond")
         self.assertEqual(self.wrap.call_args.kwargs["server_hostname"], "other.example")
 
+    def test_unknown_charset_affects_only_garbled_articles(self):
+        headers = b"Content-Type: text/html; charset=utf8mb4\r\n"
+        self.stream.makefile.return_value = ok("<p>正文</p>".encode(), headers)
+        self.assertEqual(fetch.article(URL), "正文")
+        self.stream.makefile.return_value = ok("<p>正文</p>".encode("gbk"), headers)
+        with self.assertRaises(ValueError):
+            fetch.article(URL)
+
     def test_private_redirect(self):
         self.dns.side_effect = [[answer("8.8.8.8")], [answer("8.8.8.8"), answer("10.0.0.1")]]
         self.stream.makefile.return_value = BytesIO(b"HTTP/1.1 301 Moved\r\nLocation: /next\r\n\r\n")

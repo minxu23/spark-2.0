@@ -76,6 +76,20 @@ class WorkbenchCases:
         self.tick()
         self.assertEqual(len(self.jobs()), 1)
 
+    def test_item_listed_after_its_publication_time_is_still_collected(self):
+        self.schedule()
+        self.clock += 7200
+        self.tick()
+        # Published before the last check, but first listed by the feed after it.
+        self.clock += 3601
+        late, earlier = self.entry("Zabcdefghij", -3700), self.entry("Yabcdefghij", -20000)
+        self.table.return_value = [late, earlier]
+        self.tick()
+        self.assertEqual([job["video"] for job in self.jobs()], ["Zabcdefghij"])
+        self.clock += 3601
+        self.tick()
+        self.assertEqual(len(self.jobs()), 1)
+
     def test_default_manual_and_discovery_only(self):
         self.assertFalse(self.tick())
         self.schedule(auto=False)

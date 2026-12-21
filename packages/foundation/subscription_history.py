@@ -27,6 +27,11 @@ CREATE TABLE IF NOT EXISTS feed_plans(
     confirmed INTEGER DEFAULT 0, receipt TEXT);
 """
 
+# Feeds often list an item some time after its stated publication time.
+LATE = 7 * 86400
+# Sources whose discovery outlived the request that started it. Process memory only.
+CHECKING = set()
+
 
 def video_id(url):
     parts = urlsplit(url)
@@ -148,6 +153,8 @@ def inbox(c, owner, space):
                           title=row["title"], published=row["published"], state=state, job=job, document=doc)
     result = dict(sources=sources, items=sorted(items.values(), key=lambda item: item["published"], reverse=True), service=space.mode, episode=space.enabled)
     result["version"] = fingerprint(json.dumps([checks, result], sort_keys=True))
+    # Progress is not part of the version: a plan stays valid until results are recorded.
+    result["checking"] = [source["id"] for source in sources if source["id"] in CHECKING]
     return result
 
 
@@ -162,7 +169,12 @@ def check_targets(snapshot, data):
 
 def ingest(c, target, rows, now):
     source = target["id"]
-    previous = target["checked"] or dict(target).get("enabled_at", 0)
+    # The state only applies to items this source has not listed before.
+    boundary = enabled = dict(target).get("enabled_at", 0)
+    if target["checked"]:
+        boundary = target["checked"] - LATE
+        if enabled:
+            boundary = min(boundary, enabled)
     accepted = 0
     for item in rows:
         try:
@@ -180,7 +192,7 @@ def ingest(c, target, rows, now):
         at = timestamp(published)
         if at is None or at > now + 300:
             initial = "unknown"
-        elif previous and at > previous:
+        elif boundary and at > boundary:
             initial = "new"
         else:
             initial = "backlog"

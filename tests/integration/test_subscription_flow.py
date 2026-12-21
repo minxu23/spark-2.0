@@ -4,6 +4,7 @@ from pathlib import Path
 import secrets
 import tempfile
 from threading import Event
+from time import sleep
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
@@ -154,6 +155,68 @@ class SubscriptionFlowCases:
         with patch.object(subscription_flow.fetch, "discover", side_effect=raced):
             self.assert_problem(409, "sources_changed", self.check, source)
         self.assertEqual(self.member("subscription_inbox")["items"][0]["title"],"最新")
+
+    def test_late_listing_is_new_and_old_listing_is_backlog(self):
+        source = self.source("late")
+        self.feeds[source["url"]] = [entry(ARTICLE)]
+        self.check(source)
+        self.clock.time = lambda: NOW + 3600
+        self.feeds[source["url"]] = [entry(ARTICLE), entry(ARTICLE + "/late", published=NOW - 300),
+                                     entry(ARTICLE + "/old", published=NOW - 30 * 86400)]
+        states = {item["url"]: item["state"] for item in self.check(source)["items"]}
+        self.assertEqual(states, {ARTICLE: "backlog", ARTICLE + "/late": "new", ARTICLE + "/old": "backlog"})
+
+    def slow_check(self, fast, slow):
+        """Leave one discovery running after its request returns."""
+        release = Event()
+        self.addCleanup(release.set)
+
+        def discover(url):
+            if url == slow["url"]:
+                release.wait(20)
+            return self.discover_feed(url)
+
+        self.enterContext(patch.object(subscription_flow, "CHECK_WAIT", .5))
+        self.discover.side_effect = discover
+        return self.check(fast, slow), release
+
+    def wait_for_background(self):
+        for _ in range(500):
+            if not self.member("subscription_inbox")["checking"]:
+                return
+            sleep(.01)
+        self.fail("Background check did not finish")
+
+    def test_slow_source_finishes_after_the_request_returns(self):
+        fast, slow = self.source("fast"), self.source("slow")
+        self.feeds[fast["url"]] = [entry(ARTICLE)]
+        self.feeds[slow["url"]] = [entry(ARTICLE + "/slow")]
+        box, release = self.slow_check(fast, slow)
+        self.assertEqual(box["checking"], [slow["id"]])
+        self.assertEqual([item["url"] for item in box["items"]], [ARTICLE])
+        # A second click reports progress without requesting the same feed again.
+        self.assertEqual(self.check(slow)["checking"], [slow["id"]])
+        self.assertEqual(self.discover.call_args_list.count(call(slow["url"])), 1)
+        release.set()
+        self.wait_for_background()
+        box = self.member("subscription_inbox")
+        self.assertCountEqual([item["url"] for item in box["items"]], [ARTICLE, ARTICLE + "/slow"])
+        self.assertEqual({source["checked"] for source in box["sources"]}, {NOW})
+
+    def test_background_result_is_dropped_after_unsubscribing(self):
+        fast, slow = self.source("fast"), self.source("slow")
+        self.feeds[fast["url"]] = []
+        self.feeds[slow["url"]] = [entry(ARTICLE)]
+        _, release = self.slow_check(fast, slow)
+        self.member("subscription_unsubscribe", id=slow["id"], revision=slow["revision"])
+        release.set()
+        for _ in range(500):
+            if slow["id"] not in subscription_flow.history.CHECKING:
+                break
+            sleep(.01)
+        self.assertNotIn(slow["id"], subscription_flow.history.CHECKING)
+        with self.space.transaction() as db:
+            self.assertIsNone(db.execute("SELECT id FROM feed_items WHERE source=?", (slow["id"],)).fetchone())
 
     def test_partial_discovery_failure_keeps_old_items_and_successful_sources(self):
         good, failing = self.source("good"), self.source("failing")

@@ -1870,7 +1870,8 @@ async function check(ids) {
     for (let offset = 0; offset < ids.length; offset += 6) {
       adopt(await post("subscription_check", { ids: ids.slice(offset, offset + 6) }));
     }
-    notify("检查完成。");
+    const waiting = inbox?.checking?.length ?? 0;
+    notify(waiting ? `${waiting} 个来源仍在后台检查，请稍后刷新清单。` : "检查完成。");
   }, reconcile);
 }
 

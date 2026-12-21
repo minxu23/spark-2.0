@@ -207,12 +207,20 @@ def _plain(source):
     return "\n".join(" ".join(line.split()) for line in "".join(parser.parts).splitlines() if line.strip())
 
 
+def _decode(body, charset):
+    try:
+        return body.decode(charset or "utf-8-sig", errors="replace")
+    except LookupError:
+        # Sites declare names such as utf8mb4. Fail this article rather than save garbled text.
+        return body.decode("utf-8-sig")
+
+
 def article(url):
     _, headers, body = _fetch(url)
     mime = headers.get_content_type()
     if mime not in ("text/html", "application/xhtml+xml", "text/plain"):
         raise ValueError("Expected HTML or text")
-    source = body.decode(headers.get_content_charset() or "utf-8-sig", errors="replace")
+    source = _decode(body, headers.get_content_charset())
     return source.strip() if mime == "text/plain" and "Content-Type" in headers else _plain(source)
 
 

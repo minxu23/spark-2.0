@@ -188,6 +188,18 @@ test("四主题、窄窗返回、部分检查失败与权限撤销", async () =>
   assert.match(app.$("feedback").textContent, /已撤销/);
 });
 
+test("检查未完成的来源转入后台时提示刷新", async () => {
+  const snapshot = fixture();
+  let checking = ["s1"];
+  const app = page(snapshot, operation => operation === "subscription_check" ? { ...snapshot, checking } : undefined);
+  await app.connect();
+  await app.click("check");
+  assert.match(app.$("feedback").textContent, /1 个来源仍在后台检查/);
+  checking = [];
+  await app.click("check");
+  assert.match(app.$("feedback").textContent, /检查完成/);
+});
+
 test("来源编辑携带版本，选择与忽略互斥，陈旧计划保留仍有效的草稿", async () => {
   const snapshot = fixture();
   const app = page(snapshot, (operation, body) => {
