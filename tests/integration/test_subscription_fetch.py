@@ -124,8 +124,18 @@ class SubscriptionFetchTests(unittest.TestCase):
         self.stream.makefile.side_effect = [
             BytesIO(b"HTTP/1.1 302 Found\r\nLocation: https://other.example/a\r\n\r\n"),
             ok(b"<script>bad</script><p>First</p><p>Second</p>", b"Content-Type: text/html\r\n")]
-        self.assertEqual(fetch.article(URL), "First\nSecond")
+        self.assertEqual(fetch.article(URL), "First\n\nSecond")
         self.assertEqual(self.wrap.call_args.kwargs["server_hostname"], "other.example")
+
+    def test_article_keeps_paragraphs(self):
+        self.stream.makefile.return_value = ok("""<html><head><title>x</title></head><body><nav><p>menu</p></nav>
+          <div><div><h1>Title</h1></div><p>One line
+            wrapped <b>in</b> source.</p><p>First<br>second</p>
+          <p></p>Loose<br><br>text<ul><li>a</li> <li><p>b</p></li></ul>
+          <table><tr><td>1</td><td>2</td></tr><tr><td>3</td></tr></table><pre>x = 1
+y = 2</pre><script>bad</script></div></body></html>""".encode(), b"Content-Type: text/html\r\n")
+        self.assertEqual(fetch.article(URL).split("\n\n"), [
+            "Title", "One line wrapped in source.", "First\nsecond", "Loose", "text", "a", "b", "1 2\n3", "x = 1\ny = 2"])
 
     def test_unknown_charset_affects_only_garbled_articles(self):
         headers = b"Content-Type: text/html; charset=utf8mb4\r\n"
