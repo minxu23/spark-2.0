@@ -31,6 +31,12 @@ struct ProfileAppearancePanel: View {
                 LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 8) {
                     ForEach(AppPalette.allCases) { themeOption($0) }
                 }
+                Text("应用图标").font(.callout).foregroundStyle(Theme.muted)
+                LazyVGrid(columns: Array(repeating: .init(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                    ForEach(AppIcon.allCases) { iconOption($0) }
+                }
+                Text("Spark 运行时，程序坞显示所选图标。退出后恢复为双星。")
+                    .font(.caption).foregroundStyle(Theme.muted)
                 VStack(alignment: .leading, spacing: 8) {
                     Picker("阅读纸色", selection: $settings.layout.sheet) {
                         ForEach(["跟随", "云舞白", "纯白", "暖纸", "深色"], id: \.self) { Text($0) }
@@ -41,6 +47,28 @@ struct ProfileAppearancePanel: View {
                     .buttonStyle(.link).disabled(!canPreview).accessibilityIdentifier("profile.appearance.preview")
             }
         }.frame(width: 450)
+    }
+
+    private func iconOption(_ icon: AppIcon) -> some View {
+        let selected = prefs.icon == icon
+        return Button {
+            prefs.icon = icon
+        } label: {
+            VStack(spacing: 2) {
+                if let image = AppIcon.images[icon] {
+                    Image(nsImage: image).resizable().interpolation(.high).frame(width: 64, height: 64)
+                        .accessibilityHidden(true)
+                }
+                Text(icon.title).font(.system(size: 12)).foregroundStyle(Theme.ink)
+            }.padding(.top, 6).padding(.bottom, 8).frame(maxWidth: .infinity)
+                .background(selected ? Theme.soft : Theme.paper, in: .rect(cornerRadius: 7))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 7)
+                        .strokeBorder(selected ? prefs.signal : Theme.rule, lineWidth: selected ? 1.5 : 1)
+                }
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("profile.appearance.icon." + icon.rawValue)
     }
 
     private func themeOption(_ palette: AppPalette) -> some View {

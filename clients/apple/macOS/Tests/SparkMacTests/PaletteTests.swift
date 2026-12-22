@@ -21,6 +21,22 @@ import AppKit
         }
     }
 
+    @Test func appIconsRestoreAndLoad() throws {
+        let key = "spark.icon.tests." + UUID().uuidString
+        let store = try #require(UserDefaults(suiteName: key))
+        defer { store.removePersistentDomain(forName: key) }
+        #expect(ReaderPreferences(defaults: store).icon == .stars)
+        for icon in AppIcon.allCases {
+            ReaderPreferences(defaults: store).icon = icon
+            #expect(ReaderPreferences(defaults: store).icon == icon)
+            let image = try #require(AppIcon.images[icon])
+            #expect(image.isValid)
+            #expect(image.representations.map(\.pixelsWide).sorted() == [64, icon == .stars ? 1024 : 512])
+        }
+        store.set("已删除的图标", forKey: "appearance.icon")
+        #expect(ReaderPreferences(defaults: store).icon == .stars)
+    }
+
     @Test func briefRows() {
         var article = Article.samples[0]
         article.sections = ["## 用电", "**原文要点：** 需等待并网。", "## 设备", "- 来源：[资料](a.md)"]
@@ -46,6 +62,6 @@ import AppKit
         try await ShelfTests().capture(WorkspaceView(workspace: ws).environment(prefs),
             CGSize(width: 920, height: 760), dir, "窄窗口")
         try await ShelfTests().capture(ProfileAppearancePanel(canPreview: true, preview: {}).environment(prefs),
-            CGSize(width: 450, height: 440), dir, "外观")
+            CGSize(width: 450, height: 720), dir, "外观")
     }
 }

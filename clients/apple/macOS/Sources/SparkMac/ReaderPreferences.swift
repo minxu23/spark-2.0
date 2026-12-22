@@ -72,6 +72,9 @@ final class ReaderPreferences {
             defaults?.set(newValue.green, forKey: "demo.green")
         }
     }
+    var icon: AppIcon {
+        didSet { defaults?.set(icon.rawValue, forKey: "appearance.icon") }
+    }
     var green: Bool {
         get { palette.green }
         set { palette = newValue ? .pine : .cloud }
@@ -95,6 +98,7 @@ final class ReaderPreferences {
     init(defaults: UserDefaults? = .standard, selection: PaletteSelection = PaletteSelection()) {
         self.defaults = defaults
         self.selection = selection
+        icon = defaults?.string(forKey: "appearance.icon").flatMap(AppIcon.init(rawValue:)) ?? .stars
         selection.value = defaults?.string(forKey: "appearance.palette").flatMap(AppPalette.init(rawValue:))
             ?? ((defaults?.bool(forKey: "demo.green") ?? false) ? .pine : .cloud)
         var value = Layout()
