@@ -1,3 +1,4 @@
+import SparkCore
 import SwiftUI
 
 /// Editing, full preview and confirmation of one post. Shared by the square and the reader.
@@ -5,8 +6,7 @@ struct PublicationEditor: View {
     @Bindable var composer: PublicationComposer
     let link: ServiceLink
     let busy: Bool
-    @Binding var failure: String?
-    var recommend: () -> Void = {}
+    var recommend: (() -> Void)? = nil
     let publish: () -> Void
 
     private var recommends: Bool { link.info.canUsePublicSources }
@@ -50,7 +50,7 @@ struct PublicationEditor: View {
                     if copy.localPaths {
                         Label("正文里有像本机文件路径的文字，请检查后再公开。", systemImage: "exclamationmark.triangle")
                     }
-                    Button("重新选择文稿") { recommend() }.disabled(busy)
+                    if let recommend { Button("重新选择文稿") { recommend() }.disabled(busy) }
                 } else if composer.isMark {
                     Text(composer.draft.anchor == nil ? "这条内容只显示在广场。"
                          : "除了广场，其他成员读到同一篇文章时，这条内容也会显示在这一段旁边。")
@@ -86,7 +86,6 @@ struct PublicationEditor: View {
                         .font(.callout).foregroundStyle(Theme.muted)
                 }
                 Button("预览内容与受众") {
-                    failure = nil
                     composer.showPreview()
                 }
                     .disabled(!composer.draft.canPreview || !link.info.canPublish)
@@ -123,5 +122,50 @@ struct PublicationEditor: View {
                 Text("已选满 \(PublicationComposer.pictureLimit) 张。").font(.callout).foregroundStyle(Theme.muted)
             }
         }
+    }
+}
+
+extension PublicationComposer {
+    var discardWarning: String {
+        attempted ? "上次发布可能已经成功。请先在公共订阅的发布记录「本人历史」里核对。" : "草稿只保存在这次连接里，放弃后不能恢复。"
+    }
+}
+
+/// Offers the unpublished draft of this connection again.
+struct PublicationDraftNotice: View {
+    let composer: PublicationComposer
+    let resume: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: "有一条未发布的草稿：" + (SparkText.hasVisibleText(composer.draft.title) ? composer.draft.title : "未填标题"))
+            if composer.attempted {
+                Text("上次发布的结果没有确认。继续时会用原内容核对，不会重复发布。").foregroundStyle(Theme.muted)
+            }
+            HStack {
+                Button("继续编辑") { resume() }.publicSceneIdentifier("public.draft.resume", label: "继续编辑草稿")
+                PublicationDiscardButton(composer: composer)
+            }
+        }
+        .font(.callout)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.sidebar, in: .rect(cornerRadius: 8))
+    }
+}
+
+struct PublicationDiscardButton: View {
+    let composer: PublicationComposer
+    var discarded: () -> Void = {}
+    @State private var asking = false
+
+    var body: some View {
+        Button("放弃草稿…") { asking = true }
+            .disabled(composer.publishing)
+            .publicSceneIdentifier("public.draft.discard", label: "放弃草稿")
+            .alert("放弃这条草稿？", isPresented: $asking) {
+                Button("保留", role: .cancel) {}
+                Button("放弃", role: .destructive) { composer.close(); discarded() }
+            } message: { Text(composer.discardWarning) }
     }
 }

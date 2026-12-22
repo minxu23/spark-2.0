@@ -124,7 +124,7 @@ struct ServicePanel: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 if let link = current {
-                    ReviewEntry(link: link).id(link.connectionSession)
+                    ReviewEntry(link: link, drafts: workspace.publicDrafts).id(link.connectionSession)
                 }
                 if busy || searchTask != nil { ProgressView().controlSize(.small) }
                 Button("关闭") {
@@ -546,7 +546,7 @@ struct ServicePanel: View {
                 }
             }
             .padding(12).background(Theme.sidebar, in:RoundedRectangle(cornerRadius:8))
-            ReviewEntry(link: hit.link, origin: .init(kind: "doc", id: hit.doc.id, rev: hit.doc.rev))
+            ReviewEntry(link: hit.link, origin: .init(kind: "doc", id: hit.doc.id, rev: hit.doc.rev), drafts: workspace.publicDrafts)
                 .id("\(hit.link.connectionSession)-\(hit.doc.id)-\(hit.doc.rev)")
                 .disabled(hit.isOwned && hit.isEdited(draft))
             Text(verbatim:hit.doc.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
@@ -1173,7 +1173,7 @@ struct ServicePanel: View {
                         }
                         if job.canOpenResult(info: currentTaskInfo(link)),
                            let rev = openedJobResult?.rev ?? job.revision {
-                            ReviewEntry(link: link, origin: .init(kind: "job", id: job.id, rev: rev))
+                            ReviewEntry(link: link, origin: .init(kind: "job", id: job.id, rev: rev), drafts: workspace.publicDrafts)
                                 .id("\(link.connectionSession)-\(job.id)-\(rev)")
                         }
                         if let material = openedJobResult, job.canOpenResult(info: currentTaskInfo(link)) {

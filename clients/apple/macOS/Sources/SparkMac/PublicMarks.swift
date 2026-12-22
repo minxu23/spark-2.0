@@ -283,23 +283,25 @@ struct PublicMarkSheet: View {
     let link: ServiceLink
     let published: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var busy = false
-    @State private var failure: String?
+    private var busy: Bool { composer.publishing }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("公开到这台 Cloud").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button(composer.attempted ? "关闭" : "取消发布") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
+                PublicationDiscardButton(composer: composer) { dismiss() }
+                Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
+                    .help("草稿会保留到断开连接为止")
+                    .publicSceneIdentifier("public.draft.close", label: "关闭并保留草稿")
             }
             Text("公开后，这台 Cloud 的所有成员都能看到正文和公开昵称。原来的私人划线和批注不变。")
                 .font(.callout).foregroundStyle(Theme.muted)
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if let failure { Label(failure, systemImage: "exclamationmark.circle") }
+                    if let message = composer.message { Label(message, systemImage: "exclamationmark.circle") }
                     if busy { ProgressView("正在处理…").controlSize(.small) }
-                    PublicationEditor(composer: composer, link: link, busy: busy, failure: $failure, publish: publish)
+                    PublicationEditor(composer: composer, link: link, busy: busy, publish: publish)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -314,17 +316,10 @@ struct PublicMarkSheet: View {
 
     private func publish() {
         guard !busy, composer.step == .preview else { return }
-        busy = true
-        failure = nil
         Task {
-            let outcome = await composer.publish(on: link)
-            busy = false
-            switch outcome {
-            case .published: published(); dismiss()
-            case .refused(let message): failure = message
-            case .unknown: failure = "未能确认发布结果。可按原内容再次确认，或关闭后在公共订阅的发布记录「本人历史」里核对。"
-            case .discarded: break
-            }
+            guard await composer.publish(on: link) == .published else { return }
+            published()
+            dismiss()
         }
     }
 }

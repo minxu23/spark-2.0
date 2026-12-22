@@ -86,11 +86,12 @@ struct ReviewPointer: Decodable, Sendable {
 struct ReviewEntry: View {
     let link: ServiceLink
     var origin: ReviewOrigin? = nil
+    let drafts: PublicationDrafts
     @State private var presented = false
 
     var body: some View {
         if let origin, link.info.continuity?.supportsPersonal == true {
-            RemotePersonal(link:link, origin:origin).id(link.connectionSession)
+            RemotePersonal(link:link, origin:origin, drafts:drafts).id(link.connectionSession)
         }
         if link.info.continuity?.supported == true && ["owner","member"].contains(link.info.role) {
             Button(origin == nil ? "最近复盘" : "选段复盘") { presented = true }

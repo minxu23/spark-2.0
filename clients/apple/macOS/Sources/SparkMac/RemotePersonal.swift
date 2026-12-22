@@ -77,13 +77,14 @@ struct PersonalFields: Decodable, Equatable, Sendable {
 struct RemotePersonal: View {
     let link: ServiceLink
     let origin: ReviewOrigin
+    let drafts: PublicationDrafts
     @State private var presented = false
 
     var body: some View {
         if link.info.continuity?.version == 1 && ["owner","member"].contains(link.info.role) {
             Button("阅读与标记") { presented = true }
                 .sheet(isPresented:$presented) {
-                    PersonalSheet(link:link,origin:origin)
+                    PersonalSheet(link:link,origin:origin,composer:drafts.composer(for:link))
                         .id(link.connectionSession.uuidString + "/\(origin)")
                 }
                 .onChange(of:link.connectionSession) { presented = false }
@@ -121,6 +122,7 @@ struct PersonalSheet: View {
 
     let link: ServiceLink
     let origin: ReviewOrigin
+    @Bindable var composer: PublicationComposer
     @Environment(\.dismiss) private var dismiss
     @State private var reader: PersonalReader?
     @State private var saved: StateReply?
@@ -132,7 +134,8 @@ struct PersonalSheet: View {
     @State private var operation: Task<Void,Never>?
     @State private var generation = UUID()
     @State private var shared = PublicMarksModel()
-    @State private var composer = PublicationComposer()
+    @State private var replacement: PublicationDraft?
+    @State private var replacing = false
     @State private var composing = false
     @State private var sharing = ""
     private var target: [String:String] { ["kind":origin.kind,"id":origin.id] }
@@ -153,20 +156,27 @@ struct PersonalSheet: View {
             } else if operation == nil {
                 Button("重新读取") { run(.load) }
             }
+            if composer.hasDraft && !composing {
+                PublicationDraftNotice(composer:composer) { sharing = ""; composing = true }
+            }
             if !sharing.isEmpty { Text(sharing).foregroundStyle(.secondary) }
             if !notice.isEmpty { Text(notice).foregroundStyle(.secondary) }
         }
         .padding().frame(width:800,height:540)
         // Attached here so that a check of the text neither disables nor closes an unfinished post.
-        .sheet(isPresented:$composing,onDismiss:{
-            sharing = composer.attempted ? "上次公开的结果没有确认，请在公共订阅的发布记录「本人历史」里核对。" : sharing
-            composer.close()
-        }) {
+        .sheet(isPresented:$composing,onDismiss:{ composer.leave() }) {
             PublicMarkSheet(composer:composer,link:link) {
                 sharing = "已公开发布。"
                 if let reader { shared.load(reader,on:link) }
             }
         }
+        .alert("用新内容替换未发布的草稿？",isPresented:$replacing) {
+            Button("保留草稿",role:.cancel) { replacement = nil }
+            Button("替换",role:.destructive) {
+                if let replacement { composer.annotate(replacement); composing = true }
+                replacement = nil
+            }
+        } message: { Text(composer.discardWarning) }
         .task {
             run(.load)
             while !Task.isCancelled {
@@ -179,7 +189,8 @@ struct PersonalSheet: View {
             operation?.cancel()
             operation = nil
             composing = false
-            composer.close()
+            replacement = nil
+            composer.leave()
             sharing = ""
             clear()
         }
@@ -264,8 +275,13 @@ struct PersonalSheet: View {
         let token = generation
         Task {
             guard let value = await shared.draft(mark,item,on:link), generation == token, !composing else { return }
-            composer.annotate(value)
-            composing = true
+            if composer.hasDraft {
+                replacement = value
+                replacing = true
+            } else {
+                composer.annotate(value)
+                composing = true
+            }
         }
     }
 

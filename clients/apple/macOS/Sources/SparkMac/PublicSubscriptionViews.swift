@@ -121,12 +121,13 @@ struct PublicSubscriptionViews: View {
     @State private var showingClipCandidates = false
     @State private var selectedService: UUID?
 
-    private var isExample: Bool { !workspace.isLocal }
+    /// A connected directory is real, even when no local library is open.
+    private var isExample: Bool { !workspace.isLocal && directoryServices.isEmpty }
     private var hasPublicationService: Bool { workspace.services.contains { $0.info.canPublish } }
     private var directoryServices: [ServiceLink] { workspace.services.filter { $0.info.canUsePublicSources } }
     /// The Cloud whose directory and square are shown. Nil keeps the offline and older-service page.
     private var directoryService: ServiceLink? {
-        isExample ? nil : directoryServices.first { $0.connectionSession == selectedService } ?? directoryServices.first
+        directoryServices.first { $0.connectionSession == selectedService } ?? directoryServices.first
     }
     private var subscriptions: [Subscription] { workspace.jobs?.subscriptions ?? [] }
     private var selectedTab: String {
@@ -329,7 +330,7 @@ struct PublicSubscriptionViews: View {
         }
         if selectedTab == "公共订阅" {
             PublicDirectoryView(workspace: workspace, link: link).id(link.connectionSession)
-            localSources.padding(.top, 24)
+            if workspace.isLocal { localSources.padding(.top, 24) }
         } else {
             ManagementHeading("读者推荐")
             ManagementRow("浏览公共广场", subtitle: link.info.canManagePublicSources
@@ -456,7 +457,9 @@ struct PublicSubscriptionViews: View {
     }
 
     @ViewBuilder private var content: some View {
-        if isExample {
+        if let link = directoryService {
+            connectedContent(link)
+        } else if isExample {
             Text("内置示例 · 只演练本页的选择和范围确认。")
                 .font(.callout).foregroundStyle(Theme.muted)
             if tab == "公共订阅" { exampleSources } else { exampleSquare }

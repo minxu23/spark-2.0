@@ -350,61 +350,28 @@ struct PublicMarksTests {
                                "reader": [.json(text())], "public_marks": [.json(marks())], "public_count": [.json(marks(counting: true))],
                                "publication_prepare": [.json(#"{"title":"合成文章","quote":"第二段","url":"","listed":true}"#)],
                                "publication_publish": [.json(Self.receipt)]])
-        _ = NSApplication.shared
-        let host = NSHostingView(rootView: PersonalSheet(link: try link(stub), origin: ReviewOrigin(kind: "doc", id: "d", rev: 4))
-            .environment(ReaderPreferences(defaults: nil)).environment(\.publicSnapshotIdentifiers, true))
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        window.makeKeyAndOrderFront(nil)
-        defer { window.close() }
-
-        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
-        func content() -> NSView { (window.attachedSheet ?? window).contentView! }
-        func wait(_ what: String, _ ready: () async -> Bool) async throws {
-            for _ in 0..<200 {
-                if await ready() { return }
-                try await Task.sleep(for: .milliseconds(50))
-            }
-            Issue.record("等不到 \(what)")
-            throw CancellationError()
-        }
-        func press(_ marker: String) async throws {
-            func anchor() -> PublicSceneAnchorView? {
-                content().layoutSubtreeIfNeeded()
-                return views(content()).compactMap { $0 as? PublicSceneAnchorView }.first { $0.identifier?.rawValue == marker && $0.isEnabled }
-            }
-            try await wait(marker) { anchor() != nil }
-            let view = try #require(anchor())
-            view.scrollToVisible(view.bounds)
-            try await Task.sleep(for: .milliseconds(150))
-            let area = view.convert(view.bounds, to: nil), target = try #require(view.window)
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                target.sendEvent(try #require(NSEvent.mouseEvent(with: type, location: CGPoint(x: min(area.midX, area.minX + 10), y: area.midY),
-                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber, context: nil,
-                    eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)))
-            }
-        }
-
-        try await press("public.marks.count")
-        try await wait("人数统计") { await stub.names().contains("public_count") }
-        try await press("public.marks.share")
-        try await wait("发布表单") { window.attachedSheet != nil }
-        func nickname() -> NSTextField? {
-            views(content()).compactMap { $0 as? NSTextField }.first { $0.placeholderString == "公开昵称" }
-        }
-        try await wait("公开昵称") { nickname() != nil }
-        let field = try #require(nickname()), sheet = try #require(window.attachedSheet)
-        sheet.makeFirstResponder(field)
-        try #require(field.currentEditor() as? NSTextView).insertText("合成读者", replacementRange: NSRange(location: 0, length: 0))
-        sheet.makeFirstResponder(nil)
-        try await press("public.history.rights")
-        try await press("public.history.preview")
+        let link = try link(stub), composer = PublicationComposer()
+        let scene = PublicSceneWindow(PersonalSheet(link: link, origin: ReviewOrigin(kind: "doc", id: "d", rev: 4), composer: composer))
+        defer { scene.close() }
+        try await scene.press("public.marks.count")
+        try await scene.wait("人数统计") { await stub.names().contains("public_count") }
+        try await scene.press("public.marks.share")
+        try await scene.wait("发布表单") { scene.window.attachedSheet != nil }
+        try await scene.type("合成读者", into: "公开昵称")
+        // Closing keeps the draft, and the reader offers it again.
+        try await scene.press("public.draft.close")
+        try await scene.wait("表单关闭") { scene.window.attachedSheet == nil }
+        #expect(composer.hasDraft && composer.draft.nickname == "合成读者")
+        try await scene.press("public.draft.resume")
+        try await scene.wait("发布表单") { scene.window.attachedSheet != nil }
+        try await scene.press("public.history.rights")
+        try await scene.press("public.history.preview")
         #expect(await !stub.names().contains("publication_publish"))
         let before = await stub.names().filter { $0 == "public_marks" }.count
-        try await press("public.history.confirmPublish")
-        try await wait("发布后重新读取") { await stub.names().filter { $0 == "public_marks" }.count == before + 1 }
-        try await wait("表单关闭") { window.attachedSheet == nil }
+        try await scene.press("public.history.confirmPublish")
+        try await scene.wait("发布后重新读取") { await stub.names().filter { $0 == "public_marks" }.count == before + 1 }
+        try await scene.wait("表单关闭") { scene.window.attachedSheet == nil }
+        #expect(!composer.hasDraft)
         let body = try #require(try await stub.bodies("publication_publish").first)
         #expect(body["anchor"] as? NSDictionary == ["kind": "doc", "id": "d", "rev": 4, "paragraph": 1])
         #expect(body["text"] as? String == "> 第二段\n\n我的看法" && body["nickname"] as? String == "合成读者")
@@ -432,14 +399,14 @@ struct PublicMarksTests {
         case "pictures":
             let loaded = try await prepared(["门口.png", "bad.png", "a.png"], stub, link)
             loaded.pick(0, true)
-            view = AnyView(PublicationEditor(composer: loaded, link: link, busy: false, failure: .constant(nil), publish: {}).padding().frame(width: 500))
+            view = AnyView(PublicationEditor(composer: loaded, link: link, busy: false, publish: {}).padding().frame(width: 500))
         case "square":
             let workspace = Workspace(local: LocalLibrary(location: try LibraryLocation(WorkflowTests().root()), articles: [], skipped: 0),
                                       defaults: try #require(UserDefaults(suiteName: "SparkPublicMarks-\(UUID())")))
             workspace.services = [link]
             view = AnyView(PublicationHistoryView(workspace: workspace, title: "公共广场", initialService: link.connectionSession, start: .plaza)
                 .frame(width: 500, height: 510))
-        default: view = AnyView(PersonalSheet(link: link, origin: ReviewOrigin(kind: "doc", id: "d", rev: 4)))
+        default: view = AnyView(PersonalSheet(link: link, origin: ReviewOrigin(kind: "doc", id: "d", rev: 4), composer: composer))
         }
         _ = NSApplication.shared
         let host = NSHostingView(rootView: view.background(Theme.paper).environment(ReaderPreferences(defaults: nil)))

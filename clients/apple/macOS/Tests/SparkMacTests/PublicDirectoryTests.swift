@@ -678,77 +678,146 @@ struct PublicDirectoryTests {
         let workspace = Workspace(local: LocalLibrary(location: try LibraryLocation(WorkflowTests().root()), articles: [], skipped: 0),
                                   defaults: try #require(UserDefaults(suiteName: "SparkPublicDirectory-\(UUID())")))
         workspace.services = [link]
-        _ = NSApplication.shared
-        let size = CGSize(width: width, height: 510)
-        let host = NSHostingView(rootView: PublicationHistoryView(workspace: workspace, title: "推荐我的剪藏",
-                                                                  initialService: link.connectionSession, start: .recommend)
-            .environment(ReaderPreferences(defaults: nil))
-            .environment(\.publicSnapshotIdentifiers, true)
-            .frame(width: size.width, height: size.height))
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled],
-                              backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: .aqua)
-        window.contentView = host
-        window.makeKeyAndOrderFront(nil)
-        defer { window.close() }
+        let scene = PublicSceneWindow(PublicationHistoryView(workspace: workspace, title: "推荐我的剪藏",
+                                                             initialService: link.connectionSession, start: .recommend),
+                                      size: CGSize(width: width, height: 510))
+        defer { scene.close() }
+        func file(_ name: String) -> URL { folder.appendingPathComponent("\(name)-\(Int(width)).png") }
 
-        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
-        /// SwiftUI omits accessibility nodes inside a scroll document here, so click the laid-out control.
-        func press(_ marker: String) async throws {
-            for _ in 0..<100 {
-                host.layoutSubtreeIfNeeded()
-                let anchor = views(host).compactMap { $0 as? PublicSceneAnchorView }.first { $0.identifier?.rawValue == marker }
-                if let anchor, anchor.isEnabled {
-                    anchor.scrollToVisible(anchor.bounds)
-                    try await Task.sleep(for: .milliseconds(100))
-                    let area = anchor.convert(anchor.bounds, to: nil)
-                    let point = CGPoint(x: min(area.midX, area.minX + 10), y: area.midY)
-                    try #require(host.bounds.contains(host.convert(point, from: nil)), "控件不在可见范围内")
-                    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                        window.sendEvent(try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                            eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)))
-                    }
-                    return
-                }
-                try await Task.sleep(for: .milliseconds(50))
-            }
-            Issue.record("找不到可用控件 \(marker)")
-            throw CancellationError()
-        }
-        func capture(_ name: String, bottom: Bool = false) async throws {
-            try await Task.sleep(for: .milliseconds(300))
-            if bottom, let document = views(host).compactMap({ $0 as? NSScrollView }).first?.documentView {
-                document.scroll(CGPoint(x: 0, y: document.isFlipped ? document.bounds.height : 0))
-                try await Task.sleep(for: .milliseconds(200))
-            }
-            let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-            host.cacheDisplay(in: host.bounds, to: image)
-            try #require(image.representation(using: .png, properties: [:]))
-                .write(to: folder.appendingPathComponent("\(name)-\(Int(width)).png"))
-        }
-
-        try await press("public.recommend.choose.b")
-        for _ in 0..<100 where !views(host).contains(where: { ($0 as? NSTextField)?.placeholderString == "公开昵称" }) {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        try await capture("editor")
-        let field = try #require(views(host).compactMap { $0 as? NSTextField }.first { $0.placeholderString == "公开昵称" })
-        window.makeFirstResponder(field)
-        try #require(field.currentEditor() as? NSTextView).insertText("合成读者", replacementRange: NSRange(location: 0, length: 0))
-        window.makeFirstResponder(nil)
-        try await capture("editor-bottom", bottom: true)
-        try await press("public.history.rights")
-        try await press("public.history.preview")
-        try await capture("preview")
-        try await capture("preview-bottom", bottom: true)
+        try await scene.press("public.recommend.choose.b")
+        try await scene.wait("公开昵称") { scene.field("公开昵称") != nil }
+        try await scene.capture(file("editor"))
+        try await scene.type("合成读者", into: "公开昵称")
+        try await scene.capture(file("editor-bottom"), bottom: true)
+        try await scene.press("public.history.rights")
+        try await scene.press("public.history.preview")
+        try await scene.capture(file("preview"))
+        try await scene.capture(file("preview-bottom"), bottom: true)
         #expect(await stub.names() == ["search", "publication_prepare"])
-        try await press("public.history.confirmPublish")
+        try await scene.press("public.history.confirmPublish")
         for _ in 0..<100 where await !stub.names().contains("publication_history") { try await Task.sleep(for: .milliseconds(50)) }
         let body = try #require(try await stub.bodies("publication_publish").first)
         #expect(body["text"] as? String == long && body["nickname"] as? String == "合成读者")
         #expect(body["source"] as? NSDictionary == ["id": "b", "rev": 4])
+    }
+
+    private func workspace(local: Bool = true) throws -> Workspace {
+        let defaults = try #require(UserDefaults(suiteName: "SparkPublicDirectory-\(UUID())"))
+        guard local else { return Workspace(quietDay: false, defaults: defaults) }
+        return Workspace(local: LocalLibrary(location: try LibraryLocation(WorkflowTests().root()), articles: [], skipped: 0), defaults: defaults)
+    }
+
+    // Real directory without a local library
+
+    @Test(arguments: [true, false]) func connectedDirectoryNeedsNoLocalLibrary(_ supported: Bool) async throws {
+        let stub = PublicStub(["capabilities": [.json(capabilities())], "public_sources": [.json(sources(followed: true))], "public_latest": [.json(page([item("a")]))]])
+        let workspace = try workspace(local: false)
+        workspace.services = [try link(stub, supported ? capabilities() : capabilities(extra: ""))]
+        #expect(!workspace.isLocal)
+        let scene = PublicSceneWindow(ManagementSubscriptions(workspace: workspace, route: .subscriptions, backTitle: "我的",
+                                                              navigate: { _ in }, back: {}), size: CGSize(width: 1000, height: 900))
+        defer { scene.close() }
+        if supported {
+            try await scene.wait("真实目录") { await stub.names() == ["public_sources", "public_latest"] }
+        } else {
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(await stub.names().isEmpty)
+        }
+        if let target = ProcessInfo.processInfo.environment["SPARK_SNAPSHOT_DIR"] {
+            let folder = URL(fileURLWithPath: target).appendingPathComponent("PublicDirectory", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try await scene.capture(folder.appendingPathComponent(supported ? "no-library.png" : "no-library-old.png"))
+        }
+    }
+
+    // Unpublished drafts
+
+    @Test func draftStaysUntilTheConnectionEnds() async throws {
+        let workspace = try workspace()
+        let first = try link(PublicStub([:])), second = try link(PublicStub([:]), capabilities(member: "other"))
+        workspace.services = [first, second]
+        let composer = workspace.publicDrafts.composer(for: first)
+        composer.write()
+        composer.leave()
+        #expect(!composer.isOpen, "空表单不算草稿")
+        composer.write()
+        composer.draft.text = "没写完的正文"
+        composer.leave()
+        #expect(workspace.publicDrafts.composer(for: first).draft.text == "没写完的正文")
+        #expect(!workspace.publicDrafts.composer(for: second).hasDraft)
+        workspace.services.removeAll { $0.connectionSession == first.connectionSession }
+        #expect(!composer.isOpen && composer.draft.text.isEmpty)
+        #expect(workspace.publicDrafts.composer(for: first) !== composer)
+    }
+
+    @Test func unconfirmedPostKeepsItsRequestAfterClosing() async throws {
+        let stub = PublicStub(["publication_publish": [.fail(.networkConnectionLost), .json(published)]])
+        let workspace = try workspace(), link = try link(stub)
+        workspace.services = [link]
+        let composer = workspace.publicDrafts.composer(for: link)
+        composer.write()
+        composer.draft = PublicationDraft(title: "标题", text: "正文", nickname: "读者", confirmsRights: true)
+        composer.showPreview()
+        #expect(await composer.publish(on: link) == .unknown)
+        composer.leave()
+        let again = workspace.publicDrafts.composer(for: link)
+        #expect(again.hasDraft && again.attempted && again.step == .preview && again.message?.contains("未能确认") == true)
+        again.edit()
+        #expect(again.step == .preview, "结果未知时不能改内容")
+        #expect(await again.publish(on: link) == .published)
+        let sent = try await stub.bodies("publication_publish")
+        #expect(sent.count == 2 && sent[0] == sent[1] && !again.hasDraft)
+    }
+
+    @Test func disconnectingWhilePublishingDropsTheReply() async throws {
+        let stub = PublicStub(["publication_publish": [.held(published)]])
+        let workspace = try workspace(), link = try link(stub)
+        workspace.services = [link]
+        let composer = workspace.publicDrafts.composer(for: link)
+        composer.write()
+        composer.draft = PublicationDraft(title: "标题", text: "正文", nickname: "读者", confirmsRights: true)
+        composer.showPreview()
+        let sending = Task { await composer.publish(on: link) }
+        while await stub.waiting < 1 { await Task.yield() }
+        #expect(await composer.publish(on: link) == .discarded, "同时只发送一次")
+        workspace.services = []
+        await stub.release()
+        #expect(await sending.value == .discarded)
+        #expect(!composer.isOpen && !composer.publishing && composer.message == nil)
+        #expect(await stub.names() == ["publication_publish"])
+    }
+
+    @Test func closedPageOffersTheDraftAgain() async throws {
+        let stub = PublicStub(["publication_history": [.json(page([]))], "publication_list": [.json(page([]))]])
+        let workspace = try workspace(), link = try link(stub)
+        workspace.services = [link]
+        func open(_ start: PublicationHistoryView.Start) -> PublicSceneWindow {
+            PublicSceneWindow(PublicationHistoryView(workspace: workspace, title: "发布", initialService: link.connectionSession,
+                                                     start: start), size: CGSize(width: 500, height: 510))
+        }
+        let composer = workspace.publicDrafts.composer(for: link)
+        let first = open(.mine)
+        try await first.press("public.history.compose")
+        try await first.type("没写完的标题", into: "标题")
+        first.window.contentView = nil
+        first.close()
+        #expect(composer.hasDraft && composer.draft.title == "没写完的标题")
+
+        // The square offers it as well, and leaving the form keeps it.
+        let second = open(.plaza)
+        try await second.press("public.draft.resume")
+        try await second.wait("草稿表单") { second.field("标题")?.stringValue == "没写完的标题" }
+        try await second.press("public.draft.leave")
+        try await second.wait("草稿提示") { second.anchor("public.draft.resume") != nil }
+        #expect(composer.hasDraft)
+        second.window.contentView = nil
+        second.close()
+
+        // Opening the recommendation page returns to the draft instead of replacing it.
+        let third = open(.recommend)
+        defer { third.close() }
+        try await third.wait("草稿表单") { third.field("标题")?.stringValue == "没写完的标题" }
+        #expect(await !stub.names().contains("search"))
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_SNAPSHOT_DIR"] != nil))

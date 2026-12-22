@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SparkCore
 
 /// Holds one unpublished post. Closing it discards every reply that is still on the way.
 @MainActor @Observable
@@ -27,9 +28,24 @@ final class PublicationComposer {
     var isLoadingPictures: Bool { loading != nil }
     /// The service may already have stored this post. Only the identical request may be sent again.
     private(set) var attempted = false
+    private(set) var publishing = false
+    /// Explains the last result, also after the page was closed and opened again.
+    private(set) var message: String?
     private var generation = UUID()
 
     var isOpen: Bool { step != .closed }
+
+    /// Something that would be lost. An empty form or a list of choices is not a draft.
+    var hasDraft: Bool {
+        guard step == .editing || step == .preview else { return false }
+        return attempted || isMark || copy != nil
+            || [draft.title, draft.text, draft.url].contains { SparkText.hasVisibleText($0) }
+    }
+
+    /// Leaving the page keeps a draft for this connection. Replies for anything else are dropped.
+    func leave() {
+        if !hasDraft { close() }
+    }
 
     func close() {
         generation = UUID()
@@ -39,6 +55,8 @@ final class PublicationComposer {
         copy = nil
         choices = nil
         attempted = false
+        publishing = false
+        message = nil
         isMark = false
         dropPictures()
     }
@@ -110,12 +128,14 @@ final class PublicationComposer {
     func showPreview() {
         guard step == .editing, let value = draft.preview(pictures: chosen.map { offered[$0].name }) else { return }
         preview = value
+        message = nil
         step = .preview
     }
 
     func edit() {
-        guard step == .preview, !attempted else { return }
+        guard step == .preview, !attempted, !publishing else { return }
         preview = nil
+        message = nil
         step = .editing
     }
 
@@ -142,7 +162,23 @@ final class PublicationComposer {
     }
 
     func publish(on link: ServiceLink) async -> Outcome {
-        guard step == .preview, let preview else { return .discarded }
+        guard step == .preview, preview != nil, !publishing else { return .discarded }
+        let stamp = generation
+        publishing = true
+        message = nil
+        let outcome = await send(on: link)
+        guard stamp == generation else { return outcome }
+        publishing = false
+        switch outcome {
+        case .refused(let reason): message = reason
+        case .unknown: message = "未能确认发布结果。可按原内容再次确认，或在公共订阅的发布记录「本人历史」里核对。"
+        case .published, .discarded: break
+        }
+        return outcome
+    }
+
+    private func send(on link: ServiceLink) async -> Outcome {
+        guard let preview else { return .discarded }
         let stamp = generation
         let uncertain = attempted
         attempted = true
@@ -207,6 +243,26 @@ final class PublicationComposer {
         case "text_too_long": "正文超过 50,000 字，不能整篇推荐。可以手工发布一条，只摘录要公开的部分。"
         case "not_found": "只能推荐自己的文稿，且文稿未归档。"
         default: "未能生成公开副本，请重试。"
+        }
+    }
+}
+
+/// One unpublished post for each connection, kept until it is published, discarded or disconnected.
+@MainActor
+final class PublicationDrafts {
+    private var composers: [UUID: PublicationComposer] = [:]
+
+    func composer(for link: ServiceLink) -> PublicationComposer {
+        if let composer = composers[link.connectionSession] { return composer }
+        let composer = PublicationComposer()
+        composers[link.connectionSession] = composer
+        return composer
+    }
+
+    func retain(_ sessions: Set<UUID>) {
+        for (session, composer) in composers where !sessions.contains(session) {
+            composer.close()
+            composers[session] = nil
         }
     }
 }

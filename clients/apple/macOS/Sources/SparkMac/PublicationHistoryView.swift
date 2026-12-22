@@ -44,7 +44,7 @@ struct PublicationHistoryView: View {
                     }
                     .accessibilityIdentifier("public.history.service")
                 }
-                PublicationServiceHistory(link: link, start: start) {
+                PublicationServiceHistory(link: link, start: start, composer: workspace.publicDrafts.composer(for: link)) {
                     self.link?.connectionSession == link.connectionSession
                 }
                 .id(link.connectionSession)
@@ -197,6 +197,7 @@ private struct PublicationServiceHistory: View {
 
     let link: ServiceLink
     let start: PublicationHistoryView.Start
+    @Bindable var composer: PublicationComposer
     let isCurrentService: @MainActor () -> Bool
     @State private var scope: Scope = .mine
     @State private var history = PublicationHistoryState()
@@ -207,7 +208,10 @@ private struct PublicationServiceHistory: View {
     @State private var showingWithdrawal = false
     @State private var takedown: PublicationRecord?
     @State private var showingTakedown = false
-    @State private var composer = PublicationComposer()
+    /// The draft outlives this page, so whether it is on screen is separate from whether it exists.
+    @State private var composing = false
+    @State private var replacement: (() -> Void)?
+    @State private var showingReplacement = false
     @State private var query = ""
     @State private var shelf = PublicPictureShelf()
 
@@ -222,14 +226,12 @@ private struct PublicationServiceHistory: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("public.history.source")
             if link.info.canPublish {
-                if composer.isOpen {
-                    Button(composer.attempted ? "返回记录" : "取消发布") {
-                        // Keep the reminder to check the record when the last result is unknown.
-                        if !composer.attempted { failure = nil }
-                        closeComposer()
-                        if !history.loaded { load() }
+                if editing {
+                    HStack {
+                        Button("返回记录") { leaveComposer() }.disabled(busy)
+                            .publicSceneIdentifier("public.draft.leave", label: "返回记录")
+                        if composer.hasDraft { PublicationDiscardButton(composer: composer) { leaveComposer() } }
                     }
-                        .disabled(busy)
                 } else {
                     Picker("查看范围", selection: Binding(get: { scope }, set: switchScope)) {
                         Text("本人历史").tag(Scope.mine)
@@ -250,18 +252,23 @@ private struct PublicationServiceHistory: View {
                         if busy {
                             ProgressView("正在处理…").controlSize(.small)
                         }
-                        if composer.step == .choosing {
+                        if editing, let message = composer.message {
+                            Label(message, systemImage: "exclamationmark.circle")
+                                .accessibilityIdentifier("public.history.failure")
+                        }
+                        if !editing, composer.hasDraft { PublicationDraftNotice(composer: composer, resume: resume) }
+                        if editing, composer.step == .choosing {
                             chooser
-                        } else if composer.isOpen {
-                            PublicationEditor(composer: composer, link: link, busy: busy, failure: $failure,
-                                              recommend: recommend, publish: publish)
+                        } else if editing {
+                            PublicationEditor(composer: composer, link: link, busy: busy || composer.publishing,
+                                              recommend: { replacing { recommend() } }, publish: publish)
                         } else {
                             records
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .id(composer.preview?.request ?? (composer.isOpen ? "draft" : scope.rawValue))
+                .id((editing ? composer.preview?.request : nil) ?? (editing ? "draft" : scope.rawValue))
             } else {
                 Text("当前服务或身份无法查询、发布或撤回公开内容。")
                     .foregroundStyle(Theme.muted)
@@ -272,12 +279,22 @@ private struct PublicationServiceHistory: View {
         .onAppear {
             guard !history.loaded, !busy else { return }
             scope = start == .plaza ? .plaza : .mine
-            if start == .recommend && recommends { recommend() } else { load() }
+            if start == .recommend && composer.hasDraft {
+                composing = true
+            } else if start == .recommend && recommends {
+                recommend()
+            } else {
+                load()
+            }
         }
         .onDisappear {
             resetHistory()
             scope = .mine
         }
+        .alert("用新内容替换未发布的草稿？", isPresented: $showingReplacement) {
+            Button("保留草稿", role: .cancel) { replacement = nil }
+            Button("替换", role: .destructive) { replacement?(); replacement = nil }
+        } message: { Text(composer.discardWarning) }
         .alert("确认撤回这条公开内容？", isPresented: $showingWithdrawal, presenting: withdrawal) { item in
             Button("取消", role: .cancel) { withdrawal = nil }
             Button("确认撤回", role: .destructive) {
@@ -314,16 +331,19 @@ private struct PublicationServiceHistory: View {
             .disabled(busy)
         if scope == .mine {
             if recommends {
-                Button("推荐我的剪藏", systemImage: "doc.text") { recommend() }
+                Button("推荐我的剪藏", systemImage: "doc.text") { replacing { recommend() } }
                     .accessibilityIdentifier("public.history.recommend")
                     .disabled(busy)
             }
             Button("发布一条内容", systemImage: "square.and.pencil") {
-                notice = nil
-                failure = nil
-                composer.write()
+                replacing {
+                    notice = nil
+                    failure = nil
+                    composer.write()
+                    composing = true
+                }
             }
-            .accessibilityIdentifier("public.history.compose")
+            .publicSceneIdentifier("public.history.compose", label: "发布一条内容")
             .disabled(busy || !link.info.canPublish)
         }
     }
@@ -444,9 +464,31 @@ private struct PublicationServiceHistory: View {
         )
     }
 
-    private func closeComposer() {
-        composer.close()
+    private var editing: Bool { composing && composer.isOpen }
+
+    private func leaveComposer() {
+        composer.leave()
+        composing = false
         query = ""
+        failure = nil
+        if !history.loaded { load() }
+    }
+
+    private func resume() {
+        guard !busy, composer.hasDraft else { return }
+        if scope != .mine {
+            resetHistory()
+            scope = .mine
+        }
+        notice = nil
+        failure = nil
+        composing = true
+    }
+
+    private func replacing(_ action: @escaping () -> Void) {
+        guard composer.hasDraft else { return action() }
+        replacement = action
+        showingReplacement = true
     }
 
     private func recommend() {
@@ -454,6 +496,7 @@ private struct PublicationServiceHistory: View {
         notice = nil
         query = ""
         composer.choose()
+        composing = true
         findClips()
     }
 
@@ -482,7 +525,11 @@ private struct PublicationServiceHistory: View {
         pending = nil
         shelf.reset()
         history.reset()
-        closeComposer()
+        composer.leave()
+        composing = false
+        query = ""
+        replacement = nil
+        showingReplacement = false
         failure = nil
         notice = nil
         showingWithdrawal = false
@@ -566,11 +613,11 @@ private struct PublicationServiceHistory: View {
             guard accepts(operation) else { return }
             switch outcome {
             case .published:
+                composing = false
                 notice = "已公开发布。"
                 await read(.mine, before: nil, operation: operation)
-            case .refused(let message): failure = message
-            case .unknown: failure = "未能确认发布结果。可按原内容再次确认，或返回记录刷新核对。"
-            case .discarded: break
+            // The composer keeps the explanation together with the draft.
+            case .refused, .unknown, .discarded: break
             }
         }
     }
