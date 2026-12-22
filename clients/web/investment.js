@@ -807,7 +807,7 @@ globalThis.createInvestment = host => {
     dialog(existing ? "编辑项目信息" : "新建研究项目", `
       <label>研究类型<input name="topic" list="inv-topics" value="${esc(data.topic)}" maxlength="40" autocomplete="off" placeholder="从列表选择，或自己填写"></label>
       <datalist id="inv-topics">${topics.map(name => `<option value="${name}"></option>`).join("")}</datalist>
-      ${existing ? "" : `<label>怎么用${select("kind", Object.entries(words.project), "security")}</label>
+      ${existing ? "" : `<label>用途${select("kind", Object.entries(words.project), "security")}</label>
         <small>个人研究写投资日记。投资决策比较几个方案，最后录入决议。${cloud ? "项目只有你能看到。" : "个人研究只有你能看到。投资决策可以再邀请参与人。团队所有者在界面里看不到你的项目，但能接触服务器磁盘。"}</small>`}
       <label>名称<input name="name" value="${esc(data.name)}" required maxlength="120" autocomplete="off"></label>
       <label>研究问题<textarea name="question" rows="2" maxlength="1000">${esc(data.question)}</textarea></label>

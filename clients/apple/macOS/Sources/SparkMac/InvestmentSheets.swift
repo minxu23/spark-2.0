@@ -453,8 +453,8 @@ struct InvestmentInfoForm: View {
                 }
             }
             if entry == nil {
-                InvestmentLabelled("怎么用") {
-                    Picker("怎么用", selection: $kind) {
+                InvestmentLabelled("用途") {
+                    Picker("用途", selection: $kind) {
                         ForEach(["security", "enterprise"], id: \.self) { Text(InvestmentLabel.value("kind", $0)).tag($0) }
                     }.secondaryPicker().pickerStyle(.segmented).labelsHidden()
                 }
