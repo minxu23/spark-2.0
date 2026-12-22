@@ -51,6 +51,10 @@ struct InvestmentTests {
         #expect(found[0].subject == ["name": "云川半导体", "code": "688000", "market": "A股", "currency": "CNY"])
         let many = InvestmentStarters.companies(in: (1...60).map { "公司\($0)" }.joined(separator: "\n"))
         #expect(many.found.count == 50 && many.problems.count == 1)
+        // A name may hold a comma. From a spreadsheet only tabs part the cells.
+        let commas = InvestmentStarters.companies(in: "Apple, Inc.\tAAPL\t美股\n\"Alphabet, Inc.\",GOOG,美股\nApple, Inc.\tAAPL\t美股\nMeta, Inc.,META,美股")
+        #expect(commas.found.map(\.name) == ["Apple, Inc.", "Alphabet, Inc."] && commas.found.map(\.code) == ["AAPL", "GOOG"])
+        #expect(commas.found.map(\.currency) == ["USD", "USD"] && commas.problems.count == 1)
     }
 
     @Test func bundledSchemaMatchesContract() throws {

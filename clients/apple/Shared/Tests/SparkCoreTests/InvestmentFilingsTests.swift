@@ -28,6 +28,7 @@ struct InvestmentFilingsTests {
         #expect(series.figures.map { InvestmentPeriod($0.period)?.key } == ["2026Q2", "2025Q3", "2025Q2"])
         #expect(series.figures.map(\.value) == ["95.12345678", "94", "91"])
         #expect(series.figures.map(\.first) == [nil, nil, "90"])
+        #expect(series.cumulative.isEmpty)
         #expect(series.figures.last?.accession == "B1" && series.unit == "亿美元" && series.currency == "USD")
         let years = try #require(try InvestmentFilings.series(Self.revenue, kind: "year"))
         // Fiscal 2024 only appears inside the report of 2025, so its place is not stated.
@@ -60,7 +61,7 @@ struct InvestmentFilingsTests {
         let restated = try #require(try InvestmentFilings.series(Data(String(decoding: Self.revenue, as: UTF8.self)
             .replacingOccurrences(of: "9400000000", with: "9300000000").utf8), kind: "quarter"))
         merge = InvestmentFilings.merge(restated, concept, into: project, periods: 8, confirmed: true, now: 7)
-        #expect(merge.updated == 1 && merge.same == 2)
+        #expect(merge.restated.map(\.before) == ["94"] && merge.restated.map(\.reported) == ["93"] && merge.same == 2)
         try write(merge.changes)
         let id = try #require(project.current("observation").first { $0.text("value") == "93" }?.id)
         #expect(project.versions("observation", id).map { $0.text("value") } == ["94", "93"])
@@ -70,6 +71,54 @@ struct InvestmentFilingsTests {
                    .init("observation", "o1", ["metric": "own", "period": series.figures[0].period, "kind": "actual", "value": "96", "confirmed": true])])
         merge = InvestmentFilings.merge(series, concept, into: project, metric: "own", periods: 1, confirmed: true, now: 8)
         #expect(merge.changes.isEmpty && merge.differing.first?.own == "96" && merge.differing.first?.reported == "95.12345678")
+    }
+
+    @Test func companiesAndUnitsStayApart() throws {
+        var project = InvestmentProject(id: "p", info: .init(kind: "security", lead: "me", seq: 1, data: ["name": "E", "timezone": "UTC"]))
+        func write(_ changes: [InvestmentChange]) throws {
+            let records = try project.stage(changes, author: "me", members: ["me"], now: 5) { _ in nil }
+            project.apply(.init(at: 5, items: records.map { .init(record: $0) }))
+        }
+        func answer(_ changes: [String: String]) throws -> InvestmentFilings.Series {
+            let text = changes.reduce(String(decoding: Self.revenue, as: UTF8.self)) { $0.replacingOccurrences(of: $1.key, with: $1.value) }
+            let found = try InvestmentFilings.series(Data(text.utf8), kind: "quarter")
+            return try #require(found)
+        }
+        let concept = InvestmentFilings.concepts[0], first = try answer([:]), other = try answer(["\"cik\":1": "\"cik\":2", "Example": "Other"])
+        let euros = try answer(["USD": "EUR"]), metric = InvestmentFilings.metricID(first)
+        try write(InvestmentFilings.merge(first, concept, into: project, periods: 8, confirmed: false, now: 5).changes)
+        #expect(InvestmentFilings.home(first, concept, in: project) == metric && InvestmentFilings.home(other, concept, in: project) == nil)
+
+        // Another company, or another currency, never replaces what is there.
+        var merge = InvestmentFilings.merge(other, concept, into: project, metric: metric, periods: 8, confirmed: true, now: 6)
+        #expect(merge.refusal == .company("Example Inc.") && merge.changes.isEmpty)
+        merge = InvestmentFilings.merge(euros, concept, into: project, metric: metric, periods: 8, confirmed: true, now: 6)
+        #expect(merge.refusal == .basis && merge.changes.isEmpty)
+        merge = InvestmentFilings.merge(other, concept, into: project, periods: 8, confirmed: true, now: 6)
+        #expect(merge.added == 3 && InvestmentFilings.metricID(other) != metric && InvestmentFilings.metricID(euros) != metric)
+
+        // Importing again with the box ticked confirms what was only looked at before.
+        merge = InvestmentFilings.merge(first, concept, into: project, periods: 8, confirmed: true, now: 7)
+        #expect(merge.confirmed == 3 && merge.same == 0 && merge.added == 0)
+        try write(merge.changes)
+
+        // A figure the person corrected is theirs from then on.
+        let item = try #require(project.current("observation").first), own = item.data?.setting("value", "1").setting("correction", "录错了").setting("feed", nil)
+        #expect(throws: InvestmentProblem.self) { try write([.init("observation", item.id, base: item.rev, own?.setting("feed", item.data?["feed"]))]) }
+        try write([.init("observation", item.id, base: item.rev, own)])
+        merge = InvestmentFilings.merge(first, concept, into: project, periods: 8, confirmed: true, now: 8)
+        #expect(merge.changes.isEmpty && merge.differing.map(\.own) == ["1"])
+    }
+
+    @Test func quartersReportedOnlyInTotalsAreNamed() throws {
+        let data = Data("""
+        {"cik":1,"taxonomy":"us-gaap","tag":"X","entityName":"E","units":{"USD":[
+        \(Self.row("2025-09-28", "2025-12-27", "1000000000", "A1", 2026, "Q1", "10-Q", "2026-01-30")),
+        \(Self.row("2025-09-28", "2026-03-28", "2500000000", "A2", 2026, "Q2", "10-Q", "2026-05-01")),
+        \(Self.row("2025-09-28", "2026-06-27", "3000000000", "A3", 2026, "Q3", "10-Q", "2026-07-31"))]}}
+        """.utf8)
+        let found = try InvestmentFilings.series(data, kind: "quarter"), series = try #require(found)
+        #expect(series.figures.count == 1 && series.cumulative.map { InvestmentPeriod($0)?.key } == ["2026Q3", "2026Q2"])
     }
 
     @Test func filingsNameTheNextReport() throws {
@@ -99,9 +148,9 @@ struct InvestmentFilingsTests {
         let html = """
         <html><head><title>x</title></head><body><ix:header><ix:hidden>秘密</ix:hidden></ix:header><!-- a > b --><p>Gross&nbsp;margin
         was <b>38</b>%&#8217;s</p><table><tr><td><p>Net sales</p></td><td>$</td><td>94.9</td></tr><tr><td>Cost</td><td>&#x24;</td><td>60</td></tr></table>
-        <div>Next<br>line</div><script>if (a < b) {}</script></body></html>
+        <div>Next<br>line</div><SCRIPT>if (a < b) { x = "<p>" }</SCRIPT><p>End</p></body></html>
         """
-        #expect(InvestmentFilings.text(html: Data(html.utf8)) == "Gross margin was 38%’s\n\nNet sales $ 94.9\nCost $ 60\n\nNext\nline")
+        #expect(InvestmentFilings.text(html: Data(html.utf8)) == "Gross margin was 38%’s\n\nNet sales $ 94.9\nCost $ 60\n\nNext\nline\n\nEnd")
     }
 
     @Test func aLongTextIsNarrowedToTheQuestion() {
@@ -111,6 +160,10 @@ struct InvestmentFilingsTests {
         #expect(found.contains("Gross margin fell because of pricing.\n\n毛利率下降主要来自降价。") && found.count <= 200)
         #expect(InvestmentText(body: "短").passages(for: "x", limit: 10) == "短")
         #expect(text.passages(for: "zzz", limit: 20).count == 20)
+        // A PDF often comes as one paragraph.
+        let line = "The company describes its people and places here.\n", single = InvestmentText(body: String(repeating: line, count: 400) + "Gross margin fell to 38% because of pricing.\n" + String(repeating: line, count: 400))
+        let part = single.passages(for: "gross margin, pricing", limit: 1200)
+        #expect(part.contains("Gross margin fell to 38% because of pricing.") && part.count <= 1200 && single.body.contains(part))
     }
 
     /// Real answers of the SEC, saved to a folder beforehand: tickers.json, submissions.json, concept-*.json and filing.htm.

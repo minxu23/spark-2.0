@@ -89,6 +89,7 @@ public enum InvestmentFilings {
     }
 
     public struct Series: Equatable, Sendable {
+        public let cik: String
         public let entity: String
         public let tag: String
         public let unit: String
@@ -97,12 +98,15 @@ public enum InvestmentFilings {
         public let figures: [Figure]
         /// Periods whose place in the fiscal year the filings leave unclear. They are left out, not guessed.
         public let unclear: Int
+        /// Quarters the company only reported as part of a total since the start of its year. Latest first.
+        public let cumulative: [InvestmentValue]
     }
 
     private struct Answer: Decodable {
         struct Row: Decodable {
             let start: String?, end: String, val: Decimal, accn: String, fy: Int?, fp: String?, form: String, filed: String
         }
+        let cik: Int
         let entityName: String
         let tag: String
         let taxonomy: String
@@ -143,8 +147,15 @@ public enum InvestmentFilings {
             figures.append(Figure(period: ["type": .text(kind), "year": .int(place[0]), "n": .int(kind == "year" ? 1 : place[1]), "end": .text(end)],
                                   value: value, form: last.form, accession: last.accn, filed: last.filed, first: before == value ? nil : before))
         }
-        return Series(entity: answer.entityName, tag: answer.taxonomy + "/" + answer.tag, unit: scale.unit, currency: scale.currency,
-                      figures: figures.sorted { $0.period.text("end") > $1.period.text("end") }, unclear: unclear)
+        let alone = Set(figures.map { $0.period.text("end") })
+        let cumulative = kind != "quarter" ? [] : Set(rows.filter { row in
+            guard !alone.contains(row.end), let start = row.start.flatMap(days), let end = days(row.end) else { return false }
+            return (150...290).contains(end - start + 1)
+        }.map(\.end)).sorted(by: >).compactMap { end -> InvestmentValue? in
+            place(end).map { ["type": "quarter", "year": .int($0[0]), "n": .int($0[1]), "end": .text(end)] }
+        }
+        return Series(cik: cik(String(answer.cik)) ?? "", entity: answer.entityName, tag: answer.taxonomy + "/" + answer.tag, unit: scale.unit,
+                      currency: scale.currency, figures: figures.sorted { $0.period.text("end") > $1.period.text("end") }, unclear: unclear, cumulative: cumulative)
     }
 
     /// Totals since the start of the year are left out, so that a quarter is never mixed with nine months.
@@ -218,30 +229,65 @@ public enum InvestmentFilings {
         /// Recorded by hand with another value. Never overwritten.
         public var differing: [(period: InvestmentValue, own: String, reported: String)] = []
         public var added = 0
-        public var updated = 0
+        /// Imported earlier, and reported differently since.
+        public var restated: [(period: InvestmentValue, before: String, reported: String)] = []
+        /// Imported earlier without being checked, and checked now.
+        public var confirmed = 0
+        /// Why nothing can go into the chosen metric.
+        public var refusal: Refusal?
 
         public init() {}
     }
 
-    public static func metricID(_ tag: String) -> String {
-        let name = "sec-" + (tag.split(separator: "/").last.map(String.init) ?? tag)
-        return InvestmentSchema.isID(name) ? name : "sec-" + InvestmentText.digest(tag).prefix(24)
+    public enum Refusal: Equatable, Sendable {
+        /// The metric holds figures of another company.
+        case company(String)
+        /// Its unit, currency, scope or kind of period is another one.
+        case basis
     }
 
-    /// `metric` is an existing metric, or nil to use the one that belongs to the tag.
+    /// One metric for each company, tag and unit, so that no import mixes two of them.
+    public static func metricID(_ series: Series) -> String {
+        "sec-" + InvestmentText.digest([series.cik, series.tag, series.unit].joined(separator: "|")).prefix(24)
+    }
+
+    /// Whether figures of this series fit a metric: the same unit, over the same kind of period, of the whole group.
+    public static func fits(_ series: Series, _ concept: Concept, _ metric: InvestmentRecord) -> Bool {
+        metric.text("unit") == series.unit && metric.data?["currency"]?.string == series.currency && metric.text("scope") == "consolidated"
+            && metric.text("span") == (concept.instant ? "instant" : "single")
+    }
+
+    /// Where earlier imports of this company put the same concept, so that a new import goes on there.
+    public static func home(_ series: Series, _ concept: Concept, in project: InvestmentProject) -> String? {
+        let ids = project.current("observation").filter {
+            guard let feed = $0.data?["feed"] else { return false }
+            return feed.text("cik") == series.cik && concept.tags.contains(feed.text("tag"))
+        }.map { $0.text("metric") }
+        return Set(ids).sorted().first { project.record("metric", $0).map { fits(series, concept, $0) } ?? false }
+    }
+
+    /// `metric` is an existing metric, or nil to use the one that belongs to the company and the tag.
     public static func merge(_ series: Series, _ concept: Concept, into project: InvestmentProject, metric chosen: String? = nil,
                              periods: Int, confirmed: Bool, now: Int) -> Merge {
         var result = Merge()
-        let metric = chosen ?? metricID(series.tag)
+        let metric = chosen ?? metricID(series)
+        let known = project.current("observation").filter { $0.text("metric") == metric && $0.text("kind") == "actual" }
+        if let other = known.compactMap({ $0.data?["feed"] }).first(where: { $0.text("cik") != series.cik }) {
+            result.refusal = .company(other.text("entity"))
+            return result
+        }
+        if let old = project.record("metric", metric), !fits(series, concept, old) {
+            result.refusal = .basis
+            return result
+        }
         if project.record("metric", metric) == nil {
             result.changes.append(.init("metric", metric, base: project.versions("metric", metric).last?.rev ?? 0, InvestmentValue.object([
                 "name": .text(concept.name), "unit": .text(series.unit), "scope": "consolidated", "span": concept.instant ? "instant" : "single",
                 "note": .text("美国证监会 EDGAR 数据，科目 " + series.tag.replacingOccurrences(of: "/", with: ":"))
             ]).setting("currency", series.currency.map { .text($0) })))
         }
-        let known = project.current("observation").filter { $0.text("metric") == metric && $0.text("kind") == "actual" }
         for figure in series.figures.prefix(periods) {
-            let feed: InvestmentValue = ["provider": "sec", "entity": .text(String(series.entity.prefix(200))), "tag": .text(series.tag),
+            let feed: InvestmentValue = ["provider": "sec", "cik": .text(series.cik), "entity": .text(String(series.entity.prefix(200))), "tag": .text(series.tag),
                                          "form": .text(figure.form), "accession": .text(figure.accession), "filed": .text(figure.filed), "retrieved": .int(now)]
             var data: InvestmentValue = ["metric": .text(metric), "period": figure.period, "kind": "actual", "value": .text(figure.value),
                                          "confirmed": .bool(confirmed), "feed": feed]
@@ -252,7 +298,13 @@ public enum InvestmentFilings {
                 result.added += 1
                 continue
             }
-            if InvestmentSchema.decimal(old.text("value")) == InvestmentSchema.decimal(figure.value) { result.same += 1; continue }
+            if InvestmentSchema.decimal(old.text("value")) == InvestmentSchema.decimal(figure.value) {
+                if confirmed, old.data?["feed"] != nil, old.data?["confirmed"]?.flag != true, !project.isLocked(old) {
+                    result.changes.append(.init("observation", old.id, base: old.rev, old.data?.setting("confirmed", true)))
+                    result.confirmed += 1
+                } else { result.same += 1 }
+                continue
+            }
             guard old.data?["feed"] != nil else {
                 let own = project.isLocked(old) ? "材料已撤回" : old.data?["value"]?.string ?? "没有数值"
                 result.differing.append((figure.period, own, figure.value))
@@ -260,7 +312,7 @@ public enum InvestmentFilings {
             }
             result.changes.append(.init("observation", old.id, base: old.rev,
                                         data.setting("correction", .text("公司在 \(figure.filed) 的 \(figure.form) 里更新了这个数值"))))
-            result.updated += 1
+            result.restated.append((figure.period, old.data?["value"]?.string ?? "没有数值", figure.value))
         }
         return result
     }
@@ -275,6 +327,13 @@ public enum InvestmentFilings {
         var index = 0, table = 0, skipping = ""
         func newline(_ count: Int) { output.append(contentsOf: repeatElement(10, count: count)) }
         while index < bytes.count {
+            if ["script", "style"].contains(skipping) {
+                // Inside these, `<` may be a comparison. Only the closing tag counts.
+                index = find("</" + skipping, in: bytes, from: index)
+                index = find(">", in: bytes, from: index) + 1
+                skipping = ""
+                continue
+            }
             guard bytes[index] == 60 else {
                 if skipping.isEmpty { output.append([9, 10, 13].contains(bytes[index]) ? 32 : bytes[index]) }
                 index += 1
@@ -320,7 +379,7 @@ public enum InvestmentFilings {
         let wanted = Array(text.utf8)
         var index = start
         while index + wanted.count <= bytes.count {
-            if bytes[index] == wanted[0], bytes[index..<(index + wanted.count)].elementsEqual(wanted) { return index }
+            if bytes[index] == wanted[0], bytes[index..<(index + wanted.count)].elementsEqual(wanted, by: { $0 == $1 || (65...90).contains($0) && $0 + 32 == $1 }) { return index }
             index += 1
         }
         return bytes.count
@@ -342,12 +401,13 @@ public enum InvestmentFilings {
 }
 
 extension InvestmentText {
-    /// The paragraphs that share the most words with a question, in their own order, within a number of characters.
-    /// A text that fits is taken whole.
+    /// The parts that share the most words with a question, in their own order, within a number of characters.
+    /// A text that fits is taken whole. A long paragraph, as a PDF without blank lines gives, is taken in pieces.
     public func passages(for question: String, limit: Int) -> String {
         guard body.count > limit else { return body }
-        let wanted = Self.words(question), blocks = paragraphs("body")
-        let found = blocks.map { Self.words($0).intersection(wanted) }
+        let wanted = Self.words(question), size = max(200, limit / 6)
+        let blocks = paragraphs("body").enumerated().flatMap { number, text in Self.pieces(text, size: size).map { (paragraph: number, text: $0) } }
+        let found = blocks.map { Self.words($0.text).intersection(wanted) }
         var spread: [String: Int] = [:]
         for word in found.joined() { spread[word, default: 0] += 1 }
         // A word that stands everywhere says little about where the answer is.
@@ -355,12 +415,34 @@ extension InvestmentText {
         guard scores.contains(where: { $0 > 0 }) else { return String(body.prefix(limit)) }
         var room = limit, chosen: Set<Int> = []
         for index in blocks.indices.sorted(by: { (scores[$1], $0) < (scores[$0], $1) }) where scores[index] > 0 {
-            let size = blocks[index].count + 2
+            let size = blocks[index].text.count + 2
             guard size <= room else { continue }
             chosen.insert(index)
             room -= size
         }
-        return chosen.sorted().map { blocks[$0] }.joined(separator: "\n\n")
+        guard !chosen.isEmpty else { return String(body.prefix(limit)) }
+        var result = "", last: Int?
+        for index in chosen.sorted() {
+            // Neighbouring pieces of one paragraph go back together, so that a sentence across them stays whole.
+            if let last { result += last == index - 1 && blocks[last].paragraph == blocks[index].paragraph ? "" : "\n\n" }
+            result += blocks[index].text
+            last = index
+        }
+        return result
+    }
+
+    /// Cuts a text after a line, a sentence or a word, so that the pieces together are the text again.
+    private static func pieces(_ text: String, size: Int) -> [String] {
+        var rest = text[...], result: [String] = []
+        while let end = rest.index(rest.startIndex, offsetBy: size, limitedBy: rest.endIndex), end < rest.endIndex {
+            let half = rest.index(rest.startIndex, offsetBy: size / 2), tail = rest[half..<end]
+            let cut = ["\n\u{C}", "。！？；", " "].lazy.compactMap { marks in tail.lastIndex { marks.contains($0) } }.first
+            let stop = cut.map(rest.index(after:)) ?? end
+            result.append(String(rest[..<stop]))
+            rest = rest[stop...]
+        }
+        if !rest.isEmpty { result.append(String(rest)) }
+        return result
     }
 
     /// Words of alphabetic scripts, and pairs of neighbouring characters for Chinese.

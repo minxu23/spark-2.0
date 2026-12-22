@@ -39,8 +39,7 @@ public enum InvestmentStarters {
     public static func companies(in text: String) -> (found: [Company], problems: [String]) {
         var found: [Company] = [], problems: [String] = []
         for (index, raw) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
-            let cells = raw.split(omittingEmptySubsequences: false) { "\t,，;；".contains($0) }
-                .map { SparkText.trimECMAScriptWhitespace($0.trimmingCharacters(in: CharacterSet(charactersIn: "\" \u{FEFF}"))) }
+            let cells = cells(raw)
             guard cells.contains(where: { !$0.isEmpty }) else { continue }
             func cell(_ n: Int) -> String { cells.indices.contains(n) ? cells[n] : "" }
             if found.isEmpty, problems.isEmpty, ["名称", "公司", "公司名称", "name"].contains(cell(0).lowercased()) { continue }
@@ -50,11 +49,28 @@ public enum InvestmentStarters {
                 problems.append("第 \(index + 1) 行没有名称，或内容太长。")
                 continue
             }
+            guard company.currency.isEmpty || company.currency.wholeMatch(of: /[A-Z]{3}/) != nil else {
+                problems.append("第 \(index + 1) 行的币种不是三个字母的代码。名称里有逗号时，请给名称加上引号。")
+                continue
+            }
             guard cells.count <= 4 || cells.dropFirst(4).allSatisfy(\.isEmpty) else { problems.append("第 \(index + 1) 行超过四列。"); continue }
+            guard !found.contains(where: { $0.name == company.name && $0.code == company.code && $0.market == company.market }) else { continue }
             guard found.count < companies else { problems.append("一次最多 \(companies) 家，第 \(index + 1) 行以后没有读取。"); break }
             found.append(company)
         }
         return (found, problems)
+    }
+
+    /// The cells of one line. A line from a spreadsheet is split at its tabs only, and quotes keep commas together.
+    private static func cells(_ line: Substring) -> [String] {
+        let marks = line.contains("\t") ? "\t" : ",，;；"
+        var cells = [""], quoted = false
+        for character in line {
+            if character == "\"" { quoted.toggle() }
+            else if marks.contains(character), !quoted { cells.append("") }
+            else if character != "\u{FEFF}" { cells[cells.count - 1].append(character) }
+        }
+        return cells.map(SparkText.trimECMAScriptWhitespace)
     }
 
     private static let source = """
