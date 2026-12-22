@@ -99,11 +99,22 @@ private struct ArchiveRow: View {
   }
 }
 
+struct ShareArticleButton: View {
+    let ws: Workspace
+    let x: Article
+    var body: some View {
+        if ws.canShare(x) {
+            Button("分享…", systemImage: "square.and.arrow.up") { ws.share(x) }
+        }
+    }
+}
+
 struct ShelfFlags: View {
     let ws: Workspace
     let x: Article
     var body: some View {
         Button(ws.stars.contains(x.id) ? "取消星标" : "加星标") { ws.toggleFlag(x, star: true) }
         Button(ws.later.contains(x.id) ? "移出稍后再读" : "稍后再读") { ws.toggleFlag(x, star: false) }
+        ShareArticleButton(ws: ws, x: x)
     }
 }

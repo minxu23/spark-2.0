@@ -11,6 +11,10 @@ struct ServicePanel: View {
     var initialVideo = ""
     var initialConnectionMethod = "访问令牌"
     var initialService: UUID? = nil
+    /// Opens straight on the send preview of one local article. Nothing is sent before confirmation.
+    var sharedArticle: Article? = nil
+    @State private var articleShare: ArticleShare?
+    @State private var recommending: RecommendedCopy?
     @State private var tab = "连接"
     @State private var recipient = ""
     @State private var pendingShare: ShareConfirmation?
@@ -90,6 +94,41 @@ struct ServicePanel: View {
         var notice = ""
     }
 
+    private enum Audience: String, CaseIterable {
+        case mine = "仅自己", members = "成员", square = "广场"
+
+        func available(on link: ServiceLink) -> Bool {
+            switch self {
+            case .mine: true
+            case .members: !link.info.paired && ["owner","member"].contains(link.info.role)
+            case .square: link.info.canUsePublicSources
+            }
+        }
+        func explanation(on link: ServiceLink) -> String {
+            switch self {
+            case .mine: "只存一份私人副本，其他人看不到。"
+            case .members: link.info.service == "team"
+                ? "先存私人副本，下一步选择整个团队或一位成员，再确认共享。"
+                : "先存私人副本，下一步填写成员编号，再确认共享，一小时后失效。"
+            case .square: "先存私人副本，下一步预览公开内容并填写昵称，再确认公开。"
+            }
+        }
+    }
+
+    private struct ArticleShare {
+        var article: Article
+        var generation: UUID?
+        /// A new number discards the attachments chosen for an earlier text.
+        var edition = 0
+        var audience = Audience.mine
+        var sent: (link: ServiceLink, revision: ServiceConnection.Revision)?
+    }
+
+    private struct RecommendedCopy: Identifiable {
+        let id: String
+        let session: UUID
+    }
+
     private struct ShareConfirmation: Identifiable {
         let id = UUID()
         let hit: Hit
@@ -120,10 +159,10 @@ struct ServicePanel: View {
     var body: some View {
         VStack(alignment:.leading,spacing:0) {
             HStack {
-                Text("资料与服务").font(.title2.bold())
+                Text(articleShare == nil ? "资料与服务" : "分享文章").font(.title2.bold())
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                if let link = current {
+                if articleShare == nil, let link = current {
                     ReviewEntry(link: link, drafts: workspace.publicDrafts).id(link.connectionSession)
                 }
                 if busy || searchTask != nil { ProgressView().controlSize(.small) }
@@ -133,13 +172,15 @@ struct ServicePanel: View {
                 }.keyboardShortcut(.cancelAction).disabled(recoveryInFlight)
             }
             .padding(.bottom, 12)
-            Picker("", selection:$tab) {
-                ForEach((["连接","统一搜索","远端任务"] + (workspace.services.contains { $0.info.canSubscribe } ? ["订阅"] : []) + ["成员与设备"]),id:\.self) { Text($0) }
-            }.secondaryPicker().labelsHidden().pickerStyle(.segmented).disabled(busy)
-            .padding(.bottom, 14)
+            if articleShare == nil {
+                Picker("", selection:$tab) {
+                    ForEach((["连接","统一搜索","远端任务"] + (workspace.services.contains { $0.info.canSubscribe } ? ["订阅"] : []) + ["成员与设备"]),id:\.self) { Text($0) }
+                }.secondaryPicker().labelsHidden().pickerStyle(.segmented).disabled(busy)
+                .padding(.bottom, 14)
+            }
             Divider()
             VStack(alignment:.leading, spacing:12) {
-                switch tab {
+                if let articleShare { sharing(articleShare) } else { switch tab {
                 case "连接": connections
                 case "统一搜索": search
                 case "订阅":
@@ -164,7 +205,7 @@ struct ServicePanel: View {
                     destination
                     if let link = current { ServiceMembers(link:link).id(link.id) }
                 default: tasks
-                }
+                } }
             }.disabled(busy).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
             .padding(.top, 20)
             if !message.isEmpty {
@@ -185,7 +226,8 @@ struct ServicePanel: View {
         .onAppear {
             let initial = workspace.services.first { $0.connectionSession == initialService }
             selected = (initial ?? workspace.services.first)?.id ?? ""
-            tab = initialTab
+            tab = sharedArticle == nil ? initialTab : "统一搜索"
+            articleShare = sharedArticle.map { ArticleShare(article:$0,generation:workspace.local?.generation) }
             video = initialVideo
             method = initialConnectionMethod
             if !initialVideo.isEmpty {
@@ -215,6 +257,7 @@ struct ServicePanel: View {
         }
         .onChange(of:workspace.local?.generation) {
             local = []; localGeneration = nil; publishing = nil
+            refreshShare()
         }
         .onChange(of: current?.connectionSession) {
             preview = nil
@@ -231,6 +274,148 @@ struct ServicePanel: View {
         .sheet(item:$pendingShare) { plan in
             shareSheet(plan)
         }
+        .sheet(item:$recommending) { copy in
+            PublicationHistoryView(workspace:workspace,title:"公开到广场",initialService:copy.session,
+                                   start:.recommend,document:copy.id)
+        }
+    }
+
+    @ViewBuilder private func sharing(_ state: ArticleShare) -> some View {
+        if workspace.services.isEmpty || !issued.isEmpty || !recoveryCredential.isEmpty {
+            ScrollView {
+                VStack(alignment:.leading,spacing:14) {
+                    Text(verbatim:state.article.title).font(.headline)
+                    Text(workspace.services.isEmpty
+                         ? "先连接自己的 Spark Cloud 或 Spark Team。连接后会显示发送预览，确认后才发送。"
+                         : "已连接。先保存凭据并关闭提示，再核对发送预览。")
+                        .foregroundStyle(Theme.muted).fixedSize(horizontal:false,vertical:true)
+                    panelCard { connectionForm }
+                }
+                .frame(maxWidth:.infinity,alignment:.leading).padding(.trailing,6)
+            }
+        } else if let sent = state.sent {
+            sentCopy(state.article,sent.link,sent.revision)
+        } else if state.generation == nil {
+            Text("这篇资料已不在当前资料库中，没有发送。").foregroundStyle(Theme.muted)
+        } else {
+            destination
+            if current?.info.role == "guest" {
+                Label("访客只能阅读，不能发送。请选择其他位置。",systemImage:"lock").foregroundStyle(Theme.gold)
+            }
+            if let link = current, link.info.role != "guest" { audiencePicker(state,link) }
+            ServiceSendPreview(plan:ServiceSync.Outgoing(state.article),link:current,compact:compact,
+                               backTitle:"取消",back:{ dismiss() },send:sendShared)
+                .id("\(current?.id ?? "")-\(state.edition)")
+        }
+    }
+
+    private func audience(_ state: ArticleShare, on link: ServiceLink) -> Audience {
+        state.audience.available(on:link) ? state.audience : .mine
+    }
+
+    private func audiencePicker(_ state: ArticleShare, _ link: ServiceLink) -> some View {
+        let chosen = audience(state,on:link)
+        return VStack(alignment:.leading,spacing:6) {
+            Picker("分享给",selection:Binding(get:{ chosen },set:{ articleShare?.audience = $0 })) {
+                ForEach(Audience.allCases.filter { $0.available(on:link) },id:\.self) { Text($0.rawValue).tag($0) }
+            }.secondaryPicker().pickerStyle(.segmented).fixedSize()
+                .accessibilityIdentifier("service.share.audience")
+            Text(chosen.explanation(on:link)).font(.callout).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal:false,vertical:true)
+        }
+    }
+
+    private func sentCopy(_ article: Article, _ link: ServiceLink, _ revision: ServiceConnection.Revision) -> some View {
+        let connected = workspace.services.contains { $0.connectionSession == link.connectionSession }
+        return VStack(alignment:.leading,spacing:14) {
+            Label("已发送到 " + link.label,systemImage:"checkmark.circle").font(.headline)
+                .accessibilityIdentifier("service.share.sent")
+            Text(verbatim:article.title)
+            Text("这是只有你能看到的私人副本 · 版本 \(revision.rev)。本机原件不变。")
+                .foregroundStyle(Theme.muted).fixedSize(horizontal:false,vertical:true)
+            controlRow {
+                if !link.info.paired {
+                    Button("共享给成员…") { openSent(revision.id,on:link) }
+                        .publicSceneIdentifier("service.share.members", label: "共享给成员")
+                }
+                if link.info.canUsePublicSources {
+                    Button("公开到广场…") { recommending = .init(id:revision.id,session:link.connectionSession) }
+                        .publicSceneIdentifier("service.share.square", label: "公开到广场")
+                }
+            }
+            .disabled(!connected)
+            if link.info.canUsePublicSources || !link.info.paired {
+                Text("这两步都会先显示范围，再由你确认。").font(.callout).foregroundStyle(Theme.muted)
+            }
+            Spacer(minLength:0)
+            Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
+                .frame(maxWidth:.infinity,alignment:.trailing)
+        }
+        .frame(maxWidth:.infinity,alignment:.leading)
+    }
+
+    /// Keeps the preview on the text that would really be sent.
+    private func refreshShare() {
+        guard let state = articleShare, state.sent == nil else { return }
+        guard let article = workspace.local?.articles.first(where:{ $0.id == state.article.id }) else {
+            articleShare?.generation = nil
+            return
+        }
+        articleShare?.generation = workspace.local?.generation
+        guard ServiceSync.Outgoing(article) != ServiceSync.Outgoing(state.article) else { return }
+        articleShare?.article = article
+        articleShare?.edition += 1
+        message = "文章已更新，请重新核对预览。"
+    }
+
+    private func sendShared(_ plan: ServiceSync.Outgoing, _ link: ServiceLink,
+                            attachments: ServiceAttachments, replacing: Bool) {
+        run {
+            guard let library = workspace.local, let state = articleShare, state.generation == library.generation,
+                  ServiceSync.Outgoing(state.article) == plan, current?.searchSource == link.searchSource else { return }
+            do {
+                let revision = try await ServiceSync(link:link,library:library,book:workspace.receipts)
+                    .send(plan,attachments:attachments,replacingAttachments:replacing)
+                try Task.checkCancellation()
+                articleShare?.sent = (link,revision)
+                // The copy is private at this point. Each wider audience has its own confirmation.
+                switch audience(state,on:link) {
+                case .mine: break
+                case .members: try await showSent(revision.id,on:link)
+                case .square: recommending = .init(id:revision.id,session:link.connectionSession)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                message = error is URLError
+                    ? (articleShare?.sent == nil ? "连接中断。可以用当前预览重试。" : "连接中断。副本已保存，可以重试下一步。")
+                    : error.localizedDescription
+            }
+        }
+    }
+
+    private func openSent(_ id: String, on link: ServiceLink) {
+        run {
+            do { try await showSent(id,on:link) }
+            catch {
+                guard !Task.isCancelled else { return }
+                message = error is URLError ? "连接中断。副本已保存，可以重试。" : error.localizedDescription
+            }
+        }
+    }
+
+    /// Shows the stored copy with the usual sharing controls.
+    private func showSent(_ id: String, on link: ServiceLink) async throws {
+        guard let session = workspace.serviceDraftSession(for:link) else { throw ServiceConnection.Failure(code:403) }
+        let doc = try await link.api.read(id)
+        try Task.checkCancellation()
+        guard doc.owner.utf8.elementsEqual(link.info.member.utf8), !doc.archived,
+              workspace.serviceDraftSession(for:link) == session else { throw ServiceConnection.Failure(code:404) }
+        searchResults.add([doc],from:link)
+        detail = Hit(link:link,doc:doc)
+        detailDraftSession = session
+        draft = doc.body ?? ""
+        articleShare = nil
+        message = "私人副本已保存。选择共享对象后点「共享…」，确认后对方才能看到。"
     }
 
     private func clear() {
@@ -1709,6 +1894,7 @@ private struct ServiceSendPreview: View {
     let plan: ServiceSync.Outgoing
     let link: ServiceLink?
     let compact: Bool
+    var backTitle = "返回"
     let back: () -> Void
     let send: (ServiceSync.Outgoing,ServiceLink,ServiceAttachments,Bool) -> Void
     @State private var picking = false
@@ -1759,7 +1945,8 @@ private struct ServiceSendPreview: View {
 
     @ViewBuilder private var preview: some View {
         Text("发送预览").font(.headline)
-        Text("更新远端版本后，该副本仅自己可见。").foregroundStyle(.secondary)
+        Text("发送的是私人副本，只有自己可见，不含划线和批注。内容有变化时会更新同一份副本，已有的成员共享随之失效。")
+            .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         Text(verbatim:plan.title).font(.headline)
         HStack {
             Button("选择附件…") { picking = true }
@@ -1798,11 +1985,12 @@ private struct ServiceSendPreview: View {
         }
         let actions = compact ? AnyLayout(VStackLayout(alignment:.trailing, spacing:8)) : AnyLayout(HStackLayout(spacing:8))
         actions {
-            Button("返回",action:back)
+            Button(backTitle,action:back)
             if let link {
                 Button("确认发送至 " + link.label) { send(plan,link,attachments,replacing) }
                     .buttonStyle(.borderedProminent)
                     .disabled(link.info.role == "guest" || plan.body.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || selectionError != nil || preparing != nil)
+                    .publicSceneIdentifier("service.send.confirm", label: "确认发送")
             }
         }
         .frame(maxWidth:.infinity, alignment:.trailing)

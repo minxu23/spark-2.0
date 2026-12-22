@@ -8,6 +8,8 @@ struct PublicationHistoryView: View {
     let title: String
     var initialService: UUID? = nil
     var start: Start = .mine
+    /// Opens the public copy of this document directly instead of the list of choices.
+    var document: String? = nil
     @Environment(ReaderPreferences.self) private var prefs
     @Environment(\.dismiss) private var dismiss
     @State private var selectedService: UUID?
@@ -44,7 +46,7 @@ struct PublicationHistoryView: View {
                     }
                     .accessibilityIdentifier("public.history.service")
                 }
-                PublicationServiceHistory(link: link, start: start, composer: workspace.publicDrafts.composer(for: link)) {
+                PublicationServiceHistory(link: link, start: start, document: document, composer: workspace.publicDrafts.composer(for: link)) {
                     self.link?.connectionSession == link.connectionSession
                 }
                 .id(link.connectionSession)
@@ -197,6 +199,7 @@ private struct PublicationServiceHistory: View {
 
     let link: ServiceLink
     let start: PublicationHistoryView.Start
+    let document: String?
     @Bindable var composer: PublicationComposer
     let isCurrentService: @MainActor () -> Bool
     @State private var scope: Scope = .mine
@@ -279,7 +282,10 @@ private struct PublicationServiceHistory: View {
         .onAppear {
             guard !history.loaded, !busy else { return }
             scope = start == .plaza ? .plaza : .mine
-            if start == .recommend && composer.hasDraft {
+            if start == .recommend, recommends, let document {
+                if composer.hasDraft { composing = true }
+                replacing { recommend(document) }
+            } else if start == .recommend && composer.hasDraft {
                 composing = true
             } else if start == .recommend && recommends {
                 recommend()
@@ -441,7 +447,7 @@ private struct PublicationServiceHistory: View {
                     ForEach(choices.prefix(100)) { document in
                         HStack {
                             Text(verbatim: document.title).frame(maxWidth: .infinity, alignment: .leading)
-                            Button("选择") { prepare(document) }
+                            Button("选择") { prepare(document.id) }
                                 .disabled(busy)
                                 .accessibilityLabel(Text(verbatim: "选择 " + document.title))
                                 .publicSceneIdentifier("public.recommend.choose." + document.id, label: document.title)
@@ -500,6 +506,13 @@ private struct PublicationServiceHistory: View {
         findClips()
     }
 
+    private func recommend(_ id: String) {
+        guard recommends, !busy else { return }
+        composer.choose()
+        composing = true
+        prepare(id)
+    }
+
     private func findClips() {
         run { operation in
             do { try await composer.search(query, on: link) }
@@ -510,9 +523,9 @@ private struct PublicationServiceHistory: View {
         }
     }
 
-    private func prepare(_ document: ServiceConnection.Document) {
+    private func prepare(_ id: String) {
         run { operation in
-            do { try await composer.prepare(document.id, on: link) }
+            do { try await composer.prepare(id, on: link) }
             catch {
                 guard accepts(operation) else { return }
                 failure = PublicationComposer.prepareFailure(error)
