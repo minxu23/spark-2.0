@@ -203,15 +203,17 @@ struct InvestmentNumbers: Sendable {
             var figure = Figure(value: value)
             figure.dated = match.output.1 != nil || match.output.3 != nil
             let end = match.output.2.endIndex, after = plain[end...].drop { $0 == " " || $0 == "\u{A0}" }
-            let near = after.prefix(18).lowercased()
+            let before = plain[..<match.output.2.startIndex].reversed().drop { $0 == "$" || $0 == " " }
+            // In 「(1,234) million」 the unit follows the bracket.
+            let bracketed = before.first == "(" && after.first == ")"
+            let near = (bracketed ? after.dropFirst().drop { $0 == " " || $0 == "\u{A0}" } : after).prefix(18).lowercased()
             figure.unit = Self.words.first { near.hasPrefix($0.0) }?.1 ?? ""
             // 「10 至 12 亿元」 states the unit once.
             if figure.unit.isEmpty, let next, plain[end..<next.start].allSatisfy({ "-–—−－~～至到 ".contains($0) }) { figure.unit = next.unit }
-            let before = plain[..<match.output.2.startIndex].reversed().drop { $0 == "$" || $0 == " " }
             if let mark = before.first, "-−－".contains(mark) {
                 // 「2-3」 is a range, so the mark before 3 is not a sign.
                 figure.negative = before.dropFirst().first.map { !$0.isNumber && !$0.isLetter } ?? true
-            } else if before.first == "(", after.first == ")" {
+            } else if bracketed {
                 // Accounts put losses in brackets. A bare small number there is a footnote, and four digits may be a year.
                 figure.negative = match.output.2.contains { ",，.".contains($0) } || digits.count >= 3 && !(1900...2200).contains(value)
             }
