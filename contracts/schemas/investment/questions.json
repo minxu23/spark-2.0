@@ -38,16 +38,20 @@
       {"question": "什么信号说明它在加速、放缓或逆转？", "evidence": "可以定期检查的指标、阈值和检查周期", "core": true}
     ]},
     {"name": "技术研究", "aim": "这项技术能否走到大规模使用？还差什么？", "questions": [
-      {"question": "它解决什么问题？现有办法差在哪里？", "evidence": "用户需求，现有方案的性能和成本", "core": true},
-      {"question": "最关键又最没有把握的是哪一部分？", "evidence": "拆开整个系统，标出新的技术和新的用法", "core": true},
-      {"question": "成熟到哪一步：实验室、样机、试点还是量产？", "evidence": "测试报告和实际部署，论文与演示分开算", "core": true},
-      {"question": "性能是在什么条件下测出来的？离真实使用有多远？", "evidence": "测试环境、样本量和第三方复现结果", "core": true},
-      {"question": "成本要降到多少才有人用？靠什么降下来？", "evidence": "当前成本构成和规模假设", "core": true},
+      {"question": "要做成什么？不用术语，一句话说清楚。", "evidence": "外行能听懂的目标，写明做成后能看到的结果", "core": true},
+      {"question": "现在是怎么做的？局限在哪里？", "evidence": "现有方案的性能、成本和用户的抱怨", "core": true},
+      {"question": "新在哪里？凭什么认为能成功？", "evidence": "与现有做法的关键差别，支持它的原理和实验结果", "core": true},
+      {"question": "谁会在乎？做成了会带来什么改变？", "evidence": "目标用户、愿意付的价格和可能的市场规模", "core": true},
+      {"question": "有哪些风险？最没有把握的是哪一部分？", "evidence": "拆开整个系统，标出新的技术和新的用法", "core": true},
+      {"question": "要花多少钱？", "evidence": "到量产前的研发和设备投入，已有资金能撑多久", "core": true},
+      {"question": "要花多长时间？", "evidence": "各阶段的时间表，与同类技术实际用时对比", "core": true},
+      {"question": "中期和最终用什么检验成败？", "evidence": "里程碑日期和事先写好的合格标准", "core": true},
+      {"question": "成熟到哪一步：实验室、样机、试点还是量产？", "evidence": "测试报告和实际部署，论文与演示分开算", "core": false},
+      {"question": "性能是在什么条件下测出来的？离真实使用有多远？", "evidence": "测试环境、样本量和第三方复现结果", "core": false},
+      {"question": "单位成本要降到多少才有人用？靠什么降下来？", "evidence": "当前成本构成和规模假设", "core": false},
       {"question": "和其他技术路线相比，优势能保持多久？", "evidence": "相同条件下的性能、成本和进度对比", "core": false},
-      {"question": "到量产还缺什么？", "evidence": "良率、设备、供应链、认证和人才", "core": false},
-      {"question": "专利和关键人才在谁手里？有没有侵权风险？", "evidence": "专利检索、许可协议和团队背景", "core": false},
-      {"question": "要过哪些安全、标准或监管门槛？", "evidence": "标准原文、审批流程和同类产品用时", "core": false},
-      {"question": "下一个能证明或推翻它的节点是什么时候？", "evidence": "里程碑日期和事先写好的合格标准", "core": true}
+      {"question": "到量产还缺什么？要过哪些标准或监管门槛？", "evidence": "良率、设备、供应链、标准原文和审批流程", "core": false},
+      {"question": "专利和关键人才在谁手里？有没有侵权风险？", "evidence": "专利检索、许可协议和团队背景", "core": false}
     ]},
     {"name": "投资策略", "aim": "这个策略为什么能赚钱？什么时候该停用？", "questions": [
       {"question": "目标是什么？能承受多大亏损？", "evidence": "目标收益、最大回撤、投资期限和资金用途", "core": true},
