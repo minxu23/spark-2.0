@@ -168,6 +168,9 @@ struct InvestmentTests {
                 for (id, result) in step["results"]?.fields ?? [:] {
                     #expect(project.record("calculation", id)?.data?["result"] == result, name)
                 }
+                if let expected = step["hidden"] {
+                    #expect(project.current("finding").filter { !project.isShown($0) }.map(\.id) == expected.array.compactMap(\.string), name)
+                }
                 if let expected = step["sealed"] {
                     #expect(project.current("calculation").filter(project.isSealed).map(\.id) == expected.array.compactMap(\.string), name)
                 }
@@ -200,6 +203,12 @@ struct InvestmentTests {
             id: "hk", owner: "m1", kind: "manual", resource: "hk", digest: "hk", title: "公告", origin: "https://www1.hkexnews.hk/a.pdf",
             added: 1, model: .external, seq: 2))]))
         #expect(project.processing(["hk"]) == .none)
+        for link in ["www1.hkexnews.hk/a.pdf", "https://x@www.hkexnews.hk./a", #"https:\\hkexnews.hk"#, "//hkexnews.hk/a", "http://HKEX.com.hk:443/x"] {
+            #expect(InvestmentSources.isClosed(link), "\(link)")
+        }
+        for link in ["https://hkexnews.hk.example.com/", "example.com/a@hkexnews.hk", "https://example.com/?u=hkexnews.hk", ""] {
+            #expect(!InvestmentSources.isClosed(link), "\(link)")
+        }
     }
 
     @Test func linksIgnoreTrackingTags() throws {

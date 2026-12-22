@@ -17,7 +17,7 @@ public enum InvestmentSchema {
     public static let recordTypes = Set((table["types"]?.fields ?? [:]).keys)
 
     /// Kept as first written, together with what was known then.
-    static let finalTypes: Set = ["decision", "preview"]
+    public static let finalTypes: Set = ["decision", "preview"]
 
     /// A stored record without what the program added. Only this can be sent back.
     public static func sent(_ data: InvestmentValue) -> InvestmentValue { data.setting("snapshot", nil).setting("result", nil) }
@@ -188,6 +188,7 @@ public enum InvestmentSchema {
             try need(data["observation"] == nil || flow || ["base", "debt", "shares"].contains(key), "observation")
             if let value = decimal(data.text("value")) { try need(isInRange(key, value), "value") }
         case "calculation": try calculation(data, path: path)
+        case "peer": try need(decimal(data.text("multiple")) ?? 0 > 0, "multiple")
         case "limits": try need(isNotNegative(data, "cost"), "cost")
         case "step":
             let kind = data.text("kind")
@@ -225,6 +226,7 @@ public enum InvestmentSchema {
         switch key {
         case "rate", "growth": value >= -90 && value <= 1000
         case "scale": value >= 0 && value <= 1000
+        case "multiple": value > 0
         default: true
         }
     }
@@ -258,10 +260,12 @@ public enum InvestmentSchema {
         let names = scenarios.map { $0.text("name") }
         try need(Set(names).count == names.count && !names.contains(InvestmentAnalysis.baseName), "scenarios")
         if let table = data["sensitivity"] {
+            // Varying what the valuation doesn't use would fill a table with one number.
+            let given = Set((data["inputs"]?.array ?? []).filter { $0["value"] != nil || $0["observation"] != nil }.map { $0.text("key") } + ["scale"])
             try need(method != "multiple" && table.text("row") != table.text("column"), "sensitivity")
             for (axis, values) in [("row", "rows"), ("column", "columns")] {
                 let key = table.text(axis)
-                try need(fits(key) && table.strings(values).allSatisfy { decimal($0).map { isInRange(key, $0) } ?? false }, "sensitivity")
+                try need(fits(key) && given.contains(key) && table.strings(values).allSatisfy { decimal($0).map { isInRange(key, $0) } ?? false }, "sensitivity")
             }
         }
     }
@@ -276,14 +280,14 @@ public enum InvestmentSchema {
         "position": {"section": "enum:body|summary?", "paragraph": "int:0:1000000?", "through": "int:0:1000000?", "page": "int:1:100000?", "ms": "int:0:1000000000?", "start": "int:0:2000000?", "end": "int:0:2000000?"},
         "rule": {"metric": "ref:metric?", "op": "enum:lt|le|gt|ge?", "threshold": "decimal?", "periods": "int:1:12?", "period": "enum:year|half|quarter|month?", "needed": "int:1:100?", "unit": "line:40?"},
         "proposal": {"type": "enum:thesis|observation|link|promise", "topic": "line:120?", "statement": "text:2000?", "metric": "ref:metric?", "period": "object:period?", "value": "decimal?", "relation": "enum:supports|opposes|context?"},
-        "feed": {"provider": "enum:sec", "entity": "line:200", "tag": "line:200", "form": "line:20?", "accession": "line:40?", "filed": "date?", "retrieved": "int:0:9999999999"},
+        "feed": {"provider": "enum:sec", "cik": "line:10?", "entity": "line:200", "tag": "line:200", "form": "line:20?", "accession": "line:40?", "filed": "date?", "retrieved": "int:0:9999999999"},
         "expectation": {"metric": "ref:metric", "low": "decimal?", "high": "decimal?", "guidance": "text:1000?", "expected": "decimal?", "question": "text:500?"},
         "input": {"key": "id", "value": "decimal?", "observation": "ref:observation?", "note": "line:200?"},
         "peer": {"name": "line:120", "multiple": "decimal", "note": "line:200?"},
         "scenario": {"name": "line:40", "changes": "objects:input:40"},
         "sensitivity": {"row": "id", "rows": "decimals:7", "column": "id", "columns": "decimals:7"},
         "limits": {"rounds": "int:1:3", "minutes": "int:1:240", "cost": "decimal"},
-        "step": {"key": "id", "question": "text:500", "kind": "enum:materials|facts|filing", "materials": "materials?", "query": "line:400?", "round": "int:1:3", "state": "enum:pending|running|done|failed|skipped", "note": "text:1000?", "cost": "decimal?"}
+        "step": {"key": "id", "question": "text:500", "kind": "enum:materials|facts|filing", "materials": "materials?", "query": "line:400?", "round": "int:1:3", "state": "enum:pending|running|done|failed|skipped", "note": "text:1000?", "cost": "decimal?", "reserve": "decimal?"}
       },
       "project": {
         "name": "line:120",
@@ -314,8 +318,8 @@ public enum InvestmentSchema {
         "promise": {"topic": "line:120", "statement": "text:2000", "speaker": "line:120?", "period": "object:period?", "due": "date?", "status": "enum:open|kept|missed|revised|dropped", "reason": "text:2000?"},
         "variance": {"metric": "ref:metric", "period": "object:period", "cause": "enum:information|judgement|execution|external", "reason": "text:2000", "owner": "member", "action": "text:2000?", "due": "date?"},
         "calculation": {"name": "line:120", "method": "enum:cashflow|dcf|multiple", "unit": "line:40", "currency": "line:3?", "year": "int:1900:2200?", "option": "ref:option?", "terminal": "enum:growth|multiple?", "basis": "enum:equity|enterprise?", "inputs": "objects:input:40", "peers": "objects:peer:20?", "scenarios": "objects:scenario:5?", "sensitivity": "object:sensitivity?", "note": "text:2000?"},
-        "investigation": {"question": "text:1000", "state": "enum:draft|approved|running|paused|completed|stopped", "steps": "objects:step:12", "limits": "object:limits", "model": "line:200", "entity": "line:200?", "round": "int:1:3", "elapsed": "int:0:100000", "cost": "decimal", "reason": "text:1000?"},
-        "finding": {"investigation": "ref:investigation", "step": "id", "kind": "enum:fact|inference|counter|unknown|next", "text": "text:2000", "material": "material?", "position": "object:position?", "used": "bool?"}
+        "investigation": {"question": "text:1000", "state": "enum:draft|approved|running|paused|completed|stopped", "steps": "objects:step:12", "limits": "object:limits", "model": "line:200", "entity": "line:200?", "round": "int:1:3", "elapsed": "int:0:100000", "cost": "decimal", "device": "line:64?", "lease": "int:0:9999999999?", "reason": "text:1000?"},
+        "finding": {"investigation": "ref:investigation", "step": "id", "kind": "enum:fact|inference|counter|unknown|next", "text": "text:2000", "material": "material?", "position": "object:position?", "materials": "materials?", "used": "bool?"}
       }
     }
     """#

@@ -607,9 +607,6 @@ extension InvestmentProject {
         }
     }
 
-    /// A finding repeats what its source says, so it goes when the source does.
-    func isShown(_ finding: InvestmentRecord) -> Bool { finding.data?["material"]?.string.map(isReadable) ?? true }
-
     private func suggestion(_ record: InvestmentRecord) -> String {
         let proposal = record.data?["proposal"]
         let value = isReadable(record.text("material")) ? nil : "材料已撤回"

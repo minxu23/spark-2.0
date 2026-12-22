@@ -472,6 +472,12 @@ def add_material(c, me, row, target, data, now, mode):
     kept = [item for item in target.materials.values() if not item["withdrawn"]]
     same = next((item for item in kept if item["digest"] == digest and item["resource"] == resource), None)
     if same:
+        if rules.closed(value["origin"]) and not rules.closed(same["origin"]):
+            # The same text, now known to come from a closed site. The stricter of the two holds.
+            target.seq += 1
+            c.execute("UPDATE investment_materials SET origin=?,model='none',seq=? WHERE project=? AND id=?",
+                      (value["origin"], target.seq, row["id"], same["id"]))
+            target.materials[same["id"]] = dict(same, origin=value["origin"], model="none", seq=target.seq)
         return same["id"]
     require(data["id"] not in target.materials, 409, "revision_conflict")
     limit(len(kept) < rules.MAX_MATERIALS)
@@ -843,7 +849,7 @@ def without_figures(target, item, locked):
                                    for cell in value["window"]])
     if kind == "calculation" and target.sealed(item):
         return {key: field for key, field in value.items() if key != "result"}
-    if kind == "finding" and "material" in value and not target.readable(value["material"]):
+    if kind == "finding" and target.hidden(item):
         return dict(value, text="材料已撤回")
     if kind == "suggestion" and "value" in value["proposal"] and not target.readable(value["material"]):
         return dict(value, proposal={key: field for key, field in value["proposal"].items() if key != "value"})

@@ -475,7 +475,8 @@ class Projects(Base):
                    ("calculation", "v1", 0, valuation),
                    ("preview", "p1", 0, dict(title="第三季度", period=period, items=[dict(metric="gm", high="38")])),
                    ("promise", "k1", 0, dict(topic="毛利率", statement="不低于 40%", status="open", due="2020-01-01")),
-                   ("investigation", "i1", 0, dict(question="毛利率？", state="draft", steps=[], limits=dict(rounds=1, minutes=5, cost="0"),
+                   ("investigation", "i1", 0, dict(question="毛利率？", state="draft", limits=dict(rounds=1, minutes=5, cost="0"),
+                                                   steps=[dict(key="s1", question="多少？", kind="materials", materials=["m1"], round=1, state="pending")],
                                                    model="fixture", round=1, elapsed=0, cost="0")),
                    ("finding", "n1", 0, dict(investigation="i1", step="s1", kind="fact", text="单季毛利率为 38%", material="m1",
                                              position=dict(section="body", paragraph=1))))

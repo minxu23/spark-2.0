@@ -313,6 +313,7 @@ public struct InvestmentProject: Sendable {
         }.sorted { (versions($0.type, $0.id)[0].seq, $0.id) < (versions($1.type, $1.id)[0].seq, $1.id) }
     }
 
+    var observationVersions: [InvestmentRecord] { history.values.filter { $0.first?.type == "observation" }.flatMap { $0 } }
     var reportVersions: [InvestmentRecord] { history.values.filter { $0.first?.type == "report" }.flatMap { $0 } }
 
     public var currentRecords: [InvestmentRecord] {
@@ -411,6 +412,7 @@ public struct InvestmentProject: Sendable {
     /// Materials an investigation already used. Withdrawing one must not keep it from being paused or stopped.
     private func keptMaterials(_ change: InvestmentChange) -> Set<String> {
         guard ["investigation", "finding"].contains(change.type), let old = record(change.type, change.id)?.data else { return [] }
+        guard old.text("state") != "draft" || change.data?.text("state") != "approved" else { return [] }
         return Set((try? InvestmentSchema.validate(change.type, old))?.materials ?? [])
     }
 
@@ -460,7 +462,9 @@ public struct InvestmentProject: Sendable {
             }
         case "metric":
             if let old = before?.data, ["unit", "currency", "scope", "span"].contains(where: { old[$0] != data[$0] }),
-               current("observation").contains(where: { $0.text("metric") == record.id }) {
+               current("observation").contains(where: { $0.text("metric") == record.id })
+                // An expectation can't be changed any more, so its numbers keep the unit they were written in.
+                || current("preview").contains(where: { ($0.data?["items"]?.array ?? []).contains { $0.text("metric") == record.id } }) {
                 throw InvestmentProblem(409, "metric_in_use", records: [record.key])
             }
         case "observation":
@@ -468,6 +472,9 @@ public struct InvestmentProject: Sendable {
                Self.valueFields.contains(where: { old[$0] != data[$0] }), data["correction"] == nil {
                 throw InvestmentProblem(400, "correction_required", field: "correction")
             }
+            // What a person changed is no longer what the source reported.
+            if let old = before?.data, let feed = data["feed"], feed == old["feed"],
+               ["metric", "period", "value", "missing"].contains(where: { old[$0] != data[$0] }) { throw InvestmentSchema.bad("feed") }
             let identity = observationIdentity(data)
             let twins = current("observation").filter { $0.id != record.id && $0.data.map(observationIdentity) == identity }
             guard twins.isEmpty else { throw InvestmentProblem(409, "duplicate_observation", records: twins.map(\.key)) }
@@ -511,6 +518,10 @@ public struct InvestmentProject: Sendable {
         case "investigation": try verifyPlan(record, old: before?.data, data)
         case "suggestion", "finding":
             if record.type == "finding" {
+                if ["investigation", "step"].contains(where: { before?.data?[$0] != data[$0] }) {
+                    let steps = self.record("investigation", data.text("investigation"))?.data?["steps"]?.array ?? []
+                    guard steps.contains(where: { $0.text("key") == data.text("step") }) else { throw InvestmentSchema.bad("step") }
+                }
                 guard data["material"] != nil, before?.data.map({ old in ["material", "position", "text"].contains { old[$0] != data[$0] } }) ?? true else { break }
             }
             // The passage itself is not copied, so withdrawing the material removes it here too.

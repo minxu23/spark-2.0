@@ -5211,6 +5211,1657 @@
      ]
     }
    ]
+  },
+  {
+   "name": "计划与实际：批准后删改预测或换指标，仍列出批准时的计划",
+   "kind": "enterprise",
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "metric",
+       "id": "rev",
+       "base": 0,
+       "data": {
+        "name": "营业收入",
+        "unit": "亿元",
+        "currency": "CNY",
+        "scope": "consolidated",
+        "span": "single"
+       }
+      },
+      {
+       "type": "metric",
+       "id": "gm",
+       "base": 0,
+       "data": {
+        "name": "毛利率",
+        "unit": "%",
+        "scope": "consolidated",
+        "span": "single"
+       }
+      },
+      {
+       "type": "option",
+       "id": "o0",
+       "base": 0,
+       "data": {
+        "name": "不投资",
+        "baseline": true
+       }
+      },
+      {
+       "type": "observation",
+       "id": "p1",
+       "base": 0,
+       "data": {
+        "metric": "rev",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "forecast",
+        "confirmed": true,
+        "value": "100"
+       }
+      },
+      {
+       "type": "observation",
+       "id": "p2",
+       "base": 0,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "forecast",
+        "confirmed": true,
+        "value": "40"
+       }
+      },
+      {
+       "type": "metric",
+       "id": "old",
+       "base": 0,
+       "data": {
+        "name": "订单",
+        "unit": "亿元",
+        "currency": "CNY",
+        "scope": "consolidated",
+        "span": "single"
+       }
+      },
+      {
+       "type": "observation",
+       "id": "p3",
+       "base": 0,
+       "data": {
+        "metric": "old",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "forecast",
+        "confirmed": true,
+        "value": "50"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d1",
+       "base": 0,
+       "data": {
+        "kind": "resolution",
+        "conclusion": "approved",
+        "reason": "同意"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "observation",
+       "id": "p2",
+       "base": 1,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "scenario",
+        "confirmed": true,
+        "scenario": "审慎",
+        "value": "40"
+       }
+      },
+      {
+       "type": "observation",
+       "id": "p1",
+       "base": 1,
+       "data": null
+      },
+      {
+       "type": "observation",
+       "id": "p3",
+       "base": 1,
+       "data": {
+        "metric": "rev",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "forecast",
+        "confirmed": true,
+        "value": "55"
+       }
+      }
+     ],
+     "plan": [
+      {
+       "metric": "gm",
+       "period": {
+        "type": "quarter",
+        "year": 2026,
+        "n": 3,
+        "end": "2026-09-30"
+       },
+       "plan": {
+        "state": "value",
+        "observation": "p2",
+        "rev": 1,
+        "value": "40"
+       },
+       "approved": true,
+       "actual": {
+        "state": "unrecorded"
+       },
+       "difference": null,
+       "variance": ""
+      },
+      {
+       "metric": "old",
+       "period": {
+        "type": "quarter",
+        "year": 2026,
+        "n": 3,
+        "end": "2026-09-30"
+       },
+       "plan": {
+        "state": "value",
+        "observation": "p3",
+        "rev": 1,
+        "value": "50"
+       },
+       "approved": true,
+       "actual": {
+        "state": "unrecorded"
+       },
+       "difference": null,
+       "variance": ""
+      },
+      {
+       "metric": "rev",
+       "period": {
+        "type": "quarter",
+        "year": 2026,
+        "n": 3,
+        "end": "2026-09-30"
+       },
+       "plan": {
+        "state": "value",
+        "observation": "p1",
+        "rev": 1,
+        "value": "100"
+       },
+       "approved": true,
+       "actual": {
+        "state": "unrecorded"
+       },
+       "difference": null,
+       "variance": ""
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "metric",
+       "id": "old",
+       "base": 1,
+       "data": null
+      }
+     ],
+     "plan": [
+      {
+       "metric": "gm",
+       "period": {
+        "type": "quarter",
+        "year": 2026,
+        "n": 3,
+        "end": "2026-09-30"
+       },
+       "plan": {
+        "state": "value",
+        "observation": "p2",
+        "rev": 1,
+        "value": "40"
+       },
+       "approved": true,
+       "actual": {
+        "state": "unrecorded"
+       },
+       "difference": null,
+       "variance": ""
+      },
+      {
+       "metric": "old",
+       "period": {
+        "type": "quarter",
+        "year": 2026,
+        "n": 3,
+        "end": "2026-09-30"
+       },
+       "plan": {
+        "state": "value",
+        "observation": "p3",
+        "rev": 1,
+        "value": "50"
+       },
+       "approved": true,
+       "actual": {
+        "state": "unrecorded"
+       },
+       "difference": null,
+       "variance": ""
+      },
+      {
+       "metric": "rev",
+       "period": {
+        "type": "quarter",
+        "year": 2026,
+        "n": 3,
+        "end": "2026-09-30"
+       },
+       "plan": {
+        "state": "value",
+        "observation": "p1",
+        "rev": 1,
+        "value": "100"
+       },
+       "approved": true,
+       "actual": {
+        "state": "unrecorded"
+       },
+       "difference": null,
+       "variance": ""
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "observation",
+       "id": "x1",
+       "base": 0,
+       "data": {
+        "metric": "rev",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "90"
+       }
+      }
+     ],
+     "plan": [
+      {
+       "metric": "gm",
+       "period": {
+        "type": "quarter",
+        "year": 2026,
+        "n": 3,
+        "end": "2026-09-30"
+       },
+       "plan": {
+        "state": "value",
+        "observation": "p2",
+        "rev": 1,
+        "value": "40"
+       },
+       "approved": true,
+       "actual": {
+        "state": "unrecorded"
+       },
+       "difference": null,
+       "variance": ""
+      },
+      {
+       "metric": "old",
+       "period": {
+        "type": "quarter",
+        "year": 2026,
+        "n": 3,
+        "end": "2026-09-30"
+       },
+       "plan": {
+        "state": "value",
+        "observation": "p3",
+        "rev": 1,
+        "value": "50"
+       },
+       "approved": true,
+       "actual": {
+        "state": "unrecorded"
+       },
+       "difference": null,
+       "variance": ""
+      },
+      {
+       "metric": "rev",
+       "period": {
+        "type": "quarter",
+        "year": 2026,
+        "n": 3,
+        "end": "2026-09-30"
+       },
+       "plan": {
+        "state": "value",
+        "observation": "p1",
+        "rev": 1,
+        "value": "100"
+       },
+       "approved": true,
+       "actual": {
+        "state": "value",
+        "observation": "x1",
+        "rev": 1,
+        "value": "90"
+       },
+       "difference": {
+        "change": "-10",
+        "ratio": "-10"
+       },
+       "variance": ""
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "observation",
+       "id": "p3",
+       "base": 2,
+       "data": null
+      },
+      {
+       "type": "observation",
+       "id": "x1",
+       "base": 1,
+       "data": null
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "metric",
+       "id": "rev",
+       "base": 1,
+       "data": {
+        "name": "营业收入",
+        "unit": "万元",
+        "currency": "CNY",
+        "scope": "consolidated",
+        "span": "single"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "observation",
+       "id": "x2",
+       "base": 0,
+       "data": {
+        "metric": "rev",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "900000"
+       }
+      }
+     ],
+     "plan": [
+      {
+       "metric": "gm",
+       "period": {
+        "type": "quarter",
+        "year": 2026,
+        "n": 3,
+        "end": "2026-09-30"
+       },
+       "plan": {
+        "state": "value",
+        "observation": "p2",
+        "rev": 1,
+        "value": "40"
+       },
+       "approved": true,
+       "actual": {
+        "state": "unrecorded"
+       },
+       "difference": null,
+       "variance": ""
+      },
+      {
+       "metric": "old",
+       "period": {
+        "type": "quarter",
+        "year": 2026,
+        "n": 3,
+        "end": "2026-09-30"
+       },
+       "plan": {
+        "state": "value",
+        "observation": "p3",
+        "rev": 1,
+        "value": "50"
+       },
+       "approved": true,
+       "actual": {
+        "state": "unrecorded"
+       },
+       "difference": null,
+       "variance": ""
+      },
+      {
+       "metric": "rev",
+       "period": {
+        "type": "quarter",
+        "year": 2026,
+        "n": 3,
+        "end": "2026-09-30"
+       },
+       "plan": {
+        "state": "value",
+        "observation": "p1",
+        "rev": 1,
+        "value": "100"
+       },
+       "approved": true,
+       "actual": {
+        "state": "basis"
+       },
+       "difference": null,
+       "variance": ""
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "财报对照：预期用到的指标不能改口径，先有结果后写预期要标出",
+   "kind": "security",
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "metric",
+       "id": "gm",
+       "base": 0,
+       "data": {
+        "name": "毛利率",
+        "unit": "%",
+        "scope": "consolidated",
+        "span": "single"
+       }
+      },
+      {
+       "type": "metric",
+       "id": "rev",
+       "base": 0,
+       "data": {
+        "name": "营业收入",
+        "unit": "亿元",
+        "currency": "CNY",
+        "scope": "consolidated",
+        "span": "single"
+       }
+      },
+      {
+       "type": "observation",
+       "id": "a",
+       "base": 0,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "38"
+       }
+      },
+      {
+       "type": "observation",
+       "id": "b",
+       "base": 0,
+       "data": {
+        "metric": "rev",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "forecast",
+        "confirmed": true,
+        "value": "100"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "observation",
+       "id": "a",
+       "base": 1,
+       "data": null
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "preview",
+       "id": "p1",
+       "base": 0,
+       "data": {
+        "title": "三季报",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "items": [
+         {
+          "metric": "gm",
+          "expected": "39"
+         },
+         {
+          "metric": "rev",
+          "expected": "0.000000000001"
+         }
+        ]
+       }
+      },
+      {
+       "type": "observation",
+       "id": "r",
+       "base": 0,
+       "data": {
+        "metric": "rev",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "actual",
+        "confirmed": false,
+        "value": "100000000000000000000000"
+       }
+      }
+     ],
+     "compare": {
+      "p1": [
+       {
+        "metric": "gm",
+        "actual": {
+         "state": "unrecorded"
+        },
+        "expected": null,
+        "guidance": null,
+        "previous": {
+         "state": "unrecorded"
+        },
+        "yearAgo": {
+         "state": "unrecorded"
+        },
+        "late": true
+       },
+       {
+        "metric": "rev",
+        "actual": {
+         "state": "unconfirmed",
+         "observation": "r",
+         "rev": 1
+        },
+        "expected": null,
+        "guidance": null,
+        "previous": {
+         "state": "unrecorded"
+        },
+        "yearAgo": {
+         "state": "unrecorded"
+        },
+        "late": true
+       }
+      ]
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "observation",
+       "id": "r",
+       "base": 1,
+       "data": {
+        "metric": "rev",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "999999999999999999999999"
+       }
+      },
+      {
+       "type": "observation",
+       "id": "a2",
+       "base": 0,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "38.5"
+       }
+      }
+     ],
+     "compare": {
+      "p1": [
+       {
+        "metric": "gm",
+        "actual": {
+         "state": "value",
+         "observation": "a2",
+         "rev": 1,
+         "value": "38.5"
+        },
+        "expected": {
+         "change": "-0.5"
+        },
+        "guidance": null,
+        "previous": {
+         "state": "unrecorded"
+        },
+        "yearAgo": {
+         "state": "unrecorded"
+        },
+        "late": true
+       },
+       {
+        "metric": "rev",
+        "actual": {
+         "state": "value",
+         "observation": "r",
+         "rev": 2,
+         "value": "999999999999999999999999"
+        },
+        "expected": {
+         "change": "999999999999999999999999"
+        },
+        "guidance": null,
+        "previous": {
+         "state": "unrecorded"
+        },
+        "yearAgo": {
+         "state": "unrecorded"
+        },
+        "late": true
+       }
+      ]
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "observation",
+       "id": "r",
+       "base": 2,
+       "data": null
+      },
+      {
+       "type": "observation",
+       "id": "b",
+       "base": 1,
+       "data": null
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "metric",
+       "id": "rev",
+       "base": 1,
+       "data": {
+        "name": "营业收入",
+        "unit": "万元",
+        "currency": "CNY",
+        "scope": "consolidated",
+        "span": "single"
+       }
+      }
+     ],
+     "error": "metric_in_use"
+    },
+    {
+     "changes": [
+      {
+       "type": "metric",
+       "id": "rev",
+       "base": 1,
+       "data": {
+        "name": "营收",
+        "unit": "亿元",
+        "currency": "CNY",
+        "scope": "consolidated",
+        "span": "single"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "数值来源：人改动后不能再标为数据源的数值",
+   "kind": "security",
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "metric",
+       "id": "rev",
+       "base": 0,
+       "data": {
+        "name": "营业收入",
+        "unit": "亿元",
+        "currency": "CNY",
+        "scope": "consolidated",
+        "span": "single"
+       }
+      },
+      {
+       "type": "observation",
+       "id": "r",
+       "base": 0,
+       "data": {
+        "metric": "rev",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "feed": {
+         "provider": "sec",
+         "cik": "0000320193",
+         "entity": "Example Inc.",
+         "tag": "us-gaap/Revenues",
+         "retrieved": 5
+        },
+        "value": "100"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "observation",
+       "id": "r",
+       "base": 1,
+       "data": {
+        "metric": "rev",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "correction": "录错了",
+        "feed": {
+         "provider": "sec",
+         "cik": "0000320193",
+         "entity": "Example Inc.",
+         "tag": "us-gaap/Revenues",
+         "retrieved": 5
+        },
+        "value": "101"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "observation",
+       "id": "r",
+       "base": 1,
+       "data": {
+        "metric": "rev",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "note": "只加备注",
+        "feed": {
+         "provider": "sec",
+         "cik": "0000320193",
+         "entity": "Example Inc.",
+         "tag": "us-gaap/Revenues",
+         "retrieved": 5
+        },
+        "value": "100"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "observation",
+       "id": "r",
+       "base": 2,
+       "data": {
+        "metric": "rev",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "correction": "录错了",
+        "value": "101"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "调查：另一台设备不能同时运行，费用和已完成的步骤不能改回",
+   "kind": "security",
+   "materials": [
+    {
+     "id": "a1",
+     "text": "季报\n\n毛利率为 38%，低于去年同期。",
+     "origin": "https://example.com/a"
+    },
+    {
+     "id": "a2",
+     "text": "另一份",
+     "origin": "https://example.com/b"
+    }
+   ],
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "investigation",
+       "id": "i1",
+       "base": 0,
+       "data": {
+        "question": "毛利率能否回升？",
+        "state": "draft",
+        "steps": [
+         {
+          "key": "s1",
+          "question": "降价影响多大？",
+          "kind": "materials",
+          "round": 1,
+          "state": "pending",
+          "materials": [
+           "a1"
+          ]
+         }
+        ],
+        "limits": {
+         "rounds": 2,
+         "minutes": 20,
+         "cost": "0.5"
+        },
+        "model": "示例模型",
+        "round": 1,
+        "elapsed": 0,
+        "cost": "0"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "investigation",
+       "id": "i1",
+       "base": 1,
+       "data": {
+        "question": "毛利率能否回升？",
+        "state": "approved",
+        "steps": [
+         {
+          "key": "s1",
+          "question": "降价影响多大？",
+          "kind": "materials",
+          "round": 1,
+          "state": "pending",
+          "materials": [
+           "a1"
+          ]
+         }
+        ],
+        "limits": {
+         "rounds": 2,
+         "minutes": 20,
+         "cost": "0.5"
+        },
+        "model": "示例模型",
+        "round": 1,
+        "elapsed": 0,
+        "cost": "0"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "investigation",
+       "id": "i1",
+       "base": 2,
+       "data": {
+        "question": "毛利率能否回升？",
+        "state": "running",
+        "steps": [
+         {
+          "key": "s1",
+          "question": "降价影响多大？",
+          "kind": "materials",
+          "round": 1,
+          "state": "running",
+          "materials": [
+           "a1"
+          ],
+          "reserve": "0.05"
+         }
+        ],
+        "limits": {
+         "rounds": 2,
+         "minutes": 20,
+         "cost": "0.5"
+        },
+        "model": "示例模型",
+        "round": 1,
+        "elapsed": 0,
+        "cost": "0",
+        "device": "mac-a",
+        "lease": 106
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "investigation",
+       "id": "i1",
+       "base": 3,
+       "data": {
+        "question": "毛利率能否回升？",
+        "state": "running",
+        "steps": [
+         {
+          "key": "s1",
+          "question": "降价影响多大？",
+          "kind": "materials",
+          "round": 1,
+          "state": "running",
+          "materials": [
+           "a1"
+          ],
+          "reserve": "0.05"
+         }
+        ],
+        "limits": {
+         "rounds": 2,
+         "minutes": 20,
+         "cost": "0.5"
+        },
+        "model": "示例模型",
+        "round": 1,
+        "elapsed": 0,
+        "cost": "0",
+        "device": "mac-b",
+        "lease": 200
+       }
+      }
+     ],
+     "error": "investigation_running"
+    },
+    {
+     "changes": [
+      {
+       "type": "investigation",
+       "id": "i1",
+       "base": 3,
+       "data": {
+        "question": "毛利率能否回升？",
+        "state": "paused",
+        "steps": [
+         {
+          "key": "s1",
+          "question": "降价影响多大？",
+          "kind": "materials",
+          "round": 1,
+          "state": "running",
+          "materials": [
+           "a1"
+          ],
+          "reserve": "0.05"
+         }
+        ],
+        "limits": {
+         "rounds": 2,
+         "minutes": 20,
+         "cost": "0.5"
+        },
+        "model": "示例模型",
+        "round": 1,
+        "elapsed": 0,
+        "cost": "0",
+        "device": "mac-b"
+       }
+      }
+     ],
+     "error": "investigation_running"
+    },
+    {
+     "changes": [
+      {
+       "type": "investigation",
+       "id": "i1",
+       "base": 3,
+       "data": {
+        "question": "毛利率能否回升？",
+        "state": "running",
+        "steps": [
+         {
+          "key": "s1",
+          "question": "降价影响多大？",
+          "kind": "materials",
+          "round": 1,
+          "state": "running",
+          "materials": [
+           "a1"
+          ],
+          "reserve": "0.05"
+         }
+        ],
+        "limits": {
+         "rounds": 2,
+         "minutes": 20,
+         "cost": "0.5"
+        },
+        "model": "示例模型",
+        "round": 1,
+        "elapsed": 9,
+        "cost": "0.05",
+        "device": "mac-b",
+        "lease": 300
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "investigation",
+       "id": "i1",
+       "base": 4,
+       "data": {
+        "question": "毛利率能否回升？",
+        "state": "running",
+        "steps": [
+         {
+          "key": "s1",
+          "question": "降价影响多大？",
+          "kind": "materials",
+          "round": 1,
+          "state": "running",
+          "materials": [
+           "a1"
+          ],
+          "reserve": "0.05"
+         }
+        ],
+        "limits": {
+         "rounds": 2,
+         "minutes": 20,
+         "cost": "0.5"
+        },
+        "model": "示例模型",
+        "round": 1,
+        "elapsed": 9,
+        "cost": "0.01",
+        "device": "mac-b"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "investigation",
+       "id": "i1",
+       "base": 4,
+       "data": {
+        "question": "毛利率能否回升？",
+        "state": "running",
+        "steps": [
+         {
+          "key": "s1",
+          "question": "降价影响多大？",
+          "kind": "materials",
+          "round": 1,
+          "state": "running",
+          "materials": [
+           "a1"
+          ],
+          "reserve": "0.05"
+         }
+        ],
+        "limits": {
+         "rounds": 2,
+         "minutes": 20,
+         "cost": "0.5"
+        },
+        "model": "示例模型",
+        "round": 1,
+        "elapsed": 3,
+        "cost": "0.05",
+        "device": "mac-b"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "finding",
+       "id": "n0",
+       "base": 0,
+       "data": {
+        "investigation": "i1",
+        "step": "s9",
+        "kind": "unknown",
+        "text": "没有这一步"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "investigation",
+       "id": "i1",
+       "base": 4,
+       "data": {
+        "question": "毛利率能否回升？",
+        "state": "running",
+        "steps": [
+         {
+          "key": "s1",
+          "question": "降价影响多大？",
+          "kind": "materials",
+          "round": 1,
+          "state": "done",
+          "materials": [
+           "a1"
+          ],
+          "cost": "0.01"
+         }
+        ],
+        "limits": {
+         "rounds": 2,
+         "minutes": 20,
+         "cost": "0.5"
+        },
+        "model": "示例模型",
+        "round": 1,
+        "elapsed": 9,
+        "cost": "0.06",
+        "device": "mac-b"
+       }
+      },
+      {
+       "type": "finding",
+       "id": "n1",
+       "base": 0,
+       "data": {
+        "investigation": "i1",
+        "step": "s1",
+        "kind": "fact",
+        "text": "毛利率为 38%",
+        "material": "a1",
+        "position": {
+         "section": "body",
+         "paragraph": 1
+        },
+        "materials": [
+         "a1"
+        ]
+       }
+      },
+      {
+       "type": "finding",
+       "id": "n2",
+       "base": 0,
+       "data": {
+        "investigation": "i1",
+        "step": "s1",
+        "kind": "inference",
+        "text": "可能是降价",
+        "materials": [
+         "a1"
+        ]
+       }
+      },
+      {
+       "type": "finding",
+       "id": "n3",
+       "base": 0,
+       "data": {
+        "investigation": "i1",
+        "step": "s1",
+        "kind": "next",
+        "text": "询问公司"
+       }
+      }
+     ],
+     "hidden": []
+    },
+    {
+     "changes": [
+      {
+       "type": "investigation",
+       "id": "i1",
+       "base": 5,
+       "data": {
+        "question": "毛利率能否回升？",
+        "state": "running",
+        "steps": [
+         {
+          "key": "s1",
+          "question": "降价影响多大？",
+          "kind": "materials",
+          "round": 1,
+          "state": "pending",
+          "materials": [
+           "a1"
+          ]
+         }
+        ],
+        "limits": {
+         "rounds": 2,
+         "minutes": 20,
+         "cost": "0.5"
+        },
+        "model": "示例模型",
+        "round": 1,
+        "elapsed": 9,
+        "cost": "0.06",
+        "device": "mac-b"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "withdraw": "a1",
+     "hidden": [
+      "n1",
+      "n2"
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "finding",
+       "id": "n1",
+       "base": 1,
+       "data": {
+        "investigation": "i1",
+        "step": "s1",
+        "kind": "inference",
+        "text": "毛利率为 38%"
+       }
+      }
+     ],
+     "hidden": [
+      "n1",
+      "n2"
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "investigation",
+       "id": "i1",
+       "base": 5,
+       "data": {
+        "question": "毛利率能否回升？",
+        "state": "stopped",
+        "steps": [
+         {
+          "key": "s1",
+          "question": "降价影响多大？",
+          "kind": "materials",
+          "round": 1,
+          "state": "done",
+          "materials": [
+           "a1"
+          ],
+          "cost": "0.01"
+         }
+        ],
+        "limits": {
+         "rounds": 2,
+         "minutes": 20,
+         "cost": "0.5"
+        },
+        "model": "示例模型",
+        "round": 1,
+        "elapsed": 9,
+        "cost": "0.06"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "调查：计划里的材料撤回后不能批准，失败的步骤恢复时也要查保密词",
+   "kind": "security",
+   "materials": [
+    {
+     "id": "a1",
+     "text": "季报\n\n毛利率为 38%，低于去年同期。",
+     "origin": "https://example.com/a"
+    },
+    {
+     "id": "a2",
+     "text": "另一份",
+     "origin": "https://example.com/b"
+    }
+   ],
+   "external": true,
+   "secrets": [
+    "Straße"
+   ],
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "investigation",
+       "id": "i1",
+       "base": 0,
+       "data": {
+        "question": "毛利率能否回升？",
+        "state": "draft",
+        "steps": [
+         {
+          "key": "s1",
+          "question": "降价影响多大？",
+          "kind": "materials",
+          "round": 1,
+          "state": "pending",
+          "materials": [
+           "a1"
+          ]
+         }
+        ],
+        "limits": {
+         "rounds": 2,
+         "minutes": 20,
+         "cost": "0.5"
+        },
+        "model": "示例模型",
+        "round": 1,
+        "elapsed": 0,
+        "cost": "0"
+       }
+      },
+      {
+       "type": "investigation",
+       "id": "i2",
+       "base": 0,
+       "data": {
+        "question": "毛利率能否回升？",
+        "state": "draft",
+        "steps": [
+         {
+          "key": "s2",
+          "question": "S T R A S S E 的收入？",
+          "kind": "facts",
+          "round": 1,
+          "state": "pending",
+          "query": "https://data.sec.gov/api/xbrl/companyconcept/CIK0000320193/us-gaap/Revenues.json"
+         }
+        ],
+        "limits": {
+         "rounds": 2,
+         "minutes": 20,
+         "cost": "0.5"
+        },
+        "model": "示例模型",
+        "round": 1,
+        "elapsed": 0,
+        "cost": "0"
+       }
+      },
+      {
+       "type": "investigation",
+       "id": "i3",
+       "base": 0,
+       "data": {
+        "question": "毛利率能否回升？",
+        "state": "draft",
+        "steps": [
+         {
+          "key": "s2",
+          "question": "收入多少？",
+          "kind": "facts",
+          "round": 1,
+          "state": "pending",
+          "query": "https://data.sec.gov/api/xbrl/companyconcept/CIK0000320193/us-gaap/Revenues.json"
+         }
+        ],
+        "limits": {
+         "rounds": 2,
+         "minutes": 20,
+         "cost": "0.5"
+        },
+        "model": "示例模型",
+        "round": 1,
+        "elapsed": 0,
+        "cost": "0",
+        "entity": "Strasse Ltd."
+       }
+      }
+     ]
+    },
+    {
+     "withdraw": "a1"
+    },
+    {
+     "changes": [
+      {
+       "type": "investigation",
+       "id": "i1",
+       "base": 1,
+       "data": {
+        "question": "毛利率能否回升？",
+        "state": "approved",
+        "steps": [
+         {
+          "key": "s1",
+          "question": "降价影响多大？",
+          "kind": "materials",
+          "round": 1,
+          "state": "pending",
+          "materials": [
+           "a1"
+          ]
+         }
+        ],
+        "limits": {
+         "rounds": 2,
+         "minutes": 20,
+         "cost": "0.5"
+        },
+        "model": "示例模型",
+        "round": 1,
+        "elapsed": 0,
+        "cost": "0"
+       }
+      }
+     ],
+     "error": "missing_reference"
+    },
+    {
+     "changes": [
+      {
+       "type": "investigation",
+       "id": "i2",
+       "base": 1,
+       "data": {
+        "question": "毛利率能否回升？",
+        "state": "approved",
+        "steps": [
+         {
+          "key": "s2",
+          "question": "S T R A S S E 的收入？",
+          "kind": "facts",
+          "round": 1,
+          "state": "pending",
+          "query": "https://data.sec.gov/api/xbrl/companyconcept/CIK0000320193/us-gaap/Revenues.json"
+         }
+        ],
+        "limits": {
+         "rounds": 2,
+         "minutes": 20,
+         "cost": "0.5"
+        },
+        "model": "示例模型",
+        "round": 1,
+        "elapsed": 0,
+        "cost": "0"
+       }
+      }
+     ],
+     "error": "secret_in_query"
+    },
+    {
+     "changes": [
+      {
+       "type": "investigation",
+       "id": "i3",
+       "base": 1,
+       "data": {
+        "question": "毛利率能否回升？",
+        "state": "approved",
+        "steps": [
+         {
+          "key": "s2",
+          "question": "收入多少？",
+          "kind": "facts",
+          "round": 1,
+          "state": "pending",
+          "query": "https://data.sec.gov/api/xbrl/companyconcept/CIK0000320193/us-gaap/Revenues.json"
+         }
+        ],
+        "limits": {
+         "rounds": 2,
+         "minutes": 20,
+         "cost": "0.5"
+        },
+        "model": "示例模型",
+        "round": 1,
+        "elapsed": 0,
+        "cost": "0",
+        "entity": "Strasse Ltd."
+       }
+      }
+     ],
+     "error": "secret_in_query"
+    }
+   ]
   }
  ]
 }

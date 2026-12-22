@@ -195,6 +195,13 @@ extension InvestmentProject {
         }
     }
 
+    /// False when any version of a finding rests on something withdrawn. Calling it an inference later doesn't free it.
+    public func isShown(_ finding: InvestmentRecord) -> Bool {
+        versions("finding", finding.id).allSatisfy { item in
+            ([item.data?["material"]?.string].compactMap { $0 } + (item.data?.strings("materials") ?? [])).allSatisfy(isReadable)
+        }
+    }
+
     /// What counts for a condition. With `until`, only what was already so at that point in the project.
     public func countedSubjects(_ condition: InvestmentRecord, until: Int = .max) -> [String] {
         Set(evidence(for: "condition", condition.id).compactMap { link, item -> String? in

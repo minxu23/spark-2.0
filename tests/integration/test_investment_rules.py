@@ -110,6 +110,8 @@ class InvestmentRules(unittest.TestCase):
             self.assertEqual(target.plan(), step["plan"])
         for key, result in step.get("results", {}).items():
             self.assertEqual(target.record("calculation", key)["data"]["result"], result)
+        if "hidden" in step:
+            self.assertEqual([item["id"] for item in target.current("finding") if target.hidden(item)], step["hidden"])
         for name in ("sealed", "outdated"):
             if name in step:
                 found = [item["id"] for item in target.current("calculation") if getattr(target, name)(item)]
@@ -126,7 +128,9 @@ class InvestmentRules(unittest.TestCase):
         closed = [host for item in sources if not item["model"] for host in item["hosts"]]
         self.assertEqual(sorted(closed), sorted(rules.CLOSED_HOSTS))
         for link, expected in (("https://www1.hkexnews.hk/a.pdf", True), ("http://HKEX.com.hk:443/x", True), ("https://nothkex.com.hk/", False),
-                               ("https://example.com/?u=hkexnews.hk", False), ("", False)):
+                               ("https://example.com/?u=hkexnews.hk", False), ("", False),
+                               ("www1.hkexnews.hk/a.pdf", True), ("https://x@www.hkexnews.hk./a", True), ("https:\\\\hkexnews.hk", True),
+                               ("//hkexnews.hk/a", True), ("https://hkexnews.hk.example.com/", False), ("example.com/a@hkexnews.hk", False)):
             self.assertEqual(rules.closed(link), expected, link)
 
     def test_links(self):

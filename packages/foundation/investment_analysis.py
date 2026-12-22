@@ -277,8 +277,9 @@ def difference(cell, base, percent):
         context.prec = 38
         change = Decimal(cell["value"]) - Decimal(base)
         result = dict(change=text(change))
-        if not percent and Decimal(base) != 0:
-            result["ratio"] = text((change / abs(Decimal(base)) * PERCENT).quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN))
+        ratio = change / abs(Decimal(base)) * PERCENT if not percent and Decimal(base) != 0 else None
+        if ratio is not None and abs(ratio) < LARGEST:
+            result["ratio"] = text(ratio.quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN))
         return result
 
 

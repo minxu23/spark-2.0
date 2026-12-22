@@ -37,7 +37,13 @@ public enum InvestmentSources {
 
     /// True for a source whose terms don't allow giving its text to a model.
     public static func isClosed(_ origin: String) -> Bool {
-        let host = InvestmentProject.canonicalLink(origin).prefix { $0 != "/" && $0 != ":" }
+        // Browsers accept many spellings of one address. A link typed without its scheme counts too.
+        var text = origin.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\\", with: "/")
+        if text.contains("/") { text = text.replacing(/^(?:[A-Za-z][A-Za-z0-9+.\-]*:\/*|\/+)/, with: "") }
+        var host = String(text.prefix { !"/?#".contains($0) })
+        if let at = host.lastIndex(of: "@") { host = String(host[host.index(after: at)...]) }
+        host = String(host.prefix { $0 != ":" }).lowercased()
+        while host.hasSuffix(".") { host.removeLast() }
         return all.contains { !$0.model && $0.hosts.contains { host == $0 || host.hasSuffix("." + $0) } }
     }
 

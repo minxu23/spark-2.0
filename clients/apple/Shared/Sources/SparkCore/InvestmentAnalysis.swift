@@ -367,8 +367,9 @@ extension InvestmentProject {
     }
 
     /// What is recorded about one metric in one period, under the metric's own basis.
-    private func known(_ table: [Slot: [InvestmentRecord]], _ metric: String, _ period: InvestmentPeriod, kind: String = "actual") -> InvestmentKnown {
-        let found = table[Slot(metric: metric, kind: kind, period: period)] ?? [], basis = record("metric", metric)?.data
+    private func known(_ table: [Slot: [InvestmentRecord]], _ metric: String, _ period: InvestmentPeriod, kind: String = "actual",
+                       basis: InvestmentValue? = nil) -> InvestmentKnown {
+        let found = table[Slot(metric: metric, kind: kind, period: period)] ?? [], basis = basis ?? record("metric", metric)?.data
         guard let item = found.first(where: { matches($0, basis) }) else {
             return InvestmentKnown(state: found.isEmpty ? "unrecorded" : "basis")
         }
@@ -379,18 +380,29 @@ extension InvestmentProject {
 
     private func difference(_ cell: InvestmentKnown, _ base: String?, percent: Bool) -> InvestmentDifference? {
         guard let value = cell.value.flatMap(InvestmentSchema.decimal), let base = base.flatMap(InvestmentSchema.decimal) else { return nil }
-        let change = value - base
+        let change = value - base, ratio = percent || base == 0 ? nil : change / abs(base) * 100
         return InvestmentDifference(change: InvestmentAnalysis.text(change),
-                                    ratio: percent || base == 0 ? nil : InvestmentAnalysis.text(change / abs(base) * 100, places: 2))
+                                    ratio: ratio.flatMap { abs($0) < InvestmentAnalysis.largest ? InvestmentAnalysis.text($0, places: 2) : nil })
     }
 
     private func isPercent(_ metric: String) -> Bool { record("metric", metric)?.text("unit") == "%" }
+
+    /// The metrics whose result had been recorded in any form before the expectation was written, or with it.
+    private func seen(_ preview: InvestmentRecord, _ period: InvestmentPeriod) -> Set<String> {
+        let pointed = Set(snapshotRecords(of: preview).filter { $0.type == "observation" }.map { $0.id + "@" + String($0.rev) })
+        return Set(observationVersions.compactMap { item in
+            guard item.text("kind") == "actual", item.data?["value"] != nil, InvestmentPeriod(item.data?["period"]) == period,
+                  item.seq < preview.seq || pointed.contains(item.id + "@" + String(item.rev)),
+                  let metric = record("metric", item.text("metric"))?.data, matches(item, metric) else { return nil }
+            return item.text("metric")
+        })
+    }
 
     /// Results beside what was frozen before them. Earlier figures keep the version of that moment.
     public func compare(_ preview: InvestmentRecord) -> [InvestmentComparison] {
         guard let period = InvestmentPeriod(preview.data?["period"]) else { return [] }
         let frozen = table(snapshotRecords(of: preview).filter { $0.type == "observation" && $0.data != nil })
-        let live = table(current("observation"))
+        let live = table(current("observation")), seen = seen(preview, period)
         return (preview.data?["items"]?.array ?? []).map { item in
             let metric = item.text("metric"), percent = isPercent(metric), actual = known(live, metric, period)
             func earlier(_ period: InvestmentPeriod) -> InvestmentKnown {
@@ -409,30 +421,32 @@ extension InvestmentProject {
                 else if let high, value > high { guidance = "above" }
                 else if low != nil || high != nil { guidance = "within" }
             }
-            let first = actual.observation.flatMap { versions("observation", $0).first { $0.data != nil } }
             return InvestmentComparison(metric: metric, actual: actual, previous: earlier(period.previous), yearAgo: earlier(period.yearAgo),
                                         expected: difference(actual, item["expected"]?.string, percent: percent), guidance: guidance,
-                                        late: first.map { $0.seq < preview.seq } ?? false)
+                                        late: seen.contains(metric))
         }
     }
 
     /// Forecasts beside results. An enterprise project measures against what the last approval rested on.
     public func plan() -> [InvestmentPlanRow] {
         let approval = current("decision").last { ["approved", "conditional"].contains($0.text("conclusion")) }
-        let approved = Dictionary((approval.map(snapshotRecords) ?? []).filter { $0.type == "observation" && $0.data != nil }.map { ($0.id, $0) },
-                                  uniquingKeysWith: { $1 })
+        let pointed = (approval.map(snapshotRecords) ?? []).filter { $0.data != nil }
+        // Changing or deleting a forecast afterwards doesn't take it out of what was approved.
+        let approved = pointed.filter { $0.type == "observation" && $0.text("kind") == "forecast" }, names = Set(approved.map(\.id))
+        let bases = Dictionary(pointed.filter { $0.type == "metric" }.map { ($0.id, $0.data) }, uniquingKeysWith: { $1 })
         let figures = current("observation"), live = table(figures)
         var reasons: [Slot: String] = [:]
         for item in current("variance") {
             if let period = InvestmentPeriod(item.data?["period"]) { reasons[Slot(metric: item.text("metric"), kind: "", period: period)] = item.id }
         }
-        return figures.compactMap { item -> InvestmentPlanRow? in
-            let chosen = approved[item.id] ?? item, metric = chosen.text("metric")
-            guard item.text("kind") == "forecast", chosen.text("kind") == "forecast", let period = InvestmentPeriod(chosen.data?["period"]),
-                  matches(chosen, record("metric", metric)?.data) else { return nil }
-            let planned = known(table([chosen]), metric, period, kind: "forecast"), actual = known(live, metric, period)
-            return InvestmentPlanRow(metric: metric, period: chosen.data?["period"] ?? .null, plan: planned, approved: approved[item.id] != nil,
-                                     actual: actual, difference: difference(actual, planned.value, percent: isPercent(metric)),
+        return (approved + figures.filter { $0.text("kind") == "forecast" && !names.contains($0.id) }).compactMap { item -> InvestmentPlanRow? in
+            let metric = item.text("metric"), old = names.contains(item.id), now = record("metric", metric)?.data
+            guard let basis = old ? bases[metric] ?? nil : now, let period = InvestmentPeriod(item.data?["period"]), matches(item, basis) else { return nil }
+            let planned = known(table([item]), metric, period, kind: "forecast", basis: basis)
+            var actual = known(live, metric, period, basis: basis)
+            if let now, ["unit", "currency"].contains(where: { now[$0] != basis[$0] }), actual.state != "unrecorded" { actual = InvestmentKnown(state: "basis") }
+            return InvestmentPlanRow(metric: metric, period: item.data?["period"] ?? .null, plan: planned, approved: old,
+                                     actual: actual, difference: difference(actual, planned.value, percent: basis.text("unit") == "%"),
                                      variance: reasons[Slot(metric: metric, kind: "", period: period)] ?? "")
         }.sorted {
             ($0.metric, $0.period.text("end"), $0.plan.observation ?? "") < ($1.metric, $1.period.text("end"), $1.plan.observation ?? "")
@@ -455,6 +469,10 @@ extension InvestmentProject {
         guard Self.moves[old.text("state")]?.contains(state) == true else {
             throw InvestmentProblem(409, "investigation_state", field: "state", records: [record.key])
         }
+        // Two computers working on one plan would pay for each step twice. Anyone may stop it.
+        guard old.text("state") != "running" || state == "stopped" || old["lease"]?.integer ?? 0 <= record.at || old["device"] == data["device"] else {
+            throw InvestmentProblem(409, "investigation_running", field: "device", records: [record.key])
+        }
         if old.text("state") == "draft" {
             if state == "approved" { try verifyQueries(data, steps) }
             return
@@ -468,7 +486,12 @@ extension InvestmentProject {
               added.isEmpty || old.text("state") == "running" else {
             throw InvestmentProblem(409, "plan_locked", field: "steps", records: [record.key])
         }
-        if state == "running", old.text("state") != "running" { try verifyQueries(data, steps.filter { $0.text("state") == "pending" }) }
+        // What was spent and finished stays so.
+        let finished = ["done", "skipped"]
+        guard let cost = InvestmentSchema.decimal(data.text("cost")), cost >= InvestmentSchema.decimal(old.text("cost")) ?? 0 else { throw InvestmentSchema.bad("cost") }
+        guard ["elapsed", "round"].allSatisfy({ data[$0]?.integer ?? 0 >= old[$0]?.integer ?? 0 }) else { throw InvestmentSchema.bad("elapsed") }
+        guard zip(before, steps).allSatisfy({ !finished.contains($0.text("state")) || $0["state"] == $1["state"] }) else { throw InvestmentSchema.bad("steps") }
+        if state == "running", old.text("state") != "running" { try verifyQueries(data, steps.filter { !finished.contains($0.text("state")) }) }
     }
 
     private func verifyQueries(_ data: InvestmentValue, _ steps: [InvestmentValue]) throws {
@@ -480,9 +503,13 @@ extension InvestmentProject {
         }
     }
 
-    /// The confidential words of this project that a text contains, whatever their case or width.
+    /// The confidential words of this project that a text contains, whatever their case, width or spacing.
     public func secrets(in text: String) -> [String] {
-        func plain(_ text: String) -> String { text.precomposedStringWithCompatibilityMapping.lowercased() }
+        func plain(_ text: String) -> String {
+            let folded = text.precomposedStringWithCompatibilityMapping.lowercased().replacingOccurrences(of: "ß", with: "ss").replacingOccurrences(of: "ς", with: "σ")
+            let unseen = Set("\u{200B}\u{200C}\u{200D}\u{2060}\u{FEFF}".unicodeScalars)
+            return String(String.UnicodeScalarView(folded.unicodeScalars.filter { !$0.properties.isWhitespace && !unseen.contains($0) }))
+        }
         let text = plain(text)
         return info.data.strings("secrets").filter { text.contains(plain($0)) }
     }
