@@ -35,6 +35,23 @@ struct InvestmentStoreTests {
         try await store.create(kind: kind, data: ["name": "云川半导体", "question": "新品能否改善毛利率", "timezone": "Asia/Shanghai"])
     }
 
+    @Test func templateQuestionsBecomeOrdinaryToDosOnce() async throws {
+        let f = try await fixture()
+        defer { f.close() }
+        let store = f.workspace.research, id = try await project(store)
+        let topic = try #require(InvestmentQuestions.topic("公司研究"))
+        let core = InvestmentQuestionList.core(topic)
+        #expect(!core.isEmpty && core.count < topic.questions.count)
+        try await store.ask(id, topic, core)
+        let tasks = try #require(store.entry(id)?.project.current("task"))
+        #expect(Set(tasks.map { $0.text("question") }) == core)
+        #expect(tasks.allSatisfy { !$0.text("evidence").isEmpty && $0.text("state") == "open" && $0.text("owner") == InvestmentStore.localAuthor })
+        // Asking for all of them adds only the ones that are missing.
+        #expect(InvestmentQuestionList.core(topic, without: store.questions(id)).isEmpty)
+        try await store.ask(id, topic, Set(topic.questions.map(\.question)))
+        #expect(store.entry(id)?.project.current("task").count == topic.questions.count)
+    }
+
     private func figure(_ n: Int, _ value: String, base: Int = 0, correction: String? = nil) -> InvestmentChange {
         let data: InvestmentValue = ["metric": "gm", "kind": "actual", "period": InvestmentPeriodField.make("quarter", 2026, n),
                                      "value": .text(value), "confirmed": true]

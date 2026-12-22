@@ -25,6 +25,7 @@ struct InvestmentSheetView: View {
             case .track(let track): InvestmentTrackForm(store: store, entry: entry, track: track)
             case .export: InvestmentExportSheet(store: store, entry: entry)
             case .suggest: InvestmentSuggestSheet(workspace: workspace, project: project)
+            case .questions: InvestmentQuestionSheet(store: store, entry: entry)
             }
         } else { InvestmentFrame("项目不可用") { Text(project.contains("/") ? "你已不在这个项目里，或者项目已被移除。" : "项目文件已被移动或删除。") } }
     }
@@ -427,6 +428,8 @@ struct InvestmentInfoForm: View {
     @State private var subject: InvestmentValue = .object([:])
     /// The person names a topic that is not in the list.
     @State private var ownTopic = false
+    /// Template questions to add to a new project.
+    @State private var asked = Set<String>()
     @State private var base = 0
     @State private var error = ""
     @State private var saving = false
@@ -473,6 +476,10 @@ struct InvestmentInfoForm: View {
                 Text("要回答的问题").font(.system(size: 12, weight: .medium))
                 TextEditor(text: text("question")).font(.system(size: 13)).frame(minHeight: 54, maxHeight: 100).padding(4)
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("要回答的问题")
+                if let template { Text("例如：" + template.aim).font(.caption).foregroundStyle(Theme.muted) }
+            }
+            if entry == nil, let template {
+                InvestmentLabelled("先查清哪些问题") { InvestmentQuestionList(topic: template, existing: [], chosen: $asked) }
             }
             line(kind == "enterprise" ? "投资对象" : "研究对象", detail("name"))
             if listed {
@@ -508,9 +515,12 @@ struct InvestmentInfoForm: View {
         Binding(get: { ownTopic ? Self.other : data.text("topic") }, set: { value in
             ownTopic = value == Self.other
             data = data.setting("topic", value.isEmpty || ownTopic ? nil : .text(value))
+            asked = InvestmentQuestionList.core(template)
             if entry == nil, !value.isEmpty { kind = value == "尽职调查" ? "enterprise" : "security" }
         })
     }
+
+    private var template: InvestmentQuestions.Topic? { ownTopic ? nil : InvestmentQuestions.topic(data.text("topic")) }
 
     /// An industry or a technology has no market and code.
     private var listed: Bool {
@@ -544,7 +554,14 @@ struct InvestmentInfoForm: View {
             defer { saving = false }
             do {
                 if let entry { try await store.save(entry.id, base: base, data: value); done(entry.id) }
-                else { done(try await store.create(kind: kind, data: value, in: place, request: request)) }
+                else {
+                    let id = try await store.create(kind: kind, data: value, in: place, request: request)
+                    // The project exists by now, so a failure here must not look as if it did not.
+                    do { try await store.ask(id, template, asked) } catch {
+                        store.notice = .init(project: id, text: "项目已建好，但问题没有加入。可以在「判断与证据」的待办里从模板加入。")
+                    }
+                    done(id)
+                }
                 dismiss()
             } catch { self.error = InvestmentMessage.text(error, entry?.project) }
         }

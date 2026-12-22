@@ -19,6 +19,19 @@ struct InvestmentTests {
         InvestmentChange(item.text("type"), item.text("id"), base: item["base"]?.integer ?? 0, item["data"])
     }
 
+    @Test func bundledQuestionsMatchContract() throws {
+        let contract = try InvestmentQuestions.decode(Data(contentsOf: Self.folder.appendingPathComponent("questions.json")))
+        #expect(!contract.isEmpty && InvestmentQuestions.topics == contract)
+        for topic in contract {
+            // One write takes 20 changes, so a whole list must fit.
+            #expect(topic.questions.count <= 20 && Set(topic.questions.map(\.question)).count == topic.questions.count)
+            for item in topic.questions {
+                try InvestmentSchema.validate("task", ["question": .text(item.question), "evidence": .text(item.evidence),
+                                                       "owner": "m1", "blocking": false, "state": "open"])
+            }
+        }
+    }
+
     @Test func bundledSchemaMatchesContract() throws {
         #expect(InvestmentSchema.table == (try Self.load("records")))
     }

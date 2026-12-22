@@ -3121,6 +3121,14 @@ test("研究项目：内容转义，保存被拒绝时保留表单和会话，�
   assert.equal(app.$("dialog").open, false);
 });
 
+test("研究类型的问题模板和契约一致", () => {
+  const context = vm.createContext({ console });
+  vm.runInContext(research, context);
+  const { templates } = context.createInvestment({ $: () => null });
+  const contract = JSON.parse(fs.readFileSync(path.join(__dirname, "../../contracts/schemas/investment/questions.json"), "utf8"));
+  assert.deepEqual(JSON.parse(JSON.stringify(templates)), contract.topics);
+});
+
 test("研究项目：失去参与资格后清除内容", async () => {
   let removed = false;
   const app = researchPage(op => removed && op.startsWith("investment_") ? op === "investment_list" ? { items: [], next: null } : { status: 404, body: { error: "not_found" } } : null);

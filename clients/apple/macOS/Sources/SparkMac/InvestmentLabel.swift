@@ -45,7 +45,7 @@ enum InvestmentLabel {
     ]
 
     /// Offered when a project is made. Any other name can be typed.
-    static let topics = ["公司研究", "产业研究", "趋势研究", "技术研究", "投资策略", "尽职调查"]
+    static let topics = InvestmentQuestions.topics.map(\.name)
 
     /// What the project studies, or how it is kept when nobody said.
     static func topic(_ info: InvestmentInfo) -> String {

@@ -530,7 +530,7 @@ globalThis.createInvestment = host => {
       }).join("") || nothing("还没有条件。条件写明什么情况下要推翻或重新检查判断。")}
       ${project.info.kind === "enterprise" ? heading("方案", add("option", "新增方案")) + `<div class="inv-scroll"><table><thead><tr><th>方案</th><th>投入</th><th>资金来源</th><th>时间</th><th>预期收益</th><th>风险</th><th>退出方式</th><th></th></tr></thead><tbody>
         ${current("option").map(item => `<tr><th scope="row">${esc(item.data.name)}</th>${["investment", "funding", "timing", "benefits", "risks", "exit"].map(name => `<td>${esc(item.data[name] ?? "—")}</td>`).join("")}<td>${menu(item)}</td></tr>`).join("")}</tbody></table></div>` : ""}
-      ${heading("待办", add("task", "新增待办"))}
+      ${heading("待办", (editable() ? button("从模板加入问题", "inv-questions") : "") + add("task", "新增待办"))}
       ${tasks.map(item => `<article class="inv-item"><div class="inv-line"><span>${esc(item.data.question)}</span>${chip(word("state", item.data.state))}${menu(item)}</div>
         <p class="muted">${esc([person(item.data.owner), item.data.due && "期限 " + item.data.due, item.data.blocking && "阻断决议", item.data.evidence && "需要：" + item.data.evidence, item.data.closing && "关闭说明：" + item.data.closing].filter(Boolean).join(" · "))}</p>${evidenceList(item)}</article>`).join("") || nothing("没有待办。")}
       ${loose.length ? heading("还没有关联的证据") + loose.map(item => `<div class="inv-item inv-line">${quoteLink(item)}<span class="muted">${esc(positionText(item.data.position))}</span>${menu(item)}</div>`).join("") : ""}
@@ -798,8 +798,125 @@ globalThis.createInvestment = host => {
     ? "项目的全部参与人都能看到这一版，以后加入的人也能看到。你离开团队后，材料仍会保留，由项目负责人撤回。私人批注不会带入。"
     : "只有你能看到这个项目。私人批注不会带入。";
 
+  // Questions to start a project with. The same text as contracts/schemas/investment/questions.json. A test compares the two.
+  const templates = [
+    { name: "公司研究", aim: "这家公司值得长期持有吗？什么证据会改变结论？", questions: [
+      { question: "公司靠什么赚钱？各项业务占收入和利润多少？", evidence: "年报的分部数据和业务说明", core: true },
+      { question: "收入增长来自销量、价格还是份额？能持续多久？", evidence: "近三到五年的量价数据，与同行对比", core: true },
+      { question: "比对手强在哪里？从哪些数字能看出来？", evidence: "份额、毛利率和客户留存，与两三家同行对比", core: true },
+      { question: "利润和现金流是否一致？差异来自哪里？", evidence: "现金流量表，应收、存货和一次性损益的附注", core: true },
+      { question: "毛利率和费用率为什么变化？成本里有多少是固定的？", evidence: "成本构成、费用明细和产能利用率", core: false },
+      { question: "投入的资本回报如何？债务压力大不大？", evidence: "资本开支、投入资本回报率和债务到期表", core: false },
+      { question: "管理层过去说的做到了多少？利益和股东一致吗？", evidence: "历年业绩指引与实际结果，持股和薪酬披露", core: false },
+      { question: "现在的价格包含了什么预期？", evidence: "至少两种估值方法，列出关键假设", core: true },
+      { question: "未来一年有哪些事会改变市场的看法？", evidence: "财报、产品和监管日程，记入日历", core: false },
+      { question: "出现什么情况，就说明判断错了？", evidence: "可以观察的指标和阈值，写成项目里的条件", core: true }
+    ] },
+    { name: "产业研究", aim: "这个产业的利润会流向哪里？哪些公司受益？", questions: [
+      { question: "产业的边界在哪里？哪些产品和公司算在内？", evidence: "行业分类和产品定义，写明没有算进去的部分", core: true },
+      { question: "市场有多大？增长来自哪里？", evidence: "至少两个来源的规模数据，注明口径和年份，再自行估算一次", core: true },
+      { question: "产业链上哪一环最赚钱？为什么？", evidence: "各环节代表公司的毛利率和集中度", core: true },
+      { question: "供给和需求现在哪边紧？新产能什么时候投产？", evidence: "产能、利用率、库存、价格和在建项目", core: true },
+      { question: "竞争在集中还是分散？", evidence: "前五名份额的变化，进入和退出的公司", core: true },
+      { question: "新进入者和替代品的威胁有多大？", evidence: "进入所需的资金、许可和技术，替代品的价格与性能", core: false },
+      { question: "上游和下游谁更能提价？", evidence: "原料与产品的价格走势，合同的调价条款", core: false },
+      { question: "政策怎样影响需求、供给和准入？", evidence: "政策原文和生效日期，区分已生效与征求意见", core: false },
+      { question: "现在处在周期的什么位置？以往哪些指标最先转向？", evidence: "覆盖几轮周期的价格、库存和资本开支", core: false },
+      { question: "哪些公司会受益，哪些会受损？", evidence: "公司在各环节的收入占比和成本敏感度", core: true }
+    ] },
+    { name: "趋势研究", aim: "这个变化是真的吗？会走多远？", questions: [
+      { question: "具体是什么在变？用哪个指标衡量？", evidence: "能持续获取的数据，注明起点和口径", core: true },
+      { question: "是长期趋势、周期波动，还是一时热度？", evidence: "至少覆盖一轮周期的数据，对比讨论热度和实际使用", core: true },
+      { question: "什么力量在推动？什么力量在阻碍？", evidence: "技术、成本、人口、政策和社会因素各自的证据", core: true },
+      { question: "现在谁在用？普及到什么程度？", evidence: "渗透率、付费用户和重复使用情况", core: false },
+      { question: "哪些影响大又不确定？", evidence: "把推动因素按重要程度和确定程度排列", core: true },
+      { question: "最可能有哪几种走法？", evidence: "两到四种情景各自的前提和结果", core: false },
+      { question: "谁受益，谁受损？影响先到哪个环节？", evidence: "各方的收入、成本或行为变化", core: false },
+      { question: "历史上有没有相似的变化？这次哪里不同？", evidence: "以往案例的时间、条件和结局", core: false },
+      { question: "大家已经相信了多少？", evidence: "估值、融资额和主流预测", core: false },
+      { question: "什么信号说明它在加速、放缓或逆转？", evidence: "可以定期检查的指标、阈值和检查周期", core: true }
+    ] },
+    { name: "技术研究", aim: "这项技术能否走到大规模使用？还差什么？", questions: [
+      { question: "它解决什么问题？现有办法差在哪里？", evidence: "用户需求，现有方案的性能和成本", core: true },
+      { question: "最关键又最没有把握的是哪一部分？", evidence: "拆开整个系统，标出新的技术和新的用法", core: true },
+      { question: "成熟到哪一步：实验室、样机、试点还是量产？", evidence: "测试报告和实际部署，论文与演示分开算", core: true },
+      { question: "性能是在什么条件下测出来的？离真实使用有多远？", evidence: "测试环境、样本量和第三方复现结果", core: true },
+      { question: "成本要降到多少才有人用？靠什么降下来？", evidence: "当前成本构成和规模假设", core: true },
+      { question: "和其他技术路线相比，优势能保持多久？", evidence: "相同条件下的性能、成本和进度对比", core: false },
+      { question: "到量产还缺什么？", evidence: "良率、设备、供应链、认证和人才", core: false },
+      { question: "专利和关键人才在谁手里？有没有侵权风险？", evidence: "专利检索、许可协议和团队背景", core: false },
+      { question: "要过哪些安全、标准或监管门槛？", evidence: "标准原文、审批流程和同类产品用时", core: false },
+      { question: "下一个能证明或推翻它的节点是什么时候？", evidence: "里程碑日期和事先写好的合格标准", core: true }
+    ] },
+    { name: "投资策略", aim: "这个策略为什么能赚钱？什么时候该停用？", questions: [
+      { question: "目标是什么？能承受多大亏损？", evidence: "目标收益、最大回撤、投资期限和资金用途", core: true },
+      { question: "为什么能赚钱？赚的是谁的钱？", evidence: "看数据之前写下的经济逻辑", core: true },
+      { question: "买入、卖出和仓位的规则是什么？", evidence: "写到别人能照着做，不留临时判断", core: true },
+      { question: "历史检验可信吗？一共试过多少个版本？", evidence: "全部尝试的记录、数据来源和样本外结果", core: true },
+      { question: "扣掉交易成本和税，还剩多少？", evidence: "佣金、价差、冲击成本和税率", core: false },
+      { question: "在哪些市场环境里会失效？", evidence: "分阶段的表现，最差的一年和最长的亏损期", core: false },
+      { question: "拿什么作基准？多赚的是不是只因为多担了风险？", evidence: "基准收益、波动和回撤的对比", core: false },
+      { question: "资金变大或同类策略变多后会怎样？", evidence: "成交量占比和拥挤程度", core: false },
+      { question: "流动性、税务和法规上有什么限制？", evidence: "随时可能用到的现金，账户和产品的限制", core: false },
+      { question: "多久复核一次？出现什么情况就停用？", evidence: "复核日期、再平衡范围和停用阈值", core: true }
+    ] },
+    { name: "尽职调查", aim: "这笔投资该不该做？哪些问题要在签约前解决？", questions: [
+      { question: "这笔投资要达到什么目的？不投或晚投会怎样？", evidence: "投资方案，与「维持现状或暂缓」对照", core: true },
+      { question: "股权清楚吗？谁是实际控制人？有没有代持或争议？", evidence: "工商登记、章程、历次出资和转让文件", core: true },
+      { question: "收入和利润是否真实？能否持续？", evidence: "审计报告，抽查合同、发票、回款和银行流水", core: true },
+      { question: "客户和供应商是否过于集中？", evidence: "前十名名单、合同期限和访谈记录", core: false },
+      { question: "有哪些债务、担保、诉讼和没有入账的负债？", evidence: "征信报告、担保合同、诉讼查询和函证", core: true },
+      { question: "关联交易和同业竞争有多少？价格公允吗？", evidence: "关联方清单和同类交易价格", core: false },
+      { question: "核心技术和主要资产归公司所有吗？", evidence: "专利、商标、房产权属和许可协议", core: false },
+      { question: "资质、税务、环保、用工和数据合规有没有缺口？", evidence: "许可证、完税证明、处罚记录和社保缴纳情况", core: false },
+      { question: "关键人员是谁？离开后业务还能运转吗？", evidence: "劳动合同、竞业限制和激励安排", core: false },
+      { question: "估值依据什么假设？最坏会损失多少？", evidence: "财务模型、可比交易和压力情景", core: true },
+      { question: "投后怎么管理？怎么退出？", evidence: "股东协议、董事会席位和退出条款", core: false },
+      { question: "哪些问题必须在签约前解决？", evidence: "列成交割条件，在待办里勾选阻断决议", core: true }
+    ] }
+  ];
   // Offered when a project is made. Any other name can be typed.
-  const topics = ["公司研究", "产业研究", "趋势研究", "技术研究", "投资策略", "尽职调查"];
+  const topics = templates.map(item => item.name);
+
+  /** Questions of one topic to tick. The ones the project already has cannot be added again. */
+  function questionList(name, existing) {
+    const template = templates.find(item => item.name === name);
+    if (!template) return "";
+    return `<small>加入后是普通待办，可以修改、删除或设期限。</small>${template.questions.map((item, index) => {
+      const added = existing.has(item.question);
+      return `<label class="inv-flag"><input type="checkbox" data-question="${index}"${added ? " disabled" : ""}${added || item.core ? " checked" : ""}><span>${esc(item.question)}<br><small>${added ? "已在项目里" : "需要：" + esc(item.evidence)}</small></span></label>`;
+    }).join("")}`;
+  }
+
+  /** The ticked questions as new to-dos, in the order of the template. */
+  function picked(name) {
+    const template = templates.find(item => item.name === name);
+    if (!template) return [];
+    return [...$("inv-form").querySelectorAll("[data-question]")].filter(box => box.checked && !box.disabled).map(box => {
+      const { question, evidence } = template.questions[Number(box.dataset.question)];
+      return { type: "task", id: newID("t"), base: 0, data: { question, evidence, owner: me(), blocking: false, state: "open" } };
+    });
+  }
+
+  function addQuestions() {
+    const existing = new Set(current("task").map(item => item.data.question)), own = project.info.data.topic;
+    const first = topics.includes(own) ? own : topics[0];
+    // Made once for each choice, so sending again after a lost answer adds nothing twice.
+    let ready = null;
+    dialog("从模板加入问题", `<label>研究类型${select("template", topics.map(name => [name, name]), first)}</label><div id="inv-picks">${questionList(first, existing)}</div>`, "加入", () => {
+      ready ??= picked(input("template"));
+      if (!ready.length) return done();
+      perform(async () => {
+        await send("write", { id: project.id, changes: ready });
+        done(`已加入 ${ready.length} 个问题。`);
+        await refresh();
+      });
+    });
+    $("inv-form").addEventListener("change", event => {
+      ready = null;
+      if (event.target.name === "template") $("inv-picks").innerHTML = questionList(event.target.value, existing);
+    });
+  }
 
   function projectForm(existing) {
     const data = existing?.data ?? { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai" }, subject = data.subjects?.[0] ?? {};
@@ -811,6 +928,7 @@ globalThis.createInvestment = host => {
         <small>个人研究写投资日记。投资决策比较几个方案，最后录入决议。${cloud ? "项目只有你能看到。" : "个人研究只有你能看到。投资决策可以再邀请参与人。团队所有者在界面里看不到你的项目，但能接触服务器磁盘。"}</small>`}
       <label>名称<input name="name" value="${esc(data.name)}" required maxlength="120" autocomplete="off"></label>
       <label>研究问题<textarea name="question" rows="2" maxlength="1000">${esc(data.question)}</textarea></label>
+      ${existing ? "" : '<div id="inv-picks"></div>'}
       <fieldset><legend>研究对象</legend><div class="inv-inline">
         <label>公司或对象<input name="subject" value="${esc(subject.name)}" autocomplete="off"></label><label>交易所<input name="market" value="${esc(subject.market)}" autocomplete="off"></label>
         <label>代码<input name="code" value="${esc(subject.code)}" autocomplete="off"></label><label>证券类别<input name="class" value="${esc(subject.class)}" autocomplete="off"></label>
@@ -829,8 +947,14 @@ globalThis.createInvestment = host => {
           done("已保存。");
           return refresh();
         }
+        const chosen = picked(next.topic);
         const created = await send("create", { kind: input("kind"), data: next });
         done();
+        // The project exists by now, so a failure here must not look as if it did not.
+        if (chosen.length) await send("write", { id: created.id, changes: chosen }).catch(problem => {
+          if (problem.status === 401) throw problem;
+          notify("项目已建好，但问题没有加入。可以在「判断与证据」的待办里从模板加入。", true);
+        });
         await open(created.id);
       }, async problem => {
         if (!existing || problem.message !== "revision_conflict") return "";
@@ -840,8 +964,11 @@ globalThis.createInvestment = host => {
       });
     });
     // As on the Mac: due diligence ends in a resolution, the other listed topics in a diary.
-    if (!existing) $("inv-form").elements.topic.addEventListener("input", event => {
-      if (topics.includes(event.target.value)) $("inv-form").elements.kind.value = event.target.value === "尽职调查" ? "enterprise" : "security";
+    if (!existing) field("topic").addEventListener("input", event => {
+      const name = event.target.value.trim();
+      if (topics.includes(name)) field("kind").value = name === "尽职调查" ? "enterprise" : "security";
+      const list = questionList(name, new Set());
+      $("inv-picks").innerHTML = list && `<fieldset><legend>先查清哪些问题</legend><small>例如，整个项目要回答：${esc(templates.find(item => item.name === name).aim)}</small>${list}</fieldset>`;
     });
   }
 
@@ -1229,6 +1356,7 @@ globalThis.createInvestment = host => {
       },
       "inv-material": () => showMaterial(value),
       "inv-manual": manual,
+      "inv-questions": addQuestions,
       "inv-permission": () => permission(value),
       "inv-withdraw": () => withdraw(value),
       "inv-review": () => review(value),
@@ -1319,7 +1447,7 @@ globalThis.createInvestment = host => {
   }
 
   return {
-    available, act, render, reset, poll, capture, loadList, loadToday, renderToday, loadOrphans, renderOrphans,
+    templates, available, act, render, reset, poll, capture, loadList, loadToday, renderToday, loadOrphans, renderOrphans,
     dirty: () => Boolean(form?.dirty && $("dialog").open),
     enter: () => { notify(); if (project) return rerender(); loadList(); },
     closed: () => { form = reading = back = null; if (!host.showing()) close(); }

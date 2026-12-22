@@ -4,7 +4,7 @@ import SwiftUI
 enum InvestmentSheet: Identifiable {
     case form(InvestmentForm.Request), quote(InvestmentRecord), material(InvestmentMaterial), review(InvestmentRecord)
     case history(String, String), snapshot(InvestmentRecord), info, manual, permission(InvestmentMaterial), withdraw(InvestmentMaterial)
-    case members, track(InvestmentTrack?), export, suggest
+    case members, track(InvestmentTrack?), export, suggest, questions
 
     var id: String {
         switch self {
@@ -22,6 +22,7 @@ enum InvestmentSheet: Identifiable {
         case .track(let item): "track" + (item?.source ?? "")
         case .export: "export"
         case .suggest: "suggest"
+        case .questions: "questions"
         }
     }
 }
@@ -579,7 +580,10 @@ private struct InvestmentJudgement: View {
 
             if project.info.enterprise { InvestmentOptions(context: context) }
 
-            InvestmentHeading("待办") { add("新增待办…") { context.form("task") } }
+            InvestmentHeading("待办") {
+                add("从模板加入问题…") { context.present(.questions) }
+                add("新增待办…") { context.form("task") }
+            }
             let tasks = project.current("task").sorted { ($0.text("state") == "open" ? 0 : 1, $0.text("due")) < ($1.text("state") == "open" ? 0 : 1, $1.text("due")) }
             if tasks.isEmpty { empty("没有待办。") }
             ForEach(tasks) { task in
