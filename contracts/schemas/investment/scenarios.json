@@ -6862,6 +6862,1521 @@
      "error": "secret_in_query"
     }
    ]
+  },
+  {
+   "name": "独立评审：首轮密封，全部提交后公开，第二轮回应要有证据",
+   "kind": "enterprise",
+   "materials": [
+    {
+     "id": "a1",
+     "text": "客户只签了意向书。",
+     "origin": "https://example.com/a"
+    },
+    {
+     "id": "a2",
+     "text": "转载：客户只签了意向书。",
+     "origin": "https://example.com/a?utm_source=x"
+    },
+    {
+     "id": "a3",
+     "text": "设备报价单。",
+     "origin": "https://example.com/b"
+    }
+   ],
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "evidence",
+       "id": "e1",
+       "base": 0,
+       "data": {
+        "material": "a1",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "party"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "e2",
+       "base": 0,
+       "data": {
+        "material": "a2",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "third"
+       }
+      },
+      {
+       "type": "round",
+       "id": "r1",
+       "base": 0,
+       "data": {
+        "question": "是否投产？",
+        "materials": [
+         "a1",
+         "a2"
+        ],
+        "reviewers": [
+         {
+          "member": "m2",
+          "role": "finance"
+         },
+         {
+          "member": "m3",
+          "role": "risk"
+         }
+        ],
+        "due": "1970-01-02",
+        "timezone": "Asia/Shanghai"
+       }
+      }
+     ],
+     "author": "m2",
+     "error": "not_responsible"
+    },
+    {
+     "changes": [
+      {
+       "type": "round",
+       "id": "r1",
+       "base": 0,
+       "data": {
+        "question": "是否投产？",
+        "materials": [
+         "a1",
+         "a2"
+        ],
+        "reviewers": [
+         {
+          "member": "m2",
+          "role": "finance"
+         },
+         {
+          "member": "m3",
+          "role": "risk"
+         }
+        ],
+        "due": "1969-12-31",
+        "timezone": "Asia/Shanghai"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "evidence",
+       "id": "e1",
+       "base": 0,
+       "data": {
+        "material": "a1",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "party"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "e2",
+       "base": 0,
+       "data": {
+        "material": "a2",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "third"
+       }
+      },
+      {
+       "type": "round",
+       "id": "r1",
+       "base": 0,
+       "data": {
+        "question": "是否投产？",
+        "materials": [
+         "a1",
+         "a2"
+        ],
+        "reviewers": [
+         {
+          "member": "m2",
+          "role": "finance"
+         },
+         {
+          "member": "m3",
+          "role": "risk"
+         }
+        ],
+        "due": "1970-01-02",
+        "timezone": "Asia/Shanghai"
+       }
+      }
+     ],
+     "reviews": {
+      "r1": {
+       "state": "sealed",
+       "submitted": 0,
+       "total": 2
+      }
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "round",
+       "id": "r1",
+       "base": 1,
+       "data": {
+        "question": "是否投产？",
+        "materials": [
+         "a1",
+         "a2"
+        ],
+        "reviewers": [
+         {
+          "member": "m2",
+          "role": "finance"
+         },
+         {
+          "member": "m3",
+          "role": "risk"
+         }
+        ],
+        "due": "1970-02-01",
+        "timezone": "Asia/Shanghai"
+       }
+      }
+     ],
+     "error": "append_only"
+    },
+    {
+     "changes": [
+      {
+       "type": "round",
+       "id": "r1",
+       "base": 1,
+       "data": null
+      }
+     ],
+     "error": "append_only"
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p0",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "role": "finance",
+        "stance": "support",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "可以"
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m1",
+     "error": "not_reviewer"
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p1",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "role": "risk",
+        "stance": "support",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "可以"
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m2",
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p1",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "draft",
+        "role": "finance",
+        "stance": "conditional",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "先付一半"
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m2",
+     "reviews": {
+      "r1": {
+       "state": "sealed",
+       "submitted": 0,
+       "total": 2
+      }
+     },
+     "views": {
+      "m1": [],
+      "m2": [
+       "p1@1"
+      ],
+      "m3": []
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p1",
+       "base": 1,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "role": "finance",
+        "stance": "conditional",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "分两期投入",
+          "evidence": [
+           "e1"
+          ]
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m1",
+     "error": "not_responsible"
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p9",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "role": "finance",
+        "stance": "support",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "再写一份"
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m2",
+     "error": "duplicate_opinion"
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p1",
+       "base": 1,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "role": "finance",
+        "stance": "conditional",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "分两期投入",
+          "evidence": [
+           "e1"
+          ]
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m2",
+     "reviews": {
+      "r1": {
+       "state": "sealed",
+       "submitted": 1,
+       "total": 2
+      }
+     },
+     "views": {
+      "m1": [],
+      "m2": [
+       "p1@2"
+      ],
+      "m3": []
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p1",
+       "base": 2,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "role": "finance",
+        "stance": "support",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "改主意了"
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m2",
+     "error": "append_only"
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p1",
+       "base": 2,
+       "data": null
+      }
+     ],
+     "author": "m2",
+     "error": "append_only"
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p3",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "to": "p1",
+        "point": 0,
+        "reply": "partly",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "已约客户补签",
+          "evidence": [
+           "e1"
+          ]
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m3",
+     "error": "round_sealed"
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "g1",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "role": "customer",
+        "stance": "oppose",
+        "model": "示例模型",
+        "materials": [
+         "a1"
+        ],
+        "points": [
+         {
+          "kind": "failure",
+          "text": "意向书不能当作订单",
+          "material": "a1",
+          "position": {
+           "section": "body",
+           "paragraph": 0
+          }
+         }
+        ]
+       }
+      }
+     ],
+     "reviews": {
+      "r1": {
+       "state": "sealed",
+       "submitted": 1,
+       "total": 2
+      }
+     },
+     "views": {
+      "m1": [
+       "g1@1"
+      ],
+      "m2": [
+       "p1@2"
+      ],
+      "m3": []
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "g9",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "role": "customer",
+        "stance": "oppose",
+        "model": "示例模型",
+        "materials": [
+         "a3"
+        ],
+        "points": [
+         {
+          "kind": "reason",
+          "text": "甲"
+         }
+        ]
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p2",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "role": "risk",
+        "stance": "oppose",
+        "points": [
+         {
+          "kind": "failure",
+          "text": "客户没有正式订单",
+          "evidence": [
+           "e2"
+          ]
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m3",
+     "views": {
+      "m1": [
+       "p1@2",
+       "g1@1",
+       "p2@1"
+      ],
+      "m2": [
+       "p1@2",
+       "g1@1",
+       "p2@1"
+      ],
+      "m3": [
+       "p1@2",
+       "g1@1",
+       "p2@1"
+      ],
+      "m9": [
+       "p1@2",
+       "g1@1",
+       "p2@1"
+      ]
+     },
+     "reviews": {
+      "r1": {
+       "state": "open",
+       "submitted": 2,
+       "total": 2,
+       "tally": {
+        "people": 2,
+        "models": 1,
+        "stances": {
+         "support": [
+          0,
+          0
+         ],
+         "conditional": [
+          1,
+          0
+         ],
+         "oppose": [
+          1,
+          1
+         ],
+         "undecided": [
+          0,
+          0
+         ]
+        },
+        "evidence": 3,
+        "sources": 1
+       }
+      }
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "g2",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "role": "industry",
+        "stance": "oppose",
+        "model": "示例模型",
+        "materials": [
+         "a1"
+        ],
+        "points": [
+         {
+          "kind": "failure",
+          "text": "意向书不能当作订单",
+          "material": "a1",
+          "position": {
+           "section": "body",
+           "paragraph": 0
+          }
+         }
+        ]
+       }
+      }
+     ],
+     "reviews": {
+      "r1": {
+       "state": "open",
+       "submitted": 2,
+       "total": 2,
+       "tally": {
+        "people": 2,
+        "models": 1,
+        "stances": {
+         "support": [
+          0,
+          0
+         ],
+         "conditional": [
+          1,
+          0
+         ],
+         "oppose": [
+          1,
+          1
+         ],
+         "undecided": [
+          0,
+          0
+         ]
+        },
+        "evidence": 4,
+        "sources": 1
+       }
+      }
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p3",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "to": "p2",
+        "point": 0,
+        "reply": "partly",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "没有依据"
+         }
+        ]
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p3",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "to": "p2",
+        "point": 1,
+        "reply": "partly",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "已约客户补签",
+          "evidence": [
+           "e1"
+          ]
+         }
+        ]
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p3",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "to": "p2",
+        "point": 0,
+        "reply": "partly",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "已约客户补签",
+          "evidence": [
+           "e1"
+          ]
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p4",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "to": "p3",
+        "point": 0,
+        "reply": "partly",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "已约客户补签",
+          "evidence": [
+           "e1"
+          ]
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m2",
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "evidence",
+       "id": "e2",
+       "base": 1,
+       "data": null
+      }
+     ],
+     "error": "still_referenced"
+    },
+    {
+     "changes": [
+      {
+       "type": "round",
+       "id": "r1",
+       "base": 1,
+       "data": {
+        "question": "是否投产？",
+        "materials": [
+         "a1",
+         "a2"
+        ],
+        "reviewers": [
+         {
+          "member": "m2",
+          "role": "finance"
+         },
+         {
+          "member": "m3",
+          "role": "risk"
+         }
+        ],
+        "due": "1970-01-02",
+        "timezone": "Asia/Shanghai",
+        "cancelled": "不评了"
+       }
+      }
+     ],
+     "error": "round_closed"
+    },
+    {
+     "withdraw": "a1",
+     "muted": [
+      "g1",
+      "g2"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "独立评审：过了截止日期自动公开，迟到的意见不能提交，取消后不公开",
+   "kind": "enterprise",
+   "materials": [
+    {
+     "id": "a1",
+     "text": "客户只签了意向书。",
+     "origin": "https://example.com/a"
+    },
+    {
+     "id": "a2",
+     "text": "转载：客户只签了意向书。",
+     "origin": "https://example.com/a?utm_source=x"
+    },
+    {
+     "id": "a3",
+     "text": "设备报价单。",
+     "origin": "https://example.com/b"
+    }
+   ],
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "evidence",
+       "id": "e1",
+       "base": 0,
+       "data": {
+        "material": "a1",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "party"
+       }
+      },
+      {
+       "type": "round",
+       "id": "r1",
+       "base": 0,
+       "data": {
+        "question": "是否投产？",
+        "materials": [
+         "a1",
+         "a2"
+        ],
+        "reviewers": [
+         {
+          "member": "m2",
+          "role": "finance"
+         },
+         {
+          "member": "m3",
+          "role": "risk"
+         }
+        ],
+        "due": "1970-01-02",
+        "timezone": "Asia/Shanghai"
+       }
+      },
+      {
+       "type": "round",
+       "id": "r2",
+       "base": 0,
+       "data": {
+        "question": "是否扩产？",
+        "materials": [
+         "a1",
+         "a2"
+        ],
+        "reviewers": [
+         {
+          "member": "m2",
+          "role": "finance"
+         },
+         {
+          "member": "m3",
+          "role": "risk"
+         }
+        ],
+        "due": "1970-01-02",
+        "timezone": "Asia/Shanghai"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p1",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "role": "finance",
+        "stance": "conditional",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "分两期投入",
+          "evidence": [
+           "e1"
+          ]
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m2"
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p2",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "draft",
+        "role": "risk",
+        "stance": "undecided",
+        "points": [
+         {
+          "kind": "question",
+          "text": "还没看完"
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m3"
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p5",
+       "base": 0,
+       "data": {
+        "round": "r2",
+        "state": "submitted",
+        "role": "finance",
+        "stance": "oppose",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "不扩"
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m2"
+    },
+    {
+     "changes": [
+      {
+       "type": "evidence",
+       "id": "e1",
+       "base": 1,
+       "data": null
+      }
+     ],
+     "author": "m1"
+    },
+    {
+     "changes": [
+      {
+       "type": "round",
+       "id": "r2",
+       "base": 1,
+       "data": {
+        "question": "是否扩产？",
+        "materials": [
+         "a1",
+         "a2"
+        ],
+        "reviewers": [
+         {
+          "member": "m2",
+          "role": "finance"
+         },
+         {
+          "member": "m3",
+          "role": "risk"
+         }
+        ],
+        "due": "1970-01-02",
+        "timezone": "Asia/Shanghai",
+        "cancelled": "问题写错了"
+       }
+      }
+     ],
+     "reviews": {
+      "r1": {
+       "state": "sealed",
+       "submitted": 1,
+       "total": 2
+      },
+      "r2": {
+       "state": "cancelled",
+       "submitted": 1,
+       "total": 2
+      }
+     },
+     "views": {
+      "m1": [],
+      "m2": [
+       "p1@1",
+       "p5@1"
+      ]
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p6",
+       "base": 0,
+       "data": {
+        "round": "r2",
+        "state": "submitted",
+        "role": "risk",
+        "stance": "oppose",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "不扩"
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m3",
+     "error": "round_closed"
+    },
+    {
+     "now": 200000,
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p2",
+       "base": 1,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "role": "risk",
+        "stance": "oppose",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "来晚了"
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m3",
+     "error": "round_closed",
+     "views": {
+      "m1": [
+       "p1@1"
+      ],
+      "m3": [
+       "p1@1",
+       "p2@1"
+      ]
+     },
+     "reviews": {
+      "r1": {
+       "state": "open",
+       "submitted": 1,
+       "total": 2,
+       "tally": {
+        "people": 1,
+        "models": 0,
+        "stances": {
+         "support": [
+          0,
+          0
+         ],
+         "conditional": [
+          1,
+          0
+         ],
+         "oppose": [
+          0,
+          0
+         ],
+         "undecided": [
+          0,
+          0
+         ]
+        },
+        "evidence": 0,
+        "sources": 0
+       }
+      },
+      "r2": {
+       "state": "cancelled",
+       "submitted": 1,
+       "total": 2
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "投委会材料：反对意见不会漏掉，每次提交与上一版比较",
+   "kind": "enterprise",
+   "materials": [
+    {
+     "id": "a1",
+     "text": "客户只签了意向书。",
+     "origin": "https://example.com/a"
+    }
+   ],
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "evidence",
+       "id": "e1",
+       "base": 0,
+       "data": {
+        "material": "a1",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "party"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "e2",
+       "base": 0,
+       "data": {
+        "material": "a1",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "party"
+       }
+      },
+      {
+       "type": "option",
+       "id": "b0",
+       "base": 0,
+       "data": {
+        "name": "暂缓",
+        "baseline": true
+       }
+      },
+      {
+       "type": "condition",
+       "id": "c1",
+       "base": 0,
+       "data": {
+        "text": "取得环评批复",
+        "kind": "manual",
+        "purpose": "prerequisite",
+        "owner": "m1"
+       }
+      },
+      {
+       "type": "task",
+       "id": "k1",
+       "base": 0,
+       "data": {
+        "question": "订单是否落实？",
+        "owner": "m1",
+        "blocking": false,
+        "state": "open"
+       }
+      },
+      {
+       "type": "thesis",
+       "id": "t1",
+       "base": 0,
+       "data": {
+        "statement": "需求持续",
+        "status": "pending",
+        "owner": "m1"
+       }
+      },
+      {
+       "type": "round",
+       "id": "r1",
+       "base": 0,
+       "data": {
+        "question": "是否投产？",
+        "materials": [
+         "a1"
+        ],
+        "reviewers": [
+         {
+          "member": "m2",
+          "role": "finance"
+         },
+         {
+          "member": "m3",
+          "role": "risk"
+         }
+        ],
+        "due": "1970-01-02",
+        "timezone": "Asia/Shanghai"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p1",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "role": "finance",
+        "stance": "support",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "回报可以"
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m2"
+    },
+    {
+     "changes": [
+      {
+       "type": "memo",
+       "id": "w1",
+       "base": 0,
+       "data": {
+        "title": "封装产线",
+        "request": "批准第一期投资",
+        "amount": "1.2 亿元，自有资金"
+       }
+      }
+     ],
+     "memo": {
+      "w1": {
+       "options": [
+        [
+         "option",
+         "b0",
+         1
+        ]
+       ],
+       "valuations": [],
+       "assumptions": [
+        [
+         "thesis",
+         "t1",
+         1
+        ]
+       ],
+       "prerequisites": [
+        [
+         "condition",
+         "c1",
+         1
+        ]
+       ],
+       "gaps": [
+        [
+         "task",
+         "k1",
+         1
+        ]
+       ],
+       "dissent": [],
+       "replies": [],
+       "waiting": [
+        "r1"
+       ],
+       "changes": null
+      }
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p2",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "role": "risk",
+        "stance": "oppose",
+        "points": [
+         {
+          "kind": "failure",
+          "text": "客户没有正式订单",
+          "evidence": [
+           "e2"
+          ]
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m3"
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p3",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "to": "p2",
+        "point": 0,
+        "reply": "partly",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "已约客户补签",
+          "evidence": [
+           "e1"
+          ]
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "task",
+       "id": "k1",
+       "base": 1,
+       "data": {
+        "question": "订单是否落实？",
+        "owner": "m1",
+        "blocking": false,
+        "state": "closed",
+        "closing": "已核对"
+       }
+      },
+      {
+       "type": "option",
+       "id": "b1",
+       "base": 0,
+       "data": {
+        "name": "分两期"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "memo",
+       "id": "w1",
+       "base": 1,
+       "data": {
+        "title": "封装产线",
+        "request": "批准第一期投资",
+        "amount": "1.2 亿元，自有资金"
+       }
+      }
+     ],
+     "error": "append_only"
+    },
+    {
+     "changes": [
+      {
+       "type": "memo",
+       "id": "w2",
+       "base": 0,
+       "data": {
+        "title": "封装产线",
+        "request": "批准第一期投资",
+        "amount": "1.2 亿元，自有资金",
+        "option": "b1",
+        "summary": "各方支持"
+       }
+      }
+     ],
+     "memo": {
+      "w2": {
+       "options": [
+        [
+         "option",
+         "b0",
+         1
+        ],
+        [
+         "option",
+         "b1",
+         1
+        ]
+       ],
+       "valuations": [],
+       "assumptions": [
+        [
+         "thesis",
+         "t1",
+         1
+        ]
+       ],
+       "prerequisites": [
+        [
+         "condition",
+         "c1",
+         1
+        ]
+       ],
+       "gaps": [],
+       "dissent": [
+        [
+         "opinion",
+         "p2",
+         1
+        ]
+       ],
+       "replies": [
+        [
+         "opinion",
+         "p3",
+         1
+        ]
+       ],
+       "waiting": [],
+       "changes": {
+        "previous": "w1",
+        "fields": [
+         "option",
+         "summary"
+        ],
+        "records": [
+         [
+          "opinion",
+          "p1",
+          0,
+          1
+         ],
+         [
+          "opinion",
+          "p2",
+          0,
+          1
+         ],
+         [
+          "opinion",
+          "p3",
+          0,
+          1
+         ],
+         [
+          "option",
+          "b1",
+          0,
+          1
+         ],
+         [
+          "task",
+          "k1",
+          1,
+          2
+         ]
+        ],
+        "added": [],
+        "removed": []
+       }
+      }
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d1",
+       "base": 0,
+       "data": {
+        "kind": "resolution",
+        "conclusion": "conditional",
+        "reason": "先做第一期",
+        "memo": "w2"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d2",
+       "base": 0,
+       "data": {
+        "kind": "outcome",
+        "about": "d1",
+        "reason": "订单晚了一年",
+        "cause": "judgement",
+        "lesson": "意向书不算订单"
+       }
+      }
+     ]
+    }
+   ]
   }
  ]
 }

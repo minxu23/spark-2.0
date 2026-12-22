@@ -5,13 +5,14 @@ import json
 import re
 import zipfile
 
+from . import investment_review as review
 from . import investment_rules as rules
 from .investment_rules import Refused, bad, need
 from .workspace import Workspace, emit, fingerprint, require, string, uid
 
 OPERATIONS = tuple("investment_" + name for name in (
     "list", "create", "get", "history", "write", "project_save", "members", "material_add", "material_read",
-    "material_save", "material_withdraw", "context", "track", "today", "mark", "export", "orphans"))
+    "material_save", "material_withdraw", "context", "track", "today", "mark", "export", "lessons", "orphans"))
 
 # `seq` in investment_projects belongs to the project's own details, `rev` counts every write in it.
 SCHEMA = """
@@ -32,7 +33,7 @@ CREATE TABLE IF NOT EXISTS investment_materials(
   resource TEXT NOT NULL, source_rev INTEGER NOT NULL, digest TEXT NOT NULL, title TEXT NOT NULL,
   origin TEXT NOT NULL, published TEXT NOT NULL, added INTEGER NOT NULL,
   model TEXT NOT NULL, export INTEGER NOT NULL, withdrawn INTEGER NOT NULL DEFAULT 0,
-  seq INTEGER NOT NULL, file TEXT NOT NULL DEFAULT '', PRIMARY KEY(project, id));
+  seq INTEGER NOT NULL, file TEXT NOT NULL DEFAULT '', viewers TEXT NOT NULL DEFAULT '', PRIMARY KEY(project, id));
 CREATE TABLE IF NOT EXISTS investment_texts(
   project TEXT NOT NULL, digest TEXT NOT NULL, body TEXT NOT NULL, summary TEXT NOT NULL,
   PRIMARY KEY(project, digest));
@@ -60,12 +61,20 @@ PAGE_BYTES = 4 * 1024 * 1024
 DUTIES = {"sponsor", "researcher", "reviewer", "recorder"}
 LEVELS = {"none": 0, "local": 1, "external": 2}
 # What Today needs. Loading only this keeps it fast with many projects.
-AGENDA = ("thesis", "condition", "task", "event", "decision", "signal", "promise", "variance")
+AGENDA = ("thesis", "condition", "task", "event", "decision", "signal", "promise", "variance", "round", "opinion")
+UNSEEN = "存在你无权查看的材料"
+
+
+def initialize(c):
+    """Databases of stage 19A have no column for who may see a material."""
+    if "viewers" not in {row[1] for row in c.execute("PRAGMA table_info(investment_materials)")}:
+        c.execute("ALTER TABLE investment_materials ADD COLUMN viewers TEXT NOT NULL DEFAULT ''")
 
 
 def capabilities(available, mode):
     # `analysis` covers what stage 19B added: valuations, expectations, plans, promises and investigations.
-    return dict(version=1, projects=available, analysis=available, participants=available and mode == "team", tracking=available)
+    # `review` covers stage 19C: rounds, opinions, memos, who may see a material, and lessons across projects.
+    return dict(version=1, projects=available, analysis=available, review=available, participants=available and mode == "team", tracking=available)
 
 
 def limit(ok):
@@ -136,7 +145,91 @@ def material(row):
     value.update(sourceRev=value.pop("source_rev"), export=bool(value["export"]))
     if not value["file"]:
         del value["file"]
+    viewers = value.pop("viewers")
+    if viewers:
+        value["viewers"] = json.loads(viewers)
     return value
+
+
+class View:
+    """One participant's view of a project. Sealed opinions and materials they may not see are gone from it, and records
+    that repeat something of such a material lose that part. Everything a project sends out goes through here."""
+
+    def __init__(self, full, me, now):
+        self.full, self.me, self.now = full, me, now
+        self.target = full.viewed(me, now)
+        self.restricted = set(full.materials) - set(self.target.materials)
+        self.locked = set(self.target.locked_figures()) if self.restricted else set()
+
+    def record(self, item):
+        """The version as this person may see it, or None."""
+        if not self.full.shown(item, self.me, self.now):
+            return None
+        if not self.restricted or item["data"] is None:
+            return item
+        data = self._veil(item, without_figures(self.target, item, self.locked))
+        return None if data is None else item if data == item["data"] else dict(item, data=data)
+
+    def _veil(self, item, value):
+        kind, hidden = item["type"], self.restricted
+        drop = lambda source, *names: {key: field for key, field in source.items() if key not in names}
+        if kind == "evidence" and value["material"] in hidden:
+            return drop(value, "note", "subject", "origin")
+        if kind == "link" and any(version["data"] and version["data"]["material"] in hidden
+                                  for version in self.full.versions("evidence", value["evidence"])):
+            return drop(value, "note")
+        if kind == "observation" and item["id"] in self.locked:
+            return drop(value, "note", "correction", "feed")
+        if kind == "signal" and value.get("subjects"):
+            condition = self.target.record("condition", value["condition"])
+            known = set(self.target.subjects(condition)) if condition else set()
+            return dict(value, subjects=[name for name in value["subjects"] if name in known])
+        if kind == "suggestion" and value["material"] in hidden:
+            return None
+        if kind == "report" and hidden & {*value["materials"], value.get("material")}:
+            return dict(drop(value, "path", "document"), title=UNSEEN)
+        if kind == "opinion" and hidden & set(value.get("materials", ())):
+            return dict(value, points=[dict(point, text=UNSEEN) for point in value["points"]])
+        if kind == "finding" and value["text"] != item["data"]["text"]:
+            return dict(value, text=UNSEEN)
+        if kind == "investigation":
+            return dict(value, steps=[drop(step, "note") if hidden & set(step.get("materials", ())) else step for step in value["steps"]])
+        if "snapshot" in value:
+            kept = [entry for entry in value["snapshot"]["materials"] if entry[0] not in hidden]
+            return dict(value, snapshot=dict(value["snapshot"], materials=kept))
+        return value
+
+    def token(self):
+        """Changes whenever an earlier version looks different to this person, for example when a round opens."""
+        changed = [[item["type"], item["id"], item["rev"]] for versions in self.full.history.values() for item in versions
+                   if self.record(item) is not item]
+        return rules.digest(rules.compact(sorted(changed)))[:24] if changed else ""
+
+    def verify(self, changes):
+        """Refuses to overwrite what this person sees only in part, and to cite what they may not see."""
+        if not self.restricted or type(changes) is not list:
+            return
+        for change in changes:
+            if type(change) is not dict or not isinstance(change.get("type"), str) or not isinstance(change.get("id"), str):
+                continue
+            latest = self.full.record(change["type"], change["id"])
+            if latest and self.record(latest) is not latest:
+                raise Refused(403, "material_restricted", records=[change["type"] + ":" + change["id"]])
+            if change["type"] in rules.RECORD_TYPES and type(change.get("data")) is dict:
+                known = set(rules.validate(change["type"], sent(latest["data"])).materials) if latest else set()
+                unseen = (set(rules.validate(change["type"], change["data"]).materials) - known) & self.restricted
+                if unseen:
+                    raise Refused(400, "missing_reference", records=["material:" + key for key in sorted(unseen)])
+
+
+def sent(data):
+    return {key: value for key, value in data.items() if key not in rules.STAMPED}
+
+
+def is_restricted(c, project):
+    """Projects without opinions and restricted materials, which is most of them, look the same to everyone."""
+    return c.execute("""SELECT 1 FROM investment_records WHERE project=? AND type='opinion'
+                        UNION SELECT 1 FROM investment_materials WHERE project=? AND viewers!='' LIMIT 1""", (project, project)).fetchone() is not None
 
 
 def frozen(c, project, digest):
@@ -219,19 +312,29 @@ def page(rows, after):
 
 def get(c, me, data, now):
     """Returns every version after `since`, so that a client can also show history and changes offline."""
-    fields(data, ("id",), ("since", "after"))
+    fields(data, ("id",), ("since", "after", "view"))
     row = participant(c, me, data)
     since, after = data.get("since", 0), data.get("after", 0)
+    need(isinstance(data.get("view", ""), str), "view")
     need(type(since) is int and since >= 0, "since")
     need(type(after) is int and after >= 0, "after")
+    view = View(load(c, row), me, now) if is_restricted(c, row["id"]) else None
+    token = view.token() if view else ""
+    # Something older looks different now, so the client starts over.
+    reset = since > 0 and "view" in data and data["view"] != token
+    since = 0 if reset else since
     records, following = page(c.execute("SELECT * FROM investment_records WHERE project=? AND seq>? ORDER BY seq",
                                         (row["id"], max(since, after))), after)
-    result = dict(project=summary(c, row), records=records, next=following)
+    result = dict(project=summary(c, row), records=[item for item in map(view.record, records) if item] if view else records,
+                  next=following, view=token)
+    if reset:
+        result["reset"] = True
     if following is not None:
         return result
-    target = load(c, row)
+    view = view or View(load(c, row), me, now)
+    target = view.target
     result.update(members=participants(c, row["id"]), materials=materials(c, me, target), mark=mark_of(c, me, row["id"]),
-                  tracks=tracks(c, me, row["id"], now), updates=updates(c, row["id"]), **derived(target, now))
+                  tracks=tracks(c, me, row["id"], now), updates=updates(c, row["id"]), restricted=bool(view.restricted), **derived(target, now, me, view.full))
     return result
 
 
@@ -260,12 +363,13 @@ def original(c, me, item):
     return "same" if same else "changed"
 
 
-def derived(target, now):
-    """Computed for clients that don't carry the rules themselves."""
+def derived(target, now, me, full):
+    """Computed for clients that don't carry the rules themselves. Whether something is fulfilled or blocks a decision
+    is the same for everyone, so that comes from the full project."""
     conditions = {}
     for item in target.current("condition"):
         outcome, window, subjects = target.evaluate(item)
-        conditions[item["id"]] = dict(outcome=outcome, window=window, subjects=subjects, fulfilled=target.fulfilled(item))
+        conditions[item["id"]] = dict(outcome=outcome, window=window, subjects=subjects, fulfilled=full.fulfilled(full.record("condition", item["id"])))
     independent = {}
     for link in target.current("link"):
         aim = link["data"]["target"]
@@ -274,8 +378,9 @@ def derived(target, now):
             evidence = [item for _, item in target.evidence(aim["type"], aim["id"])]
             independent[name] = [len(evidence), len(target.sources(evidence))]
     today = rules.day(now, target.zone)
-    return dict(conditions=conditions, sources=independent, today=today, due=agenda(target, today),
-                blocking=[item["type"] + ":" + item["id"] for item in target.blocking()],
+    return dict(conditions=conditions, sources=independent, today=today, due=agenda(target, today, me),
+                reviews=review.reviews(full, now), memos={item["id"]: review.compiled(target, item) for item in target.current("memo")},
+                blocking=[item["type"] + ":" + item["id"] for item in full.blocking()],
                 locked=target.locked_figures(), analysis=dict(
                     previews={item["id"]: target.compare(item) for item in target.current("preview")}, plan=target.plan(),
                     outdated=[item["id"] for item in target.current("calculation") if target.outdated(item)],
@@ -283,19 +388,21 @@ def derived(target, now):
                             for item in versions if target.sealed(item)]))
 
 
-def agenda(target, today):
+def agenda(target, today, me):
     return [dict(key=item["key"], date=item["date"], type=item["record"]["type"], id=item["record"]["id"])
-            for item in target.due(today)]
+            for item in target.due(today, me)]
 
 
-def history(c, me, data):
+def history(c, me, data, now):
     fields(data, ("id",), ("type", "record", "at", "after"))
     row = participant(c, me, data)
+    view = View(load(c, row), me, now) if is_restricted(c, row["id"]) else None
+    seen = lambda items: [item for item in map(view.record, items) if item] if view else items
     if "at" not in data:
         need(data.get("type") in rules.RECORD_TYPES, "type")
         found = c.execute("SELECT * FROM investment_records WHERE project=? AND type=? AND id=? ORDER BY rev",
                           (row["id"], data["type"], string(data, "record")))
-        return dict(records=[record(item) for item in found])
+        return dict(records=seen([record(item) for item in found]))
     moment, after = data["at"], data.get("after", 0)
     need(type(moment) is int and 0 <= moment < 1 << 40, "at")
     need(type(after) is int and after >= 0, "after")
@@ -303,9 +410,10 @@ def history(c, me, data):
         SELECT type,id,MAX(rev) AS rev FROM investment_records WHERE project=? AND at<=? GROUP BY type,id) last
         ON r.type=last.type AND r.id=last.id AND r.rev=last.rev
         WHERE r.project=? AND r.data IS NOT NULL AND r.seq>? ORDER BY r.seq""", (row["id"], moment, row["id"], after)), after)
-    result = dict(records=records, next=following)
+    result = dict(records=seen(records), next=following)
     if following is None:
-        known = [material(item) for item in c.execute("SELECT * FROM investment_materials WHERE project=? ORDER BY published,id", (row["id"],))]
+        known = [material(item) for item in c.execute("SELECT * FROM investment_materials WHERE project=? ORDER BY published,id", (row["id"],))
+                 if not view or item["id"] not in view.restricted]
         day = rules.day(moment, json.loads(row["data"])["timezone"])
         result.update(materials=[item for item in known if item["added"] <= moment],
                       late=[item for item in known if item["added"] > moment and "" < item["published"][:10] <= day])
@@ -411,12 +519,18 @@ def orphans(c, me, role, data, now, mode):
 def write(c, me, data, now, mode):
     """Stores records, and the material they quote when it is new to the project, as one write."""
     fields(data, ("id", "request"), ("changes", "material"))
-    row = participant(c, me, data, edit=True)
+    row = participant(c, me, data)
+    if row["access"] == "read":
+        # A reviewer needs no other rights to write an opinion.
+        require("material" not in data and only_opinions(c, row, me, data.get("changes")), 403, "read_only")
+    require(not readonly(c, row), 409, "project_readonly")
 
     def work():
         require(row["state"] == "active", 409, "archived")
         need("changes" in data or "material" in data, "changes")
         target = load(c, row)
+        if is_restricted(c, row["id"]):
+            View(target, me, now).verify(data.get("changes"))
         used = add_material(c, me, row, target, data["material"], now, mode) if "material" in data else None
         records = []
         if "changes" in data:
@@ -434,6 +548,21 @@ def write(c, me, data, now, mode):
             result["material"] = used
         return result
     return once(c, me, "write", data, work)
+
+
+def only_opinions(c, row, me, changes):
+    """True for opinions of a person in rounds that name them as a reviewer."""
+    if type(changes) is not list or not changes:
+        return False
+    target = load(c, row, ("round", "opinion"))
+    for change in changes:
+        if type(change) is not dict or change.get("type") != "opinion" or not isinstance(change.get("id"), str):
+            return False
+        value = change.get("data") or (target.record("opinion", change["id"]) or {}).get("data")
+        found = target.record("round", value["round"]) if type(value) is dict and isinstance(value.get("round"), str) else None
+        if "model" in (value or ()) or not found or all(item["member"] != me for item in found["data"]["reviewers"]):
+            return False
+    return True
 
 
 def resolutions(target, people, me, changes):
@@ -455,8 +584,9 @@ def resolutions(target, people, me, changes):
 
 def add_material(c, me, row, target, data, now, mode):
     need(type(data) is dict, "material")
-    fields(data, ("id",), ("source", "text", "summary", "kind", "title", "origin", "published", "file", "model", "export"))
+    fields(data, ("id",), ("source", "text", "summary", "kind", "title", "origin", "published", "file", "model", "export", "viewers"))
     need(rules.is_id(data["id"]), "material")
+    viewers = audience(c, row, data, mode)
     value = from_source(c, me, data, now) if "source" in data else from_text(data)
     text = value.pop("text")
     need(rules.has_text(text), "text")
@@ -470,7 +600,8 @@ def add_material(c, me, row, target, data, now, mode):
     if rules.closed(value["origin"]):
         model = "none"
     kept = [item for item in target.materials.values() if not item["withdrawn"]]
-    same = next((item for item in kept if item["digest"] == digest and item["resource"] == resource), None)
+    same = next((item for item in kept if item["digest"] == digest and item["resource"] == resource
+                 and item.get("viewers", []) == viewers and target.allowed(item["id"], me)), None)
     if same:
         if rules.closed(value["origin"]) and not rules.closed(same["origin"]):
             # The same text, now known to come from a closed site. The stricter of the two holds.
@@ -488,19 +619,29 @@ def add_material(c, me, row, target, data, now, mode):
         body, _, brief = text.partition(rules.SEPARATOR)
         c.execute("INSERT INTO investment_texts VALUES(?,?,?,?)", (row["id"], digest, body, brief))
     target.seq += 1
-    c.execute("INSERT INTO investment_materials VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?)", (
+    c.execute("INSERT INTO investment_materials VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)", (
         row["id"], data["id"], me, value["kind"], resource, value["rev"], digest, value["title"], value["origin"],
-        value["published"], now, model, data.get("export", False), target.seq, value["file"]))
+        value["published"], now, model, data.get("export", False), target.seq, value["file"], json.dumps(viewers) if viewers else ""))
     target.materials[data["id"]] = material(c.execute(
         "SELECT * FROM investment_materials WHERE project=? AND id=?", (row["id"], data["id"])).fetchone())
     return data["id"]
+
+
+def audience(c, row, data, mode):
+    """The participants who may see a material besides its owner and the lead. Empty means everyone."""
+    value = data.get("viewers", [])
+    need(type(value) is list and all(isinstance(item, str) for item in value) and len(set(value)) == len(value), "viewers")
+    if value:
+        need(mode == "team" and row["kind"] == "enterprise", "viewers")
+        need(set(value) <= {item["member"] for item in participants(c, row["id"])}, "viewers")
+    return sorted(value)
 
 
 def from_source(c, me, data, now):
     """Copies the caller's own document or programme, so the client never uploads it again."""
     from . import reading
     source = data["source"]
-    fields(data, ("id", "source"), ("model", "export"))
+    fields(data, ("id", "source"), ("model", "export", "viewers"))
     need(type(source) is dict and set(source) == {"kind", "id", "rev"}, "source")
     c.create_function("doc_hash", 1, fingerprint)
     c.create_function("has_text", 1, reading.has_text)
@@ -531,7 +672,7 @@ def clean_title(title):
 
 def from_text(data):
     """Text the client extracted or the person typed. The service can't compare it with an original."""
-    fields(data, ("id", "text", "title", "kind"), ("summary", "origin", "published", "file", "model", "export"))
+    fields(data, ("id", "text", "title", "kind"), ("summary", "origin", "published", "file", "model", "export", "viewers"))
     need(data["kind"] in ("manual", "pdf", "document", "transcript"), "kind")
     for key in ("text", "title", "summary", "origin", "published", "file"):
         need(isinstance(data.get(key, ""), str), key)
@@ -553,17 +694,21 @@ def material_read(c, me, data):
     fields(data, ("id", "material"))
     row = participant(c, me, data)
     item = one_material(c, row["id"], data)
-    require(load(c, row, ("report",)).readable(item["id"]), 404, "material_withdrawn")
+    target = load(c, row, ("report",))
+    require(target.allowed(item["id"], me), 404, "not_found")
+    require(target.readable(item["id"]), 404, "material_withdrawn")
     text = c.execute("SELECT body,summary FROM investment_texts WHERE project=? AND digest=?", (row["id"], item["digest"])).fetchone()
     return dict(material(item), body=text["body"], summary=text["summary"])
 
 
-def material_save(c, me, data, now):
-    """Only the person who put a material in decides about models and export."""
-    fields(data, ("id", "material", "request", "model", "export"))
+def material_save(c, me, data, now, mode):
+    """Only the person who put a material in decides about models, export and who may see it."""
+    fields(data, ("id", "material", "request", "model", "export"), ("viewers",))
     row = participant(c, me, data, edit=True)
     item = one_material(c, row["id"], data)
+    visible(c, row, me, item)
     require(item["owner"] == me, 403, "not_owner")
+    viewers = audience(c, row, data, mode) if "viewers" in data else json.loads(item["viewers"] or "[]")
     need(isinstance(data["model"], str) and data["model"] in LEVELS, "model")
     need(type(data["export"]) is bool, "export")
     require(data["model"] == "none" or not rules.closed(item["origin"]), 409, "source_closed")
@@ -572,12 +717,17 @@ def material_save(c, me, data, now):
         require(not item["withdrawn"], 404, "material_withdrawn")
         require(row["state"] == "active", 409, "archived")
         rev = row["rev"] + 1
-        c.execute("UPDATE investment_materials SET model=?,export=?,seq=? WHERE project=? AND id=?",
-                  (data["model"], data["export"], rev, row["id"], item["id"]))
+        c.execute("UPDATE investment_materials SET model=?,export=?,viewers=?,seq=? WHERE project=? AND id=?",
+                  (data["model"], data["export"], json.dumps(viewers) if viewers else "", rev, row["id"], item["id"]))
         advance(c, row["id"], rev, now)
         emit(c, me, "investment_material_save", fingerprint(row["id"]), at=now)
         return dict(id=row["id"], rev=rev)
     return once(c, me, "material_save", data, work)
+
+
+def visible(c, row, me, item):
+    """Someone who may not see a material gets the same answer as for one that doesn't exist."""
+    require(load(c, row, ("report",)).allowed(item["id"], me), 404, "not_found")
 
 
 def material_withdraw(c, me, data, now):
@@ -585,6 +735,7 @@ def material_withdraw(c, me, data, now):
     fields(data, ("id", "material", "request"), ("confirm",))
     row = participant(c, me, data)
     item = one_material(c, row["id"], data)
+    visible(c, row, me, item)
     require(item["owner"] == me or row["access"] == "lead", 403, "not_owner")
     need(type(data.get("confirm", False)) is bool, "confirm")
     if not data.get("confirm"):
@@ -629,7 +780,7 @@ def context(c, me, data):
     items, excluded = [], []
     for key in keys:
         item = target.materials.get(key)
-        if item is None:
+        if item is None or not target.allowed(key, me):
             excluded.append(dict(id=key, reason="missing"))
         elif not target.readable(key):
             excluded.append(dict(id=key, reason="withdrawn"))
@@ -766,6 +917,7 @@ def today(c, me, data, now):
     items = []
     for row in rows[:50]:
         target, value = load(c, row, AGENDA), mark_of(c, me, row["id"])
+        view = View(load(c, row), me, now) if any(not target.allowed(key, me) for key in target.materials) else None
         day = rules.day(now, target.zone)
 
         def shown(key):
@@ -774,10 +926,11 @@ def today(c, me, data, now):
         signals = []
         for item in target.open_signals():
             condition = target.record("condition", item["data"]["condition"])
+            item = view.record(item) if view else item
             if condition and shown("signal:" + item["id"]):
                 signals.append(dict(id=item["id"], at=item["at"], text=condition["data"]["text"], **{
                     key: item["data"][key] for key in ("condition", "result", "periods", "window", "corrected")}))
-        due = [dict(item, label=label(target.record(item["type"], item["id"]))) for item in agenda(target, day) if shown(item["key"])]
+        due = [dict(item, label=label(target.record(item["type"], item["id"]))) for item in agenda(target, day, me) if shown(item["key"])]
         fresh = [item for item in updates(c, row["id"]) if item["seq"] > value["seen"]]
         gaps = [item for item in tracks(c, me, row["id"], now) if item["gap"]]
         items.append(dict(id=row["id"], name=json.loads(row["data"])["name"], kind=row["kind"], rev=row["rev"], today=day,
@@ -798,11 +951,14 @@ def export(c, me, data, now):
     """The archive has the layout of a local project folder, so it can be put into a library."""
     fields(data, ("id",), ("confirm",))
     row = participant(c, me, data)
-    target = load(c, row)
+    view = View(load(c, row), me, now)
+    target = view.target
     need(type(data.get("confirm", False)) is bool, "confirm")
     allowed = [key for key in target.materials if target.readable(key) and exportable(target, key)]
     excluded = [dict(id=key, title=item["title"], reason="withdrawn" if not target.readable(key) else "not_allowed")
                 for key, item in target.materials.items() if key not in allowed]
+    if view.restricted:
+        excluded.append(dict(id="", title=UNSEEN, reason="restricted"))
     if not data.get("confirm"):
         return dict(confirmed=False, records=len(target.everything()), materials=len(allowed), excluded=excluded)
     mine = lambda who: "local" if who == me else who
@@ -810,19 +966,25 @@ def export(c, me, data, now):
     lines = [dict(at=row["created"], items=[dict(project=details)])]
     for item in target.materials.values():
         shown = dict(item, owner=mine(item["owner"]))
+        shown.pop("viewers", None)
         if item["id"] not in allowed:
             shown["withdrawn"] = item["withdrawn"] or now
         lines.append(dict(at=item["added"], items=[dict(material=shown)]))
     locked = set(target.locked_figures())
     for item in sorted((version for versions in target.history.values() for version in versions), key=lambda value: value["seq"]):
+        item = view.record(item)
+        if item is None:
+            continue
         value = without_figures(target, item, locked)
         if value and "owner" in value:
             value = dict(value, owner=mine(value["owner"]))
+        if value and "reviewers" in value:
+            value = dict(value, reviewers=[dict(person, member=mine(person["member"])) for person in value["reviewers"]])
         lines.append(dict(at=item["at"], items=[dict(record=dict(item, author=mine(item["author"]), data=value))]))
     folder = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", details["data"]["name"]).strip(". ")[:60] + "_" + row["id"][:8]
     note = "\n".join(["# " + details["data"]["name"], "", "把整个文件夹放进资料库的「研究项目」目录，就能在 Mac 上打开。", "",
                       "未包含正文的材料：" if excluded else "全部材料的正文都已包含。"]
-                     + [f"- {item['title']}（{'已撤回' if item['reason'] == 'withdrawn' else '不允许导出'}）" for item in excluded]) + "\n"
+                     + ["- " + item["title"] + {"withdrawn": "（已撤回）", "not_allowed": "（不允许导出）"}.get(item["reason"], "") for item in excluded]) + "\n"
     contents = {"项目.jsonl": "".join(rules.compact(dict(line, version=1, id=f"{row['id']}-{index}")) + "\n" for index, line in enumerate(lines)),
                 "说明.md": note}
     for key in allowed:
@@ -851,9 +1013,44 @@ def without_figures(target, item, locked):
         return {key: field for key, field in value.items() if key != "result"}
     if kind == "finding" and target.hidden(item):
         return dict(value, text="材料已撤回")
+    if kind == "opinion" and target.muted(item):
+        return dict(value, points=[dict(point, text="材料已撤回") for point in value["points"]])
     if kind == "suggestion" and "value" in value["proposal"] and not target.readable(value["material"]):
         return dict(value, proposal={key: field for key, field in value["proposal"].items() if key != "value"})
     return value
+
+
+# Across projects
+
+def lessons(c, me, data):
+    """How decisions turned out and why results differed, in every project of this person."""
+    fields(data, (), ("after",))
+    after = data.get("after", "")
+    need(isinstance(after, str), "after")
+    rows = c.execute("""SELECT p.*,m.access FROM investment_projects p JOIN investment_members m ON m.project=p.id
+                        WHERE m.member=? AND p.id>? ORDER BY p.id LIMIT 51""", (me, after)).fetchall()
+    items = []
+    for row in rows[:50]:
+        target = load(c, row, ("decision", "variance", "metric"))
+        found = [dict(record=item, about=answered(target, item)) for item in target.current("decision") if item["data"]["kind"] == "outcome"]
+        for item in target.current("variance"):
+            metric = target.record("metric", item["data"]["metric"])
+            found.append(dict(record=item, about=metric["data"]["name"] if metric else ""))
+        if found:
+            details = json.loads(row["data"])
+            items.append(dict(id=row["id"], name=details["name"], kind=row["kind"], state=row["state"], timezone=details["timezone"],
+                              found=[dict(entry, record={key: value if key != "data" else sent(value) for key, value in entry["record"].items()})
+                                     for entry in found]))
+    return dict(items=items, next=rows[49]["id"] if len(rows) > 50 else None)
+
+
+def answered(target, outcome):
+    """The reason of the decision that an outcome looks back on, through corrections of it."""
+    item, seen = target.record("decision", outcome["data"]["about"]), set()
+    while item and item["data"]["kind"] == "correction" and item["id"] not in seen:
+        seen.add(item["id"])
+        item = target.record("decision", item["data"]["about"])
+    return item["data"]["reason"] if item else ""
 
 
 def exportable(target, key):
@@ -870,7 +1067,7 @@ def call(c, op, user, data, now, mode):
     if name == "get":
         return get(c, me, data, now)
     if name == "history":
-        return history(c, me, data)
+        return history(c, me, data, now)
     if name == "write":
         return write(c, me, data, now, mode)
     if name == "material_add":
@@ -883,7 +1080,7 @@ def call(c, op, user, data, now, mode):
     if name == "material_read":
         return material_read(c, me, data)
     if name == "material_save":
-        return material_save(c, me, data, now)
+        return material_save(c, me, data, now, mode)
     if name == "material_withdraw":
         return material_withdraw(c, me, data, now)
     if name == "context":
@@ -896,4 +1093,6 @@ def call(c, op, user, data, now, mode):
         return mark(c, me, data, now)
     if name == "export":
         return export(c, me, data, now)
+    if name == "lessons":
+        return lessons(c, me, data)
     return orphans(c, me, user["role"], data, now, mode)

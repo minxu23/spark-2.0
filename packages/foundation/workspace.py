@@ -148,6 +148,7 @@ class Workspace:
                 public_sources.initialize(c)
                 public_marks.initialize(c)
             devices.initialize(c)
+            investment.initialize(c)
             self.record_guest_expirations(c, int(time.time()))
 
     @staticmethod

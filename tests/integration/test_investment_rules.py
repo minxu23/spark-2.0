@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from packages.foundation import investment_analysis as analysis
+from packages.foundation import investment_review as review
 from packages.foundation import investment_rules as rules
 from packages.foundation.workspace import Problem
 
@@ -62,7 +63,7 @@ class InvestmentRules(unittest.TestCase):
                                                     origin=item.get("origin", ""), withdrawn=0, model="local")
                 target.seq += 1
             for number, step in enumerate(scenario["steps"], 1):
-                now += 1
+                now = step.get("now", now + 1)
                 with self.subTest(scenario["name"], step=number):
                     opened, author = target.open_signals(), step.get("author", "m1")
                     if "withdraw" in step:
@@ -101,13 +102,21 @@ class InvestmentRules(unittest.TestCase):
                     for key, rev in step.get("snapshot", {}).items():
                         snapshot = target.current("decision")[-1]["data"]["snapshot"]["records"]
                         self.assertIn([*key.split(":"), rev], snapshot)
-                    self.check_analysis(target, step)
+                    self.check_analysis(target, step, now)
 
-    def check_analysis(self, target, step):
+    def check_analysis(self, target, step, now):
         for key, rows in step.get("compare", {}).items():
             self.assertEqual(target.compare(target.record("preview", key)), rows)
         if "plan" in step:
             self.assertEqual(target.plan(), step["plan"])
+        if "reviews" in step:
+            self.assertEqual(review.reviews(target, now), step["reviews"])
+        for key, parts in step.get("memo", {}).items():
+            self.assertEqual(review.compiled(target, target.record("memo", key)), parts)
+        for viewer, opinions in step.get("views", {}).items():
+            self.assertEqual([f"{item['id']}@{item['rev']}" for item in target.viewed(viewer, now).current("opinion")], opinions, viewer)
+        if "muted" in step:
+            self.assertEqual([item["id"] for item in target.current("opinion") if target.muted(item)], step["muted"])
         for key, result in step.get("results", {}).items():
             self.assertEqual(target.record("calculation", key)["data"]["result"], result)
         if "hidden" in step:
