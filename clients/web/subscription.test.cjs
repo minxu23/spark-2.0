@@ -1104,6 +1104,7 @@ test("重开待保存草稿时迟到的授权响应无法带回旧会话草稿",
   await app.click("close");
   delayReader = true;
   await app.click("document", "shared");
+  app.confirmWith(() => true);
   await app.fire(app.$("disconnect"), "click");
   delayReader = false;
   await app.connect();
@@ -1194,6 +1195,9 @@ test("断开清除草稿和延迟中的旧阅读响应，重连后只显示当�
   await app.click("close");
   delayed = true;
   await app.click("document", "doc");
+  await app.fire(app.$("disconnect"), "click");
+  assert.match(app.$("dialog").textContent, /正在打开资料/);
+  app.confirmWith(() => true);
   await app.fire(app.$("disconnect"), "click");
   assert.equal(app.$("dialog").textContent, "");
   assert.equal(app.$("main-list").textContent, "");
@@ -2259,7 +2263,7 @@ test("第16阶段：个人状态独立版本，重试沿用请求，进度与标
   assert.deepEqual(clear.remove, ["tags", "remark"]);
 });
 
-test("第16阶段：个人状态冲突回读最新值，换号时拒绝写入", async () => {
+test("第16阶段：个人状态冲突回读最新值并保留本地修改，换号时拒绝写入", async () => {
   const { app, state, open, save } = personalReader();
   await open();
   app.$("reader-personal-remark").value = "过期的编辑";
@@ -2267,7 +2271,8 @@ test("第16阶段：个人状态冲突回读最新值，换号时拒绝写入", 
   state.version++;
   state.fields.remark = "另一端已保存";
   await save();
-  assert.equal(app.$("reader-personal-remark").value, "另一端已保存");
+  assert.equal(app.$("reader-personal-remark").value, "过期的编辑");
+  assert.match(app.$("reader-personal-conflicts").textContent, /另一端的备注：另一端已保存/);
   assert.match(app.$("reader-personal-status").textContent, /最新版/);
   assert.equal(callsFor(app, "personal_patch").length, 1);
   app.$("reader-personal-remark").value = "不应发送";
@@ -2275,6 +2280,154 @@ test("第16阶段：个人状态冲突回读最新值，换号时拒绝写入", 
   await save();
   assert.equal(callsFor(app, "personal_patch").length, 1);
   assert.equal(app.$("dialog").textContent, "");
+});
+
+async function editRemark(app, value) {
+  app.$("reader-personal-remark").value = value;
+  await app.fire(app.$("reader-personal-remark"), "input");
+}
+
+function warnsOnLeave(app) {
+  const window = app.document.defaultView;
+  const event = new window.Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+test("返回列表时自动保存个人状态", async () => {
+  const { app, state, open } = personalReader();
+  await open();
+  assert.equal(warnsOnLeave(app), false);
+  app.$("reader-personal-starred").checked = true;
+  await editRemark(app, "返回前的备注");
+  assert.equal(warnsOnLeave(app), true);
+  await app.click("close");
+  await app.settle();
+  assert.equal(app.$("dialog").open, false);
+  assert.equal(state.fields.starred, true);
+  assert.equal(state.fields.remark, "返回前的备注");
+  assert.equal(warnsOnLeave(app), false);
+});
+
+test("返回时保存失败会提示，再次返回可离开，重开恢复修改并列出另一端的改动", async () => {
+  const { app, state, open, save } = personalReader();
+  await open();
+  await editRemark(app, "离线写的备注");
+  state.writeError = 503;
+  await app.click("close");
+  assert.equal(app.$("dialog").open, true);
+  assert.match(app.$("dialog").textContent, /尚未保存/);
+  await app.click("close");
+  assert.equal(app.$("dialog").open, false);
+  assert.equal(warnsOnLeave(app), true);
+  state.writeError = null;
+  state.version++;
+  state.fields = { remark: "另一端的备注", starred: true };
+  await app.click("document", state.item.id);
+  assert.equal(app.$("reader-personal-remark").value, "离线写的备注");
+  assert.equal(app.$("reader-personal-starred").checked, true);
+  assert.match(app.$("reader-personal-conflicts").textContent, /另一端的备注/);
+  await save();
+  assert.deepEqual(callsFor(app, "personal_patch").at(-1).set, { remark: "离线写的备注" });
+  assert.equal(app.$("reader-personal-conflicts"), null);
+  assert.equal(warnsOnLeave(app), false);
+});
+
+test("撤权后清除未保存的个人状态", async () => {
+  const { app, state, open } = personalReader();
+  await open();
+  await editRemark(app, "撤权后应清空");
+  state.writeError = 403;
+  await app.click("close");
+  assert.doesNotMatch(app.$("dialog").innerHTML, /撤权后应清空/);
+  assert.equal(warnsOnLeave(app), false);
+});
+
+test("断网不退出登录，恢复后提示消失，会话失效仍立即清空", async () => {
+  let mode;
+  const app = page(fixture(), op => {
+    if (op !== "capabilities") return;
+    if (mode === "offline") throw new Error("fixture offline");
+    if (mode) return { status: mode, body: { error: "fixture_error" } };
+  });
+  await app.connect();
+  for (mode of ["offline", 408, 429, 503]) {
+    await app.fire(app.document, "visibilitychange");
+    assert.equal(app.$("workspace").hidden, false);
+    assert.match(app.$("feedback").textContent, /连接中断/);
+  }
+  mode = null;
+  await app.fire(app.document, "visibilitychange");
+  assert.equal(app.$("feedback").textContent, "");
+  mode = 401;
+  await app.fire(app.document, "visibilitychange");
+  assert.equal(app.$("workspace").hidden, true);
+  assert.equal(app.$("main-list").textContent, "");
+});
+
+async function draftReview() {
+  const fixture = syncedReview();
+  await selectReview(fixture.app);
+  await writeDraft(fixture.app, "未保存的草稿");
+  return fixture;
+}
+async function writeDraft(app, value) {
+  app.$("review-draft").value = value;
+  await app.fire(app.$("review-draft"), "input");
+}
+
+test("复盘断网时保留选材和草稿，恢复后仍可保存", async () => {
+  const { app, state } = await draftReview();
+  const { doc } = state;
+  const continuity = state.continuity;
+  Object.defineProperty(state, "continuity", { configurable: true, get() { throw new Error("fixture offline"); } });
+  await app.click("review-save");
+  assert.equal(app.$("review-draft").value, "未保存的草稿");
+  assert.match(reviewText(app), /完整引用/);
+  assert.match(reviewText(app), /连接中断/);
+  assert.equal(warnsOnLeave(app), true);
+  Object.defineProperty(state, "continuity", { value: continuity });
+  await app.click("review-save");
+  assert.equal(callsFor(app, "review_save").at(-1).content.draft, "未保存的草稿");
+  assert.equal(callsFor(app, "review_save").at(-1).sources[0].rev, doc.rev);
+  assert.equal(warnsOnLeave(app), false);
+});
+
+test("增减选材保留标题和草稿", async () => {
+  const { app } = await draftReview();
+  await app.click("view", "shelf");
+  await app.click("document", "example");
+  await app.click("reader-pick", "0");
+  await app.click("close");
+  await openReview(app);
+  assert.equal(app.$("review-draft").value, "未保存的草稿");
+  await app.click("review-remove", "1");
+  await app.click("review-remove", "0");
+  assert.equal(app.$("review-draft").value, "未保存的草稿");
+  assert.match(reviewText(app), /重新选材后可保存/);
+});
+
+test("清空选材和断开连接前确认未保存的草稿", async () => {
+  const { app } = await draftReview();
+  await app.click("review-clear");
+  await app.fire(app.$("disconnect"), "click");
+  assert.equal(app.$("review-draft").value, "未保存的草稿");
+  assert.equal(app.$("workspace").hidden, false);
+  app.confirmWith(() => true);
+  await app.click("review-clear");
+  assert.equal(app.$("review-draft"), null);
+  assert.equal(warnsOnLeave(app), false);
+});
+
+test("来源改稿保留未保存的草稿，撤权则清除", async () => {
+  for (const denied of [false, true]) {
+    const { app, state } = await draftReview();
+    if (denied) state.denied = true;
+    else state.doc.rev++;
+    await app.click("review-build");
+    assert.doesNotMatch(reviewText(app), /完整引用/);
+    assert.equal(app.$("review-draft")?.value, denied ? undefined : "未保存的草稿");
+  }
 });
 
 test("第16阶段：迟到的个人状态跨身份丢弃，未知连续性版本保持阅读", async () => {
