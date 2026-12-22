@@ -839,6 +839,10 @@ globalThis.createInvestment = host => {
         return `项目信息刚在别处改过，现在的名称是「${existing.data.name}」。再次保存会用你的内容覆盖它。`;
       });
     });
+    // As on the Mac: due diligence ends in a resolution, the other listed topics in a diary.
+    if (!existing) $("inv-form").elements.topic.addEventListener("input", event => {
+      if (topics.includes(event.target.value)) $("inv-form").elements.kind.value = event.target.value === "尽职调查" ? "enterprise" : "security";
+    });
   }
 
   // Quoting
