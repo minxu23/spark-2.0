@@ -179,6 +179,7 @@ extension InvestmentProject {
     /// Confirmed by the person responsible, and for a count still backed by enough of the evidence that was confirmed.
     /// Later evidence doesn't replace what was lost. The person confirms again.
     public func isFulfilled(_ condition: InvestmentRecord) -> Bool {
+        if let fulfilled = told?.fulfilled { return fulfilled.contains(condition.id) }
         guard condition.data?["met"]?.flag == true else { return false }
         guard condition.text("kind") == "count" else { return true }
         let confirmed = lastSeq("condition", condition.id, fields: ["met", "metReason", "kind", "rule"])
@@ -321,7 +322,8 @@ extension InvestmentProject {
     }
 
     /// Computed when the project is read, so a computer that was off misses nothing.
-    public func due(on day: String) -> [Due] {
+    /// `viewer` is the person asking, who may still owe an opinion.
+    public func due(on day: String, viewer: String) -> [Due] {
         guard !info.archived else { return [] }
         var result: [Due] = []
         func add(_ record: InvestmentRecord, _ field: String) {
@@ -332,6 +334,11 @@ extension InvestmentProject {
         for item in current("event") where ["expected", "confirmed", "postponed"].contains(item.text("status")) { add(item, "date") }
         for item in current("promise") where ["open", "revised"].contains(item.text("status")) { add(item, "due") }
         for item in current("variance") { add(item, "due") }
+        // An opinion is asked for from the first day on, not only on the last.
+        for item in current("round") where item.data?["cancelled"] == nil && item.text("due") >= day {
+            if item.data?["reviewers"]?.array.contains(where: { $0.text("member") == viewer }) == true,
+               !submitted(item.id).contains(where: { $0.author == viewer }) { result.append(Due(record: item, date: item.text("due"))) }
+        }
         let reviewed = Set(current("decision").map { $0.text("about") })
         for item in current("decision") where !reviewed.contains(item.id) { add(item, "nextReview") }
         return result.sorted { ($0.date, $0.id) < ($1.date, $1.id) }

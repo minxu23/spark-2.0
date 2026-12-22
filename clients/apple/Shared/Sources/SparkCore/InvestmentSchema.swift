@@ -17,7 +17,7 @@ public enum InvestmentSchema {
     public static let recordTypes = Set((table["types"]?.fields ?? [:]).keys)
 
     /// Kept as first written, together with what was known then.
-    public static let finalTypes: Set = ["decision", "preview"]
+    public static let finalTypes: Set = ["decision", "preview", "memo"]
 
     /// A stored record without what the program added. Only this can be sent back.
     public static func sent(_ data: InvestmentValue) -> InvestmentValue { data.setting("snapshot", nil).setting("result", nil) }
@@ -175,6 +175,8 @@ public enum InvestmentSchema {
             try need((kind == "diary") == (data["action"] != nil), "action")
             try need((kind == "resolution") == (data["conclusion"] != nil), "conclusion")
             try need(["correction", "outcome"].contains(kind) == (data["about"] != nil), "about")
+            for field in ["cause", "lesson"] { try need(kind == "outcome" || data[field] == nil, field) }
+            try need(kind == "resolution" || data["memo"] == nil, "memo")
             if data.text("conclusion") == "diligence" { try need(!data.strings("tasks").isEmpty, "tasks") }
         case "expectation":
             if let low = decimal(data.text("low")), let high = decimal(data.text("high")) { try need(low <= high, "high") }
@@ -205,7 +207,34 @@ public enum InvestmentSchema {
             try need((data["material"] == nil) == (data["position"] == nil), "position")
             // A stated fact without a passage behind it is only a claim.
             try need(!["fact", "counter"].contains(data.text("kind")) || data["material"] != nil, "material")
+        case "round":
+            let members = (data["reviewers"]?.array ?? []).map { $0.text("member") }
+            try need(!members.isEmpty && Set(members).count == members.count, "reviewers")
+        case "point": try need((data["material"] == nil) == (data["position"] == nil), "position")
+        case "opinion": try opinion(data, path: path)
         default: break
+        }
+    }
+
+    private static func opinion(_ data: InvestmentValue, path: String) throws {
+        func need(_ ok: Bool, _ field: String) throws { guard ok else { throw bad(path + field) } }
+        let reply = data["to"] != nil, model = data["model"] != nil, submitted = data.text("state") == "submitted"
+        let points = data["points"]?.array ?? [], materials = data.strings("materials")
+        try need(reply == (data["point"] != nil), "point")
+        try need(reply == (data["reply"] != nil), "reply")
+        try need(reply != (data["role"] != nil), "role")
+        try need(!reply || data["stance"] == nil, "stance")
+        try need(!reply || submitted, "state")
+        // Only a model quotes materials directly. People cite evidence, which others can check and dispute.
+        try need(!(model && reply), "model")
+        try need(model == !materials.isEmpty, "materials")
+        try need(model || data["cost"] == nil, "cost")
+        try need(points.allSatisfy { $0["material"] == nil || materials.contains($0.text("material")) }, "points")
+        try need(!model || submitted, "state")
+        if reply { try need(points.count == 1 && !points[0].strings("evidence").isEmpty, "points") }
+        else if submitted {
+            try need(data["stance"] != nil, "stance")
+            try need(!points.isEmpty, "points")
         }
     }
 

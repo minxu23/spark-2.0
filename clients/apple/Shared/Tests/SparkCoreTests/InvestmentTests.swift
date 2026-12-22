@@ -104,7 +104,7 @@ struct InvestmentTests {
                     title: material.text("id"), origin: material.text("origin"), added: now, model: .local, seq: project.seq + 1))]))
             }
             for (index, step) in (scenario["steps"]?.array ?? []).enumerated() {
-                now += 1
+                now = step["now"]?.integer ?? now + 1
                 let name = Comment(rawValue: "\(scenario.text("name")) 第 \(index + 1) 步")
                 let open = project.openSignals.first?.id ?? ""
                 do {
@@ -177,6 +177,27 @@ struct InvestmentTests {
                 }
                 if let expected = step["sealed"] {
                     #expect(project.current("calculation").filter(project.isSealed).map(\.id) == expected.array.compactMap(\.string), name)
+                }
+                for (id, expected) in step["reviews"]?.fields ?? [:] {
+                    let expected: InvestmentRound = try Self.decode(expected)
+                    #expect(project.state(of: try #require(project.record("round", id)), at: now) == expected, name)
+                }
+                for (id, expected) in step["memo"]?.fields ?? [:] {
+                    let parts = project.parts(of: try #require(project.record("memo", id)))
+                    for (key, records) in ["options": parts.options, "valuations": parts.valuations, "assumptions": parts.assumptions,
+                                           "prerequisites": parts.prerequisites, "gaps": parts.gaps, "dissent": parts.dissent, "replies": parts.replies] {
+                        #expect(records.map { .list([.text($0.type), .text($0.id), .int($0.rev)]) } == expected[key]?.array, name)
+                    }
+                    #expect(parts.waiting.map(\.id) == expected.strings("waiting"), name)
+                    let changes: InvestmentMemoChanges? = try expected["changes"].map(Self.decode)
+                    #expect(parts.changes == changes, name)
+                }
+                for (viewer, expected) in step["views"]?.fields ?? [:] {
+                    let seen = project.current("opinion").filter { project.isVisible($0, to: viewer, at: now) }.map { "\($0.id)@\($0.rev)" }
+                    #expect(seen == expected.array.compactMap(\.string), name)
+                }
+                if let expected = step["muted"] {
+                    #expect(project.current("opinion").filter(project.isMuted).map(\.id) == expected.array.compactMap(\.string), name)
                 }
                 if let expected = step["outdated"] {
                     #expect(project.current("calculation").filter(project.isOutdated).map(\.id) == expected.array.compactMap(\.string), name)
@@ -278,8 +299,8 @@ struct InvestmentTests {
             InvestmentChange("event", "v1", ["title": "丙", "date": "2026-12-19", "status": "cancelled"])
         ], author: "m1", members: ["m1"], now: 10) { _ in nil }
         project.apply(InvestmentCommit(at: 10, items: records.map { .init(record: $0) }))
-        #expect(project.due(on: "2026-12-19").isEmpty)
-        #expect(project.due(on: "2026-12-23").map(\.record.id) == ["t1"])
+        #expect(project.due(on: "2026-12-19", viewer: "m1").isEmpty)
+        #expect(project.due(on: "2026-12-23", viewer: "m1").map(\.record.id) == ["t1"])
         #expect(project.upcoming(after: "2026-12-23").map(\.record.id) == ["k1"])
     }
 }
