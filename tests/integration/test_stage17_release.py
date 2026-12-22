@@ -78,7 +78,8 @@ class Stage17ReleaseTests(unittest.TestCase):
             self.write(self.project / package / "Package.swift", "// synthetic package\n")
             self.write(self.project / package / "Sources/Fixture.swift", "// synthetic source\n")
         for directory in ("clients/apple/Shared/Tests", "clients/apple/macOS/Tests",
-                          "clients/apple/macOS/LaunchAgents", "design/system"):
+                          "clients/apple/macOS/LaunchAgents", "clients/apple/macOS/DockTile",
+                          "design/system"):
             self.write(self.project / directory / "fixture.txt", "synthetic build input\n")
         for name in ("build-mac-demo.sh", "mac-icon.swift", "design.py", "check-mac-layout.py"):
             self.write(self.project / "tools" / name, "synthetic build tool input\n")

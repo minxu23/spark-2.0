@@ -36,6 +36,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
+<key>NSDockTilePlugIn</key><string>SparkDockTile.docktileplugin</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
@@ -49,6 +50,14 @@ agents="$app/Contents/Library/LaunchAgents"
 mkdir -p "$agents"
 cp "$package/LaunchAgents/local.spark2.refresh.plist" "$agents/"
 plutil -lint "$agents/local.spark2.refresh.plist"
+plugin="$app/Contents/PlugIns/SparkDockTile.docktileplugin"
+mkdir -p "$plugin/Contents/MacOS"
+cp "$package/DockTile/Info.plist" "$plugin/Contents/"
+plutil -lint "$plugin/Contents/Info.plist"
+xcrun swiftc -swift-version 5 -O -target "$(uname -m)-apple-macos15.0" -module-name SparkDockTile \
+    -emit-library -o "$plugin/Contents/MacOS/SparkDockTile" \
+    "$package/DockTile/SparkDockTile.swift" "$package/Sources/SparkMac/AppIcon.swift"
+codesign --force --sign - "$plugin"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 python3 "$project/tools/verify-baseline.py" finish "$app" "$snapshots/inputs.json"
