@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from servers.service import service
+from servers.service import rotate_owner, service
 
 PROJECT = Path(__file__).resolve().parents[2]
 
@@ -85,6 +85,24 @@ class CloudPackage(unittest.TestCase):
                 self.assertEqual([d["id"] for d in owner("search")["items"]], ["kept"])
             with service(previous, "cloud") as owner:
                 self.assertEqual(owner("read", id="late")["body"], "备份后")
+
+    def test_backup_with_a_replaced_owner_token_is_recognised(self):
+        data, backups = self.root / "data", self.root / "backups"
+        data.mkdir()
+        state = data / "state"
+        with (patch.multiple(self.manage, DATA=data, STATE=state), patch.object(self.manage, "own")):
+            with service(state, "cloud", initialize=True):
+                pass
+            saved = []
+            for _ in range(2):
+                saved.append(self.manage.backup(backups))
+                rotate_owner(state, "cloud")
+            self.assertFalse(self.manage.revives_retired_token(self.manage.swap_state(self.manage.backup(backups))))
+            for archive in saved:
+                self.assertTrue(self.manage.revives_retired_token(self.manage.swap_state(archive)))
+                rotate_owner(state, "cloud")
+                with service(state, "cloud") as owner:
+                    self.assertEqual(owner("capabilities")["role"], "owner")
 
     def test_data_from_a_newer_version_is_recognised(self):
         _, known = self.manage.check(self.unpacked)

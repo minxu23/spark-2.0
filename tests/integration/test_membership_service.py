@@ -12,8 +12,8 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-from packages.foundation.workspace import Problem, fingerprint
-from servers.service import Handler, service
+from packages.foundation.workspace import REJECTIONS_KEPT, Problem, Workspace, fingerprint
+from servers.service import Handler, rotate_owner, service
 from servers.transport import Listener
 
 
@@ -158,6 +158,87 @@ class MembershipService(unittest.TestCase):
         credential_file.write_text(original)
         with service(self.root, "team") as owner:
             self.assertEqual(owner("capabilities")["role"], "owner")
+
+    def test_owner_credential_is_replaced_only_on_the_host(self):
+        for mode in ("team", "cloud"):
+            with self.subTest(mode):
+                root = self.root / mode
+                with service(root, mode, initialize=True) as owner:
+                    old = owner.token
+                    call = owner.workspace.call
+                    member = call("join", owner("invite", role="member")["invitation"], {})
+                    device = call("redeem", owner("pair")["pairing"], {"label": "synthetic-device"})
+                    waiting = owner("invite", role="member")["invitation"]
+                    owner("put", id="kept", title="t", body="kept", base=0, request="1")
+                    with self.assertRaisesRegex(Problem, "member_only"):
+                        owner("rotate", next=secrets.token_urlsafe(32))
+                    with self.assertRaises(BlockingIOError):
+                        rotate_owner(root, mode)
+
+                rotate_owner(root, mode)
+                self.assertEqual((root / "owner.token").stat().st_mode & 0o777, 0o600)
+                self.assertFalse((root / "owner.token.next").exists())
+                with service(root, mode) as owner:
+                    call = owner.workspace.call
+                    self.assertNotEqual(owner.token, old)
+                    self.assertEqual(owner("read", id="kept")["body"], "kept")
+                    self.assertEqual(call("capabilities", member["token"], {})["member"], member["id"])
+                    for token, op in ((old, "capabilities"), (device["token"], "capabilities"), (waiting, "join")):
+                        with self.assertRaises(Problem) as error:
+                            call(op, token, {})
+                        self.assertEqual(error.exception.code, 403)
+                    # A retired owner credential can never be issued again.
+                    with self.assertRaisesRegex(Problem, "invalid_credential"):
+                        call("rotate", member["token"], {"next": old})
+                    self.assertIn(("owner", "rotate", "owner", "success"), [
+                        (e["actor"], e["action"], e["target"], e["result"]) for e in owner("audit")["events"]])
+
+    def test_interrupted_owner_rotation_keeps_one_working_credential(self):
+        with service(self.root, "cloud", initialize=True) as owner:
+            old = owner.token
+        with patch.object(Workspace, "rotate_owner", side_effect=OSError), self.assertRaises(OSError):
+            rotate_owner(self.root, "cloud")
+        with service(self.root, "cloud") as owner:
+            self.assertEqual(owner.token, old)
+        self.assertFalse((self.root / "owner.token.next").exists())
+
+        replacement = secrets.token_urlsafe(32)
+        (self.root / "owner.token.next").write_text(replacement)
+        (self.root / "owner.token.next").chmod(0o600)
+        Workspace(self.root / "service.sqlite", "cloud").rotate_owner(replacement)
+        with service(self.root, "cloud") as owner:
+            self.assertEqual(owner.token, replacement)
+        self.assertEqual((self.root / "owner.token").read_text(), replacement)
+
+    def test_rejected_codes_do_not_grow_the_audit_log(self):
+        with service(self.root, "cloud", initialize=True) as owner:
+            call = owner.workspace.call
+
+            def reject(op, token, **data):
+                with self.assertRaises(Problem):
+                    call(op, token, data)
+
+            used = owner("invite", role="member")["invitation"]
+            member = call("join", used, {})
+            reject("join", used)
+            with owner.workspace.transaction() as c:
+                # Rows written before this limit existed.
+                c.executemany("INSERT INTO audit(actor,action,target,at,result) VALUES('','join','',?,'denied')",
+                              [(n,) for n in range(5000)])
+                before = c.execute("SELECT count(*) FROM audit WHERE result='success'").fetchone()[0]
+            for n in range(REJECTIONS_KEPT + 20):
+                reject("join", f"guess-{n}")
+                reject("rotate", member["token"], next="short")
+            reject("redeem", "guess", label="synthetic-device")
+            with owner.workspace.transaction() as c:
+                rows = {tuple(row) for row in c.execute("""SELECT actor,action,target!='',count(*) FROM audit
+                                                           WHERE result!='success' GROUP BY 1,2,3""")}
+                after = c.execute("SELECT count(*) FROM audit WHERE result='success'").fetchone()[0]
+                oldest = c.execute("SELECT min(at) FROM audit WHERE action='join' AND target=''").fetchone()[0]
+            self.assertEqual(rows, {("", "join", 0, REJECTIONS_KEPT), ("", "join", 1, 1), ("", "redeem", 0, 1),
+                                    (member["id"], "rotate", 1, REJECTIONS_KEPT)})
+            self.assertEqual(after, before)
+            self.assertGreater(oldest, 5000)
 
     def test_team_revocation_and_recovery_across_service_restart(self):
         first = int(time.time())

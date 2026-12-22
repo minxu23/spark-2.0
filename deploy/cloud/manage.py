@@ -244,6 +244,26 @@ def inspect_state(directory):
         database.close()
 
 
+def replace_token():
+    """Give the stopped service a new owner token."""
+    as_service(sys.executable, "-B", "-m", "servers.cloud", "--state", STATE, "--rotate-owner",
+               cwd=CURRENT.resolve() / "runtime")
+
+
+def revives_retired_token(previous):
+    """Tell whether the restored data would accept an owner token that was replaced on this server."""
+    database = open_database(STATE)
+    try:
+        # Keep the full list, so that restoring yet another backup later is still recognised.
+        database.execute("ATTACH ? AS previous", (f"file:{previous}/service.sqlite?mode=ro",))
+        with database:
+            database.execute("INSERT OR IGNORE INTO retired_tokens SELECT token FROM previous.retired_tokens")
+        return bool(database.execute("""SELECT 1 FROM members WHERE role='owner'
+                                        AND token IN (SELECT token FROM retired_tokens)""").fetchone())
+    finally:
+        database.close()
+
+
 def backup(directory):
     need((STATE / "service.sqlite").is_file(), "没有可备份的数据。")
     if not directory.exists():
@@ -441,6 +461,19 @@ def token(args):
     print((STATE / "owner.token").read_text())
 
 
+def rotate_token(args):
+    systemctl("stop", "spark-cloud")
+    try:
+        replace_token()
+    finally:
+        start()
+    wait_ready(port(), CURRENT.resolve())
+    print("新的管理员令牌：")
+    token(args)
+    print("旧令牌已失效，管理员已配对的设备和所有未使用的邀请也已失效。成员的令牌不受影响。\n"
+          "如果旧令牌泄露过，请在 Mac 客户端的「成员与设备」中检查是否有不认识的成员。", file=sys.stderr)
+
+
 def add_member(args):
     owner = (STATE / "owner.token").read_text()
     invitation = call(port(), owner, "invite", role="member", seconds=300)["invitation"]
@@ -559,10 +592,17 @@ def restore(args):
     except BaseException:
         start()
         raise
-    start()
+    replaced = None
     try:
+        try:
+            replaced = revives_retired_token(previous)
+        except sqlite3.Error:
+            pass  # The previous data is missing or damaged, so its history is unknown.
+        if replaced:
+            replace_token()
+        start()
         wait_ready(port(), CURRENT.resolve())
-    except Failure:
+    except (Failure, subprocess.CalledProcessError):
         if previous.exists():
             systemctl("stop", "spark-cloud")
             STATE.rename(DATA / f"state.failed-{secrets.token_hex(4)}")
@@ -570,7 +610,11 @@ def restore(args):
             start()
             raise Failure("恢复后的服务没有正常启动，已换回原来的数据。") from None
         raise
-    print("已恢复。成员令牌以备份时的为准。")
+    print("已恢复。成员和他们的令牌以备份时的为准，备份之后移除的成员需要重新移除。")
+    if replaced:
+        print("备份里的管理员令牌已经作废，因此换成了新的。查看：sudo spark-cloud token")
+    elif replaced is None:
+        print("无法读取恢复前的数据，管理员令牌以备份时的为准。它若曾经泄露，请运行 sudo spark-cloud rotate-token")
     if previous.exists():
         print(f"恢复前的数据保留在 {previous}")
 
@@ -600,6 +644,7 @@ def main():
     command("check", lambda args: check(HERE), "校验安装包并用临时数据试运行")
     command("status", status, "查看版本和运行状态")
     command("token", token, "显示管理员令牌")
+    command("rotate-token", rotate_token, "更换管理员令牌，旧令牌立即失效", True)
     command("add-member", add_member, "新增成员并显示其访问令牌")
     sub = command("https", https, "配置 nginx 和 HTTPS 证书", True)
     sub.add_argument("--domain", required=True, help="已指向这台服务器的域名")
