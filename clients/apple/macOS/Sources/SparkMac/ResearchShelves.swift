@@ -138,6 +138,7 @@ private struct PaperLine:View {
             }.padding(.vertical,dense ? 11:18)
             Rectangle().fill(Theme.rule).frame(height:1)
         }.background(hover ? Theme.sidebar:Color.clear,in:.rect(cornerRadius:7)).onHover {hover=$0}
+            .contextMenu { ShelfFlags(ws:ws,x:x) }
     }
 }
 

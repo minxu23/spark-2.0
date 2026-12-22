@@ -29,7 +29,7 @@ import Foundation
 }
 
 @MainActor struct ServiceSync {
-    struct Outgoing: Sendable {
+    struct Outgoing: Equatable, Sendable {
         let id: String
         let title: String
         let body: String
