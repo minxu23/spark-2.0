@@ -455,9 +455,9 @@ class Stage18(unittest.TestCase):
         self.highlight(mine, 1)
         source = self.call("public_sources", self.owner)["sources"][0]
         self.call("public_source_remove", self.owner, id=key, revision=source["revision"])
-        self.assertFalse(self.call("public_marks", **mine)["listed"])
+        self.assertEqual(self.call("public_marks", **mine), dict(listed=False, counting=True, counts=[], notes=[]))
         # Consent can always be withdrawn.
-        self.call("public_count", count=False, **mine)
+        self.assertFalse(self.call("public_count", count=False, **mine)["counting"])
         self.assertEqual(self.rows("SELECT * FROM public_highlights"), [])
 
     def test_public_note_beside_the_article(self):

@@ -3038,3 +3038,20 @@ test("别人分享的文章不读取公开划线", async () => {
   assert.equal(sent(app, "public_marks").length, 0);
   assert.equal(app.$("reader-public").innerHTML, "");
 });
+
+test("文章移出公共目录后仍可退出人数统计", async () => {
+  const state = publicFixture({ publicMarks: true }), { app } = state;
+  let counting = true;
+  state.fail = (op, body) => {
+    if (op === "reader") return { kind: "doc", id: "d1", rev: 1, version: 1, owner: "me", title: "标题", section: "body", paragraph: 0,
+      body: "第一段", summary: "", marks: [] };
+    if (op === "public_count") counting = body.count;
+    return ["public_marks", "public_count"].includes(op) ? { listed: false, counting, counts: [], notes: [] } : null;
+  };
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", "d1");
+  await app.click("reader-public-count", "off");
+  assert.deepEqual(sent(app, "public_count"), [{ kind: "doc", id: "d1", count: false }]);
+  assert.equal(app.$("reader-public").innerHTML, "");
+});
