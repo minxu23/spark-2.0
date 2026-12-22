@@ -1,0 +1,40 @@
+[Unit]
+Description=Spark Cloud
+After=network-online.target
+Wants=network-online.target
+# 反复起不来时停下，不要无限重启。修好后运行 systemctl restart spark-cloud
+StartLimitIntervalSec=10min
+StartLimitBurst=10
+
+[Service]
+User=spark-cloud
+Group=spark-cloud
+EnvironmentFile=/etc/spark-cloud.env
+Environment=HOME=/var/lib/spark-cloud PYTHONUNBUFFERED=1
+WorkingDirectory=/opt/spark-cloud/current/runtime
+ExecStart=@PYTHON@ -m servers.cloud --state /var/lib/spark-cloud/state --port ${SPARK_PORT} --quota ${SPARK_QUOTA}
+# 服务收到 SIGINT 后会处理完正在进行的请求再退出
+KillSignal=SIGINT
+TimeoutStopSec=90
+Restart=on-failure
+RestartSec=3
+UMask=0077
+LimitNOFILE=4096
+StateDirectory=spark-cloud
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

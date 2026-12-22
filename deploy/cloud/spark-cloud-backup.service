@@ -1,0 +1,7 @@
+[Unit]
+Description=Spark Cloud backup
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/spark-cloud backup --keep-days 14
+UMask=0077

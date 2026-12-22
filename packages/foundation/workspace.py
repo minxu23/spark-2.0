@@ -10,6 +10,8 @@ from contextlib import contextmanager
 
 
 DEFAULT_QUOTA = 100
+# Anyone can cause rejected requests, so each kind keeps only its latest audit rows.
+REJECTIONS_KEPT = 200
 AUDITED_MEMBERSHIP = frozenset({
     "account_export", "account_delete_request", "account_delete_cancel",
     "invite", "invitations", "withdraw", "join", "revoke", "recover_member",
@@ -60,6 +62,16 @@ def check_revision(row, data):
 def emit(c, who, action, target, result="success", *, invitation_id=None, at=None):
     c.execute("INSERT INTO audit(actor,action,target,at,result,invitation_id) VALUES(?,?,?,?,?,?)",
               (who, action, target, int(time.time()) if at is None else at, result, invitation_id))
+
+
+def emit_rejection(c, who, action, target, result, at):
+    emit(c, who, action, target, result, at=at)
+    # Count events with a known target apart, so blind guesses cannot push them out.
+    c.execute("""
+        DELETE FROM audit WHERE seq IN (
+            SELECT seq FROM audit WHERE result!='success' AND actor=? AND action=? AND (target='')=?
+            ORDER BY seq DESC LIMIT -1 OFFSET ?)
+    """, (who, action, target == "", REJECTIONS_KEPT))
 
 
 def cancel_jobs(c, owner, key=None):
@@ -145,6 +157,7 @@ class Workspace:
             c.execute("ALTER TABLE audit ADD COLUMN result TEXT NOT NULL DEFAULT 'success'")
         if "invitation_id" not in audit_columns:
             c.execute("ALTER TABLE audit ADD COLUMN invitation_id TEXT")
+        c.execute("CREATE INDEX IF NOT EXISTS audit_rejections ON audit(actor,action,seq) WHERE result!='success'")
         # Keep the legacy five-column member layout. Seed existing generations once.
         c.execute("CREATE TABLE IF NOT EXISTS member_versions(id TEXT PRIMARY KEY, rev INTEGER NOT NULL)")
         c.execute("""
@@ -254,7 +267,7 @@ class Workspace:
                 c.execute("ROLLBACK TO request")
                 if event["action"]:
                     outcome = "denied" if isinstance(exc, Problem) and exc.code in (401, 403) else "failed"
-                    emit(c, event["actor"], event["action"], event["target"], outcome, at=now)
+                    emit_rejection(c, event["actor"], event["action"], event["target"], outcome, now)
                 failure = exc
             c.execute("RELEASE request")
         if failure is not None:
@@ -338,7 +351,7 @@ class Workspace:
             key = string(data, "next")
             require(key != token)
             replacement = new_credential(c, key)
-            c.execute("INSERT INTO retired_tokens VALUES(?)", (digest,))
+            c.execute("INSERT OR IGNORE INTO retired_tokens VALUES(?)", (digest,))
             c.execute("UPDATE members SET token=? WHERE id=?", (replacement, me))
             self.clear_devices(c, me)
             emit(c, me, op, me)
@@ -639,6 +652,21 @@ class Workspace:
 
     def check_quota(self,c,me,now):
         require(self.remaining(c,me,now)>0,429,"quota_exhausted")
+
+    def rotate_owner(self, key):
+        """Replace the owner credential. Only the holder of the state directory may do this, never a request."""
+        with self.transaction() as c:
+            replacement = new_credential(c, key)
+            c.execute("INSERT OR IGNORE INTO retired_tokens SELECT token FROM members WHERE id='owner'")
+            c.execute("UPDATE members SET token=? WHERE id='owner'", (replacement,))
+            # Whoever held the old credential may have paired a device or kept an invitation.
+            self.clear_devices(c, "owner")
+            c.execute("UPDATE invites SET closed=1 WHERE NOT closed")
+            emit(c, "owner", "rotate", "owner")
+
+    def owner_uses(self, key):
+        with self.transaction() as c:
+            return bool(c.execute("SELECT 1 FROM members WHERE id='owner' AND token=?", (fingerprint(key),)).fetchone())
 
     def recover(self):
         # Only the exclusive service owner may recover interrupted jobs.

@@ -48,6 +48,18 @@ bash tools/build-mac-demo.sh
 
 在文章右上角点「Aa」，或从「我的 → 阅读与外观 → 阅读版式」进入实时试读。标题与正文可独立选字。应用内置思源黑体和霞鹜文楷。版式和主题色自动保存在本机。通过「更多字体与下载」选择的 TTF、OTF 文件只在本次运行中试用，不覆盖已保存的字体。
 
+## 在服务器上安装 Spark Cloud
+
+安装包含 Cloud 服务和 Web 客户端，适用于使用 systemd 的 Linux，需要 Python 3.11 或更新版本。在项目根目录编译：
+
+```bash
+bash deploy/cloud/build.sh
+```
+
+在服务器上解压 `dist/` 中的安装包，运行 `sudo ./install.sh`。HTTPS、成员、备份、升级和已知限制见[服务器安装说明](docs/使用与迁移/Spark%20Cloud%20服务器安装说明.md)。
+
+## 项目结构
+
 从 [产品架构](docs/产品规格/产品架构.md)、[视觉与交互规范](design/system/视觉与交互规范.md) 和 [Mac、iPad、iPhone 交互原型](design/prototypes/apple/设计预览.html) 开始。
 
 | 目录 | 职责 |
@@ -55,6 +67,7 @@ bash tools/build-mac-demo.sh
 | `clients/` | Apple、Android 与 Web 客户端。Apple 共用逻辑归 `apple/Shared/` |
 | `servers/` | 独立运行的 Spark Team、云端服务器与辅助服务 |
 | `packages/` | 知识管理、采集、智能分析、智能体和基础模块 |
+| `deploy/` | 服务器安装包的编译、安装和管理脚本 |
 | `contracts/` | API、数据格式和同步协议 |
 | `design/` | 设计规范、原型和视觉资产 |
 | `docs/` | 产品规格、使用说明、验收和审查记录，见[索引](docs/README.md) |
