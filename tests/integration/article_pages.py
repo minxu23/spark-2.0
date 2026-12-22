@@ -51,6 +51,8 @@ PAGES = {
     "words of a button in the text": ("""<article><h1>Story title</h1><p>[[420]]</p><p><em>Be sure to <a href="/s">subscribe to them</a> if you like it, or <a href="/m">learn more</a> about the show.</em></p>
         <h2>Subscribe to events</h2><p>[[310]]</p><ol><li><a href="/u">Subscribe to the updates channel</a></li><li>Wait</li></ol><p>[[300]]</p></article>""",
                                       "Story title", ["Part3", "subscribe to them", "learn more", "Subscribe to events", "Subscribe to the updates channel"], []),
+    "buttons beside the text": (f"""<article><h1>Story title</h1>{THREE}<a class="btn" href="/m">Learn more</a><p>[[300]]</p><span>Advertisement</span><p>[[320]]</p></article>""",
+                                "Story title", ["Part3", "Part5"], ["Learn more", "Advertisement"]),
     "cards without links": (f"""<main><section><h1>Story title</h1><div>{THREE}</div></section><section><div><h2>Related posts</h2></div>
         <div class="news-group"><article class="card"><a aria-hidden="true" href="/b/1"></a><h3>A model for the better understanding of genomes everywhere</h3>
         <div class="meta__cta"><a href="/b/1"><div>Learn more</div></a></div></article><article class="card"><h3>Other story two</h3>

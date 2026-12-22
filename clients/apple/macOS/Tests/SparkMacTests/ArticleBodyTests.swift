@@ -151,6 +151,7 @@ import WebKit
         <article><h1><a href="/">示例网站</a></h1><h1>新的并网规则</h1><p>\(text)</p>
           <table><tr><th>项目</th></tr><tr><td><a href="/tool">工具</a></td></tr><tr><td><img src="/chart.png" alt="图表"></td></tr></table>
           <ol><li>提交预测</li><li>等待审核</li></ol><p>见<a href="http://papers.example.org/t.pdf">论文</a>。</p><p>喜欢的话可以 <a href="/s">subscribe to them</a>，这样能及时看到后续的比较结果。</p><h2>Subscribe to events</h2><p>\(text)</p>
+          <a class="btn" href="/more">Sign up</a>
           <div class="news-group"><h2>Related posts</h2><div><article class="card"><h3>另一篇文章</h3><a href="/b"><div>Learn more</div></a></article></div></div>
         </article>
         """
@@ -159,7 +160,7 @@ import WebKit
         for kept in ["/tool>","/chart.png>","1. 提交预测","2. 等待审核","http://papers.example.org/t.pdf","subscribe to them","Subscribe to events"] {
             #expect(page.markdown.contains(kept),"缺少 \(kept)")
         }
-        for clutter in ["Related posts","另一篇文章","Learn more"] {
+        for clutter in ["Related posts","另一篇文章","Learn more","Sign up"] {
             #expect(!page.markdown.contains(clutter),"多出 \(clutter)")
         }
     }

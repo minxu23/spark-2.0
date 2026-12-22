@@ -266,11 +266,15 @@ import WebKit
               }
               // Labels go after the cards, which are recognised by them.
               for (const e of [...root.querySelectorAll('p,div,span,li,a,h1,h2,h3,h4,h5,h6')]) {
-                if (e.closest('pre') || e.querySelector('img') || e.textContent.length >= 120) continue
+                if (!root.contains(e) || e.closest('pre') || e.querySelector('img') || e.textContent.length >= 120) continue
                 const text = clean(e.textContent), links = e.querySelectorAll('a')
                 // The same words can be a heading, a step in a list or a part of a sentence.
                 const button = /^(?:P|DIV)$/.test(e.tagName) && links.length === 1 && clean(links[0].textContent) === text
-                const sentence = /^(?:A|SPAN)$/.test(e.tagName) && of(e.closest('p,div,li,td,blockquote,h1,h2,h3,h4,h5,h6') || root).prose > 0
+                let line = e.parentElement
+                while (line !== root && !block.test(line.tagName) && !/^(?:LI|TD|TH|DT|DD)$/.test(line.tagName)) line = line.parentElement
+                // Only the text on the same line counts, not the paragraphs beside it.
+                const beside = of(line).prose - [...line.children].reduce((sum,kid) => sum + of(kid).prose, 0)
+                const sentence = /^(?:A|SPAN)$/.test(e.tagName) && beside > 0
                 if (button && invite.test(text) || !sentence && label.test(text)) e.remove()
               }
               // Rows of links before and after the text. A titled list after the text can be its sources.
