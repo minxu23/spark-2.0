@@ -1,0 +1,1564 @@
+{
+ "version": 1,
+ "scenarios": [
+  {
+   "name": "第 4 节示例：连续两季低于 40%，转载不重复提醒，更正后再提醒",
+   "kind": "security",
+   "materials": [
+    {
+     "id": "a1",
+     "text": "第二季度报告\n\n合并单季毛利率为 39%。",
+     "origin": "https://example.com/q2"
+    },
+    {
+     "id": "a2",
+     "text": "第三季度报告\n\n合并单季毛利率为 38%。",
+     "origin": "https://example.com/q3"
+    },
+    {
+     "id": "r1",
+     "text": "转载 1：云川毛利率降至 38%。",
+     "origin": "https://example.com/q3?utm_source=s1#top"
+    },
+    {
+     "id": "r2",
+     "text": "转载 2：云川毛利率降至 38%。",
+     "origin": "https://example.com/q3?utm_source=s2#top"
+    },
+    {
+     "id": "r3",
+     "text": "转载 3：云川毛利率降至 38%。",
+     "origin": "https://example.com/q3?utm_source=s3#top"
+    },
+    {
+     "id": "r4",
+     "text": "转载 4：云川毛利率降至 38%。",
+     "origin": "https://example.com/q3?utm_source=s4#top"
+    },
+    {
+     "id": "r5",
+     "text": "转载 5：云川毛利率降至 38%。",
+     "origin": "https://example.com/q3?utm_source=s5#top"
+    }
+   ],
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "metric",
+       "id": "gm",
+       "base": 0,
+       "data": {
+        "name": "毛利率",
+        "unit": "%",
+        "scope": "consolidated",
+        "span": "single"
+       }
+      },
+      {
+       "type": "condition",
+       "id": "c1",
+       "base": 0,
+       "data": {
+        "text": "单季毛利率连续两个季度低于 40%",
+        "kind": "metric",
+        "purpose": "refute",
+        "owner": "m1",
+        "rule": {
+         "metric": "gm",
+         "op": "lt",
+         "threshold": "40",
+         "periods": 2,
+         "period": "quarter"
+        }
+       }
+      },
+      {
+       "type": "thesis",
+       "id": "t1",
+       "base": 0,
+       "data": {
+        "statement": "新品放量后，毛利率稳定在 40% 以上",
+        "status": "pending",
+        "owner": "m1",
+        "nextReview": "2026-12-28",
+        "conditions": [
+         "c1"
+        ]
+       }
+      }
+     ],
+     "signals": []
+    },
+    {
+     "changes": [
+      {
+       "type": "evidence",
+       "id": "e2",
+       "base": 0,
+       "data": {
+        "material": "a1",
+        "position": {
+         "section": "body",
+         "paragraph": 1
+        },
+        "nature": "disclosed"
+       }
+      },
+      {
+       "type": "observation",
+       "id": "o2",
+       "base": 0,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 2,
+         "end": "2026-06-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "39"
+       }
+      },
+      {
+       "type": "link",
+       "id": "l2",
+       "base": 0,
+       "data": {
+        "evidence": "e2",
+        "target": {
+         "type": "observation",
+         "id": "o2"
+        },
+        "relation": "supports"
+       }
+      }
+     ],
+     "signals": [
+      {
+       "condition": "c1",
+       "result": "unverified",
+       "standing": "current",
+       "corrected": false
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "evidence",
+       "id": "e3",
+       "base": 0,
+       "data": {
+        "material": "a2",
+        "position": {
+         "section": "body",
+         "paragraph": 1
+        },
+        "nature": "disclosed"
+       }
+      },
+      {
+       "type": "observation",
+       "id": "o3",
+       "base": 0,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "38"
+       }
+      },
+      {
+       "type": "link",
+       "id": "l3",
+       "base": 0,
+       "data": {
+        "evidence": "e3",
+        "target": {
+         "type": "observation",
+         "id": "o3"
+        },
+        "relation": "supports"
+       }
+      }
+     ],
+     "signals": [
+      {
+       "condition": "c1",
+       "result": "unverified",
+       "standing": "superseded",
+       "corrected": false
+      },
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "current",
+       "corrected": false
+      }
+     ]
+    },
+    {
+     "note": "五篇转载只增加关联",
+     "changes": [
+      {
+       "type": "evidence",
+       "id": "r1",
+       "base": 0,
+       "data": {
+        "material": "r1",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "third"
+       }
+      },
+      {
+       "type": "link",
+       "id": "lr1",
+       "base": 0,
+       "data": {
+        "evidence": "r1",
+        "target": {
+         "type": "observation",
+         "id": "o3"
+        },
+        "relation": "supports"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "r2",
+       "base": 0,
+       "data": {
+        "material": "r2",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "third"
+       }
+      },
+      {
+       "type": "link",
+       "id": "lr2",
+       "base": 0,
+       "data": {
+        "evidence": "r2",
+        "target": {
+         "type": "observation",
+         "id": "o3"
+        },
+        "relation": "supports"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "r3",
+       "base": 0,
+       "data": {
+        "material": "r3",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "third"
+       }
+      },
+      {
+       "type": "link",
+       "id": "lr3",
+       "base": 0,
+       "data": {
+        "evidence": "r3",
+        "target": {
+         "type": "observation",
+         "id": "o3"
+        },
+        "relation": "supports"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "r4",
+       "base": 0,
+       "data": {
+        "material": "r4",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "third"
+       }
+      },
+      {
+       "type": "link",
+       "id": "lr4",
+       "base": 0,
+       "data": {
+        "evidence": "r4",
+        "target": {
+         "type": "observation",
+         "id": "o3"
+        },
+        "relation": "supports"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "r5",
+       "base": 0,
+       "data": {
+        "material": "r5",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "third"
+       }
+      },
+      {
+       "type": "link",
+       "id": "lr5",
+       "base": 0,
+       "data": {
+        "evidence": "r5",
+        "target": {
+         "type": "observation",
+         "id": "o3"
+        },
+        "relation": "supports"
+       }
+      }
+     ],
+     "signals": [
+      {
+       "condition": "c1",
+       "result": "unverified",
+       "standing": "superseded",
+       "corrected": false
+      },
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "current",
+       "corrected": false
+      }
+     ],
+     "sources": {
+      "observation:o3": [
+       6,
+       1
+      ]
+     }
+    },
+    {
+     "note": "数值的备注不算更正",
+     "changes": [
+      {
+       "type": "observation",
+       "id": "o3",
+       "base": 1,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "note": "见第 16 页",
+        "value": "38"
+       }
+      }
+     ],
+     "signals": [
+      {
+       "condition": "c1",
+       "result": "unverified",
+       "standing": "superseded",
+       "corrected": false
+      },
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "current",
+       "corrected": false
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d1",
+       "base": 0,
+       "data": {
+        "kind": "diary",
+        "action": "hold",
+        "reason": "先等下一季"
+       }
+      }
+     ],
+     "snapshot": {
+      "observation:o3": 2
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "observation",
+       "id": "o3",
+       "base": 2,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "37"
+       }
+      }
+     ],
+     "error": "correction_required"
+    },
+    {
+     "changes": [
+      {
+       "type": "observation",
+       "id": "o3",
+       "base": 2,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "correction": "公司正式更正",
+        "value": "37"
+       }
+      }
+     ],
+     "signals": [
+      {
+       "condition": "c1",
+       "result": "unverified",
+       "standing": "superseded",
+       "corrected": false
+      },
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "superseded",
+       "corrected": false
+      },
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "current",
+       "corrected": true
+      }
+     ],
+     "snapshot": {
+      "observation:o3": 2
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "observation",
+       "id": "o3",
+       "base": 3,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "correction": "再次更正",
+        "value": "41"
+       }
+      }
+     ],
+     "signals": [
+      {
+       "condition": "c1",
+       "result": "unverified",
+       "standing": "superseded",
+       "corrected": false
+      },
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "superseded",
+       "corrected": false
+      },
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "withdrawn",
+       "corrected": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "下一期仍低于阈值时再提醒一次，改阈值后重算",
+   "kind": "security",
+   "materials": [],
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "metric",
+       "id": "gm",
+       "base": 0,
+       "data": {
+        "name": "毛利率",
+        "unit": "%",
+        "scope": "consolidated",
+        "span": "single"
+       }
+      },
+      {
+       "type": "condition",
+       "id": "c1",
+       "base": 0,
+       "data": {
+        "text": "单季毛利率连续两个季度低于 40%",
+        "kind": "metric",
+        "purpose": "refute",
+        "owner": "m1",
+        "rule": {
+         "metric": "gm",
+         "op": "lt",
+         "threshold": "40",
+         "periods": 2,
+         "period": "quarter"
+        }
+       }
+      },
+      {
+       "type": "thesis",
+       "id": "t1",
+       "base": 0,
+       "data": {
+        "statement": "新品放量后，毛利率稳定在 40% 以上",
+        "status": "pending",
+        "owner": "m1",
+        "nextReview": "2026-12-28",
+        "conditions": [
+         "c1"
+        ]
+       }
+      },
+      {
+       "type": "observation",
+       "id": "o2",
+       "base": 0,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 2,
+         "end": "2026-06-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "39"
+       }
+      },
+      {
+       "type": "observation",
+       "id": "o3",
+       "base": 0,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "38"
+       }
+      }
+     ],
+     "signals": [
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "current",
+       "corrected": false
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "observation",
+       "id": "o4",
+       "base": 0,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 4,
+         "end": "2026-12-31"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "36"
+       }
+      }
+     ],
+     "signals": [
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "superseded",
+       "corrected": false
+      },
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "current",
+       "corrected": false
+      }
+     ]
+    },
+    {
+     "note": "只改说明文字，不算新条件",
+     "changes": [
+      {
+       "type": "condition",
+       "id": "c1",
+       "base": 1,
+       "data": {
+        "text": "毛利率复核线",
+        "kind": "metric",
+        "purpose": "refute",
+        "owner": "m1",
+        "rule": {
+         "metric": "gm",
+         "op": "lt",
+         "threshold": "40",
+         "periods": 2,
+         "period": "quarter"
+        }
+       }
+      }
+     ],
+     "signals": [
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "superseded",
+       "corrected": false
+      },
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "current",
+       "corrected": false
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "condition",
+       "id": "c1",
+       "base": 2,
+       "data": {
+        "text": "单季毛利率连续两个季度低于 40%",
+        "kind": "metric",
+        "purpose": "refute",
+        "owner": "m1",
+        "rule": {
+         "metric": "gm",
+         "op": "lt",
+         "threshold": "30",
+         "periods": 2,
+         "period": "quarter"
+        }
+       }
+      }
+     ],
+     "signals": [
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "superseded",
+       "corrected": false
+      },
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "withdrawn",
+       "corrected": false
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "condition",
+       "id": "c1",
+       "base": 3,
+       "data": {
+        "text": "单季毛利率连续两个季度低于 40%",
+        "kind": "metric",
+        "purpose": "refute",
+        "owner": "m1",
+        "rule": {
+         "metric": "gm",
+         "op": "lt",
+         "threshold": "39.5",
+         "periods": 2,
+         "period": "quarter"
+        }
+       }
+      }
+     ],
+     "signals": [
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "superseded",
+       "corrected": false
+      },
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "withdrawn",
+       "corrected": false
+      },
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "current",
+       "corrected": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "处理一次复核后提醒消失",
+   "kind": "security",
+   "materials": [],
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "metric",
+       "id": "gm",
+       "base": 0,
+       "data": {
+        "name": "毛利率",
+        "unit": "%",
+        "scope": "consolidated",
+        "span": "single"
+       }
+      },
+      {
+       "type": "condition",
+       "id": "c1",
+       "base": 0,
+       "data": {
+        "text": "单季毛利率连续两个季度低于 40%",
+        "kind": "metric",
+        "purpose": "refute",
+        "owner": "m1",
+        "rule": {
+         "metric": "gm",
+         "op": "lt",
+         "threshold": "40",
+         "periods": 2,
+         "period": "quarter"
+        }
+       }
+      },
+      {
+       "type": "thesis",
+       "id": "t1",
+       "base": 0,
+       "data": {
+        "statement": "新品放量后，毛利率稳定在 40% 以上",
+        "status": "pending",
+        "owner": "m1",
+        "nextReview": "2026-12-28",
+        "conditions": [
+         "c1"
+        ]
+       }
+      },
+      {
+       "type": "observation",
+       "id": "o2",
+       "base": 0,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 2,
+         "end": "2026-06-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "39"
+       }
+      },
+      {
+       "type": "observation",
+       "id": "o3",
+       "base": 0,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "38"
+       }
+      }
+     ],
+     "signals": [
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "current",
+       "corrected": false
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "thesis",
+       "id": "t1",
+       "base": 1,
+       "data": {
+        "statement": "新品放量后，毛利率稳定在 40% 以上",
+        "status": "challenged",
+        "owner": "m1",
+        "nextReview": "2026-12-28"
+       }
+      }
+     ],
+     "error": "reason_required"
+    },
+    {
+     "changes": [
+      {
+       "type": "thesis",
+       "id": "t1",
+       "base": 1,
+       "data": {
+        "statement": "新品放量后，毛利率稳定在 40% 以上",
+        "status": "challenged",
+        "owner": "m1",
+        "nextReview": "2026-12-28",
+        "conditions": [
+         "c1"
+        ],
+        "reason": "连续两季低于 40%",
+        "signal": "$signal"
+       }
+      }
+     ],
+     "signals": [
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "resolved",
+       "corrected": false
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "thesis",
+       "id": "t1",
+       "base": 1,
+       "data": {
+        "statement": "新品放量后，毛利率稳定在 40% 以上",
+        "status": "challenged",
+        "owner": "m1",
+        "nextReview": "2026-12-28",
+        "conditions": [
+         "c1"
+        ],
+        "reason": "连续两季低于 40%"
+       }
+      }
+     ],
+     "error": "revision_conflict"
+    },
+    {
+     "changes": [
+      {
+       "type": "signal",
+       "id": "s1",
+       "base": 0,
+       "data": {}
+      }
+     ],
+     "error": "system_only"
+    },
+    {
+     "changes": [
+      {
+       "type": "thesis",
+       "id": "t2",
+       "base": 0,
+       "data": {
+        "statement": "新品放量后，毛利率稳定在 40% 以上",
+        "status": "pending",
+        "owner": "m1",
+        "nextReview": "2026-12-28",
+        "conditions": [
+         "c9"
+        ]
+       }
+      }
+     ],
+     "error": "missing_reference"
+    },
+    {
+     "changes": [
+      {
+       "type": "metric",
+       "id": "gm",
+       "base": 1,
+       "data": {
+        "name": "毛利率",
+        "unit": "%",
+        "scope": "consolidated",
+        "span": "cumulative"
+       }
+      }
+     ],
+     "error": "metric_in_use"
+    },
+    {
+     "changes": [
+      {
+       "type": "observation",
+       "id": "o9",
+       "base": 0,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "38"
+       }
+      }
+     ],
+     "error": "duplicate_observation"
+    },
+    {
+     "changes": [
+      {
+       "type": "condition",
+       "id": "c1",
+       "base": 1,
+       "data": null
+      }
+     ],
+     "error": "still_referenced"
+    }
+   ]
+  },
+  {
+   "name": "第 5 节示例：两封意向邮件和一份验收单只算一家",
+   "kind": "enterprise",
+   "materials": [
+    {
+     "id": "m1",
+     "text": "客户 A 验收单：一期设备验收合格，已签章。"
+    },
+    {
+     "id": "m2",
+     "text": "客户 B 邮件：拟于月底安排现场验收。"
+    },
+    {
+     "id": "m3",
+     "text": "客户 A 邮件：感谢支持。"
+    },
+    {
+     "id": "m4",
+     "text": "客户 B 验收单：一期设备验收合格，已签章。"
+    }
+   ],
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "option",
+       "id": "p0",
+       "base": 0,
+       "data": {
+        "name": "维持现状或暂缓",
+        "baseline": true
+       }
+      },
+      {
+       "type": "option",
+       "id": "p1",
+       "base": 0,
+       "data": {
+        "name": "投入第二期",
+        "investment": "3000 万元"
+       }
+      },
+      {
+       "type": "condition",
+       "id": "k1",
+       "base": 0,
+       "data": {
+        "text": "两家客户完成验收",
+        "kind": "count",
+        "purpose": "prerequisite",
+        "owner": "m1",
+        "blocking": true,
+        "rule": {
+         "needed": 2,
+         "unit": "家"
+        }
+       }
+      },
+      {
+       "type": "task",
+       "id": "b1",
+       "base": 0,
+       "data": {
+        "question": "补齐客户 B 的验收单",
+        "owner": "m1",
+        "blocking": true,
+        "state": "open"
+       }
+      }
+     ],
+     "signals": []
+    },
+    {
+     "changes": [
+      {
+       "type": "evidence",
+       "id": "e1",
+       "base": 0,
+       "data": {
+        "material": "m1",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "disclosed",
+        "subject": "客户 A",
+        "verdict": "valid"
+       }
+      },
+      {
+       "type": "link",
+       "id": "l1",
+       "base": 0,
+       "data": {
+        "evidence": "e1",
+        "target": {
+         "type": "condition",
+         "id": "k1"
+        },
+        "relation": "supports"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "e2",
+       "base": 0,
+       "data": {
+        "material": "m2",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "party",
+        "subject": "客户 B",
+        "verdict": "insufficient"
+       }
+      },
+      {
+       "type": "link",
+       "id": "l2",
+       "base": 0,
+       "data": {
+        "evidence": "e2",
+        "target": {
+         "type": "condition",
+         "id": "k1"
+        },
+        "relation": "supports"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "e3",
+       "base": 0,
+       "data": {
+        "material": "m3",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "party",
+        "subject": "客户 a ",
+        "verdict": "valid"
+       }
+      },
+      {
+       "type": "link",
+       "id": "l3",
+       "base": 0,
+       "data": {
+        "evidence": "e3",
+        "target": {
+         "type": "condition",
+         "id": "k1"
+        },
+        "relation": "supports"
+       }
+      }
+     ],
+     "signals": [],
+     "counts": {
+      "k1": 1
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "condition",
+       "id": "k1",
+       "base": 1,
+       "data": {
+        "text": "两家客户完成验收",
+        "kind": "count",
+        "purpose": "prerequisite",
+        "owner": "m1",
+        "blocking": true,
+        "rule": {
+         "needed": 2,
+         "unit": "家"
+        },
+        "met": true,
+        "metReason": "已核对"
+       }
+      }
+     ],
+     "error": "blocking_open"
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d1",
+       "base": 0,
+       "data": {
+        "kind": "resolution",
+        "conclusion": "approved",
+        "reason": "同意"
+       }
+      }
+     ],
+     "error": "blocking_open"
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d2",
+       "base": 0,
+       "data": {
+        "kind": "resolution",
+        "conclusion": "conditional",
+        "reason": "完成两家验收后投入",
+        "conditions": [
+         "k1"
+        ],
+        "dissent": "建议再等一季"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d2",
+       "base": 1,
+       "data": {
+        "kind": "resolution",
+        "conclusion": "approved",
+        "reason": "改为通过"
+       }
+      }
+     ],
+     "error": "append_only"
+    },
+    {
+     "changes": [
+      {
+       "type": "option",
+       "id": "p0",
+       "base": 1,
+       "data": null
+      }
+     ],
+     "error": "baseline_required"
+    },
+    {
+     "changes": [
+      {
+       "type": "evidence",
+       "id": "e4",
+       "base": 0,
+       "data": {
+        "material": "m4",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "disclosed",
+        "subject": "客户 B",
+        "verdict": "valid"
+       }
+      },
+      {
+       "type": "link",
+       "id": "l4",
+       "base": 0,
+       "data": {
+        "evidence": "e4",
+        "target": {
+         "type": "condition",
+         "id": "k1"
+        },
+        "relation": "supports"
+       }
+      },
+      {
+       "type": "task",
+       "id": "b1",
+       "base": 1,
+       "data": {
+        "question": "补齐客户 B 的验收单",
+        "owner": "m1",
+        "blocking": true,
+        "state": "closed",
+        "closing": "已收到签章验收单"
+       }
+      }
+     ],
+     "signals": [
+      {
+       "condition": "k1",
+       "result": "ready",
+       "standing": "current",
+       "corrected": false
+      }
+     ],
+     "counts": {
+      "k1": 2
+     }
+    },
+    {
+     "note": "数量够了也不自动满足",
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d3",
+       "base": 0,
+       "data": {
+        "kind": "resolution",
+        "conclusion": "approved",
+        "reason": "同意"
+       }
+      }
+     ],
+     "error": "blocking_open"
+    },
+    {
+     "changes": [
+      {
+       "type": "condition",
+       "id": "k1",
+       "base": 1,
+       "data": {
+        "text": "两家客户完成验收",
+        "kind": "count",
+        "purpose": "prerequisite",
+        "owner": "m1",
+        "blocking": true,
+        "rule": {
+         "needed": 2,
+         "unit": "家"
+        },
+        "met": true,
+        "metReason": "两份验收单已核对"
+       }
+      }
+     ],
+     "signals": [
+      {
+       "condition": "k1",
+       "result": "ready",
+       "standing": "resolved",
+       "corrected": false
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d3",
+       "base": 0,
+       "data": {
+        "kind": "resolution",
+        "conclusion": "approved",
+        "reason": "条件已满足"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "撤回材料后，只以它为依据的数值不再参与计算",
+   "kind": "security",
+   "materials": [
+    {
+     "id": "a1",
+     "text": "第二季度报告\n\n合并单季毛利率为 39%。",
+     "origin": "https://example.com/q2"
+    },
+    {
+     "id": "a2",
+     "text": "第三季度报告\n\n合并单季毛利率为 38%。",
+     "origin": "https://example.com/q3"
+    }
+   ],
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "metric",
+       "id": "gm",
+       "base": 0,
+       "data": {
+        "name": "毛利率",
+        "unit": "%",
+        "scope": "consolidated",
+        "span": "single"
+       }
+      },
+      {
+       "type": "condition",
+       "id": "c1",
+       "base": 0,
+       "data": {
+        "text": "单季毛利率连续两个季度低于 40%",
+        "kind": "metric",
+        "purpose": "refute",
+        "owner": "m1",
+        "rule": {
+         "metric": "gm",
+         "op": "lt",
+         "threshold": "40",
+         "periods": 2,
+         "period": "quarter"
+        }
+       }
+      },
+      {
+       "type": "thesis",
+       "id": "t1",
+       "base": 0,
+       "data": {
+        "statement": "新品放量后，毛利率稳定在 40% 以上",
+        "status": "pending",
+        "owner": "m1",
+        "nextReview": "2026-12-28",
+        "conditions": [
+         "c1"
+        ]
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "e2",
+       "base": 0,
+       "data": {
+        "material": "a1",
+        "position": {
+         "section": "body",
+         "paragraph": 1
+        },
+        "nature": "disclosed"
+       }
+      },
+      {
+       "type": "observation",
+       "id": "o2",
+       "base": 0,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 2,
+         "end": "2026-06-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "39"
+       }
+      },
+      {
+       "type": "link",
+       "id": "l2",
+       "base": 0,
+       "data": {
+        "evidence": "e2",
+        "target": {
+         "type": "observation",
+         "id": "o2"
+        },
+        "relation": "supports"
+       }
+      },
+      {
+       "type": "observation",
+       "id": "o3",
+       "base": 0,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2026,
+         "n": 3,
+         "end": "2026-09-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "38"
+       }
+      }
+     ],
+     "signals": [
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "current",
+       "corrected": false
+      }
+     ]
+    },
+    {
+     "withdraw": "a1",
+     "signals": [
+      {
+       "condition": "c1",
+       "result": "triggered",
+       "standing": "superseded",
+       "corrected": false
+      },
+      {
+       "condition": "c1",
+       "result": "unverified",
+       "standing": "current",
+       "corrected": false
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "evidence",
+       "id": "e9",
+       "base": 0,
+       "data": {
+        "material": "a1",
+        "position": {
+         "section": "body",
+         "paragraph": 1
+        },
+        "nature": "disclosed"
+       }
+      }
+     ],
+     "error": "missing_reference"
+    },
+    {
+     "changes": [
+      {
+       "type": "evidence",
+       "id": "e9",
+       "base": 0,
+       "data": {
+        "material": "a2",
+        "position": {
+         "section": "body",
+         "paragraph": 7
+        },
+        "nature": "disclosed"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    }
+   ]
+  }
+ ]
+}

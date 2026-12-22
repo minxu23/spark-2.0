@@ -1,0 +1,29 @@
+{
+ "version": 1,
+ "links": [
+  [
+   "https://Example.com/A/?utm_source=x#top",
+   "example.com/A"
+  ],
+  [
+   "http://example.com/A",
+   "example.com/A"
+  ],
+  [
+   "https://example.com/a?id=1&UTM_medium=y",
+   "example.com/a?id=1"
+  ],
+  [
+   "  https://example.com/  ",
+   "example.com"
+  ],
+  [
+   "ftp://example.com/a",
+   ""
+  ],
+  [
+   "随手记",
+   ""
+  ]
+ ]
+}

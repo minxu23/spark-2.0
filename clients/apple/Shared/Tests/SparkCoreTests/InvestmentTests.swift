@@ -1,0 +1,185 @@
+import Foundation
+import Testing
+@testable import SparkCore
+
+/// The same samples run against the service in tests/integration/test_investment_rules.py.
+struct InvestmentTests {
+    private static let folder = (0..<6).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+        .appendingPathComponent("contracts/schemas/investment", isDirectory: true)
+
+    private static func load(_ name: String) throws -> InvestmentValue {
+        try JSONDecoder().decode(InvestmentValue.self, from: Data(contentsOf: folder.appendingPathComponent(name + ".json")))
+    }
+
+    private static func project(_ kind: String = "security") -> InvestmentProject {
+        InvestmentProject(id: "p1", info: InvestmentInfo(kind: kind, lead: "m1", seq: 1, data: ["name": "云川半导体", "timezone": "Asia/Shanghai"]))
+    }
+
+    private static func change(_ item: InvestmentValue) -> InvestmentChange {
+        InvestmentChange(item.text("type"), item.text("id"), base: item["base"]?.integer ?? 0, item["data"])
+    }
+
+    @Test func bundledSchemaMatchesContract() throws {
+        #expect(InvestmentSchema.table == (try Self.load("records")))
+    }
+
+    @Test func samplesFollowTheSchema() throws {
+        for sample in try Self.load("samples")["samples"]?.array ?? [] {
+            let name = Comment(rawValue: sample.text("name"))
+            do {
+                try InvestmentSchema.validate(sample.text("type"), sample["data"] ?? .null)
+                #expect(sample["ok"]?.flag == true, name)
+            } catch let problem as InvestmentProblem {
+                #expect(sample["ok"]?.flag == false, name)
+                #expect(problem.field == sample.text("field"), name)
+            }
+        }
+    }
+
+    @Test func conditionsFollowTheTable() throws {
+        for sample in try Self.load("conditions")["cases"]?.array ?? [] {
+            var project = Self.project()
+            var changes = [InvestmentChange("metric", "gm", sample["metric"]), InvestmentChange("condition", "c1", sample["condition"])]
+            for (index, row) in (sample["observations"]?.array ?? []).enumerated() {
+                changes.append(InvestmentChange("observation", "o\(index)", row))
+            }
+            let records = try project.stage(changes, author: "m1", members: ["m1"], now: 10) { _ in nil }
+            project.apply(InvestmentCommit(at: 10, items: records.map { .init(record: $0) }))
+            let result = project.evaluate(try #require(project.record("condition", "c1")))
+            let name = Comment(rawValue: sample.text("name"))
+            #expect(result.outcome.rawValue == sample.text("outcome"), name)
+            #expect(Dictionary(uniqueKeysWithValues: result.window.map { ($0.period, $0.state.rawValue) })
+                == sample["window"]?.fields.compactMapValues(\.string), name)
+        }
+    }
+
+    @Test func scenariosPlayOut() throws {
+        for scenario in try Self.load("scenarios")["scenarios"]?.array ?? [] {
+            var project = Self.project(scenario.text("kind"))
+            var texts: [String: String] = [:]
+            var now = 100
+            for material in scenario["materials"]?.array ?? [] {
+                let text = InvestmentText(body: material.text("text"))
+                texts[text.digest] = text.frozen
+                project.apply(InvestmentCommit(at: now, items: [.init(material: InvestmentMaterial(
+                    id: material.text("id"), owner: "m1", kind: "document", resource: material.text("id"), digest: text.digest,
+                    title: material.text("id"), origin: material.text("origin"), added: now, model: .local, seq: project.seq + 1))]))
+            }
+            for (index, step) in (scenario["steps"]?.array ?? []).enumerated() {
+                now += 1
+                let name = Comment(rawValue: "\(scenario.text("name")) 第 \(index + 1) 步")
+                let open = project.openSignals.first?.id ?? ""
+                do {
+                    var records: [InvestmentRecord]
+                    if let id = step["withdraw"]?.string {
+                        var material = try #require(project.materials[id])
+                        material.withdrawn = now
+                        material.seq = project.seq + 1
+                        project.apply(InvestmentCommit(at: now, items: [.init(material: material)]))
+                        var copy = project
+                        records = copy.refreshSignals(now: now)
+                    } else {
+                        let changes = (step["changes"]?.array ?? []).map { item -> InvestmentChange in
+                            let change = Self.change(item)
+                            guard change.data?.text("signal") == "$signal" else { return change }
+                            return InvestmentChange(change.type, change.id, base: change.base, change.data?.setting("signal", .text(open)))
+                        }
+                        records = try project.stage(changes, author: "m1", members: ["m1"], now: now) { texts[$0.digest] }
+                    }
+                    #expect(step["error"] == nil, name)
+                    #expect(records.map(\.seq) == Array((project.seq + 1)..<(project.seq + 1 + records.count)), name)
+                    project.apply(InvestmentCommit(at: now, items: records.map { .init(record: $0) }))
+                } catch let problem as InvestmentProblem {
+                    #expect(problem.reason == step.text("error"), name)
+                }
+                if let expected = step["signals"]?.array {
+                    let actual = project.current("signal").map { signal -> InvestmentValue in
+                        ["condition": .text(signal.text("condition")), "result": .text(signal.text("result")),
+                         "standing": .text(signal.text("standing")), "corrected": signal.data?["corrected"] ?? .null]
+                    }
+                    #expect(actual == expected, name)
+                }
+                for (id, count) in step["counts"]?.fields ?? [:] {
+                    #expect(project.countedSubjects(try #require(project.record("condition", id))).count == count.integer, name)
+                }
+                for (key, counts) in step["sources"]?.fields ?? [:] {
+                    let parts = key.split(separator: ":").map(String.init)
+                    let evidence = project.evidence(for: parts[0], parts[1]).map(\.evidence)
+                    #expect([evidence.count, project.sources(evidence).count] == counts.array.compactMap(\.integer), name)
+                }
+                for (key, rev) in step["snapshot"]?.fields ?? [:] {
+                    let decision = try #require(project.current("decision").last)
+                    #expect(project.snapshotRecords(of: decision).first { $0.key == key }?.rev == rev.integer, name)
+                }
+            }
+        }
+    }
+
+    @Test func linksIgnoreTrackingTags() throws {
+        for pair in try Self.load("links")["links"]?.array ?? [] {
+            #expect(InvestmentProject.canonicalLink(pair.array[0].string ?? "") == pair.array[1].string)
+        }
+    }
+
+    @Test func pastShowsOnlyWhatWasKnown() throws {
+        var project = Self.project()
+        func add(_ id: String, at: Int, published: String) {
+            project.apply(InvestmentCommit(at: at, items: [.init(material: InvestmentMaterial(
+                id: id, owner: "m1", kind: "manual", resource: id, digest: id, title: id, published: published, added: at,
+                model: .local, seq: project.seq + 1))]))
+        }
+        func write(_ change: InvestmentChange, at: Int) throws {
+            let records = try project.stage([change], author: "m1", members: ["m1"], now: at) { _ in nil }
+            project.apply(InvestmentCommit(at: at, items: records.map { .init(record: $0) }))
+        }
+        let thesis: InvestmentValue = ["statement": "海外收入持续增长", "status": "pending", "owner": "m1", "reason": "首次记录"]
+        let day = 86_400
+        add("early", at: 10 * day, published: "1970-01-05")
+        try write(InvestmentChange("thesis", "t1", thesis), at: 10 * day)
+        try write(InvestmentChange("thesis", "t1", base: 1, thesis.setting("status", "supported")), at: 40 * day)
+        add("backfilled", at: 41 * day, published: "1970-01-08")
+        add("later", at: 42 * day, published: "1970-02-11")
+        let past = project.past(at: 20 * day)
+        #expect(past.project.record("thesis", "t1")?.rev == 1)
+        #expect(past.project.materials.keys.sorted() == ["early"])
+        #expect(past.late.map(\.id) == ["backfilled"])
+    }
+
+    @Test func twoDevicesKeepBothVersions() throws {
+        var project = Self.project()
+        let thesis: InvestmentValue = ["statement": "甲", "status": "pending", "owner": "m1", "reason": "x"]
+        func record(_ text: String, rev: Int) -> InvestmentCommit {
+            InvestmentCommit(at: 5, items: [.init(record: InvestmentRecord(
+                type: "thesis", id: "t1", rev: rev, at: 5, author: "m1", seq: rev + 1, data: thesis.setting("statement", .text(text))))])
+        }
+        let first = record("甲", rev: 1)
+        project.apply(first)
+        project.apply(first)
+        #expect(project.conflicts.isEmpty)
+        project.apply(record("乙", rev: 1))
+        #expect(project.conflicts.first?.versions.map { $0.text("statement") } == ["甲", "乙"])
+        project.apply(record("乙", rev: 2))
+        #expect(project.conflicts.isEmpty)
+    }
+
+    @Test func recordsSurviveEncoding() throws {
+        let deleted = InvestmentRecord(type: "thesis", id: "t1", rev: 2, at: 1, author: "m1", seq: 3, data: nil)
+        let future: InvestmentValue = ["statement": "甲", "weight": .number(0.5), "nested": ["a": [1, true, .null]]]
+        let kept = InvestmentRecord(type: "round", id: "r1", rev: 1, at: 1, author: "m1", seq: 4, data: future)
+        let commit = InvestmentCommit(at: 1, items: [.init(record: deleted), .init(record: kept)])
+        #expect(try JSONDecoder().decode(InvestmentCommit.self, from: JSONEncoder().encode(commit)) == commit)
+    }
+
+    @Test func dueItemsComeBackAfterTheComputerWasOff() throws {
+        var project = Self.project()
+        let records = try project.stage([
+            InvestmentChange("thesis", "t1", ["statement": "甲", "status": "pending", "owner": "m1", "nextReview": "2026-12-20"]),
+            InvestmentChange("task", "k1", ["question": "乙", "owner": "m1", "blocking": false, "state": "open", "due": "2026-12-24"]),
+            InvestmentChange("event", "v1", ["title": "丙", "date": "2026-12-19", "status": "cancelled"])
+        ], author: "m1", members: ["m1"], now: 10) { _ in nil }
+        project.apply(InvestmentCommit(at: 10, items: records.map { .init(record: $0) }))
+        #expect(project.due(on: "2026-12-19").isEmpty)
+        #expect(project.due(on: "2026-12-23").map(\.record.id) == ["t1"])
+        #expect(project.upcoming(after: "2026-12-23").map(\.record.id) == ["k1"])
+    }
+}

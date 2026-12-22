@@ -1,0 +1,307 @@
+import CryptoKit
+import Foundation
+
+public enum InvestmentClock {
+    public static func day(_ moment: Int, in zone: TimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let parts = calendar.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: TimeInterval(moment)))
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+}
+
+/// The frozen text of a material: the body, then the summary after a record separator.
+public struct InvestmentText: Equatable, Sendable {
+    static let separator = "\u{1E}"
+    public let body: String
+    public let summary: String
+
+    public init(body: String, summary: String = "") {
+        self.body = Self.clean(body)
+        self.summary = Self.clean(summary)
+    }
+
+    public init(_ frozen: String) {
+        let parts = frozen.split(separator: Character(Self.separator), maxSplits: 1, omittingEmptySubsequences: false)
+        body = parts.first.map(String.init) ?? ""
+        summary = parts.count > 1 ? String(parts[1]) : ""
+    }
+
+    private static func clean(_ text: String) -> String {
+        SparkText.normalizeLineEndings(text).replacingOccurrences(of: separator, with: "")
+            .replacingOccurrences(of: "\0", with: "")
+    }
+
+    public var frozen: String { summary.isEmpty ? body : body + Self.separator + summary }
+    public var digest: String { Self.digest(frozen) }
+
+    public static func digest(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    public func paragraphs(_ section: String) -> [String] { SparkText.paragraphs(section == "summary" ? summary : body) }
+
+    /// PDF pages are separated by form feeds, so a page keeps its number even when it holds no text.
+    public var pages: [String] { body.split(separator: "\u{0C}", omittingEmptySubsequences: false).map(String.init) }
+
+    /// Returns nil when the position is outside this text. A similar passage is never used instead.
+    public func quote(_ position: InvestmentValue) -> String? {
+        var text: String
+        if let page = position["page"]?.integer {
+            guard pages.indices.contains(page - 1) else { return nil }
+            text = pages[page - 1]
+        } else if let index = position["paragraph"]?.integer {
+            let blocks = paragraphs(position.text("section"))
+            guard blocks.indices.contains(index) else { return nil }
+            if let last = position["through"]?.integer {
+                guard blocks.indices.contains(last), last >= index else { return nil }
+                return blocks[index...last].joined(separator: "\n\n")
+            }
+            text = blocks[index]
+        } else if position["ms"] != nil {
+            return body
+        } else { return nil }
+        if let start = position["start"]?.integer, let end = position["end"]?.integer {
+            let scalars = text.unicodeScalars
+            guard 0 <= start, start < end, end <= scalars.count else { return nil }
+            let from = scalars.index(scalars.startIndex, offsetBy: start)
+            text = String(scalars[from..<scalars.index(from, offsetBy: end - start)])
+        }
+        return text
+    }
+}
+
+public enum InvestmentOutcome: String, Sendable {
+    /// No figure has been recorded yet.
+    case empty
+    case untriggered, unverified, triggered
+    /// Counting evidence, then waiting for the person responsible.
+    case counting, ready
+    case manual
+
+    var reminds: Bool { [.unverified, .triggered, .ready].contains(self) }
+}
+
+public struct InvestmentCell: Equatable, Sendable {
+    public enum State: String, Sendable {
+        case meets, fails, unrecorded, undisclosed, incomparable, absent, withdrawn
+        /// Recorded, but under a different scope or as a cumulative figure.
+        case basis
+    }
+    public let period: String
+    public let state: State
+    public var observation = ""
+    /// The version that last changed the figure itself.
+    public var revision = 0
+    public var recordRev = 0
+    public var value: String?
+}
+
+public struct InvestmentEvaluation: Equatable, Sendable {
+    public let outcome: InvestmentOutcome
+    /// Oldest period first.
+    public var window: [InvestmentCell] = []
+    public var subjects: [String] = []
+}
+
+public struct InvestmentPeriod: Equatable, Comparable, Sendable {
+    public let type: String
+    let index: Int
+
+    public init?(_ value: InvestmentValue?) {
+        guard let value, let count = Self.sizes[value.text("type")],
+              let year = value["year"]?.integer, let n = value["n"]?.integer else { return nil }
+        type = value.text("type")
+        index = year * count + n - 1
+    }
+
+    private init(type: String, index: Int) { self.type = type; self.index = index }
+
+    private static let sizes = ["year": 1, "half": 2, "quarter": 4, "month": 12]
+    var previous: Self { Self(type: type, index: index - 1) }
+
+    public var key: String {
+        let count = Self.sizes[type] ?? 1
+        let number = String(index % count + 1)
+        let year = String(index / count)
+        return switch type {
+        case "half": year + "H" + number
+        case "quarter": year + "Q" + number
+        case "month": year + "-" + (number.count == 1 ? "0" : "") + number
+        default: year
+        }
+    }
+
+    public static func label(_ key: String) -> String {
+        if let split = key.firstIndex(of: "Q") { return key[..<split] + " 年第 " + key[key.index(after: split)...] + " 季度" }
+        if let split = key.firstIndex(of: "H") { return key[..<split] + (key.hasSuffix("1") ? " 上半年" : " 下半年") }
+        if let split = key.firstIndex(of: "-") { return key[..<split] + " 年 " + String(Int(key[key.index(after: split)...]) ?? 0) + " 月" }
+        return key + " 年"
+    }
+
+    public static func < (a: Self, b: Self) -> Bool { a.index < b.index }
+}
+
+extension InvestmentProject {
+    public func links(evidence id: String) -> [InvestmentRecord] { current("link").filter { $0.text("evidence") == id } }
+
+    public func links(to type: String, _ id: String) -> [InvestmentRecord] {
+        current("link").filter { $0.data?["target"]?.text("type") == type && $0.data?["target"]?.text("id") == id }
+    }
+
+    public func evidence(for type: String, _ id: String) -> [(link: InvestmentRecord, evidence: InvestmentRecord)] {
+        links(to: type, id).compactMap { link in record("evidence", link.text("evidence")).map { (link, $0) } }
+    }
+
+    /// A figure backed only by withdrawn materials can no longer be shown or used.
+    public func isLocked(_ observation: InvestmentRecord) -> Bool {
+        let sources = evidence(for: "observation", observation.id)
+        return !sources.isEmpty && sources.allSatisfy { materials[$0.evidence.text("material")]?.available != true }
+    }
+
+    public func countedSubjects(_ condition: InvestmentRecord) -> [String] {
+        Set(evidence(for: "condition", condition.id).compactMap { link, item -> String? in
+            guard link.text("relation") == "supports", item.text("verdict") == "valid",
+                  materials[item.text("material")]?.available == true else { return nil }
+            let subject = SparkText.nfc(SparkText.trimECMAScriptWhitespace(item.text("subject"))).lowercased()
+            return subject.isEmpty ? nil : subject
+        }).sorted { $0.unicodeScalars.lexicographicallyPrecedes($1.unicodeScalars) }
+    }
+
+    public func evaluate(_ condition: InvestmentRecord) -> InvestmentEvaluation {
+        guard let data = condition.data, let rule = data["rule"] else { return .init(outcome: .manual) }
+        if data.text("kind") == "count" {
+            let subjects = countedSubjects(condition)
+            return .init(outcome: subjects.count >= rule["needed"]?.integer ?? .max ? .ready : .counting, subjects: subjects)
+        }
+        guard let metric = record("metric", rule.text("metric"))?.data,
+              let threshold = InvestmentSchema.decimal(rule.text("threshold")) else { return .init(outcome: .empty) }
+        let kind = rule.text("period")
+        let rows = current("observation").compactMap { item -> (period: InvestmentPeriod, item: InvestmentRecord)? in
+            guard let value = item.data, value.text("metric") == rule.text("metric"), value.text("kind") == "actual",
+                  value["confirmed"]?.flag == true, value["period"]?.text("type") == kind,
+                  let period = InvestmentPeriod(value["period"]) else { return nil }
+            return (period, item)
+        }
+        guard var cursor = rows.map(\.period).max() else { return .init(outcome: .empty) }
+        var window: [InvestmentCell] = []
+        for _ in 0..<(rule["periods"]?.integer ?? 1) {
+            let here = rows.filter { $0.period == cursor }.map(\.item)
+            let match = here.first { item in
+                ["scope", "span"].allSatisfy { (item.data?[$0] ?? metric[$0]) == metric[$0] }
+            }
+            window.insert(cell(cursor.key, match, others: here, rule: rule, threshold: threshold), at: 0)
+            cursor = cursor.previous
+        }
+        // One period that clearly misses the threshold settles it, whatever else is unknown.
+        let outcome: InvestmentOutcome = window.contains { $0.state == .fails } ? .untriggered
+            : window.allSatisfy { $0.state == .meets } ? .triggered : .unverified
+        return .init(outcome: outcome, window: window)
+    }
+
+    private func cell(_ period: String, _ match: InvestmentRecord?, others: [InvestmentRecord],
+                      rule: InvestmentValue, threshold: Decimal) -> InvestmentCell {
+        guard let item = match ?? others.first else { return .init(period: period, state: .unrecorded) }
+        let state: InvestmentCell.State
+        if match == nil { state = .basis }
+        else if isLocked(item) { state = .withdrawn }
+        else if let missing = item.data?["missing"]?.string { state = .init(rawValue: missing) ?? .absent }
+        else if let value = InvestmentSchema.decimal(item.text("value")) {
+            let ok = switch rule.text("op") {
+            case "lt": value < threshold
+            case "le": value <= threshold
+            case "gt": value > threshold
+            default: value >= threshold
+            }
+            state = ok ? .meets : .fails
+        } else { state = .absent }
+        return .init(period: period, state: state, observation: item.id,
+                     revision: lastChange("observation", item.id, fields: Self.valueFields), recordRev: item.rev,
+                     value: state == .withdrawn ? nil : item.data?["value"]?.string)
+    }
+
+    // MARK: Independent sources
+
+    /// Groups evidence that goes back to the same publication. A group chosen by hand wins.
+    public func sources(_ evidence: [InvestmentRecord]) -> [[InvestmentRecord]] {
+        var parent = Array(evidence.indices)
+        func root(_ i: Int) -> Int { parent[i] == i ? i : root(parent[i]) }
+        var owners: [String: Int] = [:]
+        for (index, item) in evidence.enumerated() {
+            for key in sourceKeys(item) {
+                if let other = owners[key] { parent[root(index)] = root(other) } else { owners[key] = index }
+            }
+        }
+        var groups: [Int: [InvestmentRecord]] = [:]
+        var order: [Int] = []
+        for (index, item) in evidence.enumerated() {
+            let key = root(index)
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(item)
+        }
+        return order.compactMap { groups[$0] }
+    }
+
+    private func sourceKeys(_ evidence: InvestmentRecord) -> [String] {
+        if let chosen = evidence.data?["origin"]?.string { return ["origin:" + chosen] }
+        guard let material = materials[evidence.text("material")] else { return ["evidence:" + evidence.id] }
+        var keys = ["digest:" + material.digest]
+        if !material.resource.isEmpty { keys.append("resource:" + material.resource) }
+        let link = Self.canonicalLink(material.origin)
+        if !link.isEmpty { keys.append("link:" + link) }
+        return keys
+    }
+
+    /// Drops what varies between copies of one link: scheme, case of the host, fragment and tracking tags.
+    public static func canonicalLink(_ raw: String) -> String {
+        let text = SparkText.trimECMAScriptWhitespace(raw)
+        guard let mark = text.range(of: "://"), ["http", "https"].contains(text[..<mark.lowerBound].lowercased()) else { return "" }
+        let rest = text[mark.upperBound...].prefix { $0 != "#" }
+        let address = rest.prefix { $0 != "?" }
+        let query = rest.dropFirst(address.count + 1).split(separator: "&").filter { !$0.lowercased().hasPrefix("utm_") }
+        let host = address.prefix { $0 != "/" }
+        var path = String(address.dropFirst(host.count))
+        while path.hasSuffix("/") { path.removeLast() }
+        guard !host.isEmpty else { return "" }
+        return host.lowercased() + path + (query.isEmpty ? "" : "?" + query.joined(separator: "&"))
+    }
+
+    // MARK: Due items
+
+    public struct Due: Equatable, Identifiable, Sendable {
+        public let record: InvestmentRecord
+        public let date: String
+        public var id: String { "due:" + record.key + ":" + date }
+    }
+
+    /// Computed when the project is read, so a computer that was off misses nothing.
+    public func due(on day: String) -> [Due] {
+        guard !info.archived else { return [] }
+        var result: [Due] = []
+        func add(_ record: InvestmentRecord, _ field: String) {
+            if let date = record.data?[field]?.string, date <= day { result.append(Due(record: record, date: date)) }
+        }
+        for item in current("thesis") where !["refuted", "retired"].contains(item.text("status")) { add(item, "nextReview") }
+        for item in current("task") where item.text("state") == "open" { add(item, "due") }
+        for item in current("event") where ["expected", "confirmed", "postponed"].contains(item.text("status")) { add(item, "date") }
+        let reviewed = Set(current("decision").map { $0.text("about") })
+        for item in current("decision") where !reviewed.contains(item.id) { add(item, "nextReview") }
+        return result.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
+    }
+
+    public func upcoming(after day: String) -> [Due] {
+        var result = current("event").filter { ["expected", "confirmed", "postponed"].contains($0.text("status")) }
+            .compactMap { item in item.data?["date"]?.string.map { Due(record: item, date: $0) } }
+        result += current("thesis").filter { !["refuted", "retired"].contains($0.text("status")) }
+            .compactMap { item in item.data?["nextReview"]?.string.map { Due(record: item, date: $0) } }
+        result += current("task").filter { $0.text("state") == "open" }
+            .compactMap { item in item.data?["due"]?.string.map { Due(record: item, date: $0) } }
+        return result.filter { $0.date > day }.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
+    }
+
+    /// The strictest permission among the materials decides.
+    public func processing(_ ids: [String]) -> InvestmentMaterial.Processing {
+        let levels = ids.map { materials[$0].flatMap { $0.available ? $0.model : nil } ?? .none }
+        return levels.contains(.none) ? .none : levels.contains(.local) ? .local : levels.isEmpty ? .none : .external
+    }
+}
