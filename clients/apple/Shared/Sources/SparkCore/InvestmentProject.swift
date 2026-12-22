@@ -308,6 +308,8 @@ public struct InvestmentProject: Sendable {
         }.sorted { (versions($0.type, $0.id)[0].seq, $0.id) < (versions($1.type, $1.id)[0].seq, $1.id) }
     }
 
+    var reportVersions: [InvestmentRecord] { history.values.filter { $0.first?.type == "report" }.flatMap { $0 } }
+
     public var currentRecords: [InvestmentRecord] {
         history.values.compactMap { $0.last }.filter { $0.data != nil }.sorted { $0.key < $1.key }
     }
@@ -413,6 +415,9 @@ public struct InvestmentProject: Sendable {
 
     private func verify(_ record: InvestmentRecord, before: InvestmentRecord?, author: String,
                         text: (InvestmentMaterial) -> String?) throws {
+        if author != info.lead, let old = before?.data, author != old.text("owner"), Self.isReserved(record.type, old, record.data) {
+            throw InvestmentProblem(403, "not_responsible")
+        }
         guard let data = record.data else {
             let users = currentRecords.filter { other in
                 guard let value = other.data, other.type != "signal",
@@ -430,13 +435,11 @@ public struct InvestmentProject: Sendable {
         case "thesis":
             if before != nil {
                 guard data["reason"] != nil else { throw InvestmentProblem(400, "reason_required", field: "reason") }
-                guard data.text("status") == before?.text("status") || lead || author == before?.text("owner") else {
-                    throw InvestmentProblem(403, "not_responsible")
-                }
             }
         case "condition":
-            if data["met"]?.flag == true, before?.data?["met"]?.flag != true {
-                guard lead || author == data.text("owner") else { throw InvestmentProblem(403, "not_responsible") }
+            if data["met"]?.flag == true,
+               before?.data?["met"]?.flag != true || ["kind", "rule"].contains(where: { before?.data?[$0] != data[$0] }) {
+                guard before != nil || lead || author == data.text("owner") else { throw InvestmentProblem(403, "not_responsible") }
                 let open = current("task").filter { $0.data?["blocking"]?.flag == true && $0.text("state") == "open" }
                 guard open.isEmpty else { throw InvestmentProblem(409, "blocking_open", records: open.map(\.key)) }
                 if data.text("kind") == "count" {
@@ -460,7 +463,7 @@ public struct InvestmentProject: Sendable {
             let twins = current("observation").filter { $0.id != record.id && $0.data.map(observationIdentity) == identity }
             guard twins.isEmpty else { throw InvestmentProblem(409, "duplicate_observation", records: twins.map(\.key)) }
         case "evidence":
-            guard let material = materials[data.text("material")], let body = text(material) else {
+            guard let material = materials[data.text("material")], isReadable(material.id), let body = text(material) else {
                 throw InvestmentProblem(400, "missing_reference", field: "material")
             }
             guard InvestmentText(body).quote(data["position"] ?? .null) != nil else { throw InvestmentSchema.bad("position") }
@@ -489,9 +492,24 @@ public struct InvestmentProject: Sendable {
             }
         case "suggestion":
             // The passage itself is not copied, so withdrawing the material removes it here too.
-            guard let material = materials[data.text("material")], let body = text(material),
+            guard let material = materials[data.text("material")], isReadable(material.id), let body = text(material),
                   InvestmentText(body).quote(data["position"] ?? .null) != nil else { throw InvestmentSchema.bad("position") }
         default: break
+        }
+    }
+
+    /// True for a change that only the lead or the person responsible so far may make.
+    private static func isReserved(_ type: String, _ old: InvestmentValue, _ data: InvestmentValue?) -> Bool {
+        func differs(_ keys: String...) -> Bool { keys.contains { old[$0] != data?[$0] } }
+        let blocks = old["blocking"]?.flag == true
+        switch type {
+        case "thesis": return data != nil && differs("owner", "status")
+        case "task": return blocks && old.text("state") == "open" && (data == nil || differs("owner", "blocking", "state"))
+        case "condition":
+            guard let data else { return blocks }
+            return blocks && data["blocking"]?.flag != true || differs("owner")
+                || data["met"]?.flag == true && differs("met", "metReason", "text", "kind", "rule")
+        default: return false
         }
     }
 
@@ -504,7 +522,7 @@ public struct InvestmentProject: Sendable {
     /// Open items that keep a resolution from being a plain approval.
     public var blocking: [InvestmentRecord] {
         current("task").filter { $0.data?["blocking"]?.flag == true && $0.text("state") == "open" }
-            + current("condition").filter { $0.data?["blocking"]?.flag == true && $0.data?["met"]?.flag != true }
+            + current("condition").filter { $0.data?["blocking"]?.flag == true && !isFulfilled($0) }
     }
 
     private func observationIdentity(_ data: InvestmentValue) -> [InvestmentValue] {

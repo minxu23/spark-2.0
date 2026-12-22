@@ -17,11 +17,11 @@ def project(kind="security"):
     return rules.Project(kind, "m1", zone="Asia/Shanghai", seq=1)
 
 
-def write(target, changes, now, texts=None):
+def write(target, changes, now, texts=None, author="m1"):
     changes = [dict(type=item["type"], id=item["id"], base=item.get("base", 0), data=item["data"]) for item in changes]
     before = rules.compact({"history": [value for value in target.history.values()], "seq": target.seq})
     try:
-        records = target.stage(changes, "m1", {"m1"}, now, lambda material: (texts or {}).get(material["digest"]))
+        records = target.stage(changes, author, {"m1", "m2", "m3"}, now, lambda material: (texts or {}).get(material["digest"]))
     finally:
         assert before == rules.compact({"history": [value for value in target.history.values()], "seq": target.seq})
     for record in records:
@@ -63,7 +63,7 @@ class InvestmentRules(unittest.TestCase):
             for number, step in enumerate(scenario["steps"], 1):
                 now += 1
                 with self.subTest(scenario["name"], step=number):
-                    opened = target.open_signals()
+                    opened, author = target.open_signals(), step.get("author", "m1")
                     if "withdraw" in step:
                         target.materials[step["withdraw"]] = dict(target.materials[step["withdraw"]], withdrawn=now)
                         target.seq += 1
@@ -75,17 +75,21 @@ class InvestmentRules(unittest.TestCase):
                                 item["data"]["signal"] = opened[0]["id"]
                         if "error" in step:
                             with self.assertRaises(Problem) as refused:
-                                write(target, changes, now, texts)
+                                write(target, changes, now, texts, author)
                             self.assertEqual(refused.exception.reason, step["error"])
                         else:
                             first = target.seq + 1
-                            records = write(target, changes, now, texts)
+                            records = write(target, changes, now, texts, author)
                             self.assertEqual([item["seq"] for item in records], list(range(first, first + len(records))))
                     if "signals" in step:
                         self.assertEqual([{key: item["data"][key] for key in ("condition", "result", "standing", "corrected")}
                                           for item in target.current("signal")], step["signals"])
                     for key, count in step.get("counts", {}).items():
                         self.assertEqual(len(target.subjects(target.record("condition", key))), count)
+                    if "blocking" in step:
+                        self.assertEqual([f"{item['type']}:{item['id']}" for item in target.blocking()], step["blocking"])
+                    for key, expected in step.get("readable", {}).items():
+                        self.assertEqual(target.readable(key), expected, key)
                     for key, counts in step.get("sources", {}).items():
                         evidence = [item for _, item in target.evidence(*key.split(":"))]
                         self.assertEqual([len(evidence), len(target.sources(evidence))], counts)

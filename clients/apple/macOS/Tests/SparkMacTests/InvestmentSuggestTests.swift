@@ -61,15 +61,25 @@ struct InvestmentSuggestTests {
         let figure = try #require(project.current("suggestion").first { $0.data?["proposal"]?["value"] == "38" })
         #expect(store.quote(id, figure) == "本季综合毛利率为 38%")
 
-        for item in project.current("suggestion") { try await store.accept(id, item) }
+        for item in project.current("suggestion") { try await store.accept(id, item, nature: item.id == figure.id ? "computed" : "third") }
         project = try #require(store.entry(id)?.project)
         let observation = try #require(project.current("observation").first)
         #expect(observation.data?["confirmed"] == false && observation.author == "local")
-        #expect(project.evidence(for: "observation", observation.id).count == 1)
+        #expect(project.evidence(for: "observation", observation.id).map { $0.evidence.text("nature") } == ["computed"])
         #expect(project.evidence(for: "thesis", "t1").first?.link.text("relation") == "opposes")
+        #expect(project.evidence(for: "thesis", "t1").first?.evidence.text("nature") == "third")
         #expect(project.current("suggestion").allSatisfy { $0.text("state") == "accepted" })
 
         await #expect(throws: LibraryWriter.Failure.self) { _ = try await store.suggest(request, current: { target }) { _, _, _ in "很抱歉" } }
+
+        // Once the material is withdrawn, neither the history nor the suggestion shows the figure.
+        func shown() throws -> String {
+            let entry = try #require(store.entry(id))
+            return (InvestmentHistory.differences(observation, nil, in: entry) + [entry.project.label(figure)]).joined(separator: "\n")
+        }
+        #expect(try shown().components(separatedBy: "38").count == 3)
+        try await store.withdraw(id, "m1")
+        #expect(try !shown().contains("38") && shown().contains("材料已撤回"))
     }
 
     @Test func aChangeAfterConfirmingStopsTheRequest() async throws {

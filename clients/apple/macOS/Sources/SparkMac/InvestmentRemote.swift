@@ -142,8 +142,8 @@ extension ServiceConnection {
         return written.material
     }
 
-    func saveResearch(_ id: String, base: Int, data: InvestmentValue?, state: String?) async throws {
-        let payload: InvestmentValue = ["id": .text(id), "rev": .int(base), "request": .text(UUID().uuidString)]
+    func saveResearch(_ id: String, _ request: String, base: Int, data: InvestmentValue?, state: String?) async throws {
+        let payload: InvestmentValue = ["id": .text(id), "rev": .int(base), "request": .text(request)]
         let _: Done = try await research("project_save", payload.setting("data", data).setting("state", state.map { .text($0) }))
     }
 
@@ -159,8 +159,8 @@ extension ServiceConnection {
                                                          "model": .text(model.rawValue), "export": .bool(export)])
     }
 
-    func withdrawResearch(_ id: String, _ material: String) async throws {
-        let _: Done = try await research("material_withdraw", ["id": .text(id), "material": .text(material), "request": .text(UUID().uuidString), "confirm": true])
+    func withdrawResearch(_ id: String, _ request: String, _ material: String) async throws {
+        let _: Done = try await research("material_withdraw", ["id": .text(id), "material": .text(material), "request": .text(request), "confirm": true])
     }
 
     func markResearch(_ id: String, _ field: String, _ value: InvestmentValue) async throws {
@@ -176,8 +176,8 @@ extension ServiceConnection {
         return found.candidates.map(\.member)
     }
 
-    func saveResearchers(_ id: String, base: Int, _ people: [InvestmentParticipant]) async throws {
-        let _: Done = try await research("members", ["id": .text(id), "rev": .int(base), "request": .text(UUID().uuidString), "members": .list(people.map(\.value))])
+    func saveResearchers(_ id: String, _ request: String, base: Int, _ people: [InvestmentParticipant]) async throws {
+        let _: Done = try await research("members", ["id": .text(id), "rev": .int(base), "request": .text(request), "members": .list(people.map(\.value))])
     }
 
     func researchOrphans() async throws -> [InvestmentOrphan] {

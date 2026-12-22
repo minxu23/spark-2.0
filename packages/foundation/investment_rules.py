@@ -279,18 +279,23 @@ class Project:
     def __init__(self, kind, lead, state="active", zone="UTC", seq=0):
         self.kind, self.lead, self.state, self.zone, self.seq = kind, lead, state, zone, seq
         self.history, self.materials, self.latest = defaultdict(list), {}, defaultdict(dict)
+        # What each report text was made from, by any version of its record.
+        self.cited = defaultdict(set)
 
     def fork(self):
         other = copy.copy(self)
         other.history = defaultdict(list, {key: list(value) for key, value in self.history.items()})
         other.latest = defaultdict(dict, {key: dict(value) for key, value in self.latest.items()})
         other.materials = dict(self.materials)
+        other.cited = defaultdict(set, {key: set(value) for key, value in self.cited.items()})
         return other
 
     def add(self, record):
         """Versions arrive in order."""
         self.history[record["type"], record["id"]].append(record)
         self.latest[record["type"]][record["id"]] = record
+        if record["type"] == "report" and record["data"] and "material" in record["data"]:
+            self.cited[record["data"]["material"]].update(record["data"]["materials"])
         self.seq = max(self.seq, record["seq"])
 
     def versions(self, kind, key):
@@ -321,11 +326,21 @@ class Project:
     def available(self, material):
         return material in self.materials and not self.materials[material]["withdrawn"]
 
+    def origins(self, material):
+        """The material, and for a report everything it was made from, through other reports too.
+
+        Every version of a report record counts, also a deleted one. Otherwise editing the record would free the text."""
+        found, waiting = set(), [material]
+        while waiting:
+            key = waiting.pop()
+            if key not in found:
+                found.add(key)
+                waiting += self.cited.get(key, ())
+        return found
+
     def readable(self, material):
-        """False when withdrawn, or for a report that cites something withdrawn."""
-        return self.available(material) and not any(
-            report["data"].get("material") == material and not all(map(self.available, report["data"]["materials"]))
-            for report in self.current("report"))
+        """False when withdrawn, or for a report made from something withdrawn."""
+        return all(map(self.available, self.origins(material)))
 
     def locked(self, observation):
         sources = self.evidence("observation", observation["id"])
@@ -432,6 +447,11 @@ class Project:
             last = older
         return last["rev"]
 
+    def fulfilled(self, condition):
+        """Confirmed by the person responsible, and for a count still backed by enough evidence."""
+        data = condition["data"]
+        return bool(data.get("met")) and (data["kind"] != "count" or len(self.subjects(condition)) >= data["rule"]["needed"])
+
     # Writing
 
     def stage(self, changes, author, members, now, text):
@@ -492,6 +512,8 @@ class Project:
     def _verify(self, record, before, author, text):
         data, kind = record["data"], record["type"]
         old = before["data"] if before else None
+        if author != self.lead and old is not None and author != old.get("owner") and self._reserved(kind, old, data):
+            raise Refused(403, "not_responsible")
         if data is None:
             users = [_key(other) for other in self.everything() if other["type"] != "signal" and _key(record) in
                      validate(other["type"], {k: v for k, v in other["data"].items() if k != "snapshot"}).records]
@@ -504,10 +526,9 @@ class Project:
         if kind == "thesis" and old is not None:
             if "reason" not in data:
                 raise Refused(400, "reason_required", "reason")
-            if data["status"] != old["status"] and not lead and author != old["owner"]:
-                raise Refused(403, "not_responsible")
-        elif kind == "condition" and data.get("met") and not (old or {}).get("met"):
-            if not lead and author != data["owner"]:
+        elif kind == "condition" and data.get("met") and not (
+                old and old.get("met") and all(old.get(key) == data.get(key) for key in ("kind", "rule"))):
+            if old is None and not lead and author != data["owner"]:
                 raise Refused(403, "not_responsible")
             opened = [_key(item) for item in self.current("task") if item["data"]["blocking"] and item["data"]["state"] == "open"]
             if opened:
@@ -550,6 +571,23 @@ class Project:
             body = text(material) if material and self.readable(data["material"]) else None
             need(body is not None and quote(body, data["position"]) is not None, "position")
 
+    @staticmethod
+    def _reserved(kind, old, data):
+        """True for a change that only the lead or the person responsible so far may make."""
+        def differs(*keys):
+            return any(old.get(key) != data.get(key) for key in keys)
+
+        if kind == "thesis":
+            return data is not None and differs("owner", "status")
+        if kind == "task":
+            return old["blocking"] and old["state"] == "open" and (data is None or differs("owner", "blocking", "state"))
+        if kind != "condition":
+            return False
+        if data is None:
+            return bool(old.get("blocking"))
+        return (bool(old.get("blocking")) and not data.get("blocking") or differs("owner")
+                or bool(data.get("met")) and differs("met", "metReason", "text", "kind", "rule"))
+
     def _refuse_twins(self, record, reason, identity):
         mine = identity(record["data"])
         twins = [_key(item) for item in self.current(record["type"]) if item["id"] != record["id"] and identity(item["data"]) == mine]
@@ -569,7 +607,7 @@ class Project:
     def blocking(self):
         """Open items that keep a resolution from being a plain approval."""
         return ([item for item in self.current("task") if item["data"]["blocking"] and item["data"]["state"] == "open"]
-                + [item for item in self.current("condition") if item["data"].get("blocking") and not item["data"].get("met")])
+                + [item for item in self.current("condition") if item["data"].get("blocking") and not self.fulfilled(item)])
 
     def snapshot(self, excluding):
         records = sorted((item for item in self.everything() if _key(item) != excluding), key=_key)

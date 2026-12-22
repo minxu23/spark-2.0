@@ -115,6 +115,39 @@ struct InvestmentRemoteTests {
         #expect(a.store.entry(id)?.project.versions("thesis", "t1").count == 1)
     }
 
+    /// The change is stored but its answer is lost. Trying again must succeed, and store nothing twice.
+    @Test func everyChangeCanBeRepeatedAfterALostAnswer() async throws {
+        let a = try await Person("A"), b = try await Person("B")
+        let id = try await project(a.store, a.link)
+        try await a.store.write(id, [], material: .init(resource: "", title: "公告", text: Self.text), materialID: "m1")
+
+        func twice(_ change: () async throws -> Void) async throws {
+            a.network.mode = .loseAnswer
+            await #expect(throws: URLError.self) { try await change() }
+            a.network.mode = .up
+            try await change()
+        }
+        func seq() -> Int { a.store.entry(id)?.project.info.seq ?? 0 }
+        var base = seq()
+        try await twice { try await a.store.save(id, base: base, data: ["name": "改过的名称", "timezone": "Asia/Shanghai"]) }
+        #expect(a.store.entry(id)?.project.info.name == "改过的名称" && seq() > base)
+
+        base = seq()
+        let people = try await a.store.candidates(id).map { person in
+            var person = person
+            if person.member == b.link.info.member { person.access = "read" }
+            return person
+        }.filter { !$0.access.isEmpty }
+        try await twice { try await a.store.save(id, base: base, participants: people) }
+        #expect(a.store.entry(id)?.remote?.participants.count == 2)
+
+        try await twice { try await a.store.allow(id, "m1", model: .local, export: true) }
+        #expect(a.store.entry(id)?.project.materials["m1"]?.model == .local)
+
+        try await twice { try await a.store.withdraw(id, "m1") }
+        #expect(a.store.entry(id)?.project.materials["m1"]?.available == false)
+    }
+
     @Test func aDraftFollowsANewerVersionOnlyAfterItWasShown() async throws {
         let a = try await Person("A"), other = try await Person("A")
         let id = try await project(a.store, a.link)

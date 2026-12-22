@@ -15,6 +15,7 @@ PNG_CHUNKS = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"s
               b"sBIT", b"bKGD", b"pHYs", b"acTL", b"fcTL", b"fdAT"}
 HEIC = {b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1"}
 WEBP_CHUNKS = {b"VP8 ", b"VP8L", b"VP8X", b"ALPH", b"ANIM", b"ANMF", b"ICCP"}
+WEBP_FRAME = {b"ALPH", b"VP8 ", b"VP8L"}
 
 
 def media_type(raw):
@@ -98,7 +99,12 @@ def png(raw):
 def webp(raw):
     end = 8 + struct.unpack_from("<I", raw, 4)[0]
     require(end <= len(raw))
-    out, at = [], 12
+    content = b"WEBP" + webp_chunks(raw, 12, end, WEBP_CHUNKS)
+    return b"RIFF" + struct.pack("<I", len(content)) + content
+
+
+def webp_chunks(raw, at, end, kept):
+    out = []
     while at < end:
         name, size = struct.unpack_from("<4sI", raw, at)
         body = raw[at+8:at+8+size]
@@ -106,12 +112,15 @@ def webp(raw):
         if name == b"VP8X":
             # Clear the flags that announce the removed EXIF and XMP blocks.
             body = bytes((body[0] & ~0x0c,)) + body[1:]
-        if name in WEBP_CHUNKS:
-            out.append(struct.pack("<4sI", name, size) + body + b"\0" * (size % 2))
+        if name == b"ANMF":
+            # A frame starts with 16 bytes of position and timing, then holds chunks of its own.
+            require(size > 16)
+            body = body[:16] + webp_chunks(body, 16, size, WEBP_FRAME)
+        if name in kept:
+            out.append(struct.pack("<4sI", name, len(body)) + body + b"\0" * (len(body) % 2))
         at += 8 + size + size % 2
-    content = b"WEBP" + b"".join(out)
     require(out)
-    return b"RIFF" + struct.pack("<I", len(content)) + content
+    return b"".join(out)
 
 
 def clean(raw):

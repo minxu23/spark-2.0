@@ -97,7 +97,7 @@ struct InvestmentTests {
                             guard change.data?.text("signal") == "$signal" else { return change }
                             return InvestmentChange(change.type, change.id, base: change.base, change.data?.setting("signal", .text(open)))
                         }
-                        records = try project.stage(changes, author: "m1", members: ["m1"], now: now) { texts[$0.digest] }
+                        records = try project.stage(changes, author: step["author"]?.string ?? "m1", members: ["m1", "m2", "m3"], now: now) { texts[$0.digest] }
                     }
                     #expect(step["error"] == nil, name)
                     #expect(records.map(\.seq) == Array((project.seq + 1)..<(project.seq + 1 + records.count)), name)
@@ -114,6 +114,12 @@ struct InvestmentTests {
                 }
                 for (id, count) in step["counts"]?.fields ?? [:] {
                     #expect(project.countedSubjects(try #require(project.record("condition", id))).count == count.integer, name)
+                }
+                if let expected = step["blocking"]?.array {
+                    #expect(project.blocking.map(\.key) == expected.compactMap(\.string), name)
+                }
+                for (id, expected) in step["readable"]?.fields ?? [:] {
+                    #expect(project.isReadable(id) == expected.flag, name)
                 }
                 for (key, counts) in step["sources"]?.fields ?? [:] {
                     let parts = key.split(separator: ":").map(String.init)
