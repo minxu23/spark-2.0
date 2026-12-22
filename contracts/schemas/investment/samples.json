@@ -545,6 +545,890 @@
    },
    "ok": false,
    "field": "title"
+  },
+  {
+   "name": "preview 完整",
+   "type": "preview",
+   "data": {
+    "title": "第三季度",
+    "period": {
+     "type": "quarter",
+     "year": 2026,
+     "n": 3,
+     "end": "2026-09-30"
+    },
+    "items": [
+     {
+      "metric": "gm",
+      "low": "38",
+      "high": "40",
+      "expected": "39",
+      "question": "降价影响多大？"
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "指引上下限颠倒",
+   "type": "preview",
+   "data": {
+    "title": "第三季度",
+    "period": {
+     "type": "quarter",
+     "year": 2026,
+     "n": 3,
+     "end": "2026-09-30"
+    },
+    "items": [
+     {
+      "metric": "gm",
+      "low": "41",
+      "high": "40"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "items.high"
+  },
+  {
+   "name": "同一指标出现两次",
+   "type": "preview",
+   "data": {
+    "title": "第三季度",
+    "period": {
+     "type": "quarter",
+     "year": 2026,
+     "n": 3,
+     "end": "2026-09-30"
+    },
+    "items": [
+     {
+      "metric": "gm"
+     },
+     {
+      "metric": "gm"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "items"
+  },
+  {
+   "name": "财报预期不能没有指标",
+   "type": "preview",
+   "data": {
+    "title": "第三季度",
+    "period": {
+     "type": "quarter",
+     "year": 2026,
+     "n": 3,
+     "end": "2026-09-30"
+    },
+    "items": []
+   },
+   "ok": false,
+   "field": "items"
+  },
+  {
+   "name": "不能自己写快照",
+   "type": "preview",
+   "data": {
+    "title": "第三季度",
+    "period": {
+     "type": "quarter",
+     "year": 2026,
+     "n": 3,
+     "end": "2026-09-30"
+    },
+    "items": [
+     {
+      "metric": "gm",
+      "low": "38",
+      "high": "40",
+      "expected": "39",
+      "question": "降价影响多大？"
+     }
+    ],
+    "snapshot": {}
+   },
+   "ok": false,
+   "field": "snapshot"
+  },
+  {
+   "name": "promise 完整",
+   "type": "promise",
+   "data": {
+    "topic": "毛利率",
+    "statement": "全年毛利率不低于 40%",
+    "speaker": "财务总监",
+    "period": {
+     "type": "quarter",
+     "year": 2026,
+     "n": 3,
+     "end": "2026-09-30"
+    },
+    "due": "2027-03-31",
+    "status": "open"
+   },
+   "ok": true
+  },
+  {
+   "name": "variance 完整",
+   "type": "variance",
+   "data": {
+    "metric": "gm",
+    "period": {
+     "type": "quarter",
+     "year": 2026,
+     "n": 3,
+     "end": "2026-09-30"
+    },
+    "cause": "execution",
+    "reason": "新线良率低于计划",
+    "owner": "m1",
+    "action": "更换供应商",
+    "due": "2027-01-31"
+   },
+   "ok": true
+  },
+  {
+   "name": "calculation 完整",
+   "type": "calculation",
+   "data": {
+    "name": "封装产线",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-100"
+     },
+     {
+      "key": "flow-1",
+      "value": "110"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     }
+    ],
+    "scenarios": [
+     {
+      "name": "审慎",
+      "changes": [
+       {
+        "key": "scale",
+        "value": "80"
+       }
+      ]
+     }
+    ],
+    "sensitivity": {
+     "row": "rate",
+     "rows": [
+      "8",
+      "10"
+     ],
+     "column": "scale",
+     "columns": [
+      "90",
+      "100"
+     ]
+    }
+   },
+   "ok": true
+  },
+  {
+   "name": "缺现金流也能保存",
+   "type": "calculation",
+   "data": {
+    "name": "封装产线",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-100"
+     },
+     {
+      "key": "flow-1"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "不能自己写结果",
+   "type": "calculation",
+   "data": {
+    "name": "封装产线",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-100"
+     },
+     {
+      "key": "flow-1",
+      "value": "110"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     }
+    ],
+    "result": {}
+   },
+   "ok": false,
+   "field": "result"
+  },
+  {
+   "name": "输入重复",
+   "type": "calculation",
+   "data": {
+    "name": "封装产线",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "rate",
+      "value": "1"
+     },
+     {
+      "key": "rate",
+      "value": "2"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "inputs"
+  },
+  {
+   "name": "未知的输入",
+   "type": "calculation",
+   "data": {
+    "name": "封装产线",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-31",
+      "value": "1"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "inputs.key"
+  },
+  {
+   "name": "数值和引用只能填一个",
+   "type": "calculation",
+   "data": {
+    "name": "封装产线",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "1",
+      "observation": "o1"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "inputs.value"
+  },
+  {
+   "name": "折现率超出范围",
+   "type": "calculation",
+   "data": {
+    "name": "封装产线",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "rate",
+      "value": "-95"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "inputs.value"
+  },
+  {
+   "name": "折现率不能引用数值",
+   "type": "calculation",
+   "data": {
+    "name": "封装产线",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "rate",
+      "observation": "o1"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "inputs.observation"
+  },
+  {
+   "name": "情景要写明改了什么",
+   "type": "calculation",
+   "data": {
+    "name": "封装产线",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-100"
+     },
+     {
+      "key": "flow-1",
+      "value": "110"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     }
+    ],
+    "scenarios": [
+     {
+      "name": "审慎",
+      "changes": [
+       {
+        "key": "rate"
+       }
+      ]
+     }
+    ]
+   },
+   "ok": false,
+   "field": "scenarios"
+  },
+  {
+   "name": "情景不能与基准同名",
+   "type": "calculation",
+   "data": {
+    "name": "封装产线",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-100"
+     },
+     {
+      "key": "flow-1",
+      "value": "110"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     }
+    ],
+    "scenarios": [
+     {
+      "name": "基准",
+      "changes": [
+       {
+        "key": "rate",
+        "value": "9"
+       }
+      ]
+     }
+    ]
+   },
+   "ok": false,
+   "field": "scenarios"
+  },
+  {
+   "name": "净现值没有终值",
+   "type": "calculation",
+   "data": {
+    "name": "封装产线",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-100"
+     },
+     {
+      "key": "flow-1",
+      "value": "110"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     }
+    ],
+    "terminal": "growth"
+   },
+   "ok": false,
+   "field": "terminal"
+  },
+  {
+   "name": "敏感性的两个变量不能相同",
+   "type": "calculation",
+   "data": {
+    "name": "封装产线",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-100"
+     },
+     {
+      "key": "flow-1",
+      "value": "110"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     }
+    ],
+    "sensitivity": {
+     "row": "rate",
+     "rows": [
+      "8"
+     ],
+     "column": "rate",
+     "columns": [
+      "9"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "sensitivity"
+  },
+  {
+   "name": "敏感性的数值不能为空",
+   "type": "calculation",
+   "data": {
+    "name": "封装产线",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-100"
+     },
+     {
+      "key": "flow-1",
+      "value": "110"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     }
+    ],
+    "sensitivity": {
+     "row": "rate",
+     "rows": [],
+     "column": "scale",
+     "columns": [
+      "9"
+     ]
+    }
+   },
+   "ok": false,
+   "field": "sensitivity.rows"
+  },
+  {
+   "name": "可比估值要有可比公司",
+   "type": "calculation",
+   "data": {
+    "name": "可比",
+    "method": "multiple",
+    "unit": "亿元",
+    "basis": "equity",
+    "inputs": [
+     {
+      "key": "base",
+      "value": "1"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "peers"
+  },
+  {
+   "name": "可比估值要写明口径",
+   "type": "calculation",
+   "data": {
+    "name": "可比",
+    "method": "multiple",
+    "unit": "亿元",
+    "inputs": [],
+    "peers": [
+     {
+      "name": "甲",
+      "multiple": "20"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "basis"
+  },
+  {
+   "name": "investigation 完整",
+   "type": "investigation",
+   "data": {
+    "question": "毛利率能否回升？",
+    "state": "draft",
+    "steps": [
+     {
+      "key": "s1",
+      "question": "降价影响多大？",
+      "kind": "materials",
+      "materials": [
+       "a1"
+      ],
+      "round": 1,
+      "state": "pending"
+     },
+     {
+      "key": "s2",
+      "question": "收入",
+      "kind": "facts",
+      "query": "https://data.sec.gov/api/xbrl/companyconcept/CIK0000320193/us-gaap/Revenues.json",
+      "round": 1,
+      "state": "pending"
+     },
+     {
+      "key": "s3",
+      "question": "最近的季报怎么说",
+      "kind": "filing",
+      "query": "https://data.sec.gov/submissions/CIK0000320193.json#10-Q",
+      "round": 1,
+      "state": "pending"
+     }
+    ],
+    "limits": {
+     "rounds": 2,
+     "minutes": 20,
+     "cost": "0.5"
+    },
+    "model": "示例模型",
+    "round": 1,
+    "elapsed": 0,
+    "cost": "0",
+    "entity": "Example Inc"
+   },
+   "ok": true
+  },
+  {
+   "name": "材料步骤要选材料",
+   "type": "investigation",
+   "data": {
+    "question": "毛利率能否回升？",
+    "state": "draft",
+    "steps": [
+     {
+      "key": "s1",
+      "question": "降价影响多大？",
+      "kind": "materials",
+      "round": 1,
+      "state": "pending"
+     }
+    ],
+    "limits": {
+     "rounds": 2,
+     "minutes": 20,
+     "cost": "0.5"
+    },
+    "model": "示例模型",
+    "round": 1,
+    "elapsed": 0,
+    "cost": "0"
+   },
+   "ok": false,
+   "field": "steps.materials"
+  },
+  {
+   "name": "外部查询不合规：其他网站",
+   "type": "investigation",
+   "data": {
+    "question": "毛利率能否回升？",
+    "state": "draft",
+    "steps": [
+     {
+      "key": "s2",
+      "question": "收入",
+      "kind": "facts",
+      "query": "https://example.com/api/xbrl/companyconcept/CIK0000320193/us-gaap/Revenues.json",
+      "round": 1,
+      "state": "pending"
+     }
+    ],
+    "limits": {
+     "rounds": 2,
+     "minutes": 20,
+     "cost": "0.5"
+    },
+    "model": "示例模型",
+    "round": 1,
+    "elapsed": 0,
+    "cost": "0"
+   },
+   "ok": false,
+   "field": "steps.query"
+  },
+  {
+   "name": "外部查询不合规：带参数",
+   "type": "investigation",
+   "data": {
+    "question": "毛利率能否回升？",
+    "state": "draft",
+    "steps": [
+     {
+      "key": "s2",
+      "question": "收入",
+      "kind": "facts",
+      "query": "https://data.sec.gov/api/xbrl/companyconcept/CIK0000320193/us-gaap/Revenues.json?q=内部代号",
+      "round": 1,
+      "state": "pending"
+     }
+    ],
+    "limits": {
+     "rounds": 2,
+     "minutes": 20,
+     "cost": "0.5"
+    },
+    "model": "示例模型",
+    "round": 1,
+    "elapsed": 0,
+    "cost": "0"
+   },
+   "ok": false,
+   "field": "steps.query"
+  },
+  {
+   "name": "外部查询不合规：上级目录",
+   "type": "investigation",
+   "data": {
+    "question": "毛利率能否回升？",
+    "state": "draft",
+    "steps": [
+     {
+      "key": "s2",
+      "question": "收入",
+      "kind": "facts",
+      "query": "https://data.sec.gov/api/xbrl/companyconcept/CIK0000320193/../../Revenues.json",
+      "round": 1,
+      "state": "pending"
+     }
+    ],
+    "limits": {
+     "rounds": 2,
+     "minutes": 20,
+     "cost": "0.5"
+    },
+    "model": "示例模型",
+    "round": 1,
+    "elapsed": 0,
+    "cost": "0"
+   },
+   "ok": false,
+   "field": "steps.query"
+  },
+  {
+   "name": "外部查询不合规：不加密",
+   "type": "investigation",
+   "data": {
+    "question": "毛利率能否回升？",
+    "state": "draft",
+    "steps": [
+     {
+      "key": "s2",
+      "question": "收入",
+      "kind": "facts",
+      "query": "http://data.sec.gov/api/xbrl/companyconcept/CIK0000320193/us-gaap/Revenues.json",
+      "round": 1,
+      "state": "pending"
+     }
+    ],
+    "limits": {
+     "rounds": 2,
+     "minutes": 20,
+     "cost": "0.5"
+    },
+    "model": "示例模型",
+    "round": 1,
+    "elapsed": 0,
+    "cost": "0"
+   },
+   "ok": false,
+   "field": "steps.query"
+  },
+  {
+   "name": "外部查询不合规：换行",
+   "type": "investigation",
+   "data": {
+    "question": "毛利率能否回升？",
+    "state": "draft",
+    "steps": [
+     {
+      "key": "s2",
+      "question": "收入",
+      "kind": "facts",
+      "query": "https://data.sec.gov/api/xbrl/companyconcept/CIK0000320193/us-gaap/Revenues.json\n",
+      "round": 1,
+      "state": "pending"
+     }
+    ],
+    "limits": {
+     "rounds": 2,
+     "minutes": 20,
+     "cost": "0.5"
+    },
+    "model": "示例模型",
+    "round": 1,
+    "elapsed": 0,
+    "cost": "0"
+   },
+   "ok": false,
+   "field": "steps.query"
+  },
+  {
+   "name": "步骤编号重复",
+   "type": "investigation",
+   "data": {
+    "question": "毛利率能否回升？",
+    "state": "draft",
+    "steps": [
+     {
+      "key": "s1",
+      "question": "降价影响多大？",
+      "kind": "materials",
+      "materials": [
+       "a1"
+      ],
+      "round": 1,
+      "state": "pending"
+     },
+     {
+      "key": "s1",
+      "question": "降价影响多大？",
+      "kind": "materials",
+      "materials": [
+       "a1"
+      ],
+      "round": 1,
+      "state": "pending"
+     }
+    ],
+    "limits": {
+     "rounds": 2,
+     "minutes": 20,
+     "cost": "0.5"
+    },
+    "model": "示例模型",
+    "round": 1,
+    "elapsed": 0,
+    "cost": "0"
+   },
+   "ok": false,
+   "field": "steps"
+  },
+  {
+   "name": "超出轮次",
+   "type": "investigation",
+   "data": {
+    "question": "毛利率能否回升？",
+    "state": "draft",
+    "steps": [
+     {
+      "key": "s1",
+      "question": "降价影响多大？",
+      "kind": "materials",
+      "materials": [
+       "a1"
+      ],
+      "round": 3,
+      "state": "pending"
+     }
+    ],
+    "limits": {
+     "rounds": 2,
+     "minutes": 20,
+     "cost": "0.5"
+    },
+    "model": "示例模型",
+    "round": 1,
+    "elapsed": 0,
+    "cost": "0"
+   },
+   "ok": false,
+   "field": "steps"
+  },
+  {
+   "name": "没有步骤不能批准",
+   "type": "investigation",
+   "data": {
+    "question": "毛利率能否回升？",
+    "state": "approved",
+    "steps": [],
+    "limits": {
+     "rounds": 2,
+     "minutes": 20,
+     "cost": "0.5"
+    },
+    "model": "示例模型",
+    "round": 1,
+    "elapsed": 0,
+    "cost": "0"
+   },
+   "ok": false,
+   "field": "steps"
+  },
+  {
+   "name": "finding 完整",
+   "type": "finding",
+   "data": {
+    "investigation": "i1",
+    "step": "s1",
+    "kind": "fact",
+    "text": "毛利率为 38%",
+    "material": "a1",
+    "position": {
+     "section": "body",
+     "paragraph": 0
+    }
+   },
+   "ok": true
+  },
+  {
+   "name": "事实要有原文",
+   "type": "finding",
+   "data": {
+    "investigation": "i1",
+    "step": "s1",
+    "kind": "fact",
+    "text": "毛利率为 38%"
+   },
+   "ok": false,
+   "field": "material"
+  },
+  {
+   "name": "未知项不需要原文",
+   "type": "finding",
+   "data": {
+    "investigation": "i1",
+    "step": "s1",
+    "kind": "unknown",
+    "text": "没有披露分产品毛利率"
+   },
+   "ok": true
   }
  ]
 }
