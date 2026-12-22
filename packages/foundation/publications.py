@@ -1,11 +1,12 @@
 """Explicit public snapshots, independent of document grants and team sharing."""
 import re
 
-from .workspace import emit, require, string, uid
+from .workspace import check_revision, emit, require, string, uid
 
-OPERATIONS = {"publication_publish", "publication_history", "publication_withdraw", "publication_list"}
+OPERATIONS = {"publication_publish", "publication_history", "publication_withdraw", "publication_list",
+              "publication_prepare", "publication_hide"}
 PAGE = 30
-FIELDS = "id,kind,title,text,nickname,created,withdrawn,seq"
+FIELDS = "id,kind,title,text,nickname,created,withdrawn,seq,url,hidden"
 
 
 def initialize(c):
@@ -26,6 +27,12 @@ def initialize(c):
         kind TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, nickname TEXT NOT NULL,
         created INTEGER NOT NULL, withdrawn INTEGER NOT NULL DEFAULT 0,
         UNIQUE(author,request))""")
+    # The migration tool calls this with plain tuples instead of named rows.
+    columns = {row[1] for row in c.execute("PRAGMA table_info(publications)")}
+    if "url" not in columns:
+        c.execute("ALTER TABLE publications ADD COLUMN url TEXT NOT NULL DEFAULT ''")
+    if "hidden" not in columns:
+        c.execute("ALTER TABLE publications ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
     c.execute("CREATE INDEX IF NOT EXISTS publication_history ON publications(author,seq)")
     c.execute("CREATE INDEX IF NOT EXISTS publication_live ON publications(seq) WHERE withdrawn=0")
 
@@ -37,22 +44,50 @@ def field(data, name, limit):
     return value
 
 
+def view(row):
+    # Clients released before these fields receive the original shape unless a value is set.
+    return {key: row[key] for key in row.keys() if key not in ("url", "hidden") or row[key]}
+
+
+def own_document(c, me, key):
+    row = c.execute("SELECT * FROM docs WHERE id=? AND owner=? AND id NOT IN (SELECT doc FROM trash)",
+                    (key, me)).fetchone()
+    require(row, 404, "not_found")
+    return row
+
+
+def prepare(c, me, data):
+    from .public_text import prepare as public_copy
+    require(set(data) == {"id"})
+    row = own_document(c, me, string(data, "id"))
+    return dict(public_copy(row["title"], row["body"]), rev=row["rev"])
+
+
 def publish(c, me, data, now):
-    require(set(data) == {"request", "kind", "title", "text", "nickname", "confirm"}
+    require({"request", "kind", "title", "text", "nickname", "confirm"} <= set(data)
+            <= {"request", "kind", "title", "text", "nickname", "confirm", "url", "source"}
             and data["confirm"] is True and data["kind"] in ("annotation", "clip"))
     request = field(data, "request", 128)
     values = (data["kind"], field(data, "title", 256), field(data, "text", 50000),
-              field(data, "nickname", 64))
+              field(data, "nickname", 64), "")
+    if "url" in data:
+        from .subscription_sources import address
+        values = (*values[:-1], address(data))
     previous = c.execute(f"SELECT {FIELDS} FROM publications WHERE author=? AND request=?",
                          (me, request)).fetchone()
     if previous:
-        require(tuple(previous[k] for k in ("kind", "title", "text", "nickname")) == values,
+        require(tuple(previous[k] for k in ("kind", "title", "text", "nickname", "url")) == values,
                 409, "request_conflict")
-        return dict(previous)
+        return view(previous)
+    if "source" in data:
+        # The confirmed preview came from this version of the author's own document.
+        source = data["source"]
+        require(type(source) is dict and set(source) == {"id", "rev"})
+        check_revision(own_document(c, me, string(source, "id")), source)
     key = uid()
-    c.execute("""INSERT INTO publications(id,author,request,kind,title,text,nickname,created)
-                 VALUES(?,?,?,?,?,?,?,?)""", (key, me, request, *values, now))
-    return dict(c.execute(f"SELECT {FIELDS} FROM publications WHERE id=?", (key,)).fetchone())
+    c.execute("""INSERT INTO publications(id,author,request,kind,title,text,nickname,url,created)
+                 VALUES(?,?,?,?,?,?,?,?,?)""", (key, me, request, *values, now))
+    return view(c.execute(f"SELECT {FIELDS} FROM publications WHERE id=?", (key,)).fetchone())
 
 
 def withdraw(c, me, data, now):
@@ -66,10 +101,19 @@ def withdraw(c, me, data, now):
     return dict(id=key, withdrawn=row["withdrawn"] or now)
 
 
-def page(c, data, author, now):
+def hide(c, data):
+    """Remove a post from the square, or restore it. The author keeps the record in their history."""
+    require(set(data) == {"id", "hidden", "confirm"} and data["confirm"] is True and type(data["hidden"]) is bool)
+    key = string(data, "id")
+    found = c.execute("UPDATE publications SET hidden=? WHERE id=?", (data["hidden"], key))
+    require(found.rowcount, 404, "publication_not_found")
+    return dict(id=key, hidden=data["hidden"])
+
+
+def page(c, data, author, now, hidden=0):
     require(set(data) <= {"before"})
     where, args = ("author=?", [author]) if author else (
-        """withdrawn=0 AND author IN (
+        f"""withdrawn=0 AND hidden={hidden} AND author IN (
             SELECT id FROM members WHERE active=1 AND (expires=0 OR expires>?)
             AND role IN ('owner','member') AND NOT EXISTS (
                 SELECT 1 FROM account_deletions WHERE member=members.id))""", [now])
@@ -93,16 +137,27 @@ def page(c, data, author, now):
                    title,text,nickname,created,withdrawn,-ordinal AS seq,source_kind AS legacyKind
               FROM legacy_publications WHERE author=? AND suppressed=0 AND ordinal>?
              ORDER BY ordinal LIMIT ?""", (author, max(0,-before), PAGE+1-len(rows))).fetchall())
-    return dict(items=[dict(row) for row in rows[:PAGE]],
+    return dict(items=[view(row) for row in rows[:PAGE]],
                 next=rows[PAGE-1]["seq"] if len(rows) > PAGE else None)
 
 
-def call(c, op, me, data, now):
-    if op == "publication_publish":
+def call(c, op, user, data, now):
+    me, manage = user["id"], user["role"] == "owner"
+    if op == "publication_hide":
+        require(manage, 403, "owner_only")
+        result = hide(c, data)
+    elif op == "publication_prepare":
+        result = prepare(c, me, data)
+    elif op == "publication_publish":
         result = publish(c, me, data, now)
     elif op == "publication_withdraw":
         result = withdraw(c, me, data, now)
+    elif op == "publication_history":
+        result = page(c, data, me, now)
     else:
-        result = page(c, data, me if op == "publication_history" else None, now)
+        hidden = data.get("hidden", False)
+        require(type(hidden) is bool)
+        require(manage or not hidden, 403, "owner_only")
+        result = page(c, {key: value for key, value in data.items() if key != "hidden"}, None, now, int(hidden))
     emit(c, me, op, result.get("id", ""), at=now)
     return result

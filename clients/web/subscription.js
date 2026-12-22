@@ -122,6 +122,10 @@ function renderProfile(caps) {
             ${workbenchLinks.map(([label, value]) => `<li>${button(label, "view", value)}</li>`).join("")}
           </ul>
         </section>
+        ${canPublic() ? `<section class="profile-section" aria-labelledby="profile-public">
+          <h3 id="profile-public">公共内容</h3>
+          <ul class="profile-links">${[...publicViews].map(([key, name]) => `<li>${button(name, "view", key)}</li>`).join("")}</ul>
+        </section>` : ""}
         ${hasMainMemberIdentity(caps) ? renderDevicesSection() : ""}
       </div>
       <div class="profile-column">
@@ -261,6 +265,7 @@ function disconnect(message = "", error = false) {
   pairingTicket = null;
   recentReading = { items: [], loading: false, error: "" };
   jobSelection.clear();
+  clearPublic();
   view = "inbox";
   focused = "";
   detailOpener = null;
@@ -412,13 +417,13 @@ function render() {
 
   $("service").textContent = serviceName(inbox.service);
   for (const link of $("navigation").querySelectorAll("button")) {
-    link.setAttribute("aria-current", link.dataset.value === view ? "page" : "false");
+    link.setAttribute("aria-current", link.dataset.value === (publicViews.has(view) ? "shelf" : view) ? "page" : "false");
     link.hidden = (link.dataset.value === "sources" && !canManage) ||
       (readingViews.has(link.dataset.value) && capabilities?.reading !== true);
   }
   const isInbox = view === "inbox";
   const isJobs = view === "jobs";
-  $("workspace-title").textContent = view === "profile" ? "我的" : view === "review" ? "复盘" : view === "today" ? "今天" : view === "shelf" ? "书架" : "订阅工作台";
+  $("workspace-title").textContent = publicViews.get(view) ?? (view === "profile" ? "我的" : view === "review" ? "复盘" : view === "today" ? "今天" : view === "shelf" ? "书架" : "订阅工作台");
   $("shelf-form").hidden = !isShelf();
   $("import-panel").hidden = view !== "shelf" || !canImport(capabilities);
   if ($("import-panel").hidden) clearImport();
@@ -429,7 +434,7 @@ function render() {
   const groups = new Map(inbox.sources.map(source => [groupKey(source), source.group || "未分组"]));
   fillSelect($("group"), option("", "全部分组") + [...groups].sort((a, b) => a[1].localeCompare(b[1], "zh-CN")).map(([key, name]) => option(key, name)).join(""));
   fillSelect($("source"), option("", "全部来源") + filteredSources().map(source => option(source.id, source.name)).join(""));
-  $("check-actions").innerHTML = isShelf() || view === "profile" || view === "review" ? "" : isJobs ? button("刷新任务", "reload-jobs") : button(view === "overview" ? "刷新概览" : "刷新清单", "reload") +
+  $("check-actions").innerHTML = isShelf() || publicViews.has(view) || view === "profile" || view === "review" ? "" : isJobs ? button("刷新任务", "reload-jobs") : button(view === "overview" ? "刷新概览" : "刷新清单", "reload") +
     button("单次收录", "clip") + (inbox.sources.length ? button("检查更新", "check", "", "primary") : "");
   const failures = inbox.sources.filter(source => source.error);
   $("failures").innerHTML = (isInbox || view === "sources") && failures.length ? `<section class="warning" aria-label="检查未成功的来源">
@@ -444,6 +449,7 @@ function render() {
   if (isShelf()) renderShelf();
   else if (view === "profile") $("main-list").innerHTML = renderProfile(capabilities);
   else if (view === "review") drawReview();
+  else if (publicViews.has(view)) $("main-list").innerHTML = view === "public" ? renderDirectory() : renderPublications();
   else $("main-list").innerHTML = isInbox ? renderInbox(items) : isJobs ? renderJobs() : view === "sources" ? renderSources() : view === "overview" ? renderOverview() : renderResults();
   const previewItem = focused && getItem(focused);
   $("detail").innerHTML = previewItem && !documentAccess.unavailable.has(previewItem.document)
@@ -603,7 +609,9 @@ function renderShelf() {
       ${button("上一页", "shelf-prev", "", "", page.cursors.length === 1)}
       <small role="status">第 ${page.cursors.length} 页</small>
       ${button("下一页", "shelf-next", "", "", !page.next)}</nav>` : "";
-  $("main-list").innerHTML = `${recentHTML}<section class="bucket reading-list" aria-labelledby="workspace-title">${content}${pagination}</section>`;
+  const publicHTML = view === "shelf" && canPublic() ? `<div class="actions public-entry" role="group" aria-label="公共内容">
+    ${button("公共订阅", "view", "public")}${button("广场", "view", "square")}</div>` : "";
+  $("main-list").innerHTML = `${recentHTML}${publicHTML}<section class="bucket reading-list" aria-labelledby="workspace-title">${content}${pagination}</section>`;
 }
 
 async function loadRecentReading() {
@@ -1519,6 +1527,7 @@ function renderReader(reader, focusAction) {
         <button type="button" data-action="reader-pick" data-value="${index}" aria-pressed="${pickIndex(reader,index) >= 0}">${pickIndex(reader,index) >= 0 ? "移出复盘" : "加入复盘"}</button>
         ${button("设为进度", "reader-position", index)}
         ${button(mark?.note ? "移除标记" : mark ? "移除划线" : "划线", "reader-mark", index)}
+        ${mark?.note && !editingHere && !draft && canPublic() && data.owner === capabilities.member ? button("公开这条批注", "compose-note", index) : ""}
         ${!editingHere ? button(draft ? "继续批注" : mark?.note ? "编辑批注" : "批注", "reader-note", index) : ""}
       </div></details>
       ${editingHere ? `<form id="reader-note-form">
@@ -1746,6 +1755,378 @@ function renderOverview() {
   </section>`;
 }
 
+// Public directory and square. Only an active Cloud owner or member with a primary session may use them.
+const publicViews = new Map([["public", "公共订阅"], ["square", "广场"], ["published", "我公开的"]]);
+const canPublic = () => capabilities?.publicSources === true && hasMainMemberIdentity(capabilities);
+const canAdminister = () => canPublic() && capabilities.publicManage === true;
+const publicationNames = { note: "旧版公开批注", reflection: "旧版读后感", recommendation: "旧版广场推荐" };
+let directory = null;
+let square = null;
+// An unpublished draft outlives its dialog. It is cleared with the session.
+let composer = null;
+let nickname = "";
+
+function clearPublic() {
+  directory = square = composer = null;
+  nickname = "";
+  if (publicViews.has(view)) view = "inbox";
+  if ($("dialog").querySelector("[data-public]")) $("dialog").close();
+}
+
+const externalLink = (url, label) => typeof url === "string" && url.startsWith("https://") ?
+  `<a class="external" href="${esc(url)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${esc(label)}</a>` : "";
+const publicTabs = () => `<div class="actions public-tabs" role="group" aria-label="公共内容">${[...publicViews].map(([key, name]) =>
+  `<button type="button" data-action="view" data-value="${key}" aria-pressed="${view === key}">${name}</button>`).join("")}</div>`;
+const composerNotice = () => composer ? `<section class="panel"><p>有一条未发布的草稿：${esc(composer.title || "未填标题")}</p>
+  <div class="actions">${button("继续编辑", "compose-resume")}${button("放弃草稿", "compose-discard")}</div></section>` : "";
+
+async function readLatest(filter, after) {
+  const page = await post("public_latest", { ...(filter ? { source: filter } : {}), ...(after ? { after } : {}) });
+  if (!Array.isArray(page.items) || (page.next !== null && typeof page.next !== "string")) throw new APIError(502, "公共条目格式不匹配");
+  return page;
+}
+
+async function readDirectory(filter = directory?.filter ?? "") {
+  const response = await post("public_sources");
+  if (!Array.isArray(response.sources) || !Array.isArray(response.suggestions)) throw new APIError(502, "公共目录格式不匹配");
+  const known = response.sources.some(source => source.id === filter && source.active) ? filter : "";
+  const { items, next } = await readLatest(known);
+  directory = { ...response, filter: known, items, next };
+}
+
+async function readPublications(more = false) {
+  const mine = view === "published";
+  const hidden = !mine && square?.view === view && square.hidden === true && canAdminister();
+  const page = await post(mine ? "publication_history" : "publication_list",
+    { ...(hidden ? { hidden: true } : {}), ...(more ? { before: square.next } : {}) });
+  if (!Array.isArray(page.items) || (page.next !== null && !Number.isSafeInteger(page.next))) throw new APIError(502, "公开记录格式不匹配");
+  square = { view, hidden, next: page.next, items: more ? [...square.items, ...page.items] : page.items };
+}
+
+function loadPublicView() {
+  if (view !== "public" && square?.view !== view) square = null;
+  const work = run(() => view === "public" ? readDirectory() : readPublications());
+  render();
+  return work;
+}
+
+function renderDirectory() {
+  if (!directory) return empty(busy ? "正在读取公共目录…" : "尚未读取公共目录", "", button("重新读取", "public-reload"));
+  const { sources, suggestions, review = [], items, next, filter } = directory;
+  const followed = sources.filter(source => source.followed);
+  const others = sources.filter(source => !source.followed);
+  const row = source => `<article class="row source-row"><div class="title"><strong>${esc(source.name)}</strong>
+    <small>${esc(kindName(source.kind))} · ${source.active ? `${esc(date(source.checked))}${source.error ? " · 最近检查失败" : ""}` : "已从目录移除，不再更新"}</small>
+    ${source.about ? `<small>${esc(source.about)}</small>` : ""}<small>${esc(source.url)}</small></div>
+    <div class="actions">${source.active ? button("查看条目", "public-items", source.id) : ""}
+    ${button(source.followed ? "取消关注" : "关注", source.followed ? "public-unfollow" : "public-follow", source.id, source.followed ? "" : "primary")}
+    ${canAdminister() && source.active ? button("检查", "public-check", source.id) + button("编辑", "public-edit", source.id) +
+      button("移除", "public-remove", source.id) : ""}</div></article>`;
+  const section = (title, body) => `<section class="bucket"><div class="panel-head"><h2>${title}</h2></div>${body}</section>`;
+  const states = { pending: "等待管理员处理", accepted: "已加入目录", declined: "未采纳" };
+  const title = filter ? `${esc(sources.find(source => source.id === filter)?.name)} 的条目` : "关注的最新内容";
+  return publicTabs() + `<div class="actions public-tools">${button("刷新", "public-reload")}</div>` + section(title, (filter ? `<div class="row">${button("返回关注的最新内容", "public-items", "")}</div>` : "") +
+    (items.map(renderPublicItem).join("") || `<p class="empty muted">${filter ? "这个来源还没有条目。" :
+      followed.length ? "关注的来源还没有条目。" : "关注来源后，新内容会出现在这里。"}</p>`) +
+    (next ? `<div class="row">${button("加载更多", "public-more")}</div>` : "")) +
+    section("我关注的", followed.map(row).join("") || '<p class="empty muted">还没有关注来源。关注情况只有自己可见。</p>') +
+    section("发现来源", others.map(row).join("") || `<p class="empty muted">${sources.length ? "已关注全部来源。" : "公共目录还没有来源。"}</p>`) +
+    (canAdminister() ? section("管理目录", `<div class="row">${button("新增公共来源", "public-add")}</div>` +
+      (review.map(entry => `<article class="row source-row"><div class="title"><strong>${esc(entry.name)}</strong>
+        <small>${esc(kindName(entry.kind))} · 建议于 ${esc(date(entry.created))}</small><small>${esc(entry.url)}</small>
+        ${entry.note ? `<small>${esc(entry.note)}</small>` : ""}</div><div class="actions">
+        ${button("加入目录", "public-accept", entry.id, "primary")}${button("不采纳", "public-decline", entry.id)}</div></article>`).join("") ||
+        '<p class="empty muted">没有待处理的建议。</p>')) : "") +
+    section("建议订阅", `<div class="row">${button("建议公共来源", "public-suggest")}</div>` +
+      suggestions.map(entry => `<div class="row"><div class="title"><strong>${esc(entry.name)}</strong>
+        <small>${esc(states[entry.state] ?? entry.state)} · ${esc(date(entry.created))}</small><small>${esc(entry.url)}</small></div></div>`).join(""));
+}
+
+function renderPublicItem(item) {
+  const action = item.document && !documentAccess.unavailable.has(item.document) ? readingButton("doc", item.document) :
+    item.job ? button("查看任务", "job", item.job) :
+    item.waiting ? button("去待处理", "view", "inbox") :
+    button("加入待处理", "public-collect", JSON.stringify([item.source, item.id]));
+  return `<div class="row"><div class="title"><strong>${esc(item.title)}</strong>
+    <small>${esc(item.sourceName)}${item.at > 0 ? ` · ${esc(date(item.at))}` : ""}</small>${externalLink(item.url, "查看原文（新标签页）")}</div>${action}</div>`;
+}
+
+function renderPublications() {
+  const mine = view === "published";
+  const page = square?.view === view ? square : null;
+  const tools = `<div class="actions public-tools">${button("推荐我的剪藏", "compose-clip", "", "primary")}${button("手写一条", "compose-new")}
+    ${!mine && canAdminister() ? button(page?.hidden ? "返回广场" : "查看已下架", "square-hidden") : ""}${button("刷新", "public-reload")}</div>`;
+  const note = mine ? "本人发布和已迁移的旧版记录。撤回后广场不再显示，别人已保存的副本无法收回。" :
+    page?.hidden ? "被管理员下架的内容，只有管理员和作者本人可见。" : "这台 Cloud 的所有成员都能看到广场内容。";
+  const cards = page?.items.map(item => {
+    const legacy = item.seq < 0;
+    const label = publicationNames[item.legacyKind] ?? (item.kind === "clip" ? "剪藏" : "批注");
+    const text = `<p class="public-text">${esc(item.text)}</p>`;
+    return `<article class="panel public-card"><h3>${esc(item.title)}</h3>
+      <p class="muted">${esc(label)} · ${esc(item.nickname)} · ${esc(date(item.created))}${item.withdrawn ? ` · 已撤回 ${esc(date(item.withdrawn))}` : ""}${
+        item.hidden ? " · 已被管理员下架" : ""}${legacy ? " · Spark 1.0 历史快照，仅本人可见" : ""}</p>
+      ${externalLink(item.url, "查看原文（新标签页）")}
+      ${item.text.length > 400 ? `<details><summary>${esc(item.text.slice(0, 160))}…</summary>${text}</details>` : text}
+      <div class="actions">${mine && !legacy && !item.withdrawn ? button("撤回", "square-withdraw", item.id) : ""}
+      ${!mine && canAdminister() ? button(page.hidden ? "恢复显示" : "下架", "square-hide", item.id) : ""}</div></article>`;
+  }).join("");
+  return publicTabs() + composerNotice() + tools + `<p class="muted">${note}</p>` +
+    (page ? cards || empty(mine ? "还没有公开内容" : "暂无内容", mine ? "公开前会先预览正文、署名和受众。" : "") :
+      `<p class="empty muted" role="status">${busy ? "正在读取…" : "读取失败，请刷新。"}</p>`) +
+    (page?.next ? `<div class="actions">${button("加载更多", "square-more")}</div>` : "");
+}
+
+const publicForm = (title, id, body, submit) => modal(title, `<form id="${id}" data-public>${body}</form>`,
+  button("取消", "close") + `<button class="primary" form="${id}">${submit}</button>`);
+const publicAddress = `<label>类别<select name="kind"><option value="info">信息</option><option value="podcast">播客</option></select></label>
+  <label>订阅地址<input name="url" type="url" placeholder="https://" maxlength="2048" required></label>`;
+
+function publicSourceForm(source) {
+  publicForm(source ? "编辑公共来源" : "新增公共来源", "public-source-form", `<label>名称<input name="name" value="${esc(source?.name)}" maxlength="128" required></label>
+    ${source ? "" : publicAddress}<label>简介<input name="about" value="${esc(source?.about)}" maxlength="300"></label>
+    <p class="muted">所有成员都能看到名称、简介和地址。地址里不要带个人令牌。</p>`, "保存");
+  $("public-source-form").addEventListener("submit", event => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const fields = { name: data.get("name").trim(), about: data.get("about").trim(),
+      ...(source ? { id: source.id, revision: source.revision } : { kind: data.get("kind"), url: data.get("url").trim() }) };
+    changeDirectory("public_source_save", fields, source ? "已保存。" : "已加入目录，几秒后开始检查。");
+  });
+}
+
+function suggestForm() {
+  publicForm("建议公共来源", "public-suggest-form", `<label>名称<input name="name" maxlength="128" required></label>${publicAddress}
+    <label>说明<input name="note" maxlength="500"></label>
+    <p>管理员会看到名称、地址和说明。付费或私人订阅的地址可能带有个人令牌，不要提交。</p>
+    <label class="automation-choice"><input type="checkbox" name="confirm" required> 我确认把这个地址提交给管理员</label>`, "提交建议");
+  $("public-suggest-form").addEventListener("submit", event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!form.querySelector("[name=confirm]").checked) return notify("请先确认提交范围。", true);
+    const data = new FormData(form);
+    changeDirectory("public_suggest", { name: data.get("name").trim(), kind: data.get("kind"), url: data.get("url").trim(),
+      note: data.get("note").trim(), confirm: true }, receipt => receipt.listed ? "目录里已有这个来源，可以直接关注。" : "已提交给管理员。");
+  });
+}
+
+function changeDirectory(operation, data, message) {
+  return run(async () => {
+    const receipt = await post(operation, data);
+    if ($("dialog").open) $("dialog").close();
+    await readDirectory();
+    notify(typeof message === "function" ? message(receipt) : message);
+  }, async error => {
+    // Keep the form after a rejected value. Refresh when the record itself changed.
+    if (![404, 409].includes(error.status) || error.message === "duplicate_source") return "";
+    if ($("dialog").open) $("dialog").close();
+    return readDirectory().then(() => "已重新读取目录。", () => "");
+  });
+}
+
+function collectPublic(value) {
+  const [source, id] = JSON.parse(value);
+  return run(async () => {
+    const { item } = await post("public_collect", { source, id });
+    await load();
+    const entry = directory?.items.find(row => row.source === source && row.id === id);
+    if (entry) entry.waiting = true;
+    const queued = getItem(item);
+    if (selectable(queued)) changeSelection(item, true);
+    notify(selectable(queued) ? "已加入待处理并选中。预览并确认计划后才会抓取。" : "已加入待处理。");
+  });
+}
+
+const prepareErrors = {
+  private_notes_unresolved: "文稿里有无法可靠分离的私人批注，没有生成公开副本。可以手写一条，只摘录要公开的部分。",
+  nothing_to_publish: "去掉图片和私人批注后没有可公开的正文。",
+  text_too_long: "正文超过 5 万字，不能整篇推荐。可以手写一条，只摘录要公开的部分。",
+  not_found: "只能推荐自己的文稿，且文稿未归档。"
+};
+
+function chooseClip(query = "") {
+  return run(async () => {
+    const page = await post("shelf", { query, after: "", today: 0 });
+    if (!Array.isArray(page.items)) throw new APIError(502, "资料清单格式不匹配");
+    const rows = page.items.filter(item => item.kind === "doc");
+    modal("选择要推荐的剪藏", `<form id="clip-search" class="filters" data-public role="search"><label>搜索 <input name="query" type="search" value="${esc(query)}"></label>
+      <button type="submit">搜索</button></form><p class="muted">选择后先生成公开副本供核对，此时不会发布。${page.next ? "结果较多，请用搜索缩小范围。" : ""}</p>
+      <div class="public-choices">${rows.map(item => `<div class="row"><div class="title"><strong>${esc(item.title)}</strong></div>
+      ${button("选择", "compose-choose", item.id)}</div>`).join("") || '<p class="empty muted">没有匹配的文稿。</p>'}</div>`, button("取消", "close"));
+    $("clip-search").addEventListener("submit", event => {
+      event.preventDefault();
+      chooseClip(new FormData(event.currentTarget).get("query").trim());
+    });
+  });
+}
+
+function prepareClip(id) {
+  return run(async () => {
+    let draft;
+    try {
+      draft = await post("publication_prepare", { id });
+    } catch (error) {
+      if (!Object.hasOwn(prepareErrors, error.message)) throw error;
+      return notify(prepareErrors[error.message], true);
+    }
+    compose({ kind: "clip", title: draft.title, text: draft.text, url: draft.url, source: { id, rev: draft.rev },
+      notes: draft.notes, images: draft.images, localPaths: draft.localPaths });
+  });
+}
+
+function publishNote(reader, index) {
+  const mark = reader.marks.find(entry => entry.section === reader.section && entry.paragraph === index);
+  if (!mark?.note || !canPublic() || reader.data.owner !== capabilities.member) return;
+  if (reader.saving || reader.marks !== reader.data.marks || reader.draft.edits.size) {
+    return notify("批注还没有保存，请稍后再公开。", true);
+  }
+  const quote = reader.sections[reader.section][index].split("\n").map(row => "> " + row).join("\n");
+  const url = /^(?:链接|原文链接)[:：]\s*(https:\/\/[^\s#]+)/.exec(reader.data.body ?? "")?.[1] ?? "";
+  const { title } = reader.data;
+  // The reading state is saved. Detach the reader so that the dialog can hold the draft.
+  stopReading();
+  compose({ kind: "annotation", title: [...title].slice(0, 256).join(""), text: quote + "\n\n" + mark.note, url });
+}
+
+function compose(fields) {
+  if (composer && fields && !window.confirm("已有一条未发布的草稿，要用新内容替换吗？")) fields = null;
+  if (fields || !composer) composer = { kind: "annotation", title: "", text: "", url: "", nickname, request: crypto.randomUUID(),
+    attempted: false, ...fields };
+  if (composer.attempted) return previewPublication();
+  const { kind, source, notes, images, localPaths } = composer;
+  publicForm(kind === "clip" ? "推荐剪藏到广场" : "公开一条内容", "compose-form", `
+    ${source ? `<p>已去掉 ${notes} 处私人批注或划线标记，${images} 张图片不随正文公开。请通读正文，确认没有其他私人内容。</p>` : ""}
+    ${localPaths ? '<p class="error">正文里有像本机文件路径的文字，请检查后再公开。</p>' : ""}
+    <label>标题<input name="title" maxlength="256" required></label>
+    <label>公开昵称<input name="nickname" maxlength="64" required></label>
+    <label>原文链接（可不填）<input name="url" type="url" placeholder="https://" maxlength="2048"></label>
+    <label>正文<textarea name="text" rows="10" required></textarea></label>
+    <label class="automation-choice"><input type="checkbox" name="rights" required> 我有权公开这些内容</label>`, "预览");
+  const form = $("compose-form");
+  const keys = ["title", "nickname", "url", "text"];
+  for (const key of keys) form.querySelector(`[name="${key}"]`).value = composer[key];
+  form.addEventListener("input", event => { if (composer && keys.includes(event.target.name)) composer[event.target.name] = event.target.value; });
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    if (!composer) return;
+    for (const key of keys) composer[key] = form.querySelector(`[name="${key}"]`).value;
+    if (!form.querySelector("[name=rights]").checked) return notify("请先确认有权公开这些内容。", true);
+    if (keys.some(key => key !== "url" && !composer[key].trim())) return notify("请填写标题、公开昵称和正文。", true);
+    if ([...composer.text].length > 50000) return notify("正文最多 5 万字。", true);
+    if (composer.url.trim() && !composer.url.trim().startsWith("https://")) return notify("原文链接需要以 https:// 开头，也可以留空。", true);
+    previewPublication();
+  });
+}
+
+function previewPublication() {
+  const { kind, title, text, url, attempted } = composer;
+  modal("确认公开内容", `<div data-public><dl class="execution-facts">
+    <div><dt>受众</dt><dd>这台 Cloud 的所有成员</dd></div><div><dt>署名</dt><dd>${esc(composer.nickname)}</dd></div>
+    <div><dt>类型</dt><dd>${kind === "clip" ? "剪藏" : "批注"}，不含图片和附件</dd></div>
+    ${url.trim() ? `<div><dt>原文</dt><dd>${esc(url.trim())}</dd></div>` : ""}</dl>
+    <h3>${esc(title)}</h3><pre tabindex="0">${esc(text)}</pre>
+    ${attempted ? '<p class="error">上次发布没有收到结果。再次确认会按原内容核对，不会重复发布。</p>' : ""}</div>`,
+    button("稍后处理", "close") + (attempted ? "" : button("返回编辑", "compose-edit")) + button("确认公开", "compose-publish", "", "primary"));
+}
+
+function publish() {
+  if (!composer) return;
+  const draft = composer;
+  const { request, kind, title, text, source } = draft;
+  const url = draft.url.trim();
+  return run(async () => {
+    try {
+      const receipt = await post("publication_publish", { request, kind, title: title.trim(), text, nickname: draft.nickname.trim(),
+        confirm: true, ...(url ? { url } : {}), ...(source ? { source } : {}) });
+      if (typeof receipt.id !== "string") throw new APIError(502, "发布回执格式不匹配");
+    } catch (error) {
+      if (connectionFailure(error)) {
+        draft.attempted = true;
+        previewPublication();
+      }
+      if (["revision_conflict", "not_found"].includes(error.message)) {
+        // The confirmed preview no longer matches the private document.
+        delete draft.source;
+        previewPublication();
+        return notify("原文在预览后有修改或已归档，没有发布。请核对正文，再次确认会按上面的内容公开。", true);
+      }
+      throw error;
+    }
+    nickname = draft.nickname.trim();
+    composer = null;
+    $("dialog").close();
+    setView("published");
+    square = null;
+    await readPublications();
+    notify("已公开。可以随时在这里撤回。");
+  });
+}
+
+function confirmPublic(title, message, label, action, value) {
+  modal(title, `<p data-public>${message}</p>`, button("返回", "close") + button(label, action, value, "primary"));
+}
+
+function changePublication(operation, data, message) {
+  return run(async () => {
+    await post(operation, { ...data, confirm: true });
+    $("dialog").close();
+    await readPublications();
+    notify(message);
+  }, () => { if ($("dialog").open) $("dialog").close(); return "请刷新核对状态。"; });
+}
+
+// Returns true when the action belongs to this section.
+function publicAction(action, value) {
+  if (!/^(public|square|compose)-/.test(action)) return false;
+  if (!canPublic()) return true;
+  const source = directory?.sources.find(entry => entry.id === value);
+  switch (action) {
+    case "public-reload": loadPublicView(); break;
+    case "public-items": run(() => readDirectory(value)); break;
+    case "public-more":
+      run(async () => {
+        const page = await readLatest(directory.filter, directory.next);
+        const seen = new Set(directory.items.map(item => item.id));
+        directory.items.push(...page.items.filter(item => !seen.has(item.id)));
+        directory.next = page.next;
+      });
+      break;
+    case "public-follow": changeDirectory("public_follow", { id: value, follow: true }, "已关注。新内容不会自动抓取。"); break;
+    case "public-unfollow": changeDirectory("public_follow", { id: value, follow: false }, "已取消关注。已收录的文章和笔记保留。"); break;
+    case "public-collect": collectPublic(value); break;
+    case "public-suggest": suggestForm(); break;
+    case "public-add": publicSourceForm(); break;
+    case "public-edit": if (source) publicSourceForm(source); break;
+    case "public-check": changeDirectory("public_source_check", { id: value }, "已安排检查，请稍后重新读取。"); break;
+    case "public-remove":
+      if (source) confirmPublic(`移除 ${source.name}？`, "目录不再显示和更新这个来源。成员已收录的文章保留。", "确认移除", "public-remove-confirm", value);
+      break;
+    case "public-remove-confirm": if (source) changeDirectory("public_source_remove", { id: value, revision: source.revision }, "已移除。"); break;
+    case "public-accept": case "public-decline":
+      changeDirectory("public_review", { id: value, accept: action === "public-accept" }, action === "public-accept" ? "已加入目录。" : "已标记为不采纳。");
+      break;
+    case "square-more": run(() => readPublications(true)); break;
+    case "square-hidden": square = { view, hidden: !square?.hidden, items: [], next: null }; loadPublicView(); break;
+    case "square-withdraw":
+      confirmPublic("撤回这条公开内容？", "广场将不再显示。别人已保存的副本无法收回。原文不受影响。", "确认撤回", "square-withdraw-confirm", value); break;
+    case "square-withdraw-confirm": changePublication("publication_withdraw", { id: value }, "已撤回。"); break;
+    case "square-hide":
+      confirmPublic(square?.hidden ? "恢复显示？" : "下架这条内容？", square?.hidden ? "广场会重新显示这条内容，作者已撤回的除外。" :
+        "广场将不再显示，作者会在自己的记录里看到下架状态。", square?.hidden ? "确认恢复" : "确认下架", "square-hide-confirm", value);
+      break;
+    case "square-hide-confirm": changePublication("publication_hide", { id: value, hidden: !square?.hidden }, square?.hidden ? "已恢复显示。" : "已下架。"); break;
+    case "compose-clip": chooseClip(); break;
+    case "compose-choose": prepareClip(value); break;
+    case "compose-new": compose({}); break;
+    case "compose-resume": case "compose-edit": compose(); break;
+    case "compose-discard":
+      if (window.confirm(composer?.attempted ? "上次发布可能已成功，请先在「我公开的」核对。仍要放弃草稿？" : "放弃这条草稿？")) { composer = null; render(); }
+      break;
+    case "compose-publish": publish(); break;
+    case "compose-note": if (reading?.data && !reading.returning) publishNote(reading, Number(value)); break;
+  }
+  return true;
+}
+
 function jobTitle(job) {
   return job.title || inbox.items.find(item => item.job === job.id)?.title || (job.video ? `节目 ${job.video}` : "节目任务 " + job.id.slice(0, 8));
 }
@@ -1964,7 +2345,7 @@ async function refreshProfile(manual) {
 }
 
 function setView(next) {
-  if (next === "sources" && !canManage) return;
+  if ((next === "sources" && !canManage) || (publicViews.has(next) && !canPublic())) return;
   if (view !== next) {
     recentGeneration++;
     recentReviews = [];
@@ -2414,6 +2795,10 @@ function adoptCapabilities(caps) {
     reading.personal = null;
     renderPersonal(reading);
   }
+  if (!canPublic() && (directory || square || composer || publicViews.has(view))) {
+    clearPublic();
+    render();
+  }
   if (!relayReview()) relay = "";
   if (!canUseRecentContinuity()) {
     recentReading = { items: [], loading: false, error: "" };
@@ -2466,9 +2851,9 @@ $("connect").addEventListener("submit", event => {
   }, () => { token = ""; canManage = canPause = canRetry = canBatch = canSchedule = canProcessEpisodes = false; });
 });
 
-const hasUnsaved = () => reviewDirty() || personalDrafts.size > 0 || readingDrafts.size > 0;
+const hasUnsaved = () => composer !== null || reviewDirty() || personalDrafts.size > 0 || readingDrafts.size > 0;
 function leaveSession() {
-  if (hasUnsaved() && !window.confirm("有未保存的批注、个人状态或复盘草稿，断开后会清空。仍要断开？")) return;
+  if (hasUnsaved() && !window.confirm("有未保存的批注、个人状态、复盘草稿或未发布的内容，断开后会清空。仍要断开？")) return;
   disconnect();
 }
 $("disconnect").addEventListener("click", leaveSession);
@@ -2554,6 +2939,7 @@ async function verifyAccess() {
     const worker = canProcessEpisodes;
     if (!adoptCapabilities(caps)) return;
     if (JSON.stringify(prior?.continuity) !== JSON.stringify(caps.continuity) || prior?.version !== caps.version ||
+        prior?.publicSources !== caps.publicSources || prior?.publicManage !== caps.publicManage ||
         canImport(prior) !== canImport(caps) || prior?.reading !== caps.reading || prior?.taskExecution !== caps.taskExecution || prior?.jobPause !== caps.jobPause ||
         batch !== canBatch || schedule !== canSchedule || worker !== canProcessEpisodes ||
         (view === "profile" && ["quota","remaining","jobPause"].some(k => prior?.[k] !== caps[k]))) render();
@@ -2767,6 +3153,7 @@ document.addEventListener("click", event => {
   const { action, value } = control.dataset;
   const item = getItem(value);
   const source = getSource(value);
+  if (publicAction(action, value)) return;
   switch (action) {
     case "profile-disconnect": leaveSession(); return;
     case "profile-refresh":
@@ -2794,6 +3181,8 @@ document.addEventListener("click", event => {
     case "view":
       if (readingViews.has(value) && capabilities?.reading !== true) return;
       setView(value);
+      if (view !== value) return;
+      if (publicViews.has(value)) { loadPublicView(); return; }
       if (value === "profile") { refreshProfile(false); return; }
       if (view === "review") { listReviews(); verifyReview(); return; }
       if (isShelf()) { loadShelf(); return; }

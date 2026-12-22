@@ -131,8 +131,9 @@ class Workspace:
                 c.execute("INSERT INTO members VALUES('owner','owner',?,0,1)",(fingerprint(owner),))
             require(c.execute("SELECT 1 FROM space WHERE mode=?",(mode,)).fetchone(),409,"workspace_mismatch")
             if self.mode == "cloud":
-                from . import publications
+                from . import public_sources, publications
                 publications.initialize(c)
+                public_sources.initialize(c)
             devices.initialize(c)
             self.record_guest_expirations(c, int(time.time()))
 
@@ -297,11 +298,14 @@ class Workspace:
         if state != "active":
             require(eligible and (op == "capabilities" or
                     (state == "pending" and op == "account_delete_cancel")), 403, "account_" + state)
-        from . import publications
+        from . import public_sources, publications
         can_publish = state == "active" and self.mode == "cloud" and role in ("owner", "member") and not paired
         if op in publications.OPERATIONS:
             require(can_publish, 403, "access_denied")
-            return publications.call(c, op, me, data, now)
+            return publications.call(c, op, user, data, now)
+        if op in public_sources.OPERATIONS:
+            require(can_publish, 403, "access_denied")
+            return public_sources.call(c, op, user, data, now)
         if op in account.OPERATIONS:
             require(eligible, 403, "access_denied")
             return account.call(c, op, user, data, now, state)
@@ -340,7 +344,8 @@ class Workspace:
         if op == "capabilities":
             from . import tasks
             available = state == "active"
-            return dict(version=1, publicationHistory=can_publish, accountSelfService=eligible, **info,
+            return dict(version=1, publicationHistory=can_publish, publicSources=can_publish,
+                        publicManage=can_publish and role == "owner", accountSelfService=eligible, **info,
                         continuity=continuity.capabilities(available, self.mode, role),
                         documentImport=available and not paired and role in ("owner", "member"),
                         reading=available, taskExecution=available, episodeTerms=tasks.episode_terms(), subscriptionSources=can_manage_sources,

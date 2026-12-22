@@ -2,6 +2,7 @@
 import threading
 import time
 
+from . import public_sources
 from . import subscription_history as history
 from .subscription_flow import _fetch, fetch
 from .workspace import emit, require, uid
@@ -108,7 +109,9 @@ def start(space, stop):
     def poll():
         while not stop.is_set():
             try:
-                if not tick(space,stop=stop):
+                # Private rules and the public directory take turns, so neither can starve the other.
+                private = tick(space,stop=stop)
+                if not (public_sources.tick(space,stop=stop) or private):
                     stop.wait(5)
             except Exception as exc:
                 # Never include feed links, bearer credentials or downloaded text in diagnostics.

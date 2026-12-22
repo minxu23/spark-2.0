@@ -372,3 +372,15 @@ dialog .reader-tabs, dialog .reader-tools { justify-content: flex-start; margin-
 @media (max-width: 520px) {
   .review-panel .actions [data-action="review-open"] { flex-basis: 100%; max-width: 100%; text-align: start; }
 }
+
+.public-tabs { margin-bottom: .85rem; }
+.public-tabs button[aria-pressed="true"] { color: var(--accent); background: var(--selection); border-color: var(--selected-border); }
+.public-entry, .public-tools { margin-bottom: .85rem; }
+.panel-head { padding: .9rem 1rem; background: var(--sidebar); }
+.external { display: inline-block; margin-top: .2rem; color: var(--accent); font-size: .875rem; text-underline-offset: .18em; }
+.public-card { margin-block: .7rem; }
+.public-card > * + * { margin-top: .5rem; }
+.public-card summary { cursor: pointer; overflow-wrap: anywhere; }
+.public-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.public-choices { max-height: 45dvh; overflow: auto; }
+#compose-form textarea { width: 100%; resize: vertical; }
