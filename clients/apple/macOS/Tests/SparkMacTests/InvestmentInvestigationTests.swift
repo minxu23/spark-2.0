@@ -253,9 +253,9 @@ struct InvestmentInvestigationTests {
         let f = try await fixture([Self.step("s1", "第一步")])
         defer { f.close() }
         #expect(try f.project.materials["m1"]?.model == .external)
-        let again = try await f.store.write(f.id, [], material: .init(resource: "a", title: "纪要", text: Self.text, origin: "https://www.sse.com.cn/a.pdf"))
+        let again = try await f.store.write(f.id, [], material: .init(resource: "a", title: "纪要", text: Self.text, origin: "https://www1.hkexnews.hk/a.pdf"))
         let item = try #require(f.project.materials["m1"])
-        #expect(again == "m1" && item.model == .none && item.origin == "https://www.sse.com.cn/a.pdf")
+        #expect(again == "m1" && item.model == .none && item.origin == "https://www1.hkexnews.hk/a.pdf")
         let model = Model([])
         await f.run(f.tools(model))
         #expect(try model.sent.isEmpty && f.plan()["steps"]?.array.first?.text("state") == "skipped")
