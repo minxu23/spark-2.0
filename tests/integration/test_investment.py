@@ -295,6 +295,16 @@ class Projects(Base):
         self.assertEqual([item["rev"] for item in past["records"]], [1])
         self.assertEqual((past["materials"], [item["id"] for item in past["late"]]), ([], ["late"]))
 
+    def test_a_project_names_what_it_studies(self):
+        data = {"name": "固态电池", "timezone": ZONE, "topic": "技术研究"}
+        project = self.lead("investment_create", request=self.request(), kind="security", data=data)["id"]
+        self.assertEqual(self.lead("investment_list")["items"][0]["data"]["topic"], "技术研究")
+        info = self.lead("investment_get", id=project)["project"]
+        self.lead("investment_project_save", id=project, rev=info["seq"], request=self.request(), data=dict(data, topic="政策研究"))
+        self.assertEqual(self.lead("investment_get", id=project)["project"]["data"]["topic"], "政策研究")
+        self.assertEqual(self.reject("invalid_request", self.lead, "create", request=self.request(), kind="security",
+                                     data=dict(data, topic="长" * 41)).field, "topic")
+
     def test_archived_projects_are_read_only(self):
         project = self.create(kind="security")
         self.add(self.lead, project, text="甲", kind="manual", title="摘录")

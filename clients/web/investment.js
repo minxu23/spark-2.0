@@ -11,7 +11,7 @@ globalThis.createInvestment = host => {
   const words = {
     status: { pending: "待验证", partial: "部分支持", supported: "获得支持", challenged: "受到挑战", refuted: "已证伪", retired: "不再适用" },
     eventStatus: { expected: "预计", confirmed: "已确认", postponed: "已推迟", cancelled: "已取消", occurred: "已发生" },
-    project: { security: "证券研究", enterprise: "企业投资" },
+    project: { security: "个人研究", enterprise: "投资决策" },
     condition: { metric: "指标条件", count: "计数条件", manual: "人工条件" },
     observation: { actual: "实际", forecast: "预测", scenario: "情景" },
     decision: { diary: "投资日记", resolution: "决议", correction: "更正", outcome: "后来的结果" },
@@ -385,7 +385,7 @@ globalThis.createInvestment = host => {
     const subjects = (info.data.subjects ?? []).map(item => [item.name, item.code].filter(Boolean).join(" "));
     const body = { overview: renderOverview, judgement: renderJudgement, metrics: renderMetrics, calendar: renderCalendar, reports: renderReports }[tab]();
     main.innerHTML = `<div class="inv-page">
-      <div class="inv-top"><p class="muted">${esc([word("project", info.kind), ...subjects].join(" · "))}</p>
+      <div class="inv-top"><p class="muted">${esc([info.data.topic || word("project", info.kind), ...subjects].join(" · "))}</p>
         <div class="actions">${button("全部项目", "inv-list")}${isLead() && info.state === "active" ? button("编辑信息", "inv-info") : ""}
           ${isLead() && canInvite() && info.kind === "enterprise" && !past ? button("参与人", "inv-members") : ""}
           ${button("修改历史", "inv-history", "")}${button("查看过去某天", "inv-past")}${button("导出", "inv-export")}
@@ -405,7 +405,7 @@ globalThis.createInvestment = host => {
     if (loading) return '<p class="empty muted" role="status">正在读取研究项目…</p>';
     if (error) return `<div class="empty"><p role="status">${esc(error)}</p><div class="actions">${button("重试", "inv-list")}</div></div>`;
     const row = item => `<div class="row"><div class="title"><h3>${esc(item.data.name)}</h3>
-      <small>${esc([word("project", item.kind), word("access", item.access), item.readonly ? "缺少负责人" : ""].filter(Boolean).join(" · "))}</small></div>
+      <small>${esc([item.data.topic || word("project", item.kind), word("access", item.access), item.readonly ? "缺少负责人" : ""].filter(Boolean).join(" · "))}</small></div>
       ${button("打开", "inv-open", item.id)}</div>`;
     const active = (list ?? []).filter(item => item.state === "active"), archived = (list ?? []).filter(item => item.state === "archived");
     return `<div class="actions inv-create">${button("新建研究项目", "inv-create", "", "primary")}</div>
@@ -798,12 +798,17 @@ globalThis.createInvestment = host => {
     ? "项目的全部参与人都能看到这一版，以后加入的人也能看到。你离开团队后，材料仍会保留，由项目负责人撤回。私人批注不会带入。"
     : "只有你能看到这个项目。私人批注不会带入。";
 
+  // Offered when a project is made. Any other name can be typed.
+  const topics = ["公司研究", "产业研究", "趋势研究", "技术研究", "投资策略", "尽职调查"];
+
   function projectForm(existing) {
     const data = existing?.data ?? { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai" }, subject = data.subjects?.[0] ?? {};
     const cloud = host.capabilities().service === "cloud";
     dialog(existing ? "编辑项目信息" : "新建研究项目", `
-      ${existing ? "" : `<label>类型${select("kind", Object.entries(words.project), "security")}</label>
-        <small>${cloud ? "项目只有你能看到。" : "证券研究只有你能看到。企业投资可以再邀请参与人。团队所有者在界面里看不到你的项目，但能接触服务器磁盘。"}</small>`}
+      <label>研究类型<input name="topic" list="inv-topics" value="${esc(data.topic)}" maxlength="40" autocomplete="off" placeholder="从列表选择，或自己填写"></label>
+      <datalist id="inv-topics">${topics.map(name => `<option value="${name}"></option>`).join("")}</datalist>
+      ${existing ? "" : `<label>怎么用${select("kind", Object.entries(words.project), "security")}</label>
+        <small>个人研究写投资日记。投资决策比较几个方案，最后录入决议。${cloud ? "项目只有你能看到。" : "个人研究只有你能看到。投资决策可以再邀请参与人。团队所有者在界面里看不到你的项目，但能接触服务器磁盘。"}</small>`}
       <label>名称<input name="name" value="${esc(data.name)}" required maxlength="120" autocomplete="off"></label>
       <label>研究问题<textarea name="question" rows="2" maxlength="1000">${esc(data.question)}</textarea></label>
       <fieldset><legend>研究对象</legend><div class="inv-inline">
@@ -813,7 +818,7 @@ globalThis.createInvestment = host => {
       <label>复核周期${select("cycle", [["", "不设定"], ...Object.entries(words.cycle)], data.cycle)}</label>
       <label>时区<input name="timezone" value="${esc(data.timezone)}" required autocomplete="off"></label>`, existing ? "保存" : "新建", () => {
       const next = { ...data, name: input("name"), timezone: input("timezone") };
-      for (const name of ["question", "cycle"]) if (input(name)) next[name] = input(name); else delete next[name];
+      for (const name of ["topic", "question", "cycle"]) if (input(name)) next[name] = input(name); else delete next[name];
       const target = Object.fromEntries([["name", "subject"], ["market", "market"], ["code", "code"], ["class", "class"], ["currency", "currency"]]
         .map(([name, control]) => [name, input(control)]).filter(([, value]) => value));
       const rest = data.subjects?.slice(1) ?? [];

@@ -123,7 +123,7 @@ struct InvestmentPage: View {
                     }
                 }.menuStyle(.borderlessButton).fixedSize().tint(nil)
             }
-            Text(([InvestmentLabel.value("kind", info.kind)] + (info.data["subjects"]?.array ?? []).map {
+            Text(([InvestmentLabel.topic(info)] + (info.data["subjects"]?.array ?? []).map {
                 [$0.text("name"), $0.text("code")].filter { !$0.isEmpty }.joined(separator: " ")
             } + [entry.remote?.place].compactMap { $0 }).joined(separator: " · ")).foregroundStyle(Theme.muted)
             if let question = info.data["question"]?.string { Text(question).lineSpacing(4).textSelection(.enabled) }

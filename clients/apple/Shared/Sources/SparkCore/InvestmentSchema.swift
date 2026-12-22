@@ -180,6 +180,7 @@ public enum InvestmentSchema {
       },
       "project": {
         "name": "line:120",
+        "topic": "line:40?",
         "question": "text:1000?",
         "subjects": "objects:subject:20?",
         "cycle": "enum:weekly|monthly|quarterly|semiannual|yearly?",

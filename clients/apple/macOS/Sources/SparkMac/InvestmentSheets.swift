@@ -425,6 +425,8 @@ struct InvestmentInfoForm: View {
     @State private var request = UUID().uuidString
     @State private var data: InvestmentValue = .null
     @State private var subject: InvestmentValue = .object([:])
+    /// The person names a topic that is not in the list.
+    @State private var ownTopic = false
     @State private var base = 0
     @State private var error = ""
     @State private var saving = false
@@ -440,9 +442,19 @@ struct InvestmentInfoForm: View {
 
     var body: some View {
         InvestmentFrame(entry == nil ? "新建研究项目" : "项目信息", error: error) {
+            InvestmentLabelled("研究类型") {
+                Picker("研究类型", selection: topic) {
+                    Text("不设定").tag("")
+                    ForEach(InvestmentLabel.topics, id: \.self) { Text($0).tag($0) }
+                    Text("其他…").tag(Self.other)
+                }.secondaryPicker().labelsHidden().fixedSize()
+                if ownTopic {
+                    TextField("研究类型的名称", text: text("topic"), prompt: Text("例如：政策研究")).textFieldStyle(.roundedBorder).labelsHidden()
+                }
+            }
             if entry == nil {
-                InvestmentLabelled("类型") {
-                    Picker("类型", selection: $kind) {
+                InvestmentLabelled("怎么用") {
+                    Picker("怎么用", selection: $kind) {
                         ForEach(["security", "enterprise"], id: \.self) { Text(InvestmentLabel.value("kind", $0)).tag($0) }
                     }.secondaryPicker().pickerStyle(.segmented).labelsHidden()
                 }
@@ -452,6 +464,7 @@ struct InvestmentInfoForm: View {
                         Picker("保存在", selection: $place) { ForEach(places) { Text($0.name).tag($0.id) } }.secondaryPicker().labelsHidden().fixedSize()
                     }
                 } else if let only = places.first, !only.id.isEmpty { Text("保存在 " + only.name).foregroundStyle(Theme.muted) }
+                Text(kind == "enterprise" ? "比较几个方案，最后录入决议。" : "只供自己研究，写投资日记。").font(.caption).foregroundStyle(Theme.muted)
                 Text(note(places.first { $0.id == place })).font(.caption).foregroundStyle(Theme.muted)
                 if kind == "enterprise" { Text("会自动加入一条「维持现状或暂缓」的方案，用来和其他方案对照。").font(.caption).foregroundStyle(Theme.muted) }
             }
@@ -461,8 +474,8 @@ struct InvestmentInfoForm: View {
                 TextEditor(text: text("question")).font(.system(size: 13)).frame(minHeight: 54, maxHeight: 100).padding(4)
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("要回答的问题")
             }
-            line(kind == "enterprise" ? "投资对象" : "公司或证券", detail("name"))
-            if kind == "security" {
+            line(kind == "enterprise" ? "投资对象" : "研究对象", detail("name"))
+            if listed {
                 HStack { line("市场", detail("market")); line("代码", detail("code")); line("币种", detail("currency")) }
             }
             InvestmentLabelled("复核周期") {
@@ -485,7 +498,23 @@ struct InvestmentInfoForm: View {
             base = entry?.project.info.seq ?? 0
             if entry == nil, !store.places.contains(where: { $0.id == place }) { place = store.places.first?.id ?? "" }
             subject = data["subjects"]?.array.first ?? .object([:])
+            ownTopic = data["topic"]?.string.map { !InvestmentLabel.topics.contains($0) } ?? false
         }
+    }
+
+    private static let other = "other"
+
+    private var topic: Binding<String> {
+        Binding(get: { ownTopic ? Self.other : data.text("topic") }, set: { value in
+            ownTopic = value == Self.other
+            data = data.setting("topic", value.isEmpty || ownTopic ? nil : .text(value))
+            if entry == nil, !value.isEmpty { kind = value == "尽职调查" ? "enterprise" : "security" }
+        })
+    }
+
+    /// An industry or a technology has no market and code.
+    private var listed: Bool {
+        kind == "security" && (["", "公司研究"].contains(data.text("topic")) && !ownTopic || !["market", "code", "currency"].allSatisfy { subject.text($0).isEmpty })
     }
 
     private func note(_ place: InvestmentStore.Place?) -> String {
