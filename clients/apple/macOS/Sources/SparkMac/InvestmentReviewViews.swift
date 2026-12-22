@@ -43,14 +43,15 @@ private struct InvestmentRoundView: View {
     let round: InvestmentRecord
 
     var body: some View {
-        let project = context.project, state = project.state(of: round, at: InvestmentStore.today)
+        let project = context.project, state = project.state(of: round, at: InvestmentStore.today), live = context.current
         let role = context.current ? context.entry.role(in: round) : nil, mine = context.entry.opinion(in: round)
         let submitted = mine?.text("state") == "submitted"
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .firstTextBaseline) {
                 Text(round.text("question")).fontWeight(.semibold).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 Spacer()
-                InvestmentChip(text: state.state == "cancelled" ? "已取消" : state.open ? "已开启" : "已提交 \(state.submitted) / \(state.total)")
+                // Looking back, the state of today would mislead.
+                if live { InvestmentChip(text: state.state == "cancelled" ? "已取消" : state.open ? "已开启" : "已提交 \(state.submitted) / \(state.total)") }
             }
             Text("截止 " + round.text("due") + "　·　" + (round.data?["reviewers"]?.array ?? []).map {
                 context.entry.name($0.text("member")) + "（" + InvestmentLabel.value("role", $0.text("role")) + "）"
@@ -69,7 +70,7 @@ private struct InvestmentRoundView: View {
                 }.font(.callout)
             }
             if let reason = round.data?["cancelled"]?.string { Text("取消原因：" + reason).textSelection(.enabled) }
-            if state.sealed {
+            if live, state.sealed {
                 Text("意见会在所有人提交后，或过了截止日期后公开。在那之前，负责人也只能看到人数。").font(.callout).foregroundStyle(Theme.muted)
                 if let mine, submitted { InvestmentOpinionView(context: context, opinion: mine, replies: [], answering: false) }
             }
@@ -82,9 +83,9 @@ private struct InvestmentRoundView: View {
                 }
                 if context.editable, context.entry.lead, state.sealed { Button("取消评审…") { context.present(.cancelRound(round)) } }
             }
-            if state.open {
-                if let tally = state.tally { InvestmentTallyView(tally: tally, total: state.total) }
-                if !submitted, let mine { Text("你的草稿没有在截止前提交，只有你能看到。").font(.callout).foregroundStyle(Theme.gold); InvestmentOpinionView(context: context, opinion: mine, replies: [], answering: false) }
+            if state.open || !live {
+                if live, let tally = state.tally { InvestmentTallyView(tally: tally, total: state.total) }
+                if live, !submitted, let mine { Text("你的草稿没有在截止前提交，只有你能看到。").font(.callout).foregroundStyle(Theme.gold); InvestmentOpinionView(context: context, opinion: mine, replies: [], answering: false) }
                 let opinions = project.current("opinion").filter { $0.text("round") == round.id && $0.text("state") == "submitted" }
                 ForEach(opinions.filter { $0.data?["to"] == nil }) { opinion in
                     InvestmentOpinionView(context: context, opinion: opinion, replies: opinions.filter { $0.text("to") == opinion.id },
@@ -112,6 +113,7 @@ private struct InvestmentTallyView: View {
             Text("评审人 \(tally.people) / \(total)　" + line(0))
             if tally.models > 0 { Text("模型 \(tally.models)　" + line(1)) }
             Text("引用证据 \(tally.evidence) 条，来自 \(tally.sources) 个独立来源").foregroundStyle(Theme.muted)
+            if !tally.late.isEmpty { Text("另有 \(tally.late.count) 份模型意见在开启后补充，没有计入。").foregroundStyle(Theme.muted) }
             if tally.people < total { Text("有 \(total - tally.people) 人没有在截止前提交。").foregroundStyle(Theme.gold) }
         }.font(.callout).monospacedDigit().padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.soft, in: .rect(cornerRadius: 8))
     }
@@ -123,6 +125,10 @@ private struct InvestmentOpinionView: View {
     let replies: [InvestmentRecord]
     let answering: Bool
 
+    private var lateLocally: Bool {
+        context.project.record("round", opinion.text("round")).map { context.project.state(of: $0, at: InvestmentStore.today) }?.tally?.late.contains(opinion.id) == true
+    }
+
     var body: some View {
         let project = context.project, model = opinion.data?["model"]?.string, muted = project.isMuted(opinion)
         VStack(alignment: .leading, spacing: 8) {
@@ -130,6 +136,7 @@ private struct InvestmentOpinionView: View {
                 Text(InvestmentLabel.value("role", opinion.text("role"))).fontWeight(.semibold)
                 InvestmentChip(text: InvestmentLabel.value("stance", opinion.text("stance")), strong: opinion.text("stance") == "oppose")
                 if opinion.text("state") == "draft" { InvestmentChip(text: "草稿") }
+                if project.told?.rounds[opinion.text("round")]?.tally?.late.contains(opinion.id) ?? lateLocally { InvestmentChip(text: "开启后补充") }
                 Text([model.map { "模型 " + $0 } ?? context.entry.name(opinion.author), opinion.data?["cost"]?.string.map { "这次调用 " + $0 },
                       InvestmentLabel.date(opinion.at, in: context.zone)].compactMap { $0 }.joined(separator: "　·　")).font(.caption).foregroundStyle(Theme.muted)
             }
@@ -158,6 +165,14 @@ private struct InvestmentPointView: View {
     let point: InvestmentValue
     var plain = false
 
+    private func remarks(_ evidence: InvestmentRecord) -> [String] {
+        let project = context.project, now = project.record("evidence", evidence.id), material = evidence.text("material")
+        let changed = now == nil ? "引用后已删除" : now?.data?["material"] == evidence.data?["material"] && now?.data?["position"] == evidence.data?["position"] ? "" : "引用后改过"
+        let materials = project.record("round", opinion.text("round"))?.data?.strings("materials") ?? []
+        let outside = !plain && project.materials[material] != nil && !materials.contains(material)
+        return [changed, outside ? "不在本轮材料内" : ""].filter { !$0.isEmpty }
+    }
+
     var body: some View {
         let project = context.project
         VStack(alignment: .leading, spacing: 4) {
@@ -166,8 +181,12 @@ private struct InvestmentPointView: View {
             ForEach(point.strings("evidence"), id: \.self) { id in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("证据").foregroundStyle(Theme.muted)
-                    if let evidence = project.record("evidence", id) { InvestmentSourceLink(context: context, evidence: evidence) }
-                    else { Text("已删除").foregroundStyle(Theme.muted) }
+                    if let evidence = project.cited(id, by: opinion) {
+                        // The passage of that moment, not the one the evidence points at now.
+                        InvestmentSourceLink(context: context, evidence: evidence)
+                        let notes = remarks(evidence)
+                        if !notes.isEmpty { Text("（" + notes.joined(separator: "，") + "）").foregroundStyle(Theme.muted) }
+                    } else { Text("已删除").foregroundStyle(Theme.muted) }
                 }.font(.callout)
             }
             if point["material"] != nil {
@@ -326,9 +345,12 @@ struct InvestmentOpinionForm: View {
     @State private var key = InvestmentStore.newID("o")
     @State private var error = ""
     @State private var saving = false
+    /// Said once, before a risk review goes out without one of its usual parts.
+    @State private var asked = false
     @Environment(\.dismiss) private var dismiss
     @Environment(ReaderPreferences.self) private var prefs
     private var store: InvestmentStore { workspace.research }
+    private static let risks = ["failure", "indicator", "mitigation", "residual"]
 
     var body: some View {
         if let entry = store.entry(project) {
@@ -375,7 +397,11 @@ struct InvestmentOpinionForm: View {
     private var filled: Bool { rows.contains { SparkText.hasVisibleText($0.text) } }
 
     private func restore(_ entry: InvestmentStore.Entry) {
-        guard base == 0, let draft = entry.opinion(in: round) else { return }
+        guard base == 0 else { return }
+        guard let draft = entry.opinion(in: round) else {
+            if entry.role(in: round) == "risk" { rows = Self.risks.map { Row(kind: $0) } }
+            return
+        }
         (key, base, stance) = (draft.id, draft.rev, draft.text("stance"))
         rows = (draft.data?["points"]?.array ?? []).map { Row(kind: $0.text("kind"), text: $0.text("text"), evidence: $0.strings("evidence")) }
         if rows.isEmpty { rows = [Row()] }
@@ -386,6 +412,12 @@ struct InvestmentOpinionForm: View {
             let point: InvestmentValue = ["kind": .text(row.kind), "text": .text(row.text)]
             return point.setting("evidence", row.evidence.isEmpty ? nil : .list(row.evidence.map { .text($0) }))
         }
+        let missing = role == "risk" ? Self.risks.filter { kind in !points.contains { $0.text("kind") == kind } } : []
+        if state == "submitted", !missing.isEmpty, !asked {
+            asked = true
+            error = "风险评审通常还要写：" + missing.map { InvestmentLabel.value("point", $0) }.joined(separator: "、") + "。确实没有的话，再点一次「提交」。"
+            return
+        }
         let data: InvestmentValue = ["round": .text(round.id), "state": .text(state), "role": .text(role), "points": .list(points)]
         saving = true
         error = ""
@@ -394,7 +426,15 @@ struct InvestmentOpinionForm: View {
             do {
                 try await store.write(project, [.init("opinion", key, base: base, data.setting("stance", stance.isEmpty ? nil : .text(stance)))])
                 dismiss()
-            } catch { self.error = InvestmentMessage.text(error, store.entry(project)?.project) }
+            } catch {
+                self.error = InvestmentMessage.text(error, store.entry(project)?.project)
+                guard (error as? InvestmentProblem)?.reason == "revision_conflict" else { return }
+                await store.load(open: project)
+                if let other = store.entry(project)?.opinion(in: round) {
+                    (key, base) = (other.id, other.rev)
+                    self.error = "草稿刚在别处改过。再次保存会用这里的内容。"
+                }
+            }
         }
     }
 }
@@ -521,7 +561,10 @@ struct InvestmentCritiqueSheet: View {
             defer { work = nil }
             do {
                 let dropped = try await store.critique(request, current: { workspace.jobs?.target(.report) ?? request.target })
-                store.notice = .init(project: project, text: "已收到模型的评审意见。" + (dropped == 0 ? "" : "有 \(dropped) 条对不上原文，已丢弃。") + "评审开启后才会显示。")
+                let open = store.entry(project).flatMap { entry in
+                    entry.project.record("round", request.round).map { entry.project.state(of: $0, at: InvestmentStore.today).open }
+                } == true
+                store.notice = .init(project: project, text: "已收到模型的评审意见。" + (dropped == 0 ? "" : "有 \(dropped) 条对不上原文，已丢弃。") + (open ? "评审已经开启，这份意见不计入统计。" : "评审开启后才会显示。"))
                 dismiss()
             } catch is CancellationError {} catch { self.error = InvestmentMessage.text(error, store.entry(project)?.project) }
         }
@@ -593,30 +636,46 @@ struct InvestmentMemoSheet: View {
     let entry: InvestmentStore.Entry
     let memo: InvestmentRecord
     @State private var message = ""
+    @State private var copying = false
+    @State private var confirming = false
+    @State private var working = false
 
     var body: some View {
         InvestmentFrame(memo.text("title"), width: 760, error: message) {
             HStack {
                 Text(InvestmentLabel.date(memo.at, in: entry.project.info.zone) + "　·　" + entry.name(memo.author)).foregroundStyle(Theme.muted)
                 Spacer()
-                Button("复制") {
-                    NSPasteboard.general.clearContents()
-                    message = NSPasteboard.general.setString(InvestmentMemoText.markdown(entry, memo), forType: .string) ? "已复制。" : "没有复制成功，请重试。"
-                }
-                Button("存为 Markdown…") { Task { await save() } }
+                Button("复制…") { (copying, confirming) = (true, true) }.disabled(working)
+                Button("存为 Markdown…") { (copying, confirming) = (false, true) }.disabled(working)
             }
+            .confirmationDialog(copying ? "复制全文？" : "存为文件？", isPresented: $confirming) {
+                Button(copying ? "复制" : "选择位置…") { Task { await export() } }
+            } message: { Text("内容会离开 Spark，之后撤回材料或收回权限都影响不到它。请只发给可以看到这些内容的人。") }
             Text("内容来自提交那一刻的记录，后来的修改不会改变它。").font(.caption).foregroundStyle(Theme.muted)
             InvestmentMemoBody(entry: entry, memo: memo)
         }
     }
 
-    private func save() async {
+    private func export() async {
+        working = true
+        defer { working = false }
+        do {
+            // The service checks access again and notes the export. A project of this Mac has nobody else to ask.
+            let hidden = try await entry.remote?.link.api.exportMemo(entry.remote?.key ?? "", memo.id) ?? []
+            let text = InvestmentMemoText.markdown(entry, memo, hidden: Set(hidden))
+            guard copying else { return await save(text) }
+            NSPasteboard.general.clearContents()
+            message = NSPasteboard.general.setString(text, forType: .string) ? "已复制。" : "没有复制成功，请重试。"
+        } catch { message = InvestmentMessage.text(error, entry.project) }
+    }
+
+    private func save(_ text: String) async {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
         panel.nameFieldStringValue = memo.text("title").replacing("/", with: "_") + ".md"
         guard await panel.begin() == .OK, let url = panel.url else { return }
         do {
-            try Data(InvestmentMemoText.markdown(entry, memo).utf8).write(to: url, options: .atomic)
+            try Data(text.utf8).write(to: url, options: .atomic)
             message = "已保存到 " + url.lastPathComponent + "。"
         } catch { message = error.localizedDescription }
     }

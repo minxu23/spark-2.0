@@ -6,6 +6,8 @@ public struct InvestmentHolding: Codable, Equatable, Identifiable, Sendable {
     public var name: String
     public var code = ""
     public var market = ""
+    /// The company behind it. Two listings of one company carry the same name here, and count as one risk.
+    public var issuer = ""
     public var currency: String
     public var quantity: String
     /// Per unit, in the currency of the holding.
@@ -27,8 +29,8 @@ public struct InvestmentHolding: Codable, Equatable, Identifiable, Sendable {
         self.cost = cost
     }
 
-    /// The same company under two accounts is one risk.
-    var company: String { code.isEmpty ? "name:" + name.lowercased() : "code:" + market.lowercased() + ":" + code.uppercased() }
+    /// The same company under two accounts, or listed in two places, is one risk.
+    var company: String { !issuer.isEmpty ? "issuer:" + issuer.lowercased() : code.isEmpty ? "name:" + name.lowercased() : "code:" + market.lowercased() + ":" + code.uppercased() }
 }
 
 public struct InvestmentPortfolio: Codable, Equatable, Sendable {
@@ -36,6 +38,9 @@ public struct InvestmentPortfolio: Codable, Equatable, Sendable {
     public var base = "CNY"
     /// What one unit of another currency is worth in the base currency, as the person entered it.
     public var rates: [String: String] = [:]
+    /// Where the rates come from, and their date.
+    public var ratesSource = ""
+    public var ratesDate = ""
     public var benchmark = ""
     /// Change of the benchmark in percent over the period the person chose.
     public var benchmarkChange = ""
@@ -106,7 +111,7 @@ public struct InvestmentPortfolio: Codable, Equatable, Sendable {
                 .sorted { ($1.amount, $0.name) < ($0.amount, $1.name) }
         }
         let priced = rows.filter(\.priced), gain = priced.compactMap(\.gain).reduce(0, +), cost = priced.compactMap(\.cost).reduce(0, +)
-        return Exposure(rows: rows, total: total, companies: groups { [($0.company, $0.name)] },
+        return Exposure(rows: rows, total: total, companies: groups { [($0.company, $0.issuer.isEmpty ? $0.name : $0.issuer)] },
                         industries: groups { [($0.industry, $0.industry.isEmpty ? "没有填写行业" : $0.industry)] },
                         factors: groups { Set($0.factors).map { ($0, $0) } },
                         gain: priced.isEmpty ? nil : gain, change: priced.isEmpty || cost <= 0 ? nil : gain / cost * 100)

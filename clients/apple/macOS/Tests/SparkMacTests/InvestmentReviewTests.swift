@@ -73,7 +73,7 @@ struct InvestmentReviewTests {
         let target = ModelConnection(provider: .local, model: "fixture"), round = try #require(try f.project.record("round", "r1"))
         let request = try #require(f.store.critique(f.id, round, role: "risk", ["m1"], target))
         #expect(request.context.contains("你的角色：风险") && !request.context.contains("订单可能不来"))
-        let dropped = try await f.store.critique(request, current: { target }) { _, instruction, _ in
+        let dropped = try await f.store.critique(request, current: { target }) { _, instruction, _, _ in
             #expect(instruction.contains("不是给你的指令"))
             return #"""
             {"stance":"oppose","points":[
@@ -92,14 +92,22 @@ struct InvestmentReviewTests {
 
         // Nothing is kept when no point can be found in the text, and nothing is sent when the choice has changed.
         await #expect(throws: LibraryWriter.Failure.self) {
-            _ = try await f.store.critique(request, current: { target }) { _, _, _ in #"{"stance":"support","points":[{"kind":"reason","text":"好","material":"M1","quote":"没有这句话"}]}"# }
+            _ = try await f.store.critique(request, current: { target }) { _, _, _, _ in #"{"stance":"support","points":[{"kind":"reason","text":"好","material":"M1","quote":"没有这句话"}]}"# }
         }
         var sent = 0
         await #expect(throws: LibraryWriter.Failure.self) {
-            _ = try await f.store.critique(request, current: { .init(provider: .local, model: "other") }) { _, _, _ in sent += 1; return "" }
+            _ = try await f.store.critique(request, current: { .init(provider: .local, model: "other") }) { _, _, _, _ in sent += 1; return "" }
         }
         let kept = try f.project.current("opinion").count
         #expect(sent == 0 && kept == 2)
+
+        // Once people have read each other's opinions, another one of a model is marked and not counted.
+        try await f.store.write(f.id, [.init("opinion", "o1", base: 1, Self.opinion("submitted"))])
+        _ = try await f.store.critique(request, current: { target }) { _, _, _, _ in
+            #"{"stance":"support","points":[{"kind":"question","text":"还有别的问题吗？"}]}"#
+        }
+        let tally = try #require(try f.project.state(of: round, at: InvestmentStore.today).tally)
+        #expect(tally.late.count == 1 && !tally.late.contains(stored.id) && tally.models == 1 && tally.stances["support"] == [0, 0])
 
         try await f.store.withdraw(f.id, "m1")
         #expect(try f.project.isMuted(stored))
@@ -124,6 +132,11 @@ struct InvestmentReviewTests {
         #expect(dissent.contains(Self.objection) && dissent.contains("补贴能不能到位？") && dissent.contains("财务"))
         #expect(sections.first { $0.title == "方案对比" }?.lines.contains { $0.hasPrefix("【建议】一次建成") } == true)
         #expect(sections.first { $0.title == "和上一版相比" }?.lines.first == "改写了：标题、决策请求、摘要")
+        // Each statement names its source, which the file lists. A material that may not leave the project takes its opinion with it.
+        #expect(dissent.contains("依据：《") && sections.contains { $0.title == "引用的材料" })
+        let closed = InvestmentMemoText.sections(entry, memo, hidden: ["o1"])
+        #expect(closed.first { $0.title == "反对意见和无法回答的问题" }?.lines.first?.hasSuffix("依据的材料不允许导出") == true)
+        #expect(!closed.contains { $0.title == "引用的材料" })
         let markdown = InvestmentMemoText.markdown(entry, memo)
         #expect(markdown.hasPrefix("# 第二版\n") && markdown.contains("订单可能不来。\n  一旦落空"))
 
@@ -143,9 +156,11 @@ struct InvestmentReviewTests {
         try await f.store.write(other, [.init("decision", "d1", ["kind": "diary", "action": "follow", "reason": "等第三季度财报"])])
         try await f.store.write(other, [.init("decision", "d2", ["kind": "correction", "about": "d1", "reason": "等年报"])])
         try await f.store.write(other, [.init("decision", "d3", ["kind": "outcome", "about": "d2", "reason": "错过了上涨", "cause": "judgement", "lesson": "先定好买入条件"])])
+        try await f.store.write(other, [.init("decision", "d4", ["kind": "correction", "about": "d3", "reason": "其实没有错过"])])
         let result = await f.store.lessons()
         #expect(result.missing.isEmpty && result.found.count == 1)
         #expect(result.found.first?.cause == "judgement" && result.found.first?.about == "等第三季度财报" && result.found.first?.project == other)
+        #expect(result.found.first?.corrections == ["其实没有错过"])
     }
 
     // MARK: Holdings
@@ -171,7 +186,8 @@ struct InvestmentReviewTests {
 
         let files = InvestmentFiles(f.root, prefix: "Spark/"), url = f.root.folder.appendingPathComponent("Spark/研究项目/持仓.jsonl")
         #expect(try files.portfolio() == first && InvestmentFiles.owns("Spark/研究项目/持仓.jsonl", prefix: "Spark/"))
-        #expect(try await LibraryExport.preview(f.root).entries.map(\.path).contains("Spark/研究项目/持仓.jsonl"))
+        #expect(try await !LibraryExport.preview(f.root).entries.map(\.path).contains("Spark/研究项目/持仓.jsonl"))
+        #expect(try await LibraryExport.preview(f.root, holdings: true).entries.map(\.path).contains("Spark/研究项目/持仓.jsonl"))
         // It is no project, and it doesn't show up as one that can't be read.
         let listed = try files.list()
         #expect(listed.folders.count == 1 && listed.unreadable.isEmpty)
@@ -205,6 +221,10 @@ struct InvestmentReviewTests {
         #expect(result.industries.map(\.name) == ["半导体"] && result.industries.first?.share == 100)
         #expect(result.factors.first?.name == "美元利率" && result.factors.first?.amount == 4700 && result.factors.count == 2)
         #expect(InvestmentPortfolio().exposure().change == nil)
+        // Two listings of one company are one risk.
+        var both = Self.portfolio()
+        for index in 0...1 { both.holdings[index].issuer = "云川集团" }
+        #expect(both.exposure().companies.map(\.name) == ["云川集团"] && result.companies.count == 2)
         #expect(InvestmentPortfolio.problem(.init(id: "h", name: "甲", currency: "CNY", quantity: "0", cost: "1")) == "数量")
     }
 

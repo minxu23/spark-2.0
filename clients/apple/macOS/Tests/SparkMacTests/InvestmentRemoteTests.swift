@@ -183,7 +183,7 @@ struct InvestmentRemoteTests {
         try await other.store.allow(id, "m1", model: .none, export: false)
         var sent = 0
         await #expect(throws: LibraryWriter.Failure.self) {
-            _ = try await a.store.suggest(approved, current: { target }) { _, _, _ in sent += 1; return "" }
+            _ = try await a.store.suggest(approved, current: { target }) { _, _, _, _ in sent += 1; return "" }
         }
         #expect(sent == 0 && a.store.entry(id)?.project.materials["m1"]?.model == InvestmentMaterial.Processing.none)
     }
@@ -279,7 +279,11 @@ struct InvestmentRemoteTests {
         #expect(hidden.materials.isEmpty && hidden.told?.fulfilled != nil && hidden.gone.contains("无权"))
         #expect(hidden.versions("evidence", "e1").allSatisfy { $0.data?["subject"] == nil })
         #expect(a.store.entry(id)?.project.materials["m1"]?.viewers == [a.link.info.member])
+        // For everyone it is another material than the one that only some may see.
+        let same = InvestmentStore.NewMaterial(resource: "", title: "机密报价单", text: Self.text)
+        #expect(a.store.existing(id, same) == nil)
         try await a.store.allow(id, "m1", model: .none, export: false, viewers: [])
+        #expect(a.store.existing(id, same)?.id == "m1")
         await b.store.load(open: id)
         #expect(b.store.entry(id)?.project.record("evidence", "e1")?.text("subject") == "机密客户")
     }
@@ -292,6 +296,9 @@ struct InvestmentRemoteTests {
         try await a.store.write(id, [.init("decision", "d2", ["kind": "outcome", "about": "d1", "reason": "订单没有来", "cause": "external", "lesson": "先看订单"])])
         let result = await a.store.lessons()
         #expect(result.missing.isEmpty && result.found.contains { $0.project == id && $0.cause == "external" && $0.about == "等订单" })
+        try await a.store.write(id, [.init("memo", "b1", ["title": "第一版", "request": "暂缓"])])
+        let remote = try #require(a.store.entry(id)?.remote)
+        #expect(try await remote.link.api.exportMemo(remote.key, "b1") == [])
     }
 
     @Test func withdrawalTracksAndExport() async throws {

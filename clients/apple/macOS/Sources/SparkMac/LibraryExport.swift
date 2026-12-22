@@ -53,6 +53,10 @@ enum LibraryExport {
     "凭据", "密钥", "阅读状态", "阅读记录", "订阅设置", "缓存"
   ]
 
+  private static func isHoldings(_ path: String) -> Bool {
+    path.split(separator: "/").suffix(2).map(String.init) == [InvestmentFiles.folder, InvestmentFiles.holdings]
+  }
+
   private static func exportable(_ path: String) -> Bool {
     let parts = path.components(separatedBy: "/")
     guard let leaf = parts.last, !path.contains("\\"), !path.contains(":"),
@@ -66,7 +70,8 @@ enum LibraryExport {
     }
   }
 
-  static func preview(_ source: LibraryLocation) async throws -> Preview {
+  /// Holdings are left out unless asked for. They are personal, and an export is often passed on.
+  static func preview(_ source: LibraryLocation, holdings: Bool = false) async throws -> Preview {
     try requireLocalVolume(source)
     let (root, _) = try LibraryWriter.directory(source, "export.md", create: false)
     let scan = try await LocalLibrary.scan(source)
@@ -76,7 +81,7 @@ enum LibraryExport {
     var entries = [Entry]()
     let paths = scan.files.map { ($0.relative, $0.inode, true) }
       + (scan.assets.map { $0 } + scan.projects.map { $0 }).map { ($0.key, $0.value, false) }
-    for (path, inode, markdown) in paths where exportable(path) {
+    for (path, inode, markdown) in paths where exportable(path) && (holdings || !isHoldings(path)) {
       try Task.checkCancellation()
       let fd = openat(root.fileDescriptor, path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
       guard fd >= 0 else { throw changed }
@@ -336,6 +341,7 @@ struct LibraryExportPanel: View {
   let location: LibraryLocation
   @State private var presented = false
   @State private var preview: LibraryExport.Preview?
+  @State private var holdings = false
   @State private var destination = LibraryExport.DestinationSelection()
   @State private var filename = ""
   @State private var operation: Task<Void, Never>?
@@ -347,6 +353,7 @@ struct LibraryExportPanel: View {
       Text("将正文、随手记文稿与支持的附件保存为本机 Markdown ZIP。").font(.caption)
       Button("预览导出…") {
         presented = true
+        holdings = false
         prepare()
       }.accessibilityIdentifier("export.preview")
       if let result {
@@ -364,6 +371,7 @@ struct LibraryExportPanel: View {
       Text("包含正文、随手记文稿、原文里的笔记、支持的附件和研究项目。个人划线与批注、星标和阅读进度不会导出。")
       Text("隐藏项目、保险箱、废纸篓、凭据与订阅设置也留在本机。")
       Text("原文会照原样保存，ZIP 未加密。").font(.caption).foregroundStyle(.secondary)
+      Toggle("包含持仓和以前保存的版本", isOn: Binding(get: { holdings }, set: { holdings = $0; prepare() })).disabled(operation != nil)
       if let preview {
         if preview.entries.isEmpty {
           Text("此资料库没有可导出的文稿或附件。")
@@ -421,7 +429,7 @@ struct LibraryExportPanel: View {
     operation = Task {
       defer { operation = nil }
       do {
-        preview = try await LibraryExport.preview(location)
+        preview = try await LibraryExport.preview(location, holdings: holdings)
         try Task.checkCancellation()
       } catch is CancellationError {
         presented = false

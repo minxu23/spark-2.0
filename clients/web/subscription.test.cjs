@@ -41,7 +41,7 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
   window.HTMLElement.prototype.getBoundingClientRect = function () { return { top: 0, bottom: 0 }; };
   const timers = new Map();
   let timerId = 0;
-  const blobs = new Set();
+  const blobs = new Set(), saved = [];
   let blobId = 0;
   class FormData {
     constructor(form) { this.form = form; }
@@ -68,7 +68,7 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
     clearTimeout: id => timers.delete(id), document, fetch, TextEncoder, TextDecoder, AbortSignal, AbortController, FormData,
     matchMedia: () => ({ matches: narrow }), atob, Blob,
     URL: Object.assign(function (value) { return new URL(value); }, {
-      createObjectURL: () => { const url = `blob:test/${++blobId}`; blobs.add(url); return url; },
+      createObjectURL: blob => { saved.push(blob); const url = `blob:test/${++blobId}`; blobs.add(url); return url; },
       revokeObjectURL: url => blobs.delete(url)
     })
   });
@@ -79,7 +79,7 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
     await settle();
   };
   return {
-    $, document, calls, copied, blobs, fire, settle,
+    $, document, calls, copied, blobs, saved, fire, settle,
     confirmWith: callback => { confirm = callback; },
     flushTimers: async () => {
       for (const [id, callback] of [...timers]) if (timers.delete(id)) callback();
@@ -3267,6 +3267,65 @@ test("投委会材料：逐字列出反对意见，并说明和上一版的差�
   assert.equal(app.$("dialog").querySelector("i"), null);
 });
 
+test("评审：显示引用时的证据，注明后来的改动和开启后补充的模型意见", async () => {
+  const tally = { people: 1, models: 0, stances: { support: [0, 0], conditional: [0, 0], oppose: [1, 0], undecided: [0, 0] }, evidence: 1, sources: 1, late: ["o3"] };
+  const early = { ...cited, seq: 1 }, moved = { ...cited, rev: 2, seq: 90, data: { ...cited.data, position: { section: "body", paragraph: 4 } } };
+  const against = { ...objection, seq: 20 };
+  const model = { ...noted("opinion", "o3", { round: "r1", state: "submitted", role: "technology", stance: "support", model: "模拟模型", materials: ["m1"], points: [{ kind: "reason", text: "可行" }] }), seq: 21 };
+  const app = await reviewPage(op => op === "investment_get" ? { ...reviewProject({ reviews: { r1: { state: "open", submitted: 1, total: 2, tally } } }), records: [sampleRound, early, against, model, moved] } : null);
+  await app.click("inv-open", "p1");
+  await app.click("inv-tab", "review");
+  assert.match(content(app), /公告 （引用后改过） （不在本轮材料内）/);
+  assert.match(content(app), /开启后补充/);
+  assert.match(content(app), /另有 1 份模型意见在开启后补充，没有计入/);
+  assert.equal(app.$("main-list").querySelector('[data-action="inv-cited"]').dataset.value, "e1|1");
+});
+
+test("风险评审先列出四项，缺项时提醒一次", async () => {
+  const round = { ...sampleRound, data: { ...sampleRound.data, reviewers: [{ member: "m1", role: "risk" }, { member: "m2", role: "finance" }] } };
+  const app = await reviewPage(op => op === "investment_get" ? { ...reviewProject(), records: [round, cited] } : null);
+  await app.click("inv-open", "p1");
+  await app.click("inv-tab", "review");
+  await app.click("inv-opinion", "r1");
+  const form = app.$("inv-form"), texts = form.querySelectorAll('[data-part="text"]');
+  assert.equal(texts.length, 4);
+  texts[0].value = "订单不来";
+  form.querySelector('[name="stance"]').value = "oppose";
+  await app.fire(form, "submit");
+  assert.equal(app.calls.filter(call => call.operation === "investment_write").length, 0);
+  assert.match(app.$("dialog").textContent, /风险评审通常还要写/);
+  await app.fire(form, "submit");
+  assert.deepEqual(sentChange(app).data.points, [{ kind: "failure", text: "订单不来" }]);
+});
+
+test("投委会材料：列出依据和取消的评审，确认后才存为文件", async () => {
+  const memo = { ...noted("memo", "b1", { title: "第一版", request: "批准投入", summary: "摘要", snapshot: { records: [], materials: [] } }), seq: 30 };
+  const stopped = { ...sampleRound, id: "r2", data: { ...sampleRound.data, question: "另一轮", cancelled: "范围变了" } };
+  const parts = { options: [], valuations: [], assumptions: [], prerequisites: [], gaps: [], dissent: [["opinion", "o2", 1]], replies: [], waiting: [], cancelled: ["r2"], changes: null };
+  const project = { ...reviewProject({ memos: { b1: parts }, reviews: { ...sealedState, r2: { state: "cancelled", submitted: 1, total: 2 } } }) };
+  project.materials[0].digest = "0123456789abcdef";
+  let hidden = [];
+  const app = await reviewPage(op => op === "investment_get" ? { ...project, records: [sampleRound, stopped, { ...cited, seq: 1 }, { ...objection, seq: 20 }, memo] } : op === "investment_memo_export" ? { id: "p1", memo: "b1", hidden } : null);
+  await app.click("inv-open", "p1");
+  await app.click("inv-tab", "review");
+  await app.click("inv-memo", "b1");
+  assert.match(app.$("dialog").textContent, /依据：《公告》/);
+  assert.match(app.$("dialog").textContent, /另一轮：范围变了。取消前有 1 人提交过意见，内容没有公开/);
+  assert.match(app.$("dialog").textContent, /引用的材料[\s\S]*版本 01234567/);
+  await app.click("inv-memo-save", "b1");
+  assert.equal(app.saved.length, 0);
+  await app.fire(app.$("inv-form"), "submit");
+  assert.deepEqual(app.calls.at(-1), { operation: "investment_memo_export", body: { id: "p1", memo: "b1" } });
+  assert.match(await app.saved[0].text(), /订单可能不来/);
+  hidden = ["o2"];
+  await app.click("inv-memo", "b1");
+  await app.click("inv-memo-save", "b1");
+  await app.fire(app.$("inv-form"), "submit");
+  const text = await app.saved[1].text();
+  assert.match(text, /依据的材料不允许导出/);
+  assert.doesNotMatch(text, /订单可能不来|引用的材料/);
+});
+
 test("能看到的内容变化后，旧版本全部重新读取", async () => {
   let reset = false;
   const app = await reviewPage((op, body) => op !== "investment_get" ? null : !reset ? { ...reviewProject(), records: [sampleRound, cited, objection] }
@@ -3309,10 +3368,10 @@ test("材料可以只让部分参与人看到，旧版服务不发送这一项",
 test("跨项目复盘按原因归类", async () => {
   const record = (cause, reason) => noted("decision", "d-" + reason, { kind: "outcome", reason, ...(cause ? { cause, lesson: "先看<b>订单</b>" } : {}) });
   const app = await reviewPage(op => op === "investment_lessons" ? { next: null, items: [{ id: "p1", name: "封装产线", kind: "enterprise", state: "active", timezone: "Asia/Shanghai",
-    found: [{ record: record("external", "订单没来"), about: "等订单" }, { record: record("", "符合预想"), about: "" }] }] } : null);
+    found: [{ record: record("external", "订单没来"), about: "等订单", corrections: [{ at: 1, author: "m1", reason: "其实是推迟了" }] }, { record: record("", "符合预想"), about: "" }] }] } : null);
   await app.click("inv-lessons");
   const text = app.$("dialog").textContent;
-  assert.match(text, /外部变化　1[\s\S]*等订单[\s\S]*订单没来[\s\S]*没有写明原因　1/);
+  assert.match(text, /外部变化　1[\s\S]*等订单[\s\S]*订单没来[\s\S]*后来更正：其实是推迟了[\s\S]*没有写明原因　1/);
   assert.equal(app.$("dialog").querySelector("b"), null);
 });
 

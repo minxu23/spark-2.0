@@ -37,7 +37,9 @@ struct InvestmentCaptureSheet: View {
     private var entry: InvestmentStore.Entry? { store.entry(project) }
 
     private var existing: InvestmentMaterial? {
-        material.flatMap { store.existing(project, $0) }
+        guard var material else { return nil }
+        material.viewers = viewers
+        return store.existing(project, material)
     }
 
     var body: some View {

@@ -93,6 +93,10 @@ final class InvestmentStore {
     /// What the person holds, from the local library.
     private(set) var portfolio = InvestmentPortfolio()
     private(set) var portfolioProblem = ""
+    /// False until the file was read, so that an empty page doesn't look like lost data.
+    private(set) var portfolioLoaded = false
+    /// Grows each time a library is opened or scanned.
+    private(set) var libraryTurn = 0
     @ObservationIgnored private var savedPortfolio: InvestmentPortfolio?
     var positions: [String: String] = [:]
     var creating = false
@@ -151,9 +155,14 @@ final class InvestmentStore {
     func entry(_ id: String?) -> Entry? { entries.first { $0.id == id } }
 
     func attach(_ library: LocalLibrary?) {
+        let before = files.map { ($0.location, $0.prefix) }
         files = library.map { InvestmentFiles($0.location, prefix: $0.prefix) }
         texts = [:]
-        (portfolio, savedPortfolio, portfolioProblem) = (InvestmentPortfolio(), nil, "")
+        // Reading the same library again keeps the holdings on the page until they are read again too.
+        if before.map({ $0.0 == library?.location && $0.1 == library?.prefix }) != true {
+            (portfolio, savedPortfolio, portfolioProblem, portfolioLoaded) = (InvestmentPortfolio(), nil, "", false)
+        }
+        libraryTurn += 1
         if library == nil { entries.removeAll { $0.remote == nil }; unreadable = [:] }
     }
 
@@ -366,7 +375,11 @@ final class InvestmentStore {
     func existing(_ id: String, _ material: NewMaterial) -> InvestmentMaterial? {
         guard let entry = entry(id) else { return nil }
         let digest = material.text.digest
-        return entry.project.availableMaterials.first { $0.digest == digest && (entry.remote != nil || $0.resource == material.resource) }
+        // For other people it is a material of its own, as the service sees it.
+        return entry.project.availableMaterials.first { item in
+            item.digest == digest && (entry.remote != nil || item.resource == material.resource)
+                && Set(material.viewers ?? []) == Set(item.viewers ?? [])
+        }
     }
 
     /// Stores the records, and the material they quote when it is new to the project, as one write.
@@ -380,8 +393,6 @@ final class InvestmentStore {
             // A known text goes out again when its link says more than before. The service decides what it may be used for.
             let news = known.map { !InvestmentSources.isClosed($0.origin) && InvestmentSources.isClosed(material?.origin ?? "") } ?? true
             guard !changes.isEmpty || news else { return used }
-            var material = material
-            if let known { material?.viewers = known.viewers }
             try await send(.init(project: id, changes: changes, material: news ? material : nil, materialID: used))
             return used
         }
@@ -604,10 +615,13 @@ final class InvestmentStore {
     func loadPortfolio() async {
         guard let files else { return }
         do {
-            savedPortfolio = try await Task.detached { try files.portfolio() }.value
-            portfolio = savedPortfolio ?? InvestmentPortfolio()
+            let turn = libraryTurn, found = try await Task.detached { try files.portfolio() }.value
+            guard turn == libraryTurn else { return }
+            savedPortfolio = found
+            portfolio = found ?? InvestmentPortfolio()
             portfolioProblem = ""
         } catch { portfolioProblem = error.localizedDescription }
+        portfolioLoaded = true
     }
 
     /// Holdings stay in the library on this Mac. No service and no model ever gets them.
@@ -628,6 +642,8 @@ final class InvestmentStore {
         /// The decision looked back on, or the metric that differed.
         let about: String
         let record: InvestmentRecord
+        /// What was said later to correct it. Both stay visible.
+        let corrections: [String]
         var cause: String { record.text("cause") }
     }
 
@@ -638,7 +654,8 @@ final class InvestmentStore {
             let project = entry.project
             for item in project.current("decision").filter({ $0.text("kind") == "outcome" }) + project.current("variance") {
                 found.append(.init(id: entry.id + item.key, project: entry.id, name: project.info.name, zone: project.info.zone,
-                                   about: item.type == "variance" ? project.label(item) : project.answered(item)?.text("reason") ?? "", record: item))
+                                   about: item.type == "variance" ? project.label(item) : project.answered(item)?.text("reason") ?? "", record: item,
+                                   corrections: project.corrections(of: item).map { $0.text("reason") }))
             }
         }
         for link in links {
@@ -647,7 +664,8 @@ final class InvestmentStore {
                 let project = link.id + "/" + item.id
                 found += item.found.map {
                     .init(id: project + $0.record.key, project: project, name: item.name, zone: TimeZone(identifier: item.timezone) ?? .current,
-                          about: $0.record.type == "variance" ? $0.about + "　" + InvestmentLabel.period($0.record.data?["period"]) + "的偏差" : $0.about, record: $0.record)
+                          about: $0.record.type == "variance" ? $0.about + "　" + InvestmentLabel.period($0.record.data?["period"]) + "的偏差" : $0.about, record: $0.record,
+                          corrections: ($0.corrections ?? []).map(\.reason))
                 }
             }
         }
@@ -674,6 +692,12 @@ extension InvestmentProject {
         var item = record("decision", outcome.text("about")), seen: Set<String> = []
         while let found = item, found.text("kind") == "correction", seen.insert(found.id).inserted { item = record("decision", found.text("about")) }
         return item
+    }
+
+    /// Later corrections of a decision, also corrections of a correction.
+    func corrections(of decision: InvestmentRecord) -> [InvestmentRecord] {
+        var known: Set = [decision.id]
+        return current("decision").filter { $0.text("kind") == "correction" && known.contains($0.text("about")) && known.insert($0.id).inserted }
     }
 
     /// Names what a record is about, for lists and messages.

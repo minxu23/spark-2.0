@@ -68,12 +68,22 @@ struct InvestmentDetail: Decodable, Sendable {
     let restricted: Bool?
     let reviews: [String: InvestmentRound]?
     let conditions: [String: Condition]?
+    let locked: [String]?
 
-    struct Condition: Decodable, Sendable { let fulfilled: Bool }
+    struct Condition: Decodable, Sendable {
+        let fulfilled: Bool
+        let window: [InvestmentValue]?
+
+        var unseen: Set<String> { Set((window ?? []).filter { $0.text("state") == "restricted" }.map { $0.text("observation") }) }
+    }
 }
 
 struct InvestmentLessons: Decodable, Sendable {
-    struct Found: Decodable, Sendable { let record: InvestmentRecord, about: String }
+    struct Found: Decodable, Sendable {
+        let record: InvestmentRecord, about: String
+        let corrections: [Correction]?
+    }
+    struct Correction: Decodable, Sendable { let reason: String }
     let id, name, kind, state, timezone: String
     let found: [Found]
 }
@@ -205,6 +215,13 @@ extension ServiceConnection {
         let _: Done = try await research("material_withdraw", ["id": .text(id), "material": .text(material), "request": .text(request), "confirm": true])
     }
 
+    /// Checks access once more and leaves a trace. Returns the opinions whose materials may not leave the project.
+    func exportMemo(_ id: String, _ memo: String) async throws -> [String] {
+        struct Answer: Decodable, Sendable { let hidden: [String] }
+        let answer: Answer = try await research("memo_export", ["id": .text(id), "memo": .text(memo)])
+        return answer.hidden
+    }
+
     func markResearch(_ id: String, _ field: String, _ value: InvestmentValue) async throws {
         let _: Done = try await research("mark", ["id": .text(id), field: value])
     }
@@ -325,7 +342,9 @@ extension InvestmentStore.Entry {
         project.keep(materials: Set((detail.materials ?? []).map(\.material.id)))
         project.told = detail.reviews.map { rounds in
             InvestmentTold(rounds: rounds, fulfilled: detail.restricted == true
-                ? Set((detail.conditions ?? [:]).filter(\.value.fulfilled).keys) : nil)
+                ? Set((detail.conditions ?? [:]).filter(\.value.fulfilled).keys) : nil,
+                locked: detail.restricted == true ? Set(detail.locked ?? []) : [],
+                unseen: (detail.conditions ?? [:]).mapValues(\.unseen).filter { !$0.value.isEmpty })
         }
 
         let people = detail.members ?? []

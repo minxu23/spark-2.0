@@ -217,7 +217,7 @@ extension InvestmentStore {
 
     /// Sends exactly what was shown, once. Permissions are checked again right before, by the service for its own projects.
     func suggest(_ approved: InvestmentSuggest.Request, current: () -> ModelConnection,
-                 ask: (ModelConnection, String, String) async throws -> String = { try await $0.research($1, $2) }) async throws -> (kept: Int, rejected: Int) {
+                 ask: (ModelConnection, String, String, UUID) async throws -> String = { try await $0.research($1, $2, id: $3) }) async throws -> (kept: Int, rejected: Int) {
         let id = approved.project, chosen = approved.excerpts.map(\.material)
         try await clear(id, approved.excerpts, for: approved.target)
         guard current() == approved.target, request(id, chosen, approved.target) == approved else {
@@ -225,18 +225,17 @@ extension InvestmentStore {
         }
         guard let project = entry(id)?.project else { throw InvestmentProblem(404, "not_found") }
         let texts = Dictionary(uniqueKeysWithValues: chosen.compactMap { key in project.materials[key].flatMap { text(id, $0) }.map { (key, $0) } })
-        let started = Date()
-        let answer = try await ask(approved.target, approved.instruction, approved.context)
-        let reading = try InvestmentSuggest.read(answer, approved, texts: texts, cost: Self.spent(approved.target, since: started))
+        let call = UUID()
+        let answer = try await ask(approved.target, approved.instruction, approved.context, call)
+        let reading = try InvestmentSuggest.read(answer, approved, texts: texts, cost: Self.spent(approved.target, call))
         if !reading.changes.isEmpty { try await write(id, reading.changes) }
         return (reading.changes.count, reading.rejected)
     }
 
-    /// What the last call cost, in words. Nil when the price is unknown.
-    static func spent(_ target: ModelConnection, since started: Date) -> String? {
+    /// What this call cost, in words. Another feature may use the same model meanwhile. Nil when the price is unknown.
+    static func spent(_ target: ModelConnection, _ request: UUID) -> String? {
         guard target.provider != .local else { return "本机，免费" }
-        let name = ModelUsage.key(target)
-        return (try? ModelUsage.store.read())?.entries.last { $0.key == name && $0.date >= started }?.amount.map(InvestmentSuggest.money)
+        return (try? ModelUsage.store.read())?.entries.last { $0.id == request }?.amount.map(InvestmentSuggest.money)
     }
 
     /// Asks the service again whether these texts may go to this model. A project in the local library has no one else to ask.

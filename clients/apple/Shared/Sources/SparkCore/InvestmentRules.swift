@@ -91,6 +91,8 @@ public enum InvestmentOutcome: String, Sendable {
 public struct InvestmentCell: Equatable, Sendable {
     public enum State: String, Sendable {
         case meets, fails, unrecorded, undisclosed, incomparable, absent, withdrawn
+        /// Whoever wrote the condition may not see the figure, so the condition can't be used to find it out.
+        case restricted
         /// Recorded, but under a different scope or as a cumulative figure.
         case basis
     }
@@ -189,6 +191,8 @@ extension InvestmentProject {
     /// A figure that nothing readable backs now, and that something withdrawn once did, can no longer be shown or used.
     /// Deleting the link, the evidence or the figure itself doesn't free it. Linking a readable source does.
     public func isLocked(_ observation: InvestmentRecord) -> Bool {
+        // Linking a source of one's own doesn't show a figure that rests on a restricted material. Only the service can tell.
+        if told?.locked.contains(observation.id) == true { return true }
         guard let linked = backing[observation.id] else { return false }
         if evidence(for: "observation", observation.id).contains(where: { isReadable($0.evidence.text("material")) }) { return false }
         return linked.contains { evidence in
@@ -237,7 +241,7 @@ extension InvestmentProject {
             let match = here.first { item in
                 ["scope", "span"].allSatisfy { (item.data?[$0] ?? metric[$0]) == metric[$0] }
             }
-            window.insert(cell(cursor.key, match, others: here, rule: rule, threshold: threshold), at: 0)
+            window.insert(cell(cursor.key, match, others: here, rule: rule, threshold: threshold, unseen: told?.unseen[condition.id] ?? []), at: 0)
             cursor = cursor.previous
         }
         // One period that clearly misses the threshold settles it, whatever else is unknown.
@@ -247,10 +251,11 @@ extension InvestmentProject {
     }
 
     private func cell(_ period: String, _ match: InvestmentRecord?, others: [InvestmentRecord],
-                      rule: InvestmentValue, threshold: Decimal) -> InvestmentCell {
+                      rule: InvestmentValue, threshold: Decimal, unseen: Set<String>) -> InvestmentCell {
         guard let item = match ?? others.first else { return .init(period: period, state: .unrecorded) }
         let state: InvestmentCell.State
         if match == nil { state = .basis }
+        else if unseen.contains(item.id) { state = .restricted }
         else if isLocked(item) { state = .withdrawn }
         else if let missing = item.data?["missing"]?.string { state = .init(rawValue: missing) ?? .absent }
         else if let value = InvestmentSchema.decimal(item.text("value")) {
@@ -264,7 +269,7 @@ extension InvestmentProject {
         } else { state = .absent }
         return .init(period: period, state: state, observation: item.id,
                      revision: lastChange("observation", item.id, fields: Self.valueFields), recordRev: item.rev,
-                     value: state == .withdrawn ? nil : item.data?["value"]?.string)
+                     value: [.withdrawn, .restricted].contains(state) ? nil : item.data?["value"]?.string)
     }
 
     // MARK: Independent sources

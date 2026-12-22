@@ -34,7 +34,7 @@ globalThis.createInvestment = host => {
     result: { triggered: "已触发", unverified: "待核实", ready: "数量已够，等待确认", untriggered: "未触发",
       counting: "数量还不够", empty: "还没有数值", manual: "由责任人判断" },
     cell: { meets: "符合条件", fails: "不符合条件", unrecorded: "未录入", undisclosed: "未披露", incomparable: "不可比",
-      absent: "缺失", withdrawn: "材料已撤回", basis: "口径不同" },
+      absent: "缺失", withdrawn: "材料已撤回", restricted: "写条件的人无权查看", basis: "口径不同" },
     model: { none: "不允许", local: "仅本机模型", external: "允许外部模型" },
     access: { lead: "负责人", edit: "可编辑", read: "只读" },
     duty: { sponsor: "发起人", researcher: "研究员", reviewer: "评审人", recorder: "决议记录人" },
@@ -245,7 +245,8 @@ globalThis.createInvestment = host => {
   }
 
   async function read(id, before = null) {
-    const known = before?.view && reviews.capable() ? { view: before.view } : {};
+    // An empty mark counts as well. It says that nothing was left out so far.
+    const known = before?.view !== undefined && reviews.capable() ? { view: before.view } : {};
     for (let attempt = 0; attempt < 3; attempt++) {
       let history = new Map(before?.history), after = 0, page, view;
       do {
@@ -318,7 +319,7 @@ globalThis.createInvestment = host => {
   function person(id) {
     if (id === "system") return "系统";
     const found = project.members.find(item => item.member === id);
-    const name = found?.name || (found ? `成员 ${id.slice(0, 6)}` : "已离开的参与人");
+    const name = found?.name || (found ? `成员 ${id.slice(0, 8)}` : "已离开的参与人");
     return id === me() ? (found?.name ? `${name}（我）` : "我") : name;
   }
 
@@ -448,7 +449,7 @@ globalThis.createInvestment = host => {
   function dueRow({ key: name, date, type, id }) {
     const act = type === "round" ? button("写意见", "inv-opinion", id) : type === "decision" ? button("记录结果", "inv-new", `decision|outcome:${id}`) : button("处理", "inv-edit", `${type}:${id}`);
     return `<div class="inv-item inv-line"><span>${esc(date)}</span><span class="muted">${types[type]}</span><span>${esc(label(`${type}:${id}`))}</span>
-      ${editable() || type === "round" ? `<div class="actions">${act}${editable() ? button("明天再说", "inv-hide", name) : ""}</div>` : ""}</div>`;
+      ${editable() || type === "round" && project.info.state === "active" && !project.info.readonly ? `<div class="actions">${act}${editable() ? button("明天再说", "inv-hide", name) : ""}</div>` : ""}</div>`;
   }
 
   function renderOverview() {
@@ -1502,7 +1503,7 @@ globalThis.createInvestment = host => {
 
   const reviews = globalThis.createInvestmentReviews({
     $, esc, button, select, field, input, heading, nothing, chip, add, word, words, types, fieldNames, reasons, forms, newID, record, current, versions, person, label, key,
-    editable, periodName, positionText, moment, readable, quoteLink, perform, send, post, done, refresh, dialog, modal, notify, edit, showMaterial, download: host.download, me,
+    editable, periodName, positionText, moment, readable, quoteLink, perform, send, post, done, refresh, dialog, modal, notify, edit, showMaterial, download: host.download, me, day: time => day(time, zone()),
     capabilities: host.capabilities, figures: item => analysis.figures(item), project: () => project, past: () => past
   });
   const analysis = globalThis.createInvestmentAnalysis({

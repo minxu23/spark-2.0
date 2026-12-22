@@ -10,6 +10,8 @@ public struct InvestmentTally: Codable, Equatable, Sendable {
     public let evidence: Int
     /// Passages from one publication are one source.
     public let sources: Int
+    /// Opinions of a model that came after the round had opened. They aren't counted.
+    public let late: [String]
 }
 
 public struct InvestmentRound: Codable, Equatable, Sendable {
@@ -28,10 +30,16 @@ public struct InvestmentTold: Equatable, Sendable {
     public var rounds: [String: InvestmentRound]
     /// Conditions that are fulfilled. Nil when this person sees every material and can tell without help.
     public var fulfilled: Set<String>?
+    /// Figures that can't be shown, also because of a material this person may not see.
+    public var locked: Set<String>
+    /// For each condition, the figures its author may not see.
+    public var unseen: [String: Set<String>]
 
-    public init(rounds: [String: InvestmentRound], fulfilled: Set<String>? = nil) {
+    public init(rounds: [String: InvestmentRound], fulfilled: Set<String>? = nil, locked: Set<String> = [], unseen: [String: Set<String>] = [:]) {
         self.rounds = rounds
         self.fulfilled = fulfilled
+        self.locked = locked
+        self.unseen = unseen
     }
 }
 
@@ -77,6 +85,8 @@ public struct InvestmentMemoParts: Equatable, Sendable {
     public let options, valuations, assumptions, prerequisites, gaps, dissent, replies: [InvestmentRecord]
     /// Rounds that had not opened yet.
     public let waiting: [InvestmentRecord]
+    /// Rounds that were cancelled. Their opinions stay closed, but that some were submitted is told.
+    public let cancelled: [InvestmentRecord]
     public let changes: InvestmentMemoChanges?
 }
 
@@ -99,6 +109,16 @@ extension InvestmentProject {
         return isPast(round, now) || submitted(round.id).filter { $0.id != opinion }.count >= round.data?["reviewers"]?.array.count ?? .max
     }
 
+    /// True when the round had not opened yet when this record was written.
+    func isWaiting(_ round: InvestmentRecord, for record: InvestmentRecord) -> Bool {
+        !isPast(round, record.at) && submitted(round.id).filter { $0.seq < record.seq }.count < round.data?["reviewers"]?.array.count ?? 0
+    }
+
+    /// The evidence as it was when something cited it. Changing it later doesn't change what was meant.
+    public func cited(_ evidence: String, by record: InvestmentRecord) -> InvestmentRecord? {
+        versions("evidence", evidence).last { $0.seq < record.seq && $0.data != nil }
+    }
+
     /// Whether someone may see this version. Drafts belong to their author, also after the round has opened.
     func isVisible(_ record: InvestmentRecord, to viewer: String?, at now: Int) -> Bool {
         guard record.type == "opinion", record.author != viewer else { return true }
@@ -118,25 +138,32 @@ extension InvestmentProject {
     }
 
     private func tally(_ round: String) -> InvestmentTally {
-        let opinions = current("opinion").filter { $0.text("round") == round && $0.data?["to"] == nil && $0.text("state") == "submitted" }
-        func models(_ items: [InvestmentRecord]) -> Int { Set(items.compactMap { $0.data?["model"]?.string }).count }
+        var opinions = current("opinion").filter { $0.text("round") == round && $0.data?["to"] == nil && $0.text("state") == "submitted" }
+        let late = opinions.filter { item in item.data?["model"] != nil && record("round", round).map { !isWaiting($0, for: item) } == true }.map(\.id).sorted()
+        opinions.removeAll { late.contains($0.id) }
+        /// One model reached through two services is still one model.
+        func models(_ items: [InvestmentRecord]) -> Int {
+            Set(items.compactMap { $0.data?["model"]?.string }.map { name in
+                name[(name.lastIndex(of: "/").map(name.index(after:)) ?? name.startIndex)...].trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacing(".", with: "-")
+            }).count
+        }
         var stances: [String: [Int]] = [:]
         for stance in InvestmentSchema.choices("opinion", "stance") {
             let here = opinions.filter { $0.text("stance") == stance }
             stances[stance] = [here.filter { $0.data?["model"] == nil }.count, models(here)]
         }
-        var cited: Set<String> = [], passages: [InvestmentRecord] = []
+        var cited: [String: InvestmentRecord] = [:], passages: [InvestmentRecord] = []
         for item in opinions {
             for (index, point) in (item.data?["points"]?.array ?? []).enumerated() {
-                cited.formUnion(point.strings("evidence"))
+                for id in point.strings("evidence") { cited[id] = self.cited(id, by: item) }
                 if let material = point["material"] {
                     passages.append(InvestmentRecord(type: "evidence", id: "\(item.id).\(index)", rev: 0, at: 0, author: "", seq: 0, data: ["material": material]))
                 }
             }
         }
-        let evidence = cited.sorted().compactMap { record("evidence", $0) } + passages
+        let evidence = cited.sorted { $0.key < $1.key }.map(\.value) + passages
         return InvestmentTally(people: opinions.filter { $0.data?["model"] == nil }.count, models: models(opinions), stances: stances,
-                               evidence: evidence.count, sources: sources(evidence).count)
+                               evidence: evidence.count, sources: sources(evidence).count, late: late)
     }
 
     // MARK: Writing
@@ -194,9 +221,11 @@ extension InvestmentProject {
     public func parts(of memo: InvestmentRecord) -> InvestmentMemoParts {
         let pointed = Dictionary(grouping: snapshotRecords(of: memo).filter { $0.data != nil }, by: \.type)
         let opinions = pointed["opinion"] ?? []
+        // Support that somebody contradicted afterwards is disputed as well.
+        let disputed = Set(opinions.filter { ["partly", "reject"].contains($0.text("reply")) }.map { $0.text("to") })
         // Nobody can leave these out, whatever the summary says.
         let dissent = opinions.filter { item in
-            item.data?["to"] == nil && (item.text("stance") != "support" || (item.data?["points"]?.array ?? []).contains { $0.text("kind") == "question" })
+            item.data?["to"] == nil && (item.text("stance") != "support" || disputed.contains(item.id) || (item.data?["points"]?.array ?? []).contains { $0.text("kind") == "question" })
         }
         let heard = Set(dissent.map(\.id))
         return InvestmentMemoParts(
@@ -205,10 +234,8 @@ extension InvestmentProject {
             prerequisites: (pointed["condition"] ?? []).filter { $0.text("purpose") == "prerequisite" || $0.data?["blocking"]?.flag == true },
             gaps: (pointed["task"] ?? []).filter { $0.text("state") == "open" },
             dissent: dissent, replies: opinions.filter { heard.contains($0.text("to")) },
-            waiting: (pointed["round"] ?? []).filter { round in
-                round.data?["cancelled"] == nil && !isPast(round, memo.at)
-                    && submitted(round.id).filter { $0.seq < memo.seq }.count < round.data?["reviewers"]?.array.count ?? 0
-            }, changes: changes(of: memo))
+            waiting: (pointed["round"] ?? []).filter { $0.data?["cancelled"] == nil && isWaiting($0, for: memo) },
+            cancelled: (pointed["round"] ?? []).filter { $0.data?["cancelled"] != nil }, changes: changes(of: memo))
     }
 
     private func changes(of memo: InvestmentRecord) -> InvestmentMemoChanges? {
@@ -217,7 +244,7 @@ extension InvestmentProject {
             Dictionary(snapshotRecords(of: item).filter { Self.compared.contains($0.type) }.map { ($0.key, $0) }, uniquingKeysWith: { $1 })
         }
         func materials(_ item: InvestmentRecord) -> Set<String> {
-            Set((item.data?["snapshot"]?["materials"]?.array ?? []).compactMap { $0.array.first?.string })
+            Set((item.data?["snapshot"]?["materials"]?.array ?? []).compactMap { $0.array.first?.string }).intersection(self.materials.keys)
         }
         let before = records(last), after = records(memo)
         let moved = Set(before.keys).union(after.keys).filter { before[$0]?.rev != after[$0]?.rev }.compactMap { after[$0] ?? before[$0] }

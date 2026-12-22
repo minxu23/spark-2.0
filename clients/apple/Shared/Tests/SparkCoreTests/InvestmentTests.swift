@@ -188,7 +188,7 @@ struct InvestmentTests {
                                            "prerequisites": parts.prerequisites, "gaps": parts.gaps, "dissent": parts.dissent, "replies": parts.replies] {
                         #expect(records.map { .list([.text($0.type), .text($0.id), .int($0.rev)]) } == expected[key]?.array, name)
                     }
-                    #expect(parts.waiting.map(\.id) == expected.strings("waiting"), name)
+                    #expect(parts.waiting.map(\.id) == expected.strings("waiting") && parts.cancelled.map(\.id) == expected.strings("cancelled"), name)
                     let changes: InvestmentMemoChanges? = try expected["changes"].map(Self.decode)
                     #expect(parts.changes == changes, name)
                 }
@@ -264,6 +264,23 @@ struct InvestmentTests {
         #expect(past.project.record("thesis", "t1")?.rev == 1)
         #expect(past.project.materials.keys.sorted() == ["early"])
         #expect(past.late.map(\.id) == ["backfilled"])
+    }
+
+    @Test func aFigureTheServiceLocksStaysHidden() throws {
+        var project = Self.project("enterprise")
+        project.apply(InvestmentCommit(at: 1, items: [
+            .init(record: .init(type: "metric", id: "gm", rev: 1, at: 1, author: "m1", seq: 1, data: ["name": "毛利率", "unit": "%", "scope": "consolidated", "span": "single"])),
+            .init(record: .init(type: "observation", id: "o1", rev: 1, at: 1, author: "m1", seq: 2, data: [
+                "metric": "gm", "kind": "actual", "value": "38", "confirmed": true, "period": ["type": "quarter", "year": 2026, "n": 3, "end": "2026-09-30"]])),
+            .init(record: .init(type: "condition", id: "c1", rev: 1, at: 1, author: "m2", seq: 3, data: [
+                "text": "毛利率低于 40%", "kind": "metric", "rule": ["metric": "gm", "op": "lt", "threshold": "40", "period": "quarter", "periods": 1]])),
+        ]))
+        let condition = try #require(project.record("condition", "c1")), figure = try #require(project.record("observation", "o1"))
+        #expect(project.evaluate(condition).outcome == .triggered && !project.isLocked(figure))
+        project.told = InvestmentTold(rounds: [:], unseen: ["c1": ["o1"]])
+        #expect(project.evaluate(condition).window.map(\.state) == [.restricted] && project.evaluate(condition).window.first?.value == nil)
+        project.told = InvestmentTold(rounds: [:], locked: ["o1"])
+        #expect(project.isLocked(figure) && project.evaluate(condition).window.map(\.state) == [.withdrawn])
     }
 
     @Test func twoDevicesKeepBothVersions() throws {

@@ -71,7 +71,7 @@ extension InvestmentStore {
 
     /// Sends exactly what was shown, once, and keeps the answer as the opinion of a model. Returns how many points were dropped.
     func critique(_ approved: InvestmentCritique.Request, current: () -> ModelConnection,
-                  ask: (ModelConnection, String, String) async throws -> String = { try await $0.research($1, $2) }) async throws -> Int {
+                  ask: (ModelConnection, String, String, UUID) async throws -> String = { try await $0.research($1, $2, id: $3) }) async throws -> Int {
         let id = approved.project, chosen = approved.excerpts.map(\.material)
         try await clear(id, approved.excerpts, for: approved.target)
         guard let project = entry(id)?.project, let round = project.record("round", approved.round), round.data?["cancelled"] == nil else {
@@ -81,9 +81,9 @@ extension InvestmentStore {
             throw LibraryWriter.Failure("没有发送。材料、授权或模型刚有变化，请重新确认。")
         }
         let texts = Dictionary(uniqueKeysWithValues: chosen.compactMap { key in project.materials[key].flatMap { text(id, $0) }.map { (key, $0) } })
-        let started = Date()
-        let answer = try await ask(approved.target, approved.instruction, approved.context)
-        let result = try InvestmentCritique.read(answer, approved, texts: texts, cost: Self.spent(approved.target, since: started))
+        let call = UUID()
+        let answer = try await ask(approved.target, approved.instruction, approved.context, call)
+        let result = try InvestmentCritique.read(answer, approved, texts: texts, cost: Self.spent(approved.target, call))
         try await write(id, [.init("opinion", Self.newID("o"), result.data)])
         return result.rejected
     }
@@ -96,7 +96,7 @@ enum InvestmentMemoText {
         var lines: [String]
     }
 
-    static func sections(_ entry: InvestmentStore.Entry, _ memo: InvestmentRecord) -> [Section] {
+    static func sections(_ entry: InvestmentStore.Entry, _ memo: InvestmentRecord, hidden: Set<String> = []) -> [Section] {
         let project = entry.project, parts = project.parts(of: memo)
         var result: [Section] = []
         func add(_ title: String, _ lines: [String], empty: String? = nil) {
@@ -124,8 +124,17 @@ enum InvestmentMemoText {
             item.text("question") + (item.data?["blocking"]?.flag == true ? "（阻断决议）" : "") + (item.data?["due"]?.string.map { "　期限 " + $0 } ?? "")
         }, empty: "没有")
         add("投后计划", field("plan"), empty: "尚未填写")
-        add("反对意见和无法回答的问题", parts.dissent.map { opinion($0, parts.replies, entry) }, empty: "没有收到反对意见")
+        add("反对意见和无法回答的问题", parts.dissent.map { hidden.contains($0.id) ? heading($0, entry) + "\n依据的材料不允许导出" : opinion($0, parts.replies, entry) }, empty: "没有收到反对意见")
         add("还没有收齐的评审", parts.waiting.map { $0.text("question") + "：提交这份材料时还没有开启，里面的意见没有列入。" })
+        add("取消的评审", parts.cancelled.map { round in
+            round.text("question") + "：" + round.text("cancelled") + "。取消前有 \(project.state(of: round, at: memo.at).submitted) 人提交过意见，内容没有公开。"
+        })
+        let cited = parts.dissent.filter { !hidden.contains($0.id) && !project.isMuted($0) }
+        let used = Set((cited + parts.replies).flatMap { item in (item.data?["points"]?.array ?? []).flatMap { sources($0, item, project) } }.map { $0.text("material") })
+        add("引用的材料", project.materials.values.filter { used.contains($0.id) && project.isReadable($0.id) }.sorted { ($0.title, $0.id) < ($1.title, $1.id) }.map { item in
+            [item.title, item.published.isEmpty ? "" : "发布于 " + item.published.prefix(10), "放入于 " + InvestmentClock.day(item.added, in: project.info.zone),
+             "版本 " + item.digest.prefix(8), item.origin].filter { !$0.isEmpty }.joined(separator: "　")
+        })
         if let changes = parts.changes { add("和上一版相比", difference(changes, project), empty: "内容没有变化") }
         return result
     }
@@ -141,18 +150,34 @@ enum InvestmentMemoText {
         return ([head] + lines).joined(separator: "\n")
     }
 
+    /// The passages a statement rests on, as they were when it was written.
+    private static func sources(_ point: InvestmentValue, _ item: InvestmentRecord, _ project: InvestmentProject) -> [InvestmentValue] {
+        point.strings("evidence").compactMap { project.cited($0, by: item)?.data } + (point["material"] == nil ? [] : [point])
+    }
+
+    private static func basis(_ point: InvestmentValue, _ item: InvestmentRecord, _ project: InvestmentProject) -> String {
+        let places = sources(point, item, project).map { source -> String in
+            guard let material = project.materials[source.text("material")] else { return InvestmentLabel.unseen }
+            return project.isReadable(material.id) ? "《" + material.title + "》" + InvestmentLabel.position(source["position"]) : "材料已撤回"
+        }
+        return places.isEmpty ? "" : "\n　依据：" + places.joined(separator: "；")
+    }
+
+    private static func heading(_ item: InvestmentRecord, _ entry: InvestmentStore.Entry) -> String {
+        let who = item.data?["model"]?.string.map { "模型 " + $0 } ?? entry.name(item.author)
+        return InvestmentLabel.value("role", item.text("role")) + "　" + who + "：" + InvestmentLabel.value("stance", item.text("stance"))
+    }
+
     /// Word for word. A summary can't stand in for it.
     private static func opinion(_ item: InvestmentRecord, _ replies: [InvestmentRecord], _ entry: InvestmentStore.Entry) -> String {
-        let project = entry.project
-        let who = item.data?["model"]?.string.map { "模型 " + $0 } ?? entry.name(item.author)
-        let head = InvestmentLabel.value("role", item.text("role")) + "　" + who + "：" + InvestmentLabel.value("stance", item.text("stance"))
+        let project = entry.project, head = heading(item, entry)
         if project.isMuted(item) { return head + "\n" + project.gone }
         let points = (item.data?["points"]?.array ?? []).enumerated().flatMap { index, point -> [String] in
-            let line = InvestmentLabel.value("point", point.text("kind")) + "：" + point.text("text")
+            let line = InvestmentLabel.value("point", point.text("kind")) + "：" + point.text("text") + basis(point, item, project)
             let answers = replies.filter { $0.text("to") == item.id && $0.data?["point"]?.integer == index }
             return [line] + answers.map { reply -> String in
-                let text = reply.data?["points"]?.array.first?.text("text") ?? ""
-                return "　回应（" + InvestmentLabel.value("reply", reply.text("reply")) + "，" + entry.name(reply.author) + "）：" + text
+                let answer = reply.data?["points"]?.array.first ?? .null
+                return "　回应（" + InvestmentLabel.value("reply", reply.text("reply")) + "，" + entry.name(reply.author) + "）：" + answer.text("text") + basis(answer, reply, project)
             }
         }
         return ([head] + points).joined(separator: "\n")
@@ -170,7 +195,7 @@ enum InvestmentMemoText {
         return lines
     }
 
-    static func markdown(_ entry: InvestmentStore.Entry, _ memo: InvestmentRecord) -> String {
+    static func markdown(_ entry: InvestmentStore.Entry, _ memo: InvestmentRecord, hidden: Set<String> = []) -> String {
         var entry = entry
         // Others read the file, so「我」would not tell them who wrote it.
         if let remote = entry.remote {
@@ -179,7 +204,7 @@ enum InvestmentMemoText {
         }
         let head = "# " + memo.text("title") + "\n\n" + entry.project.info.name + "　·　" + entry.name(memo.author) + "　·　"
             + InvestmentClock.day(memo.at, in: entry.project.info.zone)
-        return ([head] + sections(entry, memo).map { section in
+        return ([head] + sections(entry, memo, hidden: hidden).map { section in
             "## " + section.title + "\n\n" + section.lines.map { "- " + $0.replacing("\n", with: "\n  ") }.joined(separator: "\n")
         }).joined(separator: "\n\n") + "\n"
     }
