@@ -58,7 +58,7 @@ struct WorkspaceView: View {
 
     private var canOpenConfiguration: Bool {
         isEnabled && session?.busy != true && profilePanel == nil && !showServices &&
-            !showSearch && !showCapture && !workspace.showTools && workspace.previewTitle == nil &&
+            !showSearch && !showCapture && !workspace.showTools && workspace.sharing == nil && workspace.previewTitle == nil &&
             workspace.catalog.audio.failure == nil
     }
 
@@ -161,6 +161,9 @@ struct WorkspaceView: View {
         .onChange(of: episodeMenu.running?.busy) { episodeMenu.finishIfIdle() }
         .sheet(isPresented: $showServices) { ServicePanel(workspace: workspace,initialTab:searchServices ? "统一搜索":"连接") }
         .onChange(of:showServices) { if !showServices { searchServices = false } }
+        .sheet(item: Binding(get: { workspace.sharing }, set: { workspace.sharing = $0 })) { article in
+            ServicePanel(workspace: workspace, sharedArticle: article)
+        }
         .sheet(isPresented: $showSearch) { searchSheet }
         .sheet(item: Binding(get: { workspace.research.capture }, set: { workspace.research.capture = $0 })) {
             InvestmentCaptureSheet(workspace: workspace, capture: $0)
@@ -339,6 +342,10 @@ struct WorkspaceView: View {
                 toolbarButton(workspace.stars.contains(article.id) ? "取消星标" : "加星标",
                               symbol: workspace.stars.contains(article.id) ? "star.fill" : "star") {
                     workspace.toggleFlag(article,star:true)
+                }
+                if workspace.canShare(article) {
+                    toolbarButton("分享…", symbol: "square.and.arrow.up") { workspace.share(article) }
+                        .publicSceneIdentifier("reader.share", label: "分享")
                 }
                 if workspace.isLocal && article.kind == "播客" {
                     toolbarButton("节目资料", symbol: "info.circle") {

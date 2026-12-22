@@ -146,6 +146,7 @@ struct LibraryList: View {
                                         workspace.select(article)
                                     }.id(article.id)
                                         .contextMenu {
+                                            ShareArticleButton(ws: workspace, x: article)
                                             episodeMenu?.buttons(for: article, in: workspace)
                                         }
                                 } else {

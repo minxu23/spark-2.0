@@ -170,6 +170,14 @@ final class Workspace {
     var toolTab = "收录"
     var showTools = false
     func tools(_ tab:String) { toolTab = tab; showTools = true }
+    /// The local article whose sharing page is open. Opening the page sends nothing.
+    var sharing: Article?
+    func canShare(_ article: Article) -> Bool {
+        local?.articles.contains { $0.id == article.id && !$0.sections.isEmpty } == true
+    }
+    func share(_ article: Article) {
+        if canShare(article) { sharing = article }
+    }
     var savedSpots: [String:ReadingSpot] = [:]
     var recentlyRead: [String] = []
     var episodeLanguageID: String?
