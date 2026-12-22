@@ -4,11 +4,15 @@ struct PublicationRecord: Decodable, Identifiable, Sendable, Equatable {
     let id, kind, title, text, nickname: String
     let created, withdrawn, seq: Int
     let legacyKind: String?
+    let url: String?
+    let hidden: Bool
 
     var isLegacy: Bool { seq < 0 }
+    var link: URL? { url.flatMap(PublicLink.init)?.url }
 
     init(id: String, kind: String, title: String, text: String, nickname: String,
-         created: Int, withdrawn: Int, seq: Int, legacyKind: String? = nil) {
+         created: Int, withdrawn: Int, seq: Int, legacyKind: String? = nil,
+         url: String? = nil, hidden: Bool = false) {
         self.id = id
         self.kind = kind
         self.title = title
@@ -18,14 +22,65 @@ struct PublicationRecord: Decodable, Identifiable, Sendable, Equatable {
         self.withdrawn = withdrawn
         self.seq = seq
         self.legacyKind = legacyKind
+        self.url = url
+        self.hidden = hidden
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, title, text, nickname, created, withdrawn, seq, legacyKind, url, hidden
+    }
+
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        kind = try values.decode(String.self, forKey: .kind)
+        title = try values.decode(String.self, forKey: .title)
+        text = try values.decode(String.self, forKey: .text)
+        nickname = try values.decode(String.self, forKey: .nickname)
+        created = try values.decode(Int.self, forKey: .created)
+        withdrawn = try values.decode(Int.self, forKey: .withdrawn)
+        seq = try values.decode(Int.self, forKey: .seq)
+        legacyKind = try values.decodeIfPresent(String.self, forKey: .legacyKind)
+        url = try values.decodeIfPresent(String.self, forKey: .url)
+        // The service returns its stored 0 or 1 here, and omits the field when the record is visible.
+        if let flag = try? values.decodeIfPresent(Bool.self, forKey: .hidden) {
+            hidden = flag
+        } else {
+            hidden = try (values.decodeIfPresent(Int.self, forKey: .hidden) ?? 0) != 0
+        }
+    }
+}
+
+/// A public address the service accepts: HTTPS, without credentials, fragment or white space.
+struct PublicLink: Equatable {
+    let url: URL
+
+    init?(_ text: String) {
+        guard text.unicodeScalars.count <= 2048, text.hasPrefix("https://"),
+              !text.contains(where: { $0.isWhitespace || #"#\<>"^`{|}"#.contains($0) }),
+              let parts = URLComponents(string: text), parts.host?.isEmpty == false,
+              parts.user == nil, parts.password == nil, let url = parts.url else { return nil }
+        self.url = url
+    }
+}
+
+/// The public copy of one of the member's own documents. Preparing it publishes nothing.
+struct PublicationCopy: Decodable, Sendable, Equatable {
+    let title, text, url: String
+    let rev, notes, images: Int
+    let localPaths: Bool
+}
+
+struct PublicationSource: Sendable, Equatable {
+    let id: String
+    let rev: Int
 }
 
 struct PublicationPage: Decodable, Sendable {
     let items: [PublicationRecord]
     let next: Int?
 
-    func isValid(before: Int?, allowsHistory: Bool) -> Bool {
+    func isValid(before: Int?, allowsHistory: Bool, hidden: Bool = false) -> Bool {
         guard before != 0, allowsHistory || (before ?? 1) > 0 else { return false }
         var limit = before
         var ids = Set<String>()
@@ -34,7 +89,7 @@ struct PublicationPage: Decodable, Sendable {
                   ids.insert(item.id).inserted, item.seq != 0,
                   limit.map({ item.seq < $0 }) ?? true,
                   item.created > 0, item.withdrawn >= 0,
-                  allowsHistory || (!item.isLegacy && item.withdrawn == 0) else { return false }
+                  allowsHistory || (!item.isLegacy && item.withdrawn == 0 && item.hidden == hidden) else { return false }
             if let legacyKind = item.legacyKind {
                 guard item.isLegacy, ["note", "reflection", "recommendation"].contains(legacyKind)
                 else { return false }
@@ -50,13 +105,18 @@ extension ServiceConnection {
         try await publicationPage("publication_history", before: before, allowsHistory: true)
     }
 
-    func publicationList(before: Int? = nil) async throws -> PublicationPage {
-        try await publicationPage("publication_list", before: before, allowsHistory: false)
+    /// Only the owner may list posts that were taken down.
+    func publicationList(before: Int? = nil, hidden: Bool = false) async throws -> PublicationPage {
+        try await publicationPage("publication_list", before: before, allowsHistory: false, hidden: hidden)
     }
 
-    private func publicationPage(_ operation: String, before: Int?, allowsHistory: Bool) async throws -> PublicationPage {
-        let page: PublicationPage = try await call(operation, before.map { ["before": $0] } ?? [:])
-        guard page.isValid(before: before, allowsHistory: allowsHistory) else { throw Failure(code: 400) }
+    private func publicationPage(_ operation: String, before: Int?, allowsHistory: Bool,
+                                 hidden: Bool = false) async throws -> PublicationPage {
+        var payload: [String: Any] = [:]
+        if let before { payload["before"] = before }
+        if hidden { payload["hidden"] = true }
+        let page: PublicationPage = try await call(operation, payload)
+        guard page.isValid(before: before, allowsHistory: allowsHistory, hidden: hidden) else { throw Failure(code: 400) }
         return page
     }
 
@@ -66,10 +126,28 @@ extension ServiceConnection {
         guard response.id == id, response.withdrawn > 0 else { throw Failure(code: 400) }
     }
 
-    func publish(request: String, kind: String, title: String, text: String, nickname: String) async throws {
+    func hidePublication(id: String, hidden: Bool) async throws {
+        struct Receipt: Decodable { let id: String; let hidden: Bool }
+        let response: Receipt = try await call("publication_hide", ["id": id, "hidden": hidden, "confirm": true])
+        guard response.id == id, response.hidden == hidden else { throw Failure(code: 0) }
+    }
+
+    func preparePublication(id: String) async throws -> PublicationCopy {
+        let copy: PublicationCopy = try await call("publication_prepare", ["id": id])
+        guard copy.rev > 0, copy.notes >= 0, copy.images >= 0 else { throw Failure(code: 0) }
+        return copy
+    }
+
+    /// `url` and `source` are sent only when set, because older services reject unknown fields.
+    func publish(request: String, kind: String, title: String, text: String, nickname: String,
+                 url: String = "", source: PublicationSource? = nil) async throws {
         struct Receipt: Decodable { let id: String; let withdrawn: Int }
-        let receipt: Receipt = try await call("publication_publish", ["request":request, "kind":kind,
-            "title":title, "text":text, "nickname":nickname, "confirm":true])
-        guard !receipt.id.isEmpty, receipt.withdrawn == 0 else { throw Failure(code:400) }
+        var payload: [String: Any] = ["request":request, "kind":kind,
+            "title":title, "text":text, "nickname":nickname, "confirm":true]
+        if !url.isEmpty { payload["url"] = url }
+        if let source { payload["source"] = ["id": source.id, "rev": source.rev] as [String: Any] }
+        let receipt: Receipt = try await call("publication_publish", payload)
+        // The service did store the post, so an unexpected receipt is an unknown result, not a rejection.
+        guard !receipt.id.isEmpty, receipt.withdrawn == 0 else { throw Failure(code:0) }
     }
 }

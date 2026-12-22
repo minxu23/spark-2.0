@@ -10,6 +10,7 @@ struct ServicePanel: View {
     var initialTab = "连接"
     var initialVideo = ""
     var initialConnectionMethod = "访问令牌"
+    var initialService: UUID? = nil
     @State private var tab = "连接"
     @State private var recipient = ""
     @State private var pendingShare: ShareConfirmation?
@@ -182,7 +183,8 @@ struct ServicePanel: View {
         .tint(PaletteSelection.app.value.controlColor)
         .interactiveDismissDisabled(recoveryInFlight)
         .onAppear {
-            selected = workspace.services.first?.id ?? ""
+            let initial = workspace.services.first { $0.connectionSession == initialService }
+            selected = (initial ?? workspace.services.first)?.id ?? ""
             tab = initialTab
             video = initialVideo
             method = initialConnectionMethod

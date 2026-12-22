@@ -1,0 +1,126 @@
+import Foundation
+import Observation
+
+/// Holds one unpublished post. Closing it discards every reply that is still on the way.
+@MainActor @Observable
+final class PublicationComposer {
+    enum Step { case closed, choosing, editing, preview }
+    enum Outcome: Equatable {
+        case published, discarded, unknown
+        case refused(String)
+    }
+
+    var draft = PublicationDraft()
+    private(set) var step: Step = .closed
+    private(set) var preview: PublicationDraft.Preview?
+    private(set) var copy: PublicationCopy?
+    private(set) var choices: [ServiceConnection.Document]?
+    /// The service may already have stored this post. Only the identical request may be sent again.
+    private(set) var attempted = false
+    private var generation = UUID()
+
+    var isOpen: Bool { step != .closed }
+
+    func close() {
+        generation = UUID()
+        draft = PublicationDraft()
+        step = .closed
+        preview = nil
+        copy = nil
+        choices = nil
+        attempted = false
+    }
+
+    func write() {
+        close()
+        step = .editing
+    }
+
+    func choose() {
+        close()
+        step = .choosing
+    }
+
+    func showPreview() {
+        guard step == .editing, let value = draft.preview() else { return }
+        preview = value
+        step = .preview
+    }
+
+    func edit() {
+        guard step == .preview, !attempted else { return }
+        preview = nil
+        step = .editing
+    }
+
+    /// Documents shared by others also appear in search. Only the member's own may be recommended.
+    func search(_ query: String, on link: ServiceLink) async throws {
+        let stamp = generation
+        let found = try await link.api.search(query.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard stamp == generation, step == .choosing else { return }
+        choices = found.filter { $0.owner.utf8.elementsEqual(link.info.member.utf8) }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    func prepare(_ id: String, on link: ServiceLink) async throws {
+        let stamp = generation
+        let copy = try await link.api.preparePublication(id: id)
+        guard stamp == generation, step == .choosing else { return }
+        self.copy = copy
+        draft = PublicationDraft(kind: .clip, title: copy.title, text: copy.text, url: copy.url,
+                                 source: PublicationSource(id: id, rev: copy.rev))
+        choices = nil
+        step = .editing
+    }
+
+    func publish(on link: ServiceLink) async -> Outcome {
+        guard step == .preview, let preview else { return .discarded }
+        let stamp = generation
+        let uncertain = attempted
+        attempted = true
+        do {
+            try await link.api.publish(request: preview.request, kind: preview.kind.rawValue, title: preview.title,
+                                       text: preview.text, nickname: preview.nickname, url: preview.url,
+                                       source: preview.source)
+            guard stamp == generation else { return .discarded }
+            close()
+            return .published
+        } catch {
+            guard stamp == generation else { return .discarded }
+            // Without a reason from the service itself, the post may have been stored.
+            guard link.info.canUsePublicSources, let failure = error as? ServiceConnection.Failure,
+                  let reason = failure.reason else { return .unknown }
+            switch (failure.code, reason) {
+            case (409, "revision_conflict"), (404, "not_found"):
+                // The service looks for an earlier post first, so this answer proves that nothing was published.
+                attempted = false
+                self.preview = nil
+                draft.source = nil
+                draft.confirmsRights = false
+                step = .editing
+                return .refused("原文在预览后有修改或已归档，没有发布。请重新选择文稿，或核对下面的正文后再次确认。")
+            case (400, _), (413, _):
+                attempted = false
+                return .refused("服务没有接受这些内容，没有发布。请返回编辑，检查原文链接和文字。")
+            case (409, "request_conflict"):
+                return .refused("这次请求已有另一份发布记录。请返回记录刷新核对。")
+            case (401, _), (403, _):
+                attempted = uncertain
+                return .refused(uncertain ? "身份或权限已变化，未能核对上次发布的结果。请核对连接。"
+                                          : "身份或权限已变化，没有发布。请核对连接。")
+            default:
+                return .unknown
+            }
+        }
+    }
+
+    static func prepareFailure(_ error: Error) -> String {
+        switch (error as? ServiceConnection.Failure)?.reason {
+        case "private_notes_unresolved": "文稿里有无法可靠分离的私人批注，没有生成公开副本。可以手工发布一条，只摘录要公开的部分。"
+        case "nothing_to_publish": "去掉图片和私人批注后没有可公开的正文。"
+        case "text_too_long": "正文超过 50,000 字，不能整篇推荐。可以手工发布一条，只摘录要公开的部分。"
+        case "not_found": "只能推荐自己的文稿，且文稿未归档。"
+        default: "未能生成公开副本，请重试。"
+        }
+    }
+}

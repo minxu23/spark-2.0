@@ -119,9 +119,15 @@ struct PublicSubscriptionViews: View {
     @State private var detail: Detail?
     @State private var exampleSelection: Set<String> = ["DeepMind Blog"]
     @State private var showingClipCandidates = false
+    @State private var selectedService: UUID?
 
     private var isExample: Bool { !workspace.isLocal }
     private var hasPublicationService: Bool { workspace.services.contains { $0.info.canPublish } }
+    private var directoryServices: [ServiceLink] { workspace.services.filter { $0.info.canUsePublicSources } }
+    /// The Cloud whose directory and square are shown. Nil keeps the offline and older-service page.
+    private var directoryService: ServiceLink? {
+        isExample ? nil : directoryServices.first { $0.connectionSession == selectedService } ?? directoryServices.first
+    }
     private var subscriptions: [Subscription] { workspace.jobs?.subscriptions ?? [] }
     private var selectedTab: String {
         guard let management else { return tab }
@@ -130,7 +136,7 @@ struct PublicSubscriptionViews: View {
 
     private enum Detail: Hashable, Identifiable {
         case source(UUID), clip(String), sampleArticle(String), scenario(Scenario)
-        case nickname, published
+        case nickname, published, plaza, recommend
         var id: Self { self }
     }
 
@@ -298,12 +304,50 @@ struct PublicSubscriptionViews: View {
                      : "公开批注和推荐剪藏会显示公共昵称。当前离线，无法设置或修改昵称。")
             }
         case .published:
-            PublicationHistoryView(workspace: workspace, title: "已公开内容")
+            publications("已公开内容", .mine)
+        case .plaza:
+            publications("公共广场", .plaza)
+        case .recommend:
+            publications("推荐我的剪藏", .recommend)
+        }
+    }
+
+    private func publications(_ title: String, _ start: PublicationHistoryView.Start) -> some View {
+        PublicationHistoryView(workspace: workspace, title: title,
+                               initialService: directoryService?.connectionSession, start: start)
+    }
+
+    @ViewBuilder private func connectedContent(_ link: ServiceLink) -> some View {
+        if directoryServices.count > 1 {
+            Picker("来源服务", selection: Binding(get: { link.connectionSession }, set: { selectedService = $0 })) {
+                ForEach(directoryServices, id: \.connectionSession) { service in
+                    Text(verbatim: service.label).tag(service.connectionSession)
+                }
+            }
+            .secondaryPicker().padding(.bottom, 16)
+            .accessibilityIdentifier("public.directory.service")
+        }
+        if selectedTab == "公共订阅" {
+            PublicDirectoryView(workspace: workspace, link: link).id(link.connectionSession)
+            localSources.padding(.top, 24)
+        } else {
+            ManagementHeading("读者推荐")
+            ManagementRow("浏览公共广场", subtitle: link.info.canManagePublicSources
+                          ? "查看这台 Cloud 的公开内容，下架或恢复显示" : "查看这台 Cloud 所有成员公开的批注和剪藏",
+                          symbol: "person.2", status: "已连接", id: "public.open.plaza") {
+                detail = .plaza
+            }
+            ManagementRow("推荐我的剪藏", subtitle: "从这台 Cloud 上自己的文稿生成公开副本，核对后发布",
+                          symbol: "plus", id: "public.open.recommendation") {
+                detail = .recommend
+            }
         }
     }
 
     @ViewBuilder private var managementContent: some View {
-        if selectedTab == "公共订阅" {
+        if let link = directoryService {
+            connectedContent(link)
+        } else if selectedTab == "公共订阅" {
             ManagementHeading("我关注的")
             if isExample {
                 let source = Article.samples.first { $0.id == "reason" }?.source ?? "DeepMind Blog"
@@ -403,9 +447,11 @@ struct PublicSubscriptionViews: View {
             Text(publicServiceStatus)
                 .font(.callout).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 .publicSceneIdentifier("public.service.status", label: publicServiceStatusLabel)
-            scenarioButton(.connect, label: "查看连接范围")
-            scenarioButton(.disconnect, label: "查看断开范围")
-            scenarioButton(.highlights, label: "查看划线发送范围")
+            if directoryService == nil {
+                scenarioButton(.connect, label: "查看连接范围")
+                scenarioButton(.disconnect, label: "查看断开范围")
+                scenarioButton(.highlights, label: "查看划线发送范围")
+            }
         }
     }
 
@@ -654,7 +700,7 @@ private struct PublicClipScopeSheet: View {
     }
 }
 
-private struct PublicSubscriptionSheet<Content: View>: View {
+struct PublicSubscriptionSheet<Content: View>: View {
     let title: String
     let status: String
     let content: Content
