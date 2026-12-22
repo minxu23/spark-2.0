@@ -11,8 +11,13 @@ struct InvestmentTests {
         try JSONDecoder().decode(InvestmentValue.self, from: Data(contentsOf: folder.appendingPathComponent(name + ".json")))
     }
 
-    private static func project(_ kind: String = "security") -> InvestmentProject {
-        InvestmentProject(id: "p1", info: InvestmentInfo(kind: kind, lead: "m1", seq: 1, data: ["name": "云川半导体", "timezone": "Asia/Shanghai"]))
+    private static func project(_ kind: String = "security", _ settings: InvestmentValue = [:]) -> InvestmentProject {
+        InvestmentProject(id: "p1", info: InvestmentInfo(kind: kind, lead: "m1", seq: 1, data: [
+            "name": "云川半导体", "timezone": "Asia/Shanghai", "external": settings["external"] ?? false, "secrets": settings["secrets"] ?? []]))
+    }
+
+    private static func decode<T: Decodable>(_ value: InvestmentValue) throws -> T {
+        try JSONDecoder().decode(T.self, from: JSONEncoder().encode(value))
     }
 
     private static func change(_ item: InvestmentValue) -> InvestmentChange {
@@ -30,6 +35,26 @@ struct InvestmentTests {
                                                        "owner": "m1", "blocking": false, "state": "open"])
             }
         }
+    }
+
+    @Test func bundledStartersMatchContract() throws {
+        let contract = try InvestmentStarters.decode(Data(contentsOf: Self.folder.appendingPathComponent("starters.json")))
+        #expect(!contract.isEmpty && contract.count <= 20 && InvestmentStarters.metrics == contract)
+        for item in contract { for currency in ["", "CNY", "USD", "EUR"] { try InvestmentSchema.validate("metric", item.data(currency: currency)) } }
+        #expect(contract[0].data(currency: "USD") == ["name": "营业收入", "scope": "consolidated", "span": "single", "unit": "亿美元", "currency": "USD"])
+    }
+
+    @Test func aListOfCompaniesIsReadLineByLine() {
+        let (found, problems) = InvestmentStarters.companies(in: "名称,代码,市场,币种\r\n云川半导体，688000，A股\n\"Alpha\"\tALP\t美股\n\n,600000,A股\n海成集团,00001,港股,usd\n甲,1,2,CNY,5")
+        #expect(found.map(\.name) == ["云川半导体", "Alpha", "海成集团"] && found.map(\.currency) == ["CNY", "USD", "USD"])
+        #expect(found.map(\.line) == [2, 3, 6] && problems.count == 2)
+        #expect(found[0].subject == ["name": "云川半导体", "code": "688000", "market": "A股", "currency": "CNY"])
+        let many = InvestmentStarters.companies(in: (1...60).map { "公司\($0)" }.joined(separator: "\n"))
+        #expect(many.found.count == 50 && many.problems.count == 1)
+        // A name may hold a comma. From a spreadsheet only tabs part the cells.
+        let commas = InvestmentStarters.companies(in: "Apple, Inc.\tAAPL\t美股\n\"Alphabet, Inc.\",GOOG,美股\nApple, Inc.\tAAPL\t美股\nMeta, Inc.,META,美股")
+        #expect(commas.found.map(\.name) == ["Apple, Inc.", "Alphabet, Inc."] && commas.found.map(\.code) == ["AAPL", "GOOG"])
+        #expect(commas.found.map(\.currency) == ["USD", "USD"] && commas.problems.count == 1)
     }
 
     @Test func bundledSchemaMatchesContract() throws {
@@ -68,7 +93,7 @@ struct InvestmentTests {
 
     @Test func scenariosPlayOut() throws {
         for scenario in try Self.load("scenarios")["scenarios"]?.array ?? [] {
-            var project = Self.project(scenario.text("kind"))
+            var project = Self.project(scenario.text("kind"), scenario)
             var texts: [String: String] = [:]
             var now = 100
             for material in scenario["materials"]?.array ?? [] {
@@ -136,7 +161,57 @@ struct InvestmentTests {
                     let decision = try #require(project.current("decision").last)
                     #expect(project.snapshotRecords(of: decision).first { $0.key == key }?.rev == rev.integer, name)
                 }
+                for (id, rows) in step["compare"]?.fields ?? [:] {
+                    let expected: [InvestmentComparison] = try Self.decode(rows)
+                    #expect(project.compare(try #require(project.record("preview", id))) == expected, name)
+                }
+                if let rows = step["plan"] {
+                    let expected: [InvestmentPlanRow] = try Self.decode(rows)
+                    #expect(project.plan() == expected, name)
+                }
+                for (id, result) in step["results"]?.fields ?? [:] {
+                    #expect(project.record("calculation", id)?.data?["result"] == result, name)
+                }
+                if let expected = step["hidden"] {
+                    #expect(project.current("finding").filter { !project.isShown($0) }.map(\.id) == expected.array.compactMap(\.string), name)
+                }
+                if let expected = step["sealed"] {
+                    #expect(project.current("calculation").filter(project.isSealed).map(\.id) == expected.array.compactMap(\.string), name)
+                }
+                if let expected = step["outdated"] {
+                    #expect(project.current("calculation").filter(project.isOutdated).map(\.id) == expected.array.compactMap(\.string), name)
+                }
             }
+        }
+    }
+
+    @Test func calculationsMatchTheService() throws {
+        for sample in try Self.load("calculations")["cases"]?.array ?? [] {
+            let result = InvestmentAnalysis.compute(sample["data"] ?? .null) { _ in .problem("missing") }
+            #expect(result == sample["result"], Comment(rawValue: sample.text("name")))
+        }
+    }
+
+    @Test func bundledSourcesMatchContract() throws {
+        let file: InvestmentSources.File = try Self.decode(Self.load("sources"))
+        #expect(!file.sources.isEmpty && InvestmentSources.file == file)
+        for (link, closed) in [("https://www1.hkexnews.hk/a.pdf", true), ("http://HKEX.com.hk:443/x", true), ("https://nothkex.com.hk/", false),
+                               ("https://example.com/?u=hkexnews.hk", false), ("", false)] {
+            #expect(InvestmentSources.isClosed(link) == closed, Comment(rawValue: link))
+        }
+    }
+
+    @Test func closedSourcesNeverReachAModel() {
+        var project = Self.project()
+        project.apply(InvestmentCommit(at: 1, items: [.init(material: InvestmentMaterial(
+            id: "hk", owner: "m1", kind: "manual", resource: "hk", digest: "hk", title: "公告", origin: "https://www1.hkexnews.hk/a.pdf",
+            added: 1, model: .external, seq: 2))]))
+        #expect(project.processing(["hk"]) == .none)
+        for link in ["www1.hkexnews.hk/a.pdf", "https://x@www.hkexnews.hk./a", #"https:\\hkexnews.hk"#, "//hkexnews.hk/a", "http://HKEX.com.hk:443/x"] {
+            #expect(InvestmentSources.isClosed(link), "\(link)")
+        }
+        for link in ["https://hkexnews.hk.example.com/", "example.com/a@hkexnews.hk", "https://example.com/?u=hkexnews.hk", ""] {
+            #expect(!InvestmentSources.isClosed(link), "\(link)")
         }
     }
 

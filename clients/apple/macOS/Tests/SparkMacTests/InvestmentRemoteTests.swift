@@ -188,6 +188,43 @@ struct InvestmentRemoteTests {
         #expect(sent == 0 && a.store.entry(id)?.project.materials["m1"]?.model == InvestmentMaterial.Processing.none)
     }
 
+    /// Another member forbids a material while the plan runs, and later the connection breaks. Nothing more is sent.
+    @Test func anInvestmentPlanFollowsTheService() async throws {
+        let a = try await Person("A"), other = try await Person("A")
+        #expect(a.link.info.investment?.analysis == true)
+        let id = try await project(a.store, a.link), target = ModelConnection(provider: .local, model: "fixture")
+        func step(_ key: String, _ material: String) -> InvestmentValue {
+            ["key": .text(key), "question": "毛利率如何？", "kind": "materials", "materials": [.text(material)], "round": 1, "state": "pending"]
+        }
+        for key in ["m1", "m2", "m3"] {
+            try await a.store.write(id, [], material: .init(resource: "", title: "公告" + key, text: InvestmentText(body: Self.text.body + key), model: .external), materialID: key)
+        }
+        let plan: InvestmentValue = ["question": "毛利率能回升吗？", "state": "draft", "steps": [step("s1", "m1"), step("s2", "m2"), step("s3", "m3")],
+                                     "limits": ["rounds": 1, "minutes": 5, "cost": "0.1"], "model": .text(target.description), "round": 1, "elapsed": 0, "cost": "0"]
+        try await a.store.write(id, [.init("investigation", "i1", plan)])
+        try await a.store.write(id, [.init("investigation", "i1", base: 1, plan.setting("state", "approved"))])
+        await other.store.load(open: id)
+        var sent = 0
+        var tools = InvestmentStore.Tools()
+        tools.ask = { _, _, _, _ in
+            sent += 1
+            if sent == 1 { try await other.store.allow(id, "m2", model: .none, export: false) } else { a.network.mode = .down }
+            return #"{"findings":[{"kind":"fact","text":"毛利率为 38%。","material":"M1","quote":"单季毛利率为 38%"}]}"#
+        }
+        a.store.start(id, "i1", current: { target }, tools: tools)
+        await a.store.runs[id + "|i1"]?.value
+        #expect(sent == 2 && a.store.drafts(id).count == 1)
+        a.network.mode = .up
+        await a.store.resend(try #require(a.store.drafts(id).first))
+        let stored = try #require(a.store.entry(id)?.project)
+        #expect(stored.record("investigation", "i1")?.data?["steps"]?.array.map { $0.text("state") } == ["done", "skipped", "done"])
+        #expect(stored.current("finding").count == 2 && a.store.drafts(id).isEmpty)
+        // Going on only has to note the end.
+        a.store.start(id, "i1", current: { target }, tools: tools)
+        await a.store.runs[id + "|i1"]?.value
+        #expect(sent == 2 && a.store.entry(id)?.project.record("investigation", "i1")?.text("state") == "completed")
+    }
+
     @Test func withdrawalTracksAndExport() async throws {
         let a = try await Person("A")
         let id = try await project(a.store, a.link)

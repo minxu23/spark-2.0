@@ -2,11 +2,19 @@
   "version": 1,
   "objects": {
     "period": {"type": "enum:year|half|quarter|month", "year": "int:1900:2200", "n": "int:1:12", "end": "date"},
-    "subject": {"name": "line:120", "market": "line:40?", "code": "line:40?", "class": "line:40?", "currency": "line:3?"},
-    "target": {"type": "enum:thesis|condition|observation|option|task", "id": "id"},
+    "subject": {"name": "line:120", "market": "line:40?", "code": "line:40?", "class": "line:40?", "currency": "line:3?", "cik": "line:10?"},
+    "target": {"type": "enum:thesis|condition|observation|option|task|promise", "id": "id"},
     "position": {"section": "enum:body|summary?", "paragraph": "int:0:1000000?", "through": "int:0:1000000?", "page": "int:1:100000?", "ms": "int:0:1000000000?", "start": "int:0:2000000?", "end": "int:0:2000000?"},
     "rule": {"metric": "ref:metric?", "op": "enum:lt|le|gt|ge?", "threshold": "decimal?", "periods": "int:1:12?", "period": "enum:year|half|quarter|month?", "needed": "int:1:100?", "unit": "line:40?"},
-    "proposal": {"type": "enum:thesis|observation|link", "statement": "text:2000?", "metric": "ref:metric?", "period": "object:period?", "value": "decimal?", "relation": "enum:supports|opposes|context?"}
+    "proposal": {"type": "enum:thesis|observation|link|promise", "topic": "line:120?", "statement": "text:2000?", "metric": "ref:metric?", "period": "object:period?", "value": "decimal?", "relation": "enum:supports|opposes|context?"},
+    "feed": {"provider": "enum:sec", "cik": "line:10?", "entity": "line:200", "tag": "line:200", "form": "line:20?", "accession": "line:40?", "filed": "date?", "retrieved": "int:0:9999999999"},
+    "expectation": {"metric": "ref:metric", "low": "decimal?", "high": "decimal?", "guidance": "text:1000?", "expected": "decimal?", "question": "text:500?"},
+    "input": {"key": "id", "value": "decimal?", "observation": "ref:observation?", "note": "line:200?"},
+    "peer": {"name": "line:120", "multiple": "decimal", "note": "line:200?"},
+    "scenario": {"name": "line:40", "changes": "objects:input:40"},
+    "sensitivity": {"row": "id", "rows": "decimals:7", "column": "id", "columns": "decimals:7"},
+    "limits": {"rounds": "int:1:3", "minutes": "int:1:240", "cost": "decimal"},
+    "step": {"key": "id", "question": "text:500", "kind": "enum:materials|facts|filing", "materials": "materials?", "query": "line:400?", "round": "int:1:3", "state": "enum:pending|running|done|failed|skipped", "note": "text:1000?", "cost": "decimal?", "reserve": "decimal?"}
   },
   "project": {
     "name": "line:120",
@@ -15,13 +23,15 @@
     "subjects": "objects:subject:20?",
     "cycle": "enum:weekly|monthly|quarterly|semiannual|yearly?",
     "start": "date?",
-    "timezone": "zone"
+    "timezone": "zone",
+    "external": "bool?",
+    "secrets": "lines:30:60?"
   },
   "types": {
     "thesis": {"statement": "text:2000", "status": "enum:pending|partial|supported|challenged|refuted|retired", "owner": "member", "due": "date?", "nextReview": "date?", "conditions": "refs:condition?", "reason": "text:2000?", "signal": "ref:signal?"},
     "condition": {"text": "text:1000", "kind": "enum:metric|count|manual", "purpose": "enum:refute|review|prerequisite", "rule": "object:rule?", "owner": "member", "blocking": "bool?", "met": "bool?", "metReason": "text:2000?"},
     "metric": {"name": "line:120", "unit": "line:40", "currency": "line:3?", "scope": "enum:consolidated|parent|segment|entity", "span": "enum:single|cumulative|instant", "note": "text:2000?"},
-    "observation": {"metric": "ref:metric", "period": "object:period", "kind": "enum:actual|forecast|scenario", "value": "decimal?", "missing": "enum:undisclosed|incomparable|absent?", "confirmed": "bool", "scope": "enum:consolidated|parent|segment|entity?", "span": "enum:single|cumulative|instant?", "scenario": "line:120?", "correction": "text:2000?", "note": "text:2000?"},
+    "observation": {"metric": "ref:metric", "period": "object:period", "kind": "enum:actual|forecast|scenario", "value": "decimal?", "missing": "enum:undisclosed|incomparable|absent?", "confirmed": "bool", "scope": "enum:consolidated|parent|segment|entity?", "span": "enum:single|cumulative|instant?", "scenario": "line:120?", "correction": "text:2000?", "feed": "object:feed?", "note": "text:2000?"},
     "evidence": {"material": "material", "position": "object:position", "nature": "enum:disclosed|party|third|computed|inferred", "subject": "line:120?", "verdict": "enum:valid|insufficient?", "period": "object:period?", "published": "date?", "origin": "line:120?", "note": "text:2000?"},
     "link": {"evidence": "ref:evidence", "target": "object:target", "relation": "enum:supports|opposes|context", "note": "text:2000?"},
     "option": {"name": "line:120", "baseline": "bool?", "investment": "text:2000?", "funding": "text:2000?", "timing": "text:2000?", "benefits": "text:4000?", "risks": "text:4000?", "exit": "text:2000?"},
@@ -30,6 +40,12 @@
     "decision": {"kind": "enum:diary|resolution|correction|outcome", "action": "enum:follow|buy|add|reduce|sell|hold?", "conclusion": "enum:approved|conditional|diligence|deferred|rejected?", "about": "ref:decision?", "reason": "text:8000", "dissent": "text:8000?", "conditions": "refs:condition?", "tasks": "refs:task?", "nextReview": "date?", "external": "line:200?", "date": "date?", "signal": "ref:signal?"},
     "signal": {},
     "suggestion": {"proposal": "object:proposal", "target": "object:target?", "material": "material", "position": "object:position", "model": "line:120", "cost": "line:40?", "state": "enum:pending|accepted|modified|dismissed"},
-    "report": {"title": "line:200", "path": "line:1000?", "document": "line:128?", "material": "material?", "materials": "materials", "asOf": "date"}
+    "report": {"title": "line:200", "path": "line:1000?", "document": "line:128?", "material": "material?", "materials": "materials", "asOf": "date"},
+    "preview": {"title": "line:200", "period": "object:period", "date": "date?", "items": "objects:expectation:30", "note": "text:2000?"},
+    "promise": {"topic": "line:120", "statement": "text:2000", "speaker": "line:120?", "period": "object:period?", "due": "date?", "status": "enum:open|kept|missed|revised|dropped", "reason": "text:2000?"},
+    "variance": {"metric": "ref:metric", "period": "object:period", "cause": "enum:information|judgement|execution|external", "reason": "text:2000", "owner": "member", "action": "text:2000?", "due": "date?"},
+    "calculation": {"name": "line:120", "method": "enum:cashflow|dcf|multiple", "unit": "line:40", "currency": "line:3?", "year": "int:1900:2200?", "option": "ref:option?", "terminal": "enum:growth|multiple?", "basis": "enum:equity|enterprise?", "inputs": "objects:input:40", "peers": "objects:peer:20?", "scenarios": "objects:scenario:5?", "sensitivity": "object:sensitivity?", "note": "text:2000?"},
+    "investigation": {"question": "text:1000", "state": "enum:draft|approved|running|paused|completed|stopped", "steps": "objects:step:12", "limits": "object:limits", "model": "line:200", "entity": "line:200?", "round": "int:1:3", "elapsed": "int:0:100000", "cost": "decimal", "device": "line:64?", "lease": "int:0:9999999999?", "reason": "text:1000?"},
+    "finding": {"investigation": "ref:investigation", "step": "id", "kind": "enum:fact|inference|counter|unknown|next", "text": "text:2000", "material": "material?", "position": "object:position?", "materials": "materials?", "used": "bool?"}
   }
 }

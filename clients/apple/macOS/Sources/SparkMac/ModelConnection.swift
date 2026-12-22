@@ -37,11 +37,11 @@ struct ModelConnection: Equatable, Sendable {
     static let researchOutput = 4000
 
     /// Asks for research suggestions. The answer is data and is checked against the materials.
-    func research(_ instruction:String, _ context:String) async throws -> String {
+    func research(_ instruction:String, _ context:String, id: UUID = UUID()) async throws -> String {
         if provider == .local { return try await LocalTasks.ask(instruction, context:context, model:model) }
         let request = try provider.request(model:model, prompt:instruction+"\n\n"+context, token:checkedSecret(),
                                            maxTokens:Self.researchOutput, base:base)
-        let (data,status) = try await ModelUsage.perform(self, request:request, send:Self.send)
+        let (data,status) = try await ModelUsage.perform(self, request:request, id:id, send:Self.send)
         guard status == 200 else { throw Self.failure(status) }
         return try provider.parse(data)
     }

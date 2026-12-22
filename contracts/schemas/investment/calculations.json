@@ -1,0 +1,1442 @@
+{
+ "version": 1,
+ "cases": [
+  {
+   "name": "投入 100，一年末收回 110",
+   "data": {
+    "name": "x",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-100"
+     },
+     {
+      "key": "flow-1",
+      "value": "110"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     }
+    ]
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "npv": "0",
+       "irr": [
+        "10"
+       ],
+       "payback": "0.909091",
+       "discountedPayback": "1"
+      },
+      "problems": []
+     }
+    ],
+    "measure": "npv"
+   }
+  },
+  {
+   "name": "缺期末现金流",
+   "data": {
+    "name": "x",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-100"
+     },
+     {
+      "key": "flow-1"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     }
+    ]
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {},
+      "problems": [
+       "missing:flow-1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "中间一年没有列出",
+   "data": {
+    "name": "x",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-100"
+     },
+     {
+      "key": "flow-2",
+      "value": "60"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     }
+    ]
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {},
+      "problems": [
+       "missing:flow-1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "两个内部收益率",
+   "data": {
+    "name": "x",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-100"
+     },
+     {
+      "key": "flow-1",
+      "value": "230"
+     },
+     {
+      "key": "flow-2",
+      "value": "-132"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     }
+    ]
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "npv": "0",
+       "irr": [
+        "10",
+        "20"
+       ],
+       "discountedPayback": "0.478261"
+      },
+      "problems": [
+       "irr_multiple",
+       "not_recovered:payback"
+      ]
+     }
+    ],
+    "measure": "npv"
+   }
+  },
+  {
+   "name": "重根只算一个",
+   "data": {
+    "name": "x",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-100"
+     },
+     {
+      "key": "flow-1",
+      "value": "220"
+     },
+     {
+      "key": "flow-2",
+      "value": "-121"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     }
+    ]
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "npv": "0",
+       "irr": [
+        "10"
+       ],
+       "discountedPayback": "0.5"
+      },
+      "problems": [
+       "not_recovered:payback"
+      ]
+     }
+    ],
+    "measure": "npv"
+   }
+  },
+  {
+   "name": "现金流没有变号",
+   "data": {
+    "name": "x",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "100"
+     },
+     {
+      "key": "flow-1",
+      "value": "5"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     }
+    ]
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "npv": "104.545455",
+       "payback": "0",
+       "discountedPayback": "0"
+      },
+      "problems": [
+       "irr_none"
+      ]
+     }
+    ],
+    "measure": "npv"
+   }
+  },
+  {
+   "name": "未回收",
+   "data": {
+    "name": "x",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-100"
+     },
+     {
+      "key": "flow-1",
+      "value": "20"
+     },
+     {
+      "key": "flow-2",
+      "value": "20"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     }
+    ]
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "npv": "-65.289256",
+       "irr": [
+        "-44.1742"
+       ]
+      },
+      "problems": [
+       "not_recovered:payback",
+       "not_recovered:discountedPayback"
+      ]
+     }
+    ],
+    "measure": "npv"
+   }
+  },
+  {
+   "name": "没有折现率仍可算内部收益率",
+   "data": {
+    "name": "x",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-100"
+     },
+     {
+      "key": "flow-1",
+      "value": "60"
+     },
+     {
+      "key": "flow-2",
+      "value": "60"
+     }
+    ]
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "irr": [
+        "13.0662"
+       ],
+       "payback": "1.666667"
+      },
+      "problems": [
+       "missing:rate"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "回收后又转负，以最后一次转正为准",
+   "data": {
+    "name": "x",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-100"
+     },
+     {
+      "key": "flow-1",
+      "value": "120"
+     },
+     {
+      "key": "flow-2",
+      "value": "-50"
+     },
+     {
+      "key": "flow-3",
+      "value": "40"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     }
+    ]
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "npv": "-2.178813",
+       "irr": [
+        "7.9977"
+       ],
+       "payback": "2.75"
+      },
+      "problems": [
+       "not_recovered:discountedPayback"
+      ]
+     }
+    ],
+    "measure": "npv"
+   }
+  },
+  {
+   "name": "零现金流是零，不是缺失",
+   "data": {
+    "name": "x",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-100"
+     },
+     {
+      "key": "flow-1",
+      "value": "0"
+     },
+     {
+      "key": "flow-2",
+      "value": "0"
+     },
+     {
+      "key": "flow-3",
+      "value": "150"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     }
+    ]
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "npv": "12.69722",
+       "irr": [
+        "14.4714"
+       ],
+       "payback": "2.666667",
+       "discountedPayback": "2.887333"
+      },
+      "problems": []
+     }
+    ],
+    "measure": "npv"
+   }
+  },
+  {
+   "name": "高于 1000% 的收益率不在查找范围",
+   "data": {
+    "name": "x",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-1"
+     },
+     {
+      "key": "flow-1",
+      "value": "20"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     }
+    ]
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "npv": "17.181818",
+       "payback": "0.05",
+       "discountedPayback": "0.055"
+      },
+      "problems": [
+       "irr_range"
+      ]
+     }
+    ],
+    "measure": "npv"
+   }
+  },
+  {
+   "name": "情景与敏感性",
+   "data": {
+    "name": "x",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-1000"
+     },
+     {
+      "key": "flow-1",
+      "value": "300"
+     },
+     {
+      "key": "flow-2",
+      "value": "400"
+     },
+     {
+      "key": "flow-3",
+      "value": "500"
+     },
+     {
+      "key": "flow-4",
+      "value": "200"
+     },
+     {
+      "key": "rate",
+      "value": "8"
+     }
+    ],
+    "scenarios": [
+     {
+      "name": "审慎",
+      "changes": [
+       {
+        "key": "scale",
+        "value": "85"
+       },
+       {
+        "key": "rate",
+        "value": "10"
+       }
+      ]
+     },
+     {
+      "name": "乐观",
+      "changes": [
+       {
+        "key": "flow-4",
+        "value": "450"
+       }
+      ]
+     }
+    ],
+    "sensitivity": {
+     "row": "rate",
+     "rows": [
+      "6",
+      "8",
+      "10"
+     ],
+     "column": "scale",
+     "columns": [
+      "80",
+      "100",
+      "120"
+     ]
+    }
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "npv": "164.635397",
+       "irr": [
+        "15.3221"
+       ],
+       "payback": "2.6",
+       "discountedPayback": "2.955584"
+      },
+      "problems": []
+     },
+     {
+      "name": "审慎",
+      "values": {
+       "npv": "-51.769005",
+       "irr": [
+        "7.5377"
+       ],
+       "payback": "2.952941"
+      },
+      "problems": [
+       "not_recovered:discountedPayback"
+      ]
+     },
+     {
+      "name": "乐观",
+      "values": {
+       "npv": "348.39286",
+       "irr": [
+        "21.6558"
+       ],
+       "payback": "2.6",
+       "discountedPayback": "2.955584"
+      },
+      "problems": []
+     }
+    ],
+    "measure": "npv",
+    "grid": [
+     [
+      "-26.203346",
+      "217.245818",
+      "460.694982"
+     ],
+     [
+      "-68.291682",
+      "164.635397",
+      "397.562476"
+     ],
+     [
+      "-107.547299",
+      "115.565877",
+      "338.679052"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "负折现率",
+   "data": {
+    "name": "x",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-100"
+     },
+     {
+      "key": "flow-1",
+      "value": "50"
+     },
+     {
+      "key": "flow-2",
+      "value": "50"
+     },
+     {
+      "key": "rate",
+      "value": "-5"
+     }
+    ]
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "npv": "8.033241",
+       "irr": [
+        "0"
+       ],
+       "payback": "2",
+       "discountedPayback": "1.855"
+      },
+      "problems": []
+     }
+    ],
+    "measure": "npv"
+   }
+  },
+  {
+   "name": "三十年",
+   "data": {
+    "name": "x",
+    "method": "cashflow",
+    "unit": "万元",
+    "inputs": [
+     {
+      "key": "flow-0",
+      "value": "-1000000.5"
+     },
+     {
+      "key": "flow-1",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-2",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-3",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-4",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-5",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-6",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-7",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-8",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-9",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-10",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-11",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-12",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-13",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-14",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-15",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-16",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-17",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-18",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-19",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-20",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-21",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-22",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-23",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-24",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-25",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-26",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-27",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-28",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-29",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "flow-30",
+      "value": "98765.123456789012"
+     },
+     {
+      "key": "rate",
+      "value": "7.25"
+     }
+    ]
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "npv": "195419.239755",
+       "irr": [
+        "9.1652"
+       ],
+       "payback": "10.125037",
+       "discountedPayback": "18.925994"
+      },
+      "problems": []
+     }
+    ],
+    "measure": "npv"
+   }
+  },
+  {
+   "name": "永续增长",
+   "data": {
+    "name": "x",
+    "method": "dcf",
+    "unit": "亿元",
+    "inputs": [
+     {
+      "key": "flow-1",
+      "value": "100"
+     },
+     {
+      "key": "flow-2",
+      "value": "110"
+     },
+     {
+      "key": "flow-3",
+      "value": "121"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     },
+     {
+      "key": "growth",
+      "value": "3"
+     },
+     {
+      "key": "debt",
+      "value": "200"
+     },
+     {
+      "key": "shares",
+      "value": "50"
+     }
+    ],
+    "terminal": "growth",
+    "sensitivity": {
+     "row": "rate",
+     "rows": [
+      "9",
+      "10"
+     ],
+     "column": "growth",
+     "columns": [
+      "2",
+      "3",
+      "9"
+     ]
+    }
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "flows": "272.727273",
+       "terminal": "1337.662338",
+       "enterprise": "1610.38961",
+       "terminalShare": "83.064516",
+       "equity": "1410.38961",
+       "perShare": "28.207792"
+      },
+      "problems": []
+     }
+    ],
+    "measure": "perShare",
+    "grid": [
+     [
+      "28.784638",
+      "33.634318",
+      ""
+     ],
+     [
+      "24.636364",
+      "28.207792",
+      "199.636364"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "增长率不低于折现率",
+   "data": {
+    "name": "x",
+    "method": "dcf",
+    "unit": "亿元",
+    "inputs": [
+     {
+      "key": "flow-1",
+      "value": "100"
+     },
+     {
+      "key": "flow-2",
+      "value": "110"
+     },
+     {
+      "key": "flow-3",
+      "value": "121"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     },
+     {
+      "key": "growth",
+      "value": "10"
+     },
+     {
+      "key": "debt",
+      "value": "200"
+     },
+     {
+      "key": "shares",
+      "value": "50"
+     }
+    ],
+    "terminal": "growth"
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {},
+      "problems": [
+       "growth_too_high"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "退出倍数",
+   "data": {
+    "name": "x",
+    "method": "dcf",
+    "unit": "亿元",
+    "inputs": [
+     {
+      "key": "flow-1",
+      "value": "100"
+     },
+     {
+      "key": "flow-2",
+      "value": "110"
+     },
+     {
+      "key": "flow-3",
+      "value": "121"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     },
+     {
+      "key": "base",
+      "value": "150"
+     },
+     {
+      "key": "multiple",
+      "value": "8"
+     },
+     {
+      "key": "debt",
+      "value": "-50"
+     },
+     {
+      "key": "shares",
+      "value": "50"
+     }
+    ],
+    "terminal": "multiple"
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "flows": "272.727273",
+       "terminal": "901.577761",
+       "enterprise": "1174.305034",
+       "terminalShare": "76.775432",
+       "equity": "1224.305034",
+       "perShare": "24.486101"
+      },
+      "problems": []
+     }
+    ],
+    "measure": "perShare"
+   }
+  },
+  {
+   "name": "缺净负债时不当作零",
+   "data": {
+    "name": "x",
+    "method": "dcf",
+    "unit": "亿元",
+    "inputs": [
+     {
+      "key": "flow-1",
+      "value": "100"
+     },
+     {
+      "key": "flow-2",
+      "value": "110"
+     },
+     {
+      "key": "flow-3",
+      "value": "121"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     },
+     {
+      "key": "growth",
+      "value": "3"
+     },
+     {
+      "key": "shares",
+      "value": "50"
+     }
+    ],
+    "terminal": "growth"
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "flows": "272.727273",
+       "terminal": "1337.662338",
+       "enterprise": "1610.38961",
+       "terminalShare": "83.064516"
+      },
+      "problems": [
+       "missing:debt"
+      ]
+     }
+    ],
+    "measure": "enterprise"
+   }
+  },
+  {
+   "name": "没有股数只到权益价值",
+   "data": {
+    "name": "x",
+    "method": "dcf",
+    "unit": "亿元",
+    "inputs": [
+     {
+      "key": "flow-1",
+      "value": "100"
+     },
+     {
+      "key": "flow-2",
+      "value": "110"
+     },
+     {
+      "key": "flow-3",
+      "value": "121"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     },
+     {
+      "key": "growth",
+      "value": "3"
+     },
+     {
+      "key": "debt",
+      "value": "0"
+     }
+    ],
+    "terminal": "growth"
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "flows": "272.727273",
+       "terminal": "1337.662338",
+       "enterprise": "1610.38961",
+       "terminalShare": "83.064516",
+       "equity": "1610.38961"
+      },
+      "problems": [
+       "missing:shares"
+      ]
+     }
+    ],
+    "measure": "equity"
+   }
+  },
+  {
+   "name": "末年现金流为负",
+   "data": {
+    "name": "x",
+    "method": "dcf",
+    "unit": "亿元",
+    "inputs": [
+     {
+      "key": "flow-1",
+      "value": "100"
+     },
+     {
+      "key": "flow-2",
+      "value": "-5"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     },
+     {
+      "key": "growth",
+      "value": "3"
+     },
+     {
+      "key": "debt",
+      "value": "200"
+     },
+     {
+      "key": "shares",
+      "value": "50"
+     }
+    ],
+    "terminal": "growth"
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {},
+      "problems": [
+       "terminal_not_positive"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "不计终值",
+   "data": {
+    "name": "x",
+    "method": "dcf",
+    "unit": "亿元",
+    "inputs": [
+     {
+      "key": "flow-1",
+      "value": "100"
+     },
+     {
+      "key": "flow-2",
+      "value": "110"
+     },
+     {
+      "key": "flow-3",
+      "value": "121"
+     },
+     {
+      "key": "rate",
+      "value": "10"
+     },
+     {
+      "key": "debt",
+      "value": "0"
+     },
+     {
+      "key": "shares",
+      "value": "0"
+     }
+    ]
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "flows": "272.727273",
+       "terminal": "0",
+       "enterprise": "272.727273",
+       "equity": "272.727273"
+      },
+      "problems": [
+       "shares_not_positive"
+      ]
+     }
+    ],
+    "measure": "equity"
+   }
+  },
+  {
+   "name": "可比市盈率",
+   "data": {
+    "name": "x",
+    "method": "multiple",
+    "unit": "亿元",
+    "basis": "equity",
+    "peers": [
+     {
+      "name": "甲",
+      "multiple": "18"
+     },
+     {
+      "name": "乙",
+      "multiple": "25"
+     },
+     {
+      "name": "丙",
+      "multiple": "20.5"
+     },
+     {
+      "name": "丁",
+      "multiple": "30"
+     }
+    ],
+    "inputs": [
+     {
+      "key": "base",
+      "value": "12"
+     },
+     {
+      "key": "shares",
+      "value": "4"
+     }
+    ],
+    "scenarios": [
+     {
+      "name": "审慎",
+      "changes": [
+       {
+        "key": "base",
+        "value": "9"
+       }
+      ]
+     }
+    ]
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "multipleLow": "18",
+       "multipleMedian": "22.75",
+       "multipleHigh": "30",
+       "equityLow": "216",
+       "perShareLow": "54",
+       "equityMedian": "273",
+       "perShareMedian": "68.25",
+       "equityHigh": "360",
+       "perShareHigh": "90"
+      },
+      "problems": []
+     },
+     {
+      "name": "审慎",
+      "values": {
+       "multipleLow": "18",
+       "multipleMedian": "22.75",
+       "multipleHigh": "30",
+       "equityLow": "162",
+       "perShareLow": "40.5",
+       "equityMedian": "204.75",
+       "perShareMedian": "51.1875",
+       "equityHigh": "270",
+       "perShareHigh": "67.5"
+      },
+      "problems": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "可比企业价值倍数",
+   "data": {
+    "name": "x",
+    "method": "multiple",
+    "unit": "亿元",
+    "basis": "enterprise",
+    "peers": [
+     {
+      "name": "甲",
+      "multiple": "18"
+     },
+     {
+      "name": "乙",
+      "multiple": "25"
+     },
+     {
+      "name": "丙",
+      "multiple": "20.5"
+     }
+    ],
+    "inputs": [
+     {
+      "key": "base",
+      "value": "20"
+     },
+     {
+      "key": "debt",
+      "value": "60"
+     },
+     {
+      "key": "shares",
+      "value": "10"
+     }
+    ]
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "multipleLow": "18",
+       "multipleMedian": "20.5",
+       "multipleHigh": "25",
+       "equityLow": "300",
+       "perShareLow": "30",
+       "equityMedian": "350",
+       "perShareMedian": "35",
+       "equityHigh": "440",
+       "perShareHigh": "44"
+      },
+      "problems": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "利润为负不适用",
+   "data": {
+    "name": "x",
+    "method": "multiple",
+    "unit": "亿元",
+    "basis": "equity",
+    "peers": [
+     {
+      "name": "甲",
+      "multiple": "18"
+     },
+     {
+      "name": "乙",
+      "multiple": "25"
+     },
+     {
+      "name": "丙",
+      "multiple": "20.5"
+     },
+     {
+      "name": "丁",
+      "multiple": "30"
+     }
+    ],
+    "inputs": [
+     {
+      "key": "base",
+      "value": "-3"
+     },
+     {
+      "key": "shares",
+      "value": "4"
+     }
+    ]
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {},
+      "problems": [
+       "base_not_positive"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "数额过大",
+   "data": {
+    "name": "x",
+    "method": "multiple",
+    "unit": "亿元",
+    "basis": "equity",
+    "peers": [
+     {
+      "name": "甲",
+      "multiple": "18"
+     },
+     {
+      "name": "乙",
+      "multiple": "25"
+     },
+     {
+      "name": "丙",
+      "multiple": "20.5"
+     },
+     {
+      "name": "丁",
+      "multiple": "30"
+     }
+    ],
+    "inputs": [
+     {
+      "key": "base",
+      "value": "999999999999999999999999"
+     },
+     {
+      "key": "shares",
+      "value": "1"
+     }
+    ]
+   },
+   "result": {
+    "formula": 1,
+    "cases": [
+     {
+      "name": "基准",
+      "values": {
+       "multipleLow": "18",
+       "multipleMedian": "22.75",
+       "multipleHigh": "30"
+      },
+      "problems": [
+       "too_large:equityLow",
+       "too_large:perShareLow",
+       "too_large:equityMedian",
+       "too_large:perShareMedian",
+       "too_large:equityHigh",
+       "too_large:perShareHigh"
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

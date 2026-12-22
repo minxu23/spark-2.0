@@ -4,6 +4,8 @@ import SparkCore
 struct InvestmentCapability: Decodable, Sendable {
     let version: Int
     let projects, participants, tracking: Bool
+    /// Valuations, expectations, plans, promises and investigations. An older service leaves it out.
+    var analysis: Bool?
 }
 
 struct InvestmentParticipant: Decodable, Equatable, Identifiable, Sendable {

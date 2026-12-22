@@ -2,6 +2,12 @@ import CryptoKit
 import Foundation
 
 public enum InvestmentClock {
+    static let utc: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return calendar
+    }()
+
     public static func day(_ moment: Int, in zone: TimeZone) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
@@ -104,7 +110,7 @@ public struct InvestmentEvaluation: Equatable, Sendable {
     public var subjects: [String] = []
 }
 
-public struct InvestmentPeriod: Equatable, Comparable, Sendable {
+public struct InvestmentPeriod: Hashable, Comparable, Sendable {
     public let type: String
     let index: Int
 
@@ -119,6 +125,7 @@ public struct InvestmentPeriod: Equatable, Comparable, Sendable {
 
     private static let sizes = ["year": 1, "half": 2, "quarter": 4, "month": 12]
     var previous: Self { Self(type: type, index: index - 1) }
+    var yearAgo: Self { Self(type: type, index: index - (Self.sizes[type] ?? 1)) }
 
     public var key: String {
         let count = Self.sizes[type] ?? 1
@@ -181,9 +188,17 @@ extension InvestmentProject {
     /// A figure that nothing readable backs now, and that something withdrawn once did, can no longer be shown or used.
     /// Deleting the link, the evidence or the figure itself doesn't free it. Linking a readable source does.
     public func isLocked(_ observation: InvestmentRecord) -> Bool {
+        guard let linked = backing[observation.id] else { return false }
         if evidence(for: "observation", observation.id).contains(where: { isReadable($0.evidence.text("material")) }) { return false }
-        return (backing[observation.id] ?? []).contains { evidence in
+        return linked.contains { evidence in
             versions("evidence", evidence).contains { $0.data != nil && !isReadable($0.text("material")) }
+        }
+    }
+
+    /// False when any version of a finding rests on something withdrawn. Calling it an inference later doesn't free it.
+    public func isShown(_ finding: InvestmentRecord) -> Bool {
+        versions("finding", finding.id).allSatisfy { item in
+            ([item.data?["material"]?.string].compactMap { $0 } + (item.data?.strings("materials") ?? [])).allSatisfy(isReadable)
         }
     }
 
@@ -315,6 +330,8 @@ extension InvestmentProject {
         for item in current("thesis") where !["refuted", "retired"].contains(item.text("status")) { add(item, "nextReview") }
         for item in current("task") where item.text("state") == "open" { add(item, "due") }
         for item in current("event") where ["expected", "confirmed", "postponed"].contains(item.text("status")) { add(item, "date") }
+        for item in current("promise") where ["open", "revised"].contains(item.text("status")) { add(item, "due") }
+        for item in current("variance") { add(item, "due") }
         let reviewed = Set(current("decision").map { $0.text("about") })
         for item in current("decision") where !reviewed.contains(item.id) { add(item, "nextReview") }
         return result.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
@@ -327,12 +344,17 @@ extension InvestmentProject {
             .compactMap { item in item.data?["nextReview"]?.string.map { Due(record: item, date: $0) } }
         result += current("task").filter { $0.text("state") == "open" }
             .compactMap { item in item.data?["due"]?.string.map { Due(record: item, date: $0) } }
+        result += (current("promise").filter { ["open", "revised"].contains($0.text("status")) } + current("variance"))
+            .compactMap { item in item.data?["due"]?.string.map { Due(record: item, date: $0) } }
         return result.filter { $0.date > day }.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
     }
 
     /// The strictest permission among the materials decides. A report is no freer than what it was made from.
     public func processing(_ ids: [String]) -> InvestmentMaterial.Processing {
-        let levels = ids.flatMap(origins).map { isReadable($0) ? materials[$0]?.model ?? .none : .none }
+        let levels = ids.flatMap(origins).map { id in
+            guard isReadable(id), let item = materials[id], !InvestmentSources.isClosed(item.origin) else { return InvestmentMaterial.Processing.none }
+            return item.model
+        }
         return levels.contains(.none) ? .none : levels.contains(.local) ? .local : levels.isEmpty ? .none : .external
     }
 }

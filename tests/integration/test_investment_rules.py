@@ -3,6 +3,7 @@ import json
 import unittest
 from pathlib import Path
 
+from packages.foundation import investment_analysis as analysis
 from packages.foundation import investment_rules as rules
 from packages.foundation.workspace import Problem
 
@@ -13,8 +14,8 @@ def load(name):
     return json.loads((FOLDER / f"{name}.json").read_text("utf-8"))
 
 
-def project(kind="security"):
-    return rules.Project(kind, "m1", zone="Asia/Shanghai", seq=1)
+def project(kind="security", external=False, secrets=()):
+    return rules.Project(kind, "m1", zone="Asia/Shanghai", seq=1, external=external, secrets=secrets)
 
 
 def write(target, changes, now, texts=None, author="m1"):
@@ -53,7 +54,7 @@ class InvestmentRules(unittest.TestCase):
 
     def test_scenarios(self):
         for scenario in load("scenarios")["scenarios"]:
-            target, texts, now = project(scenario["kind"]), {}, 100
+            target, texts, now = project(scenario["kind"], scenario.get("external", False), scenario.get("secrets", ())), {}, 100
             for item in scenario.get("materials", []):
                 text = rules.freeze(item["text"])
                 texts[rules.digest(text)] = text
@@ -100,6 +101,37 @@ class InvestmentRules(unittest.TestCase):
                     for key, rev in step.get("snapshot", {}).items():
                         snapshot = target.current("decision")[-1]["data"]["snapshot"]["records"]
                         self.assertIn([*key.split(":"), rev], snapshot)
+                    self.check_analysis(target, step)
+
+    def check_analysis(self, target, step):
+        for key, rows in step.get("compare", {}).items():
+            self.assertEqual(target.compare(target.record("preview", key)), rows)
+        if "plan" in step:
+            self.assertEqual(target.plan(), step["plan"])
+        for key, result in step.get("results", {}).items():
+            self.assertEqual(target.record("calculation", key)["data"]["result"], result)
+        if "hidden" in step:
+            self.assertEqual([item["id"] for item in target.current("finding") if target.hidden(item)], step["hidden"])
+        for name in ("sealed", "outdated"):
+            if name in step:
+                found = [item["id"] for item in target.current("calculation") if getattr(target, name)(item)]
+                self.assertEqual(found, step[name])
+
+    def test_calculations(self):
+        for sample in load("calculations")["cases"]:
+            with self.subTest(sample["name"]):
+                rules.validate("calculation", sample["data"])
+                self.assertEqual(analysis.compute(sample["data"], None), sample["result"])
+
+    def test_sources(self):
+        sources = load("sources")["sources"]
+        closed = [host for item in sources if not item["model"] for host in item["hosts"]]
+        self.assertEqual(sorted(closed), sorted(rules.CLOSED_HOSTS))
+        for link, expected in (("https://www1.hkexnews.hk/a.pdf", True), ("http://HKEX.com.hk:443/x", True), ("https://nothkex.com.hk/", False),
+                               ("https://example.com/?u=hkexnews.hk", False), ("", False),
+                               ("www1.hkexnews.hk/a.pdf", True), ("https://x@www.hkexnews.hk./a", True), ("https:\\\\hkexnews.hk", True),
+                               ("//hkexnews.hk/a", True), ("https://hkexnews.hk.example.com/", False), ("example.com/a@hkexnews.hk", False)):
+            self.assertEqual(rules.closed(link), expected, link)
 
     def test_links(self):
         for raw, expected in load("links")["links"]:

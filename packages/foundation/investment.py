@@ -1,4 +1,4 @@
-"""Research projects of stage 19A: storage, access and tracking. The rules are in investment_rules."""
+"""Research projects of stage 19: storage, access and tracking. The rules are in investment_rules."""
 import base64
 import io
 import json
@@ -60,11 +60,12 @@ PAGE_BYTES = 4 * 1024 * 1024
 DUTIES = {"sponsor", "researcher", "reviewer", "recorder"}
 LEVELS = {"none": 0, "local": 1, "external": 2}
 # What Today needs. Loading only this keeps it fast with many projects.
-AGENDA = ("thesis", "condition", "task", "event", "decision", "signal")
+AGENDA = ("thesis", "condition", "task", "event", "decision", "signal", "promise", "variance")
 
 
 def capabilities(available, mode):
-    return dict(version=1, projects=available, participants=available and mode == "team", tracking=available)
+    # `analysis` covers what stage 19B added: valuations, expectations, plans, promises and investigations.
+    return dict(version=1, projects=available, analysis=available, participants=available and mode == "team", tracking=available)
 
 
 def limit(ok):
@@ -104,7 +105,9 @@ def participants(c, project):
 # Storage
 
 def load(c, row, types=None):
-    target = rules.Project(row["kind"], row["lead"], row["state"], json.loads(row["data"])["timezone"])
+    details = json.loads(row["data"])
+    target = rules.Project(row["kind"], row["lead"], row["state"], details["timezone"],
+                           external=details.get("external", False), secrets=details.get("secrets", ()))
     if types:
         # A report record that was changed or deleted still says what the text was made from.
         found = c.execute(f"""SELECT r.* FROM investment_records r JOIN (
@@ -273,7 +276,11 @@ def derived(target, now):
     today = rules.day(now, target.zone)
     return dict(conditions=conditions, sources=independent, today=today, due=agenda(target, today),
                 blocking=[item["type"] + ":" + item["id"] for item in target.blocking()],
-                locked=target.locked_figures())
+                locked=target.locked_figures(), analysis=dict(
+                    previews={item["id"]: target.compare(item) for item in target.current("preview")}, plan=target.plan(),
+                    outdated=[item["id"] for item in target.current("calculation") if target.outdated(item)],
+                    sealed=[[item["id"], item["rev"]] for key, versions in target.history.items() if key[0] == "calculation"
+                            for item in versions if target.sealed(item)]))
 
 
 def agenda(target, today):
@@ -460,9 +467,17 @@ def add_material(c, me, row, target, data, now, mode):
     model = data.get("model", "none" if mode == "team" and row["kind"] == "enterprise" else "external")
     need(isinstance(model, str) and model in LEVELS, "model")
     need(type(data.get("export", False)) is bool, "export")
+    if rules.closed(value["origin"]):
+        model = "none"
     kept = [item for item in target.materials.values() if not item["withdrawn"]]
     same = next((item for item in kept if item["digest"] == digest and item["resource"] == resource), None)
     if same:
+        if rules.closed(value["origin"]) and not rules.closed(same["origin"]):
+            # The same text, now known to come from a closed site. The stricter of the two holds.
+            target.seq += 1
+            c.execute("UPDATE investment_materials SET origin=?,model='none',seq=? WHERE project=? AND id=?",
+                      (value["origin"], target.seq, row["id"], same["id"]))
+            target.materials[same["id"]] = dict(same, origin=value["origin"], model="none", seq=target.seq)
         return same["id"]
     require(data["id"] not in target.materials, 409, "revision_conflict")
     limit(len(kept) < rules.MAX_MATERIALS)
@@ -551,6 +566,7 @@ def material_save(c, me, data, now):
     require(item["owner"] == me, 403, "not_owner")
     need(isinstance(data["model"], str) and data["model"] in LEVELS, "model")
     need(type(data["export"]) is bool, "export")
+    require(data["model"] == "none" or not rules.closed(item["origin"]), 409, "source_closed")
 
     def work():
         require(not item["withdrawn"], 404, "material_withdrawn")
@@ -627,7 +643,7 @@ def context(c, me, data):
 
 def permission(target, key):
     """A report is no freer than the materials it was made from."""
-    return min(LEVELS[target.materials[item]["model"]] for item in target.origins(key))
+    return min(0 if rules.closed(target.materials[item]["origin"]) else LEVELS[target.materials[item]["model"]] for item in target.origins(key))
 
 
 # Tracking
@@ -773,7 +789,7 @@ def today(c, me, data, now):
 
 def label(item):
     data = item["data"]
-    return next(data[key] for key in ("statement", "question", "title", "reason") if key in data)[:200]
+    return next(data[key] for key in ("topic", "statement", "question", "title", "reason") if key in data)[:200]
 
 
 # Export
@@ -831,6 +847,10 @@ def without_figures(target, item, locked):
     if kind == "signal":
         return dict(value, window=[{key: field for key, field in cell.items() if key != "value" or cell.get("observation") not in locked}
                                    for cell in value["window"]])
+    if kind == "calculation" and target.sealed(item):
+        return {key: field for key, field in value.items() if key != "result"}
+    if kind == "finding" and target.hidden(item):
+        return dict(value, text="材料已撤回")
     if kind == "suggestion" and "value" in value["proposal"] and not target.readable(value["material"]):
         return dict(value, proposal={key: field for key, field in value["proposal"].items() if key != "value"})
     return value

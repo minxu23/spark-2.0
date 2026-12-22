@@ -83,6 +83,15 @@ struct InvestmentField {
             .init("nextReview", "下次复核日", .date, shown: { ["diary", "resolution"].contains($0.text("kind")) }),
             .init("external", "外部审批编号", .line, shown: { $0.text("kind") == "resolution" })
         ]
+        case "promise": [
+            .init("topic", "主题", .line, "例如：毛利率"), .init("statement", "承诺的内容", .text, "写明做到什么、到什么时候"),
+            .init("speaker", "谁说的", .line, "例如：首席财务官，第二季度业绩会"), .init("due", "兑现期限", .date, "到期后会出现在日历里"),
+            .init("status", "状态", .choice), .init("reason", "这样判断的依据", .text, shown: { $0.text("status") != "open" })
+        ]
+        case "variance": [
+            .init("metric", "指标", .one("metric")), .init("period", "期间", .period), .init("cause", "主要原因", .choice),
+            .init("reason", "说明", .text), .init("owner", "负责人", .member), .init("action", "措施", .text), .init("due", "期限", .date)
+        ]
         default: []
         }
         return fields
@@ -97,6 +106,8 @@ struct InvestmentField {
         case "evidence": ["nature": "disclosed"]
         case "task": ["question": "", "owner": .text(me), "blocking": false, "state": "open"]
         case "event": ["title": "", "status": "expected", "date": .text(InvestmentClock.day(InvestmentStore.today, in: zone))]
+        case "promise": ["topic": "", "statement": "", "status": "open"]
+        case "variance": ["cause": "information", "reason": "", "owner": .text(me)]
         case "decision": ["kind": "diary", "action": "follow", "reason": "", "date": .text(InvestmentClock.day(InvestmentStore.today, in: zone))]
         default: .object([:])
         }
@@ -153,7 +164,8 @@ struct InvestmentFields: View {
         Binding(get: { draft.text(key) }, set: { draft = draft.setting(key, $0.isEmpty ? nil : .text($0)) })
     }
 
-    private var required: Set<String> { ["status", "kind", "purpose", "scope", "span", "nature", "state", "action", "conclusion"] }
+    private var required: Set<String> { Set(["status", "kind", "purpose", "scope", "span", "nature", "state", "cause"])
+        .union(type == "decision" ? ["action", "conclusion"] : []) }
 
     @ViewBuilder private func control(_ field: InvestmentField) -> some View {
         switch field.control {
@@ -166,7 +178,7 @@ struct InvestmentFields: View {
         case .choice:
             Picker(field.label, selection: text(field.key)) {
                 if !required.contains(field.key) || type == "observation" && ["scope", "span"].contains(field.key) { Text("不填").tag("") }
-                ForEach(InvestmentSchema.choices(type, field.key), id: \.self) { Text(InvestmentLabel.value(field.key, $0)).tag($0) }
+                ForEach(InvestmentSchema.choices(type, field.key), id: \.self) { Text(InvestmentLabel.value(field.key, $0, of: type)).tag($0) }
             }.secondaryPicker().labelsHidden().fixedSize().accessibilityLabel(field.label)
         case .date: InvestmentDateField(label: field.label, value: text(field.key), required: field.key == "date" && type == "event")
         case .flag:
@@ -411,6 +423,10 @@ struct InvestmentForm: View {
         let shown = Set(InvestmentField.all(request.type, editing: true).filter { $0.shown(value) }.map(\.key))
         for field in InvestmentField.all(request.type, editing: true) where !shown.contains(field.key) { value = value.setting(field.key, nil) }
         if request.type == "condition", value.text("kind") == "manual" { value = value.setting("rule", nil) }
+        // A figure changed by hand no longer comes from the SEC.
+        if request.type == "observation", let old = request.record?.data, ["metric", "period", "value", "missing"].contains(where: { value.tidied[$0] != old[$0] }) {
+            value = value.setting("feed", nil)
+        }
         return value.tidied
     }
 
@@ -442,9 +458,13 @@ enum InvestmentMessage {
     static func text(_ problem: InvestmentProblem, _ project: InvestmentProject?) -> String {
         var text = problem.localizedDescription
         if problem.reason == "invalid_request" {
-            let names = ["value": "数值", "rule": "条件规则", "threshold": "阈值", "metric": "指标", "period": "期间", "statement": "判断", "name": "名称"]
+            let names = ["value": "数值", "rule": "条件规则", "threshold": "阈值", "metric": "指标", "period": "期间", "statement": "判断", "name": "名称", "title": "标题",
+                         "items": "指标和预期", "low": "指引下限", "high": "指引上限", "expected": "我的预期", "inputs": "填写的数值", "peers": "可比公司", "multiple": "倍数",
+                         "scenarios": "情景", "changes": "情景里的改动", "rows": "敏感性取值", "columns": "敏感性取值", "unit": "单位", "currency": "币种",
+                         "limits": "上限", "cost": "费用上限", "steps": "步骤", "materials": "步骤的材料", "query": "步骤的数据", "question": "问题", "secrets": "保密词"]
             let key = problem.field.split(separator: ".").last.map(String.init) ?? ""
             let label = names[key] ?? InvestmentSchema.recordTypes.lazy.flatMap { InvestmentField.all($0, editing: true) }.first { $0.key == key }?.label
+            if key == "observation" { return "选中的数值已不能使用，请重新选择。" }
             if let label { text = "「\(label)」没有填写或格式不正确，请检查后再保存。" }
         }
         if let project, !problem.records.isEmpty, problem.reason != "revision_conflict" {
@@ -463,13 +483,16 @@ enum InvestmentHistory {
         "conditions": "条件", "tasks": "待办", "signal": "对应提醒", "rule": "规则", "metric": "指标", "material": "材料", "position": "位置",
         "metReason": "确认的依据", "about": "针对的决策", "target": "关联对象", "evidence": "证据", "snapshot": "快照", "relation": "关系", "question": "问题",
         "kind": "类型", "state": "状态", "model": "模型", "cost": "费用", "proposal": "建议", "title": "标题", "path": "文件", "document": "文稿",
-        "materials": "引用的材料", "asOf": "资料截至", "period": "期间", "timezone": "时区"
+        "feed": "数据来源", "items": "指标和预期", "method": "方法", "unit": "单位", "currency": "币种", "year": "基准年", "option": "对应方案", "terminal": "终值",
+        "basis": "倍数的口径", "inputs": "填写的数值", "peers": "可比公司", "scenarios": "情景", "sensitivity": "敏感性", "note": "备注", "name": "名称", "date": "日期",
+        "steps": "步骤", "limits": "上限", "entity": "对象", "round": "轮次", "elapsed": "用时（秒）", "reason": "说明", "text": "内容", "step": "步骤",
+        "investigation": "调查", "used": "已采用", "materials": "引用的材料", "asOf": "资料截至", "period": "期间", "timezone": "时区"
     ]
 
     /// Describes what one version says differently from an earlier one.
     static func differences(_ new: InvestmentRecord, _ old: InvestmentRecord?, in entry: InvestmentStore.Entry) -> [String] {
         guard let data = new.data else { return ["已删除"] }
-        let keys = Set(data.fields.keys).union(old?.data?.fields.keys.map { $0 } ?? []).subtracting(["snapshot"])
+        let keys = Set(data.fields.keys).union(old?.data?.fields.keys.map { $0 } ?? []).subtracting(["snapshot", "result", "device", "lease"])
         let order = InvestmentField.all(new.type, editing: true).map(\.key)
         let labels = Dictionary(InvestmentField.all(new.type, editing: true).map { ($0.key, $0.label) }, uniquingKeysWith: { a, _ in a })
         return keys.filter { data[$0] != old?.data?[$0] }
@@ -477,6 +500,19 @@ enum InvestmentHistory {
             .map { key in
                 (labels[key] ?? names[key] ?? key) + "：" + (data[key].map { show(key, $0, new, entry) } ?? "清除")
             }
+    }
+
+    /// One entry of a list, such as an input of a valuation or a step of a plan.
+    private static func summary(_ item: InvestmentValue, _ record: InvestmentRecord, _ project: InvestmentProject) -> String {
+        if record.type == "investigation" { return item.text("question") + "（" + InvestmentLabel.value("step", item.text("state")) + "）" }
+        if let metric = item["metric"]?.string {
+            let numbers = ["low": "下限", "high": "上限", "expected": "预期"].sorted { $0.key > $1.key }.compactMap { pair in item[pair.key]?.string.map { pair.value + " " + $0 } }
+            return (project.record("metric", metric)?.text("name") ?? "指标") + " " + (numbers + [item.text("guidance"), item.text("question")].filter { !$0.isEmpty }).joined(separator: "，")
+        }
+        if let changes = item["changes"]?.array { return item.text("name") + "（" + changes.map { summary($0, record, project) }.joined(separator: "，") + "）" }
+        if let multiple = item["multiple"]?.string { return item.text("name") + " " + multiple + " 倍" }
+        if item["key"] == nil { return item.text("name") }
+        return InvestmentLabel.input(item.text("key"), method: record.text("method")) + " " + (item["value"]?.string.map { InvestmentLabel.input(item.text("key"), value: $0) } ?? item["observation"]?.string.map { project.label("observation:" + $0) } ?? "没有填写")
     }
 
     private static func show(_ key: String, _ value: InvestmentValue, _ record: InvestmentRecord, _ entry: InvestmentStore.Entry) -> String {
@@ -492,12 +528,25 @@ enum InvestmentHistory {
             if key == "signal" { return project.label("signal:" + text) }
             if key == "evidence", record.type == "link" { return project.label("evidence:" + text) }
             if key == "material" { return project.materials[text]?.title ?? "材料" }
-            return InvestmentLabel.value(key, text)
+            if key == "option" { return project.label("option:" + text) }
+            if key == "investigation" { return project.versions("investigation", text).last { $0.data != nil }?.text("question") ?? "调查" }
+            if key == "step", record.type == "finding" {
+                let steps = project.record("investigation", record.text("investigation"))?.data?["steps"]?.array ?? []
+                return steps.first { $0.text("key") == text }?.text("question") ?? "已不在计划里"
+            }
+            if key == "text", record.type == "finding", !project.isShown(record) { return "材料已撤回" }
+            return InvestmentLabel.value(key, text, of: record.type)
         case .list(let items):
+            if items.contains(where: { !$0.fields.isEmpty }) { return items.map { summary($0, record, project) }.joined(separator: "；") }
             let type = String(key.dropLast())
             return items.compactMap(\.string).map { project.label(type + ":" + $0) }.joined(separator: "、")
         case .object:
             if key == "rule" { return InvestmentLabel.rule(record, in: project) }
+            if key == "feed" { return "SEC " + value.text("tag") + "，" + value.text("filed") + " 申报" }
+            if key == "limits" { return "\(value["rounds"]?.integer ?? 1) 轮，\(value["minutes"]?.integer ?? 0) 分钟，$" + value.text("cost") }
+            if key == "sensitivity" {
+                return ["row", "column"].map { side in InvestmentLabel.input(value.text(side), method: record.text("method")) + " " + value.strings(side + "s").map { InvestmentLabel.input(value.text(side), value: $0) }.joined(separator: "、") }.joined(separator: "，")
+            }
             if key == "period" { return InvestmentLabel.period(value) }
             if key == "position" { return InvestmentLabel.position(value) }
             if key == "proposal" { return project.label(record) }

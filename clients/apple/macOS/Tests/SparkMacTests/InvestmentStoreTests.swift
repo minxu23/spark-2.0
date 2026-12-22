@@ -2,6 +2,7 @@ import AppKit
 import SparkCore
 import SwiftUI
 import Testing
+import Vision
 @testable import SparkMac
 
 @Suite(.serialized)
@@ -297,5 +298,319 @@ struct InvestmentStoreTests {
         f.store.tabs[id] = .judgement
         f.workspace.open(project: id, fresh: true)
         try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 860, height: 820), folder, "窄窗-判断与证据")
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_INVESTMENT_SNAPSHOT"] != nil))
+    func capturesTheAnalysis() async throws {
+        _ = NSApplication.shared
+        let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["SPARK_INVESTMENT_SNAPSHOT"]), isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let f = try await fixture()
+        let palette = PaletteSelection.app.value
+        defer { f.close(); PaletteSelection.app.value = palette }
+        f.store.defaults = try #require(UserDefaults(suiteName: f.suite))
+        f.store.contact = "research@example.com"
+        let prefs = ReaderPreferences(defaults: nil, selection: .app)
+        let id = try await f.store.create(kind: "enterprise", data: ["name": "封装产线投资", "question": "要不要扩产", "timezone": "Asia/Shanghai", "external": true, "secrets": ["星云计划"],
+                                                                     "subjects": [["name": "Example Inc.", "code": "EXM", "market": "美股", "currency": "USD", "cik": "0000320193"]]])
+        let text = InvestmentText(body: Self.notice)
+        func forecast(_ key: String, _ n: Int, _ value: String) -> InvestmentChange {
+            .init("observation", key, ["metric": "gm", "kind": "forecast", "period": InvestmentPeriodField.make("quarter", 2026, n), "value": .text(value), "confirmed": true])
+        }
+        try await f.store.write(id, Self.basics + [
+            .init("metric", "rv", ["name": "营业收入", "unit": "亿美元", "currency": "USD", "scope": "consolidated", "span": "single"]),
+            .init("observation", "r2", ["metric": "rv", "kind": "actual", "period": InvestmentPeriodField.make("quarter", 2026, 2), "value": "94.93", "confirmed": true,
+                                        "feed": ["provider": "sec", "cik": "0000320193", "entity": "Example Inc.", "tag": "us-gaap/Revenues", "form": "10-Q", "accession": "0000320193-26-000001", "filed": "2026-07-31", "retrieved": 1_797_926_400]]),
+            figure(1, "41"), figure(2, "39"), forecast("f3", 3, "41"), forecast("f4", 4, "42")
+        ], material: .init(resource: "a", title: "第三季度业绩公告", text: text), materialID: "m1")
+        try await f.store.write(id, [
+            .init("preview", "p1", ["title": "第三季度财报", "period": InvestmentPeriodField.make("quarter", 2026, 3), "date": "2026-10-28",
+                                    "items": [["metric": "gm", "low": "39", "high": "41", "expected": "40", "guidance": "毛利率大致持平", "question": "降价影响有多大？"], ["metric": "rv", "expected": "100"]]])
+        ])
+        try await f.store.write(id, [
+            figure(3, "38"),
+            .init("promise", "r1", ["topic": "毛利率", "statement": "第四季度回到 40% 以上", "speaker": "首席财务官，第三季度业绩会", "due": "2027-02-20", "status": "open"]),
+            .init("promise", "r3", ["topic": "产能", "statement": "十月底前投产", "due": "2026-10-31", "status": "missed", "reason": "公告称推迟到明年"]),
+            .init("variance", "x1", ["metric": "gm", "period": InvestmentPeriodField.make("quarter", 2026, 3), "cause": "judgement", "reason": "低估了降价幅度", "owner": "local", "action": "按季度复核价格", "due": "2027-01-31"]),
+            .init("calculation", "v1", ["name": "封装产线", "method": "cashflow", "unit": "亿元", "currency": "CNY", "inputs": .list(
+                ["-10", "2", "3", "4", "5", "5"].enumerated().map { ["key": .text("flow-\($0.offset)"), "value": .text($0.element)] } + [["key": "rate", "value": "10"]]),
+                "scenarios": [["name": "审慎", "changes": [["key": "scale", "value": "80"]]], ["name": "乐观", "changes": [["key": "rate", "value": "8"]]]],
+                "sensitivity": ["row": "rate", "rows": ["8", "10", "12"], "column": "scale", "columns": ["80", "100", "120"]], "note": "折现率取自公司内部要求"]),
+            .init("calculation", "v2", ["name": "Example Inc.", "method": "dcf", "terminal": "growth", "unit": "亿美元", "inputs": [["key": "flow-1", "value": "9"], ["key": "flow-2"], ["key": "rate", "value": "9"], ["key": "growth", "value": "3"]]])
+        ])
+        let steps: [InvestmentValue] = [
+            ["key": "s1", "question": "管理层怎么解释毛利率下降？", "kind": "materials", "materials": ["m1"], "round": 1, "state": "pending"],
+            ["key": "s2", "question": "毛利过去八个季度怎么变化？", "kind": "facts", "query": .text(InvestmentFilings.conceptURL("0000320193", "us-gaap/GrossProfit")), "round": 1, "state": "pending"],
+            ["key": "s3", "question": "年报怎么写价格风险？（pricing pressure）", "kind": "filing", "query": .text(InvestmentFilings.filingsURL("0000320193") + "#10-K"), "round": 1, "state": "pending"]
+        ]
+        let plan: InvestmentValue = ["question": "毛利率能不能回升？", "state": "draft", "steps": .list(steps), "limits": ["rounds": 2, "minutes": 20, "cost": "0.5"],
+                                     "model": "模拟模型", "round": 1, "elapsed": 0, "cost": "0"]
+        try await f.store.write(id, [.init("investigation", "i1", plan), .init("investigation", "i2", plan)])
+        try await f.store.write(id, [.init("investigation", "i1", base: 1, plan.setting("state", "approved"))])
+        try await f.store.write(id, [.init("investigation", "i1", base: 2, plan.setting("state", "running"))])
+        let done = [steps[0].setting("state", "done"), steps[1].setting("state", "failed").setting("note", "SEC 暂时无法访问（HTTP 503）。"), steps[2]]
+        let position = try #require(InvestmentPassage.locate("上年同期为 41%", in: text))
+        try await f.store.write(id, [
+            .init("investigation", "i1", base: 3, plan.setting("state", "paused").setting("steps", .list(done)).setting("elapsed", 95).setting("cost", "0.0123")
+                .setting("reason", "第 2 步没有完成：SEC 暂时无法访问（HTTP 503）。")),
+            .init("finding", "n1", ["investigation": "i1", "step": "s1", "kind": "fact", "text": "毛利率比上年同期的 41% 低。", "material": "m1", "position": position]),
+            .init("finding", "n2", ["investigation": "i1", "step": "s1", "kind": "inference", "text": "降价可能还会持续。"]),
+            .init("finding", "n3", ["investigation": "i1", "step": "s1", "kind": "unknown", "text": "公告没有说明降价幅度。"]),
+            .init("finding", "n4", ["investigation": "i1", "step": "s1", "kind": "next", "text": "向公司询问新合同的价格。"])
+        ])
+        // A synthetic answer stands for today's check, so opening the pages never reaches the SEC.
+        let answer = #"{"filings":{"recent":{"accessionNumber":["0000320193-26-000002"],"filingDate":["2026-10-30"],"reportDate":["2026-09-26"],"form":["10-K"],"primaryDocument":["a.htm"]}}}"#
+        f.store.setWatch(id, true)
+        await f.store.checkFilings(id, sec: InvestmentSEC { _ in (Data(answer.utf8), 200) })
+        #expect(try f.store.newFiling(#require(f.store.entry(id))) == "公司在 2026-10-30 向 SEC 申报了新的 10-K。")
+        for choice in AppPalette.allCases {
+            PaletteSelection.app.value = choice
+            for dark in [false, true] {
+                for tab in [InvestmentTab.metrics, .judgement] {
+                    f.store.tabs[id] = tab
+                    f.workspace.open(project: id, fresh: true)
+                    try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 1260, height: 2600), folder, "分析-\(choice.title)-\(tab.rawValue)" + (dark ? "-深色" : ""), dark: dark)
+                }
+            }
+        }
+        PaletteSelection.app.value = palette
+        for dark in [false, true] {
+            try await ShelfTests().capture(InvestmentSheetView(workspace: f.workspace, project: id, sheet: .history("", "")) { _ in }.environment(prefs), CGSize(width: 760, height: 660), folder, "分析表单-修改历史" + (dark ? "-深色" : ""), dark: dark)
+        }
+        // Complete valuations, added after the pages and the history were taken.
+        let flows: [InvestmentValue] = [["key": "flow-1", "value": "100"], ["key": "flow-2", "value": "110"], ["key": "flow-3", "value": "121"], ["key": "rate", "value": "10"],
+                                        ["key": "growth", "value": "3"], ["key": "debt", "value": "200", "note": "取自年报"], ["key": "shares", "value": "50"]]
+        try await f.store.write(id, [
+            .init("calculation", "v3", ["name": "Example Inc.", "method": "dcf", "terminal": "growth", "unit": "亿美元", "currency": "USD", "inputs": .list(flows),
+                                        "scenarios": [["name": "审慎", "changes": [["key": "scale", "value": "85"], ["key": "growth", "value": "2"]]]],
+                                        "sensitivity": ["row": "rate", "rows": ["9", "10"], "column": "growth", "columns": ["2", "3", "9"]]]),
+            .init("calculation", "v4", ["name": "Example Inc.", "method": "multiple", "basis": "equity", "unit": "亿美元", "currency": "USD", "inputs": [["key": "base", "value": "12"], ["key": "shares", "value": "4"]],
+                                        "peers": [["name": "甲公司", "multiple": "18", "note": "年报，2026-12-01"], ["name": "乙公司", "multiple": "25"], ["name": "丙公司", "multiple": "20.5"]],
+                                        "scenarios": [["name": "审慎", "changes": [["key": "base", "value": "9"]]]]])
+        ])
+        let project = try #require(f.store.entry(id)?.project)
+        let sheets: [(String, InvestmentSheet)] = [
+            ("数据来源", .sources), ("SEC导入", .importing), ("常用指标", .starters), ("财报预期", .preview), ("投资现金流", .calculation(project.record("calculation", "v1"))),
+            ("新建估值", .calculation(nil)), ("现金流折现", .calculation(project.record("calculation", "v3"))), ("可比倍数", .calculation(project.record("calculation", "v4"))), ("调查计划", .plan(project.record("investigation", "i2"))), ("项目信息", .info),
+            ("承诺", .form(.init(type: "promise", record: project.record("promise", "r3")))), ("偏差", .form(.init(type: "variance", record: project.record("variance", "x1"))))
+        ]
+        for (name, sheet) in sheets {
+            for dark in [false, true] {
+                let view = InvestmentSheetView(workspace: f.workspace, project: id, sheet: sheet) { _ in }.environment(prefs), size = CGSize(width: 760, height: 660), title = "分析表单-\(name)" + (dark ? "-深色" : "")
+                try await ShelfTests().capture(view, size, folder, title, dark: dark)
+                guard case .calculation(.some) = sheet else { continue }
+                // The rest of a long form, further down.
+                try await ShelfTests().capture(view.defaultScrollAnchor(.center), size, folder, title + "-中段", dark: dark)
+                try await ShelfTests().capture(view.defaultScrollAnchor(.bottom), size, folder, title + "-末段", dark: dark)
+            }
+        }
+        try await ShelfTests().capture(InvestmentListSheet(store: f.store) { _ in }.environment(prefs), CGSize(width: 660, height: 560), folder, "分析表单-批量新建")
+        f.store.tabs[id] = .metrics
+        f.workspace.open(project: id, fresh: true)
+        try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 860, height: 2600), folder, "分析-窄窗-指标")
+    }
+
+    /// What the import shows after reading, with made-up answers. The product code is untouched and nothing reaches the SEC.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_INVESTMENT_SNAPSHOT"] != nil))
+    func capturesWhatTheImportFound() async throws {
+        _ = NSApplication.shared
+        let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["SPARK_INVESTMENT_SNAPSHOT"]), isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        SyntheticSEC.exchange()
+        defer { SyntheticSEC.exchange() }
+        try #require(URLSessionConfiguration.ephemeral.protocolClasses?.first == SyntheticSEC.self)
+        let f = try await fixture()
+        defer { f.close() }
+        f.store.defaults = try #require(UserDefaults(suiteName: f.suite))
+        f.store.contact = "research@example.com"
+        let prefs = ReaderPreferences(defaults: nil, selection: .app)
+        let id = try await f.store.create(kind: "security", data: ["name": "Example Inc.", "timezone": "Asia/Shanghai",
+                                                                   "subjects": [["name": "Example Inc.", "code": "EXM", "market": "美股", "currency": "USD", "cik": "0000320193"]]])
+        // An earlier import, before the company corrected the second quarter, and a figure typed by hand.
+        let concept = InvestmentFilings.concepts[0], tag = concept.tags[0]
+        let earlier = try #require(try InvestmentFilings.series(Data(SyntheticSEC.revenue(tag, corrected: false).utf8), kind: "quarter"))
+        try await f.store.writeAll(id, InvestmentFilings.merge(earlier, concept, into: try #require(f.store.entry(id)?.project), periods: 1, confirmed: true, now: InvestmentStore.now).changes)
+        try await f.store.write(id, [.init("observation", "own", ["metric": .text(InvestmentFilings.metricID(earlier)), "kind": "actual", "value": "88", "confirmed": true,
+                                                                  "period": InvestmentPeriodField.make("quarter", 2026, 1)])])
+        for dark in [false, true] {
+            let view = InvestmentSheetView(workspace: f.workspace, project: id, sheet: .importing) { _ in }.environment(prefs)
+            let sheet = SheetWindow(view, dark: dark)
+            defer { sheet.window.close() }
+            try await sheet.click("读取", until: "重新选择")
+            try await sheet.capture(folder, "分析表单-SEC导入结果")
+        }
+    }
+
+    /// What a plan sends and costs with a paid model, and what is said about an address that can't be opened. Nothing is sent.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_INVESTMENT_SNAPSHOT"] != nil))
+    func capturesWhatAPlanCosts() async throws {
+        _ = NSApplication.shared
+        let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["SPARK_INVESTMENT_SNAPSHOT"]), isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let f = try await fixture()
+        defer { f.close() }
+        f.store.defaults = try #require(UserDefaults(suiteName: f.suite))
+        f.store.contact = "research@example.com"
+        let prefs = ReaderPreferences(defaults: nil, selection: .app)
+        let jobs = try #require(f.workspace.jobs)
+        jobs.setProvider(.claude, for: .report)
+        jobs.setModel("claude-sonnet-5-5", for: .report)
+        let id = try await f.store.create(kind: "security", data: ["name": "Example Inc.", "timezone": "Asia/Shanghai", "external": true,
+                                                                   "subjects": [["name": "Example Inc.", "code": "EXM", "market": "美股", "currency": "USD", "cik": "0000320193"]]])
+        try await f.store.write(id, [], material: .init(resource: "a", title: "第三季度业绩公告", text: InvestmentText(body: Self.notice), model: .external), materialID: "m1")
+        try await f.store.write(id, [.init("investigation", "i1", [
+            "question": "毛利率能不能回升？", "state": "draft", "limits": ["rounds": 2, "minutes": 20, "cost": "0.5"], "model": .text(jobs.target(.report).description), "round": 1, "elapsed": 0, "cost": "0",
+            "steps": [["key": "s1", "question": "管理层怎么解释毛利率下降？", "kind": "materials", "materials": ["m1"], "round": 1, "state": "pending"],
+                      ["key": "s2", "question": "毛利过去八个季度怎么变化？", "kind": "facts", "query": .text(InvestmentFilings.conceptURL("0000320193", "us-gaap/GrossProfit")), "round": 1, "state": "pending"],
+                      ["key": "s3", "question": "年报怎么写价格风险？（pricing pressure）", "kind": "filing", "query": .text(InvestmentFilings.filingsURL("0000320193") + "#10-K"), "round": 1, "state": "pending"]]
+        ])])
+        let plan = try #require(f.store.entry(id)?.project.record("investigation", "i1"))
+        for dark in [false, true] {
+            let costs = SheetWindow(InvestmentSheetView(workspace: f.workspace, project: id, sheet: .plan(plan)) { _ in }.environment(prefs), dark: dark)
+            defer { costs.window.close() }
+            try await costs.capture(folder, "分析表单-调查计划费用")
+            for (address, name) in [("公告第 4 页", "网址提示"), ("www.hkexnews.hk/a.pdf", "来源限制")] {
+                let manual = SheetWindow(InvestmentSheetView(workspace: f.workspace, project: id, sheet: .manual) { _ in }.environment(prefs), dark: dark)
+                defer { manual.window.close() }
+                try await manual.type(address, into: "可不填")
+                try await manual.capture(folder, "表单-手工录入" + name)
+            }
+        }
+    }
+}
+
+/// A sheet in a window of its own that can be used before its picture is taken.
+@MainActor private struct SheetWindow {
+    let window: NSWindow
+    let view: NSView
+    let suffix: String
+
+    init(_ sheet: some View, dark: Bool) {
+        let size = CGSize(width: 760, height: 660)
+        view = NSHostingView(rootView: sheet.environment(\.colorScheme, dark ? .dark : .light).frame(width: size.width, height: size.height))
+        window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = view
+        window.makeKeyAndOrderFront(nil)
+        suffix = dark ? "-深色" : ""
+    }
+
+    private func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(views) }
+
+    private func settle() async throws {
+        window.displayIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        view.layoutSubtreeIfNeeded()
+    }
+
+    private func picture() throws -> NSBitmapImageRep {
+        let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: image)
+        return image
+    }
+
+    /// Where a label stands, in the coordinates of the window. SwiftUI leaves controls in a scroll view out of the accessibility tree.
+    private func position(_ label: String) throws -> CGPoint? {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLanguages = ["zh-Hans", "en-US"]
+        request.usesLanguageCorrection = false
+        request.customWords = [label]
+        try VNImageRequestHandler(cgImage: try #require(picture().cgImage)).perform([request])
+        guard let box = (request.results ?? []).first(where: { $0.topCandidates(3).contains { $0.string.filter { !$0.isWhitespace } == label } })?.boundingBox else { return nil }
+        return CGPoint(x: box.midX * view.bounds.width, y: box.midY * view.bounds.height)
+    }
+
+    func click(_ label: String, until done: String) async throws {
+        try await settle()
+        let point = try #require(try position(label), "找不到「\(label)」")
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)))
+        }
+        for _ in 0..<20 {
+            try await settle()
+            if try position(done) != nil { return }
+        }
+        Issue.record("点击「\(label)」后没有出现「\(done)」")
+    }
+
+    func type(_ text: String, into placeholder: String) async throws {
+        try await settle()
+        let field = try #require(views(view).compactMap { $0 as? NSTextField }.first { $0.placeholderString == placeholder || $0.placeholderAttributedString?.string == placeholder })
+        window.makeFirstResponder(field)
+        try #require(field.currentEditor() as? NSTextView).insertText(text, replacementRange: NSRange(location: 0, length: 0))
+    }
+
+    /// From the top of the form down to its end.
+    func capture(_ folder: URL, _ name: String) async throws {
+        try await settle()
+        let scroll = views(view).compactMap { $0 as? NSScrollView }.max { $0.frame.height < $1.frame.height }
+        let page = scroll?.contentView.bounds.height ?? 0, end = max(0, (scroll?.documentView?.frame.height ?? 0) - page)
+        for (index, top) in (Array(stride(from: 0, to: end, by: max(1, page - 40))) + [end]).enumerated() {
+            if let scroll {
+                scroll.contentView.scroll(to: CGPoint(x: 0, y: top))
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+            try await settle()
+            try #require(picture().representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent("原生\(name)\(suffix)-\(index + 1).png"))
+        }
+    }
+}
+
+/// Answers every request to the SEC on this Mac.
+private final class SyntheticSEC: URLProtocol, @unchecked Sendable {
+    /// Puts this class into the sessions the import makes, and takes it out again.
+    static func exchange() {
+        guard let real = class_getClassMethod(URLSessionConfiguration.self, #selector(getter: URLSessionConfiguration.ephemeral)),
+              let own = class_getClassMethod(URLSessionConfiguration.self, #selector(getter: URLSessionConfiguration.syntheticEphemeral)) else { return }
+        method_exchangeImplementations(real, own)
+    }
+
+    private static func row(_ start: String, _ end: String, _ value: Int, _ part: String, _ filed: String, _ number: Int) -> String {
+        "{\"start\":\"\(start)\",\"end\":\"\(end)\",\"val\":\(value),\"accn\":\"0000320193-26-00000\(number)\",\"fy\":2026,\"fp\":\"\(part)\",\"form\":\"10-Q\",\"filed\":\"\(filed)\"}"
+    }
+
+    private static func answer(_ tag: String, _ rows: [String]) -> String {
+        let parts = tag.split(separator: "/")
+        return "{\"cik\":320193,\"taxonomy\":\"\(parts[0])\",\"tag\":\"\(parts[1])\",\"entityName\":\"Example Inc.\",\"units\":{\"USD\":[" + rows.joined(separator: ",") + "]}}"
+    }
+
+    static func revenue(_ tag: String, corrected: Bool) -> String {
+        var rows = [row("2026-01-01", "2026-03-31", 9_000_000_000, "Q1", "2026-05-01", 1), row("2026-04-01", "2026-06-30", 9_493_000_000, "Q2", "2026-07-31", 2)]
+        if corrected { rows += [row("2026-04-01", "2026-06-30", 9_310_000_000, "Q2", "2026-08-20", 3), row("2026-07-01", "2026-09-30", 10_240_000_000, "Q3", "2026-10-30", 4)] }
+        return answer(tag, rows)
+    }
+
+    private static func body(_ url: URL) -> String? {
+        if url.path.hasPrefix("/submissions/") {
+            return #"{"filings":{"recent":{"accessionNumber":["0000320193-26-000004","0000320193-26-000002","0000320193-26-000001","0000320193-26-000000"],"filingDate":["2026-10-30","2026-07-31","2026-05-01","2026-02-20"],"reportDate":["2026-09-30","2026-06-30","2026-03-31","2025-12-31"],"form":["10-Q","10-Q","10-Q","10-K"],"primaryDocument":["d.htm","c.htm","b.htm","a.htm"]}}}"#
+        }
+        if let tag = InvestmentFilings.concepts[0].tags.prefix(2).first(where: { url.path.hasSuffix("/" + $0 + ".json") }) { return revenue(tag, corrected: true) }
+        let cash = "us-gaap/NetCashProvidedByUsedInOperatingActivities"
+        guard url.path.hasSuffix("/" + cash + ".json") else { return nil }
+        return answer(cash, [row("2026-01-01", "2026-03-31", 2_100_000_000, "Q1", "2026-05-01", 1), row("2026-01-01", "2026-06-30", 4_400_000_000, "Q2", "2026-07-31", 2),
+                             row("2026-01-01", "2026-09-30", 6_900_000_000, "Q3", "2026-10-30", 4)])
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host()?.hasSuffix("sec.gov") == true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let body = Self.body(url)
+        guard let response = HTTPURLResponse(url: url, statusCode: body == nil ? 404 : 200, httpVersion: nil, headerFields: nil) else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data((body ?? "").utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+private extension URLSessionConfiguration {
+    @objc class var syntheticEphemeral: URLSessionConfiguration {
+        // The two are exchanged while this runs, so this asks for the real one.
+        let config = syntheticEphemeral
+        config.protocolClasses = [SyntheticSEC.self] + (config.protocolClasses ?? [])
+        return config
     }
 }

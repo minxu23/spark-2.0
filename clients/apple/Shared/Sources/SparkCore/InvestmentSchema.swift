@@ -16,6 +16,12 @@ public enum InvestmentSchema {
 
     public static let recordTypes = Set((table["types"]?.fields ?? [:]).keys)
 
+    /// Kept as first written, together with what was known then.
+    public static let finalTypes: Set = ["decision", "preview"]
+
+    /// A stored record without what the program added. Only this can be sent back.
+    public static func sent(_ data: InvestmentValue) -> InvestmentValue { data.setting("snapshot", nil).setting("result", nil) }
+
     /// Values a field accepts, in the order the contract lists them.
     public static func choices(_ type: String, _ field: String) -> [String] {
         let rule = (table["types"]?[type] ?? table["objects"]?[type])?.text(field) ?? ""
@@ -121,7 +127,14 @@ public enum InvestmentSchema {
             guard case .list(let items) = value, items.count <= Int(parts[2]) ?? 0 else { throw bad(path) }
             for item in items {
                 try check(item, against: table["objects"]?[parts[1]]?.fields ?? [:], path: path + ".", into: &found)
+                try relations(parts[1], item, path: path + ".")
             }
+            ok = true
+        case "decimals":
+            ok = (1...(Int(parts[1]) ?? 1)).contains(value.array.count) && value.array.allSatisfy { $0.string.flatMap(decimal) != nil }
+        case "lines":
+            guard case .list(let items) = value, items.count <= Int(parts[1]) ?? 0 else { throw bad(path) }
+            for item in items { try check(item, rule: "line:" + parts[2], path: path, into: &found) }
             ok = true
         default: ok = false
         }
@@ -163,7 +176,97 @@ public enum InvestmentSchema {
             try need((kind == "resolution") == (data["conclusion"] != nil), "conclusion")
             try need(["correction", "outcome"].contains(kind) == (data["about"] != nil), "about")
             if data.text("conclusion") == "diligence" { try need(!data.strings("tasks").isEmpty, "tasks") }
+        case "expectation":
+            if let low = decimal(data.text("low")), let high = decimal(data.text("high")) { try need(low <= high, "high") }
+        case "preview":
+            let metrics = (data["items"]?.array ?? []).map { $0.text("metric") }
+            try need(!metrics.isEmpty && Set(metrics).count == metrics.count, "items")
+        case "input":
+            let key = data.text("key"), flow = InvestmentAnalysis.flowNumber(key) != nil
+            try need(flow || ["rate", "growth", "base", "debt", "shares", "multiple", "scale"].contains(key), "key")
+            try need(data["value"] == nil || data["observation"] == nil, "value")
+            try need(data["observation"] == nil || flow || ["base", "debt", "shares"].contains(key), "observation")
+            if let value = decimal(data.text("value")) { try need(isInRange(key, value), "value") }
+        case "calculation": try calculation(data, path: path)
+        case "peer": try need(decimal(data.text("multiple")) ?? 0 > 0, "multiple")
+        case "limits": try need(isNotNegative(data, "cost"), "cost")
+        case "step":
+            let kind = data.text("kind")
+            try need((kind == "materials") == !data.strings("materials").isEmpty, "materials")
+            try need((kind == "materials") == (data["query"] == nil), "query")
+            if let query = data["query"]?.string { try need(isQuery(kind, query), "query") }
+        case "investigation":
+            let steps = data["steps"]?.array ?? []
+            try need(Set(steps.map { $0.text("key") }).count == steps.count && (!steps.isEmpty || data.text("state") == "draft"), "steps")
+            try need(isNotNegative(data, "cost"), "cost")
+            let rounds = data["limits"]?["rounds"]?.integer ?? 0
+            try need(steps.allSatisfy { $0["round"]?.integer ?? .max <= rounds }, "steps")
+        case "finding":
+            try need((data["material"] == nil) == (data["position"] == nil), "position")
+            // A stated fact without a passage behind it is only a claim.
+            try need(!["fact", "counter"].contains(data.text("kind")) || data["material"] != nil, "material")
         default: break
+        }
+    }
+
+    private static func isNotNegative(_ data: InvestmentValue, _ field: String) -> Bool { decimal(data.text(field)) ?? -1 >= 0 }
+
+    /// Only public addresses of the one connected source. The part after # names the kind of report and isn't sent.
+    public static func isQuery(_ kind: String, _ text: String) -> Bool {
+        guard text.utf8.allSatisfy({ $0 < 128 }) else { return false }
+        return switch kind {
+        case "facts": text.wholeMatch(of: /https:\/\/data\.sec\.gov\/api\/xbrl\/companyconcept\/CIK[0-9]{10}\/[a-z\-]{2,20}\/[A-Za-z0-9]{1,200}\.json/) != nil
+        case "filing": text.wholeMatch(of: /https:\/\/data\.sec\.gov\/submissions\/CIK[0-9]{10}\.json#[0-9A-Z\-]{1,10}/) != nil
+        default: false
+        }
+    }
+
+    /// Outside these the discount factors stop being meaningful.
+    static func isInRange(_ key: String, _ value: Decimal) -> Bool {
+        switch key {
+        case "rate", "growth": value >= -90 && value <= 1000
+        case "scale": value >= 0 && value <= 1000
+        case "multiple": value > 0
+        default: true
+        }
+    }
+
+    /// The inputs a method takes besides cash flows.
+    public static func inputs(method: String, terminal: String) -> [String] {
+        let own = ["cashflow": ["rate", "scale"], "dcf": ["rate", "scale", "debt", "shares"], "multiple": ["base", "debt", "shares"]]
+        let end = ["growth": ["growth"], "multiple": ["base", "multiple"]]
+        return (own[method] ?? []) + (end[terminal] ?? [])
+    }
+
+    private static func calculation(_ data: InvestmentValue, path: String) throws {
+        func need(_ ok: Bool, _ field: String) throws { guard ok else { throw bad(path + field) } }
+        let method = data.text("method")
+        let allowed = inputs(method: method, terminal: data.text("terminal"))
+        func fits(_ key: String) -> Bool {
+            if allowed.contains(key) { return true }
+            guard let number = InvestmentAnalysis.flowNumber(key), method != "multiple" else { return false }
+            return number >= (method == "dcf" ? 1 : 0)
+        }
+        try need(method == "dcf" || data["terminal"] == nil, "terminal")
+        try need((method == "multiple") == (data["basis"] != nil), "basis")
+        try need((method == "multiple") == !(data["peers"]?.array ?? []).isEmpty, "peers")
+        let scenarios = data["scenarios"]?.array ?? []
+        for (items, name) in [(data["inputs"]?.array ?? [], "inputs")] + scenarios.map({ ($0["changes"]?.array ?? [], "scenarios") }) {
+            let keys = items.map { $0.text("key") }
+            try need(Set(keys).count == keys.count && keys.allSatisfy(fits), name)
+            // A scenario states what it changes. Leaving a value out there would hide the change.
+            try need(name == "inputs" || !items.isEmpty && items.allSatisfy { $0["value"] != nil || $0["observation"] != nil }, name)
+        }
+        let names = scenarios.map { $0.text("name") }
+        try need(Set(names).count == names.count && !names.contains(InvestmentAnalysis.baseName), "scenarios")
+        if let table = data["sensitivity"] {
+            // Varying what the valuation doesn't use would fill a table with one number.
+            let given = Set((data["inputs"]?.array ?? []).filter { $0["value"] != nil || $0["observation"] != nil }.map { $0.text("key") } + ["scale"])
+            try need(method != "multiple" && table.text("row") != table.text("column"), "sensitivity")
+            for (axis, values) in [("row", "rows"), ("column", "columns")] {
+                let key = table.text(axis)
+                try need(fits(key) && given.contains(key) && table.strings(values).allSatisfy { decimal($0).map { isInRange(key, $0) } ?? false }, "sensitivity")
+            }
         }
     }
 
@@ -172,11 +275,19 @@ public enum InvestmentSchema {
       "version": 1,
       "objects": {
         "period": {"type": "enum:year|half|quarter|month", "year": "int:1900:2200", "n": "int:1:12", "end": "date"},
-        "subject": {"name": "line:120", "market": "line:40?", "code": "line:40?", "class": "line:40?", "currency": "line:3?"},
-        "target": {"type": "enum:thesis|condition|observation|option|task", "id": "id"},
+        "subject": {"name": "line:120", "market": "line:40?", "code": "line:40?", "class": "line:40?", "currency": "line:3?", "cik": "line:10?"},
+        "target": {"type": "enum:thesis|condition|observation|option|task|promise", "id": "id"},
         "position": {"section": "enum:body|summary?", "paragraph": "int:0:1000000?", "through": "int:0:1000000?", "page": "int:1:100000?", "ms": "int:0:1000000000?", "start": "int:0:2000000?", "end": "int:0:2000000?"},
         "rule": {"metric": "ref:metric?", "op": "enum:lt|le|gt|ge?", "threshold": "decimal?", "periods": "int:1:12?", "period": "enum:year|half|quarter|month?", "needed": "int:1:100?", "unit": "line:40?"},
-        "proposal": {"type": "enum:thesis|observation|link", "statement": "text:2000?", "metric": "ref:metric?", "period": "object:period?", "value": "decimal?", "relation": "enum:supports|opposes|context?"}
+        "proposal": {"type": "enum:thesis|observation|link|promise", "topic": "line:120?", "statement": "text:2000?", "metric": "ref:metric?", "period": "object:period?", "value": "decimal?", "relation": "enum:supports|opposes|context?"},
+        "feed": {"provider": "enum:sec", "cik": "line:10?", "entity": "line:200", "tag": "line:200", "form": "line:20?", "accession": "line:40?", "filed": "date?", "retrieved": "int:0:9999999999"},
+        "expectation": {"metric": "ref:metric", "low": "decimal?", "high": "decimal?", "guidance": "text:1000?", "expected": "decimal?", "question": "text:500?"},
+        "input": {"key": "id", "value": "decimal?", "observation": "ref:observation?", "note": "line:200?"},
+        "peer": {"name": "line:120", "multiple": "decimal", "note": "line:200?"},
+        "scenario": {"name": "line:40", "changes": "objects:input:40"},
+        "sensitivity": {"row": "id", "rows": "decimals:7", "column": "id", "columns": "decimals:7"},
+        "limits": {"rounds": "int:1:3", "minutes": "int:1:240", "cost": "decimal"},
+        "step": {"key": "id", "question": "text:500", "kind": "enum:materials|facts|filing", "materials": "materials?", "query": "line:400?", "round": "int:1:3", "state": "enum:pending|running|done|failed|skipped", "note": "text:1000?", "cost": "decimal?", "reserve": "decimal?"}
       },
       "project": {
         "name": "line:120",
@@ -185,13 +296,15 @@ public enum InvestmentSchema {
         "subjects": "objects:subject:20?",
         "cycle": "enum:weekly|monthly|quarterly|semiannual|yearly?",
         "start": "date?",
-        "timezone": "zone"
+        "timezone": "zone",
+        "external": "bool?",
+        "secrets": "lines:30:60?"
       },
       "types": {
         "thesis": {"statement": "text:2000", "status": "enum:pending|partial|supported|challenged|refuted|retired", "owner": "member", "due": "date?", "nextReview": "date?", "conditions": "refs:condition?", "reason": "text:2000?", "signal": "ref:signal?"},
         "condition": {"text": "text:1000", "kind": "enum:metric|count|manual", "purpose": "enum:refute|review|prerequisite", "rule": "object:rule?", "owner": "member", "blocking": "bool?", "met": "bool?", "metReason": "text:2000?"},
         "metric": {"name": "line:120", "unit": "line:40", "currency": "line:3?", "scope": "enum:consolidated|parent|segment|entity", "span": "enum:single|cumulative|instant", "note": "text:2000?"},
-        "observation": {"metric": "ref:metric", "period": "object:period", "kind": "enum:actual|forecast|scenario", "value": "decimal?", "missing": "enum:undisclosed|incomparable|absent?", "confirmed": "bool", "scope": "enum:consolidated|parent|segment|entity?", "span": "enum:single|cumulative|instant?", "scenario": "line:120?", "correction": "text:2000?", "note": "text:2000?"},
+        "observation": {"metric": "ref:metric", "period": "object:period", "kind": "enum:actual|forecast|scenario", "value": "decimal?", "missing": "enum:undisclosed|incomparable|absent?", "confirmed": "bool", "scope": "enum:consolidated|parent|segment|entity?", "span": "enum:single|cumulative|instant?", "scenario": "line:120?", "correction": "text:2000?", "feed": "object:feed?", "note": "text:2000?"},
         "evidence": {"material": "material", "position": "object:position", "nature": "enum:disclosed|party|third|computed|inferred", "subject": "line:120?", "verdict": "enum:valid|insufficient?", "period": "object:period?", "published": "date?", "origin": "line:120?", "note": "text:2000?"},
         "link": {"evidence": "ref:evidence", "target": "object:target", "relation": "enum:supports|opposes|context", "note": "text:2000?"},
         "option": {"name": "line:120", "baseline": "bool?", "investment": "text:2000?", "funding": "text:2000?", "timing": "text:2000?", "benefits": "text:4000?", "risks": "text:4000?", "exit": "text:2000?"},
@@ -200,7 +313,13 @@ public enum InvestmentSchema {
         "decision": {"kind": "enum:diary|resolution|correction|outcome", "action": "enum:follow|buy|add|reduce|sell|hold?", "conclusion": "enum:approved|conditional|diligence|deferred|rejected?", "about": "ref:decision?", "reason": "text:8000", "dissent": "text:8000?", "conditions": "refs:condition?", "tasks": "refs:task?", "nextReview": "date?", "external": "line:200?", "date": "date?", "signal": "ref:signal?"},
         "signal": {},
         "suggestion": {"proposal": "object:proposal", "target": "object:target?", "material": "material", "position": "object:position", "model": "line:120", "cost": "line:40?", "state": "enum:pending|accepted|modified|dismissed"},
-        "report": {"title": "line:200", "path": "line:1000?", "document": "line:128?", "material": "material?", "materials": "materials", "asOf": "date"}
+        "report": {"title": "line:200", "path": "line:1000?", "document": "line:128?", "material": "material?", "materials": "materials", "asOf": "date"},
+        "preview": {"title": "line:200", "period": "object:period", "date": "date?", "items": "objects:expectation:30", "note": "text:2000?"},
+        "promise": {"topic": "line:120", "statement": "text:2000", "speaker": "line:120?", "period": "object:period?", "due": "date?", "status": "enum:open|kept|missed|revised|dropped", "reason": "text:2000?"},
+        "variance": {"metric": "ref:metric", "period": "object:period", "cause": "enum:information|judgement|execution|external", "reason": "text:2000", "owner": "member", "action": "text:2000?", "due": "date?"},
+        "calculation": {"name": "line:120", "method": "enum:cashflow|dcf|multiple", "unit": "line:40", "currency": "line:3?", "year": "int:1900:2200?", "option": "ref:option?", "terminal": "enum:growth|multiple?", "basis": "enum:equity|enterprise?", "inputs": "objects:input:40", "peers": "objects:peer:20?", "scenarios": "objects:scenario:5?", "sensitivity": "object:sensitivity?", "note": "text:2000?"},
+        "investigation": {"question": "text:1000", "state": "enum:draft|approved|running|paused|completed|stopped", "steps": "objects:step:12", "limits": "object:limits", "model": "line:200", "entity": "line:200?", "round": "int:1:3", "elapsed": "int:0:100000", "cost": "decimal", "device": "line:64?", "lease": "int:0:9999999999?", "reason": "text:1000?"},
+        "finding": {"investigation": "ref:investigation", "step": "id", "kind": "enum:fact|inference|counter|unknown|next", "text": "text:2000", "material": "material?", "position": "object:position?", "materials": "materials?", "used": "bool?"}
       }
     }
     """#

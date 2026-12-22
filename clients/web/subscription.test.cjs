@@ -8,7 +8,7 @@ const { parseHTML } = require("linkedom");
 
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 const code = fs.readFileSync(path.join(__dirname, "subscription.js"), "utf8");
-const research = fs.readFileSync(path.join(__dirname, "investment.js"), "utf8");
+const research = ["investment-analysis.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
 
 const execution = actions => ({ location: "team", waitReason: "", actions: ["status", ...actions] });
 const freeTerms = { result: "private", paidModel: false, modelCost: 0, audioUploadBytes: 0 };
@@ -3179,4 +3179,195 @@ test("研究项目：材料撤回后，历史和表单都不再显示数值，�
   await app.click("inv-tab", "metrics");
   await app.click("inv-edit", "observation:o1");
   assert.equal(app.document.querySelector('#inv-form [name="value"]').value, "");
+});
+
+const analysed = { ...researcher, investment: { ...researcher.investment, analysis: true } };
+const entry = (type, id, data, rev = 1, seq = 5) => ({ type, id, rev, at: 1797926400, author: "m1", seq, data });
+const quarter = { type: "quarter", year: 2026, n: 3, end: "2026-09-30" };
+const nothingKnown = { state: "unrecorded" };
+const analysisRecords = [
+  entry("metric", "gm", { name: "毛利率", unit: "%", scope: "consolidated", span: "single" }),
+  entry("observation", "o1", { metric: "gm", kind: "actual", value: "38", confirmed: true, period: quarter,
+    feed: { provider: "sec", entity: "Example", tag: "us-gaap/GrossProfit", form: "10-Q", accession: "0000320193-26-000001", filed: "2026-10-30", retrieved: 1 } }),
+  entry("preview", "p1", { title: "第三季度<b>财报</b>", period: quarter, items: [{ metric: "gm", low: "39", high: "41", expected: "40", question: "降价影响？" }], snapshot: { records: [], materials: [] } }),
+  entry("promise", "r1", { topic: "毛利率", statement: "第四季度回到 40%", status: "open", due: "2027-02-01" }),
+  entry("calculation", "v1", { name: "估值", method: "dcf", terminal: "growth", unit: "亿元", inputs: [{ key: "flow-1", value: "10" }, { key: "rate", value: "10" }],
+    result: { formula: 1, cases: [{ name: "基准", values: { flows: "9.090909", enterprise: "1234567.895" }, problems: ["missing:growth"] }] } }),
+  entry("calculation", "v2", { name: "撤回的估值", method: "cashflow", unit: "亿元", inputs: [{ key: "flow-0", observation: "o1" }], result: { formula: 1, cases: [{ name: "基准", values: { npv: "777" }, problems: [] }] } }),
+  entry("investigation", "i1", { question: "毛利率能回升吗？", state: "paused", reason: "已达到时间上限。", model: "模型", round: 1, elapsed: 130, cost: "0.02", limits: { rounds: 2, minutes: 20, cost: "0.5" },
+    steps: [{ key: "s1", question: "看原文", kind: "filing", query: "https://data.sec.gov/submissions/CIK0000320193.json#10-K", round: 1, state: "done" }] }),
+  entry("finding", "n1", { investigation: "i1", step: "s1", kind: "fact", text: "毛利率 38.66%", material: "m1", position: { section: "body", paragraph: 0 } }),
+  entry("finding", "n2", { investigation: "i1", step: "s1", kind: "unknown", text: "降价幅度未披露" }),
+  // Rests on the withdrawn material without quoting it.
+  entry("finding", "n3", { investigation: "i1", step: "s1", kind: "inference", text: "推断 38.66 会回升", materials: ["m1"] })
+];
+const analysisProject = (more = {}) => ({ ...sampleProject(analysisRecords),
+  materials: [{ id: "m1", owner: "m1", title: "年报", kind: "document", withdrawn: 1, readable: false, added: 1797926400, model: "none", export: false, published: "", origin: "" }],
+  analysis: { plan: [{ metric: "gm", period: quarter, plan: { state: "value", value: "40", observation: "f1" }, approved: true, actual: { state: "value", value: "38", observation: "o1" }, difference: { change: "-2" }, variance: "" }],
+    previews: { p1: [{ metric: "gm", actual: { state: "value", value: "38", observation: "o1" }, expected: { change: "-2" }, guidance: "below", previous: { state: "value", value: "41", revised: "41.5", change: "-3" }, yearAgo: nothingKnown, late: false }] },
+    outdated: ["v1"], sealed: [["v2", 1]] }, ...more });
+async function analysisPage(answer = () => null) {
+  const app = page(fixture(), (op, body) => op === "capabilities" ? analysed : answer(op, body)
+    ?? (op === "investment_list" ? { items: body.state === "archived" ? [] : [sampleProject().project], next: null } : op === "investment_get" ? analysisProject() : null));
+  await app.connect();
+  await app.click("view", "research");
+  return app;
+}
+const content = app => app.$("main-list").textContent.replace(/\s+/g, " ");
+
+test("研究分析：对照、计划、估值和调查按服务的结果显示，撤回的不显示", async () => {
+  const app = await analysisPage();
+  await app.click("inv-open", "p1");
+  await app.click("inv-tab", "metrics");
+  const text = content(app);
+  assert.match(text, /第三季度<b>财报<\/b>/);
+  assert.match(text, /39 到 41% ?实际低于指引/);
+  assert.match(text, /公司后来更新为 41\.5%/);
+  assert.match(text, /−2 个百分点/);
+  assert.match(text, /批准时 40%/);
+  assert.match(text, /企业价值 ?1,234,567\.9 亿元/);
+  assert.match(text, /缺少永续增长率，没有当作零/);
+  assert.match(text, /SEC 10-Q，2026-10-30/);
+  assert.doesNotMatch(text, /没有出处|777/);
+  assert.match(text, /用到它的结果不再显示/);
+  assert.equal(app.document.querySelector('[data-action="inv-edit"][data-value="preview:p1"]'), null);
+  await app.click("inv-tab", "judgement");
+  assert.match(content(app), /已达到时间上限/);
+  assert.match(content(app), /SEC 最近一份 10-K/);
+  assert.match(content(app), /降价幅度未披露/);
+  assert.doesNotMatch(content(app), /38\.66/);
+  await app.click("inv-history", "");
+  assert.doesNotMatch(app.$("dialog").textContent, /38\.66|777|object Object|undefined/);
+});
+
+test("研究分析：旧版服务不显示新的内容", async () => {
+  const app = researchPage();
+  await app.connect();
+  await app.click("view", "research");
+  assert.equal(app.document.querySelector('[data-action="inv-batch"]'), null);
+  await app.click("inv-open", "p1");
+  await app.click("inv-tab", "metrics");
+  assert.doesNotMatch(content(app), /估值计算|财报对照/);
+  await app.click("inv-tab", "judgement");
+  assert.doesNotMatch(content(app), /调查/);
+});
+
+test("研究分析：估值只发送填写的内容，情景写错时指出是哪一行", async () => {
+  const app = await analysisPage(op => op === "investment_write" ? { id: "p1", rev: 3, records: [], signals: [] } : null);
+  await app.click("inv-open", "p1");
+  await app.click("inv-tab", "metrics");
+  await app.click("inv-edit", "calculation:v1");
+  const value = (name, text) => { app.document.querySelector(`#inv-form [name="${name}"]`).value = text; };
+  assert.equal(app.document.querySelector('#inv-form [name="value-flow-1"]').value, "10");
+  value("value-growth", "2");
+  value("scenarios", "审慎：没有这一项=3");
+  await app.fire(app.$("inv-form"), "submit");
+  assert.match(app.$("dialog").textContent, /没有写成/);
+  value("scenarios", "审慎：现金流系数=85，折 现 率=12");
+  value("rows", "8, 10");
+  value("columns", "80，100");
+  await app.fire(app.$("inv-form"), "submit");
+  const { data, base } = app.calls.find(call => call.operation === "investment_write").body.changes[0];
+  assert.equal(base, 1);
+  assert.deepEqual(data, { name: "估值", method: "dcf", terminal: "growth", unit: "亿元",
+    inputs: [{ key: "flow-1", value: "10" }, { key: "rate", value: "10" }, { key: "growth", value: "2" }],
+    scenarios: [{ name: "审慎", changes: [{ key: "scale", value: "85" }, { key: "rate", value: "12" }] }],
+    sensitivity: { row: "rate", rows: ["8", "10"], column: "scale", columns: ["80", "100"] } });
+  // Someone else saved another version. It is named, and the next attempt builds on it.
+  let taken = true;
+  const other = await analysisPage(op => op === "investment_write" ? taken ? (taken = false, { status: 409, body: { error: "revision_conflict", records: ["calculation:v1"] } }) : { id: "p1", rev: 4, records: [], signals: [] }
+    : op === "investment_get" && !taken ? analysisProject({ records: [...analysisRecords, { ...analysisRecords.find(item => item.id === "v1"), rev: 2, seq: 6 }] }) : null);
+  await other.click("inv-open", "p1");
+  await other.click("inv-tab", "metrics");
+  await other.click("inv-edit", "calculation:v1");
+  await other.fire(other.$("inv-form"), "submit");
+  assert.match(other.$("dialog").textContent, /保存了另一版/);
+  await other.fire(other.$("inv-form"), "submit");
+  assert.deepEqual(other.calls.filter(call => call.operation === "investment_write").map(call => call.body.changes[0].base), [1, 2]);
+  await app.click("inv-recalculate", "v2");
+  assert.equal(app.calls.filter(call => call.operation === "investment_write").at(-1).body.changes[0].data.result, undefined);
+});
+
+test("研究分析：财报预期、偏差说明和承诺的表单", async () => {
+  const app = await analysisPage(op => op === "investment_write" ? { id: "p1", rev: 3, records: [], signals: [] } : null);
+  await app.click("inv-open", "p1");
+  await app.click("inv-tab", "metrics");
+  await app.click("inv-preview");
+  const box = name => app.document.querySelector(`#inv-form [name="${name}"]`), last = () => app.calls.filter(call => call.operation === "investment_write").at(-1).body.changes[0];
+  box("title").value = "第四季度";
+  box("metric-0").value = "gm";
+  box("expected-0").value = "40";
+  await app.click("inv-row");
+  box("periodType").value = "quarter"; box("periodYear").value = "2026"; box("periodN").value = "4";
+  await app.fire(app.$("inv-form"), "submit");
+  assert.deepEqual(last().data, { title: "第四季度", items: [{ metric: "gm", expected: "40" }], period: { type: "quarter", year: 2026, n: 4, end: "2026-12-31" } });
+  await app.click("inv-variance", "0");
+  box("cause").value = "execution";
+  box("reason").value = "产能爬坡慢";
+  await app.fire(app.$("inv-form"), "submit");
+  assert.deepEqual(last().data, { cause: "execution", owner: "m1", metric: "gm", period: quarter, reason: "产能爬坡慢" });
+  // A figure from the SEC that is changed by hand is no longer the SEC's. A note changes nothing about that.
+  await app.click("inv-edit", "observation:o1");
+  box("note").value = "已核对";
+  await app.fire(app.$("inv-form"), "submit");
+  assert.equal(last().data.feed.form, "10-Q");
+  await app.click("inv-edit", "observation:o1");
+  box("value").value = "39"; box("correction").value = "录错";
+  await app.fire(app.$("inv-form"), "submit");
+  assert.equal(last().data.feed, undefined);
+  await app.click("inv-new", "promise|");
+  box("topic").value = "产能"; box("statement").value = "明年二月投产";
+  await app.fire(app.$("inv-form"), "submit");
+  assert.deepEqual(last().data, { status: "open", topic: "产能", statement: "明年二月投产" });
+});
+
+test("研究分析：批量建项目跳过已有的，中断后不重复建立", async () => {
+  let failed = false;
+  const app = await analysisPage((op, body) => {
+    if (op === "investment_list") return { items: body.state === "archived" ? [] : [{ ...sampleProject().project, data: { name: "海成", timezone: "UTC", subjects: [{ name: "海成", code: "00001", market: "港股" }] } }], next: null };
+    if (op === "investment_create") {
+      if (body.data.name === "Alpha" && !failed) { failed = true; return { status: 503, body: { error: "busy" } }; }
+      return { id: "new-" + body.data.name };
+    }
+    return op === "investment_write" ? { id: body.id, rev: 2, records: [], signals: [] } : null;
+  });
+  await app.click("inv-batch");
+  const list = app.document.querySelector('#inv-form [name="companies"]');
+  for (const name of ["metrics", "questions"]) app.document.querySelector(`#inv-form [name="${name}"]`).checked = true;
+  list.value = "名称,代码,市场\n云川，688000，A股\nAlpha\tALP\t美股\n海成,00001,港股\nMeta, Inc.,META,美股\n云川，688000，A股";
+  await app.fire(list, "input");
+  assert.match(app.$("inv-preview").textContent, /将建立 2 个项目/);
+  assert.match(app.$("inv-preview").textContent, /已有项目「海成」/);
+  assert.match(app.$("inv-preview").textContent, /第 5 行的币种不是三个字母/);
+  await app.fire(app.$("inv-form"), "submit");
+  assert.match(app.$("dialog").textContent, /已建立 1 个/);
+  await app.fire(app.$("inv-form"), "submit");
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const created = app.calls.filter(call => call.operation === "investment_create").map(call => call.body);
+  assert.deepEqual(created.map(body => body.data.name), ["云川", "Alpha", "Alpha"]);
+  assert.equal(created[1].request, created[2].request);
+  assert.deepEqual(created[0].data.subjects, [{ name: "云川", code: "688000", market: "A股", currency: "CNY" }]);
+  const metrics = app.calls.filter(call => call.operation === "investment_write" && call.body.id === "new-Alpha")[0].body.changes;
+  assert.equal(metrics.length, 8);
+  assert.equal(metrics[0].data.unit, "亿美元");
+});
+
+test("研究分析：编辑项目信息时保留 SEC 公司编号，常用指标和契约一致", async () => {
+  const app = await analysisPage(op => op === "investment_get" ? analysisProject({ project: { ...sampleProject().project,
+    data: { name: "封装产线", timezone: "Asia/Shanghai", subjects: [{ name: "Example", cik: "0000320193" }] } } }) : op === "investment_project_save" ? { id: "p1", rev: 3 } : null);
+  await app.click("inv-open", "p1");
+  await app.click("inv-info");
+  app.document.querySelector('#inv-form [name="external"]').checked = true;
+  app.document.querySelector('#inv-form [name="secrets"]').value = "星云计划\n\n星云计划";
+  await app.fire(app.$("inv-form"), "submit");
+  const { data } = app.calls.find(call => call.operation === "investment_project_save").body;
+  assert.deepEqual(data, { name: "封装产线", timezone: "Asia/Shanghai", subjects: [{ name: "Example", cik: "0000320193" }], external: true, secrets: ["星云计划"] });
+  // Another company has another number.
+  await app.click("inv-info");
+  app.document.querySelector('#inv-form [name="subject"]').value = "Another";
+  await app.fire(app.$("inv-form"), "submit");
+  assert.deepEqual(app.calls.filter(call => call.operation === "investment_project_save").at(-1).body.data.subjects, [{ name: "Another" }]);
+  const contract = JSON.parse(fs.readFileSync(path.join(__dirname, "../../contracts/schemas/investment/starters.json"), "utf8"));
+  const source = /const starters = (\[[\s\S]*?\]);/.exec(research)[1];
+  assert.deepEqual(JSON.parse(JSON.stringify(vm.runInNewContext(source))), contract.metrics);
 });

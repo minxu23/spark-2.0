@@ -26,6 +26,12 @@ struct InvestmentSheetView: View {
             case .export: InvestmentExportSheet(store: store, entry: entry)
             case .suggest: InvestmentSuggestSheet(workspace: workspace, project: project)
             case .questions: InvestmentQuestionSheet(store: store, entry: entry)
+            case .sources: InvestmentSourcesSheet()
+            case .importing: InvestmentImportSheet(store: store, project: project)
+            case .starters: InvestmentStarterSheet(store: store, project: project)
+            case .preview: InvestmentPreviewForm(store: store, project: project)
+            case .calculation(let record): InvestmentCalculationForm(store: store, project: project, record: record)
+            case .plan(let record): InvestmentPlanSheet(workspace: workspace, project: project, record: record)
             }
         } else { InvestmentFrame("项目不可用") { Text(project.contains("/") ? "你已不在这个项目里，或者项目已被移除。" : "项目文件已被移动或删除。") } }
     }
@@ -428,6 +434,8 @@ struct InvestmentInfoForm: View {
     @State private var subject: InvestmentValue = .object([:])
     /// The person names a topic that is not in the list.
     @State private var ownTopic = false
+    /// Words that never leave in a query, one on each line.
+    @State private var secrets = ""
     /// Template questions to add to a new project.
     @State private var asked = Set<String>()
     @State private var base = 0
@@ -493,6 +501,17 @@ struct InvestmentInfoForm: View {
             }
             line("时区", text("timezone"))
             Text("到期日按这个时区计算，例如 Asia/Shanghai。").font(.caption).foregroundStyle(Theme.muted)
+            if entry?.analysis == true {
+                Theme.rule.frame(height: 1)
+                Toggle("允许调查查询外部公开数据", isOn: Binding(get: { data["external"]?.flag == true }, set: { data = data.setting("external", $0 ? true : nil) }))
+                Text("目前只有 SEC。查询只含公司编号和科目名称，每次都会在计划里列出，由你批准。").font(.caption).foregroundStyle(Theme.muted)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("保密词").font(.system(size: 12, weight: .medium)).accessibilityHidden(true)
+                    TextEditor(text: $secrets).font(.system(size: 13)).frame(minHeight: 44, maxHeight: 90).padding(4)
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("保密词")
+                    Text("每行一个，例如项目代号、未公开的交易对方。外部查询里出现这些词就不会发出。").font(.caption).foregroundStyle(Theme.muted)
+                }
+            }
         } actions: {
             Button(entry == nil ? "建立" : "保存", action: save).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(prefs.control)
                 .disabled(saving || !SparkText.hasVisibleText(data.text("name")))
@@ -505,6 +524,7 @@ struct InvestmentInfoForm: View {
             base = entry?.project.info.seq ?? 0
             if entry == nil, !store.places.contains(where: { $0.id == place }) { place = store.places.first?.id ?? "" }
             subject = data["subjects"]?.array.first ?? .object([:])
+            secrets = data.strings("secrets").joined(separator: "\n")
             ownTopic = data["topic"]?.string.map { !InvestmentLabel.topics.contains($0) } ?? false
         }
     }
@@ -544,9 +564,19 @@ struct InvestmentInfoForm: View {
     private func save() {
         var value = data
         let rest = value["subjects"]?.array.dropFirst().map { $0 } ?? []
-        let first = subject.tidied
+        var first = subject.tidied
+        // The number belongs to the company it was chosen for. Without a code the name says which one that is.
+        let before = data["subjects"]?.array.first, named = (before?.text("code") ?? "").isEmpty && first.text("code").isEmpty
+        if first["cik"] != nil, named ? first.text("name") != before?.text("name") : first.text("code").uppercased() != before?.text("code").uppercased() {
+            first = first.setting("cik", nil)
+        }
         let subjects = (first["name"] == nil ? [] : [first]) + rest
         value = value.setting("subjects", subjects.isEmpty ? nil : .list(subjects))
+        if entry?.analysis == true {
+            var words: [String] = []
+            for word in secrets.split(whereSeparator: \.isNewline).map({ SparkText.trimECMAScriptWhitespace(String($0)) }) where !word.isEmpty && !words.contains(word) { words.append(word) }
+            value = value.setting("secrets", words.isEmpty ? nil : .list(words.map { .text($0) }))
+        }
         value = value.tidied
         saving = true
         error = ""
@@ -652,6 +682,13 @@ private struct InvestmentManualForm: View {
     @State private var saving = false
     @Environment(\.dismiss) private var dismiss
 
+    /// Nil when what was typed is no address. One typed without its scheme is completed.
+    private var link: String? {
+        let typed = origin.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return "" }
+        return [typed, "https://" + typed].first { ($0 == typed || !typed.contains(":") && typed.contains(".")) && Workspace.webURL($0) != nil }
+    }
+
     var body: some View {
         InvestmentFrame("手工录入材料", error: error) {
             InvestmentLabelled("标题") {
@@ -659,6 +696,8 @@ private struct InvestmentManualForm: View {
             }
             InvestmentLabelled("来源网址") {
                 TextField("来源网址", text: $origin, prompt: Text("可不填")).textFieldStyle(.roundedBorder).labelsHidden()
+                if link == nil { Text("这不是可以打开的网址。请改成 https:// 开头的完整地址，或留空。").font(.caption).foregroundStyle(Theme.gold) }
+                else if let link, InvestmentSources.isClosed(link) { Text("这个来源的条款不允许把内容交给模型，放入后只能自己阅读和引用。").font(.caption).foregroundStyle(Theme.muted) }
             }
             InvestmentLabelled("发布日期") { InvestmentDateField(label: "发布日期", value: $published) }
             InvestmentLabelled("摘录的文字") {
@@ -673,12 +712,12 @@ private struct InvestmentManualForm: View {
                     defer { saving = false }
                     do {
                         try await store.write(project, [], material: .init(kind: "manual", resource: "", title: title, text: InvestmentText(body: text),
-                                                                          origin: Workspace.webURL(origin) == nil ? "" : origin, published: published,
+                                                                          origin: link ?? "", published: published,
                                                                           model: store.entry(project)?.defaultModel ?? store.defaultModel))
                         dismiss()
                     } catch { self.error = InvestmentMessage.text(error, store.entry(project)?.project) }
                 }
-            }.keyboardShortcut(.defaultAction).disabled(saving || !SparkText.hasVisibleText(title) || !SparkText.hasVisibleText(text))
+            }.keyboardShortcut(.defaultAction).disabled(saving || link == nil || !SparkText.hasVisibleText(title) || !SparkText.hasVisibleText(text))
         }
     }
 }

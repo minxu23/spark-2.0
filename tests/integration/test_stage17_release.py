@@ -95,6 +95,7 @@ class Stage17ReleaseTests(unittest.TestCase):
             "clients/web/subscription.css": "body { color: black; }\n",
             "clients/web/subscription.js": '"use strict";\n',
             "clients/web/investment.css": "p { margin: 0; }\n",
+            "clients/web/investment-analysis.js": '"use strict";\n',
             "clients/web/investment.js": '"use strict";\n',
             "contracts/schemas/investment/records.json": "{}\n",
             "docs/使用与迁移/基线版使用说明.md": "# 合成使用说明\n",

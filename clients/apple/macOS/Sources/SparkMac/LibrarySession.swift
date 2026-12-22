@@ -93,6 +93,10 @@ final class LibrarySession {
         if workspace.local?.location == library.location {
             workspace.reload(library)
         } else {
+            if !workspace.research.runs.isEmpty {
+                phase = .stopping
+                await workspace.research.pauseAll("切换资料库时暂停。")
+            }
             if let jobs = workspace.jobs {
                 jobs.stopService()
                 if jobs.hasServiceWork {
@@ -139,10 +143,12 @@ final class LibrarySession {
         guard !stopping else { return }
         cancel()
         workspace.jobs?.stopService()
-        if let jobs = workspace.jobs, jobs.hasServiceWork {
+        let jobs = workspace.jobs, research = workspace.research
+        if jobs?.hasServiceWork == true || !research.runs.isEmpty {
             phase = .stopping
             task = Task {
-                await jobs.waitForServiceStop()
+                await research.pauseAll("切换资料库时暂停。")
+                await jobs?.waitForServiceStop()
                 guard !ServiceExit.isQuitting else { return }
                 finishDemo()
             }
@@ -189,6 +195,8 @@ struct LibraryCommands: Commands {
             Button("新建随手记"){session?.workspace.tools("收录")}
                 .keyboardShortcut("n",modifiers:[.command,.shift]).disabled(session?.workspace.local==nil)
             Button("新建研究项目…") { session?.workspace.research.creating = true }
+                .disabled(session?.workspace.local == nil || session?.welcome != false)
+            Button("批量新建研究项目…") { session?.workspace.research.listing = true }
                 .disabled(session?.workspace.local == nil || session?.welcome != false)
             Button("管理订阅"){session?.workspace.tools("订阅")}
                 .keyboardShortcut("u",modifiers:[.command,.shift]).disabled(session?.workspace.local==nil)

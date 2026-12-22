@@ -89,7 +89,7 @@ class TeamProjects(Base, unittest.TestCase):
         guest, _ = self.join("guest")
         device = Session(self.space, self.space.call("redeem", self.lead("pair")["pairing"], {"label": "平板"})["token"])
         for session, reason in ((guest, "access_denied"), (device, "primary_only")):
-            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, participants=False, tracking=False))
+            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, analysis=False, participants=False, tracking=False))
             self.reject(reason, session, "list")
         self.assertTrue(self.peer("capabilities")["investment"]["participants"])
         for session in (self.owner, self.peer):
@@ -451,6 +451,65 @@ class Projects(Base):
             for item in json.loads(line)["items"]:
                 if "record" in item and item["record"]["data"] and item["record"]["type"] != "signal":
                     rules.validate(item["record"]["type"], item["record"]["data"])
+
+    def test_closed_sources_never_reach_a_model(self):
+        project = self.create(kind="security")
+        manual = dict(kind="manual", title="港股公告", model="external")
+        self.add(self.lead, project, "hk", text="甲", origin="https://www1.hkexnews.hk/a.pdf", **manual)
+        self.add(self.lead, project, "report", text="乙", **manual)
+        self.write(self.lead, project, ("report", "r1", 0, dict(title="简报", material="report", materials=["hk"], asOf="2026-12-22")))
+        self.reject("source_closed", self.lead, "material_save", id=project, material="hk", request="s", model="local", export=False)
+        sent = self.lead("investment_context", id=project, materials=["hk", "report"], destination="local")
+        self.assertEqual((sent["items"], [item["reason"] for item in sent["excluded"]]), ([], ["not_allowed"] * 2))
+
+    def test_analysis_follows_the_records(self):
+        project = self.create(kind="security")
+        self.assertTrue(self.lead("capabilities")["investment"]["analysis"])
+        self.add(self.lead, project, "m1", text=BODY, kind="manual", title="公告", export=True)
+        inputs = [dict(key="flow-0", value="-100"), dict(key="flow-1", observation="o1"), dict(key="rate", value="10")]
+        valuation = dict(name="试算", method="cashflow", unit="%", inputs=inputs)
+        period = quarter(3, "0")["period"]
+        self.write(self.lead, project, ("metric", "gm", 0, METRIC), ("observation", "o1", 0, quarter(3, "38.77")),
+                   ("evidence", "e1", 0, dict(material="m1", position=dict(section="body", paragraph=1), nature="disclosed")),
+                   ("link", "l1", 0, dict(evidence="e1", target=dict(type="observation", id="o1"), relation="supports")),
+                   ("calculation", "v1", 0, valuation),
+                   ("preview", "p1", 0, dict(title="第三季度", period=period, items=[dict(metric="gm", high="38")])),
+                   ("promise", "k1", 0, dict(topic="毛利率", statement="不低于 40%", status="open", due="2020-01-01")),
+                   ("investigation", "i1", 0, dict(question="毛利率？", state="draft", limits=dict(rounds=1, minutes=5, cost="0"),
+                                                   steps=[dict(key="s1", question="多少？", kind="materials", materials=["m1"], round=1, state="pending")],
+                                                   model="fixture", round=1, elapsed=0, cost="0")),
+                   ("finding", "n1", 0, dict(investigation="i1", step="s1", kind="fact", text="单季毛利率为 38%", material="m1",
+                                             position=dict(section="body", paragraph=1))))
+        found = self.lead("investment_get", id=project)["analysis"]
+        self.assertEqual((found["previews"]["p1"][0]["guidance"], found["sealed"], found["outdated"]), ("above", [], []))
+        self.assertIn("毛利率", json.dumps(self.lead("investment_today")["items"], ensure_ascii=False))
+        self.reject("invalid_request", self.lead, "write", id=project, request="x", changes=[
+            dict(type="calculation", id="v1", base=1, data=dict(valuation, result=dict(formula=1)))])
+        self.lead("investment_material_withdraw", id=project, material="m1", request="w", confirm=True)
+        found = self.lead("investment_get", id=project)["analysis"]
+        self.assertEqual((found["previews"]["p1"][0]["actual"]["state"], found["sealed"]), ("withdrawn", [["v1", 1]]))
+        packed = self.lead("investment_export", id=project, confirm=True)["zipBase64"]
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(packed))) as archive:
+            text = next(archive.read(name).decode() for name in archive.namelist() if name.endswith("项目.jsonl"))
+        for secret in ("38.77", "-64.75", "单季毛利率为 38%"):
+            self.assertNotIn(secret, text)
+        self.assertIn("材料已撤回", text)
+
+    def test_large_projects_stay_fast(self):
+        project = self.create(kind="security")
+        self.write(self.lead, project, ("metric", "gm", 0, METRIC))
+        with self.space.transaction() as c:
+            seq = c.execute("SELECT max(seq) FROM investment_records WHERE project=?", (project,)).fetchone()[0]
+            for index in range(4900):
+                year, n = 1950 + index // 24, index % 12 + 1
+                data = dict(metric="gm", kind="forecast" if index // 12 % 2 else "actual", confirmed=True, value=str(index),
+                            period=dict(type="month", year=year, n=n, end=f"{year}-{n:02d}-28"))
+                c.execute("INSERT INTO investment_records(project,type,id,rev,seq,at,author,data) VALUES(?,?,?,1,?,1,?,?)",
+                          (project, "observation", f"o{index}", seq + index + 1, self.lead_id, rules.compact(data)))
+            c.execute("UPDATE investment_projects SET rev=? WHERE id=?", (seq + 4900, project))
+        started = time.perf_counter()
+        self.assertEqual(len(self.lead("investment_get", id=project, after=seq + 4900)["analysis"]["plan"]), 2448)
+        self.assertLess(time.perf_counter() - started, 3)
 
     def test_existing_databases_gain_the_tables(self):
         project = self.create(kind="security")

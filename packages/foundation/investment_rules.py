@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 from zoneinfo import ZoneInfo
 
+from . import investment_analysis as analysis
 from .reading import has_text, normalized, _EDGE
 from .workspace import Problem
 
@@ -27,6 +28,15 @@ VALUE_FIELDS = ("metric", "period", "kind", "value", "missing", "confirmed", "sc
 
 _TABLE = json.loads((Path(__file__).resolve().parents[2] / "contracts/schemas/investment/records.json").read_text("utf-8"))
 RECORD_TYPES = frozenset(_TABLE["types"])
+# Added by the program when a record is stored. A client can't send them.
+STAMPED = ("snapshot", "result")
+FINAL = ("decision", "preview")
+# The terms of these sites forbid use with a model. The same list is in contracts/schemas/investment/sources.json.
+CLOSED_HOSTS = ("hkexnews.hk", "hkex.com.hk")
+STEP_PLAN = ("key", "question", "kind", "materials", "query", "round")
+MOVES = {"draft": ("draft", "approved"), "approved": ("approved", "running", "stopped"),
+         "running": ("running", "paused", "completed", "stopped"), "paused": ("paused", "running", "stopped"),
+         "completed": ("completed",), "stopped": ("stopped",)}
 
 
 class Refused(Problem):
@@ -147,6 +157,14 @@ def _check(value, rule, path, found):
         need(type(value) is list and len(value) <= int(rest[1]), path)
         for item in value:
             _check_object(item, _TABLE["objects"][rest[0]], path + ".", found)
+            _relations(rest[0], item, path + ".")
+        ok = True
+    elif kind == "decimals":
+        ok = type(value) is list and 0 < len(value) <= int(rest[0]) and all(decimal(item) is not None for item in value)
+    elif kind == "lines":
+        need(type(value) is list and len(value) <= int(rest[0]), path)
+        for item in value:
+            _check(item, "line:" + rest[1], path, found)
         ok = True
     else:
         ok = False
@@ -186,6 +204,85 @@ def _relations(kind, data, path=""):
         need((data["kind"] in ("correction", "outcome")) == ("about" in data), path + "about")
         if data.get("conclusion") == "diligence":
             need(data.get("tasks"), path + "tasks")
+    elif kind == "expectation":
+        need("low" not in data or "high" not in data or decimal(data["low"]) <= decimal(data["high"]), path + "high")
+    elif kind == "preview":
+        metrics = [item["metric"] for item in data["items"]]
+        need(metrics and len(set(metrics)) == len(metrics), path + "items")
+    elif kind == "input":
+        _input(data, path)
+    elif kind == "calculation":
+        _calculation(data, path)
+    elif kind == "peer":
+        need(decimal(data["multiple"]) > 0, path + "multiple")
+    elif kind == "limits":
+        need(decimal(data["cost"]) >= 0, path + "cost")
+    elif kind == "step":
+        need((data["kind"] == "materials") == bool(data.get("materials")), path + "materials")
+        need((data["kind"] == "materials") == ("query" not in data), path + "query")
+        need("query" not in data or is_query(data["kind"], data["query"]), path + "query")
+    elif kind == "investigation":
+        keys = [item["key"] for item in data["steps"]]
+        need(len(set(keys)) == len(keys) and (keys or data["state"] == "draft"), path + "steps")
+        need(decimal(data["cost"]) >= 0, path + "cost")
+        need(all(item["round"] <= data["limits"]["rounds"] for item in data["steps"]), path + "steps")
+    elif kind == "finding":
+        need(("material" in data) == ("position" in data), path + "position")
+        # A stated fact without a passage behind it is only a claim.
+        need(data["kind"] not in ("fact", "counter") or "material" in data, path + "material")
+
+
+def is_query(kind, text):
+    """Only public addresses of the one connected source. The part after # names the kind of report and isn't sent."""
+    pattern = {"facts": r"api/xbrl/companyconcept/CIK[0-9]{10}/[a-z-]{2,20}/[A-Za-z0-9]{1,200}\.json",
+               "filing": r"submissions/CIK[0-9]{10}\.json#[0-9A-Z-]{1,10}"}[kind]
+    return re.fullmatch(r"https://data\.sec\.gov/" + pattern, text) is not None
+
+
+def _input(data, path):
+    key = data["key"]
+    flow = analysis.flow_number(key) is not None
+    need(flow or key in ("rate", "growth", "base", "debt", "shares", "multiple", "scale"), path + "key")
+    need(not ("value" in data and "observation" in data), path + "value")
+    need("observation" not in data or flow or key in ("base", "debt", "shares"), path + "observation")
+    if "value" in data:
+        need(_in_range(key, decimal(data["value"])), path + "value")
+
+
+def _in_range(key, value):
+    # Outside these the discount factors stop being meaningful.
+    return (-90 <= value <= 1000 if key in ("rate", "growth") else 0 <= value <= 1000 if key == "scale"
+            else value > 0 if key == "multiple" else True)
+
+
+def _calculation(data, path):
+    method = data["method"]
+    allowed = {"cashflow": ("rate", "scale"), "dcf": ("rate", "scale", "debt", "shares"), "multiple": ("base", "debt", "shares")}[method]
+    allowed += {"growth": ("growth",), "multiple": ("base", "multiple")}.get(data.get("terminal"), ())
+    first = 1 if method == "dcf" else 0
+
+    def fits(key):
+        number = analysis.flow_number(key)
+        return key in allowed or number is not None and method != "multiple" and number >= first
+
+    need(method == "dcf" or "terminal" not in data, path + "terminal")
+    need((method == "multiple") == ("basis" in data), path + "basis")
+    need((method == "multiple") == bool(data.get("peers")), path + "peers")
+    groups = [(data["inputs"], "inputs")] + [(item["changes"], "scenarios") for item in data.get("scenarios", [])]
+    for items, name in groups:
+        keys = [item["key"] for item in items]
+        need(len(set(keys)) == len(keys) and all(map(fits, keys)), path + name)
+        # A scenario states what it changes. Leaving a value out there would hide the change.
+        need(name == "inputs" or keys and all("value" in item or "observation" in item for item in items), path + name)
+    names = [item["name"] for item in data.get("scenarios", [])]
+    need(len(set(names)) == len(names) and "基准" not in names, path + "scenarios")
+    if "sensitivity" in data:
+        table = data["sensitivity"]
+        # Varying what the valuation doesn't use would fill a table with one number.
+        given = {item["key"] for item in data["inputs"] if "value" in item or "observation" in item} | {"scale"}
+        need(method != "multiple" and table["row"] != table["column"], path + "sensitivity")
+        for axis, values in (("row", "rows"), ("column", "columns")):
+            need(fits(table[axis]) and table[axis] in given and all(_in_range(table[axis], decimal(value)) for value in table[values]), path + "sensitivity")
 
 
 def valid_project(data):
@@ -271,13 +368,35 @@ def canonical_link(raw):
     return host.lower() + (slash + path).rstrip("/") + ("?" + query if query else "")
 
 
+def closed(origin):
+    """True for a source whose terms don't allow giving its text to a model."""
+    import unicodedata
+    # Browsers accept many spellings of one address. A link typed without its scheme counts too.
+    text = unicodedata.normalize("NFKC", origin).strip().replace("\\", "/")
+    host = re.split(r"[/?#]", re.sub(r"^[A-Za-z][A-Za-z0-9+.-]*:/*|^/+", "", text) if "/" in text else text, maxsplit=1)[0]
+    host = host.rpartition("@")[2].partition(":")[0].rstrip(".").lower()
+    return any(host == name or host.endswith("." + name) for name in CLOSED_HOSTS)
+
+
+def spoken(words, text):
+    """The confidential words that a text contains, whatever their case, width or spacing."""
+    import unicodedata
+
+    def plain(value):
+        value = unicodedata.normalize("NFKC", value).lower().replace("ß", "ss").replace("ς", "σ")
+        return "".join(char for char in value if not char.isspace() and char not in "\u200b\u200c\u200d\u2060\ufeff")
+    return [word for word in words if plain(word) in plain(text)]
+
+
 # Project
 
 class Project:
     """All versions of one project. Materials are plain dicts with id, digest, resource, origin, withdrawn and model."""
 
-    def __init__(self, kind, lead, state="active", zone="UTC", seq=0):
+    def __init__(self, kind, lead, state="active", zone="UTC", seq=0, external=False, secrets=()):
         self.kind, self.lead, self.state, self.zone, self.seq = kind, lead, state, zone, seq
+        # Whether an investigation may ask outside sources, and the words no such question may contain.
+        self.external, self.secrets = external, tuple(secrets)
         self.history, self.materials, self.latest = defaultdict(list), {}, defaultdict(dict)
         # What each report text was made from, by any version of its record.
         self.cited = defaultdict(set)
@@ -358,6 +477,11 @@ class Project:
             return False
         return any(item["data"] and not self.readable(item["data"]["material"])
                    for key in self.backed.get(observation["id"], ()) for item in self.versions("evidence", key))
+
+    def hidden(self, finding):
+        """True when any version of a finding rests on something withdrawn. Calling it an inference later doesn't free it."""
+        return any(not self.readable(material) for item in self.versions("finding", finding["id"]) if item["data"]
+                   for material in {item["data"].get("material"), *item["data"].get("materials", ())} - {None})
 
     def subjects(self, condition, until=None):
         """What counts for a condition. With `until`, only what was already so at that point in the project."""
@@ -490,7 +614,7 @@ class Project:
             if change["type"] == "signal":
                 raise Refused(400, "system_only")
             need(is_id(change["id"]) and type(change["base"]) is int and change["base"] >= 0, "id")
-            if change["type"] == "decision" and self.versions("decision", change["id"]):
+            if change["type"] in FINAL and self.versions(change["type"], change["id"]):
                 raise Refused(409, "append_only", records=[_key(change)])
         need(len(set(map(_key, changes))) == len(changes), "changes")
         stale = [_key(change) for change in changes if change["base"] != self._rev(change["type"], change["id"])]
@@ -503,19 +627,21 @@ class Project:
             else:
                 if len(compact(change["data"]).encode("utf-8", "replace")) > MAX_RECORD:
                     raise Refused(413, "project_limit")
-                references.append(validate(change["type"], change["data"]))
+                references.append((validate(change["type"], change["data"]), self._kept(change)))
             record = dict(type=change["type"], id=change["id"], rev=change["base"] + 1, at=now, author=author,
                           seq=after.seq + 1, data=change["data"])
             after.add(record)
             staged.append(record)
-        for found in references:
-            after._verify_references(found, members)
+        for found, kept in references:
+            after._verify_references(found, members, kept)
         for record in staged:
             after._verify(record, self.record(record["type"], record["id"]), author, text)
         if len(after.everything()) > MAX_RECORDS:
             raise Refused(413, "project_limit")
         for record in staged:
-            if record["type"] == "decision":
+            if record["type"] == "calculation" and record["data"]:
+                record["data"] = dict(record["data"], result=after.calculate(record["data"]))
+            if record["type"] in FINAL:
                 # `after` holds the same dict, so the stored version carries its snapshot everywhere.
                 record["data"] = dict(record["data"], snapshot=after.snapshot(_key(record)))
         staged += after._settle(staged, now)
@@ -525,12 +651,19 @@ class Project:
         versions = self.versions(kind, key)
         return versions[-1]["rev"] if versions else 0
 
-    def _verify_references(self, found, members):
+    def _kept(self, change):
+        """Materials an investigation already used. Withdrawing one must not keep it from being paused or stopped."""
+        old = self.record(change["type"], change["id"]) if change["type"] in ("investigation", "finding") else None
+        if old and old["data"].get("state") == "draft" and change["data"].get("state") == "approved":
+            return set()
+        return set(validate(change["type"], old["data"]).materials) if old else set()
+
+    def _verify_references(self, found, members, kept=()):
         for reference in found.records:
             if not self.record(*reference.split(":", 1)):
                 raise Refused(400, "missing_reference", records=[reference])
         for material in found.materials:
-            if not self.available(material):
+            if material not in kept and not self.available(material):
                 raise Refused(400, "missing_reference", records=["material:" + material])
         need(all(member in members for member in found.members), "owner")
 
@@ -541,7 +674,7 @@ class Project:
             raise Refused(403, "not_responsible")
         if data is None:
             users = [_key(other) for other in self.everything() if other["type"] != "signal" and _key(record) in
-                     validate(other["type"], {k: v for k, v in other["data"].items() if k != "snapshot"}).records]
+                     validate(other["type"], {k: v for k, v in other["data"].items() if k not in STAMPED}).records]
             if users:
                 raise Refused(409, "still_referenced", records=users)
             if kind == "option" and old.get("baseline"):
@@ -562,13 +695,26 @@ class Project:
                 raise Refused(409, "evidence_insufficient")
         elif kind == "metric" and old is not None:
             if (any(old.get(key) != data.get(key) for key in ("unit", "currency", "scope", "span"))
-                    and any(item["data"]["metric"] == record["id"] for item in self.current("observation"))):
+                    and (any(item["data"]["metric"] == record["id"] for item in self.current("observation"))
+                         # An expectation can't be changed any more, so its numbers keep the unit they were written in.
+                         or any(entry["metric"] == record["id"] for item in self.current("preview") for entry in item["data"]["items"]))):
                 raise Refused(409, "metric_in_use", records=[_key(record)])
         elif kind == "observation":
             if (old and old["confirmed"] and old["kind"] == "actual" and "correction" not in data
                     and any(old.get(key) != data.get(key) for key in VALUE_FIELDS)):
                 raise Refused(400, "correction_required", "correction")
+            # What a person changed is no longer what the source reported.
+            need(old is None or "feed" not in data or data["feed"] != old.get("feed")
+                 or all(old.get(key) == data.get(key) for key in ("metric", "period", "value", "missing")), "feed")
             self._refuse_twins(record, "duplicate_observation", self._observation_identity)
+        elif kind == "variance":
+            self._refuse_twins(record, "duplicate_variance", lambda value: (value["metric"], period_index(value["period"])))
+        elif kind == "promise":
+            need(old is None or "reason" in data or old["status"] == data["status"], "reason")
+        elif kind == "calculation":
+            self._verify_units(data)
+        elif kind == "investigation":
+            self._verify_plan(record, old, data)
         elif kind == "evidence":
             material = self.materials.get(data["material"])
             body = text(material) if material and self.readable(data["material"]) else None
@@ -591,10 +737,63 @@ class Project:
             need(data["kind"] != "diary" or self.kind != "enterprise", "kind")
             if data.get("conclusion") == "approved" and self.blocking():
                 raise Refused(409, "blocking_open", records=map(_key, self.blocking()))
-        elif kind == "suggestion":
+        if kind == "finding" and (old is None or any(old.get(key) != data[key] for key in ("investigation", "step"))):
+            need(any(step["key"] == data["step"] for step in self.record("investigation", data["investigation"])["data"]["steps"]), "step")
+        if kind == "suggestion" or kind == "finding" and "material" in data and (
+                old is None or any(old.get(key) != data[key] for key in ("material", "position", "text"))):
             material = self.materials.get(data["material"])
             body = text(material) if material and self.readable(data["material"]) else None
             need(body is not None and quote(body, data["position"]) is not None, "position")
+
+    def _verify_units(self, data):
+        """Amounts are only added up in one unit. Converting is left to the person, who can note the rate and its date."""
+        for items in [data["inputs"]] + [item["changes"] for item in data.get("scenarios", [])]:
+            for item in items:
+                if "observation" not in item or item["key"] == "shares":
+                    continue
+                metric = self.record("metric", self.record("observation", item["observation"])["data"]["metric"])["data"]
+                if metric["unit"] != data["unit"] or metric.get("currency") != data.get("currency"):
+                    raise Refused(409, "unit_mismatch", item["key"], ["observation:" + item["observation"]])
+
+    def _verify_plan(self, record, old, data):
+        """What was approved is what runs. Later rounds may only add questions to materials that were approved."""
+        state = data["state"]
+        if old is None:
+            need(state == "draft", "state")
+            return
+        if state not in MOVES[old["state"]]:
+            raise Refused(409, "investigation_state", "state", [_key(record)])
+        # Two computers working on one plan would pay for each step twice. Anyone may stop it.
+        if (old["state"] == "running" and state != "stopped" and old.get("lease", 0) > record["at"]
+                and data.get("device") != old.get("device")):
+            raise Refused(409, "investigation_running", "device", [_key(record)])
+        if old["state"] == "draft":
+            if state == "approved":
+                self._verify_queries(data, data["steps"])
+            return
+        plan = lambda step: tuple(step.get(key) for key in STEP_PLAN)
+        before, after = list(map(plan, old["steps"])), list(map(plan, data["steps"]))
+        approved = {name for step in old["steps"] for name in step.get("materials", ())}
+        added = data["steps"][len(before):]
+        if (any(old.get(key) != data.get(key) for key in ("question", "limits", "model", "entity")) or after[:len(before)] != before
+                or any(step["kind"] != "materials" or step["round"] < 2 or not set(step["materials"]) <= approved for step in added)
+                or added and old["state"] != "running"):
+            raise Refused(409, "plan_locked", "steps", [_key(record)])
+        # What was spent and finished stays so.
+        need(decimal(data["cost"]) >= decimal(old["cost"]), "cost")
+        need(data["elapsed"] >= old["elapsed"] and data["round"] >= old["round"], "elapsed")
+        need(all(step["state"] not in ("done", "skipped") or step["state"] == now["state"]
+                 for step, now in zip(old["steps"], data["steps"])), "steps")
+        if state == "running" and old["state"] != "running":
+            self._verify_queries(data, [step for step in data["steps"] if step["state"] not in ("done", "skipped")])
+
+    def _verify_queries(self, data, steps):
+        for step in steps:
+            if "query" in step:
+                if not self.external:
+                    raise Refused(409, "external_off", "external")
+                if spoken(self.secrets, "\n".join([step["query"], step["question"], data.get("entity", "")])):
+                    raise Refused(409, "secret_in_query", "query")
 
     @staticmethod
     def _reserved(kind, old, data):
@@ -638,6 +837,119 @@ class Project:
         records = sorted((item for item in self.everything() if _key(item) != excluding), key=_key)
         return {"records": [[item["type"], item["id"], item["rev"]] for item in records],
                 "materials": [[key, item["digest"]] for key, item in sorted(self.materials.items()) if not item["withdrawn"]]}
+
+    # Figures derived from records
+
+    def calculate(self, data):
+        used = {}
+
+        def figure(key):
+            item = self.record("observation", key)
+            used[key] = item["rev"]
+            if self.locked(item):
+                return None, "withdrawn"
+            if "missing" in item["data"]:
+                return None, item["data"]["missing"]
+            if item["data"]["kind"] == "actual" and not item["data"]["confirmed"]:
+                return None, "unconfirmed"
+            return Decimal(item["data"]["value"]), ""
+
+        result = analysis.compute(data, figure)
+        return dict(result, used=[[key, used[key]] for key in sorted(used)])
+
+    def sealed(self, calculation):
+        """True for a version whose result came from a figure that can no longer be shown."""
+        used = ((calculation["data"] or {}).get("result") or {}).get("used", [])
+        return any(self.versions("observation", key) and self.locked(self.versions("observation", key)[-1]) for key, _ in used)
+
+    def outdated(self, calculation):
+        """The figures it used have changed since, or the formula has."""
+        result = calculation["data"]["result"]
+        return result["formula"] != analysis.FORMULA or any(
+            self.record("observation", key) is None or self.last_change("observation", key, VALUE_FIELDS) > rev for key, rev in result["used"])
+
+    @staticmethod
+    def _table(versions):
+        rows = defaultdict(list)
+        for item in versions:
+            rows[item["data"]["metric"], item["data"]["kind"], period_index(item["data"]["period"])].append(item)
+        return rows
+
+    def _known(self, table, metric, index, kind="actual", basis=None):
+        """What is recorded about one metric in one period, under the metric's own basis."""
+        basis, found = basis or self.record("metric", metric)["data"], table.get((metric, kind, index), [])
+        item = next((item for item in found if all(item["data"].get(key, basis[key]) == basis[key] for key in ("scope", "span"))), None)
+        if item is None:
+            return dict(state="basis" if found else "unrecorded")
+        data = item["data"]
+        state = ("withdrawn" if self.locked(item) else data["missing"] if "missing" in data
+                 else "unconfirmed" if kind == "actual" and not data["confirmed"] else "value")
+        return dict(state=state, observation=item["id"], rev=item["rev"], **(dict(value=data["value"]) if state == "value" else {}))
+
+    def _pointed(self, record, wanted="observation"):
+        """The versions a snapshot points at, of figures unless another type is named."""
+        return [item for kind, key, rev in record["data"]["snapshot"]["records"] if kind == wanted
+                for item in self.versions(kind, key) if item["rev"] == rev and item["data"]]
+
+    def _seen(self, preview):
+        """The metrics whose result had been recorded in any form before the expectation was written, or with it."""
+        period, pointed = period_index(preview["data"]["period"]), {(item["id"], item["rev"]) for item in self._pointed(preview)}
+        found = set()
+        for (kind, key), versions in self.history.items():
+            if kind != "observation":
+                continue
+            for item in versions:
+                data = item["data"]
+                if (data and data["kind"] == "actual" and "value" in data and period_index(data["period"]) == period
+                        and (item["seq"] < preview["seq"] or (key, item["rev"]) in pointed)):
+                    metric = self.record("metric", data["metric"])
+                    if metric and all(data.get(name, metric["data"][name]) == metric["data"][name] for name in ("scope", "span")):
+                        found.add(data["metric"])
+        return found
+
+    def compare(self, preview):
+        """Results beside what was frozen before them. Earlier figures keep the version of that moment."""
+        kind, index = period_index(preview["data"]["period"])
+        frozen, live, rows = self._table(self._pointed(preview)), self._table(self.current("observation")), []
+        seen = self._seen(preview)
+        for item in preview["data"]["items"]:
+            percent = self.record("metric", item["metric"])["data"]["unit"] == "%"
+            actual = self._known(live, item["metric"], (kind, index))
+            row = dict(metric=item["metric"], actual=actual, expected=analysis.difference(actual, item.get("expected"), percent),
+                       guidance=analysis.guided(actual, item))
+            for name, back in (("previous", 1), ("yearAgo", PERIODS[kind])):
+                then = self._known(frozen, item["metric"], (kind, index - back))
+                now = self._known(live, item["metric"], (kind, index - back))
+                if now.get("value") != then.get("value") and now["state"] == "value":
+                    then = dict(then, revised=now["value"])
+                row[name] = dict(then, **(analysis.difference(actual, then.get("value"), percent) or {}))
+            row["late"] = item["metric"] in seen
+            rows.append(row)
+        return rows
+
+    def plan(self):
+        """Forecasts beside results. An enterprise project measures against what the last approval rested on."""
+        approval = next((item for item in reversed(self.current("decision")) if item["data"].get("conclusion") in ("approved", "conditional")), None)
+        forecast = lambda item: item["data"]["kind"] == "forecast"
+        # Changing or deleting a forecast afterwards doesn't take it out of what was approved.
+        approved = {item["id"]: item for item in self._pointed(approval) if forecast(item)} if approval else {}
+        bases = {item["id"]: item["data"] for item in self._pointed(approval, "metric")} if approval else {}
+        reasons = {(item["data"]["metric"], period_index(item["data"]["period"])): item["id"] for item in self.current("variance")}
+        live, rows = self._table(self.current("observation")), []
+        for item in [*approved.values(), *(item for item in self.current("observation") if forecast(item) and item["id"] not in approved)]:
+            data, metric, period = item["data"], item["data"]["metric"], period_index(item["data"]["period"])
+            now = self.record("metric", metric)
+            basis = bases[metric] if item["id"] in approved else now["data"]
+            if any(data.get(key, basis[key]) != basis[key] for key in ("scope", "span")):
+                continue
+            planned = self._known(self._table([item]), metric, period, "forecast", basis)
+            actual = self._known(live, metric, period, basis=basis)
+            if now and any(now["data"].get(key) != basis.get(key) for key in ("unit", "currency")) and actual["state"] != "unrecorded":
+                actual = dict(state="basis")
+            rows.append(dict(metric=metric, period=data["period"], plan=planned, approved=item["id"] in approved, actual=actual,
+                             difference=analysis.difference(actual, planned.get("value"), basis["unit"] == "%"),
+                             variance=reasons.get((metric, period), "")))
+        return sorted(rows, key=lambda row: (row["metric"], row["period"]["end"], row["plan"]["observation"]))
 
     # Signals
 
@@ -727,6 +1039,11 @@ class Project:
         for item in self.current("event"):
             if item["data"]["status"] in ("expected", "confirmed", "postponed"):
                 add(item, "date")
+        for item in self.current("promise"):
+            if item["data"]["status"] in ("open", "revised"):
+                add(item, "due")
+        for item in self.current("variance"):
+            add(item, "due")
         reviewed = {item["data"].get("about") for item in self.current("decision")}
         for item in self.current("decision"):
             if item["id"] not in reviewed:
