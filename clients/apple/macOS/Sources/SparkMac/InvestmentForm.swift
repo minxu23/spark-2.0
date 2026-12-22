@@ -481,7 +481,7 @@ enum InvestmentHistory {
         "kind": "类型", "state": "状态", "model": "模型", "cost": "费用", "proposal": "建议", "title": "标题", "path": "文件", "document": "文稿",
         "feed": "数据来源", "items": "指标和预期", "method": "方法", "unit": "单位", "currency": "币种", "year": "基准年", "option": "对应方案", "terminal": "终值",
         "basis": "倍数的口径", "inputs": "填写的数值", "peers": "可比公司", "scenarios": "情景", "sensitivity": "敏感性", "note": "备注", "name": "名称", "date": "日期",
-        "steps": "步骤", "limits": "上限", "entity": "对象", "round": "轮次", "elapsed": "用时（秒）", "reason": "说明", "text": "内容", "step": "步骤编号",
+        "steps": "步骤", "limits": "上限", "entity": "对象", "round": "轮次", "elapsed": "用时（秒）", "reason": "说明", "text": "内容", "step": "步骤",
         "investigation": "调查", "used": "已采用", "materials": "引用的材料", "asOf": "资料截至", "period": "期间", "timezone": "时区"
     ]
 
@@ -525,6 +525,11 @@ enum InvestmentHistory {
             if key == "evidence", record.type == "link" { return project.label("evidence:" + text) }
             if key == "material" { return project.materials[text]?.title ?? "材料" }
             if key == "option" { return project.label("option:" + text) }
+            if key == "investigation" { return project.label("investigation:" + text) }
+            if key == "step", record.type == "finding" {
+                let steps = project.record("investigation", record.text("investigation"))?.data?["steps"]?.array ?? []
+                return steps.first { $0.text("key") == text }?.text("question") ?? "已不在计划里"
+            }
             if key == "text", record.type == "finding", !project.isShown(record) { return "材料已撤回" }
             return InvestmentLabel.value(key, text, of: record.type)
         case .list(let items):

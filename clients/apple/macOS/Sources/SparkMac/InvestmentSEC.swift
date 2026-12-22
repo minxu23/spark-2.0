@@ -193,10 +193,10 @@ struct InvestmentImportSheet: View {
                 else if let cik {
                     HStack {
                         Text("公司编号 " + cik + "　" + (entry.project.info.data["subjects"]?.array.first?.text("name") ?? "")).fontWeight(.medium)
-                        Button("换一家…") { changing = true }.buttonStyle(.link)
+                        Button("换一家…") { changing = true }.buttonStyle(.link).foregroundStyle(Theme.accent)
                         Spacer()
                         Text("联系邮箱 " + store.contact).font(.caption).foregroundStyle(Theme.muted)
-                        Button("修改") { contact = store.contact; store.contact = "" }.buttonStyle(.link)
+                        Button("修改") { contact = store.contact; store.contact = "" }.buttonStyle(.link).foregroundStyle(Theme.accent)
                     }
                     if found.isEmpty { choices(cik, entry) } else { results(entry) }
                 }
@@ -365,7 +365,10 @@ struct InvestmentSourcesSheet: View {
                     Text(item.name + "　·　" + item.data)
                     Text([item.history, item.delay, item.cost].filter { !$0.isEmpty }.joined(separator: "　·　")).font(.callout).foregroundStyle(Theme.muted)
                     if item.state == "enabled" {
-                        Text("保存 " + (item.cache ? "可以" : "不可以") + "　导出 " + (item.export ? "可以" : "不可以") + "　交给模型 " + (item.model ? "可以" : "不可以")).font(.callout)
+                        let uses = [(item.cache, "保存"), (item.export, "导出"), (item.model, "交给模型")]
+                        let allowed = uses.filter { $0.0 }.map { $0.1 }, refused = uses.filter { !$0.0 }.map { $0.1 }
+                        Text([allowed.isEmpty ? "" : "可以" + allowed.joined(separator: "、"), refused.isEmpty ? "" : "不可以" + refused.joined(separator: "、")]
+                            .filter { !$0.isEmpty }.joined(separator: "，")).font(.callout)
                     }
                     Text(item.terms).font(.callout).fixedSize(horizontal: false, vertical: true)
                     if let url = Workspace.webURL(item.link) { Link("查看条款", destination: url).foregroundStyle(Theme.accent) }

@@ -19,7 +19,7 @@ globalThis.createInvestmentAnalysis = page => {
     topic: "主题", speaker: "谁说的", cause: "主要原因", action: "措施", items: "指标和预期", low: "指引下限", high: "指引上限", expected: "我的预期", guidance: "公司的说法",
     method: "方法", currency: "币种", year: "基准年", option: "对应方案", terminal: "终值", basis: "倍数的口径", inputs: "填写的数值", peers: "可比公司", multiple: "倍数",
     scenarios: "情景", changes: "情景", sensitivity: "敏感性", rows: "敏感性取值", columns: "敏感性取值", note: "备注", steps: "步骤", limits: "上限", entity: "对象",
-    round: "轮次", elapsed: "用时（秒）", step: "步骤编号", investigation: "调查", used: "已采用", feed: "数据来源", observation: "引用的数值", secrets: "保密词"
+    round: "轮次", elapsed: "用时（秒）", step: "步骤", investigation: "调查", used: "已采用", feed: "数据来源", observation: "引用的数值", secrets: "保密词"
   });
   Object.assign(page.reasons, {
     external_off: "项目设置里没有允许外部查询。", secret_in_query: "查询内容含有项目的保密词，没有保存。", plan_locked: "计划批准后不能修改，请另建一次调查。",
@@ -103,6 +103,9 @@ globalThis.createInvestmentAnalysis = page => {
   const inputName = (key, method) => flow(key) !== undefined ? (flow(key) === "0" ? "期初现金流" : `第 ${flow(key)} 年现金流`)
     : { rate: "折现率", growth: "永续增长率", scale: "现金流系数", base: method === "dcf" ? "末年基数" : "公司自己的基数", multiple: "退出倍数", debt: "净负债", shares: "股数" }[key] ?? key;
 
+  /** One value along the edge of a sensitivity table. */
+  const edge = (key, value) => value + (["rate", "growth", "scale"].includes(key) ? "%" : key === "multiple" ? " 倍" : "");
+
   function result(key, value, unit) {
     if (Array.isArray(value)) return value.map(item => short(item) + "%").join("、");
     const text = short(value);
@@ -142,6 +145,7 @@ globalThis.createInvestmentAnalysis = page => {
     if (name === "sensitivity") return ["row", "column"].map(side => `${inputName(value[side], data.method)} ${value[side + "s"].join("、")}`).join("，");
     if (name === "option") return page.label("option:" + value);
     if (name === "investigation") return page.label("investigation:" + value);
+    if (type === "finding" && name === "step") return page.record("investigation", data.investigation)?.data.steps.find(step => step.key === value)?.question ?? "已不在计划里";
     if (["method", "terminal", "basis"].includes(name) && type === "calculation") return word(name, value);
     if (type === "investigation" && name === "state") return word("investigation", value);
     if (type === "finding" && name === "kind") return word("finding", value);
@@ -205,7 +209,7 @@ globalThis.createInvestmentAnalysis = page => {
       ${found.cases.flatMap(entry => entry.problems.map(text => `<p class="inv-alert">${esc((many ? entry.name + "：" : "") + problem(text, method))}</p>`)).join("")}
       ${share > 75 ? '<p class="inv-alert">企业价值的四分之三以上来自终值，结果主要取决于终值的假设。</p>' : ""}
       ${sensitivity && found.grid ? `<div class="inv-scroll"><table><caption>${esc(`${results[found.measure]}的敏感性：纵向为${inputName(sensitivity.row, method)}，横向为${inputName(sensitivity.column, method)}`)}</caption>
-        <thead><tr><th></th>${sensitivity.columns.map(value => `<th>${esc(value)}</th>`).join("")}</tr></thead><tbody>${found.grid.map((row, index) => `<tr><th scope="row">${esc(sensitivity.rows[index])}</th>
+        <thead><tr><th></th>${sensitivity.columns.map(value => `<th>${esc(edge(sensitivity.column, value))}</th>`).join("")}</tr></thead><tbody>${found.grid.map((row, index) => `<tr><th scope="row">${esc(edge(sensitivity.row, sensitivity.rows[index]))}</th>
           ${row.map(value => `<td class="inv-number">${value === "" ? "不适用" : esc(short(value))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : ""}
       <p class="muted">${method === "multiple" ? "倍数由你填写，请在备注里写明来源和日期。" : "各年现金流按年末发生计算。结果只反映填写的假设。"}</p>`;
   }

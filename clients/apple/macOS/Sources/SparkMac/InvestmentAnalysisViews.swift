@@ -28,6 +28,11 @@ extension InvestmentLabel {
         }
     }
 
+    /// One value along the edge of a sensitivity table.
+    static func input(_ key: String, value: String) -> String {
+        value + (["rate", "growth", "scale"].contains(key) ? "%" : key == "multiple" ? " 倍" : "")
+    }
+
     /// A figure shows two decimals at most. The full one is in the export.
     static func short(_ value: String, places: Int = 2) -> String {
         guard let number = InvestmentSchema.decimal(value) else { return value }
@@ -93,7 +98,7 @@ struct InvestmentDataSources: View {
     var body: some View {
         HStack(spacing: 10) {
             Text("美股可从 SEC 导入，A 股和港股请手工录入。").foregroundStyle(Theme.muted)
-            Button("各市场的数据…") { context.present(.sources) }.buttonStyle(.link)
+            Button("各市场的数据…") { context.present(.sources) }.buttonStyle(.link).foregroundStyle(Theme.accent)
             Spacer()
             if context.editable { Button("从 SEC 导入…") { context.present(.importing) } }
         }.padding(.top, 6)
@@ -155,7 +160,7 @@ struct InvestmentPreviews: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(InvestmentLabel.known(row.actual, metric)).fontWeight(.semibold)
                                     if context.editable, row.actual.state == "unrecorded" {
-                                        Button("录入…") { context.form("observation", preset: ["metric": .text(row.metric), "period": preview.data?["period"] ?? .null]) }.buttonStyle(.link)
+                                        Button("录入…") { context.form("observation", preset: ["metric": .text(row.metric), "period": preview.data?["period"] ?? .null]) }.buttonStyle(.link).foregroundStyle(Theme.accent)
                                     }
                                 }.frame(width: 120, alignment: .leading)
                             }.font(.callout).monospacedDigit()
@@ -228,7 +233,7 @@ struct InvestmentPreviewForm: View {
                                 ForEach(entry.project.current("metric")) { Text($0.text("name")).tag($0.id) }
                             }.secondaryPicker().labelsHidden()
                             Spacer()
-                            if rows.count > 1 { Button("去掉") { rows.removeAll { $0.id == row.id } }.buttonStyle(.link) }
+                            if rows.count > 1 { Button("去掉") { rows.removeAll { $0.id == row.id } }.buttonStyle(.link).foregroundStyle(Theme.accent) }
                         }
                         HStack {
                             field("指引下限", $row, "low", unit)
@@ -422,11 +427,11 @@ struct InvestmentResult: View {
                 Grid(alignment: .trailing, horizontalSpacing: 18, verticalSpacing: 6) {
                     GridRow {
                         Text("")
-                        ForEach(table.strings("columns"), id: \.self) { Text($0).foregroundStyle(Theme.muted) }
+                        ForEach(table.strings("columns"), id: \.self) { Text(InvestmentLabel.input(table.text("column"), value: $0)).foregroundStyle(Theme.muted) }
                     }
                     ForEach(Array(zip(table.strings("rows"), grid).enumerated()), id: \.offset) { _, row in
                         GridRow {
-                            Text(row.0).foregroundStyle(Theme.muted)
+                            Text(InvestmentLabel.input(table.text("row"), value: row.0)).foregroundStyle(Theme.muted)
                             ForEach(Array(row.1.array.enumerated()), id: \.offset) { _, cell in
                                 Text(cell.string.map { $0.isEmpty ? "不适用" : InvestmentLabel.short($0) } ?? "").fontWeight(.medium)
                             }
@@ -568,7 +573,7 @@ struct InvestmentCalculationForm: View {
                             }
                         }
                     }.fixedSize()
-                } else { Button("改为手工填写") { inputs[key] = Input(note: item.note) }.buttonStyle(.link) }
+                } else { Button("改为手工填写") { inputs[key] = Input(note: item.note) }.buttonStyle(.link).foregroundStyle(Theme.accent) }
             } else { Text("") }
             TextField("说明", text: Binding(get: { item.note }, set: { inputs[key, default: Input()].note = $0 }), prompt: Text("说明，可不填"))
                 .textFieldStyle(.roundedBorder).labelsHidden().accessibilityLabel(InvestmentLabel.input(key, method: method) + "的说明")
@@ -596,7 +601,7 @@ struct InvestmentCalculationForm: View {
                     TextField("公司", text: $peer.name, prompt: Text("公司")).textFieldStyle(.roundedBorder).labelsHidden()
                     TextField("倍数", text: $peer.multiple, prompt: Text("倍数")).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 80)
                     TextField("来源和日期", text: $peer.note, prompt: Text("来源和日期")).textFieldStyle(.roundedBorder).labelsHidden()
-                    Button("去掉") { peers.removeAll { $0.id == peer.id } }.buttonStyle(.link).disabled(peers.count < 2)
+                    Button("去掉") { peers.removeAll { $0.id == peer.id } }.buttonStyle(.link).foregroundStyle(Theme.accent).disabled(peers.count < 2)
                 }
             }
             Button("再加一家") { peers.append(Peer()) }.disabled(peers.count >= 20)
@@ -610,7 +615,7 @@ struct InvestmentCalculationForm: View {
                 VStack(alignment: .leading, spacing: 7) {
                     HStack {
                         TextField("情景名称", text: $scenario.name, prompt: Text("例如：审慎")).textFieldStyle(.roundedBorder).labelsHidden()
-                        Button("去掉") { scenarios.removeAll { $0.id == scenario.id } }.buttonStyle(.link)
+                        Button("去掉") { scenarios.removeAll { $0.id == scenario.id } }.buttonStyle(.link).foregroundStyle(Theme.accent)
                     }
                     ForEach($scenario.changes) { $change in
                         HStack {
@@ -618,10 +623,10 @@ struct InvestmentCalculationForm: View {
                             if change.observation.isEmpty {
                                 TextField("改为", text: $change.value, prompt: Text(change.key == "scale" ? "例如 85，表示八五折" : "改为")).textFieldStyle(.roundedBorder).labelsHidden()
                             } else { Text(entry.project.label("observation:" + change.observation)).font(.callout) }
-                            Button("去掉") { scenario.changes.removeAll { $0.id == change.id } }.buttonStyle(.link).disabled(scenario.changes.count < 2)
+                            Button("去掉") { scenario.changes.removeAll { $0.id == change.id } }.buttonStyle(.link).foregroundStyle(Theme.accent).disabled(scenario.changes.count < 2)
                         }
                     }
-                    Button("再改一项") { scenario.changes.append(Change(key: parameters.first ?? "base")) }.buttonStyle(.link)
+                    Button("再改一项") { scenario.changes.append(Change(key: parameters.first ?? "base")) }.buttonStyle(.link).foregroundStyle(Theme.accent)
                 }.padding(10).background(Theme.soft, in: .rect(cornerRadius: 8))
             }
             Button("新增情景") { scenarios.append(Scenario(changes: [Change(key: method == "multiple" ? "base" : "scale")])) }.disabled(scenarios.count >= 5)

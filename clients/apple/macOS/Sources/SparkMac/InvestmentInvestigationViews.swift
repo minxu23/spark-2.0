@@ -269,7 +269,7 @@ struct InvestmentPlanSheet: View {
                     }.secondaryPicker().labelsHidden()
                 }
                 Spacer()
-                Button("去掉") { steps.removeAll { $0.id == step.wrappedValue.id } }.buttonStyle(.link)
+                Button("去掉") { steps.removeAll { $0.id == step.wrappedValue.id } }.buttonStyle(.link).foregroundStyle(Theme.accent)
             }
             TextField("这一步的问题", text: step.question, prompt: Text(step.wrappedValue.kind == "filing" ? "问题，末尾用括号附上英文检索词，例如（gross margin, pricing）" : "这一步要回答什么"), axis: .vertical)
                 .textFieldStyle(.roundedBorder).labelsHidden()
