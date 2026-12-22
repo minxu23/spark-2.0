@@ -92,6 +92,8 @@ class InvestmentRules(unittest.TestCase):
                         self.assertEqual([item["data"]["condition"] for item in target.open_signals()], step["reminders"])
                     for key, expected in step.get("readable", {}).items():
                         self.assertEqual(target.readable(key), expected, key)
+                    for key, expected in step.get("locked", {}).items():
+                        self.assertEqual(target.locked(target.versions("observation", key)[-1]), expected, key)
                     for key, counts in step.get("sources", {}).items():
                         evidence = [item for _, item in target.evidence(*key.split(":"))]
                         self.assertEqual([len(evidence), len(target.sources(evidence))], counts)

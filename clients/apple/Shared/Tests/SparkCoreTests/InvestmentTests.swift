@@ -124,6 +124,9 @@ struct InvestmentTests {
                 for (id, expected) in step["readable"]?.fields ?? [:] {
                     #expect(project.isReadable(id) == expected.flag, name)
                 }
+                for (id, expected) in step["locked"]?.fields ?? [:] {
+                    #expect(project.isLocked(try #require(project.versions("observation", id).last)) == expected.flag, name)
+                }
                 for (key, counts) in step["sources"]?.fields ?? [:] {
                     let parts = key.split(separator: ":").map(String.init)
                     let evidence = project.evidence(for: parts[0], parts[1]).map(\.evidence)

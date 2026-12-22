@@ -281,6 +281,8 @@ class Project:
         self.history, self.materials, self.latest = defaultdict(list), {}, defaultdict(dict)
         # What each report text was made from, by any version of its record.
         self.cited = defaultdict(set)
+        # The evidence each figure was ever linked to.
+        self.backed = defaultdict(set)
 
     def fork(self):
         other = copy.copy(self)
@@ -288,6 +290,7 @@ class Project:
         other.latest = defaultdict(dict, {key: dict(value) for key, value in self.latest.items()})
         other.materials = dict(self.materials)
         other.cited = defaultdict(set, {key: set(value) for key, value in self.cited.items()})
+        other.backed = defaultdict(set, {key: set(value) for key, value in self.backed.items()})
         return other
 
     def add(self, record):
@@ -296,6 +299,8 @@ class Project:
         self.latest[record["type"]][record["id"]] = record
         if record["type"] == "report" and record["data"] and "material" in record["data"]:
             self.cited[record["data"]["material"]].update(record["data"]["materials"])
+        if record["type"] == "link" and record["data"] and record["data"]["target"]["type"] == "observation":
+            self.backed[record["data"]["target"]["id"]].add(record["data"]["evidence"])
         self.seq = max(self.seq, record["seq"])
 
     def versions(self, kind, key):
@@ -304,6 +309,10 @@ class Project:
     def record(self, kind, key):
         found = self.latest[kind].get(key)
         return found if found and found["data"] is not None else None
+
+    def locked_figures(self):
+        """Also deleted ones, whose earlier versions stay in the history."""
+        return [key for key, item in self.latest["observation"].items() if self.locked(item)]
 
     def current(self, kind):
         """Current records of a type, oldest first. Insertion order follows the first version."""
@@ -343,8 +352,12 @@ class Project:
         return all(map(self.available, self.origins(material)))
 
     def locked(self, observation):
-        sources = self.evidence("observation", observation["id"])
-        return bool(sources) and not any(self.readable(item["data"]["material"]) for _, item in sources)
+        """A figure that nothing readable backs now, and that something withdrawn once did.
+        Deleting the link, the evidence or the figure itself doesn't free it. Linking a readable source does."""
+        if any(self.readable(item["data"]["material"]) for _, item in self.evidence("observation", observation["id"])):
+            return False
+        return any(item["data"] and not self.readable(item["data"]["material"])
+                   for key in self.backed.get(observation["id"], ()) for item in self.versions("evidence", key))
 
     def subjects(self, condition, until=None):
         """What counts for a condition. With `until`, only what was already so at that point in the project."""
