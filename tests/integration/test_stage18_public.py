@@ -224,7 +224,7 @@ class Stage18(unittest.TestCase):
                       "[^note-1]: 私人批注\n\n## 读后感\n\n私人感想\n")
         draft = self.call("publication_prepare", id="doc")
         self.assertEqual(draft, dict(title="文章", text="正文重点", url="https://example.com/a",
-                                     notes=3, images=1, localPaths=False, rev=1, pictures=[]))
+                                     notes=3, images=1, localPaths=False, rev=1, pictures=[], heic=0))
         self.reject(404, "not_found", "publication_prepare", self.bob, id="doc")
         source = dict(id="doc", rev=1)
         self.reject(404, "not_found", "publication_publish", self.bob, request="r", kind="clip", title="t",
@@ -342,6 +342,20 @@ class Stage18(unittest.TestCase):
         for token in (self.bob, self.owner):
             self.reject(404, "picture_not_found", "publication_picture", token, id=post["id"], position=0)
         self.assertEqual(self.call("publication_picture", id=post["id"], position=0), shown)
+
+    def test_heic_attachments_are_counted(self):
+        heic = lambda brand: b"\0\0\0\x24ftyp" + brand + b"\0\0\0\0mif1heic"
+        cases = [("无引用", "正文", {"a.heic": heic(b"heic")}, 1, 0),
+                 ("混合", "![](a.heic)", {"a.heic": heic(b"heix"), "b.jpg": b"\xff\xd8\xff\xe0"}, 1, 1),
+                 ("只有远程图片", "![](https://example.com/a.jpg)", {}, 0, 0),
+                 ("其他文件", "正文", {"a.pdf": b"%PDF-1.7", "b.mp4": b"\0\0\0\x20ftypisom", "c.txt": b"x"}, 0, 0)]
+        for index, (name, body, files, expected, offered) in enumerate(cases):
+            with self.subTest(name):
+                self.call("put", id=f"h{index}", base=0, title="图", body=body, request=f"h{index}", attachments=[
+                    dict(name=key, data=base64.b64encode(raw).decode(), sha256=hashlib.sha256(raw).hexdigest())
+                    for key, raw in files.items()])
+                draft = self.call("publication_prepare", id=f"h{index}")
+                self.assertEqual((draft["heic"], len(draft["pictures"])), (expected, offered))
 
     def test_picture_requests_are_checked(self):
         self.attach({"a.png": png(), "c.pdf": b"%PDF-1.4", "broken.jpg": jpeg()[:40]})
