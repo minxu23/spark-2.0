@@ -2036,7 +2036,7 @@ function renderPublicMarks(reader) {
     box.innerHTML = `<p class="muted">公开划线暂时读取失败。${button("重试", "reader-public-reload")}</p>`;
     return;
   }
-  if (!state.listed) { box.innerHTML = ""; return; }
+  if (!state.listed && !state.counting) { box.innerHTML = ""; return; }
   const open = box.querySelector("details")?.open;
   const loose = state.notes.filter(note => note.paragraph === null);
   box.innerHTML = `<details class="public-counting"${open ? " open" : ""}><summary>公开划线 · ${state.counting ? "我已参与人数统计" : "我未参与人数统计"}</summary>

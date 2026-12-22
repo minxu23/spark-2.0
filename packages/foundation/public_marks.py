@@ -105,8 +105,11 @@ def marks(c, user, data, now):
     require(set(data) == {"kind", "id"})
     me, material = user["id"], own(c, user, data, now)
     item = article(c, me, material)
+    counting = bool(c.execute("SELECT 1 FROM public_counting WHERE member=? AND kind=? AND resource=?",
+                               (me, material["kind"], material["id"])).fetchone())
     if not item:
-        return dict(listed=False, counting=False, counts=[], notes=[])
+        # A member who joined before the source was removed still needs to see that and leave.
+        return dict(listed=False, counting=counting, counts=[], notes=[])
     positions = {}
     for index, part in enumerate(paragraphs(material["body"])):
         positions.setdefault(digest(part), []).append(index)
@@ -123,8 +126,6 @@ def marks(c, user, data, now):
         note = view(row, private=("author", "anchor"))
         # Repeated or edited paragraphs cannot be located with certainty.
         notes.append(dict(note, paragraph=found[0] if len(found) == 1 else None, mine=row["author"] == me))
-    counting = bool(c.execute("SELECT 1 FROM public_counting WHERE member=? AND kind=? AND resource=?",
-                               (me, material["kind"], material["id"])).fetchone())
     return dict(listed=True, counting=counting, counts=sorted(counts, key=lambda row: row["paragraph"]), notes=notes)
 
 
