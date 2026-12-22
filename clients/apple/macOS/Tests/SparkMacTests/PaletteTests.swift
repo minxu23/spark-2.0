@@ -37,6 +37,30 @@ import AppKit
         #expect(ReaderPreferences(defaults: store).icon == .stars)
     }
 
+    @Test func appIconInFinder() throws {
+        let key = "spark.finder.tests." + UUID().uuidString
+        let store = try #require(UserDefaults(suiteName: key))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let app = folder.appendingPathComponent("图标测试.app")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        defer {
+            store.removePersistentDomain(forName: key)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        func contents() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: app.path) }
+        #expect(AppIcon.stars.showInFinder(app, defaults: store))
+        #expect(try contents().isEmpty)
+        #expect(AppIcon.sea.showInFinder(app, defaults: store))
+        #expect(try contents() == ["Icon\r"])
+        // 更新安装后应用包是新的，已存的选择要重新写入。
+        try FileManager.default.removeItem(at: app)
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        #expect(AppIcon.sea.showInFinder(app, defaults: store))
+        #expect(try contents() == ["Icon\r"])
+        #expect(AppIcon.stars.showInFinder(app, defaults: store))
+        #expect(try contents().isEmpty)
+    }
+
     @Test func briefRows() {
         var article = Article.samples[0]
         article.sections = ["## 用电", "**原文要点：** 需等待并网。", "## 设备", "- 来源：[资料](a.md)"]

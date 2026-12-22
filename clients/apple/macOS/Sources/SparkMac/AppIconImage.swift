@@ -18,11 +18,28 @@ extension AppIcon {
         return result
     }()
 
-    /// 运行时替换图标，再通知程序坞插件更新退出后的图标。不改写应用包，以免破坏签名。
+    /// 运行时替换图标，再通知程序坞插件更新退出后的图标，最后更新访达中的图标。
     @MainActor func apply(to application: NSApplication = .shared) {
         application.applicationIconImage = self == .stars ? nil : Self.images[self]
         guard let id = Bundle.main.bundleIdentifier else { return }
         CFPreferencesAppSynchronize(id as CFString)
         DistributedNotificationCenter.default().postNotificationName(Self.changed(id), object: nil, deliverImmediately: true)
+        if Bundle.main.bundleURL.pathExtension == "app" { showInFinder(Bundle.main.bundleURL) }
+    }
+
+    /// 访达只认写在应用包根目录的自定义图标。它不改动程序和资源，但 codesign --verify 会报告多出的文件。
+    /// 选回双星时移除，应用包恢复原样。更新安装会换掉应用包，下次启动时按已存的选择补上。
+    @MainActor @discardableResult
+    func showInFinder(_ application: URL, defaults: UserDefaults = .standard) -> Bool {
+        let key = Self.key + ".finder"
+        let custom = FileManager.default.fileExists(atPath: application.appendingPathComponent("Icon\r").path)
+        if self == .stars {
+            defaults.removeObject(forKey: key)
+            return !custom || NSWorkspace.shared.setIcon(nil, forFile: application.path)
+        }
+        if custom && defaults.string(forKey: key) == rawValue { return true }
+        guard let image = Self.images[self], NSWorkspace.shared.setIcon(image, forFile: application.path) else { return false }
+        defaults.set(rawValue, forKey: key)
+        return true
     }
 }
