@@ -104,6 +104,8 @@ class AttachmentIntegrity:
         self.expect_problem(400, "invalid_request", self.write, "bad", base=1, attachments=too_many)
         too_large = [*at_limit[:-1], attachment("31.bin", chunk + b"x")]
         self.expect_problem(413, "attachment_limit", self.write, "bad", base=1, attachments=too_large)
+        one_large = [attachment("photo.jpg", b"x" * 5_800_000)]
+        self.expect_problem(413, "attachment_limit", self.write, "bad", base=1, attachments=one_large)
         self.assertEqual(self.owner("read", id="doc")["rev"], 1)
         self.write("keep", base=1)
         self.assertEqual(self.owner("read", id="doc")["attachments"], at_limit)

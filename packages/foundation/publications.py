@@ -79,7 +79,8 @@ def prepare(c, user, data, now):
     require(set(data) == {"id"})
     row = own_document(c, user["id"], string(data, "id"))
     return dict(public_copy(row["title"], row["body"]), rev=row["rev"],
-                pictures=public_pictures.available(c, row["id"]))
+                pictures=public_pictures.available(c, row["id"]),
+                heic=public_pictures.heic_count(c, row["id"]))
 
 
 def picture(c, user, data, now):

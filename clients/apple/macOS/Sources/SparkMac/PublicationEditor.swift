@@ -47,6 +47,11 @@ struct PublicationEditor: View {
                 if let copy = composer.copy {
                     Text("已去掉 \(copy.notes) 处私人批注或划线标记，正文里的 \(copy.images) 处图片引用也已去掉。请通读正文，确认没有其他私人内容。")
                         .accessibilityIdentifier("public.recommend.removed")
+                    if let heic = copy.heic, heic > 0 {
+                        Text("附件里有 \(heic) 张 HEIC 照片不能公开。请重新发送文稿并选择照片，发送时会转成 JPEG。原来的 HEIC 需勾选「允许移除或替换远端现有附件」才能换掉。")
+                            .font(.callout).foregroundStyle(Theme.muted)
+                            .publicSceneIdentifier("public.recommend.heic", label: "附件里有 HEIC 照片不能公开")
+                    }
                     if copy.localPaths {
                         Label("正文里有像本机文件路径的文字，请检查后再公开。", systemImage: "exclamationmark.triangle")
                     }
