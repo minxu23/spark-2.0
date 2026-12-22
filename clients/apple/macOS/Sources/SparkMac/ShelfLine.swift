@@ -74,6 +74,7 @@ struct ShelfLine:View {
         }.padding(.horizontal,10).background(hover ? Theme.sidebar:Color.clear,in:.rect(cornerRadius:7)).padding(.horizontal,-10)
             .onHover {hover=$0}
             .contextMenu {
+                ShareArticleButton(ws: ws, x: item)
                 episodeMenu?.buttons(for: item, in: ws)
             }
     }
