@@ -508,7 +508,7 @@ enum InvestmentHistory {
         if let changes = item["changes"]?.array { return item.text("name") + "（" + changes.map { summary($0, record, project) }.joined(separator: "，") + "）" }
         if let multiple = item["multiple"]?.string { return item.text("name") + " " + multiple + " 倍" }
         if item["key"] == nil { return item.text("name") }
-        return InvestmentLabel.input(item.text("key"), method: record.text("method")) + " " + (item["value"]?.string ?? item["observation"]?.string.map { project.label("observation:" + $0) } ?? "没有填写")
+        return InvestmentLabel.input(item.text("key"), method: record.text("method")) + " " + (item["value"]?.string.map { InvestmentLabel.input(item.text("key"), value: $0) } ?? item["observation"]?.string.map { project.label("observation:" + $0) } ?? "没有填写")
     }
 
     private static func show(_ key: String, _ value: InvestmentValue, _ record: InvestmentRecord, _ entry: InvestmentStore.Entry) -> String {
@@ -525,7 +525,7 @@ enum InvestmentHistory {
             if key == "evidence", record.type == "link" { return project.label("evidence:" + text) }
             if key == "material" { return project.materials[text]?.title ?? "材料" }
             if key == "option" { return project.label("option:" + text) }
-            if key == "investigation" { return project.label("investigation:" + text) }
+            if key == "investigation" { return project.versions("investigation", text).last { $0.data != nil }?.text("question") ?? "调查" }
             if key == "step", record.type == "finding" {
                 let steps = project.record("investigation", record.text("investigation"))?.data?["steps"]?.array ?? []
                 return steps.first { $0.text("key") == text }?.text("question") ?? "已不在计划里"
@@ -541,7 +541,7 @@ enum InvestmentHistory {
             if key == "feed" { return "SEC " + value.text("tag") + "，" + value.text("filed") + " 申报" }
             if key == "limits" { return "\(value["rounds"]?.integer ?? 1) 轮，\(value["minutes"]?.integer ?? 0) 分钟，$" + value.text("cost") }
             if key == "sensitivity" {
-                return ["row", "column"].map { InvestmentLabel.input(value.text($0), method: record.text("method")) + " " + value.strings($0 + "s").joined(separator: "、") }.joined(separator: "，")
+                return ["row", "column"].map { side in InvestmentLabel.input(value.text(side), method: record.text("method")) + " " + value.strings(side + "s").map { InvestmentLabel.input(value.text(side), value: $0) }.joined(separator: "、") }.joined(separator: "，")
             }
             if key == "period" { return InvestmentLabel.period(value) }
             if key == "position" { return InvestmentLabel.position(value) }

@@ -488,7 +488,10 @@ struct InvestmentCalculationForm: View {
 
     private var method: String { data.text("method") }
     private var first: Int { method == "dcf" ? 1 : 0 }
-    private var parameters: [String] { InvestmentSchema.inputs(method: method, terminal: data.text("terminal")) }
+    private var parameters: [String] {
+        // A multiple of the equity value never takes net debt off.
+        InvestmentSchema.inputs(method: method, terminal: data.text("terminal")).filter { $0 != "debt" || data.text("basis") != "equity" }
+    }
     private var flows: [String] { method == "multiple" ? [] : (first...max(first, years)).map { "flow-\($0)" } }
 
     var body: some View {
@@ -540,6 +543,7 @@ struct InvestmentCalculationForm: View {
         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
             ForEach(flows + parameters.filter { $0 != "scale" }, id: \.self) { key in input(key, entry) }
         }
+        if parameters.contains("shares") { Text("股数的单位要和金额对应，例如金额用亿元，股数就用亿股。").font(.caption).foregroundStyle(Theme.muted) }
         if method != "multiple" { variations(entry) } else { scenarioList(entry) }
         InvestmentLabelled("备注") { line("备注", "note", "假设的依据、汇率和日期") }
         Theme.rule.frame(height: 1)
@@ -590,7 +594,7 @@ struct InvestmentCalculationForm: View {
 
     @ViewBuilder private func comparable(_ entry: InvestmentStore.Entry) -> some View {
         InvestmentLabelled("倍数的口径") {
-            Picker("倍数的口径", selection: text("basis")) {
+            Picker("倍数的口径", selection: Binding(get: { data.text("basis") }, set: { data = data.setting("basis", .text($0)); dropUnused() })) {
                 Text("股权价值倍数，例如市盈率、市净率").tag("equity")
                 Text("企业价值倍数，例如 EV/EBITDA").tag("enterprise")
             }.secondaryPicker().labelsHidden().fixedSize()
@@ -660,6 +664,11 @@ struct InvestmentCalculationForm: View {
     private func change(_ method: String) {
         data = data.setting("method", .text(method)).setting("terminal", method == "dcf" ? "growth" : nil).setting("basis", method == "multiple" ? "equity" : nil)
         if method == "multiple", peers.isEmpty { peers = [Peer(), Peer()] }
+        dropUnused()
+    }
+
+    /// A scenario can only change what the form still asks for.
+    private func dropUnused() {
         for index in scenarios.indices {
             for change in scenarios[index].changes.indices where !(parameters + flows).contains(scenarios[index].changes[change].key) {
                 scenarios[index].changes[change] = Change(key: parameters.last ?? "base")

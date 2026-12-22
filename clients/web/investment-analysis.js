@@ -134,7 +134,7 @@ globalThis.createInvestmentAnalysis = page => {
     if (value.changes) return `${value.name}（${value.changes.map(entry => item(type, entry, method)).join("，")}）`;
     if (value.multiple) return `${value.name} ${value.multiple} 倍`;
     if (!value.key) return value.name ?? "";
-    return `${inputName(value.key, method)} ${value.value ?? (value.observation ? page.label("observation:" + value.observation) : "没有填写")}`;
+    return `${inputName(value.key, method)} ${value.value !== undefined ? edge(value.key, value.value) : (value.observation ? page.label("observation:" + value.observation) : "没有填写")}`;
   }
 
   /** Text for a field only these records have, or null. */
@@ -142,7 +142,7 @@ globalThis.createInvestmentAnalysis = page => {
     if (Array.isArray(value) && value.some(entry => entry && typeof entry === "object")) return value.map(entry => item(type, entry, data.method)).join("；");
     if (name === "feed") return `SEC ${value.tag}，${value.filed ?? ""} 申报`;
     if (name === "limits") return `${value.rounds} 轮，${value.minutes} 分钟，$${value.cost}`;
-    if (name === "sensitivity") return ["row", "column"].map(side => `${inputName(value[side], data.method)} ${value[side + "s"].join("、")}`).join("，");
+    if (name === "sensitivity") return ["row", "column"].map(side => `${inputName(value[side], data.method)} ${value[side + "s"].map(entry => edge(value[side], entry)).join("、")}`).join("，");
     if (name === "option") return page.label("option:" + value);
     if (name === "investigation") return page.label("investigation:" + value);
     if (type === "finding" && name === "step") return page.record("investigation", data.investigation)?.data.steps.find(step => step.key === value)?.question ?? "已不在计划里";
@@ -314,6 +314,7 @@ globalThis.createInvestmentAnalysis = page => {
         <label data-method="multiple">倍数的口径${select("basis", Object.entries(words.basis), old.basis)}</label></div>
       <p class="muted" data-method="cashflow">投入填负数，收回填正数。确实没有现金流的一年填 0。</p><p class="muted" data-method="dcf">填写每年的自由现金流。确实没有的一年填 0。</p>
       <div id="inv-inputs"></div>
+      <p class="muted" data-method="dcf multiple">股数的单位要和金额对应，例如金额用亿元，股数就用亿股。</p>
       <label data-method="multiple">可比公司<textarea name="peers" rows="3" placeholder="甲公司，18.5，2026-12-20 收盘">${esc((old.peers ?? []).map(peer => [peer.name, peer.multiple, peer.note].filter(Boolean).join("，")).join("\n"))}</textarea><small>每行一家：名称，倍数，来源和日期</small></label>
       ${fixed ? '<p class="muted">情景引用了项目里的数值，请在 Mac 上修改。这里保存时保持不变。</p>' : `<label>情景<textarea name="scenarios" rows="2" placeholder="审慎：现金流系数=85，折现率=12">${esc((old.scenarios ?? []).map(scenario =>
         `${scenario.name}：${scenario.changes.map(value => `${inputName(value.key, old.method)}=${value.value ?? ""}`).join("，")}`).join("\n"))}</textarea><small>每行一个，只写改动的部分。现金流系数 100 表示不变。</small></label>`}
@@ -353,7 +354,9 @@ globalThis.createInvestmentAnalysis = page => {
     const layout = () => {
       const method = input("method"), years = Math.min(30, Math.max(0, Number(input("years")) || 0)), first = method === "dcf" ? 1 : 0;
       const flows = method === "multiple" ? [] : Array.from({ length: Math.max(first, years) - first + 1 }, (_, index) => `flow-${index + first}`);
-      return { flows, all: [...flows, ...parameters(method, input("terminal"))] };
+      // A multiple of the equity value never takes net debt off.
+      const unused = method === "multiple" && input("basis") === "equity" ? "debt" : "";
+      return { flows, all: [...flows, ...parameters(method, input("terminal")).filter(key => key !== unused)] };
     };
     const show = () => {
       const method = input("method"), { all } = layout();
@@ -378,7 +381,7 @@ globalThis.createInvestmentAnalysis = page => {
         field(side).innerHTML = [...all, "scale"].map(key => `<option value="${key}"${key === chosen ? " selected" : ""}>${esc(inputName(key, method))}</option>`).join("");
       }
     };
-    $("inv-form").addEventListener("change", event => { if (["method", "terminal", "years", "unit", "currency"].includes(event.target.name)) show(); });
+    $("inv-form").addEventListener("change", event => { if (["method", "terminal", "basis", "years", "unit", "currency"].includes(event.target.name)) show(); });
     show();
   }
 
