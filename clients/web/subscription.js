@@ -3065,9 +3065,9 @@ function adoptCapabilities(caps) {
   return true;
 }
 
-function download(bytes, name) {
+function download(bytes, name, type = "application/zip") {
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
+  link.href = URL.createObjectURL(new Blob([bytes], { type }));
   link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 60000);

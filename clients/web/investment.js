@@ -831,7 +831,7 @@ globalThis.createInvestment = host => {
     <label class="inv-flag"><input type="checkbox" name="export"${exported ? " checked" : ""}><span>允许导出正文</span></label></fieldset>${reviews.audience(viewers)}`;
   const defaultModel = info => host.capabilities().service === "team" && info.kind === "enterprise" ? "none" : "external";
   const consent = info => info.kind === "enterprise" && host.capabilities().service === "team"
-    ? "项目的全部参与人都能看到这一版，以后加入的人也能看到。你离开团队后，材料仍会保留，由项目负责人撤回。私人批注不会带入。"
+    ? (reviews.capable() ? "不限定时，" : "") + "项目的全部参与人都能看到这一版，以后加入的人也能看到。你离开团队后，材料仍会保留，由项目负责人撤回。私人批注不会带入。"
     : "只有你能看到这个项目。私人批注不会带入。";
 
   // Questions to start a project with. The same text as contracts/schemas/investment/questions.json. A test compares the two.

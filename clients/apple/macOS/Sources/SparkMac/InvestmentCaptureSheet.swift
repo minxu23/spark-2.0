@@ -98,7 +98,7 @@ struct InvestmentCaptureSheet: View {
     private var audience: String {
         guard let entry, let remote = entry.remote else { return "只有你能看到这个本机项目。" }
         let sent = "正文会从这台 Mac 发送到 " + remote.place + "。"
-        return sent + (entry.shared ? "项目的参与人都能看到，包括以后加入的人。你离开 Team 后，它仍会留在项目里，由负责人撤回。" : "只有你能看到这个项目。")
+        return sent + (entry.shared ? (entry.reviews ? "不限定时，" : "") + "项目的参与人都能看到，包括以后加入的人。你离开 Team 后，它仍会留在项目里，由负责人撤回。" : "只有你能看到这个项目。")
     }
 
     private var ready: Bool {

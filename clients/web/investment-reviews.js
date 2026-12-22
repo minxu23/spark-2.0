@@ -79,7 +79,7 @@ globalThis.createInvestmentReviews = page => {
   function renderPoint(point, opinion, index, plain = false) {
     const cited = (point.evidence ?? []).map(id => record("evidence", id) ? page.quoteLink(record("evidence", id)) : '<span class="muted">证据已删除</span>');
     if (point.material) cited.push(page.readable(point.material) ? button(title(point.material), "inv-point", `${opinion.id}|${index}`, "inv-link") : `<span class="muted">${gone()}</span>`);
-    return `<p class="inv-prose">${plain ? "" : `<span class="muted">${esc(word("point", point.kind))}</span>　`}${esc(point.text)}</p>${cited.length ? `<p>${cited.join(" ")}</p>` : ""}`;
+    return `<p class="inv-prose">${plain ? "" : `<span class="muted">${esc(word("point", point.kind))}</span>　`}${esc(point.text)}</p>${cited.length ? `<p class="inv-cited"><span class="muted">依据</span>${cited.join(" ")}</p>` : ""}`;
   }
 
   function renderOpinion(opinion, replies, answering) {
@@ -199,7 +199,7 @@ globalThis.createInvestmentReviews = page => {
   }
 
   /** The memo as sections of plain text, for the page and for a Markdown file. The Mac client uses the same headings. */
-  function memoSections(memo) {
+  function memoSections(memo, person = page.person) {
     const parts = project().memos?.[memo.id], { data } = memo, result = [];
     const add = (name, lines, empty = "") => { const kept = lines.filter(Boolean); if (kept.length || empty) result.push([name, kept.length ? kept : [empty]]); };
     const kept = name => (parts?.[name] ?? []).map(([type, id, rev]) => versions(type, id).find(item => item.rev === rev)).filter(item => item?.data);
@@ -232,14 +232,16 @@ globalThis.createInvestmentReviews = page => {
   function showMemo(id) {
     const memo = record("memo", id);
     page.modal(memo.data.title, `<p class="muted">${esc(`${page.moment(memo.at)} · ${person(memo.author)}`)}。内容来自提交那一刻的记录，后来的修改不会改变它。</p>
-      ${memoSections(memo).map(([name, lines]) => `<h3>${esc(name)}</h3>${lines.map(line => `<p class="inv-prose">${esc(line)}</p>`).join("")}`).join("")}
+      <div class="inv-memo">${memoSections(memo).map(([name, lines]) => `<h3>${esc(name)}</h3>${lines.map(line => `<p class="inv-prose">${esc(line)}</p>`).join("")}`).join("")}</div>
       <div class="actions">${button("存为 Markdown", "inv-memo-save", id)}</div>`);
   }
 
   function saveMemo(id) {
+    // Others read the file, so「我」would not tell them who wrote it.
+    const person = member => project().members.find(item => item.member === member)?.name || page.person(member).replace(/^我$/, `成员 ${member.slice(0, 6)}`);
     const memo = record("memo", id), head = `# ${memo.data.title}\n\n${project().info.data.name}　·　${person(memo.author)}　·　${page.moment(memo.at)}`;
-    const text = [head, ...memoSections(memo).map(([name, lines]) => `## ${name}\n\n${lines.map(line => "- " + line.replaceAll("\n", "\n  ")).join("\n")}`)].join("\n\n") + "\n";
-    page.download(new TextEncoder().encode(text), memo.data.title.replaceAll(/[\\/:]/g, "_") + ".md");
+    const text = [head, ...memoSections(memo, person).map(([name, lines]) => `## ${name}\n\n${lines.map(line => "- " + line.replaceAll("\n", "\n  ")).join("\n")}`)].join("\n\n") + "\n";
+    page.download(new TextEncoder().encode(text), memo.data.title.replaceAll(/[\\/:]/g, "_") + ".md", "text/markdown;charset=utf-8");
   }
 
   // Who sees a material. The lead and the person who put it in always do.

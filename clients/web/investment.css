@@ -71,3 +71,6 @@ dialog:has(#inv-conflict table) { width: min(46rem, calc(100% - 2rem)); }
 .inv-reply p { margin-block: .2rem; }
 #inv-points { display: grid; gap: .7rem; }
 #inv-form details > summary { cursor: pointer; }
+.inv-memo h3 { margin: 1.2rem 0 .3rem; }
+.inv-memo p { margin-block: .3rem; }
+.inv-cited { display: flex; align-items: baseline; flex-wrap: wrap; gap: .2rem .6rem; font-size: .92rem; }

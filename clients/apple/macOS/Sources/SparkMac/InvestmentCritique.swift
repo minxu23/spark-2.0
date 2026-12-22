@@ -171,6 +171,12 @@ enum InvestmentMemoText {
     }
 
     static func markdown(_ entry: InvestmentStore.Entry, _ memo: InvestmentRecord) -> String {
+        var entry = entry
+        // Others read the file, so「我」would not tell them who wrote it.
+        if let remote = entry.remote {
+            let name = remote.participants.first { $0.member == entry.me }?.name ?? ""
+            entry.members[entry.me] = name.isEmpty ? "成员 " + entry.me.prefix(8) : name
+        }
         let head = "# " + memo.text("title") + "\n\n" + entry.project.info.name + "　·　" + entry.name(memo.author) + "　·　"
             + InvestmentClock.day(memo.at, in: entry.project.info.zone)
         return ([head] + sections(entry, memo).map { section in
