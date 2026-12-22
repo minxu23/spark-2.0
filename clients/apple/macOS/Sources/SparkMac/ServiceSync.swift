@@ -36,12 +36,12 @@ import Foundation
 
         init(_ article: Article) {
             id = article.id
-            title = Self.withoutReadingNotes(article.title)
-            body = Self.withoutReadingNotes(article.sections.joined(separator:"\n\n"))
+            title = Self.publicText(article.title)
+            body = Self.publicText(article.sections.joined(separator:"\n\n"))
         }
 
         // The legacy library embeds reading notes in the Markdown that supplies sections.
-        private static func withoutReadingNotes(_ text: String) -> String {
+        static func publicText(_ text: String) -> String {
             guard ["[^note-","==","读后感","以前的划线","备注","服务同步附件"].contains(where:text.contains) else {
                 return text
             }
@@ -67,7 +67,7 @@ import Foundation
             return result as String
         }
 
-        private static let code = try! NSRegularExpression(
+        static let code = try! NSRegularExpression(
             pattern:#"(?m)^ {0,3}(\x60{3,})[^\x60\n]*\n[\s\S]*?^ {0,3}\1\x60*[ \t]*$|^ {0,3}(~{3,})[^\n]*\n[\s\S]*?^ {0,3}\2~*[ \t]*$|(\x60+)[^\n]*?\3"#
         )
         private static let personal = try! NSRegularExpression(
@@ -303,6 +303,9 @@ import Foundation
         return SavedDownload(path:path,attachmentFolder:folder)
     }
 
+    /// Whether this article already has a copy at this service.
+    func hasSent(_ id: String) -> Bool { (book[digest([account,id])]?.revision ?? 0) > 0 }
+
     func send(_ article:Article) async throws -> ServiceConnection.Revision {
         try await send(Outgoing(article),attachments:.empty)
     }
@@ -341,7 +344,7 @@ import Foundation
                 }
                 let selected = Dictionary(uniqueKeysWithValues:attachments.items.map { ($0.id,$0.sha256) })
                 guard previous.items.allSatisfy({ selected[$0.id] == $0.sha256 }) else {
-                    throw LibraryWriter.Failure("此次发送会移除或替换远端现有附件。请补齐原附件，或在预览中确认替换。")
+                    throw LibraryWriter.Failure("这次的图片或附件和以前发过的不同。请在预览中勾选「替换以前发过的图片和附件」后再发送。")
                 }
             }
             // At base + 1 the put can only replay its original request or fail the revision check.

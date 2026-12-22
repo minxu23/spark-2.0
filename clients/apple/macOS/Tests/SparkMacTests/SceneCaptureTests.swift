@@ -943,7 +943,7 @@ import WebKit
             try await requireVisible("电力观测记录", in: window)
             try await requireVisible("发送副本", in: window, scrollIfNeeded: true)
             try await pressSceneControl(["service.search.send-copy", "发送副本…"], in: window)
-            try await requireVisible("选择附件", in: window)
+            try await requireVisible("添加其他文件", in: window)
             try await requireVisible(matches[0].title, in: window)
             try await run.capture(id, window, "发送预览", "本机正文发送预览。没有选附件或发送。")
             try await press("返回", in: window)
