@@ -281,6 +281,9 @@ struct InvestmentTests {
         #expect(project.evaluate(condition).window.map(\.state) == [.restricted] && project.evaluate(condition).window.first?.value == nil)
         project.told = InvestmentTold(rounds: [:], locked: ["o1"])
         #expect(project.isLocked(figure) && project.evaluate(condition).window.map(\.state) == [.withdrawn])
+        // A valuation arrives without its result when this person may not see a figure in it. It isn't out of date.
+        let valuation = InvestmentRecord(type: "calculation", id: "v1", rev: 1, at: 1, author: "m1", seq: 4, data: ["name": "估值", "method": "cashflow"])
+        #expect(project.isSealed(valuation) && !project.isOutdated(valuation))
     }
 
     @Test func twoDevicesKeepBothVersions() throws {

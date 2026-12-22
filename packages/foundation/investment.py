@@ -572,7 +572,8 @@ def write(c, me, data, now, mode):
         first = [item for item in records if item["type"] == "opinion" and is_first(target, item)]
         for item in first:
             emit(c, me, "investment_opinion", fingerprint(row["id"] + round_of(target, item)), at=now)
-        if len(first) < len(records) or used:
+        # One write with both would name the author of the sealed opinion, so the entry above stands for all of it.
+        if not first and (records or used):
             emit(c, me, "investment_write", fingerprint(row["id"]), at=now)
         view = View(target, me, now)
         records = [item for item in records if item["type"] != "signal" or view.record(item)]

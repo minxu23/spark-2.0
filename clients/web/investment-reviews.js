@@ -92,7 +92,7 @@ globalThis.createInvestmentReviews = page => {
       // The passage of that moment, not the one the evidence points at now.
       const link = page.readable(evidence.data.material) ? button(title(evidence.data.material), "inv-cited", `${id}|${evidence.rev}`, "inv-link") : `<span class="muted">${known ? "材料已撤回" : unseen}</span>`;
       const materials = record("round", opinion.data.round)?.data.materials ?? [];
-      return link + [changed, known && !opinion.data.to && !materials.includes(evidence.data.material) && "不在本轮材料内"].filter(Boolean).map(text => ` <span class="muted">（${text}）</span>`).join("");
+      return link + [changed, known && !opinion.data.to && materials.length && !materials.includes(evidence.data.material) && "不在本轮材料内"].filter(Boolean).map(text => ` <span class="muted">（${text}）</span>`).join("");
     });
     if (point.material) cited.push(page.readable(point.material) ? button(title(point.material), "inv-point", `${opinion.id}|${index}`, "inv-link") : `<span class="muted">${gone()}</span>`);
     return `<p class="inv-prose">${plain ? "" : `<span class="muted">${esc(word("point", point.kind))}</span>　`}${esc(point.text)}</p>${cited.length ? `<p class="inv-cited"><span class="muted">依据</span>${cited.join(" ")}</p>` : ""}`;

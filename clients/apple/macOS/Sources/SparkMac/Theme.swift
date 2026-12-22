@@ -25,6 +25,8 @@ enum Theme {
     static let onControl = adaptive(0xFFFFFF, 0x202227)
     @MainActor static var soft: Color { adaptive(PaletteSelection.app.value.soft, 0x363A40) }
     @MainActor static var rule: Color { adaptive(PaletteSelection.app.value.rule, 0x40444B) }
+    /// The edge of a text box. On a dark card it has to stand out more than a rule.
+    @MainActor static var field: Color { adaptive(PaletteSelection.app.value.rule, 0x676D77) }
     @MainActor static var selection: Color { adaptive(PaletteSelection.app.value.selection, 0x363A40) }
     static let gold = adaptive(0x914B29, 0xF3B48C)
     static let mark = adaptive(0xF4DFAD, 0x63512D)

@@ -169,7 +169,7 @@ private struct InvestmentPointView: View {
         let project = context.project, now = project.record("evidence", evidence.id), material = evidence.text("material")
         let changed = now == nil ? "引用后已删除" : now?.data?["material"] == evidence.data?["material"] && now?.data?["position"] == evidence.data?["position"] ? "" : "引用后改过"
         let materials = project.record("round", opinion.text("round"))?.data?.strings("materials") ?? []
-        let outside = !plain && project.materials[material] != nil && !materials.contains(material)
+        let outside = !plain && !materials.isEmpty && project.materials[material] != nil && !materials.contains(material)
         return [changed, outside ? "不在本轮材料内" : ""].filter { !$0.isEmpty }
     }
 
@@ -237,7 +237,7 @@ struct InvestmentRoundForm: View {
             Text("问题、材料、评审人和截止日期在发起后不能修改，只能取消重来。").foregroundStyle(Theme.muted)
             InvestmentLabelled("请大家回答的问题") {
                 TextEditor(text: $question).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 60).padding(4)
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("请大家回答的问题")
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.field)).accessibilityLabel("请大家回答的问题")
             }
             InvestmentLabelled("评审人和角色") {
                 ForEach(entry.members.sorted { $0.value < $1.value }, id: \.key) { member in
@@ -376,7 +376,7 @@ struct InvestmentOpinionForm: View {
                                 if rows.count > 1 { Button("去掉") { rows.removeAll { $0.id == row.id } }.buttonStyle(.link).foregroundStyle(Theme.accent) }
                             }
                             TextEditor(text: $row.text).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 54).padding(4)
-                                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel(InvestmentLabel.value("point", row.kind))
+                                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.field)).accessibilityLabel(InvestmentLabel.value("point", row.kind))
                             InvestmentEvidencePicker(project: entry.project, chosen: $row.evidence)
                         }.padding(12).background(Theme.soft, in: .rect(cornerRadius: 8))
                     }
@@ -464,7 +464,7 @@ struct InvestmentReplyForm: View {
                 }
                 InvestmentLabelled("说明") {
                     TextEditor(text: $text).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 70).padding(4)
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("说明")
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.field)).accessibilityLabel("说明")
                 }
                 InvestmentEvidencePicker(project: entry.project, chosen: $evidence)
                 Text("回应必须引用至少一条证据。保存后不能修改，原来的意见也会保留。").font(.caption).foregroundStyle(Theme.muted)
@@ -650,6 +650,7 @@ struct InvestmentMemoSheet: View {
             }
             .confirmationDialog(copying ? "复制全文？" : "存为文件？", isPresented: $confirming) {
                 Button(copying ? "复制" : "选择位置…") { Task { await export() } }
+                Button("取消", role: .cancel) {}
             } message: { Text("内容会离开 Spark，之后撤回材料或收回权限都影响不到它。请只发给可以看到这些内容的人。") }
             Text("内容来自提交那一刻的记录，后来的修改不会改变它。").font(.caption).foregroundStyle(Theme.muted)
             InvestmentMemoBody(entry: entry, memo: memo)

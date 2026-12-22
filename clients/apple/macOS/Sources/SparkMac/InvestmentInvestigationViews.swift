@@ -179,7 +179,7 @@ struct InvestmentPlanSheet: View {
             InvestmentFrame(record == nil ? "新建调查" : "编辑调查计划", width: 720, error: error) {
                 InvestmentLabelled("要调查的问题") {
                     TextEditor(text: $question).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 48, maxHeight: 90).padding(4)
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("要调查的问题")
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.field)).accessibilityLabel("要调查的问题")
                 }
                 Text("使用的模型　" + target.description).fontWeight(.medium)
                 if target.model.isEmpty { Text("还没有设置模型。请到「我的」的「助手与模型」里，为「深度研究与报告」选择模型。").foregroundStyle(Theme.gold) }

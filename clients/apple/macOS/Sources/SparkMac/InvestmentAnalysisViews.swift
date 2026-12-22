@@ -360,7 +360,7 @@ struct InvestmentCalculations: View {
                     Spacer()
                     InvestmentRecordMenu(context: context, record: item)
                 }
-                if project.isSealed(item) { Text("材料已撤回，用到它的结果不再显示。").foregroundStyle(Theme.muted) }
+                if project.isSealed(item) { Text(project.gone + "，用到它的结果不再显示。").foregroundStyle(Theme.muted) }
                 else if let result = item.data?["result"] { InvestmentResult(data: item.data ?? .null, result: result) }
                 if project.isOutdated(item) || project.isSealed(item) {
                     HStack {

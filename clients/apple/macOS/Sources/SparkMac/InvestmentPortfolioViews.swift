@@ -41,6 +41,7 @@ struct InvestmentPortfolioPage: View {
         }
         .confirmationDialog("删除这项持仓？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { item in
             Button("删除「" + item.name + "」", role: .destructive) { remove(item) }
+            Button("取消", role: .cancel) {}
         } message: { _ in Text("删除后不能在 Spark 里恢复。") }
         .sheet(item: $editing) { item in InvestmentHoldingForm(store: store, holding: item) }
         .sheet(isPresented: $settings) { InvestmentPortfolioForm(store: store) }

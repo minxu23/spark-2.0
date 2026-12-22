@@ -755,7 +755,8 @@ class Reviews(Base, unittest.TestCase):
     def test_the_audit_log_keeps_a_sealed_round_closed(self):
         self.write(self.lead, self.project, self.round())
         self.write(self.peer, self.project, self.opinion("p1", "finance", "甲", state="draft"))
-        self.write(self.peer, self.project, self.opinion("p1", "finance", "甲", base=1))
+        self.write(self.peer, self.project, self.opinion("p1", "finance", "甲", base=1),
+                   ("task", "k9", 0, dict(question="核对口径", owner=self.peer_id, blocking=False, state="open")))
         actors = lambda: [item["actor"] for item in self.owner("audit")["events"] if item["action"] == "investment_opinion"]
         self.assertEqual(actors(), ["", ""])
         self.assertNotIn(self.peer_id, [item["actor"] for item in self.owner("audit")["events"] if item["action"] == "investment_write"])

@@ -130,7 +130,7 @@ enum InvestmentMemoText {
             round.text("question") + "：" + round.text("cancelled") + "。取消前有 \(project.state(of: round, at: memo.at).submitted) 人提交过意见，内容没有公开。"
         })
         let cited = parts.dissent.filter { !hidden.contains($0.id) && !project.isMuted($0) }
-        let used = Set((cited + parts.replies).flatMap { item in (item.data?["points"]?.array ?? []).flatMap { sources($0, item, project) } }.map { $0.text("material") })
+        let used = Set((cited + parts.replies.filter { reply in cited.contains { $0.id == reply.text("to") } }).flatMap { item in (item.data?["points"]?.array ?? []).flatMap { sources($0, item, project) } }.map { $0.text("material") })
         add("引用的材料", project.materials.values.filter { used.contains($0.id) && project.isReadable($0.id) }.sorted { ($0.title, $0.id) < ($1.title, $1.id) }.map { item in
             [item.title, item.published.isEmpty ? "" : "发布于 " + item.published.prefix(10), "放入于 " + InvestmentClock.day(item.added, in: project.info.zone),
              "版本 " + item.digest.prefix(8), item.origin].filter { !$0.isEmpty }.joined(separator: "　")
