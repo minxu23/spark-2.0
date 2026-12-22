@@ -242,6 +242,36 @@ struct InvestmentStoreTests {
             f.workspace.go(.today)
             try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 1260, height: 820), folder, "\(choice.title)-今天")
         }
+        try await f.store.track(id, source: "gone", name: "行业新闻", keywords: ["云川"], enabled: true)
+        try await f.store.write(id, [.init("suggestion", "g1", [
+            "proposal": ["type": "thesis", "statement": "降价会持续压低毛利率"], "material": "m1", "state": "pending", "model": "模拟模型", "cost": "$0.002",
+            "position": #require(InvestmentPassage.locate("上年同期为 41%", in: material.text))
+        ])])
+        for choice in AppPalette.allCases {
+            PaletteSelection.app.value = choice
+            for tab in [InvestmentTab.overview, .judgement, .reports] {
+                f.store.tabs[id] = tab
+                f.workspace.open(project: id, fresh: true)
+                try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 1260, height: 1000), folder, "\(choice.title)-深色-\(tab.rawValue)", dark: true)
+            }
+        }
+        PaletteSelection.app.value = palette
+        let project = try #require(f.store.entry(id)?.project)
+        let sheets: [(String, InvestmentSheet)] = [
+            ("判断", .form(.init(type: "thesis", record: project.record("thesis", "t1")))), ("数值", .form(.init(type: "observation", record: project.record("observation", "q3")))),
+            ("条件", .form(.init(type: "condition", record: project.record("condition", "c1")))), ("处理提醒", .review(try #require(project.openSignals.first))),
+            ("修改历史", .history("", "")), ("决策复盘", .snapshot(try #require(project.record("decision", "d1")))), ("项目信息", .info), ("手工录入", .manual),
+            ("引文", .quote(try #require(project.record("evidence", "e1")))), ("撤回", .withdraw(try #require(project.materials["m1"]))), ("跟踪来源", .track(project.tracks["gone"])),
+            ("模型建议", .suggest)
+        ]
+        for (name, sheet) in sheets {
+            for dark in [false, true] {
+                try await ShelfTests().capture(InvestmentSheetView(workspace: f.workspace, project: id, sheet: sheet) { _ in }.environment(prefs),
+                                               CGSize(width: 680, height: 660), folder, "表单-\(name)" + (dark ? "-深色" : ""), dark: dark)
+            }
+        }
+        try await ShelfTests().capture(InvestmentInfoForm(store: f.store, entry: nil) { _ in }.environment(prefs), CGSize(width: 520, height: 660), folder, "表单-新建项目")
+        try await ShelfTests().capture(InvestmentProfile(workspace: f.workspace).padding(30).environment(prefs), CGSize(width: 740, height: 500), folder, "我的-研究项目")
         let capture = InvestmentCapture(articles: [article], part: 0, quote: "上年同期为 41%")
         try await ShelfTests().capture(InvestmentCaptureSheet(workspace: f.workspace, capture: capture).environment(prefs), CGSize(width: 600, height: 660), folder, "加入研究项目")
         f.store.tabs[id] = .judgement
