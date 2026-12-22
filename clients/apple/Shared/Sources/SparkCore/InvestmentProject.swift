@@ -565,7 +565,8 @@ public struct InvestmentProject: Sendable {
                 continue
             }
             let periods = InvestmentValue.list(result.window.map { .text($0.period) })
-            let corrected = signals.contains {
+            // Losing a source is not a correction by the company.
+            let corrected = !result.window.contains { $0.state == .withdrawn } && signals.contains {
                 $0.text("result") == InvestmentOutcome.triggered.rawValue && $0.data?["ruleRev"] == .int(ruleRev)
                     && $0.data?["periods"] == periods
             }
