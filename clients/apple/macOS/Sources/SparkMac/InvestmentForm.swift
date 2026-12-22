@@ -242,6 +242,14 @@ struct InvestmentPeriodField: View {
         value = Self.make(kind, min(max(year ?? value["year"]?.integer ?? 2026, 1900), 2200), min(n ?? value["n"]?.integer ?? 1, Self.sizes[kind] ?? 4))
     }
 
+    private func part(_ n: Int) -> String {
+        switch value.text("type") {
+        case "half": n == 1 ? "上半年" : "下半年"
+        case "month": "\(n) 月"
+        default: "第 \(n) 季度"
+        }
+    }
+
     var body: some View {
         HStack {
             Picker("期间类型", selection: Binding(get: { value.text("type") }, set: { set($0) })) {
@@ -251,7 +259,7 @@ struct InvestmentPeriodField: View {
                 .textFieldStyle(.roundedBorder).frame(width: 64)
             if value.text("type") != "year" {
                 Picker("第几期", selection: Binding(get: { value["n"]?.integer ?? 1 }, set: { set(n: $0) })) {
-                    ForEach(1...(Self.sizes[value.text("type")] ?? 4), id: \.self) { Text("第 \($0) 期").tag($0) }
+                    ForEach(1...(Self.sizes[value.text("type")] ?? 4), id: \.self) { Text(part($0)).tag($0) }
                 }.secondaryPicker().labelsHidden().fixedSize()
             }
             Text("截至").foregroundStyle(Theme.muted)
@@ -371,6 +379,8 @@ struct InvestmentForm: View {
         .background(Theme.paper).foregroundStyle(Theme.ink)
         .interactiveDismissDisabled()
         .onAppear(perform: begin)
+        // The message was about what has just been changed.
+        .onChange(of: draft) { error = "" }
     }
 
     private func begin() {

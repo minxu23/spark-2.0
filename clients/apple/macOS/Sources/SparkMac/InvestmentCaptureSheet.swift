@@ -72,16 +72,19 @@ struct InvestmentCaptureSheet: View {
         }
         .task(id: source) { await freeze() }
         .onChange(of: project) {
-            target = ""
+            pickOnlyThesis()
             cited = []
             model = entry?.defaultModel ?? store.defaultModel
         }
-        .onChange(of: purpose) { target = "" }
-        .sheet(item: $adding, onDismiss: {
-            // The new judgement is what the passage was picked for.
-            if target.isEmpty, let added = entry?.project.current("thesis"), added.count == 1 { target = added[0].id }
-        }) { InvestmentForm(store: store, project: project, request: $0) }
+        .onChange(of: purpose) { pickOnlyThesis() }
+        .sheet(item: $adding, onDismiss: pickOnlyThesis) { InvestmentForm(store: store, project: project, request: $0) }
         .sheet(isPresented: $creating) { InvestmentInfoForm(store: store, entry: nil) { project = $0 } }
+    }
+
+    /// With one judgement in the project there is nothing to choose.
+    private func pickOnlyThesis() {
+        let theses = entry?.project.current("thesis") ?? []
+        target = [.supports, .opposes].contains(purpose) && theses.count == 1 ? theses[0].id : ""
     }
 
     private var targets: [InvestmentStore.Entry] { store.active.filter(\.editable) }
