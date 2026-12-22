@@ -175,6 +175,7 @@ class Handler(BaseHTTPRequestHandler):
         assets = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
                   "/subscription.js": ("subscription.js", "text/javascript"),
                   "/subscription.css": ("subscription.css", "text/css"),
+                  "/investment-analysis.js": ("investment-analysis.js", "text/javascript"),
                   "/investment.js": ("investment.js", "text/javascript"),
                   "/investment.css": ("investment.css", "text/css")}
         asset = assets.get(self.path.partition("?")[0])

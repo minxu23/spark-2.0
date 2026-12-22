@@ -56,3 +56,6 @@ dialog:has(#inv-conflict table) { width: min(46rem, calc(100% - 2rem)); }
   .inv-line > .actions { margin-inline-start: 0; }
 }
 .reading-list > h2 { padding: .8rem .9rem .5rem; }
+.inv-alert { color: var(--danger); }
+.inv-scroll td small { color: var(--muted); }
+.inv-item > details > summary { cursor: pointer; }

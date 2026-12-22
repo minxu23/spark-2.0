@@ -46,7 +46,7 @@ class CloudPackage(unittest.TestCase):
 
     def test_package_holds_the_service_and_the_web_client_only(self):
         files = json.loads((self.unpacked / "manifest.json").read_text())["files"]
-        for name in ("index.html", "subscription.js", "subscription.css", "investment.js", "investment.css"):
+        for name in ("index.html", "subscription.js", "subscription.css", "investment-analysis.js", "investment.js", "investment.css"):
             packaged = self.unpacked / "runtime/clients/web" / name
             self.assertEqual(packaged.read_bytes(), (PROJECT / "clients/web" / name).read_bytes())
         modules = {p.name for p in (PROJECT / "packages/foundation").glob("*.py")}
