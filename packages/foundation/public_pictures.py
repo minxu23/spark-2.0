@@ -1,0 +1,138 @@
+"""Copy a private attachment for publication without its metadata.
+
+Photos can carry a location, device names, comments and an embedded original. Only the parts that
+draw the picture are copied. Unknown or damaged files are refused.
+"""
+import base64
+import hashlib
+import struct
+
+from .workspace import Problem, require
+
+LIMIT = 9
+PNG = b"\x89PNG\r\n\x1a\n"
+PNG_CHUNKS = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"iCCP", b"cICP",
+              b"sBIT", b"bKGD", b"pHYs", b"acTL", b"fcTL", b"fdAT"}
+WEBP_CHUNKS = {b"VP8 ", b"VP8L", b"VP8X", b"ALPH", b"ANIM", b"ANMF", b"ICCP"}
+
+
+def media_type(raw):
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if raw.startswith(PNG):
+        return "image/png"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "image/webp"
+    return ""
+
+
+def orientation(exif):
+    """A phone photo is often stored sideways. Keep that one number from the discarded block."""
+    try:
+        order = {b"II": "<", b"MM": ">"}[exif[:2]]
+        start = struct.unpack_from(order + "I", exif, 4)[0]
+        for index in range(struct.unpack_from(order + "H", exif, start)[0]):
+            tag, _, _, value = struct.unpack_from(order + "HHIH", exif, start + 2 + index*12)
+            if tag == 0x112:
+                return value if 2 <= value <= 8 else 0
+    except (KeyError, struct.error):
+        pass
+    return 0
+
+
+def jpeg(raw):
+    out, at, turned = [], 2, 0
+    while True:
+        require(raw[at] == 0xff)
+        while raw[at] == 0xff:
+            at += 1
+        marker = raw[at]
+        at += 1
+        if marker == 0xd9:
+            break
+        size = struct.unpack_from(">H", raw, at)[0]
+        require(size >= 2 and at + size <= len(raw))
+        body = raw[at+2:at+size]
+        at += size
+        if marker == 0xe1 and body.startswith(b"Exif\0\0"):
+            turned = turned or orientation(body[6:])
+        keep = not (0xe0 <= marker <= 0xef or marker == 0xfe)
+        keep |= marker == 0xe0 and body.startswith(b"JFIF\0") and len(body) == 14
+        keep |= marker == 0xe2 and body.startswith(b"ICC_PROFILE\0")
+        keep |= marker == 0xee and body.startswith(b"Adobe")
+        if keep:
+            out.append(bytes((0xff, marker)) + struct.pack(">H", size) + body)
+        if marker == 0xda:
+            start = at
+            while True:
+                at = raw.index(b"\xff", at)
+                if raw[at+1] == 0xff:
+                    at += 1
+                elif raw[at+1] == 0 or 0xd0 <= raw[at+1] <= 0xd7:
+                    at += 2
+                else:
+                    break
+            out.append(raw[start:at])
+    require(any(part[1] == 0xda for part in out if part[:1] == b"\xff"))
+    head = b"\xff\xd8"
+    if turned:
+        tiff = b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01" + struct.pack(">HHI", turned, 0, 0)
+        head += b"\xff\xe1" + struct.pack(">H", len(tiff) + 2) + tiff
+    return head + b"".join(out) + b"\xff\xd9"
+
+
+def png(raw):
+    out, at = [PNG], 8
+    while True:
+        size, name = struct.unpack_from(">I4s", raw, at)
+        end = at + 12 + size
+        require(end <= len(raw))
+        if name in PNG_CHUNKS:
+            out.append(raw[at:end])
+        at = end
+        if name == b"IEND":
+            return b"".join(out)
+
+
+def webp(raw):
+    end = 8 + struct.unpack_from("<I", raw, 4)[0]
+    require(end <= len(raw))
+    out, at = [], 12
+    while at < end:
+        name, size = struct.unpack_from("<4sI", raw, at)
+        body = raw[at+8:at+8+size]
+        require(len(body) == size)
+        if name == b"VP8X":
+            # Clear the flags that announce the removed EXIF and XMP blocks.
+            body = bytes((body[0] & ~0x0c,)) + body[1:]
+        if name in WEBP_CHUNKS:
+            out.append(struct.pack("<4sI", name, size) + body + b"\0" * (size % 2))
+        at += 8 + size + size % 2
+    content = b"WEBP" + b"".join(out)
+    require(out)
+    return b"RIFF" + struct.pack("<I", len(content)) + content
+
+
+def clean(raw):
+    kind = media_type(raw)
+    require(kind, 415, "unsupported_picture")
+    try:
+        return kind, {"image/jpeg": jpeg, "image/png": png, "image/webp": webp}[kind](raw)
+    except (IndexError, ValueError, struct.error, Problem):
+        require(False, 415, "unsupported_picture")
+
+
+def available(c, doc):
+    return [dict(name=row["name"], type=media_type(row["body"]), bytes=len(row["body"])) for row in c.execute(
+        "SELECT name,body FROM assets WHERE doc=? ORDER BY name", (doc,)) if media_type(row["body"])]
+
+
+def load(c, doc, name):
+    row = c.execute("SELECT body,digest FROM assets WHERE doc=? AND name=?", (doc, name)).fetchone()
+    require(row, 404, "picture_not_found")
+    require(hashlib.sha256(row["body"]).hexdigest() == row["digest"], 500, "attachment_corrupt")
+    return clean(row["body"])
+
+
+def encoded(kind, raw):
+    return dict(type=kind, data=base64.b64encode(raw).decode())

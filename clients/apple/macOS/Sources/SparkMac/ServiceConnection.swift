@@ -21,6 +21,16 @@ struct ServiceConnection: Sendable {
         var accountSelfService: Bool? = nil
         var publicationHistory: Bool? = nil
         var canPublish: Bool { service == "cloud" && !paired && ["owner","member"].contains(role) && publicationHistory == true }
+        var publicSources: Bool? = nil
+        var publicManage: Bool? = nil
+        /// Services released before the public directory omit these fields, so missing means off.
+        var canUsePublicSources: Bool { canShare && publicSources == true }
+        var publicationPictures: Bool? = nil
+        var publicMarks: Bool? = nil
+        private var canShare: Bool { canPublish && (deletionState == nil || deletionState == "active") }
+        var canPublishPictures: Bool { canUsePublicSources && publicationPictures == true }
+        var canUsePublicMarks: Bool { canShare && publicMarks == true }
+        var canManagePublicSources: Bool { canUsePublicSources && publicManage == true && role == "owner" }
         var deletionState: String? = nil
         var deletionDueAt: Int? = nil
         var canManageAccount: Bool {
@@ -170,6 +180,8 @@ struct ServiceConnection: Sendable {
     struct Credential: Decodable, Sendable { let token: String }
     struct Failure: LocalizedError {
         let code: Int
+        /// The service's machine-readable reason. Compare it with known values only, and never display it.
+        var reason: String? = nil
         var errorDescription: String? {
             switch code {
             case 401,403: "凭据已失效或权限不足，请重新连接。"
@@ -223,7 +235,8 @@ struct ServiceConnection: Sendable {
         let (bytes,response) = try await transport(request)
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            throw Failure(code:(response as? HTTPURLResponse)?.statusCode ?? 0)
+            let reason = bytes.count <= 4096 ? try? JSONDecoder().decode([String:String].self,from:bytes)["error"] : nil
+            throw Failure(code:(response as? HTTPURLResponse)?.statusCode ?? 0,reason:reason)
         }
         guard bytes.count < 64 * 1024 * 1024 else { throw Failure(code:413) }
         return try JSONDecoder().decode(T.self,from:bytes)

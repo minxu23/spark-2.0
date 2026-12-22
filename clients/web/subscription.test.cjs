@@ -40,6 +40,8 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
   window.HTMLElement.prototype.getBoundingClientRect = function () { return { top: 0, bottom: 0 }; };
   const timers = new Map();
   let timerId = 0;
+  const blobs = new Set();
+  let blobId = 0;
   class FormData {
     constructor(form) { this.form = form; }
     get(name) { return this.form.querySelector(`[name="${name}"]`).value; }
@@ -63,7 +65,11 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
   vm.runInNewContext(code, {
     window, navigator: { clipboard: { writeText: async text => { copied.push(text); } } }, Date:clock, crypto: require("node:crypto").webcrypto, setInterval: () => 0, setTimeout: callback => { timers.set(++timerId, callback); return timerId; },
     clearTimeout: id => timers.delete(id), document, fetch, TextEncoder, TextDecoder, AbortSignal, AbortController, FormData,
-    matchMedia: () => ({ matches: narrow })
+    matchMedia: () => ({ matches: narrow }), atob, Blob,
+    URL: Object.assign(function () {}, {
+      createObjectURL: () => { const url = `blob:test/${++blobId}`; blobs.add(url); return url; },
+      revokeObjectURL: url => blobs.delete(url)
+    })
   });
   const settle = async () => { for (let i = 0; i < 3; i++) await new Promise(setImmediate); };
   const fire = async (el, type) => {
@@ -72,7 +78,7 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
     await settle();
   };
   return {
-    $, document, calls, copied, fire, settle,
+    $, document, calls, copied, blobs, fire, settle,
     confirmWith: callback => { confirm = callback; },
     flushTimers: async () => {
       for (const [id, callback] of [...timers]) if (timers.delete(id)) callback();
@@ -2769,4 +2775,283 @@ test("import permission polling removes selected files immediately and restores 
     assert.equal(app.$("import-file").value,"");
   }
   assert.deepEqual(callsFor(app,"put"),[]);
+});
+
+function publicFixture(overrides = {}) {
+  const snapshot = { ...fixture(), service: "cloud" };
+  const caps = { version: 1, subscriptionSources: true, service: "cloud", role: "member", paired: false, member: "me",
+    workspace: "space", publicSources: true, publicManage: false, ...overrides };
+  const source = { id: "p1", name: "公共来源", kind: "info", url: "https://fixture.invalid/feed", about: "<b>简介</b>", revision: 1,
+    active: true, followed: false, checked: 1760000000, error: "" };
+  const state = { snapshot, caps, source, posts: [], fail: null,
+    item: { id: "x", source: "p1", sourceName: "公共来源", kind: "info", title: "<img src=x>条目", url: "https://fixture.invalid/x",
+      video: "", at: 1760000000, document: "", job: "", waiting: false } };
+  const respond = (op, body) => {
+    const failure = state.fail?.(op, body);
+    if (failure) return failure;
+    if (op === "capabilities") return state.caps;
+    if (op === "public_sources") return { sources: [source], suggestions: [], ...(state.caps.publicManage ? { review: [] } : {}) };
+    if (op === "public_latest") return { items: source.followed || body.source ? [state.item] : [], next: null };
+    if (op === "public_follow") { source.followed = body.follow; return { id: body.id, followed: body.follow }; }
+    if (op === "public_collect") { snapshot.items.push({ ...snapshot.items.find(i => i.id === "news"), id: "x" }); return { item: "x" }; }
+    if (op === "shelf") return { items: [{ kind: "doc", id: "d1", title: "我的剪藏", updated: 1 }, { kind: "job", id: "j", title: "节目", updated: 1 }], next: null };
+    if (op === "publication_prepare") return { title: "我的剪藏", text: "正文 <script>x</script>", url: "https://fixture.invalid/a", notes: 2, images: 1, localPaths: false, rev: 4 };
+    if (op === "publication_publish") {
+      const post = { id: "post" + state.posts.length, created: 1760000000, withdrawn: 0, seq: state.posts.length + 1, ...body };
+      state.posts.push(post);
+      return post;
+    }
+    if (op === "publication_withdraw") { state.posts.find(p => p.id === body.id).withdrawn = 1760000001; return { id: body.id, withdrawn: 1760000001 }; }
+    if (op === "publication_history") return { items: state.posts, next: null };
+    if (op === "publication_list") return { items: state.posts.filter(p => !p.withdrawn), next: null };
+  };
+  return Object.assign(state, { app: page(snapshot, respond) });
+}
+const sent = (app, operation) => app.calls.filter(call => call.operation === operation).map(call => call.body);
+
+test("公共订阅：关注、加入私人待处理、取消关注，无权限时没有入口", async () => {
+  const state = publicFixture(), { app } = state;
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("view", "public");
+  assert.equal(app.$("workspace-title").textContent, "公共订阅");
+  assert.equal(app.$("main-list").querySelector("b"), null);
+  await app.click("public-follow", "p1");
+  assert.equal(app.$("main-list").querySelector("img"), null);
+  assert.match(app.$("main-list").textContent, /条目/);
+  await app.click("public-collect");
+  assert.deepEqual(sent(app, "public_collect"), [{ source: "p1", id: "x" }]);
+  assert.match(app.$("feedback").textContent, /确认计划后才会抓取/);
+  assert.equal(sent(app, "subscription_start").length, 0);
+  assert.ok(app.$("main-list").querySelector('[data-action="view"][data-value="inbox"]'));
+  await app.click("public-unfollow", "p1");
+  assert.match(app.$("feedback").textContent, /笔记保留/);
+
+  state.caps = { ...state.caps, publicSources: false };
+  await app.fire(app.document, "visibilitychange");
+  assert.equal(app.$("workspace").hidden, false);
+  assert.equal(app.$("workspace-title").textContent, "订阅工作台");
+  await app.click("view", "shelf");
+  assert.equal(app.document.querySelector('[data-value="square"]'), null);
+});
+
+test("推荐剪藏先预览再公开，回执丢失后沿用同一请求，可撤回", async () => {
+  const state = publicFixture(), { app } = state;
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("view", "square");
+  await app.click("compose-clip");
+  assert.equal(app.$("dialog").querySelectorAll('[data-action="compose-choose"]').length, 1);
+  await app.click("compose-choose", "d1");
+  const form = () => app.$("compose-form");
+  assert.match(app.$("dialog").textContent, /已去掉 2 处私人批注[\s\S]*1 处图片引用也已去掉/);
+  form().querySelector('[name="nickname"]').value = "昵称";
+  await app.fire(form(), "submit");
+  assert.match(app.$("dialog").textContent, /先确认有权/);
+  form().querySelector('[name="rights"]').checked = true;
+  await app.fire(form(), "submit");
+  assert.match(app.$("dialog").textContent, /所有成员[\s\S]*昵称[\s\S]*<script>x<\/script>/);
+  assert.equal(app.$("dialog").querySelector("script"), null);
+  assert.equal(sent(app, "publication_publish").length, 0);
+
+  state.fail = op => op === "publication_publish" ? { status: 500, body: { error: "internal" } } : null;
+  await app.click("compose-publish");
+  assert.match(app.$("dialog").textContent, /没有收到结果/);
+  assert.equal(app.$("dialog").querySelector('[data-action="compose-edit"]'), null);
+  // Closing keeps the draft. Nothing is sent again without a new confirmation.
+  await app.click("close");
+  assert.match(app.$("main-list").textContent, /未发布的草稿/);
+  assert.equal(sent(app, "publication_publish").length, 1);
+  state.fail = null;
+  await app.click("compose-resume");
+  await app.click("compose-publish");
+  const [first, second] = sent(app, "publication_publish");
+  assert.deepEqual(second, first);
+  assert.deepEqual(first.source, { id: "d1", rev: 4 });
+  assert.equal(app.$("workspace-title").textContent, "我公开的");
+  assert.doesNotMatch(app.$("main-list").textContent, /未发布的草稿/);
+
+  await app.click("square-withdraw", "post0");
+  assert.equal(sent(app, "publication_withdraw").length, 0);
+  await app.click("square-withdraw-confirm", "post0");
+  assert.match(app.$("main-list").textContent, /已撤回/);
+  await app.click("view", "square");
+  assert.match(app.$("main-list").textContent, /暂无内容/);
+});
+
+test("私人批注无法分离时不生成草稿，原文变化后需再次确认", async () => {
+  const state = publicFixture(), { app } = state;
+  await app.connect();
+  await app.click("view", "profile");
+  await app.click("view", "square");
+  await app.click("compose-clip");
+  state.fail = op => op === "publication_prepare" ? { status: 409, body: { error: "private_notes_unresolved" } } : null;
+  await app.click("compose-choose", "d1");
+  assert.match(app.$("dialog").textContent, /无法可靠分离/);
+  assert.equal(app.$("compose-form"), null);
+  state.fail = null;
+  await app.click("compose-choose", "d1");
+  app.$("compose-form").querySelector('[name="nickname"]').value = "昵称";
+  app.$("compose-form").querySelector('[name="rights"]').checked = true;
+  await app.fire(app.$("compose-form"), "submit");
+  state.fail = (op, body) => op === "publication_publish" && body.source ? { status: 409, body: { error: "revision_conflict" } } : null;
+  await app.click("compose-publish");
+  assert.match(app.$("dialog").textContent, /没有发布/);
+  assert.equal(state.posts.length, 0);
+  await app.click("compose-publish");
+  assert.equal(state.posts.length, 1);
+});
+
+test("只有自己的批注能从阅读器公开，断开后清空草稿", async () => {
+  for (const owner of ["me", "other"]) {
+    const state = publicFixture(), { app } = state;
+    state.fail = op => op === "reader" ? { kind: "doc", id: "d1", rev: 1, version: 1, owner, title: "标题", section: "body", paragraph: 0,
+      body: "链接: https://fixture.invalid/a\n\n第一段", summary: "", marks: [{ section: "body", paragraph: 1, note: "我的想法" }] } : null;
+    await app.connect();
+    await app.click("view", "shelf");
+    await app.click("document", "d1");
+    const control = app.$("dialog").querySelector('[data-action="compose-note"]');
+    assert.equal(Boolean(control), owner === "me");
+    if (!control) continue;
+    await app.click("compose-note", "1");
+    const value = name => app.$("compose-form").querySelector(`[name="${name}"]`).value;
+    assert.equal(value("text"), "> 第一段\n\n我的想法");
+    assert.equal(value("url"), "https://fixture.invalid/a");
+    app.confirmWith(() => true);
+    await app.click("close");
+    await app.fire(app.$("disconnect"), "click");
+    await app.connect();
+    await app.click("view", "shelf");
+    await app.click("view", "square");
+    assert.doesNotMatch(app.$("main-list").textContent, /未发布的草稿/);
+  }
+});
+
+test("管理员处理目录和下架，普通成员看不到管理操作", async () => {
+  const member = publicFixture();
+  await member.app.connect();
+  await member.app.click("view", "shelf");
+  await member.app.click("view", "public");
+  for (const action of ["public-add", "public-edit", "public-remove"]) {
+    assert.equal(member.app.document.querySelector(`[data-action="${action}"]`), null);
+  }
+  const state = publicFixture({ role: "owner", publicManage: true }), { app } = state;
+  state.posts.push({ id: "post", kind: "clip", title: "t", text: "x", nickname: "n", created: 1, withdrawn: 0, seq: 1 });
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("view", "public");
+  await app.click("public-remove", "p1");
+  await app.click("public-remove-confirm", "p1");
+  assert.deepEqual(sent(app, "public_source_remove"), [{ id: "p1", revision: 1 }]);
+  await app.click("view", "square");
+  await app.click("square-hide", "post");
+  await app.click("square-hide-confirm", "post");
+  assert.deepEqual(sent(app, "publication_hide"), [{ id: "post", hidden: true, confirm: true }]);
+  await app.click("square-hidden");
+  assert.deepEqual(sent(app, "publication_list").at(-1), { hidden: true });
+});
+
+test("图片默认不公开，逐张勾选并预览处理后的版本", async () => {
+  const state = publicFixture({ publicationPictures: true }), { app } = state;
+  state.fail = (op, body) => {
+    if (op === "publication_prepare") return { title: "剪藏", text: "正文", url: "", notes: 0, images: 2, localPaths: false, rev: 4,
+      pictures: [{ name: "<b>a.png", type: "image/png", bytes: 3 }, { name: "bad.jpg", type: "image/jpeg", bytes: 3 }] };
+    if (op === "publication_picture") return body.name === "bad.jpg" ? { status: 415, body: { error: "unsupported_picture" } } :
+      { type: "image/png", data: "YWJj" };
+    return null;
+  };
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("view", "square");
+  await app.click("compose-clip");
+  await app.click("compose-choose", "d1");
+  const form = app.$("compose-form");
+  const boxes = [...form.querySelectorAll('[name="picture"]')];
+  assert.deepEqual(boxes.map(box => [Boolean(box.checked), box.disabled]), [[false, false], [false, true]]);
+  assert.equal(form.querySelector("b"), null);
+  boxes[0].checked = true;
+  await app.fire(boxes[0], "change");
+  form.querySelector('[name="nickname"]').value = "昵称";
+  form.querySelector('[name="rights"]').checked = true;
+  await app.fire(form, "submit");
+  assert.match(app.$("dialog").textContent, /含下面 1 张图片/);
+  assert.equal(app.$("dialog").querySelectorAll(".public-pictures img").length, 1);
+  await app.click("compose-publish");
+  const [body] = sent(app, "publication_publish");
+  assert.deepEqual([body.pictures, body.source], [["<b>a.png"], { id: "d1", rev: 4 }]);
+  assert.equal(app.blobs.size, 0);
+
+  state.posts[0].pictures = 1;
+  await app.click("view", "square");
+  assert.equal(app.$("main-list").querySelector(".public-pictures"), null);
+  await app.click("square-pictures", "post0");
+  assert.deepEqual(sent(app, "publication_picture").at(-1), { id: "post0", position: 0 });
+  assert.equal(app.$("main-list").querySelectorAll(".public-pictures img").length, 1);
+  await app.fire(app.$("disconnect"), "click");
+  assert.equal(app.blobs.size, 0);
+});
+
+test("公开划线：人数默认不参与，批注显示在对应段落，公开时带上位置", async () => {
+  const state = publicFixture({ publicMarks: true }), { app } = state;
+  let counting = false;
+  state.fail = (op, body) => {
+    if (op === "reader") return { kind: "doc", id: "d1", rev: 3, version: 1, owner: "me", title: "标题", section: "body", paragraph: 0,
+      body: "链接: https://fixture.invalid/a\n\n第一段[^note-1]\n\n第二段", summary: "", marks: [{ section: "body", paragraph: 1, note: "" }] };
+    if (op === "public_count") counting = body.count;
+    if (["public_marks", "public_count"].includes(op)) return { listed: true, counting, counts: [{ paragraph: 1, count: 3 }], notes: [
+      { id: "n1", text: "> 第一段\n\n<img src=x>看法", nickname: "甲", created: 1760000000, paragraph: 1, mine: false },
+      { id: "n2", text: "> 旧段落\n\n旧看法", nickname: "乙", created: 1760000000, paragraph: null, mine: false }] };
+    if (op === "publication_prepare") return { title: "标题", quote: "第一段", url: "https://fixture.invalid/a", listed: true };
+    return null;
+  };
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", "d1");
+  const beside = app.$("dialog").querySelector('[data-beside="1"]');
+  assert.match(beside.textContent, /3 人划过[\s\S]*看法[\s\S]*甲/);
+  assert.doesNotMatch(beside.textContent, /> 第一段/);
+  assert.equal(beside.querySelector("img"), null);
+  assert.match(app.$("reader-public").textContent, /我未参与人数统计[\s\S]*未能对应到段落的公开批注 · 1[\s\S]*旧段落/);
+  assert.equal(sent(app, "public_count").length, 0);
+  await app.click("reader-public-count");
+  assert.deepEqual(sent(app, "public_count"), [{ kind: "doc", id: "d1", count: true }]);
+  assert.match(app.$("reader-public").textContent, /我已参与人数统计/);
+
+  await app.click("compose-note", "1");
+  const form = app.$("compose-form");
+  assert.equal(form.querySelector('[name="text"]').value, "> 第一段");
+  assert.match(form.textContent, /这一段旁边/);
+  form.querySelector('[name="nickname"]').value = "昵称";
+  form.querySelector('[name="rights"]').checked = true;
+  await app.fire(form, "submit");
+  await app.click("compose-publish");
+  assert.deepEqual(sent(app, "publication_publish")[0].anchor, { kind: "doc", id: "d1", rev: 3, paragraph: 1 });
+});
+
+test("别人分享的文章不读取公开划线", async () => {
+  const state = publicFixture({ publicMarks: true }), { app } = state;
+  state.fail = op => op === "reader" ? { kind: "doc", id: "d1", rev: 1, version: 1, owner: "other", title: "标题", section: "body",
+    paragraph: 0, body: "第一段", summary: "", marks: [] } : null;
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", "d1");
+  assert.equal(sent(app, "public_marks").length, 0);
+  assert.equal(app.$("reader-public").innerHTML, "");
+});
+
+test("文章移出公共目录后仍可退出人数统计", async () => {
+  const state = publicFixture({ publicMarks: true }), { app } = state;
+  let counting = true;
+  state.fail = (op, body) => {
+    if (op === "reader") return { kind: "doc", id: "d1", rev: 1, version: 1, owner: "me", title: "标题", section: "body", paragraph: 0,
+      body: "第一段", summary: "", marks: [] };
+    if (op === "public_count") counting = body.count;
+    return ["public_marks", "public_count"].includes(op) ? { listed: false, counting, counts: [], notes: [] } : null;
+  };
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", "d1");
+  await app.click("reader-public-count", "off");
+  assert.deepEqual(sent(app, "public_count"), [{ kind: "doc", id: "d1", count: false }]);
+  assert.equal(app.$("reader-public").innerHTML, "");
 });
