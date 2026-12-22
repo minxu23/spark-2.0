@@ -75,7 +75,7 @@ struct MacLibraryWindow: View {
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if browsingExample {
                         HStack {
-                            Label("内置示例资料", systemImage: "books.vertical").foregroundStyle(Theme.muted)
+                            Label(workspace.services.isEmpty ? "内置示例资料" : "书架是内置示例，远端资料从「我的」打开", systemImage: "books.vertical").foregroundStyle(Theme.muted)
                             Spacer()
                             Button("返回资料库起始页") { browsingExample = false }
                         }.padding(.horizontal, 20).padding(.vertical, 8).background(Theme.sidebar)

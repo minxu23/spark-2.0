@@ -20,6 +20,9 @@ struct WelcomeView: View {
         }
     }
 
+    // A connection made here has no local library to open, so offer a way in.
+    private var connected: Bool { !session.workspace.isLocal && !session.workspace.services.isEmpty }
+
     var body: some View {
         GeometryReader { size in
             let narrow = size.size.width < 900
@@ -50,18 +53,20 @@ struct WelcomeView: View {
                 }
                 VStack(alignment:.leading,spacing:0) {
                     Text("把资料加入书架").font(.system(size:narrow ? 23 : 26,weight:.bold)).padding(.bottom,14)
-                    Text("先添加一个来源，以后可以在同一个书架里查找所有资料。")
+                    Text(connected
+                         ? "已连接 \(session.workspace.services.map(\.name).formatted(.list(type: .and)))。可以直接进入，也可以继续添加来源。"
+                         : "先添加一个来源，以后可以在同一个书架里查找所有资料。")
                         .font(.system(size:14)).foregroundStyle(Theme.muted).padding(.bottom,14)
                     Button { session.choose() } label: {
-                        option("folder","打开本机笔记库","使用已有 Markdown 文件夹，或在选取窗口中新建文件夹。", primary: true)
-                    }.buttonStyle(.plain).keyboardShortcut(.defaultAction).disabled(session.busy)
+                        option("folder","打开本机笔记库","使用已有 Markdown 文件夹，或在选取窗口中新建文件夹。", primary: !connected)
+                    }.buttonStyle(.plain).keyboardShortcut(connected ? nil : .defaultAction).disabled(session.busy)
                         .accessibilityIdentifier("library.open")
                     Button { service = .team } label: {
-                        option("server.rack", "连接 Spark Team", "使用服务地址和设备配对码。")
+                        serviceOption("server.rack", "Spark Team", "team", "使用服务地址和设备配对码。")
                     }.buttonStyle(.plain).tint(nil)
                         .accessibilityIdentifier("welcome.service.team")
                     Button { service = .cloud } label: {
-                        option("cloud", "连接 Spark Cloud", "使用服务地址和访问令牌。")
+                        serviceOption("cloud", "Spark Cloud", "cloud", "使用服务地址和访问令牌。")
                     }.buttonStyle(.plain).tint(nil)
                         .accessibilityIdentifier("welcome.service.cloud")
                     Text("本机使用无需账号。确认打开前只检查目录和文件数量。")
@@ -70,13 +75,21 @@ struct WelcomeView: View {
                         Text("打开本机笔记库后，需要重新连接远端服务。")
                             .font(.system(size:13)).foregroundStyle(Theme.muted).padding(.top,6)
                     }
-                    Button(session.workspace.isLocal ? "返回当前资料库" : "浏览示例资料") {
-                        if session.workspace.isLocal { session.resumeLibrary() }
-                        else if let openExample { openExample() }
-                        else { session.showDemo() }
+                    if connected {
+                        Button("进入 Spark", action: enterConnected)
+                            .buttonStyle(.borderedProminent).tint(Theme.controlBlue).controlSize(.large)
+                            .keyboardShortcut(.defaultAction)
+                            .accessibilityIdentifier("welcome.enter")
+                            .frame(maxWidth:.infinity).padding(.top,14)
+                    } else {
+                        Button(session.workspace.isLocal ? "返回当前资料库" : "浏览示例资料") {
+                            if session.workspace.isLocal { session.resumeLibrary() }
+                            else if let openExample { openExample() }
+                            else { session.showDemo() }
+                        }
+                            .buttonStyle(.link).foregroundStyle(prefs.accent)
+                            .frame(maxWidth:.infinity).padding(.top,12)
                     }
-                        .buttonStyle(.link).foregroundStyle(prefs.accent)
-                        .frame(maxWidth:.infinity).padding(.top,12)
                 }.frame(maxWidth:580).padding(.horizontal,narrow ? 23 : 25)
                     .frame(maxWidth:.infinity,maxHeight:.infinity)
                     .disabled(session.busy)
@@ -85,6 +98,18 @@ struct WelcomeView: View {
             .sheet(item: $service) { source in
                 ServicePanel(workspace: session.workspace, initialConnectionMethod: source.connectionMethod)
             }
+    }
+
+    private func enterConnected() {
+        session.workspace.go(.profile)
+        // showDemo() replaces the workspace, which would drop the connection.
+        if let openExample { openExample() } else { session.resumeLibrary() }
+    }
+
+    private func serviceOption(_ symbol: String, _ name: String, _ service: String, _ hint: String) -> some View {
+        let link = session.workspace.services.first { $0.info.service == service }
+        return option(symbol, link == nil ? "连接 " + name : name,
+                      link.map { ProfileIdentity(link: $0).detail(in: session.workspace) } ?? hint)
     }
 
     private func option(_ symbol:String,_ title:String,_ subtitle:String, primary: Bool = false) -> some View {

@@ -38,6 +38,56 @@ struct WelcomeServiceTests {
         }
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_WELCOME_UI"] == "1"))
+    func connectedServiceCanBeEnteredWithoutALocalLibrary() async throws {
+        _ = NSApplication.shared
+        for hasExample in [true, false] {
+            let session = LibrarySession(defaults: nil)
+            let workspace = session.workspace
+            var opened = false
+            let host = WelcomeView(session: session, openExample: hasExample ? { opened = true } : nil)
+                .environment(ReaderPreferences(defaults: nil))
+                .transformEnvironment(\.accessibilityEnabled) { $0 = true }
+                .frame(width: 1000, height: 700)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: host)
+            window.makeKeyAndOrderFront(nil)
+            defer { window.close() }
+
+            _ = try await waitFor("浏览示例资料") { self.element("浏览示例资料", in: window) }
+            #expect(element("welcome.enter", in: window) == nil)
+
+            let api = try ServiceConnection(address: "https://service.fixture.invalid",
+                                            token: String(repeating: "fixture_", count: 4),
+                                            transport: { _ in throw URLError(.notConnectedToInternet) })
+            workspace.services = [ServiceLink(api: api, info: .init(
+                version: 1, workspace: "fixture", service: "cloud", member: "fixture-member",
+                role: "member", paired: false, episode: false, remaining: 0))]
+            let enter = try await waitFor("进入 Spark") { self.element("welcome.enter", in: window) }
+            #expect(element("浏览示例资料", in: window) == nil)
+            if let folder = ProcessInfo.processInfo.environment["SPARK_WELCOME_SHOTS"], hasExample {
+                for (width, height) in [(1260, 820), (1000, 700), (680, 520)] {
+                    let view = NSHostingView(rootView: WelcomeView(session: session, openExample: {})
+                        .environment(ReaderPreferences(defaults: nil)).environment(\.colorScheme, .light)
+                        .frame(width: CGFloat(width), height: CGFloat(height)))
+                    view.frame = NSRect(x: 0, y: 0, width: width, height: height)
+                    view.layoutSubtreeIfNeeded()
+                    let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    try #require(rep.representation(using: .png, properties: [:]))
+                        .write(to: URL(fileURLWithPath: folder).appendingPathComponent("welcome-\(width).png"))
+                }
+            }
+            try #require(enter.accessibilityPerformPress?() == true)
+            _ = try await waitFor("进入") { (hasExample ? opened : !session.welcome) ? true : nil }
+            #expect(session.workspace === workspace)
+            #expect(session.workspace.services.count == 1)
+            #expect(session.workspace.route.space == .profile)
+        }
+    }
+
     private func waitFor<Value>(_ description: String, _ lookup: () -> Value?) async throws -> Value {
         for _ in 0..<50 {
             if let result = lookup() { return result }
