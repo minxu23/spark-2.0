@@ -5,6 +5,8 @@ import Testing
 @testable import SparkMac
 
 /// Sharing starts from an open article. Replies are synthetic and no address is contacted.
+/// One window at a time, because simulated clicks can get lost while many windows open together.
+@Suite(.serialized)
 @MainActor
 struct ArticleShareTests {
     private actor Log {
@@ -55,13 +57,13 @@ struct ArticleShareTests {
     }
 
     /// Three pictures in the text, one of them shown twice, one only in a private note, one missing and one in code.
-    private func illustrated(body extra: String = "") async throws -> Workspace {
+    private func illustrated(body extra: String = "", width: Int = 300) async throws -> Workspace {
         let root = try WorkflowTests().root(), location = try LibraryLocation(root)
         let folder = root.appendingPathComponent("Spark/剪藏")
         for name in ["a/图.png", "b/图.png", "a/c d.jpg", "私人.png", "code.png"] {
             let file = folder.appendingPathComponent(name)
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            _ = try ServicePhotosTests().picture(file.lastPathComponent, name.hasSuffix("jpg") ? .jpeg : .png, 300, 200,
+            _ = try ServicePhotosTests().picture(file.lastPathComponent, name.hasSuffix("jpg") ? .jpeg : .png, width, 200,
                                                  in: file.deletingLastPathComponent())
         }
         let body = """
@@ -108,8 +110,9 @@ struct ArticleShareTests {
         #expect(throws: ServiceAttachments.Rejection.capacity) { try ArticleParcel.pack([], adding: [huge], converts: true) }
     }
 
-    @Test func picturesTravelWithTheArticleAndCanBeRemoved() async throws {
-        let log = Log(), workspace = try await illustrated()
+    /// A wide picture overflows its thumbnail and must not cover the button of the one before it.
+    @Test(arguments: [300, 1200]) func picturesTravelWithTheArticleAndCanBeRemoved(width: Int) async throws {
+        let log = Log(), workspace = try await illustrated(width: width)
         workspace.services = [try link(log)]
         let article = try #require(workspace.articles.first)
         let page = PublicSceneWindow(ServicePanel(workspace: workspace, sharedArticle: article), size: CGSize(width: 800, height: 600))
@@ -118,8 +121,11 @@ struct ArticleShareTests {
         try await page.wait("可以发送") { page.anchor("service.send.confirm")?.isEnabled == true }
         #expect(await log.calls.isEmpty)
         try await snapshot(page, "带图预览")
+        func left(_ index: Int) -> CGFloat? { page.anchor("service.send.picture.\(index).remove").map { $0.convert($0.bounds, to: nil).minX } }
+        let second = try #require(left(1))
         try await page.press("service.send.picture.1.remove")
-        try await page.wait("去掉一张") { page.anchor("service.send.picture.1.remove") == nil && page.anchor("service.send.pictures.restore") != nil }
+        // The lazy grid may keep the removed view, so the third picture moving up shows the removal.
+        try await page.wait("去掉一张") { left(2) == second && page.anchor("service.send.pictures.restore") != nil }
         try await snapshot(page, "去掉一张")
         try await page.press("service.send.confirm")
         try await page.wait("已发送") { page.anchor("service.share.square") != nil }

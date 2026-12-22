@@ -2025,6 +2025,8 @@ private struct ServiceSendPreview: View {
             }
         }
         .frame(width:84,height:64).background(Theme.soft).clipShape(.rect(cornerRadius:6))
+        // Clipping hides the overflow of a wide picture, but it would still cover the neighbour's button.
+        .contentShape(.rect)
         .accessibilityElement().accessibilityLabel("第 \(index + 1) 张图片，\(picture.name)")
         .help(picture.name)
         .overlay(alignment:.topTrailing) {
