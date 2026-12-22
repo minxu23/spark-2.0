@@ -364,13 +364,13 @@ public struct InvestmentProject: Sendable {
               Set(changes.map(\.key)).count == changes.count else { throw InvestmentSchema.bad("changes") }
         var next = self
         var staged: [InvestmentRecord] = []
-        var references: [(String, InvestmentSchema.References)] = []
+        var references: [(found: InvestmentSchema.References, kept: Set<String>)] = []
         let stale = changes.filter { ($0.base) != (versions($0.type, $0.id).last?.rev ?? 0) }
         for change in changes {
             guard InvestmentSchema.recordTypes.contains(change.type) else { throw InvestmentSchema.bad("type") }
             guard change.type != "signal" else { throw InvestmentProblem(400, "system_only") }
             guard InvestmentSchema.isID(change.id), change.base >= 0 else { throw InvestmentSchema.bad("id") }
-            guard change.type != "decision" || versions(change.type, change.id).isEmpty else {
+            guard !InvestmentSchema.finalTypes.contains(change.type) || versions(change.type, change.id).isEmpty else {
                 throw InvestmentProblem(409, "append_only", records: [change.key])
             }
         }
@@ -379,7 +379,7 @@ public struct InvestmentProject: Sendable {
             if let data = change.data {
                 let bytes = (try? JSONEncoder().encode(data).count) ?? .max
                 guard bytes <= InvestmentLimits.recordBytes else { throw InvestmentProblem(413, "project_limit") }
-                references.append((change.key, try InvestmentSchema.validate(change.type, data)))
+                references.append((try InvestmentSchema.validate(change.type, data), keptMaterials(change)))
             } else {
                 guard record(change.type, change.id) != nil else { throw InvestmentSchema.bad("data") }
             }
@@ -388,16 +388,19 @@ public struct InvestmentProject: Sendable {
             next.add(record)
             staged.append(record)
         }
-        for (key, found) in references { try next.verify(found, for: key, members: members) }
+        for item in references { try next.verify(item.found, members: members, kept: item.kept) }
         for record in staged { try next.verify(record, before: self.record(record.type, record.id), author: author, text: text) }
         guard next.currentRecords.count <= InvestmentLimits.records else { throw InvestmentProblem(413, "project_limit") }
 
-        for index in staged.indices where staged[index].type == "decision" {
+        for index in staged.indices {
             let old = staged[index]
-            let snapshot = next.snapshot(excluding: old.key)
-            let record = InvestmentRecord(type: old.type, id: old.id, rev: old.rev, at: old.at, author: old.author,
-                                          seq: old.seq, data: old.data?.setting("snapshot", snapshot))
-            next.history[record.key] = [record]
+            var data = old.data
+            if old.type == "calculation" { data = data?.setting("result", data.map(next.calculate)) }
+            if InvestmentSchema.finalTypes.contains(old.type) { data = data?.setting("snapshot", next.snapshot(excluding: old.key)) }
+            guard data != old.data else { continue }
+            let record = InvestmentRecord(type: old.type, id: old.id, rev: old.rev, at: old.at, author: old.author, seq: old.seq, data: data)
+            next.history[record.key]?.removeLast()
+            next.history[record.key]?.append(record)
             staged[index] = record
         }
         staged += next.settleSignals(handledBy: staged, author: author, now: now)
@@ -405,14 +408,20 @@ public struct InvestmentProject: Sendable {
         return staged
     }
 
-    private func verify(_ found: InvestmentSchema.References, for key: String, members: Set<String>) throws {
+    /// Materials an investigation already used. Withdrawing one must not keep it from being paused or stopped.
+    private func keptMaterials(_ change: InvestmentChange) -> Set<String> {
+        guard ["investigation", "finding"].contains(change.type), let old = record(change.type, change.id)?.data else { return [] }
+        return Set((try? InvestmentSchema.validate(change.type, old))?.materials ?? [])
+    }
+
+    private func verify(_ found: InvestmentSchema.References, members: Set<String>, kept: Set<String>) throws {
         for reference in found.records {
             guard let split = reference.firstIndex(of: ":"),
                   record(String(reference[..<split]), String(reference[reference.index(after: split)...])) != nil else {
                 throw InvestmentProblem(400, "missing_reference", records: [reference])
             }
         }
-        for material in found.materials where materials[material]?.available != true {
+        for material in found.materials where !kept.contains(material) && materials[material]?.available != true {
             throw InvestmentProblem(400, "missing_reference", records: ["material:" + material])
         }
         guard found.members.allSatisfy(members.contains) else { throw InvestmentSchema.bad("owner") }
@@ -426,7 +435,7 @@ public struct InvestmentProject: Sendable {
         guard let data = record.data else {
             let users = currentRecords.filter { other in
                 guard let value = other.data, other.type != "signal",
-                      let found = try? InvestmentSchema.validate(other.type, value.setting("snapshot", nil)) else { return false }
+                      let found = try? InvestmentSchema.validate(other.type, InvestmentSchema.sent(value)) else { return false }
                 return found.records.contains(record.key)
             }
             guard users.isEmpty else {
@@ -490,7 +499,20 @@ public struct InvestmentProject: Sendable {
                 let blockers = blocking
                 guard blockers.isEmpty else { throw InvestmentProblem(409, "blocking_open", records: blockers.map(\.key)) }
             }
-        case "suggestion":
+        case "variance":
+            let period = InvestmentPeriod(data["period"])
+            let twins = current("variance").filter {
+                $0.id != record.id && $0.text("metric") == data.text("metric") && InvestmentPeriod($0.data?["period"]) == period
+            }
+            guard twins.isEmpty else { throw InvestmentProblem(409, "duplicate_variance", records: twins.map(\.key)) }
+        case "promise":
+            guard before?.data == nil || data["reason"] != nil || before?.data?["status"] == data["status"] else { throw InvestmentSchema.bad("reason") }
+        case "calculation": try verifyUnits(data)
+        case "investigation": try verifyPlan(record, old: before?.data, data)
+        case "suggestion", "finding":
+            if record.type == "finding" {
+                guard data["material"] != nil, before?.data.map({ old in ["material", "position", "text"].contains { old[$0] != data[$0] } }) ?? true else { break }
+            }
             // The passage itself is not copied, so withdrawing the material removes it here too.
             guard let material = materials[data.text("material")], isReadable(material.id), let body = text(material),
                   InvestmentText(body).quote(data["position"] ?? .null) != nil else { throw InvestmentSchema.bad("position") }
