@@ -3,7 +3,7 @@ import SwiftUI
 
 struct InvestmentCaptureSheet: View {
     private enum Purpose: String, CaseIterable {
-        case supports = "支持一个判断", opposes = "反驳一个判断", figure = "录入或佐证一个数值", condition = "用于核实一个条件",
+        case supports = "支持一个判断", opposes = "反驳一个判断", figure = "录入或佐证一个数值", condition = "用于核实一个条件", promise = "用于核对管理层承诺",
              task = "关闭一个待办", report = "存为项目报告", context = "仅作背景"
     }
 
@@ -106,7 +106,7 @@ struct InvestmentCaptureSheet: View {
         switch purpose {
         case .context: return true
         case .report: return true
-        case .supports, .opposes, .condition: return position != nil && !target.isEmpty
+        case .supports, .opposes, .condition, .promise: return position != nil && !target.isEmpty
         case .task: return position != nil && !target.isEmpty && SparkText.hasVisibleText(closing)
         case .figure: return position != nil
         }
@@ -126,7 +126,7 @@ struct InvestmentCaptureSheet: View {
             if sources.isEmpty { Text("这篇资料没有可以引用的正文。").foregroundStyle(Theme.gold) }
         }
         if let entry, let material {
-            let purposes = Purpose.allCases.filter { $0 != .report || article.kind == "报告" }
+            let purposes = Purpose.allCases.filter { ($0 != .report || article.kind == "报告") && ($0 != .promise || entry.analysis) }
             InvestmentLabelled("用途") {
                 Picker("用途", selection: $purpose) { ForEach(purposes, id: \.self) { Text($0.rawValue).tag($0) } }.secondaryPicker().labelsHidden()
             }
@@ -215,6 +215,9 @@ struct InvestmentCaptureSheet: View {
         case .supports, .opposes: choose("判断", records.current("thesis"), records, missing: "项目里还没有判断。可以现在新增，也可以选择「仅作背景」。")
             if records.current("thesis").isEmpty { Button("新增判断…") { adding = .init(type: "thesis") } }
         case .condition: choose("条件", records.current("condition").filter { $0.text("kind") != "metric" }, records, missing: "项目里没有计数条件或人工条件。")
+        case .promise:
+            choose("管理层承诺", records.current("promise"), records, missing: "项目里还没有记录管理层承诺。")
+            if records.current("promise").isEmpty { Button("记录承诺…") { adding = .init(type: "promise") } }
         case .task:
             choose("待办", records.current("task").filter { $0.text("state") == "open" }, records, missing: "没有未关闭的待办。")
             InvestmentLabelled("关闭说明") {
@@ -317,6 +320,7 @@ struct InvestmentCaptureSheet: View {
         var type = "thesis", id = target
         switch purpose {
         case .condition: type = "condition"
+        case .promise: type = "promise"
         case .task:
             type = "task"
             if let task = entry?.project.record("task", target) {

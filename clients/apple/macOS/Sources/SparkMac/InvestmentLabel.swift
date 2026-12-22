@@ -10,6 +10,7 @@ enum InvestmentLabel {
     private static let types = [
         "thesis": "判断", "condition": "条件", "metric": "指标", "observation": "数值", "evidence": "证据", "link": "关联",
         "option": "方案", "task": "待办", "event": "事件", "decision": "决策", "signal": "提醒", "suggestion": "模型建议", "report": "报告",
+        "preview": "财报预期", "promise": "管理层承诺", "variance": "偏差说明", "calculation": "估值计算", "investigation": "调查", "finding": "调查结果",
         "project": "项目信息"
     ]
     static func type(_ value: String) -> String { types[value] ?? value }
@@ -41,7 +42,15 @@ enum InvestmentLabel {
                    "counting": "数量还不够", "empty": "还没有数值", "manual": "由责任人判断"],
         "cell": ["meets": "符合条件", "fails": "不符合条件", "unrecorded": "未录入", "undisclosed": "未披露", "incomparable": "不可比",
                  "absent": "缺失", "withdrawn": "材料已撤回", "basis": "口径不同"],
-        "model": ["none": "不允许", "local": "仅本机模型", "external": "允许外部模型"]
+        "model": ["none": "不允许", "local": "仅本机模型", "external": "允许外部模型"],
+        "promise": ["open": "跟踪中", "kept": "已兑现", "missed": "未兑现", "revised": "已调整", "dropped": "已放弃"],
+        "cause": ["information": "信息不足", "judgement": "判断有误", "execution": "执行偏差", "external": "外部变化"],
+        "method": ["cashflow": "投资现金流", "dcf": "现金流折现", "multiple": "可比倍数"],
+        "terminal": ["growth": "永续增长", "multiple": "退出倍数"],
+        "basis": ["equity": "股权价值倍数", "enterprise": "企业价值倍数"],
+        "investigation": ["draft": "草稿", "approved": "已批准", "running": "运行中", "paused": "已暂停", "completed": "已完成", "stopped": "已停止"],
+        "step": ["pending": "等待", "running": "进行中", "done": "完成", "failed": "没有完成", "skipped": "已跳过"],
+        "finding": ["fact": "事实", "counter": "反证", "inference": "推断", "unknown": "未知项", "next": "后续行动"]
     ]
 
     /// Offered when a project is made. Any other name can be typed.
@@ -53,6 +62,12 @@ enum InvestmentLabel {
     }
 
     static func value(_ field: String, _ value: String) -> String { values[field]?[value] ?? value }
+
+    /// Some records use a field name of their own for other words, such as the status of a promise.
+    static func value(_ field: String, _ value: String, of type: String) -> String {
+        let own = [["promise", "status"], ["investigation", "state"], ["finding", "kind"]].contains([type, field])
+        return self.value(own ? type : field, value)
+    }
 
     static func period(_ value: InvestmentValue?) -> String { InvestmentPeriod(value).map { InvestmentPeriod.label($0.key) } ?? "" }
 

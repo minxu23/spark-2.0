@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "metrics": [
+    {"name": "营业收入", "unit": "亿元", "money": true, "span": "single"},
+    {"name": "毛利率", "unit": "%", "money": false, "span": "single"},
+    {"name": "净利润", "unit": "亿元", "money": true, "span": "single"},
+    {"name": "经营活动现金流", "unit": "亿元", "money": true, "span": "single"},
+    {"name": "资本开支", "unit": "亿元", "money": true, "span": "single"},
+    {"name": "研发费用率", "unit": "%", "money": false, "span": "single"},
+    {"name": "存货周转天数", "unit": "天", "money": false, "span": "single"},
+    {"name": "资产负债率", "unit": "%", "money": false, "span": "instant"}
+  ]
+}

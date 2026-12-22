@@ -5,6 +5,7 @@ enum InvestmentSheet: Identifiable {
     case form(InvestmentForm.Request), quote(InvestmentRecord), material(InvestmentMaterial), review(InvestmentRecord)
     case history(String, String), snapshot(InvestmentRecord), info, manual, permission(InvestmentMaterial), withdraw(InvestmentMaterial)
     case members, track(InvestmentTrack?), export, suggest, questions
+    case sources, importing, starters, preview, calculation(InvestmentRecord?), plan(InvestmentRecord?)
 
     var id: String {
         switch self {
@@ -23,6 +24,12 @@ enum InvestmentSheet: Identifiable {
         case .export: "export"
         case .suggest: "suggest"
         case .questions: "questions"
+        case .sources: "sources"
+        case .importing: "importing"
+        case .starters: "starters"
+        case .preview: "preview"
+        case .calculation(let item): "calculation" + (item?.id ?? "")
+        case .plan(let item): "plan" + (item?.id ?? "")
         }
     }
 }
@@ -53,7 +60,10 @@ struct InvestmentPage: View {
                                            ? "项目已被移除，或者你已不在这个项目里。这台 Mac 上的缓存和草稿已清除。" : "项目文件已被移动或删除。原文件没有改动。")))
             }
         }
-        .task(id: id) { await store.load(open: id) }
+        .task(id: id) {
+            await store.load(open: id)
+            await store.checkFilings(id)
+        }
         .task(id: "\(id) \(store.entry(id)?.project.seq ?? 0)") { await store.fetchQuoted(id) }
         .sheet(item: $sheet) { sheet in InvestmentSheetView(workspace: workspace, project: id, sheet: sheet) { self.sheet = $0 } }
     }
@@ -213,7 +223,11 @@ struct InvestmentContext {
     var today: String { InvestmentClock.day(InvestmentStore.today, in: zone) }
 
     func form(_ type: String, _ record: InvestmentRecord? = nil, preset: [String: InvestmentValue] = [:], title: String? = nil) {
-        present(.form(.init(type: type, record: record, preset: preset, title: title)))
+        switch type {
+        case "calculation": present(.calculation(record))
+        case "investigation": present(.plan(record))
+        default: present(.form(.init(type: type, record: record, preset: preset, title: title)))
+        }
     }
 }
 
@@ -245,11 +259,16 @@ struct InvestmentHeading<Actions: View>: View {
 struct InvestmentRecordMenu: View {
     let context: InvestmentContext
     let record: InvestmentRecord
+    /// Kept as first written.
+    private var final: Bool { ["decision", "preview"].contains(record.type) }
+    /// An approved plan runs as it was approved, and what came out of it stays.
+    private var settled: Bool { record.type == "investigation" && record.text("state") != "draft" }
+
     var body: some View {
         Menu("更多", systemImage: "ellipsis") {
-            if context.editable && record.type != "decision" { Button("修改…") { context.form(record.type, record) } }
+            if context.editable && !final && !settled { Button("修改…") { context.form(record.type, record) } }
             Button("修改历史…") { context.present(.history(record.type, record.id)) }
-            if context.editable && record.type != "decision" {
+            if context.editable && !final && !settled {
                 Button("删除", role: .destructive) {
                     context.run {
                         // A link has no meaning without its evidence, so both go together.
@@ -500,6 +519,18 @@ struct InvestmentBrief {
         if !fresh.isEmpty {
             sections.append(.init(title: "来源的新条目", lines: other == 0 ? [] : ["另有 \(other) 条未包含关键词"], links: fresh.filter(\.matched)))
         }
+        let shown = latest.filter { $0.data != nil }
+        add("财报预期与承诺", shown.compactMap { item in
+            switch item.type {
+            case "preview": "写下预期：" + project.label(item)
+            case "promise": project.label(item) + "（" + InvestmentLabel.value("promise", item.text("status")) + "）"
+            case "variance": "说明了" + project.label(item)
+            default: nil
+            }
+        })
+        add("估值与调查", shown.filter { ["calculation", "investigation"].contains($0.type) }.map {
+            $0.type == "calculation" ? "估值：" + project.label($0) : "调查：" + project.label($0) + "（" + InvestmentLabel.value("investigation", $0.text("state")) + "）"
+        })
         add("待办、事件与方案", latest.filter { ["task", "event", "option"].contains($0.type) }.map { item in
             guard item.data != nil else { return "已删除：" + project.label(item.key) }
             let state = item.type == "event" ? InvestmentLabel.value("status", item.text("status")) : InvestmentLabel.value("state", item.text("state"))
@@ -606,6 +637,7 @@ private struct InvestmentJudgement: View {
                 InvestmentHeading("尚未关联的证据")
                 ForEach(loose) { InvestmentEvidenceRow(context: context, evidence: $0, relation: nil) }
             }
+            if context.entry.analysis { InvestmentInvestigations(context: context) }
             InvestmentSuggestions(context: context)
             InvestmentMaterials(context: context)
         }
@@ -746,8 +778,10 @@ private struct InvestmentMetrics: View {
         let project = context.project
         let metrics = project.current("metric")
         VStack(alignment: .leading, spacing: 0) {
+            if context.entry.analysis { InvestmentDataSources(context: context) }
             InvestmentHeading("指标") {
                 if context.editable {
+                    Button("常用指标…") { context.present(.starters) }
                     Button("新增指标…") { context.form("metric") }
                     Button("录入数值…") { context.form("observation") }.disabled(metrics.isEmpty)
                 }
@@ -768,6 +802,12 @@ private struct InvestmentMetrics: View {
                 if rows.isEmpty { Text("还没有数值。").foregroundStyle(Theme.muted) }
                 ForEach(rows) { InvestmentFigureRow(context: context, observation: $0, metric: metric) }
                 Theme.rule.frame(height: 1).padding(.top, 8)
+            }
+            if context.entry.analysis {
+                InvestmentPreviews(context: context)
+                InvestmentPromises(context: context)
+                InvestmentPlan(context: context)
+                InvestmentCalculations(context: context)
             }
         }
     }
@@ -792,10 +832,18 @@ private struct InvestmentFigureRow: View {
             Text(notes.joined(separator: " · ")).font(.callout).foregroundStyle(Theme.muted)
             Spacer()
             let sources = project.evidence(for: "observation", observation.id)
-            if sources.isEmpty { Text("没有出处").font(.callout).foregroundStyle(Theme.gold) }
+            if let feed = observation.data?["feed"] { source(feed) }
+            else if sources.isEmpty { Text("没有出处").font(.callout).foregroundStyle(Theme.gold) }
             ForEach(sources, id: \.link.id) { InvestmentSourceLink(context: context, evidence: $0.evidence).frame(maxWidth: 200, alignment: .trailing) }
             InvestmentRecordMenu(context: context, record: observation)
         }.padding(.vertical, 6)
+    }
+
+    @ViewBuilder private func source(_ feed: InvestmentValue) -> some View {
+        let text = "SEC " + [feed.text("form"), feed.text("filed")].filter { !$0.isEmpty }.joined(separator: "，")
+        if let cik = context.project.cik, let url = Workspace.webURL(InvestmentFilings.pageURL(cik, feed.text("accession"))) {
+            Link(text, destination: url).font(.callout).foregroundStyle(Theme.accent).help(feed.text("tag"))
+        } else { Text(text).font(.callout).foregroundStyle(Theme.muted) }
     }
 }
 

@@ -30,6 +30,8 @@ final class InvestmentStore {
             guard !project.info.archived else { return false }
             return remote.map { $0.loaded && !$0.readonly && $0.access != "read" } ?? true
         }
+        /// Whether the place it is kept in knows valuations, expectations and investigations.
+        var analysis: Bool { remote.map { $0.link.info.investment?.analysis == true } ?? true }
         /// Others in the Team see this project as well.
         var shared: Bool { remote?.team == true && project.info.enterprise }
         var defaultModel: InvestmentMaterial.Processing? { shared ? InvestmentMaterial.Processing.none : nil }
@@ -79,6 +81,10 @@ final class InvestmentStore {
     var tabs: [String: InvestmentTab] = [:]
     var positions: [String: String] = [:]
     var creating = false
+    /// The sheet that makes several projects from a list.
+    var listing = false
+    /// Investigations at work, by project and record.
+    var runs: [String: Task<Void, Never>] = [:]
     /// The project whose materials were last taken to the review page. Its reports go back there first.
     var reviewing: String?
     var lastUsed: String?
@@ -159,6 +165,7 @@ final class InvestmentStore {
         if reviewing == id { reviewing = nil }
         if lastUsed == id { lastUsed = nil }
         if notice?.project == id { notice = nil }
+        for key in runs.keys where key.hasPrefix(id + "|") { runs[key]?.cancel() }
     }
 
     /// Reads the local projects and the connected services. `id` is the project on screen, which is always read again.
@@ -463,7 +470,7 @@ final class InvestmentStore {
     /// Reads the texts that evidence quotes, so the page can show the passages.
     func fetchQuoted(_ id: String) async {
         guard let entry = entry(id), entry.remote != nil else { return }
-        let wanted = Set(entry.project.changes(since: 0).filter { $0.type == "evidence" }.map { $0.text("material") })
+        let wanted = Set(entry.project.changes(since: 0).filter { ["evidence", "finding"].contains($0.type) }.map { $0.text("material") }).subtracting([""])
         for key in wanted.sorted() {
             guard !Task.isCancelled, let material = entry.project.materials[key] else { continue }
             do { try await fetch(id, material) } catch where Self.isOffline(error) { return } catch { continue }
@@ -587,17 +594,28 @@ extension InvestmentProject {
         case "task": return record.text("question")
         case "event", "report": return record.text("title")
         case "decision": return record.text("reason")
+        case "preview": return record.text("title")
+        case "promise": return record.text("topic") + "：" + record.text("statement")
+        case "variance":
+            return (self.record("metric", record.text("metric"))?.text("name") ?? "指标") + "　" + InvestmentLabel.period(record.data?["period"]) + "的偏差"
+        case "calculation": return record.text("name")
+        case "investigation": return record.text("question")
+        case "finding": return isShown(record) ? record.text("text") : "材料已撤回"
         case "signal": return self.record("condition", record.text("condition"))?.text("text") ?? "条件已删除"
         case "suggestion": return suggestion(record)
         default: return InvestmentLabel.type(record.type)
         }
     }
 
+    /// A finding repeats what its source says, so it goes when the source does.
+    func isShown(_ finding: InvestmentRecord) -> Bool { finding.data?["material"]?.string.map(isReadable) ?? true }
+
     private func suggestion(_ record: InvestmentRecord) -> String {
         let proposal = record.data?["proposal"]
         let value = isReadable(record.text("material")) ? nil : "材料已撤回"
         switch proposal?.text("type") {
         case "thesis": return "新判断：" + (proposal?.text("statement") ?? "")
+        case "promise": return "管理层承诺：" + (proposal?.text("topic") ?? "") + "，" + (proposal?.text("statement") ?? "")
         case "observation":
             let metric = self.record("metric", proposal?.text("metric") ?? "")
             return "数值：" + (metric?.text("name") ?? "指标") + "　" + InvestmentLabel.period(proposal?["period"]) + "　"

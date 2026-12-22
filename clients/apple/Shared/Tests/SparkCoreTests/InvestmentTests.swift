@@ -37,6 +37,22 @@ struct InvestmentTests {
         }
     }
 
+    @Test func bundledStartersMatchContract() throws {
+        let contract = try InvestmentStarters.decode(Data(contentsOf: Self.folder.appendingPathComponent("starters.json")))
+        #expect(!contract.isEmpty && contract.count <= 20 && InvestmentStarters.metrics == contract)
+        for item in contract { for currency in ["", "CNY", "USD", "EUR"] { try InvestmentSchema.validate("metric", item.data(currency: currency)) } }
+        #expect(contract[0].data(currency: "USD") == ["name": "营业收入", "scope": "consolidated", "span": "single", "unit": "亿美元", "currency": "USD"])
+    }
+
+    @Test func aListOfCompaniesIsReadLineByLine() {
+        let (found, problems) = InvestmentStarters.companies(in: "名称,代码,市场,币种\r\n云川半导体，688000，A股\n\"Alpha\"\tALP\t美股\n\n,600000,A股\n海成集团,00001,港股,usd\n甲,1,2,CNY,5")
+        #expect(found.map(\.name) == ["云川半导体", "Alpha", "海成集团"] && found.map(\.currency) == ["CNY", "USD", "USD"])
+        #expect(found.map(\.line) == [2, 3, 6] && problems.count == 2)
+        #expect(found[0].subject == ["name": "云川半导体", "code": "688000", "market": "A股", "currency": "CNY"])
+        let many = InvestmentStarters.companies(in: (1...60).map { "公司\($0)" }.joined(separator: "\n"))
+        #expect(many.found.count == 50 && many.problems.count == 1)
+    }
+
     @Test func bundledSchemaMatchesContract() throws {
         #expect(InvestmentSchema.table == (try Self.load("records")))
     }
