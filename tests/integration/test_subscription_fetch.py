@@ -48,11 +48,47 @@ class SubscriptionFetchTests(unittest.TestCase):
         self.assertIn(b"Host: news.example\r\nUser-Agent: Spark/1.0\r\n", self.stream.sendall.call_args.args[0])
 
     def test_invalid_feed_does_not_become_an_empty_success(self):
-        self.stream.makefile.return_value = ok(b"<rss><channel><item><link>http://news.example/story</link></item></channel></rss>")
+        self.stream.makefile.return_value = ok(b"<rss><channel><item><link>ftp://news.example/story</link></item></channel></rss>")
         with self.assertRaises(ValueError):
             fetch.discover(URL)
         self.stream.makefile.return_value = ok(b"<rss><channel/></rss>")
         self.assertEqual(fetch.discover(URL), [])
+
+    def test_http_entry_links_are_upgraded(self):
+        links = {"http://news.example/a?b=1": "https://news.example/a?b=1", "http://news.example:80/c": "https://news.example/c",
+                 "http://news.example:8080/d": None, "http://localhost/e": None, "http://127.0.0.1/f": None,
+                 "http://a@news.example/g": None}
+        self.stream.makefile.return_value = ok(("<rss><channel>" + "".join(
+            f"<item><title>t</title><link>{link}</link></item>" for link in links) + "</channel></rss>").encode())
+        self.assertEqual([row["url"] for row in fetch.discover(URL)], [url for url in links.values() if url])
+
+    def test_large_feed_but_not_large_article(self):
+        item = b"<item><title>t</title><link>/a</link><description>" + b"x" * 1000 + b"</description></item>"
+        body = b"<rss><channel>" + item * 3000 + b"</channel></rss>"
+        self.assertGreater(len(body), fetch._LIMIT)
+        self.stream.makefile.return_value = ok(body)
+        self.assertEqual(len(fetch.discover(URL)), 3000)
+        for response in (ok(body, b"Content-Type: text/html\r\n"),
+                         ok(b"", b"Content-Type: text/html\r\nContent-Length: %d\r\n" % (fetch._LIMIT + 1))):
+            self.stream.makefile.return_value = response
+            with self.assertRaisesRegex(ValueError, "too large"):
+                fetch.article(URL)
+
+    def test_oversized_feed_reads_only_complete_leading_entries(self):
+        def feed(days):
+            return ("<rss><channel><title>台</title>" + "".join(
+                f"<item><title>节目{day}</title><link>/{day}</link><pubDate>2026-01-{day:02d}T00:00:00+00:00</pubDate></item>"
+                for day in days) + "</channel></rss>").encode()
+        newest = feed(range(28, 0, -1))
+        cut = newest.index("节目20".encode()) + 1  # Inside a character of an unfinished entry.
+        with patch.object(fetch, "_FEED_LIMIT", cut):
+            for headers in (b"", b"Content-Length: %d\r\n" % len(newest)):
+                self.stream.makefile.return_value = ok(newest, headers)
+                self.assertEqual([row["title"] for row in fetch.discover(URL)], [f"节目{day}" for day in range(28, 20, -1)])
+            # The new entries of an oldest-first feed would be missing without notice.
+            self.stream.makefile.return_value = ok(feed(range(1, 29)))
+            with self.assertRaisesRegex(ValueError, "too large"):
+                fetch.discover(URL)
 
     def test_youtube(self):
         for path, query in [("channel/UC123/videos", "channel_id=UC123"), ("playlist?list=PL-x", "playlist_id=PL-x")]:
@@ -88,8 +124,18 @@ class SubscriptionFetchTests(unittest.TestCase):
         self.stream.makefile.side_effect = [
             BytesIO(b"HTTP/1.1 302 Found\r\nLocation: https://other.example/a\r\n\r\n"),
             ok(b"<script>bad</script><p>First</p><p>Second</p>", b"Content-Type: text/html\r\n")]
-        self.assertEqual(fetch.article(URL), "First\nSecond")
+        self.assertEqual(fetch.article(URL), "First\n\nSecond")
         self.assertEqual(self.wrap.call_args.kwargs["server_hostname"], "other.example")
+
+    def test_article_keeps_paragraphs(self):
+        self.stream.makefile.return_value = ok("""<html><head><title>x</title></head><body><nav><p>menu</p></nav>
+          <div><div><h1>Title</h1></div><p>One line
+            wrapped <b>in</b> source.</p><p>First<br>second</p>
+          <p></p>Loose<br><br>text<ul><li>a</li> <li><p>b</p></li></ul>
+          <table><tr><td>1</td><td>2</td></tr><tr><td>3</td></tr></table><pre>x = 1
+y = 2</pre><script>bad</script></div></body></html>""".encode(), b"Content-Type: text/html\r\n")
+        self.assertEqual(fetch.article(URL).split("\n\n"), [
+            "Title", "One line wrapped in source.", "First\nsecond", "Loose", "text", "a", "b", "1 2\n3", "x = 1\ny = 2"])
 
     def test_unknown_charset_affects_only_garbled_articles(self):
         headers = b"Content-Type: text/html; charset=utf8mb4\r\n"
@@ -118,7 +164,7 @@ class SubscriptionFetchTests(unittest.TestCase):
         for response in [ok(b"x"*33), ok(b"", b"Content-Length: 33\r\n"),
                          ok(b"<!DOCTYPE rss><rss/>"), ok(b"", b"Content-Encoding: gzip\r\n")]:
             self.stream.makefile.return_value = response
-            with patch.object(fetch, "_LIMIT", 32), self.assertRaises(ValueError):
+            with patch.object(fetch, "_FEED_LIMIT", 32), self.assertRaises(ValueError):
                 fetch.discover(URL)
 
     def test_dns_timeout(self):

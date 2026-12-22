@@ -98,7 +98,7 @@ with channel_gate():
             slots.release()
             clock[0] += 300
 
-        def download(url, end, active, gated, hops):
+        def download(url, end, active, gated, hops, feed):
             return end - clock[0]
 
         with patch.object(fetch, "_SLOTS", slots), patch.object(gate.time, "sleep", wait), \

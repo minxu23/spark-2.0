@@ -1,4 +1,5 @@
 """Stateless HTTPS subscription preview and selected article extraction."""
+from codecs import getincrementaldecoder
 from concurrent.futures import Future
 from contextlib import ExitStack
 from .youtube_gate import channel_gate, is_youtube, RateLimited
@@ -17,6 +18,8 @@ from xml.etree import ElementTree as ET
 
 _TIMEOUT = 12
 _LIMIT = 2 * 1024 * 1024
+# Podcast feeds often carry every episode with full notes. Past this size only the first entries are read.
+_FEED_LIMIT = 8 * 1024 * 1024
 _SLOTS = BoundedSemaphore(8)
 _TRANSITION = tuple(map(ip_network, ("64:ff9b::/96", "2001::/32", "2002::/16")))
 
@@ -64,7 +67,8 @@ class _EnterYouTube(Exception):
     """Return to the caller to wait outside the network worker pool."""
 
 
-def _download(url, end, active, gated, hops):
+def _download(url, end, active, gated, hops, feed):
+    limit = _FEED_LIMIT if feed else _LIMIT
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_default_certs()
     for hop in range(hops):
@@ -110,33 +114,37 @@ def _download(url, end, active, gated, hops):
                         continue
                     if response.status != 200 or headers.get("Content-Encoding", "identity").lower() != "identity":
                         raise ValueError("Unsupported HTTP response")
-                    if not 0 <= int(headers.get("Content-Length", "0")) <= _LIMIT:
+                    size = int(headers.get("Content-Length", "0"))
+                    if size < 0 or size > limit and not feed:
                         raise ValueError("Response too large")
                     body = bytearray()
-                    while len(body) <= _LIMIT:
+                    while len(body) <= limit:
                         stream.settimeout(_remaining(end))
-                        chunk = response.read1(min(65536, _LIMIT + 1 - len(body)))
+                        chunk = response.read1(min(65536, limit + 1 - len(body)))
                         if not chunk:
                             if response.length:
                                 raise ValueError("Incomplete response")
                             return url, headers, bytes(body)
                         body.extend(chunk)
+                    if feed:
+                        # One byte over the limit tells the caller that the rest is missing.
+                        return url, headers, bytes(body)
                     raise ValueError("Response too large")
     raise ValueError("Too many redirects")
 
 
-def _fetch(url):
+def _fetch(url, feed=False):
     if is_youtube(_target(url)[1]):
-        return _request(url, _TIMEOUT, True, 6)
+        return _request(url, _TIMEOUT, True, 6, feed)
     end = monotonic() + _TIMEOUT
     try:
-        return _request(url, _remaining(end), False, 6)
+        return _request(url, _remaining(end), False, 6, feed)
     except _EnterYouTube as redirect:
         target, hops = redirect.args
-        return _request(target, _remaining(end), True, hops)
+        return _request(target, _remaining(end), True, hops, feed)
 
 
-def _request(url, budget, gated, hops):
+def _request(url, budget, gated, hops, feed):
     # getaddrinfo has no portable timeout. Bound abandoned resolver threads too.
     result = Future()
     active = [None]
@@ -145,7 +153,7 @@ def _request(url, budget, gated, hops):
         try:
             # The worker retains the gate even if the caller times out.
             with resources:
-                value = _download(url, end, active, gated, hops)
+                value = _download(url, end, active, gated, hops, feed)
             result.set_result(value)
         except Exception as error:
             result.set_exception(error)
@@ -207,6 +215,64 @@ def _plain(source):
     return "\n".join(" ".join(line.split()) for line in "".join(parser.parts).splitlines() if line.strip())
 
 
+class _Article(HTMLParser):
+    """Text with a blank line between paragraphs. Readers and highlights use it to tell paragraphs apart."""
+    blocks = {"p", "div", "section", "article", "main", "header", "aside", "blockquote", "pre", "figure", "figcaption",
+              "ul", "ol", "dl", "table", "hr", "h1", "h2", "h3", "h4", "h5", "h6"}
+    lines = {"br", "li", "tr", "dt", "dd"}
+
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+        self.skip = []
+        self.pre = 0
+
+    def space(self, tag):
+        if tag in self.blocks:
+            self.parts.append("\n\n")
+        elif tag in self.lines:
+            self.parts.append("\n")
+        elif tag in ("td", "th"):
+            self.parts.append(" ")
+
+    def handle_starttag(self, tag, attrs):
+        if tag in _Text.hidden:
+            self.skip.append(tag)
+        elif not self.skip:
+            self.space(tag)
+            self.pre += tag == "pre"
+
+    def handle_endtag(self, tag):
+        if self.skip:
+            if self.skip[-1] == tag:
+                self.skip.pop()
+        elif tag != "br":
+            if tag == "pre":
+                self.pre = max(0, self.pre - 1)
+            if tag not in self.lines:
+                self.space(tag)
+
+    def handle_data(self, data):
+        if not self.skip:
+            # A line break in the source is only a space, except in preformatted text.
+            self.parts.append(data if self.pre else re.sub(r"\s+", " ", data))
+
+    def text(self):
+        paragraphs = []
+        for part in re.split(r"\n[^\S\n]*\n\s*", "".join(self.parts)):
+            lines = [" ".join(line.split()) for line in part.splitlines() if line.strip()]
+            if lines:
+                paragraphs.append("\n".join(lines))
+        return "\n\n".join(paragraphs)
+
+
+def _paragraphs(source):
+    parser = _Article()
+    parser.feed(source)
+    parser.close()
+    return parser.text()
+
+
 def _decode(body, charset):
     try:
         return body.decode(charset or "utf-8-sig", errors="replace")
@@ -221,7 +287,7 @@ def article(url):
     if mime not in ("text/html", "application/xhtml+xml", "text/plain"):
         raise ValueError("Expected HTML or text")
     source = _decode(body, headers.get_content_charset())
-    return source.strip() if mime == "text/plain" and "Content-Type" in headers else _plain(source)
+    return source.strip() if mime == "text/plain" and "Content-Type" in headers else _paragraphs(source)
 
 
 class _Channel(HTMLParser):
@@ -290,13 +356,29 @@ def _field(node, *names):
     return ""
 
 
+def _head(xml):
+    """The tree of a feed that was cut off, and the elements that were read to their end."""
+    parser = ET.XMLPullParser(("start", "end"))
+    parser.feed(xml)
+    root, complete = None, set()
+    for event, node in parser.read_events():
+        if root is None:
+            root = node
+        if event == "end":
+            complete.add(node)
+    if root is None:
+        raise ValueError("Expected RSS or Atom")
+    return root, complete
+
+
 def discover(url):
-    base, _, body = _fetch(_feed_url(url))
+    base, _, body = _fetch(_feed_url(url), feed=True)
     # Decode before checking declarations so alternate XML encodings cannot bypass it.
-    xml = body.decode("utf-8-sig")
+    partial = len(body) > _FEED_LIMIT
+    xml = getincrementaldecoder("utf-8-sig")().decode(body, final=not partial)
     if "\x00" in xml or re.search(r"<!DOCTYPE|<!ENTITY", xml, re.I):
         raise ValueError("Unsafe XML")
-    root = ET.fromstring(xml)
+    root, complete = _head(xml) if partial else (ET.fromstring(xml), None)
     base = urljoin(base, root.get("{http://www.w3.org/XML/1998/namespace}base", ""))
     rows = []
     kind = root.tag.split("}")[-1]
@@ -312,6 +394,8 @@ def discover(url):
         raise ValueError("Invalid feed base")
     has_entries = False
     for node in entries:
+        if partial and node not in complete:
+            continue
         has_entries = True
         link = next((a.get("href") for a in node.findall("{*}link")
                      if a.get("href") and a.get("rel", "alternate") == "alternate"), "")
@@ -320,6 +404,10 @@ def discover(url):
             continue
         try:
             target = urljoin(base, link)
+            p = urlsplit(target)
+            if p.scheme == "http" and p.port in (None, 80):
+                # Old feeds still print http links. Nothing is ever requested without TLS.
+                target = p._replace(scheme="https", netloc=p.netloc.removesuffix(":80")).geturl()
             _target(target)
         except ValueError:
             continue
@@ -332,4 +420,9 @@ def discover(url):
                          guid=_field(node, "guid", "id"), summary=_plain(summary)))
     if has_entries and not rows:
         raise ValueError("No usable feed entries")
+    if partial:
+        dates = [row["published"] for row in rows if row["published"]]
+        # A feed that starts with its oldest entries would hide every new one.
+        if len(dates) < 2 or datetime.fromisoformat(dates[0]) < datetime.fromisoformat(dates[-1]):
+            raise ValueError("Response too large")
     return rows
