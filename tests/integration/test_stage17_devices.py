@@ -23,7 +23,7 @@ NOT_FOUND = (404, "not_found")
 UNKNOWN_OPERATION = (404, "unknown_operation")
 
 # Required fields from the legacy Mac ServiceConnection.Info and .Document
-# decoders at cc0fbe9. Replay the current HTTP replies through Swift JSONDecoder.
+# decoders at de5f5d5. Replay the current HTTP replies through Swift JSONDecoder.
 LEGACY_MAC = """
 import Foundation
 
