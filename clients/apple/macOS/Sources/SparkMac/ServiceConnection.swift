@@ -23,10 +23,13 @@ struct ServiceConnection: Sendable {
         var canPublish: Bool { service == "cloud" && !paired && ["owner","member"].contains(role) && publicationHistory == true }
         var publicSources: Bool? = nil
         var publicManage: Bool? = nil
-        /// Services released before the public directory omit both fields, so missing means off.
-        var canUsePublicSources: Bool {
-            canPublish && publicSources == true && (deletionState == nil || deletionState == "active")
-        }
+        /// Services released before the public directory omit these fields, so missing means off.
+        var canUsePublicSources: Bool { canShare && publicSources == true }
+        var publicationPictures: Bool? = nil
+        var publicMarks: Bool? = nil
+        private var canShare: Bool { canPublish && (deletionState == nil || deletionState == "active") }
+        var canPublishPictures: Bool { canUsePublicSources && publicationPictures == true }
+        var canUsePublicMarks: Bool { canShare && publicMarks == true }
         var canManagePublicSources: Bool { canUsePublicSources && publicManage == true && role == "owner" }
         var deletionState: String? = nil
         var deletionDueAt: Int? = nil

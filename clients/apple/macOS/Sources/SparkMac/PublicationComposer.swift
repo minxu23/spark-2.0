@@ -15,6 +15,16 @@ final class PublicationComposer {
     private(set) var preview: PublicationDraft.Preview?
     private(set) var copy: PublicationCopy?
     private(set) var choices: [ServiceConnection.Document]?
+    /// Set for a highlight or note opened from the reader, which is always an annotation.
+    private(set) var isMark = false
+    enum PictureState { case loading, ready(PublicPicture), refused, failed }
+    static let pictureLimit = 9
+    /// Pictures offered with the copy. Positions identify them, because names may differ only in their encoding.
+    private(set) var offered: [PublicationCopy.Attachment] = []
+    private(set) var pictureStates: [Int: PictureState] = [:]
+    private(set) var picked: Set<Int> = []
+    private var loading: Task<Void, Never>?
+    var isLoadingPictures: Bool { loading != nil }
     /// The service may already have stored this post. Only the identical request may be sent again.
     private(set) var attempted = false
     private var generation = UUID()
@@ -29,6 +39,62 @@ final class PublicationComposer {
         copy = nil
         choices = nil
         attempted = false
+        isMark = false
+        dropPictures()
+    }
+
+    private func dropPictures() {
+        loading?.cancel()
+        loading = nil
+        offered = []
+        pictureStates = [:]
+        picked = []
+    }
+
+    /// The chosen pictures in the order the service listed them, so that a retry is identical.
+    var chosen: [Int] { offered.indices.filter(picked.contains) }
+
+    func canPick(_ index: Int) -> Bool {
+        guard step == .editing, draft.source != nil, case .ready = pictureStates[index] else { return false }
+        return picked.contains(index) || picked.count < Self.pictureLimit
+    }
+
+    func pick(_ index: Int, _ on: Bool) {
+        guard canPick(index) else { return }
+        if on { picked.insert(index) } else { picked.remove(index) }
+    }
+
+    /// Loads what other members would receive. A picture without a preview cannot be chosen.
+    func loadPictures(on link: ServiceLink) {
+        guard loading == nil, let source = draft.source, link.info.canPublishPictures else { return }
+        let stamp = generation
+        let waiting = offered.indices.filter { index in
+            switch pictureStates[index] {
+            case nil, .failed: true
+            default: false
+            }
+        }
+        waiting.forEach { pictureStates[$0] = .loading }
+        loading = Task {
+            for index in waiting {
+                var state = PictureState.failed
+                do { state = .ready(try await link.api.draftPicture(source, name: offered[index].name)) }
+                catch let failure as ServiceConnection.Failure where [404, 409, 415].contains(failure.code) { state = .refused }
+                catch {}
+                guard stamp == generation, draft.source == source else { return }
+                pictureStates[index] = state
+            }
+            loading = nil
+        }
+    }
+
+    /// Opens a prepared highlight or note for review. Nothing is published yet.
+    func annotate(_ value: PublicationDraft) {
+        close()
+        draft = value
+        draft.kind = .annotation
+        isMark = true
+        step = .editing
     }
 
     func write() {
@@ -42,7 +108,7 @@ final class PublicationComposer {
     }
 
     func showPreview() {
-        guard step == .editing, let value = draft.preview() else { return }
+        guard step == .editing, let value = draft.preview(pictures: chosen.map { offered[$0].name }) else { return }
         preview = value
         step = .preview
     }
@@ -71,6 +137,8 @@ final class PublicationComposer {
                                  source: PublicationSource(id: id, rev: copy.rev))
         choices = nil
         step = .editing
+        if link.info.canPublishPictures { offered = copy.pictures ?? [] }
+        loadPictures(on: link)
     }
 
     func publish(on link: ServiceLink) async -> Outcome {
@@ -81,24 +149,34 @@ final class PublicationComposer {
         do {
             try await link.api.publish(request: preview.request, kind: preview.kind.rawValue, title: preview.title,
                                        text: preview.text, nickname: preview.nickname, url: preview.url,
-                                       source: preview.source)
+                                       source: preview.source, pictures: preview.pictures, anchor: preview.anchor)
             guard stamp == generation else { return .discarded }
             close()
             return .published
         } catch {
             guard stamp == generation else { return .discarded }
             // Without a reason from the service itself, the post may have been stored.
-            guard link.info.canUsePublicSources, let failure = error as? ServiceConnection.Failure,
+            guard link.info.canUsePublicSources || link.info.canUsePublicMarks, let failure = error as? ServiceConnection.Failure,
                   let reason = failure.reason else { return .unknown }
             switch (failure.code, reason) {
             case (409, "revision_conflict"), (404, "not_found"):
                 // The service looks for an earlier post first, so this answer proves that nothing was published.
-                attempted = false
-                self.preview = nil
+                let lost = (preview.pictures.isEmpty ? "" : "图片已移除。")
+                    + (preview.anchor == nil ? "" : "这条内容只会显示在广场。")
+                reopen()
                 draft.source = nil
-                draft.confirmsRights = false
-                step = .editing
-                return .refused("原文在预览后有修改或已归档，没有发布。请重新选择文稿，或核对下面的正文后再次确认。")
+                draft.anchor = nil
+                dropPictures()
+                return .refused("原文在预览后有修改或已归档，没有发布。" + lost
+                    + (isMark ? "请核对下面的正文后再次确认。" : "请重新选择文稿，或核对下面的正文后再次确认。"))
+            case (409, "private_notes_unresolved"):
+                reopen()
+                draft.anchor = nil
+                return .refused("这一段里有无法可靠分离的私人批注，没有发布。请核对下面的正文，再次确认后只会显示在广场。")
+            case (404, "picture_not_found"), (415, _):
+                reopen()
+                picked = []
+                return .refused("有图片无法公开，整条内容没有发布。已取消全部图片勾选，请重新选择。")
             case (400, _), (413, _):
                 attempted = false
                 return .refused("服务没有接受这些内容，没有发布。请返回编辑，检查原文链接和文字。")
@@ -112,6 +190,14 @@ final class PublicationComposer {
                 return .unknown
             }
         }
+    }
+
+    /// Only after the service has confirmed that nothing was stored.
+    private func reopen() {
+        attempted = false
+        preview = nil
+        draft.confirmsRights = false
+        step = .editing
     }
 
     static func prepareFailure(_ error: Error) -> String {

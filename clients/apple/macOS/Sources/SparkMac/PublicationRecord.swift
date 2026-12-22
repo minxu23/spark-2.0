@@ -6,13 +6,14 @@ struct PublicationRecord: Decodable, Identifiable, Sendable, Equatable {
     let legacyKind: String?
     let url: String?
     let hidden: Bool
+    let pictures: Int
 
     var isLegacy: Bool { seq < 0 }
     var link: URL? { url.flatMap(PublicLink.init)?.url }
 
     init(id: String, kind: String, title: String, text: String, nickname: String,
          created: Int, withdrawn: Int, seq: Int, legacyKind: String? = nil,
-         url: String? = nil, hidden: Bool = false) {
+         url: String? = nil, hidden: Bool = false, pictures: Int = 0) {
         self.id = id
         self.kind = kind
         self.title = title
@@ -24,10 +25,11 @@ struct PublicationRecord: Decodable, Identifiable, Sendable, Equatable {
         self.legacyKind = legacyKind
         self.url = url
         self.hidden = hidden
+        self.pictures = pictures
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, title, text, nickname, created, withdrawn, seq, legacyKind, url, hidden
+        case id, kind, title, text, nickname, created, withdrawn, seq, legacyKind, url, hidden, pictures
     }
 
     init(from decoder: any Decoder) throws {
@@ -42,6 +44,7 @@ struct PublicationRecord: Decodable, Identifiable, Sendable, Equatable {
         seq = try values.decode(Int.self, forKey: .seq)
         legacyKind = try values.decodeIfPresent(String.self, forKey: .legacyKind)
         url = try values.decodeIfPresent(String.self, forKey: .url)
+        pictures = try values.decodeIfPresent(Int.self, forKey: .pictures) ?? 0
         // The service returns its stored 0 or 1 here, and omits the field when the record is visible.
         if let flag = try? values.decodeIfPresent(Bool.self, forKey: .hidden) {
             hidden = flag
@@ -69,11 +72,21 @@ struct PublicationCopy: Decodable, Sendable, Equatable {
     let title, text, url: String
     let rev, notes, images: Int
     let localPaths: Bool
+    /// Attachments that may be published with the text. Missing on services without this feature.
+    var pictures: [Attachment]? = nil
+
+    struct Attachment: Decodable, Sendable, Equatable { let name, type: String }
 }
 
 struct PublicationSource: Sendable, Equatable {
     let id: String
     let rev: Int
+}
+
+/// One body paragraph of the member's own copy. The service matches it with the same paragraph elsewhere.
+struct PublicationAnchor: Sendable, Equatable {
+    let kind, id: String
+    let rev, paragraph: Int
 }
 
 struct PublicationPage: Decodable, Sendable {
@@ -138,14 +151,20 @@ extension ServiceConnection {
         return copy
     }
 
-    /// `url` and `source` are sent only when set, because older services reject unknown fields.
+    /// Optional fields are sent only when set, because older services reject unknown fields.
     func publish(request: String, kind: String, title: String, text: String, nickname: String,
-                 url: String = "", source: PublicationSource? = nil) async throws {
+                 url: String = "", source: PublicationSource? = nil,
+                 pictures: [String] = [], anchor: PublicationAnchor? = nil) async throws {
         struct Receipt: Decodable { let id: String; let withdrawn: Int }
         var payload: [String: Any] = ["request":request, "kind":kind,
             "title":title, "text":text, "nickname":nickname, "confirm":true]
         if !url.isEmpty { payload["url"] = url }
         if let source { payload["source"] = ["id": source.id, "rev": source.rev] as [String: Any] }
+        if !pictures.isEmpty { payload["pictures"] = pictures }
+        if let anchor {
+            payload["anchor"] = ["kind": anchor.kind, "id": anchor.id, "rev": anchor.rev,
+                                 "paragraph": anchor.paragraph] as [String: Any]
+        }
         let receipt: Receipt = try await call("publication_publish", payload)
         // The service did store the post, so an unexpected receipt is an unknown result, not a rejection.
         guard !receipt.id.isEmpty, receipt.withdrawn == 0 else { throw Failure(code:0) }

@@ -5,7 +5,7 @@ import Testing
 @testable import SparkMac
 
 /// Replies follow the shapes returned by the stage 18 Cloud service. All content is synthetic.
-private actor PublicStub {
+actor PublicStub {
     enum Reply: Sendable {
         case json(String)
         case status(Int, String)
@@ -552,18 +552,65 @@ struct PublicDirectoryTests {
         #expect(composer.choices?.map(\.id) == ["mine"])
         try await composer.prepare("mine", on: member)
         #expect(!composer.draft.text.contains("私人批注"))
+        while composer.isLoadingPictures { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(composer.offered.map(\.name) == ["a.png", "b.png", "broken.png"])
+        #expect(composer.canPick(0) && composer.canPick(1) && !composer.canPick(2))
+        composer.pick(1, true)
         composer.draft.nickname = "读者"
         composer.draft.confirmsRights = true
         composer.showPreview()
         #expect(await composer.publish(on: member) == .published)
-        let post = try #require(try await owner.api.publicationList().items.first)
-        #expect(post.link != nil)
+        // Another test may publish to the same synthetic service at the same time.
+        let post = try #require(try await owner.api.publicationList().items.first { $0.kind == "clip" })
+        #expect(post.link != nil && post.pictures == 1)
+        #expect(try await owner.api.publishedPicture(id: post.id, position: 0).image.height == 60)
         try await owner.api.hidePublication(id: post.id, hidden: true)
-        #expect(try await member.api.publicationHistory().items.first?.hidden == true)
-        #expect(try await member.api.publicationList().items.isEmpty)
+        #expect(try await member.api.publicationHistory().items.first { $0.id == post.id }?.hidden == true)
+        #expect(try await !member.api.publicationList().items.contains { $0.id == post.id })
         #expect(try await owner.api.publicationList(hidden: true).items.map(\.id) == [post.id])
         try await owner.api.hidePublication(id: post.id, hidden: false)
-        #expect(try await member.api.publicationList().items.map(\.id) == [post.id])
+        #expect(try await member.api.publicationList().items.contains { $0.id == post.id })
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_PUBLIC_SERVICE"] != nil))
+    func realServiceCountsAndPlacesNotes() async throws {
+        struct Fixture: Decodable { let port: Int; let member, other: String }
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(
+            try #require(ProcessInfo.processInfo.environment["SPARK_PUBLIC_SERVICE"]).utf8))
+        func open(_ token: String, _ id: String) async throws -> (ServiceLink, PersonalReader, PublicMarksModel) {
+            let api = try ServiceConnection(address: "http://127.0.0.1:\(fixture.port)", token: token)
+            let link = ServiceLink(api: api, info: try await api.capabilities())
+            let reader: PersonalReader = try await api.call("reader", ["kind": "doc", "id": id])
+            let model = PublicMarksModel()
+            model.load(reader, on: link)
+            while model.busy { try await Task.sleep(for: .milliseconds(10)) }
+            return (link, reader, model)
+        }
+        func count(_ on: Bool, _ side: (ServiceLink, PersonalReader, PublicMarksModel)) async throws {
+            side.2.count(on, side.1, on: side.0)
+            while side.2.busy { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        let mine = try await open(fixture.member, "mine"), other = try await open(fixture.other, "bobs")
+        #expect(mine.2.marks == PublicMarks(listed: true, counting: false, counts: [], notes: []))
+        try await count(true, other)
+        try await count(true, mine)
+        // The two copies have the shared paragraph at different positions.
+        #expect(mine.2.marks?.counts == [.init(paragraph: 1, count: 2)])
+        try await count(false, mine)
+        #expect(mine.2.marks?.counting == false && mine.2.marks?.count(at: 1) == 1)
+
+        let mark = try #require(mine.1.marks.first)
+        let draft = try #require(await mine.2.draft(mark, mine.1, on: mine.0))
+        #expect(draft.text == "> 正文第一段。划线\n\n我的看法" && draft.url == "https://example.com/0")
+        let composer = PublicationComposer()
+        composer.annotate(draft)
+        composer.draft.nickname = "读者"
+        composer.draft.confirmsRights = true
+        composer.showPreview()
+        #expect(await composer.publish(on: mine.0) == .published)
+        let seen = try await open(fixture.other, "bobs")
+        #expect(seen.2.marks?.notes(at: 2).map(\.remark) == ["我的看法"])
+        #expect(seen.2.marks?.notes.first?.mine == false)
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_SNAPSHOT_DIR"] != nil),

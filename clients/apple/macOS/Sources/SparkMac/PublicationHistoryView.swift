@@ -28,7 +28,7 @@ struct PublicationHistoryView: View {
                     .accessibilityIdentifier("public.sheet.back")
             }
             Text(start == .mine ? "本人历史包含当前 Cloud 服务的发布记录，以及已迁移的 Spark 1.0 历史快照。快照仅本人可见。"
-                 : "公开后，这台 Cloud 的所有成员都能看到正文和公开昵称。")
+                 : "公开后，这台 Cloud 的所有成员都能看到正文" + (link?.info.canPublishPictures == true ? "、选中的图片和公开昵称。" : "和公开昵称。"))
                 .font(.callout)
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -95,6 +95,8 @@ struct PublicationDraft {
         let nickname: String
         let url: String
         let source: PublicationSource?
+        var pictures: [String] = []
+        var anchor: PublicationAnchor?
     }
 
     var kind: Kind = .annotation
@@ -104,6 +106,8 @@ struct PublicationDraft {
     var url = ""
     /// The private version that the public copy came from. The service checks it when publishing.
     var source: PublicationSource?
+    /// The paragraph beside which other readers of the same article see this annotation.
+    var anchor: PublicationAnchor?
     var confirmsRights = false
 
     private var address: String { url.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -118,10 +122,11 @@ struct PublicationDraft {
         confirmsRights && !invalidFields && !invalidURL
     }
 
-    func preview() -> Preview? {
+    func preview(pictures: [String] = []) -> Preview? {
         guard canPreview else { return nil }
         return Preview(kind: kind, title: title, text: text, nickname: nickname,
-                       url: address, source: source)
+                       url: address, source: source, pictures: source == nil ? [] : pictures,
+                       anchor: kind == .annotation ? anchor : nil)
     }
 
     private static func valid(_ value: String, limit: Int, multiline: Bool = false) -> Bool {
@@ -204,6 +209,7 @@ private struct PublicationServiceHistory: View {
     @State private var showingTakedown = false
     @State private var composer = PublicationComposer()
     @State private var query = ""
+    @State private var shelf = PublicPictureShelf()
 
     private var busy: Bool { history.operation != nil }
     private var recommends: Bool { link.info.canUsePublicSources }
@@ -247,7 +253,8 @@ private struct PublicationServiceHistory: View {
                         if composer.step == .choosing {
                             chooser
                         } else if composer.isOpen {
-                            editor
+                            PublicationEditor(composer: composer, link: link, busy: busy, failure: $failure,
+                                              recommend: recommend, publish: publish)
                         } else {
                             records
                         }
@@ -347,6 +354,7 @@ private struct PublicationServiceHistory: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 if let url = item.link { Link("查看原文 ↗", destination: url).help(url.absoluteString) }
+                if item.pictures > 0 { pictures(of: item) }
                 if item.isLegacy && !history.isWithdrawn(item) {
                     Text("如需撤回，请在 Spark 1.0 原服务处理。")
                         .font(.callout)
@@ -376,6 +384,24 @@ private struct PublicationServiceHistory: View {
             Button("加载更多") { load(before: before) }
                 .disabled(busy)
                 .accessibilityIdentifier("public.history.more")
+        }
+    }
+
+    @ViewBuilder private func pictures(of item: PublicationRecord) -> some View {
+        switch shelf.states[item.id] {
+        case .loading: ProgressView("正在读取图片…").controlSize(.small)
+        case .ready(let pictures):
+            ForEach(pictures.indices, id: \.self) { index in
+                PublicPictureView(picture: pictures[index], label: "公开图片 \(index + 1)")
+            }
+        case .failed:
+            HStack {
+                Text("图片读取失败。").foregroundStyle(Theme.muted)
+                Button("重试") { shelf.load(item, on: link) }
+            }
+        case nil:
+            Button("查看 \(item.pictures) 张图片") { shelf.load(item, on: link) }
+                .publicSceneIdentifier("public.history.pictures." + item.id, label: "查看图片")
         }
     }
 
@@ -409,77 +435,6 @@ private struct PublicationServiceHistory: View {
                 }
             }
         }
-    }
-
-    private var editor: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let preview = composer.preview {
-                Text("发布预览").font(.headline).accessibilityAddTraits(.isHeader)
-                Text(verbatim: recommends ? "受众 · 这台 Cloud 的所有成员" : "受众 · " + link.name + " 的公共服务读者")
-                Text(verbatim: "发布至 · " + link.label).foregroundStyle(Theme.muted)
-                Text(verbatim: preview.kind.title + " · 公开昵称 " + preview.nickname)
-                if recommends { Text("不含图片和附件").foregroundStyle(Theme.muted) }
-                if !preview.url.isEmpty { Text(verbatim: "原文 · " + preview.url).textSelection(.enabled) }
-                Text(verbatim: preview.title).font(.headline)
-                Text(verbatim: preview.text)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("已确认拥有公开这些内容的权利。").font(.callout).foregroundStyle(Theme.muted)
-                Button(composer.attempted ? "再次确认公开发布" : "确认公开发布") { publish() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(busy || !link.info.canPublish)
-                    .publicSceneIdentifier("public.history.confirmPublish", label: "确认公开发布")
-                if !composer.attempted {
-                    Button("返回编辑") { composer.edit() }
-                }
-            } else {
-                Text(composer.copy == nil ? "手工发布一条内容" : "推荐剪藏到广场")
-                    .font(.headline).accessibilityAddTraits(.isHeader)
-                if let copy = composer.copy {
-                    Text("已去掉 \(copy.notes) 处私人批注或划线标记，\(copy.images) 张图片不随正文公开。请通读正文，确认没有其他私人内容。")
-                        .accessibilityIdentifier("public.recommend.removed")
-                    if copy.localPaths {
-                        Label("正文里有像本机文件路径的文字，请检查后再公开。", systemImage: "exclamationmark.triangle")
-                    }
-                    Button("重新选择文稿") { recommend() }.disabled(busy)
-                } else {
-                    Picker("类型", selection: $composer.draft.kind) {
-                        ForEach(PublicationDraft.Kind.allCases) { kind in
-                            Text(kind.title).tag(kind)
-                        }
-                    }
-                }
-                TextField("标题", text: $composer.draft.title).textFieldStyle(.roundedBorder)
-                TextField("公开昵称", text: $composer.draft.nickname).textFieldStyle(.roundedBorder)
-                if recommends {
-                    TextField("原文链接（可不填）", text: $composer.draft.url).textFieldStyle(.roundedBorder)
-                    if composer.draft.invalidURL {
-                        Text("原文链接需以 https:// 开头，且不含空格和 # 号，也可以留空。")
-                            .font(.callout).foregroundStyle(Theme.muted)
-                    }
-                }
-                Text("正文").font(.callout)
-                TextEditor(text: $composer.draft.text)
-                    .frame(minHeight: composer.copy == nil ? 100 : 220)
-                    .scrollContentBackground(.hidden)
-                    .padding(4)
-                    .background(Theme.sidebar, in: .rect(cornerRadius: 6))
-                    .accessibilityLabel("正文")
-                Toggle("我拥有公开发布这段内容的权利", isOn: $composer.draft.confirmsRights)
-                    .publicSceneIdentifier("public.history.rights", label: "我拥有公开发布这段内容的权利")
-                if composer.draft.confirmsRights && composer.draft.invalidFields {
-                    Text("请填写三项内容。标题最多 256 字，公开昵称最多 64 字，正文最多 50,000 字。标题和昵称需为单行。")
-                        .font(.callout).foregroundStyle(Theme.muted)
-                }
-                Button("预览内容与受众") {
-                    failure = nil
-                    composer.showPreview()
-                }
-                    .disabled(!composer.draft.canPreview || !link.info.canPublish)
-                    .publicSceneIdentifier("public.history.preview", label: "预览内容与受众")
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func date(_ seconds: Int) -> String {
@@ -525,6 +480,7 @@ private struct PublicationServiceHistory: View {
     private func resetHistory() {
         pending?.cancel()
         pending = nil
+        shelf.reset()
         history.reset()
         closeComposer()
         failure = nil
@@ -556,6 +512,7 @@ private struct PublicationServiceHistory: View {
             case .hidden: page = try await link.api.publicationList(before: before, hidden: true)
             }
             guard accepts(operation) else { return }
+            if before == nil { shelf.reset() }
             history.apply(page, before: before, operation: operation)
         } catch {
             guard accepts(operation) else { return }
