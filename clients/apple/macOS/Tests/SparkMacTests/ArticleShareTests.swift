@@ -123,11 +123,11 @@ struct ArticleShareTests {
         try await snapshot(page, "带图预览")
         func left(_ index: Int) -> CGFloat? { page.anchor("service.send.picture.\(index).remove").map { $0.convert($0.bounds, to: nil).minX } }
         let second = try #require(left(1))
-        try await page.press("service.send.picture.1.remove")
+        try await page.press("service.send.picture.1.remove") { page.anchor("service.send.pictures.restore") != nil }
         // The lazy grid may keep the removed view, so the third picture moving up shows the removal.
         try await page.wait("去掉一张") { left(2) == second && page.anchor("service.send.pictures.restore") != nil }
         try await snapshot(page, "去掉一张")
-        try await page.press("service.send.confirm")
+        try await page.press("service.send.confirm") { await log.count("put") > 0 }
         try await page.wait("已发送") { page.anchor("service.share.square") != nil }
         #expect(await log.sent.count == 2)
     }
@@ -141,7 +141,7 @@ struct ArticleShareTests {
         let page = PublicSceneWindow(ServicePanel(workspace: workspace, sharedArticle: article, sharedAudience: .square),
                                      size: CGSize(width: 800, height: 600))
         defer { page.close() }
-        try await page.press("service.send.confirm")
+        try await page.press("service.send.confirm") { await log.count("put") > 0 }
         let composer = workspace.publicDrafts.composer(for: workspace.services[0])
         try await page.wait("公开副本") { composer.step == .editing }
         #expect(clock.now - start < .seconds(10))
@@ -212,7 +212,7 @@ struct ArticleShareTests {
         #expect(await log.calls.isEmpty)
         try await snapshot(page, "发送预览")
 
-        try await page.press("service.send.confirm")
+        try await page.press("service.send.confirm") { await log.count("put") > 0 }
         try await page.wait("已发送") { page.anchor("service.share.square") != nil }
         #expect(await log.count("put") == 1)
         #expect(await log.count("share") == 0)
@@ -235,7 +235,7 @@ struct ArticleShareTests {
         let article = try #require(workspace.articles.first { $0.title == "想分享的文章" })
         let page = PublicSceneWindow(ServicePanel(workspace: workspace, sharedArticle: article), size: CGSize(width: 800, height: 600))
         defer { page.close() }
-        try await page.press("service.send.confirm")
+        try await page.press("service.send.confirm") { await log.count("put") > 0 }
         try await page.press("service.share.members")
         try await page.wait("成员编号") { page.field("成员编号，留空共享给整个团队") != nil }
         #expect(await log.count("put") == 1)
@@ -252,7 +252,7 @@ struct ArticleShareTests {
             let page = PublicSceneWindow(ServicePanel(workspace: workspace, sharedArticle: article, sharedAudience: audience),
                                          size: CGSize(width: 800, height: 600))
             defer { page.close() }
-            try await page.press("service.send.confirm")
+            try await page.press("service.send.confirm") { await log.count("put") > 0 }
             if audience == .members {
                 try await page.wait("成员编号") { page.field("成员编号") != nil }
             } else {
