@@ -314,7 +314,7 @@ final class InvestmentStore {
 
     // MARK: Records
 
-    static func newID(_ prefix: String) -> String {
+    nonisolated static func newID(_ prefix: String) -> String {
         prefix + "-" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(20)
     }
 

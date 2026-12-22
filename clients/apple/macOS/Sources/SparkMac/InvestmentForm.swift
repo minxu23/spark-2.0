@@ -224,16 +224,16 @@ struct InvestmentDateField: View {
 
 struct InvestmentPeriodField: View {
     @Binding var value: InvestmentValue
-    private static let sizes = ["year": 1, "half": 2, "quarter": 4, "month": 12]
+    nonisolated private static let sizes = ["year": 1, "half": 2, "quarter": 4, "month": 12]
 
     /// Last day of the period in a calendar year. A company with another fiscal year can change it.
-    static func end(_ type: String, _ year: Int, _ n: Int) -> String {
+    nonisolated static func end(_ type: String, _ year: Int, _ n: Int) -> String {
         let month = 12 / (sizes[type] ?? 4) * n
         let days = [31, year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
         return String(format: "%04d-%02d-%02d", year, month, days[month - 1])
     }
 
-    static func make(_ type: String, _ year: Int, _ n: Int) -> InvestmentValue {
+    nonisolated static func make(_ type: String, _ year: Int, _ n: Int) -> InvestmentValue {
         ["type": .text(type), "year": .int(year), "n": .int(n), "end": .text(end(type, year, n))]
     }
 

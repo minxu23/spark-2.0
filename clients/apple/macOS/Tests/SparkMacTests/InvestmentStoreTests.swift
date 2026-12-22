@@ -90,14 +90,14 @@ struct InvestmentStoreTests {
 
         // The original changes, then disappears. The quotation stays what it was.
         let kept = try #require(entry.project.materials["m1"])
-        guard case .same = await f.store.original(of: kept, in: f.workspace) else { Issue.record("原文应与放入时一致"); return }
+        guard case .same = await f.store.original(of: kept, project: id, in: f.workspace) else { Issue.record("原文应与放入时一致"); return }
         let file = f.root.folder.appendingPathComponent("Spark/信息/第三季度业绩公告.md")
         try Data("# 第三季度业绩公告\n\n上年同期为 42%。\n".utf8).write(to: file)
         f.workspace.reload(try await LocalLibrary.load(LocalLibrary.scan(f.root)))
-        guard case .changed = await f.store.original(of: kept, in: f.workspace) else { Issue.record("应提示原文已更新"); return }
+        guard case .changed = await f.store.original(of: kept, project: id, in: f.workspace) else { Issue.record("应提示原文已更新"); return }
         try FileManager.default.removeItem(at: file)
         f.workspace.reload(try await LocalLibrary.load(LocalLibrary.scan(f.root)))
-        #expect(await f.store.original(of: kept, in: f.workspace) == .missing)
+        #expect(await f.store.original(of: kept, project: id, in: f.workspace) == .missing)
         #expect(f.store.quote(id, evidence) == "上年同期为 41%")
     }
 

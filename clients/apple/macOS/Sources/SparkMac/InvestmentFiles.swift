@@ -173,7 +173,9 @@ struct InvestmentFiles: Sendable {
         guard !edit.items.isEmpty else { return folder }
         try LibraryWriter.requireCurrentParent(location, path: path(id), matching: directory.fileDescriptor)
 
-        let commit = InvestmentCommit(at: now, items: edit.items)
+        // Commits are read back in order of time. A clock that was set back, or another device that runs ahead,
+        // must not move this one before what it builds on. The records inside keep the real time.
+        let commit = InvestmentCommit(at: max(now, folder.project.latest), items: edit.items)
         var written: [String] = []
         do {
             if !edit.texts.isEmpty {

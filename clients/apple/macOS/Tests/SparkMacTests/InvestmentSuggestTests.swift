@@ -115,6 +115,7 @@ struct InvestmentTrackingTests {
         let store = InvestmentStore()
         let library = try await LocalLibrary.load(LocalLibrary.scan(root))
         store.attach(library)
+        // The checks below run at 100 to 103, long before the project was made, as if the clock had been set back.
         let files = InvestmentFiles(root, prefix: library.prefix)
         // No project yet: nothing is created.
         try files.track([feed("a", ["旧闻"])], at: 100)

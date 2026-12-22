@@ -235,6 +235,8 @@ public struct InvestmentProject: Sendable {
     private var history: [String: [InvestmentRecord]] = [:]
     private var clashes: [String: [InvestmentRecord]] = [:]
     private var seenCommits: Set<String> = []
+    /// Time of the latest commit. The next one must not be earlier, whatever the clock says.
+    public private(set) var latest = 0
 
     public init(id: String, info: InvestmentInfo) {
         self.id = id
@@ -252,6 +254,7 @@ public struct InvestmentProject: Sendable {
 
     public mutating func apply(_ commit: InvestmentCommit) {
         guard seenCommits.insert(commit.id).inserted else { return }
+        latest = max(latest, commit.at)
         for item in commit.items {
             if let value = item.project, value.seq >= info.seq { info = value; seq = max(seq, value.seq) }
             if let value = item.record { add(value) }

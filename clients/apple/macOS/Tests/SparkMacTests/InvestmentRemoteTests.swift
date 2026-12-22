@@ -24,7 +24,7 @@ struct InvestmentRemoteTests {
         }
     }
 
-    private struct Person {
+    @MainActor private struct Person {
         let network = Network()
         let link: ServiceLink
         let store = InvestmentStore()
@@ -163,7 +163,8 @@ struct InvestmentRemoteTests {
         ], material: .init(resource: "", title: "公告", text: Self.text, export: true), materialID: "m1")
         await a.store.fetchQuoted(id)
 
-        let source = try #require(await a.store.sources(for: #require(a.store.entry(id))).first)
+        let entry = try #require(a.store.entry(id))
+        let source = try #require(await a.store.sources(for: entry).first)
         #expect(source.name == "行业新闻")
         try await a.store.track(id, source: source.id, name: source.name, keywords: ["云川"], enabled: true)
         #expect(a.store.tracking(try #require(a.store.entry(id))).map(\.name) == ["行业新闻"])
