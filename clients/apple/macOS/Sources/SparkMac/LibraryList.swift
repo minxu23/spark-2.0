@@ -199,6 +199,9 @@ struct LibraryList: View {
                         }
                     }
                     Button("开始复盘") { workspace.go(.review) }.buttonStyle(.borderedProminent)
+                    if workspace.isLocal {
+                        Button("加入研究项目…") { workspace.research.capture = .init(articles: workspace.selectedMaterials) }.buttonStyle(.link)
+                    }
                 }
             }
             .padding(empty ? 0 : 20)

@@ -1,0 +1,549 @@
+import SparkCore
+import SwiftUI
+
+struct InvestmentSheetView: View {
+    let workspace: Workspace
+    let project: String
+    let sheet: InvestmentSheet
+    let present: (InvestmentSheet?) -> Void
+
+    var body: some View {
+        let store = workspace.research
+        if let entry = store.entry(project) {
+            switch sheet {
+            case .form(let request): InvestmentForm(store: store, project: project, request: request)
+            case .quote(let evidence): InvestmentReader(workspace: workspace, entry: entry, material: entry.project.materials[evidence.text("material")], evidence: evidence)
+            case .material(let material): InvestmentReader(workspace: workspace, entry: entry, material: material, evidence: nil)
+            case .review(let signal): InvestmentReviewSheet(workspace: workspace, project: project, signal: signal)
+            case .history(let type, let id): InvestmentHistorySheet(entry: entry, type: type, id: id)
+            case .snapshot(let decision): InvestmentSnapshotSheet(entry: entry, decision: decision)
+            case .info: InvestmentInfoForm(store: store, entry: entry) { _ in }
+            case .manual: InvestmentManualForm(store: store, project: project)
+            case .permission(let material): InvestmentPermissionForm(store: store, project: project, material: material)
+            case .withdraw(let material): InvestmentWithdrawForm(store: store, entry: entry, material: material)
+            }
+        } else { InvestmentFrame("项目不可用") { Text("项目文件已被移动或删除。") } }
+    }
+}
+
+/// Common layout: a title, scrolling content, one line for errors and the buttons.
+struct InvestmentFrame<Content: View, Actions: View>: View {
+    let title: String
+    let width: CGFloat
+    let error: String
+    let content: Content
+    let actions: Actions
+    @Environment(\.dismiss) private var dismiss
+
+    init(_ title: String, width: CGFloat = 520, error: String = "", @ViewBuilder content: () -> Content,
+         @ViewBuilder actions: () -> Actions = { EmptyView() }) {
+        self.title = title
+        self.width = width
+        self.error = error
+        self.content = content()
+        self.actions = actions()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader).padding(.bottom, 14)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) { content }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 12)
+            }
+            if !error.isEmpty { Text(error).foregroundStyle(Theme.gold).textSelection(.enabled).padding(.top, 10) }
+            HStack {
+                Spacer()
+                Button(Actions.self == EmptyView.self ? "关闭" : "取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                actions
+            }.padding(.top, 16)
+        }
+        .padding(24).frame(width: width).frame(minHeight: 300, maxHeight: 660)
+        .background(Theme.paper).foregroundStyle(Theme.ink)
+    }
+}
+
+// MARK: Frozen text
+
+private struct InvestmentReader: View {
+    let workspace: Workspace
+    let entry: InvestmentStore.Entry
+    let material: InvestmentMaterial?
+    let evidence: InvestmentRecord?
+    @State private var original: InvestmentStore.Original?
+    @State private var quoting: InvestmentForm.Request?
+    @Environment(\.dismiss) private var dismiss
+
+    private struct Block: Identifiable {
+        let id: Int
+        let label: String
+        let text: String
+        let position: InvestmentValue
+    }
+
+    private func blocks(_ text: InvestmentText, pdf: Bool) -> [Block] {
+        if pdf { return text.pages.enumerated().map { .init(id: $0.offset, label: "第 \($0.offset + 1) 页", text: $0.element, position: ["page": .int($0.offset + 1)]) } }
+        let body = text.paragraphs("body").enumerated().map {
+            Block(id: $0.offset, label: "\($0.offset + 1)", text: $0.element, position: ["section": "body", "paragraph": .int($0.offset)])
+        }
+        return body + text.paragraphs("summary").enumerated().map {
+            Block(id: body.count + $0.offset, label: "小结 \($0.offset + 1)", text: $0.element, position: ["section": "summary", "paragraph": .int($0.offset)])
+        }
+    }
+
+    private func isQuoted(_ block: Block) -> Bool {
+        guard let position = evidence?.data?["position"] else { return false }
+        if let page = position["page"] { return block.position["page"] == page }
+        guard block.position["section"] == position["section"], let index = block.position["paragraph"]?.integer,
+              let first = position["paragraph"]?.integer else { return false }
+        return (first...(position["through"]?.integer ?? first)).contains(index)
+    }
+
+    /// Marks the quoted words when their place inside the paragraph is known.
+    private func marked(_ block: Block) -> AttributedString {
+        var result = AttributedString(block.text)
+        guard let position = evidence?.data?["position"], let start = position["start"]?.integer, let end = position["end"]?.integer,
+              end <= result.unicodeScalars.count else { return result }
+        let from = result.unicodeScalars.index(result.startIndex, offsetBy: start)
+        let to = result.unicodeScalars.index(from, offsetBy: end - start)
+        result[from..<to].backgroundColor = Theme.mark
+        return result
+    }
+
+    var body: some View {
+        InvestmentFrame(material?.title ?? "材料", width: 680) {
+            if let material, let text = workspace.research.text(entry.id, material) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text([material.published.isEmpty ? "发布日期未记录" : "发布 " + material.published,
+                          "放入 " + InvestmentLabel.date(material.added, in: entry.project.info.zone)].joined(separator: "　·　"))
+                    if let original { Text(original.note).foregroundStyle(original.isSame ? Theme.muted : Theme.gold) }
+                    if let url = Workspace.webURL(material.origin) { Link("打开来源网页", destination: url) }
+                    if case .same(let article, let part) = original {
+                        Button("在资料库中打开原文") { open(article, part, text) }.buttonStyle(.link)
+                    }
+                }.font(.callout).foregroundStyle(Theme.muted)
+                let blocks = blocks(text, pdf: material.kind == "pdf")
+                ScrollViewReader { reader in
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(blocks) { block in
+                            let quoted = isQuoted(block)
+                            HStack(alignment: .top, spacing: 12) {
+                                Text(block.label).font(.caption).foregroundStyle(Theme.muted).frame(width: 46, alignment: .trailing)
+                                Text(quoted ? marked(block) : AttributedString(block.text)).lineSpacing(5).textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                if evidence == nil && entry.editable && !block.text.isEmpty {
+                                    Button("引用") {
+                                        quoting = .init(type: "evidence", preset: ["material": .text(material.id), "position": block.position], title: "引用" + InvestmentLabel.position(block.position))
+                                    }.accessibilityLabel("引用" + InvestmentLabel.position(block.position))
+                                }
+                            }
+                            .padding(8).background(quoted ? Theme.soft : .clear, in: .rect(cornerRadius: 6)).id(block.id)
+                        }
+                    }
+                    .onAppear { if let target = blocks.first(where: isQuoted) { reader.scrollTo(target.id, anchor: .center) } }
+                }
+            } else {
+                Text(material?.available == true ? "冻结的原文缺失或已损坏。记录仍在，可从备份恢复原文文件。" : "材料已撤回，引文和正文都已删除。").foregroundStyle(Theme.muted)
+            }
+        }
+        .task { if let material { original = await workspace.research.original(of: material, in: workspace) } }
+        .sheet(item: $quoting) { InvestmentForm(store: workspace.research, project: entry.id, request: $0) }
+    }
+
+    private func open(_ id: String, _ part: Int, _ text: InvestmentText) {
+        guard let article = workspace.articles.first(where: { $0.id == id }) else { return }
+        dismiss()
+        workspace.open(article)
+        if material?.kind != "pdf", let quote = evidence.flatMap({ text.quote($0.data?["position"] ?? .null) }) {
+            workspace.pendingCitation = ReviewExtract(part: part, text: quote)
+        }
+    }
+}
+
+extension InvestmentStore.Original {
+    var isSame: Bool { if case .same = self { true } else { false } }
+}
+
+// MARK: Reviewing a signal
+
+private struct InvestmentReviewSheet: View {
+    let workspace: Workspace
+    let project: String
+    let signal: InvestmentRecord
+    @State private var target = ""
+    @State private var status = ""
+    @State private var reason = ""
+    @State private var next = ""
+    @State private var error = ""
+    @State private var saving = false
+    @State private var started = false
+    @State private var bases: [String: InvestmentRecord] = [:]
+    @State private var source: InvestmentRecord?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(ReaderPreferences.self) private var prefs
+    private static let diary = "diary", met = "met"
+
+    var body: some View {
+        if let entry = workspace.research.entry(project) {
+            let records = entry.project
+            let condition = records.record("condition", signal.text("condition"))
+            let theses = records.current("thesis")
+            InvestmentFrame("处理提醒", width: 600, error: error) {
+                Text(records.label(signal)).font(.headline).fixedSize(horizontal: false, vertical: true)
+                if let condition { Text(InvestmentLabel.rule(condition, in: records)).foregroundStyle(Theme.muted) }
+                InvestmentWindow(context: .init(workspace: workspace, entry: entry, editable: false, present: {
+                    if case .quote(let evidence) = $0 { source = evidence }
+                }, run: { _ in }), signal: signal)
+                if signal.text("result") == "unverified" {
+                    Text("有一期数据还没有确认。可以先到「指标」里补录，数据齐全后会自动重新计算。").foregroundStyle(Theme.gold)
+                }
+                Theme.rule.frame(height: 1)
+                Picker("处理方式", selection: $target) {
+                    if signal.text("result") == "ready" { Text("确认条件已满足").tag(Self.met) }
+                    ForEach(theses) { Text("复核判断：" + $0.text("statement")).tag($0.id) }
+                    if !entry.project.info.enterprise { Text("只写一条投资日记").tag(Self.diary) }
+                }.secondaryPicker()
+                if let thesis = bases[target] {
+                    Picker("判断的状态", selection: $status) {
+                        ForEach(InvestmentSchema.choices("thesis", "status"), id: \.self) {
+                            Text(InvestmentLabel.value("status", $0) + ($0 == thesis.text("status") ? "（保留原判断）" : "")).tag($0)
+                        }
+                    }.secondaryPicker()
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(target == Self.met ? "确认的依据" : "理由").font(.system(size: 12, weight: .medium))
+                    TextEditor(text: $reason).font(.system(size: 13)).frame(minHeight: 70, maxHeight: 120).padding(4)
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("理由")
+                    if bases[target] != nil { Text("保留原判断也要写明理由。").font(.caption).foregroundStyle(Theme.muted) }
+                }
+                if target != Self.met {
+                    HStack { Text("下次复核日"); InvestmentDateField(label: "下次复核日", value: $next) }
+                }
+            } actions: {
+                Button("保存", action: save).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(prefs.control)
+                    .disabled(saving || target.isEmpty || !SparkText.hasVisibleText(reason))
+            }
+            .onAppear {
+                guard !started else { return }
+                started = true
+                bases = Dictionary(theses.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                target = signal.text("result") == "ready" ? Self.met
+                    : theses.first { $0.data?.strings("conditions").contains(signal.text("condition")) == true }?.id
+                        ?? theses.first?.id ?? (entry.project.info.enterprise ? "" : Self.diary)
+            }
+            .onChange(of: target) { status = bases[target]?.text("status") ?? ""; next = bases[target]?.text("nextReview") ?? "" }
+            .sheet(item: $source) { evidence in
+                InvestmentReader(workspace: workspace, entry: entry, material: records.materials[evidence.text("material")], evidence: evidence)
+            }
+        }
+    }
+
+    private func save() {
+        guard let entry = workspace.research.entry(project) else { return }
+        let change: InvestmentChange
+        let note = InvestmentValue.text(reason)
+        let day: InvestmentValue? = next.isEmpty ? nil : .text(next)
+        if target == Self.met {
+            guard let condition = entry.project.record("condition", signal.text("condition")) else { error = "这个条件已被删除。"; return }
+            change = .init("condition", condition.id, base: condition.rev, condition.data?.setting("met", true).setting("metReason", note))
+        } else if target == Self.diary {
+            change = .init("decision", InvestmentStore.newID("d"), InvestmentValue.object([
+                "kind": "diary", "action": "follow", "reason": note, "signal": .text(signal.id),
+                "date": .text(InvestmentClock.day(InvestmentStore.today, in: entry.project.info.zone))
+            ]).setting("nextReview", day))
+        } else {
+            guard let thesis = bases[target] else { return }
+            change = .init("thesis", thesis.id, base: thesis.rev, thesis.data?.setting("status", .text(status)).setting("reason", note)
+                .setting("nextReview", day).setting("signal", .text(signal.id)))
+        }
+        saving = true
+        error = ""
+        Task {
+            defer { saving = false }
+            do { try await workspace.research.write(project, [change]); dismiss() } catch {
+                self.error = InvestmentMessage.text(error, entry.project)
+                if (error as? InvestmentProblem)?.reason == "revision_conflict" {
+                    await workspace.research.load()
+                    if let current = workspace.research.entry(project)?.project.record("thesis", target) {
+                        self.error = "这条判断刚在别处改过，现在是「" + InvestmentLabel.value("status", current.text("status")) + "」"
+                            + (current.text("reason").isEmpty ? "" : "，理由：" + current.text("reason")) + "。再次保存会在它之后写入你的版本，两版都留在历史里。"
+                        bases[target] = current
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: History
+
+private struct InvestmentHistorySheet: View {
+    let entry: InvestmentStore.Entry
+    let type: String
+    let id: String
+    var body: some View {
+        let project = entry.project
+        let records = id.isEmpty ? Array(project.changes(since: 0).filter { $0.type != "link" }.suffix(300).reversed()) : project.versions(type, id).reversed()
+        InvestmentFrame(id.isEmpty ? "项目修改历史" : "修改历史", width: 620) {
+            if id.isEmpty { Text("最近 \(records.count) 次修改。每一版都保留，不会被覆盖。").foregroundStyle(Theme.muted) }
+            else { Text(project.label(type + ":" + id)).font(.headline) }
+            ForEach(Array(records.enumerated()), id: \.offset) { _, record in
+                let before = project.versions(record.type, record.id).last { $0.rev < record.rev }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("第 \(record.rev) 版　" + entry.name(record.author) + "　" + InvestmentLabel.date(record.at, in: project.info.zone)).foregroundStyle(Theme.muted)
+                    if id.isEmpty { Text(project.label(record.key)).fontWeight(.medium) }
+                    if record.type == "signal" { Text(InvestmentLabel.value("standing", record.text("standing"))) }
+                    else {
+                        ForEach(InvestmentHistory.differences(record, before, in: entry), id: \.self) { Text($0).textSelection(.enabled) }
+                    }
+                }
+                Theme.rule.frame(height: 1)
+            }
+        }
+    }
+}
+
+private struct InvestmentSnapshotSheet: View {
+    let entry: InvestmentStore.Entry
+    let decision: InvestmentRecord
+    var body: some View {
+        let project = entry.project
+        let records = project.snapshotRecords(of: decision)
+        let later = project.current("decision").filter { $0.text("about") == decision.id }
+        let materials = decision.data?["snapshot"]?["materials"]?.array ?? []
+        InvestmentFrame("决策复盘", width: 760) {
+            HStack(alignment: .top, spacing: 22) {
+                column("当时的判断") {
+                    ForEach(records.filter { $0.type == "thesis" }) { item in
+                        Text("「" + InvestmentLabel.value("status", item.text("status")) + "」" + item.text("statement"))
+                        change(item, project)
+                    }
+                    ForEach(records.filter { $0.type == "observation" }) { item in
+                        Text(project.label(item) + "　" + (project.isLocked(item) ? "材料已撤回" : InvestmentLabel.figure(item, metric: project.record("metric", item.text("metric")))))
+                        change(item, project)
+                    }
+                    if records.isEmpty { Text("当时没有其他记录").foregroundStyle(Theme.muted) }
+                }
+                column("实际做了什么") {
+                    Text(decision.data?["action"]?.string.map { InvestmentLabel.value("action", $0) } ?? InvestmentLabel.value("conclusion", decision.text("conclusion"))).fontWeight(.medium)
+                    Text(decision.text("reason")).textSelection(.enabled)
+                    ForEach(later.filter { $0.text("kind") == "correction" }) { Text("更正：" + $0.text("reason")) }
+                }
+                column("后来的结果") {
+                    let results = later.filter { $0.text("kind") == "outcome" }
+                    if results.isEmpty { Text("尚未记录").foregroundStyle(Theme.muted) }
+                    ForEach(results) { Text(InvestmentClock.day($0.at, in: project.info.zone) + "　" + $0.text("reason")) }
+                }
+            }
+            Theme.rule.frame(height: 1)
+            Text("当时项目里的材料 \(materials.count) 份").fontWeight(.medium)
+            ForEach(Array(materials.enumerated()), id: \.offset) { _, item in
+                let material = project.materials[item.array.first?.string ?? ""]
+                Text((material?.title ?? "材料") + (material?.available == true ? "" : "（已撤回）")).foregroundStyle(material?.available == true ? Theme.ink : Theme.muted)
+            }
+        }
+    }
+
+    @ViewBuilder private func change(_ item: InvestmentRecord, _ project: InvestmentProject) -> some View {
+        if let last = project.versions(item.type, item.id).last, last.rev > item.rev {
+            Text("后来改过 \(last.rev - item.rev) 次，这里是当时的版本").font(.caption).foregroundStyle(Theme.muted)
+        }
+    }
+
+    private func column<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) { Text(title).font(.headline); content() }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: Project and material forms
+
+struct InvestmentInfoForm: View {
+    let store: InvestmentStore
+    /// Nil when a project is being created.
+    let entry: InvestmentStore.Entry?
+    let done: (String) -> Void
+    @State private var kind = "securities"
+    @State private var data: InvestmentValue = .null
+    @State private var subject: InvestmentValue = .object([:])
+    @State private var base = 0
+    @State private var error = ""
+    @State private var saving = false
+    @Environment(\.dismiss) private var dismiss
+    @Environment(ReaderPreferences.self) private var prefs
+
+    private func text(_ key: String) -> Binding<String> {
+        Binding(get: { data.text(key) }, set: { data = data.setting(key, .text($0)) })
+    }
+    private func detail(_ key: String) -> Binding<String> {
+        Binding(get: { subject.text(key) }, set: { subject = subject.setting(key, .text($0)) })
+    }
+
+    var body: some View {
+        InvestmentFrame(entry == nil ? "新建研究项目" : "项目信息", error: error) {
+            if entry == nil {
+                Picker("类型", selection: $kind) {
+                    ForEach(["securities", "enterprise"], id: \.self) { Text(InvestmentLabel.value("kind", $0)).tag($0) }
+                }.secondaryPicker().pickerStyle(.segmented)
+                if kind == "enterprise" { Text("会自动加入一条「维持现状或暂缓」的方案，用来和其他方案对照。").font(.caption).foregroundStyle(Theme.muted) }
+            }
+            line("名称", text("name"))
+            VStack(alignment: .leading, spacing: 5) {
+                Text("要回答的问题").font(.system(size: 12, weight: .medium))
+                TextEditor(text: text("question")).font(.system(size: 13)).frame(minHeight: 54, maxHeight: 100).padding(4)
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("要回答的问题")
+            }
+            line(kind == "enterprise" ? "投资对象" : "公司或证券", detail("name"))
+            if kind == "securities" {
+                HStack { line("市场", detail("market")); line("代码", detail("code")); line("币种", detail("currency")) }
+            }
+            Picker("复核周期", selection: Binding(get: { data.text("cycle") }, set: { data = data.setting("cycle", .text($0)) })) {
+                Text("不设定").tag("")
+                ForEach(["weekly", "monthly", "quarterly", "semiannual", "yearly"], id: \.self) { Text(InvestmentLabel.value("cycle", $0)).tag($0) }
+            }.secondaryPicker().fixedSize()
+            line("时区", text("timezone"))
+            Text("到期日按这个时区计算，例如 Asia/Shanghai。").font(.caption).foregroundStyle(Theme.muted)
+        } actions: {
+            Button(entry == nil ? "建立" : "保存", action: save).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(prefs.control)
+                .disabled(saving || !SparkText.hasVisibleText(data.text("name")))
+        }
+        .onAppear {
+            guard data == .null else { return }
+            let zone = TimeZone.current.identifier
+            data = entry?.project.info.data ?? ["name": "", "timezone": .text(zone.contains("/") ? zone : "UTC")]
+            kind = entry?.project.info.kind ?? kind
+            base = entry?.project.info.seq ?? 0
+            subject = data["subjects"]?.array.first ?? .object([:])
+        }
+    }
+
+    private func line(_ label: String, _ value: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label).font(.system(size: 12, weight: .medium)).accessibilityHidden(true)
+            TextField(label, text: value, prompt: Text("")).textFieldStyle(.roundedBorder).labelsHidden().accessibilityLabel(label)
+        }
+    }
+
+    private func save() {
+        var value = data
+        let rest = value["subjects"]?.array.dropFirst().map { $0 } ?? []
+        let first = subject.tidied
+        let subjects = (first["name"] == nil ? [] : [first]) + rest
+        value = value.setting("subjects", subjects.isEmpty ? nil : .list(subjects))
+        value = value.tidied
+        saving = true
+        error = ""
+        Task {
+            defer { saving = false }
+            do {
+                if let entry { try await store.save(entry.id, base: base, data: value); done(entry.id) }
+                else { done(try await store.create(kind: kind, data: value)) }
+                dismiss()
+            } catch { self.error = InvestmentMessage.text(error, entry?.project) }
+        }
+    }
+}
+
+struct InvestmentPermissions: View {
+    @Binding var model: InvestmentMaterial.Processing
+    @Binding var export: Bool
+    var body: some View {
+        Picker("交给模型处理", selection: $model) {
+            ForEach(InvestmentMaterial.Processing.allCases, id: \.self) { Text(InvestmentLabel.value("model", $0.rawValue)).tag($0) }
+        }.secondaryPicker().fixedSize()
+        Text("每次发送前仍会显示内容和费用，等你确认。").font(.caption).foregroundStyle(Theme.muted)
+        Toggle("允许随项目导出", isOn: $export)
+    }
+}
+
+private struct InvestmentPermissionForm: View {
+    let store: InvestmentStore
+    let project: String
+    let material: InvestmentMaterial
+    @State private var model: InvestmentMaterial.Processing
+    @State private var export: Bool
+    @State private var error = ""
+    @Environment(\.dismiss) private var dismiss
+
+    init(store: InvestmentStore, project: String, material: InvestmentMaterial) {
+        self.store = store
+        self.project = project
+        self.material = material
+        _model = State(initialValue: material.model)
+        _export = State(initialValue: material.export)
+    }
+
+    var body: some View {
+        InvestmentFrame("模型与导出授权", error: error) {
+            Text(material.title).font(.headline)
+            InvestmentPermissions(model: $model, export: $export)
+        } actions: {
+            Button("保存") {
+                Task {
+                    do { try await store.allow(project, material.id, model: model, export: export); dismiss() }
+                    catch { self.error = error.localizedDescription }
+                }
+            }.keyboardShortcut(.defaultAction)
+        }
+    }
+}
+
+private struct InvestmentWithdrawForm: View {
+    let store: InvestmentStore
+    let entry: InvestmentStore.Entry
+    let material: InvestmentMaterial
+    @State private var error = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let project = entry.project
+        let evidence = project.current("evidence").filter { $0.text("material") == material.id }.count
+        let reports = project.current("report").filter { $0.text("material") == material.id || $0.data?.strings("materials").contains(material.id) == true }.count
+        InvestmentFrame("撤回材料？", error: error) {
+            Text(material.title).font(.headline)
+            Text("会删除项目里冻结的正文，并锁定 \(evidence) 条证据和 \(reports) 份引用它的报告。只以它为依据的数值不再参与计算。")
+            Text("判断、理由和决策会保留。资料库里的原文不受影响。").foregroundStyle(Theme.muted)
+            Text("已经导出的文件和以前的备份无法收回。撤回后不能恢复，需要时可以重新放入。").foregroundStyle(Theme.gold)
+        } actions: {
+            Button("撤回", role: .destructive) {
+                Task {
+                    do { try await store.withdraw(entry.id, material.id); dismiss() }
+                    catch { self.error = InvestmentMessage.text(error, project) }
+                }
+            }
+        }
+    }
+}
+
+private struct InvestmentManualForm: View {
+    let store: InvestmentStore
+    let project: String
+    @State private var title = ""
+    @State private var origin = ""
+    @State private var published = ""
+    @State private var text = ""
+    @State private var error = ""
+    @State private var saving = false
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        InvestmentFrame("手工录入材料", error: error) {
+            TextField("标题，例如：第三季度业绩公告", text: $title).textFieldStyle(.roundedBorder)
+            TextField("来源网址（可不填）", text: $origin).textFieldStyle(.roundedBorder)
+            HStack { Text("发布日期"); InvestmentDateField(label: "发布日期", value: $published) }
+            TextEditor(text: $text).font(.system(size: 13)).frame(minHeight: 160).padding(4)
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("摘录的文字")
+            Text("粘贴或输入原文里的文字。材料会标明「尚未核对原文」。").font(.caption).foregroundStyle(Theme.muted)
+        } actions: {
+            Button("放入项目") {
+                saving = true
+                Task {
+                    defer { saving = false }
+                    do {
+                        try await store.write(project, [], material: .init(kind: "manual", resource: "", title: title, text: InvestmentText(body: text),
+                                                                          origin: Workspace.webURL(origin) == nil ? "" : origin, published: published))
+                        dismiss()
+                    } catch { self.error = InvestmentMessage.text(error, store.entry(project)?.project) }
+                }
+            }.keyboardShortcut(.defaultAction).disabled(saving || !SparkText.hasVisibleText(title) || !SparkText.hasVisibleText(text))
+        }
+    }
+}

@@ -16,6 +16,13 @@ public enum InvestmentSchema {
 
     public static let recordTypes = Set((table["types"]?.fields ?? [:]).keys)
 
+    /// Values a field accepts, in the order the contract lists them.
+    public static func choices(_ type: String, _ field: String) -> [String] {
+        let rule = (table["types"]?[type] ?? table["objects"]?[type])?.text(field) ?? ""
+        guard rule.hasPrefix("enum:") else { return [] }
+        return rule.dropFirst(5).split(separator: "|").map { $0.hasSuffix("?") ? String($0.dropLast()) : String($0) }
+    }
+
     static func bad(_ field: String) -> InvestmentProblem { InvestmentProblem(400, "invalid_request", field: field) }
 
     public static func isID(_ text: String) -> Bool {
@@ -47,7 +54,7 @@ public enum InvestmentSchema {
         return Decimal(string: text, locale: Locale(identifier: "en_US_POSIX"))
     }
 
-    static func validProject(_ data: InvestmentValue) throws {
+    public static func validProject(_ data: InvestmentValue) throws {
         var found = References()
         try check(data, against: table["project"]?.fields ?? [:], path: "", into: &found)
     }
