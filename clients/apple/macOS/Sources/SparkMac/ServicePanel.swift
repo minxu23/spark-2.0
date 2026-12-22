@@ -1715,10 +1715,45 @@ private struct ServiceSendPreview: View {
     @State private var attachments = ServiceAttachments.empty
     @State private var replacing = false
     @State private var selectionError: String?
+    @State private var files = [URL]()
+    @State private var convertsPhotos = true
+    @State private var converted = 0
+    @State private var preparing: Task<Void,Never>?
 
     var body: some View {
         VStack(alignment:.leading, spacing:10) {
             preview
+        }.onDisappear { preparing?.cancel() }
+    }
+
+    private func clear() {
+        preparing?.cancel()
+        preparing = nil
+        files = []
+        attachments = .empty
+        converted = 0
+        selectionError = nil
+        replacing = false
+    }
+
+    private func prepare(_ urls: [URL]) {
+        clear()
+        files = urls
+        let converts = convertsPhotos
+        preparing = Task {
+            let work = Task.detached(priority:.userInitiated) {
+                converts ? try ServicePhotos.prepare(urls)
+                    : ServicePhotos(attachments:try ServiceAttachments(selected:urls),converted:0)
+            }
+            let result = await withTaskCancellationHandler { await work.result } onCancel: { work.cancel() }
+            guard !Task.isCancelled else { return }
+            switch result {
+            case .success(let photos):
+                attachments = photos.attachments
+                converted = photos.converted
+            case .failure(let error): selectionError = error.localizedDescription
+            }
+            preparing = nil
         }
     }
 
@@ -1728,25 +1763,28 @@ private struct ServiceSendPreview: View {
         Text(verbatim:plan.title).font(.headline)
         HStack {
             Button("选择附件…") { picking = true }
-            if !attachments.items.isEmpty || selectionError != nil {
-                Button("清空所选") {
-                    attachments = .empty
-                    selectionError = nil
-                    replacing = false
-                }
+            if !files.isEmpty || selectionError != nil {
+                Button("清空所选") { clear() }
             }
+            if preparing != nil { ProgressView().controlSize(.small).accessibilityLabel("正在处理附件") }
         }.fileImporter(isPresented:$picking,allowedContentTypes:[.item],allowsMultipleSelection:true) { result in
             do {
                 let files = try result.get()
                 guard !files.isEmpty else { return }
-                attachments = try ServiceAttachments(selected:files)
-                selectionError = nil
-                replacing = false
+                prepare(files)
             } catch {
-                attachments = .empty
-                replacing = false
+                clear()
                 selectionError = error.localizedDescription
             }
+        }
+        if converted > 0 || !convertsPhotos || files.contains(where:ServicePhotos.isHEIC) {
+            Toggle("照片转成 JPEG，并缩小到上限以内",isOn:$convertsPhotos)
+                .accessibilityIdentifier("service.send.convertPhotos")
+                .onChange(of:convertsPhotos) { if !files.isEmpty { prepare(files) } }
+            Text(!convertsPhotos ? "将发送原件，包括拍摄地点等信息。HEIC 不能公开到广场。"
+                 : converted > 0 ? "\(converted) 张照片已转成 JPEG，不带拍摄地点等信息。本机原件不变。"
+                 : "HEIC 不能公开到广场，所以会先转换。本机原件不变。")
+                .font(.callout).foregroundStyle(.secondary)
         }
         if let selectionError { Text(selectionError).foregroundStyle(.secondary) }
         if !attachments.items.isEmpty {
@@ -1764,7 +1802,7 @@ private struct ServiceSendPreview: View {
             if let link {
                 Button("确认发送至 " + link.label) { send(plan,link,attachments,replacing) }
                     .buttonStyle(.borderedProminent)
-                    .disabled(link.info.role == "guest" || plan.body.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || selectionError != nil)
+                    .disabled(link.info.role == "guest" || plan.body.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || selectionError != nil || preparing != nil)
             }
         }
         .frame(maxWidth:.infinity, alignment:.trailing)

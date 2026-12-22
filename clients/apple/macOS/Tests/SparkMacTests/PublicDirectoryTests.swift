@@ -377,6 +377,21 @@ struct PublicDirectoryTests {
         #expect(try await stub.bodies("search") == [["query": "词", "after": ""]])
     }
 
+    @Test(arguments: [(Int?.none, false), (0, false), (2, true)])
+    func heicAttachmentsAreExplained(count: Int?, shown: Bool) async throws {
+        let extra = count.map { ",\"heic\":\($0)}" } ?? "}"
+        let stub = PublicStub(["publication_prepare": [.json(String(prepared.dropLast()) + extra)]])
+        let link = try link(stub)
+        let composer = PublicationComposer()
+        composer.choose()
+        try await composer.prepare("mine", on: link)
+        let scene = PublicSceneWindow(PublicationEditor(composer: composer, link: link, busy: false, publish: {}),
+                                      size: CGSize(width: 500, height: 700))
+        defer { scene.close() }
+        try await scene.wait("编辑页") { scene.anchor("public.history.rights") != nil }
+        #expect((scene.anchor("public.recommend.heic") != nil) == shown)
+    }
+
     @Test func retryAfterALostReceiptSendsTheSameRequest() async throws {
         let stub = PublicStub(["publication_prepare": [.json(prepared)],
                                "publication_publish": [.fail(.timedOut), .status(500, "internal"), .json(published)]])

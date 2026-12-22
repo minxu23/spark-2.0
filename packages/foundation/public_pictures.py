@@ -13,6 +13,7 @@ LIMIT = 9
 PNG = b"\x89PNG\r\n\x1a\n"
 PNG_CHUNKS = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"iCCP", b"cICP",
               b"sBIT", b"bKGD", b"pHYs", b"acTL", b"fcTL", b"fdAT"}
+HEIC = {b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1"}
 WEBP_CHUNKS = {b"VP8 ", b"VP8L", b"VP8X", b"ALPH", b"ANIM", b"ANMF", b"ICCP"}
 
 
@@ -125,6 +126,12 @@ def clean(raw):
 def available(c, doc):
     return [dict(name=row["name"], type=media_type(row["body"]), bytes=len(row["body"])) for row in c.execute(
         "SELECT name,body FROM assets WHERE doc=? ORDER BY name", (doc,)) if media_type(row["body"])]
+
+
+def heic_count(c, doc):
+    """HEIC files cannot be published. The client says so instead of silently omitting them."""
+    return sum(head[4:8] == b"ftyp" and head[8:12] in HEIC for (head,) in c.execute(
+        "SELECT substr(body,1,12) FROM assets WHERE doc=?", (doc,)))
 
 
 def load(c, doc, name):

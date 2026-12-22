@@ -74,6 +74,8 @@ struct PublicationCopy: Decodable, Sendable, Equatable {
     let localPaths: Bool
     /// Attachments that may be published with the text. Missing on services without this feature.
     var pictures: [Attachment]? = nil
+    /// HEIC attachments left out of `pictures`. Missing on older services.
+    var heic: Int? = nil
 
     struct Attachment: Decodable, Sendable, Equatable { let name, type: String }
 }
