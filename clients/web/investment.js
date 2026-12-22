@@ -744,6 +744,10 @@ globalThis.createInvestment = host => {
     });
     $("inv-form").addEventListener("change", () => adjust(fields, kept, type, item));
     adjust(fields, kept, type, item);
+    // The field that got the focus may just have been hidden.
+    if (document.activeElement?.closest("[hidden]")) {
+      [...$("inv-form").querySelectorAll("input, select, textarea")].find(field => !field.closest("[hidden]"))?.focus();
+    }
   }
 
   function shown(name, value) {
