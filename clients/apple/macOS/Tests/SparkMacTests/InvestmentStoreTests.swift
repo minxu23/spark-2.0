@@ -298,4 +298,88 @@ struct InvestmentStoreTests {
         f.workspace.open(project: id, fresh: true)
         try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 860, height: 820), folder, "窄窗-判断与证据")
     }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_INVESTMENT_SNAPSHOT"] != nil))
+    func capturesTheAnalysis() async throws {
+        _ = NSApplication.shared
+        let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["SPARK_INVESTMENT_SNAPSHOT"]), isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let f = try await fixture()
+        let palette = PaletteSelection.app.value
+        defer { f.close(); PaletteSelection.app.value = palette }
+        f.store.defaults = try #require(UserDefaults(suiteName: f.suite))
+        f.store.contact = "research@example.com"
+        let prefs = ReaderPreferences(defaults: nil, selection: .app)
+        let id = try await f.store.create(kind: "enterprise", data: ["name": "封装产线投资", "question": "要不要扩产", "timezone": "Asia/Shanghai", "external": true, "secrets": ["星云计划"],
+                                                                     "subjects": [["name": "Example Inc.", "code": "EXM", "market": "美股", "currency": "USD", "cik": "0000320193"]]])
+        let text = InvestmentText(body: Self.notice)
+        func forecast(_ key: String, _ n: Int, _ value: String) -> InvestmentChange {
+            .init("observation", key, ["metric": "gm", "kind": "forecast", "period": InvestmentPeriodField.make("quarter", 2026, n), "value": .text(value), "confirmed": true])
+        }
+        try await f.store.write(id, Self.basics + [
+            .init("metric", "rv", ["name": "营业收入", "unit": "亿美元", "currency": "USD", "scope": "consolidated", "span": "single"]),
+            .init("observation", "r2", ["metric": "rv", "kind": "actual", "period": InvestmentPeriodField.make("quarter", 2026, 2), "value": "94.93", "confirmed": true,
+                                        "feed": ["provider": "sec", "entity": "Example Inc.", "tag": "us-gaap/Revenues", "form": "10-Q", "accession": "0000320193-26-000001", "filed": "2026-07-31", "retrieved": 1_797_926_400]]),
+            figure(1, "41"), figure(2, "39"), forecast("f3", 3, "41"), forecast("f4", 4, "42")
+        ], material: .init(resource: "a", title: "第三季度业绩公告", text: text), materialID: "m1")
+        try await f.store.write(id, [
+            .init("preview", "p1", ["title": "第三季度财报", "period": InvestmentPeriodField.make("quarter", 2026, 3), "date": "2026-10-28",
+                                    "items": [["metric": "gm", "low": "39", "high": "41", "expected": "40", "guidance": "毛利率大致持平", "question": "降价影响有多大？"], ["metric": "rv", "expected": "100"]]])
+        ])
+        try await f.store.write(id, [
+            figure(3, "38"),
+            .init("promise", "r1", ["topic": "毛利率", "statement": "第四季度回到 40% 以上", "speaker": "首席财务官，第三季度业绩会", "due": "2027-02-20", "status": "open"]),
+            .init("promise", "r3", ["topic": "产能", "statement": "十月底前投产", "due": "2026-10-31", "status": "missed", "reason": "公告称推迟到明年"]),
+            .init("variance", "x1", ["metric": "gm", "period": InvestmentPeriodField.make("quarter", 2026, 3), "cause": "judgement", "reason": "低估了降价幅度", "owner": "local", "action": "按季度复核价格", "due": "2027-01-31"]),
+            .init("calculation", "v1", ["name": "封装产线", "method": "cashflow", "unit": "亿元", "currency": "CNY", "inputs": .list(
+                ["-10", "2", "3", "4", "5", "5"].enumerated().map { ["key": .text("flow-\($0.offset)"), "value": .text($0.element)] } + [["key": "rate", "value": "10"]]),
+                "scenarios": [["name": "审慎", "changes": [["key": "scale", "value": "80"]]], ["name": "乐观", "changes": [["key": "rate", "value": "8"]]]],
+                "sensitivity": ["row": "rate", "rows": ["8", "10", "12"], "column": "scale", "columns": ["80", "100", "120"]], "note": "折现率取自公司内部要求"]),
+            .init("calculation", "v2", ["name": "Example Inc.", "method": "dcf", "terminal": "growth", "unit": "亿美元", "inputs": [["key": "flow-1", "value": "9"], ["key": "flow-2"], ["key": "rate", "value": "9"], ["key": "growth", "value": "3"]]])
+        ])
+        let steps: [InvestmentValue] = [
+            ["key": "s1", "question": "管理层怎么解释毛利率下降？", "kind": "materials", "materials": ["m1"], "round": 1, "state": "pending"],
+            ["key": "s2", "question": "毛利过去八个季度怎么变化？", "kind": "facts", "query": .text(InvestmentFilings.conceptURL("0000320193", "us-gaap/GrossProfit")), "round": 1, "state": "pending"],
+            ["key": "s3", "question": "年报怎么写价格风险？（pricing pressure）", "kind": "filing", "query": .text(InvestmentFilings.filingsURL("0000320193") + "#10-K"), "round": 1, "state": "pending"]
+        ]
+        let plan: InvestmentValue = ["question": "毛利率能不能回升？", "state": "draft", "steps": .list(steps), "limits": ["rounds": 2, "minutes": 20, "cost": "0.5"],
+                                     "model": "模拟模型", "round": 1, "elapsed": 0, "cost": "0"]
+        try await f.store.write(id, [.init("investigation", "i1", plan), .init("investigation", "i2", plan)])
+        try await f.store.write(id, [.init("investigation", "i1", base: 1, plan.setting("state", "approved"))])
+        try await f.store.write(id, [.init("investigation", "i1", base: 2, plan.setting("state", "running"))])
+        let done = [steps[0].setting("state", "done"), steps[1].setting("state", "failed").setting("note", "SEC 暂时无法访问（HTTP 503）。"), steps[2]]
+        let position = try #require(InvestmentPassage.locate("上年同期为 41%", in: text))
+        try await f.store.write(id, [
+            .init("investigation", "i1", base: 3, plan.setting("state", "paused").setting("steps", .list(done)).setting("elapsed", 95).setting("cost", "0.0123")
+                .setting("reason", "第 2 步没有完成：SEC 暂时无法访问（HTTP 503）。")),
+            .init("finding", "n1", ["investigation": "i1", "step": "s1", "kind": "fact", "text": "毛利率比上年同期的 41% 低。", "material": "m1", "position": position]),
+            .init("finding", "n2", ["investigation": "i1", "step": "s1", "kind": "inference", "text": "降价可能还会持续。"]),
+            .init("finding", "n3", ["investigation": "i1", "step": "s1", "kind": "unknown", "text": "公告没有说明降价幅度。"]),
+            .init("finding", "n4", ["investigation": "i1", "step": "s1", "kind": "next", "text": "向公司询问新合同的价格。"])
+        ])
+        for choice in AppPalette.allCases {
+            PaletteSelection.app.value = choice
+            for dark in [false, true] {
+                for tab in [InvestmentTab.metrics, .judgement] {
+                    f.store.tabs[id] = tab
+                    f.workspace.open(project: id, fresh: true)
+                    try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 1260, height: 2600), folder, "分析-\(choice.title)-\(tab.rawValue)" + (dark ? "-深色" : ""), dark: dark)
+                }
+            }
+        }
+        PaletteSelection.app.value = palette
+        let project = try #require(f.store.entry(id)?.project)
+        let sheets: [(String, InvestmentSheet)] = [
+            ("数据来源", .sources), ("SEC导入", .importing), ("常用指标", .starters), ("财报预期", .preview), ("投资现金流", .calculation(project.record("calculation", "v1"))),
+            ("现金流折现", .calculation(nil)), ("调查计划", .plan(project.record("investigation", "i2"))), ("项目信息", .info), ("修改历史", .history("", "")),
+            ("承诺", .form(.init(type: "promise", record: project.record("promise", "r3")))), ("偏差", .form(.init(type: "variance", record: project.record("variance", "x1"))))
+        ]
+        for (name, sheet) in sheets {
+            try await ShelfTests().capture(InvestmentSheetView(workspace: f.workspace, project: id, sheet: sheet) { _ in }.environment(prefs), CGSize(width: 760, height: 660), folder, "分析表单-\(name)")
+        }
+        try await ShelfTests().capture(InvestmentListSheet(store: f.store) { _ in }.environment(prefs), CGSize(width: 660, height: 560), folder, "分析表单-批量新建")
+        f.store.tabs[id] = .metrics
+        f.workspace.open(project: id, fresh: true)
+        try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 860, height: 2600), folder, "分析-窄窗-指标")
+    }
 }

@@ -112,4 +112,30 @@ struct InvestmentFilingsTests {
         #expect(InvestmentText(body: "短").passages(for: "x", limit: 10) == "短")
         #expect(text.passages(for: "zzz", limit: 20).count == 20)
     }
+
+    /// Real answers of the SEC, saved to a folder beforehand: tickers.json, submissions.json, concept-*.json and filing.htm.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_SEC_SAMPLES"] != nil))
+    func realAnswersAreRead() throws {
+        let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["SPARK_SEC_SAMPLES"]), isDirectory: true)
+        func read(_ name: String) throws -> Data { try Data(contentsOf: folder.appendingPathComponent(name)) }
+        let company = try #require(InvestmentFilings.search(InvestmentFilings.companies(read("tickers.json")), "AAPL").first)
+        #expect(company.cik == "0000320193")
+        let filings = try InvestmentFilings.filings(read("submissions.json"), cik: company.cik)
+        #expect(filings.contains { $0.form == "10-K" } && filings.contains { $0.form == "10-Q" })
+        print("next report:", InvestmentFilings.nextReport(filings, after: InvestmentClock.day(Int(Date().timeIntervalSince1970), in: .gmt)) as Any, filings.first as Any)
+        for name in try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() where name.hasPrefix("concept-") {
+            for kind in ["quarter", "year"] {
+                let series = try #require(InvestmentFilings.series(read(name), kind: kind))
+                #expect(!series.figures.isEmpty)
+                print(name, kind, series.unit, "unclear", series.unclear)
+                for figure in series.figures.prefix(9) { print("  ", figure.period, figure.value, figure.form, figure.filed, figure.first ?? "") }
+            }
+        }
+        let start = ContinuousClock.now
+        let text = InvestmentText(body: InvestmentFilings.text(html: try read("filing.htm")))
+        print("filing:", text.body.count, "characters in", ContinuousClock.now - start)
+        let found = text.passages(for: "毛利率为什么变化？（gross margin percentage, products, services）", limit: 6000)
+        #expect(text.body.count > 50_000 && !text.body.contains("<td") && found.localizedCaseInsensitiveContains("gross margin"))
+        print(found.prefix(3000))
+    }
 }
