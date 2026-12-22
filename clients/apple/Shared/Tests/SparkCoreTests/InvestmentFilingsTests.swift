@@ -118,14 +118,14 @@ struct InvestmentFilingsTests {
     func realAnswersAreRead() throws {
         let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["SPARK_SEC_SAMPLES"]), isDirectory: true)
         func read(_ name: String) throws -> Data { try Data(contentsOf: folder.appendingPathComponent(name)) }
-        let company = try #require(InvestmentFilings.search(InvestmentFilings.companies(read("tickers.json")), "AAPL").first)
+        let companies = try InvestmentFilings.companies(read("tickers.json")), company = try #require(InvestmentFilings.search(companies, "AAPL").first)
         #expect(company.cik == "0000320193")
         let filings = try InvestmentFilings.filings(read("submissions.json"), cik: company.cik)
         #expect(filings.contains { $0.form == "10-K" } && filings.contains { $0.form == "10-Q" })
         print("next report:", InvestmentFilings.nextReport(filings, after: InvestmentClock.day(Int(Date().timeIntervalSince1970), in: .gmt)) as Any, filings.first as Any)
         for name in try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() where name.hasPrefix("concept-") {
             for kind in ["quarter", "year"] {
-                let series = try #require(InvestmentFilings.series(read(name), kind: kind))
+                let found = try InvestmentFilings.series(read(name), kind: kind), series = try #require(found)
                 #expect(!series.figures.isEmpty)
                 print(name, kind, series.unit, "unclear", series.unclear)
                 for figure in series.figures.prefix(9) { print("  ", figure.period, figure.value, figure.form, figure.filed, figure.first ?? "") }
