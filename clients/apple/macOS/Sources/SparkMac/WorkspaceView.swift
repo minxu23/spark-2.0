@@ -77,6 +77,7 @@ struct WorkspaceView: View {
                 VStack(spacing: 0) {
                     toolbar(sidebarVisible: sidebarVisible, width: width)
                     Rectangle().fill(Theme.rule).frame(height: 1)
+                    InvestmentNoticeBar(workspace: workspace)
                     HStack(spacing: 0) {
                         if let article = workspace.selected {
                             if split {
@@ -119,7 +120,8 @@ struct WorkspaceView: View {
         }
     }
 
-    var body: some View {
+    /// Split from `body` so the compiler can type-check it in reasonable time.
+    private var presentedContent: some View {
         workspaceContent
         .environment(episodeMenu)
         .ignoresSafeArea(.container, edges: .top)
@@ -163,7 +165,18 @@ struct WorkspaceView: View {
         .sheet(item: Binding(get: { workspace.sharing }, set: { workspace.sharing = $0 })) { article in
             ServicePanel(workspace: workspace, sharedArticle: article)
         }
+    }
+
+    var body: some View {
+        presentedContent
         .sheet(isPresented: $showSearch) { searchSheet }
+        .sheet(item: Binding(get: { workspace.research.capture }, set: { workspace.research.capture = $0 })) {
+            InvestmentCaptureSheet(workspace: workspace, capture: $0)
+        }
+        .sheet(isPresented: Binding(get: { workspace.research.creating }, set: { workspace.research.creating = $0 })) {
+            InvestmentInfoForm(store: workspace.research, entry: nil) { workspace.open(project: $0) }
+        }
+        .task(id: [workspace.local?.generation] + workspace.services.map(\.connectionSession)) { await workspace.research.load() }
         .sheet(isPresented: $showCapture) { captureSheet }
         .onDisappear { workspace.catalog.audio.close() }
         .task(id:ObjectIdentifier(workspace)) {
@@ -401,7 +414,7 @@ struct WorkspaceView: View {
                     }
                 }
             } else {
-                if workspace.category && workspace.route.space == .library {
+                if workspace.category && workspace.route.space == .library && workspace.route.project == nil {
                     Button { workspace.go(.review) } label: {
                         HStack(spacing:9) {
                             SparkMark().fill(prefs.signal).frame(width:18,height:18)
@@ -514,7 +527,7 @@ struct WorkspaceView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach([Space.today, .library, .review], id: \.self) { space in
                         navigation(space.rawValue, systemImage: space.symbol,
-                                   selected: workspace.route.space == space &&
+                                   selected: workspace.route.space == space && workspace.route.project == nil &&
                                        (space != .library || Article.categories.contains(workspace.libraryScope) && workspace.libraryScope != "报告"),
                                    status: space == .review ? reviewStatus : nil) {
                             if space == .library { workspace.resetFilters(); workspace.libraryScope = "全部" }
@@ -530,9 +543,16 @@ struct WorkspaceView: View {
                     if !workspace.isLocal { collection("主题", symbol: "number") }
                     collection("报告", symbol: "doc.text")
 
+                    InvestmentSidebar(workspace: workspace, heading: { sidebarHeading("研究项目") }) { entry in
+                        navigation(entry.project.info.name, systemImage: "scope", selected: workspace.route.project == entry.id,
+                                   status: entry.project.openSignals.isEmpty ? nil : "\(entry.project.openSignals.count) 条提醒") {
+                            workspace.open(project: entry.id, fresh: true)
+                        }
+                    }
+
                     if workspace.isLocal {
                         sidebarHeading("资料来源")
-                        navigation(workspace.scopedFolder ?? "浏览来源", systemImage: "folder", selected: workspace.scopedFolder != nil && workspace.route.space == .library) {
+                        navigation(workspace.scopedFolder ?? "浏览来源", systemImage: "folder", selected: workspace.scopedFolder != nil && workspace.route.space == .library && workspace.route.project == nil) {
                             sourceQuery = ""
                             showSources = true
                         }
@@ -601,7 +621,7 @@ struct WorkspaceView: View {
 
     private func collection(_ title: String, symbol: String) -> some View {
         navigation(title, systemImage: symbol,
-                   selected: workspace.route.space == .library && workspace.libraryScope == title) {
+                   selected: workspace.route.space == .library && workspace.route.project == nil && workspace.libraryScope == title) {
             workspace.resetFilters()
             workspace.libraryScope = title
             workspace.go(.library)
@@ -645,6 +665,8 @@ struct WorkspaceView: View {
         case .library:
             if let route = managementPath.last {
                 management(route).id(route.isPublic ? .subscriptions : route)
+            } else if let project = workspace.route.project {
+                InvestmentPage(workspace: workspace, id: project).id(project)
             } else {
                 LibraryList(workspace: workspace, position: $listPosition, compact: false, discover: navigateManagement)
             }

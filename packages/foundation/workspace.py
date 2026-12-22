@@ -90,7 +90,7 @@ class Workspace:
         self.path, self.mode, self.quota = path, mode, quota
         with self.transaction() as c:
             from .subscription_history import SCHEMA
-            from . import continuity, reading
+            from . import continuity, investment, reading
             c.executescript(SCHEMA + """
             CREATE TABLE IF NOT EXISTS subscription_sources(
                 id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
@@ -130,7 +130,7 @@ class Workspace:
             CREATE TABLE IF NOT EXISTS trash(doc TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS grants(doc TEXT,member TEXT,expires INTEGER,PRIMARY KEY(doc,member));
             CREATE TABLE IF NOT EXISTS writes(owner TEXT,request TEXT,hash TEXT,result TEXT,PRIMARY KEY(owner,request));
-            """ + reading.SCHEMA + continuity.SCHEMA)
+            """ + reading.SCHEMA + continuity.SCHEMA + investment.SCHEMA)
             from . import devices
             c.execute("BEGIN IMMEDIATE")
             if "frozen" not in {r[1] for r in c.execute("PRAGMA table_info(account_deletions)")}:
@@ -361,6 +361,10 @@ class Workspace:
         if op in subscription_sources.OPERATIONS:
             require(can_manage_sources, 403, "access_denied")
             return subscription_sources.manage(c, op, me, data)
+        from . import investment
+        if op in investment.OPERATIONS:
+            require(can_manage_sources, 403, "access_denied")
+            return investment.call(c, op, user, data, now, self.mode)
         if op == "capabilities":
             from . import tasks
             available = state == "active"
@@ -368,6 +372,7 @@ class Workspace:
                         publicMarks=can_publish, publicationPictures=can_publish,
                         publicManage=can_publish and role == "owner", accountSelfService=eligible, **info,
                         continuity=continuity.capabilities(available, self.mode, role),
+                        investment=investment.capabilities(can_manage_sources, self.mode),
                         documentImport=available and not paired and role in ("owner", "member"),
                         reading=available, taskExecution=available, episodeTerms=tasks.episode_terms(), subscriptionSources=can_manage_sources,
                         subscriptionAutomation=can_manage_sources, jobBatch=available and role != "guest", jobPause=available and self.enabled and role != "guest", service=self.mode, member=me, role=role, paired=paired,
@@ -562,6 +567,8 @@ class Workspace:
     def clear_access(self, c, target):
         self.clear_devices(c, target)
         c.execute("DELETE FROM handoff_refs WHERE member=?", (target,))
+        from . import investment
+        investment.leave(c, target)
         c.execute("""UPDATE feed_rules SET minutes=0,collect=0,due=0,revision=revision+1
                      WHERE source IN (SELECT id FROM subscription_sources WHERE owner=?)""", (target,))
         c.execute("""

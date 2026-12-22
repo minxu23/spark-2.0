@@ -174,7 +174,9 @@ class Handler(BaseHTTPRequestHandler):
         # Serve only the shipped client entry points, never a directory or arbitrary path.
         assets = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
                   "/subscription.js": ("subscription.js", "text/javascript"),
-                  "/subscription.css": ("subscription.css", "text/css")}
+                  "/subscription.css": ("subscription.css", "text/css"),
+                  "/investment.js": ("investment.js", "text/javascript"),
+                  "/investment.css": ("investment.css", "text/css")}
         asset = assets.get(self.path.partition("?")[0])
         if not asset:
             self.send_error(404)
@@ -215,6 +217,10 @@ class Handler(BaseHTTPRequestHandler):
             status, result = 200, self.server.space.call(self.path[4:], auth[7:], body)
         except Problem as exc:
             status, result = exc.code, {"error": exc.reason}
+            # Research projects name the field or the records behind a refusal.
+            for key in ("field", "records"):
+                if getattr(exc, key, None):
+                    result[key] = getattr(exc, key)
         except (ValueError, RecursionError, TimeoutError):
             status, result = 400, {"error": "invalid_request"}
         except Exception:

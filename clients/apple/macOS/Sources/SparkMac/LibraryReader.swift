@@ -654,6 +654,13 @@ struct RichArticle: NSViewRepresentable {
                     replyHandler(mark.id,nil)
                 } catch { replyHandler(nil,"批注保存失败") }
                 return
+            case "research":
+                guard let n = event["part"] as? Int, article.documents.indices.contains(n),
+                      let quote = event["quote"] as? String, quote.utf16.count <= 8192 else {
+                    replyHandler(nil,"选区无效"); return
+                }
+                ws.research.capture = .init(articles: [article], part: n, quote: quote,
+                                            before: event["before"] as? String ?? "", after: event["after"] as? String ?? "")
             case "notes":
                 if let value = event["notes"], let data = try? JSONSerialization.data(withJSONObject:value),
                    let notes = try? JSONDecoder().decode([ReaderNote].self,from:data) { ws.readerNotes = notes }

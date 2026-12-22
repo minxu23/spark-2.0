@@ -1,0 +1,114 @@
+import Foundation
+
+/// Research records keep unknown fields, so newer files survive a round trip through an older app.
+public enum InvestmentValue: Codable, Equatable, Hashable, Sendable {
+    case null
+    case bool(Bool)
+    case int(Int)
+    case number(Double)
+    case text(String)
+    case list([InvestmentValue])
+    case object([String: InvestmentValue])
+
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if value.decodeNil() { self = .null }
+        else if let item = try? value.decode(Bool.self) { self = .bool(item) }
+        else if let item = try? value.decode(Int.self) { self = .int(item) }
+        else if let item = try? value.decode(Double.self) { self = .number(item) }
+        else if let item = try? value.decode(String.self) { self = .text(item) }
+        else if let item = try? value.decode([InvestmentValue].self) { self = .list(item) }
+        else { self = .object(try value.decode([String: InvestmentValue].self)) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var value = encoder.singleValueContainer()
+        switch self {
+        case .null: try value.encodeNil()
+        case .bool(let item): try value.encode(item)
+        case .int(let item): try value.encode(item)
+        case .number(let item): try value.encode(item)
+        case .text(let item): try value.encode(item)
+        case .list(let item): try value.encode(item)
+        case .object(let item): try value.encode(item)
+        }
+    }
+
+    public subscript(_ key: String) -> InvestmentValue? {
+        guard case .object(let fields) = self, let value = fields[key], value != .null else { return nil }
+        return value
+    }
+
+    public var string: String? { if case .text(let value) = self { value } else { nil } }
+    public var integer: Int? { if case .int(let value) = self { value } else { nil } }
+    public var flag: Bool? { if case .bool(let value) = self { value } else { nil } }
+    public var array: [InvestmentValue] { if case .list(let value) = self { value } else { [] } }
+    public var fields: [String: InvestmentValue] { if case .object(let value) = self { value } else { [:] } }
+
+    public func text(_ key: String) -> String { self[key]?.string ?? "" }
+    public func strings(_ key: String) -> [String] { self[key]?.array.compactMap(\.string) ?? [] }
+
+    public func setting(_ key: String, _ value: InvestmentValue?) -> InvestmentValue {
+        var result = fields
+        result[key] = value
+        return .object(result)
+    }
+}
+
+extension InvestmentValue: ExpressibleByStringLiteral, ExpressibleByBooleanLiteral, ExpressibleByIntegerLiteral,
+                           ExpressibleByArrayLiteral, ExpressibleByDictionaryLiteral {
+    public init(stringLiteral value: String) { self = .text(value) }
+    public init(booleanLiteral value: Bool) { self = .bool(value) }
+    public init(integerLiteral value: Int) { self = .int(value) }
+    public init(arrayLiteral elements: InvestmentValue...) { self = .list(elements) }
+    public init(dictionaryLiteral elements: (String, InvestmentValue)...) {
+        self = .object(Dictionary(elements, uniquingKeysWith: { $1 }))
+    }
+}
+
+public struct InvestmentProblem: Error, Equatable, LocalizedError, Sendable {
+    public let code: Int
+    public let reason: String
+    public let field: String
+    /// `type:id` of the records that caused a conflict.
+    public let records: [String]
+
+    public init(_ code: Int, _ reason: String, field: String = "", records: [String] = []) {
+        self.code = code
+        self.reason = reason
+        self.field = field
+        self.records = records
+    }
+
+    public var errorDescription: String? {
+        switch reason {
+        case "invalid_request": "有内容没有填写完整或格式不正确，请检查后再保存。"
+        case "missing_reference": "引用的记录或材料已不在这个项目里，请重新选择。"
+        case "revision_conflict": "这条记录已被修改。请对照两个版本后再保存。"
+        case "reason_required": "请写明这次修改的理由。"
+        case "correction_required": "已确认的数值不能直接改写，请写明更正原因。"
+        case "duplicate_observation": "这一期已有相同口径的数值，请更正原来的那条。"
+        case "duplicate_link": "这条证据已经和它关联。"
+        case "metric_in_use": "这个指标已有数值，不能再改单位和口径。请另建一个指标。"
+        case "blocking_open": "还有阻断项没有关闭，不能标为已满足或通过。"
+        case "evidence_insufficient": "有效证据的数量还不够，不能标为已满足。"
+        case "still_referenced": "还有其他记录引用它，不能删除。"
+        case "baseline_required": "企业项目要保留一条「维持现状或暂缓」的方案。"
+        case "append_only": "决策和信号不能修改，请追加更正。"
+        case "system_only": "信号只能由系统生成。"
+        case "not_responsible": "只有负责人或这一项的责任人能做这个修改。"
+        case "project_limit": "已达到项目的容量上限，这次没有保存。已有内容不受影响。"
+        case "project_readonly": "项目的负责人已离开团队，指定新的负责人之前只能查看。"
+        case "archived": "项目已归档。恢复后才能修改。"
+        case "material_withdrawn": "材料已撤回。"
+        case "read_only": "你在这个项目里没有这项权限。"
+        case "not_recorder": "只有指定的决议记录人能录入或更正决议。"
+        case "not_owner": "只有放入这份资料的人能做这个修改。"
+        case "not_found": "项目或资料已不可用，或者你已不在这个项目里。"
+        case "source_not_found": "没有找到这个订阅来源。"
+        case "unknown_member": "这位参与人已不在团队里，请重新选择。"
+        case "export_too_large": "导出内容超过 8 MB，无法打包。"
+        default: "无法完成这次操作（\(reason)）。"
+        }
+    }
+}

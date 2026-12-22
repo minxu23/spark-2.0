@@ -93,6 +93,7 @@ class Stage14Parity:
         self.assertIs(primary_info["documentImport"], True)
         self.assertEqual(self.call("capabilities", device), {
             **primary_info, "documentImport": False, "publicationHistory": False, "publicSources": False, "publicMarks": False, "publicationPictures": False, "accountSelfService": False, "paired": True, "subscriptionSources": False, "subscriptionAutomation": False,
+            "investment": dict(version=1, projects=False, participants=False, tracking=False),
         })
         # Required fields in the existing Mac v1 Info and Document decoders.
         legacy_info = dict(version=1, service=self.mode, workspace=self.call("capabilities")["workspace"],

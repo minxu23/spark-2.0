@@ -1,0 +1,506 @@
+import SparkCore
+import SwiftUI
+
+/// How one field of a record is filled in. What it accepts comes from the shared schema.
+struct InvestmentField {
+    enum Control {
+        case line, text, decimal, choice, date, flag, period, member
+        case one(String), many(String)
+    }
+    let key: String
+    let label: String
+    let control: Control
+    var hint = ""
+    var shown: @Sendable (InvestmentValue) -> Bool = { _ in true }
+
+    init(_ key: String, _ label: String, _ control: Control, _ hint: String = "",
+         shown: @escaping @Sendable (InvestmentValue) -> Bool = { _ in true }) {
+        self.key = key
+        self.label = label
+        self.control = control
+        self.hint = hint
+        self.shown = shown
+    }
+
+    static func all(_ type: String, editing: Bool) -> [InvestmentField] {
+        let fields: [InvestmentField] = switch type {
+        case "thesis": [
+            .init("statement", "判断", .text, "写成以后可以证实或推翻的一句话"),
+            .init("status", "状态", .choice), .init("owner", "责任人", .member),
+            .init("conditions", "推翻或复核条件", .many("condition")),
+            .init("nextReview", "下次复核日", .date), .init("due", "验证期限", .date),
+            .init("reason", "这次修改的理由", .text, shown: { _ in editing })
+        ]
+        case "condition": [
+            .init("text", "条件", .text, "例如：单季毛利率连续两季低于 40%"), .init("kind", "类型", .choice),
+            .init("purpose", "用途", .choice), .init("owner", "责任人", .member),
+            .init("blocking", "未满足时阻断决议", .flag),
+            .init("met", "已确认满足", .flag, shown: { _ in editing }),
+            .init("metReason", "确认的依据", .text, shown: { $0["met"]?.flag == true })
+        ]
+        case "metric": [
+            .init("name", "名称", .line, "例如：毛利率"), .init("unit", "单位", .line, "例如：%、亿元、万片"),
+            .init("currency", "币种", .line, "金额类指标填写，例如 CNY"),
+            .init("scope", "口径", .choice), .init("span", "期间口径", .choice, "累计数和单季数分成两个指标"),
+            .init("note", "备注", .text)
+        ]
+        case "observation": [
+            .init("metric", "指标", .one("metric")), .init("period", "期间", .period), .init("kind", "类别", .choice),
+            .init("scenario", "情景名称", .line, shown: { $0.text("kind") == "scenario" }),
+            .init("value", "数值", .decimal, "只填数字，单位在指标里", shown: { $0["missing"] == nil }),
+            .init("missing", "没有数值的原因", .choice, shown: { $0["value"] == nil }),
+            .init("scope", "口径不同时填写", .choice), .init("span", "期间口径不同时填写", .choice),
+            .init("confirmed", "已核对原文，确认无误", .flag, "只有已确认的实际数值参与条件计算"),
+            .init("correction", "更正原因", .text, "改动已确认的数值时必须填写", shown: { _ in editing }),
+            .init("note", "备注", .text)
+        ]
+        case "evidence": [
+            .init("nature", "性质", .choice), .init("subject", "对象", .line, "例如：客户甲。计数条件按对象去重"),
+            .init("verdict", "核实结果", .choice), .init("published", "发布日期", .date),
+            .init("origin", "归为同一来源", .line, "几条证据填相同的名称，就只算一个独立来源"), .init("note", "备注", .text)
+        ]
+        case "option": [
+            .init("name", "方案", .line), .init("baseline", "这是「维持现状或暂缓」方案", .flag),
+            .init("investment", "投入", .text), .init("funding", "资金来源", .text), .init("timing", "时间", .text),
+            .init("benefits", "预期收益", .text), .init("risks", "风险", .text), .init("exit", "退出方式", .text)
+        ]
+        case "task": [
+            .init("question", "待核实的问题", .text), .init("evidence", "需要什么证据", .text), .init("owner", "负责人", .member),
+            .init("due", "期限", .date), .init("blocking", "未关闭时阻断决议", .flag),
+            .init("state", "状态", .choice, shown: { _ in editing }),
+            .init("closing", "关闭说明", .text, shown: { $0.text("state") == "closed" })
+        ]
+        case "event": [
+            .init("title", "事件", .line, "例如：第三季度财报"), .init("date", "日期", .date), .init("status", "状态", .choice), .init("note", "备注", .text)
+        ]
+        case "decision": [
+            .init("action", "动作", .choice, shown: { $0.text("kind") == "diary" }),
+            .init("conclusion", "结论", .choice, shown: { $0.text("kind") == "resolution" }),
+            .init("reason", "理由", .text), .init("dissent", "不同意见", .text, shown: { $0.text("kind") == "resolution" }),
+            .init("conditions", "附带条件", .many("condition"), shown: { ["diary", "resolution"].contains($0.text("kind")) }),
+            .init("tasks", "后续待办", .many("task"), shown: { $0.text("kind") == "resolution" }),
+            .init("date", "决定日期", .date),
+            .init("nextReview", "下次复核日", .date, shown: { ["diary", "resolution"].contains($0.text("kind")) }),
+            .init("external", "外部审批编号", .line, shown: { $0.text("kind") == "resolution" })
+        ]
+        default: []
+        }
+        return fields
+    }
+
+    static func starting(_ type: String, me: String, zone: TimeZone) -> InvestmentValue {
+        switch type {
+        case "thesis": ["statement": "", "status": "pending", "owner": .text(me)]
+        case "condition": ["text": "", "kind": "metric", "purpose": "refute", "owner": .text(me)]
+        case "metric": ["name": "", "unit": "", "scope": "consolidated", "span": "single"]
+        case "observation": ["kind": "actual", "confirmed": false]
+        case "evidence": ["nature": "disclosed"]
+        case "task": ["question": "", "owner": .text(me), "blocking": false, "state": "open"]
+        case "event": ["title": "", "status": "expected", "date": .text(InvestmentClock.day(InvestmentStore.today, in: zone))]
+        case "decision": ["kind": "diary", "action": "follow", "reason": "", "date": .text(InvestmentClock.day(InvestmentStore.today, in: zone))]
+        default: .object([:])
+        }
+    }
+}
+
+extension InvestmentStore {
+    nonisolated static var today: Int { Int(Date().timeIntervalSince1970) }
+}
+
+extension InvestmentValue {
+    /// Leaves out fields the person never filled in.
+    var tidied: InvestmentValue {
+        guard case .object(let fields) = self else { return self }
+        return .object(fields.compactMapValues { value in
+            if case .text(let text) = value { return SparkText.hasVisibleText(text) ? .text(SparkText.trimECMAScriptWhitespace(text)) : nil }
+            if case .list(let items) = value { return items.isEmpty ? nil : value }
+            if case .object = value { return value.tidied }
+            return value == .null ? nil : value
+        })
+    }
+}
+
+struct InvestmentFields: View {
+    let type: String
+    let fields: [InvestmentField]
+    @Binding var draft: InvestmentValue
+    let entry: InvestmentStore.Entry
+
+    var body: some View {
+        ForEach(fields.filter { $0.shown(draft) && !hidden($0) }, id: \.key) { field in
+            VStack(alignment: .leading, spacing: 5) {
+                if case .flag = field.control {} else { Text(field.label).font(.system(size: 12, weight: .medium)).accessibilityHidden(true) }
+                control(field)
+                if !field.hint.isEmpty { Text(field.hint).font(.caption).foregroundStyle(Theme.muted) }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            if type == "condition", field.key == "kind", draft.text("kind") != "manual" {
+                InvestmentRuleFields(kind: draft.text("kind"), rule: value("rule"), project: entry.project)
+            }
+        }
+    }
+
+    /// With one person in the project there is nobody else to choose.
+    private func hidden(_ field: InvestmentField) -> Bool {
+        if case .member = field.control { return entry.members.count < 2 }
+        return false
+    }
+
+    private func value(_ key: String) -> Binding<InvestmentValue> {
+        Binding(get: { draft[key] ?? .null }, set: { draft = draft.setting(key, $0 == .null ? nil : $0) })
+    }
+
+    private func text(_ key: String) -> Binding<String> {
+        Binding(get: { draft.text(key) }, set: { draft = draft.setting(key, $0.isEmpty ? nil : .text($0)) })
+    }
+
+    private var required: Set<String> { ["status", "kind", "purpose", "scope", "span", "nature", "state", "action", "conclusion"] }
+
+    @ViewBuilder private func control(_ field: InvestmentField) -> some View {
+        switch field.control {
+        case .line, .decimal:
+            TextField(field.label, text: text(field.key), prompt: Text("")).textFieldStyle(.roundedBorder).labelsHidden()
+                .accessibilityLabel(field.label)
+        case .text:
+            TextEditor(text: text(field.key)).font(.system(size: 13)).frame(minHeight: 54, maxHeight: 110).padding(4)
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel(field.label)
+        case .choice:
+            Picker(field.label, selection: text(field.key)) {
+                if !required.contains(field.key) || type == "observation" && ["scope", "span"].contains(field.key) { Text("不填").tag("") }
+                ForEach(InvestmentSchema.choices(type, field.key), id: \.self) { Text(InvestmentLabel.value(field.key, $0)).tag($0) }
+            }.secondaryPicker().labelsHidden().fixedSize().accessibilityLabel(field.label)
+        case .date: InvestmentDateField(label: field.label, value: text(field.key), required: field.key == "date" && type == "event")
+        case .flag:
+            Toggle(field.label, isOn: Binding(get: { draft[field.key]?.flag == true }, set: { draft = draft.setting(field.key, .bool($0)) }))
+        case .period: InvestmentPeriodField(value: value(field.key))
+        case .member:
+            Picker(field.label, selection: text(field.key)) {
+                ForEach(entry.members.sorted { $0.value < $1.value }, id: \.key) { Text($0.value).tag($0.key) }
+            }.secondaryPicker().labelsHidden().fixedSize().accessibilityLabel(field.label)
+        case .one(let kind):
+            let items = entry.project.current(kind)
+            Picker(field.label, selection: text(field.key)) {
+                Text("请选择").tag("")
+                ForEach(items) { Text(entry.project.label($0)).tag($0.id) }
+            }.secondaryPicker().labelsHidden().accessibilityLabel(field.label)
+        case .many(let kind):
+            let items = entry.project.current(kind)
+            if items.isEmpty { Text("项目里还没有\(InvestmentLabel.type(kind))。").foregroundStyle(Theme.muted) }
+            ForEach(items) { item in
+                Toggle(entry.project.label(item), isOn: Binding(
+                    get: { draft.strings(field.key).contains(item.id) },
+                    set: { on in
+                        let kept = draft.strings(field.key).filter { $0 != item.id } + (on ? [item.id] : [])
+                        draft = draft.setting(field.key, kept.isEmpty ? nil : .list(kept.map { .text($0) }))
+                    }))
+            }
+        }
+    }
+}
+
+struct InvestmentDateField: View {
+    let label: String
+    @Binding var value: String
+    var required = false
+
+    private static func parse(_ text: String) -> Date? {
+        guard InvestmentSchema.isDate(text) else { return nil }
+        let parts = text.split(separator: "-").compactMap { Int($0) }
+        return Calendar(identifier: .gregorian).date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
+    }
+    static func text(_ date: Date) -> String { InvestmentClock.day(Int(date.timeIntervalSince1970), in: .current) }
+
+    var body: some View {
+        HStack {
+            if !required {
+                Toggle("设定" + label, isOn: Binding(get: { !value.isEmpty }, set: { value = $0 ? Self.text(.now) : "" })).labelsHidden()
+            }
+            if let date = Self.parse(value) {
+                DatePicker(label, selection: Binding(get: { date }, set: { value = Self.text($0) }), displayedComponents: .date)
+                    .labelsHidden().datePickerStyle(.field).environment(\.locale, Locale(identifier: "zh_CN")).accessibilityLabel(label)
+            } else { Text("不设定").foregroundStyle(Theme.muted) }
+        }
+    }
+}
+
+struct InvestmentPeriodField: View {
+    @Binding var value: InvestmentValue
+    nonisolated private static let sizes = ["year": 1, "half": 2, "quarter": 4, "month": 12]
+
+    /// Last day of the period in a calendar year. A company with another fiscal year can change it.
+    nonisolated static func end(_ type: String, _ year: Int, _ n: Int) -> String {
+        let month = 12 / (sizes[type] ?? 4) * n
+        let days = [31, year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        return String(format: "%04d-%02d-%02d", year, month, days[month - 1])
+    }
+
+    nonisolated static func make(_ type: String, _ year: Int, _ n: Int) -> InvestmentValue {
+        ["type": .text(type), "year": .int(year), "n": .int(n), "end": .text(end(type, year, n))]
+    }
+
+    private func set(_ type: String? = nil, year: Int? = nil, n: Int? = nil) {
+        let kind = type ?? value.text("type")
+        value = Self.make(kind, min(max(year ?? value["year"]?.integer ?? 2026, 1900), 2200), min(n ?? value["n"]?.integer ?? 1, Self.sizes[kind] ?? 4))
+    }
+
+    private func part(_ n: Int) -> String {
+        switch value.text("type") {
+        case "half": n == 1 ? "上半年" : "下半年"
+        case "month": "\(n) 月"
+        default: "第 \(n) 季度"
+        }
+    }
+
+    var body: some View {
+        HStack {
+            Picker("期间类型", selection: Binding(get: { value.text("type") }, set: { set($0) })) {
+                ForEach(InvestmentSchema.choices("period", "type"), id: \.self) { Text(InvestmentLabel.value("type", $0)).tag($0) }
+            }.secondaryPicker().labelsHidden().fixedSize()
+            TextField("年份", value: Binding(get: { value["year"]?.integer ?? 2026 }, set: { set(year: $0) }), format: .number.grouping(.never))
+                .textFieldStyle(.roundedBorder).frame(width: 64)
+            if value.text("type") != "year" {
+                Picker("第几期", selection: Binding(get: { value["n"]?.integer ?? 1 }, set: { set(n: $0) })) {
+                    ForEach(1...(Self.sizes[value.text("type")] ?? 4), id: \.self) { Text(part($0)).tag($0) }
+                }.secondaryPicker().labelsHidden().fixedSize()
+            }
+            Text("截至").foregroundStyle(Theme.muted)
+            InvestmentDateField(label: "期末日期", value: Binding(get: { value.text("end") }, set: { value = value.setting("end", .text($0)) }), required: true)
+        }
+        .onAppear {
+            guard value["type"] == nil else { return }
+            let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month], from: .now)
+            let quarter = ((parts.month ?? 1) - 1) / 3
+            value = quarter == 0 ? Self.make("quarter", (parts.year ?? 2026) - 1, 4) : Self.make("quarter", parts.year ?? 2026, quarter)
+        }
+    }
+}
+
+private struct InvestmentRuleFields: View {
+    let kind: String
+    @Binding var rule: InvestmentValue
+    let project: InvestmentProject
+
+    private func text(_ key: String) -> Binding<String> {
+        Binding(get: { rule.text(key) }, set: { rule = rule.setting(key, $0.isEmpty ? nil : .text($0)) })
+    }
+    private func number(_ key: String) -> Binding<Int> {
+        Binding(get: { rule[key]?.integer ?? 1 }, set: { rule = rule.setting(key, .int($0)) })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if kind == "metric" {
+                if project.current("metric").isEmpty { Text("请先在「指标」里建一个指标。").foregroundStyle(Theme.gold) }
+                Picker("指标", selection: text("metric")) {
+                    Text("请选择").tag("")
+                    ForEach(project.current("metric")) { Text(project.label($0)).tag($0.id) }
+                }.secondaryPicker()
+                HStack {
+                    Stepper("连续 \(number("periods").wrappedValue) 期", value: number("periods"), in: 1...12).fixedSize()
+                    Picker("每期", selection: text("period")) {
+                        ForEach(InvestmentSchema.choices("period", "type"), id: \.self) { Text(InvestmentLabel.value("type", $0)).tag($0) }
+                    }.secondaryPicker().labelsHidden().fixedSize()
+                }
+                HStack {
+                    Picker("比较", selection: text("op")) {
+                        ForEach(InvestmentSchema.choices("rule", "op"), id: \.self) { Text(InvestmentLabel.value("op", $0)).tag($0) }
+                    }.secondaryPicker().labelsHidden().fixedSize()
+                    TextField("阈值", text: text("threshold")).textFieldStyle(.roundedBorder).frame(width: 110)
+                    Text(project.record("metric", rule.text("metric"))?.text("unit") ?? "").foregroundStyle(Theme.muted)
+                }
+            } else {
+                HStack {
+                    Stepper("需要 \(number("needed").wrappedValue)", value: number("needed"), in: 1...100).fixedSize()
+                    TextField("单位，例如：家客户", text: text("unit")).textFieldStyle(.roundedBorder).frame(width: 170)
+                }
+                Text("只计核实为有效的证据，同一对象只算一次。数量够了仍要责任人确认。").font(.caption).foregroundStyle(Theme.muted)
+            }
+        }
+        .padding(12).background(Theme.soft, in: .rect(cornerRadius: 8))
+        .onChange(of: kind, initial: true) { old, new in
+            guard old != new || rule == .null else { return }
+            rule = new == "metric" ? ["op": "lt", "periods": 1, "period": "quarter"] : ["needed": 1]
+        }
+    }
+}
+
+/// Edits one record. A version saved elsewhere in the meantime is shown beside this one, never overwritten.
+struct InvestmentForm: View {
+    struct Request: Identifiable {
+        let id = UUID()
+        let type: String
+        var record: InvestmentRecord?
+        var preset: [String: InvestmentValue] = [:]
+        var title: String?
+        /// Records saved together with this one.
+        var also: @MainActor (String) -> [InvestmentChange] = { _ in [] }
+    }
+
+    let store: InvestmentStore
+    let project: String
+    let request: Request
+    @State private var draft: InvestmentValue = .null
+    @State private var base = 0
+    @State private var error = ""
+    @State private var other: InvestmentRecord?
+    @State private var saving = false
+    @State private var newID = ""
+    @Environment(\.dismiss) private var dismiss
+    @Environment(ReaderPreferences.self) private var prefs
+
+    private var title: String {
+        request.title ?? (request.record == nil ? "新增" : "修改") + InvestmentLabel.type(request.type)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader).padding(.bottom, 14)
+            if let entry = store.entry(project), draft != .null {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if let other { comparison(other, entry) }
+                        InvestmentFields(type: request.type, fields: InvestmentField.all(request.type, editing: request.record != nil),
+                                         draft: $draft, entry: entry)
+                        if request.type == "decision" {
+                            Text("保存时会记下项目里每条记录和材料的当前版本。决策保存后不能修改，写错时追加更正。")
+                                .font(.caption).foregroundStyle(Theme.muted)
+                        }
+                    }.padding(.trailing, 12)
+                }
+            }
+            if !error.isEmpty { Text(error).foregroundStyle(Theme.gold).textSelection(.enabled).padding(.top, 10) }
+            HStack {
+                Spacer()
+                Button("取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(other == nil ? "保存" : "仍按我的内容保存", action: save).keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent).tint(prefs.control).disabled(saving)
+            }.padding(.top, 16)
+        }
+        .padding(24).frame(width: 520).frame(minHeight: 320, maxHeight: 640)
+        .background(Theme.paper).foregroundStyle(Theme.ink)
+        .interactiveDismissDisabled()
+        .onAppear(perform: begin)
+        // The message was about what has just been changed.
+        .onChange(of: draft) { error = "" }
+    }
+
+    private func begin() {
+        guard draft == .null, let entry = store.entry(project) else { return }
+        newID = InvestmentStore.newID(String(request.type.prefix(1)))
+        base = request.record?.rev ?? 0
+        var value = request.record?.data ?? InvestmentField.starting(request.type, me: entry.me, zone: entry.project.info.zone)
+        // These belong to one version, not to the next.
+        for key in ["reason", "signal"] where request.record != nil && request.type == "thesis" { value = value.setting(key, nil) }
+        if request.type == "observation" { value = value.setting("correction", nil) }
+        for (key, field) in request.preset { value = value.setting(key, field) }
+        draft = value
+    }
+
+    private func comparison(_ other: InvestmentRecord, _ entry: InvestmentStore.Entry) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("这条\(InvestmentLabel.type(request.type))已在别处改过").font(.headline)
+            Text(entry.name(other.author) + "　" + InvestmentLabel.date(other.at, in: entry.project.info.zone)).foregroundStyle(Theme.muted)
+            ForEach(InvestmentHistory.differences(other, request.record, in: entry), id: \.self) { Text($0).textSelection(.enabled) }
+            Text("下面是你正在写的版本。保存后，对方那一版仍留在历史里。").font(.caption).foregroundStyle(Theme.muted)
+        }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.soft, in: .rect(cornerRadius: 8))
+    }
+
+    private func cleaned() -> InvestmentValue {
+        var value = draft
+        let shown = Set(InvestmentField.all(request.type, editing: true).filter { $0.shown(value) }.map(\.key))
+        for field in InvestmentField.all(request.type, editing: true) where !shown.contains(field.key) { value = value.setting(field.key, nil) }
+        if request.type == "condition", value.text("kind") == "manual" { value = value.setting("rule", nil) }
+        return value.tidied
+    }
+
+    private func save() {
+        saving = true
+        error = ""
+        let id = request.record?.id ?? newID
+        Task {
+            defer { saving = false }
+            do {
+                try await store.write(project, [.init(request.type, id, base: base, cleaned())] + request.also(id))
+                dismiss()
+            } catch let problem as InvestmentProblem {
+                error = InvestmentMessage.text(problem, store.entry(project)?.project)
+                if problem.reason == "revision_conflict" {
+                    await store.load(open: project)
+                    if let current = store.entry(project)?.project.versions(request.type, id).last, current.rev != base {
+                        other = current
+                        base = current.rev
+                    }
+                }
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+}
+
+enum InvestmentMessage {
+    /// Adds the names of the records behind a refusal.
+    static func text(_ problem: InvestmentProblem, _ project: InvestmentProject?) -> String {
+        var text = problem.localizedDescription
+        if problem.reason == "invalid_request" {
+            let names = ["value": "数值", "rule": "条件规则", "threshold": "阈值", "metric": "指标", "period": "期间", "statement": "判断", "name": "名称"]
+            let key = problem.field.split(separator: ".").last.map(String.init) ?? ""
+            let label = names[key] ?? InvestmentSchema.recordTypes.lazy.flatMap { InvestmentField.all($0, editing: true) }.first { $0.key == key }?.label
+            if let label { text = "「\(label)」没有填写或格式不正确，请检查后再保存。" }
+        }
+        if let project, !problem.records.isEmpty, problem.reason != "revision_conflict" {
+            text += "\n" + problem.records.prefix(5).map(project.label).joined(separator: "、")
+        }
+        return text
+    }
+
+    static func text(_ error: Error, _ project: InvestmentProject?) -> String {
+        (error as? InvestmentProblem).map { text($0, project) } ?? error.localizedDescription
+    }
+}
+
+enum InvestmentHistory {
+    private static let names = [
+        "conditions": "条件", "tasks": "待办", "signal": "对应提醒", "rule": "规则", "metric": "指标", "material": "材料", "position": "位置",
+        "metReason": "确认的依据", "about": "针对的决策", "target": "关联对象", "evidence": "证据", "snapshot": "快照", "relation": "关系", "question": "问题",
+        "kind": "类型", "state": "状态", "model": "模型", "cost": "费用", "proposal": "建议", "title": "标题", "path": "文件", "document": "文稿",
+        "materials": "引用的材料", "asOf": "资料截至", "period": "期间", "timezone": "时区"
+    ]
+
+    /// Describes what one version says differently from an earlier one.
+    static func differences(_ new: InvestmentRecord, _ old: InvestmentRecord?, in entry: InvestmentStore.Entry) -> [String] {
+        guard let data = new.data else { return ["已删除"] }
+        let keys = Set(data.fields.keys).union(old?.data?.fields.keys.map { $0 } ?? []).subtracting(["snapshot"])
+        let order = InvestmentField.all(new.type, editing: true).map(\.key)
+        let labels = Dictionary(InvestmentField.all(new.type, editing: true).map { ($0.key, $0.label) }, uniquingKeysWith: { a, _ in a })
+        return keys.filter { data[$0] != old?.data?[$0] }
+            .sorted { (order.firstIndex(of: $0) ?? 99, $0) < (order.firstIndex(of: $1) ?? 99, $1) }
+            .map { key in
+                (labels[key] ?? names[key] ?? key) + "：" + (data[key].map { show(key, $0, new, entry) } ?? "清除")
+            }
+    }
+
+    private static func show(_ key: String, _ value: InvestmentValue, _ record: InvestmentRecord, _ entry: InvestmentStore.Entry) -> String {
+        let project = entry.project
+        switch value {
+        case .bool(let on): return on ? "是" : "否"
+        case .int(let number): return String(number)
+        case .text(let text):
+            if key == "owner" { return entry.name(text) }
+            if key == "metric" { return project.record("metric", text)?.text("name") ?? "指标" }
+            if key == "about" { return project.label("decision:" + text) }
+            if key == "signal" { return project.label("signal:" + text) }
+            if key == "evidence", record.type == "link" { return project.label("evidence:" + text) }
+            if key == "material" { return project.materials[text]?.title ?? "材料" }
+            return InvestmentLabel.value(key, text)
+        case .list(let items):
+            let type = String(key.dropLast())
+            return items.compactMap(\.string).map { project.label(type + ":" + $0) }.joined(separator: "、")
+        case .object:
+            if key == "rule" { return InvestmentLabel.rule(record, in: project) }
+            if key == "period" { return InvestmentLabel.period(value) }
+            if key == "position" { return InvestmentLabel.position(value) }
+            if key == "proposal" { return project.label(record) }
+            if key == "target" { return project.label(value.text("type") + ":" + value.text("id")) }
+            return ""
+        default: return ""
+        }
+    }
+}

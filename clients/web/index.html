@@ -7,6 +7,8 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>订阅工作台 · Spark</title>
   <link rel="stylesheet" href="/subscription.css">
+  <link rel="stylesheet" href="/investment.css">
+  <script defer src="/investment.js"></script>
   <script type="module" src="/subscription.js"></script>
 </head>
 <body>
@@ -37,6 +39,7 @@
       <button data-action="view" data-value="today">今天</button>
       <button data-action="view" data-value="shelf">书架</button>
       <button type="button" data-action="view" data-value="review">复盘</button>
+      <button type="button" data-action="view" data-value="research" hidden>研究项目</button>
       <button data-action="view" data-value="overview">工作概览</button>
       <button data-action="view" data-value="inbox">待处理</button>
       <button data-action="view" data-value="sources">管理来源</button>

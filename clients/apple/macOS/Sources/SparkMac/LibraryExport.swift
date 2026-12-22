@@ -75,7 +75,7 @@ enum LibraryExport {
     }
     var entries = [Entry]()
     let paths = scan.files.map { ($0.relative, $0.inode, true) }
-      + scan.assets.map { ($0.key, $0.value, false) }
+      + (scan.assets.map { $0 } + scan.projects.map { $0 }).map { ($0.key, $0.value, false) }
     for (path, inode, markdown) in paths where exportable(path) {
       try Task.checkCancellation()
       let fd = openat(root.fileDescriptor, path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
@@ -361,7 +361,7 @@ struct LibraryExportPanel: View {
     VStack(alignment: .leading, spacing: 14) {
       Text("导出资料").font(.title2)
       Text(location.folder.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-      Text("包含正文、随手记文稿、原文里的笔记和支持的附件。个人划线与批注、星标和阅读进度不会导出。")
+      Text("包含正文、随手记文稿、原文里的笔记、支持的附件和研究项目。个人划线与批注、星标和阅读进度不会导出。")
       Text("隐藏项目、保险箱、废纸篓、凭据与订阅设置也留在本机。")
       Text("原文会照原样保存，ZIP 未加密。").font(.caption).foregroundStyle(.secondary)
       if let preview {
