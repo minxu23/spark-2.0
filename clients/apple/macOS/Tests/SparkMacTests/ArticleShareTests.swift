@@ -49,8 +49,7 @@ struct ArticleShareTests {
             try LibraryWriter.write(location, path: "Spark/剪藏/\(title).md",
                                     text: LibraryWriter.document(title, kind: "剪藏", source: "合成来源", body: body))
         }
-        let defaults = try #require(UserDefaults(suiteName: "SparkArticleShare-\(UUID())"))
-        return Workspace(local: try await LocalLibrary.load(LocalLibrary.scan(location)), defaults: defaults)
+        return Workspace(local: try await LocalLibrary.load(LocalLibrary.scan(location)))
     }
 
     private func snapshot(_ page: PublicSceneWindow, _ name: String) async throws {
@@ -110,7 +109,8 @@ struct ArticleShareTests {
         try await page.press("service.send.confirm")
         try await page.wait("已发送") { page.anchor("service.share.square") != nil }
         #expect(await log.count("put") == 1)
-        #expect(await log.count("share") == 0 && log.count("publication_publish") == 0)
+        #expect(await log.count("share") == 0)
+        #expect(await log.count("publication_publish") == 0)
         try await snapshot(page, "已发送")
 
         // The square opens on this article's public copy. It is still unpublished.
@@ -132,7 +132,41 @@ struct ArticleShareTests {
         try await page.press("service.send.confirm")
         try await page.press("service.share.members")
         try await page.wait("成员编号") { page.field("成员编号，留空共享给整个团队") != nil }
-        #expect(await log.count("put") == 1 && log.count("share") == 0)
+        #expect(await log.count("put") == 1)
+        #expect(await log.count("share") == 0)
         try await snapshot(page, "共享给成员")
+    }
+
+    /// Choosing an audience up front continues to its confirmation, and stops there.
+    @Test func chosenAudienceContinuesToItsOwnConfirmation() async throws {
+        for audience in [ServicePanel.Audience.members, .square] {
+            let log = Log(), workspace = try await workspace()
+            workspace.services = [try link(log)]
+            let article = try #require(workspace.articles.first { $0.title == "想分享的文章" })
+            let page = PublicSceneWindow(ServicePanel(workspace: workspace, sharedArticle: article, sharedAudience: audience),
+                                         size: CGSize(width: 800, height: 600))
+            defer { page.close() }
+            try await page.press("service.send.confirm")
+            if audience == .members {
+                try await page.wait("成员编号") { page.field("成员编号") != nil }
+            } else {
+                let composer = workspace.publicDrafts.composer(for: workspace.services[0])
+                try await page.wait("公开副本") { composer.step == .editing }
+                #expect(composer.draft.title == "想分享的文章")
+            }
+            #expect(await log.count("put") == 1)
+            #expect(await log.count("share") == 0)
+            #expect(await log.count("publication_publish") == 0)
+            try await snapshot(page, "发送后继续-" + audience.rawValue)
+        }
+    }
+
+    @Test func contextMenuButtonOpensSharing() async throws {
+        let workspace = try await workspace()
+        let article = try #require(workspace.articles.first { $0.title == "想分享的文章" })
+        let page = PublicSceneWindow(VStack { ShelfFlags(ws: workspace, x: article) }, size: CGSize(width: 240, height: 140))
+        defer { page.close() }
+        try await page.press("article.share")
+        try await page.wait("分享页") { workspace.sharing?.id == article.id }
     }
 }

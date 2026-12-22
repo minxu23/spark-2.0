@@ -13,6 +13,7 @@ struct ServicePanel: View {
     var initialService: UUID? = nil
     /// Opens straight on the send preview of one local article. Nothing is sent before confirmation.
     var sharedArticle: Article? = nil
+    var sharedAudience = Audience.mine
     @State private var articleShare: ArticleShare?
     @State private var recommending: RecommendedCopy?
     @State private var tab = "连接"
@@ -94,7 +95,7 @@ struct ServicePanel: View {
         var notice = ""
     }
 
-    private enum Audience: String, CaseIterable {
+    enum Audience: String, CaseIterable {
         case mine = "仅自己", members = "成员", square = "广场"
 
         func available(on link: ServiceLink) -> Bool {
@@ -227,7 +228,7 @@ struct ServicePanel: View {
             let initial = workspace.services.first { $0.connectionSession == initialService }
             selected = (initial ?? workspace.services.first)?.id ?? ""
             tab = sharedArticle == nil ? initialTab : "统一搜索"
-            articleShare = sharedArticle.map { ArticleShare(article:$0,generation:workspace.local?.generation) }
+            articleShare = sharedArticle.map { ArticleShare(article:$0,generation:workspace.local?.generation,audience:sharedAudience) }
             video = initialVideo
             method = initialConnectionMethod
             if !initialVideo.isEmpty {

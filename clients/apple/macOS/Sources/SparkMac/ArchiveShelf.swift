@@ -105,6 +105,7 @@ struct ShareArticleButton: View {
     var body: some View {
         if ws.canShare(x) {
             Button("分享…", systemImage: "square.and.arrow.up") { ws.share(x) }
+                .publicSceneIdentifier("article.share", label: "分享")
         }
     }
 }
