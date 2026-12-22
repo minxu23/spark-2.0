@@ -106,7 +106,7 @@ class Stage18(unittest.TestCase):
         plan = self.call("subscription_plan", version=inbox["version"], selected=[queued], ignore=[],
                          restore=[], allowAudio=False)["plan"]
         self.call("subscription_confirm", plan=plan)
-        with patch.object(subscription_fetch, "article", return_value="正文"):
+        with patch.object(subscription_fetch, "article", return_value=("", "正文")):
             document = self.call("subscription_start", plan=plan)["documents"][0]
         self.assertEqual(self.call("public_latest")["items"][0]["document"], document)
 

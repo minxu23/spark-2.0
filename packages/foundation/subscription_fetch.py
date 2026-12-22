@@ -2,7 +2,7 @@
 from codecs import getincrementaldecoder
 from concurrent.futures import Future
 from contextlib import ExitStack
-from .article_text import article_text
+from .article_text import article as extract
 from .youtube_gate import channel_gate, is_youtube, RateLimited
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -230,14 +230,15 @@ _CHECK = re.compile(r"完成验证后即可继续访问|请完成.{0,8}验证|ve
 
 
 def article(url):
+    """The title and the text of a page. Plain text has no title."""
     _, headers, body = _fetch(url)
     mime = headers.get_content_type()
     if mime not in ("text/html", "application/xhtml+xml", "text/plain"):
         raise ValueError("Expected HTML or text")
     source = _decode(body, headers.get_content_charset())
-    text = source.strip() if mime == "text/plain" and "Content-Type" in headers else article_text(source)
+    title, text = ("", source.strip()) if mime == "text/plain" and "Content-Type" in headers else extract(source)
     # An empty text marks the item as failed, so it can be collected again.
-    return "" if len(text) < 400 and _CHECK.search(text) else text
+    return ("", "") if len(text) < 400 and _CHECK.search(text) else (title, text)
 
 
 class _Channel(HTMLParser):

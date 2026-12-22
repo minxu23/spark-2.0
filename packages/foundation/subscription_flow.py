@@ -188,13 +188,18 @@ def _publish(space, c, owner, now, key, changes, chosen, articles):
             c.execute("INSERT INTO job_titles(job,title) VALUES(?,?)", (result["id"], item["title"]))
             jobs.append(dict(id=result["id"],state=result["state"]))
             continue
-        content = articles[item["id"]]
+        name, content = articles[item["id"]] or ("", "")
+        title = item["title"]
+        if name and title == item["url"][:500]:
+            # An address that was entered by hand has no title until its page is read.
+            title = name[:500]
+            c.execute("UPDATE feed_items SET title=? WHERE source=? AND id=?", (title, item["source"], item["id"]))
         document = ""
         if content and content.strip() and len(content) <= 7900000:
             document = uid()
             body = "链接: " + item["url"] + "\n\n" + content
             space.documents(c, "put", {"id":owner,"role":"member"},
-                            dict(request=request,id=document,title=item["title"],body=body,base=0), now)
+                            dict(request=request,id=document,title=title,body=body,base=0), now)
             docs.append(document)
         else:
             failures.append(item["id"])

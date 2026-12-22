@@ -26,9 +26,9 @@ _CLUTTER = set("""ad ads adv advert adverts advertisement advertisements adverti
     promotion taboola outbrain share shares sharing sharebar sharedaddy addthis addtoany social sns newsletter newsletters
     subscribe signup cookie cookies gdpr consent popup modal breadcrumb breadcrumbs sidebar menu navbar nav navigation
     pagination pager toolbar copyright footer qrcode reward donate dashang skiplink
-    tags taglist crumbs cta offer offers overlay button buttons""".split())
+    tags taglist crumbs cta offer offers overlay dropdown""".split())
 _RELATED = set("""related recommend recommended recommendation recommendations recirc recirculation readmore readnext
-    morefrom trending popular tuijian xiangguan""".split())
+    morefrom trending popular tuijian xiangguan nocontent""".split())
 _COMMENTS = set("comments commentlist commentform comment disqus respond replies pinglun".split())
 _NOTES = {"footnote", "footnotes", "endnote", "endnotes"}
 # These prefixes describe the page or its topic, not the element.
@@ -45,17 +45,24 @@ _LABEL = re.compile(r"""[\W_]*(?:
     |(?:story|article)\s+continues\s+(?:below|after)(?:\s+(?:this\s+)?(?:advertisement|ad))?
     |(?:continue\s+reading|scroll)\s+(?:below|(?:down\s+)?to\s+continue)(?:\s+(?:with\s+)?(?:content|reading))?
     |skip\s+(?:advertisement|ad|to\s+(?:main\s+)?content)|scroll\s+to\s+top|back\s+to\s+top
+    |subscribe(?:\s+now)?|sign\s+up|learn\s+more|read\s+full\s+story
     |skip\s+past\s+[\w\s]{0,40}|discussion\s+about\s+this\s+post|ready\s+for\s+more
     |广告|廣告|赞助(?:内容|商)|推广|文章继续|广告后继续|返回顶部|回到顶部
     |(?:点击|打开|展开)?(?:阅读|查看|展开)(?:全文|原文)
     |(?:share|tweet|email|print|分享|点赞|收藏|打印)(?:\s*(?:this|on|to|分享|到)?\s*[:：]?\s*(?:facebook|twitter|x|weibo|微信|微博|朋友圈)?)
     )[\W_]*""", re.I | re.X)
-_MORE = re.compile(r"""[\W_]*(?:related(?:\s+(?:articles?|stories|posts?|content|topics?|coverage|reading|news|links?))?
+_MORE = re.compile(r"""[\W_]*(?:related(?:\s+(?:articles?|stories|posts?|content|topics?|coverage|reading|news|links?|sponsors?))?
     |recommended(?:\s+(?:for\s+you|reading|articles?|stories|posts?))?|you\s+(?:may|might)\s+(?:also\s+)?(?:like|enjoy)[\w\s]{0,20}
     |more\s+(?:from|on|in|stories|articles|news|like\s+this)[\w\s'’.&]{0,40}|read\s+(?:more|next|also)|also\s+read
     |most\s+(?:read|popular|viewed)|popular\s+(?:posts?|stories|articles)|trending(?:\s+now)?|latest\s+(?:news|posts?|stories)
     |相关(?:阅读|文章|新闻|推荐|内容|资讯|报道)|推荐(?:阅读|文章|内容)|猜你喜欢|热门(?:文章|推荐|阅读|新闻)|最新(?:文章|资讯|新闻)
     |更多(?:文章|精彩|新闻|推荐|内容)|大家都在看|延伸阅读)[\W_]*""", re.I | re.X)
+_AUTHOR = re.compile(r"[\W_]*(?:about\s+the\s+authors?|关于作者|作者(?:简介|介绍))[\W_]*", re.I)
+_TEASER = re.compile(r"[\W_]*(?:continue\s+reading|read\s+(?:more|full\s+story)|阅读全文|继续阅读|查看全文)[\W_]*", re.I)
+_CARD = re.compile(r"[\W_]*(?:read(?:\s+(?:more|full\s+story))?|learn\s+more|阅读更多|了解更多|查看更多)[\W_]*", re.I)
+_LOCKED = re.compile(r"keep\s+reading|continue\s+reading|finish\s+this\s+article|already\s+a\s+(?:subscriber|member)"
+                     r"|subscribe(?:rs?)?\s+(?:to|only)|(?:订阅|付费|会员|登录)后?.{0,6}(?:阅读|查看|解锁)|阅读全文", re.I)
+_CUT = "（网页只公开了以上内容，其余部分需要订阅后阅读。）"
 _WIDE = re.compile(r"[\u0e00-\u0eff\u1000-\u109f\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 _SENTENCE = re.compile(r"[。！？；.!?…][\"'”’」』)）\]]*$")
 
@@ -82,6 +89,7 @@ class _Tree(HTMLParser):
         self.root = _Node("body")
         self.open = [self.root]
         self.counts = Counter()
+        self.title, self.window = "", []
 
     def close_to(self, tags, stops):
         if not any(self.counts[tag] for tag in tags):
@@ -106,6 +114,8 @@ class _Tree(HTMLParser):
         if tag in _ENDS:
             self.close_to(*_ENDS[tag])
         node = _Node(tag, attrs, self.open[-1])
+        if tag == "meta" and node.attrs.get("property") == "og:title" and not self.title:
+            self.title = node.attrs.get("content", "").strip()
         self.open[-1].kids.append(node)
         if tag not in _VOID and len(self.open) < _DEPTH:
             self.open.append(node)
@@ -128,6 +138,8 @@ class _Tree(HTMLParser):
 
     def handle_data(self, data):
         self.open[-1].kids.append(data)
+        if self.open[-1].tag == "title" and not self.counts["svg"]:
+            self.window.append(data)
 
 
 def _walk(root):
@@ -202,19 +214,30 @@ def _is_content(node):
                 (node.attrs.get("class", ""), node.attrs.get("id", ""))))))
 
 
+def _unseen(node):
+    return ("hidden" in node.attrs or node.attrs.get("aria-hidden") == "true"
+            or bool(re.search(r"display\s*:\s*none", node.attrs.get("style", ""))))
+
+
 def _clutter(node, total):
     """Whether an element is clutter. Total is the running text of the page."""
     tag, attrs, prose = node.tag, node.attrs, node.prose
-    if tag in _HIDDEN:
-        return True
     if tag == "ins":
         return "adsbygoogle" in attrs.get("class", "")
     if tag not in _BLOCKS and tag != "li" and tag != "tr" and "-" not in tag or tag in _HEADINGS or tag in ("main", "pre"):
         return False
     small = prose <= 400 and prose * 2 <= total
+    if attrs.get("data-component-name") == "DigestPostEmbed" or attrs.get("data-spacefinder-role") == "richLink":
+        return small
+    if tag == "aside" and any(state is True and item.tag == "address" for item, state in _walk(node) if type(item) is _Node):
+        return False
+    if tag == "blockquote":
+        # A preview of another article ends with a link to the rest of it.
+        links = [item for item, state in _walk(node) if state is True and item.tag == "a"]
+        return bool(links) and prose * 2 <= total and bool(_TEASER.fullmatch(_plain(links[-1])))
     if attrs.get("role") in ("navigation", "complementary", "banner", "contentinfo", "dialog", "search") or tag in ("aside", "form"):
         return small
-    if "hidden" in attrs or attrs.get("aria-hidden") == "true" or re.search(r"display\s*:\s*none", attrs.get("style", "")):
+    if _unseen(node):
         return small
     words = set(_words(attrs.get("class", "")))
     # The id of a section is often made from its heading, which can be about any of these words.
@@ -230,9 +253,21 @@ def _clutter(node, total):
     return False
 
 
+def _strip(root):
+    """Remove what is never shown, and tell whether the rest of the article is for subscribers."""
+    # Scripts can be much longer than the article, so they must be gone before anything is counted.
+    queue = [root]
+    while queue:
+        node = queue.pop()
+        node.kids = [_Node("hr" if kid.tag in _BLOCKS else "wbr", parent=node)
+                     if type(kid) is _Node and kid.tag in _HIDDEN else kid for kid in node.kids]
+        queue += [kid for kid in node.kids if type(kid) is _Node]
+    _measure(root)
+    return _locked(root)
+
+
 def _prune(root):
     """Remove clutter, but never an element that holds the article."""
-    _measure(root)
     total = root.prose
     holds = set()
     for item, state in _walk(root):
@@ -249,7 +284,7 @@ def _prune(root):
         for kid in node.kids:
             if type(kid) is str:
                 kept.append(kid)
-            elif kid.tag in _HIDDEN or id(kid) not in holds and _clutter(kid, total):
+            elif id(kid) not in holds and _clutter(kid, total):
                 # A removed element still separates the text around it.
                 kept.append(_Node("hr" if kid.tag in _BLOCKS else "wbr", parent=node))
             else:
@@ -286,7 +321,7 @@ def _main(root):
             # Cards of other articles are often articles of their own.
             for item in [node for node in marked if node.tag == "article" and node is not best]:
                 if best in item.path() and item.prose <= 400 and item.prose * 5 <= best.prose \
-                        and any(state is True and kid.tag == "a" for kid, state in _walk(item) if type(kid) is _Node):
+                        and _has_link(item):
                     item.tag, item.kids = "hr", []
             _measure(root)
     if best is not None:
@@ -301,14 +336,41 @@ def _main(root):
         node = inner
 
 
+def _has_link(node):
+    return any(state is True and item.tag == "a" for item, state in _walk(node) if type(item) is _Node)
+
+
+def _locked(root):
+    """Whether the page shows only the beginning of a paid article."""
+    seen, offer, hidden = 0, None, None
+    for item, state in _walk(root):
+        if type(item) is str:
+            continue
+        if state is False:
+            hidden = None if item is hidden else hidden
+            continue
+        seen += item.prose - sum(kid.prose for kid in item.kids if type(kid) is _Node)
+        if hidden is not None:
+            continue
+        if _unseen(item):
+            hidden = item
+        elif seen and 0 < item.text <= 2000 and "paywall" in _words(item.attrs.get("class", "") + " " + item.attrs.get("id", "")) \
+                and _LOCKED.search(_plain(item)):
+            offer = seen
+    # A note in the middle of the text is only an advertisement.
+    return offer is not None and (root.prose - offer) * 3 <= root.prose
+
+
 def _trim(main):
     """Remove lists of other articles, and rows of links before and after the text."""
-    blocks, before, after = [], {}, {}
+    blocks, links, before, after = [], [], {}, {}
     for item, state in _walk(main):
         if state is not True:
             continue
         if item is not main and (item.tag in _BLOCKS or item.tag == "li"):
             blocks.append(item)
+        if item.tag == "a" and item.text and not any(up.tag == "a" for up in (item.parent, item.parent.parent) if up):
+            links.append(item)
         last = None
         for kid in item.kids:
             if type(kid) is str:
@@ -325,19 +387,29 @@ def _trim(main):
         gone.update(id(item) for item, state in _walk(node) if state is True)
         node.tag, node.kids = "hr", []
 
+    for node in links:
+        # A card links to another article with several lines, one of which is only an invitation to read it.
+        lines = [item for item, state in _walk(node) if state is True and item.tag in _BLOCKS and item.text
+                 and not any(type(kid) is _Node and kid.text and kid.tag in _BLOCKS for kid in item.kids)]
+        if len(lines) > 1 and node.text <= 400 and any(_CARD.fullmatch(_plain(item)) for item in lines):
+            remove(node)
     for node in blocks:
         if node.text > 160 or node.tag in ("ul", "ol", "table", "pre") or id(node) in gone \
                 or any(type(kid) is _Node and kid.tag in _BLOCKS and kid.text == node.text for kid in node.kids):
             continue
         text = _plain(node)
-        if len(text) > 80 or not _MORE.fullmatch(text):
+        about = _AUTHOR.fullmatch(text)
+        if len(text) > 80 or not about and not _MORE.fullmatch(text):
             continue
         # The heading goes with the links under it. Without links it may head a part of the article.
         top = node
         while top.parent is not main and top.parent.text == top.text:
             top = top.parent
         box, following = top.parent, after.get(id(top))
-        if following and following.links * 2 > following.text:
+        if about:
+            if box is not main and box.prose <= 600 and box.prose * 3 <= main.prose:
+                remove(box)
+        elif following and (following.links * 2 > following.text or not following.prose and _has_link(following)):
             remove(top)
             remove(following)
         elif box is not main and box.links * 2 > box.text - top.text and box.prose <= 400:
@@ -347,6 +419,9 @@ def _trim(main):
     if not texts:
         return
     for i, node in enumerate(order):
+        if i > texts[-1] and not node.prose and node.links * 2 > node.text and "not-prose" in node.attrs.get("class", "").split():
+            remove(node)
+            continue
         if texts[0] <= i <= texts[-1] or node.prose or node.tag not in ("ul", "div", "section", "table") \
                 or node.links * 10 < node.text * 7 or id(node) in gone \
                 or sum(1 for item, state in _walk(node) if state is True and item.tag == "a") < 3:
@@ -374,34 +449,62 @@ def _notes(root, main):
 
 
 def _render(main):
-    parts, pre = [], 0
+    parts, pre, lists = [], 0, []
     for item, state in _walk(main):
         if type(item) is str:
-            # A line break in the source is only a space, except in preformatted text.
-            parts.append(item if pre else re.sub(r"\s+", " ", item))
+            # A line break in the source is only a space, except in preformatted text, where indentation counts too.
+            parts.append(re.sub(r"^[ \t]+", lambda found: "\ue000" * len(found[0].expandtabs(4)), item, flags=re.M)
+                         if pre else re.sub(r"\s+", " ", item))
             continue
         if item.tag == "pre":
             pre += 1 if state else -1
+        if item.tag in ("ol", "ul"):
+            if state:
+                start = item.attrs.get("start", "")
+                lists.append(int(start) if re.fullmatch(r"[0-9]{1,6}", start) else 1 if item.tag == "ol" else None)
+            else:
+                lists.pop()
         if item.tag in _BLOCKS:
             parts.append("\n\n")
         elif item.tag in _LINES and state:
             parts.append("\n")
+            if item.tag == "li" and item.text and lists and lists[-1] is not None:
+                parts.append(f"{lists[-1]}.\ue001")
+                lists[-1] += 1
         elif item.tag in _CELLS and state:
             parts.append(" ")
     paragraphs = []
-    for part in re.split(r"\n[^\S\n]*\n\s*", "".join(parts)):
+    # The number stays with the text of its item.
+    text = re.sub(r"\ue001\s*", " ", "".join(parts))
+    for part in re.split(r"\n[^\S\n]*\n\s*", text):
         lines = [" ".join(line.split()) for line in part.splitlines() if line.strip()]
-        if lines and not _LABEL.fullmatch(" ".join(lines)):
-            paragraphs.append("\n".join(lines))
+        paragraph = "\n".join(lines).replace("\ue000", " ")
+        # Some pages hold the same text once for each screen size.
+        repeated = len(paragraph) >= 40 and paragraphs and paragraphs[-1] == paragraph
+        if paragraph.strip() and not repeated and not _LABEL.fullmatch(" ".join(lines)):
+            paragraphs.append(paragraph)
     return "\n\n".join(paragraphs)
 
 
-def article_text(source):
-    """The article of an HTML page, with a blank line between paragraphs."""
+def _title(tree, main):
+    """The title that the page declares, or its heading, or the name of the window."""
+    heading = next((_plain(item) for item, state in _walk(main) if state is True and item.tag == "h1" and item.text), "")
+    return " ".join((tree.title or heading or "".join(tree.window)).split())
+
+
+def article(source):
+    """The title and the text of an HTML page, with a blank line between paragraphs."""
     tree = _Tree()
-    tree.feed(source)
+    # These characters have a meaning while the text is put together.
+    tree.feed(re.sub("[\ue000\ue001]", "", source))
     tree.close()
+    locked = _strip(tree.root)
     _prune(tree.root)
     main = _main(tree.root)
     _trim(main)
-    return "\n\n".join(filter(None, map(_render, [main, *_notes(tree.root, main)])))
+    text = "\n\n".join(filter(None, map(_render, [main, *_notes(tree.root, main)])))
+    return _title(tree, main), text + "\n\n" + _CUT if locked and text else text
+
+
+def article_text(source):
+    return article(source)[1]

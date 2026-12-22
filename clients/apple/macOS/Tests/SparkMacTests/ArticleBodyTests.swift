@@ -144,6 +144,38 @@ import WebKit
         #expect(section.markdown.contains("另一篇文章"))
     }
 
+    @Test func keepsLinksImagesAndNumbersOfAnArticle() async throws {
+        _ = NSApplication.shared
+        let text = String(repeating:"研究人员比较了三个地区的用电记录，结果低于最初的估计。",count:4)
+        let html = """
+        <article><h1><a href="/">示例网站</a></h1><h1>新的并网规则</h1><p>\(text)</p>
+          <table><tr><th>项目</th></tr><tr><td><a href="/tool">工具</a></td></tr><tr><td><img src="/chart.png" alt="图表"></td></tr></table>
+          <ol><li>提交预测</li><li>等待审核</li></ol><p>见<a href="http://papers.example.org/t.pdf">论文</a>。</p><p>\(text)</p>
+          <div class="news-group"><h2>Related posts</h2><div><article class="card"><h3>另一篇文章</h3><a href="/b"><div>Learn more</div></a></article></div></div>
+        </article>
+        """
+        let page = try await WebCapture().capture(feedURL,requiresBody:true,fixture:html)
+        #expect(page.title == "新的并网规则")
+        for kept in ["/tool>","/chart.png>","1. 提交预测","2. 等待审核","http://papers.example.org/t.pdf"] {
+            #expect(page.markdown.contains(kept),"缺少 \(kept)")
+        }
+        for clutter in ["Related posts","另一篇文章","Learn more"] {
+            #expect(!page.markdown.contains(clutter),"多出 \(clutter)")
+        }
+    }
+
+    @Test func explainsThatAPaidArticleIsIncomplete() async throws {
+        _ = NSApplication.shared
+        let text = String(repeating:"这是公开的开头部分，说明了研究的背景。",count:12)
+        let html = "<article><h1>付费文章</h1><p>\(text)</p><div class='paywall'><h3>Continue reading</h3><p>Already a subscriber?</p></div></article>"
+        do {
+            _ = try await WebCapture().capture(feedURL,requiresBody:true,fixture:html)
+            Issue.record("只有开头的付费文章进入了正文草稿")
+        } catch let failure as LibraryWriter.Failure {
+            #expect(failure.localizedDescription.contains("需要订阅"))
+        }
+    }
+
     @Test func webCaptureBlocksImageRequestsBeforeLoading() async throws {
         _ = NSApplication.shared
         let control = WKWebViewConfiguration()

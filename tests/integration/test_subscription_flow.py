@@ -319,7 +319,7 @@ class SubscriptionFlowCases:
         def article(url):
             if url == failing:
                 raise OSError("simulated article failure")
-            return "抓取正文"
+            return "页面标题", "抓取正文"
 
         self.article.side_effect = article
         receipt = self.start(plan)
@@ -337,7 +337,7 @@ class SubscriptionFlowCases:
         self.confirm(retry)
         self.article.reset_mock()
         self.article.side_effect = None
-        self.article.return_value = "重试正文"
+        self.article.return_value = "", "重试正文"
         retried = self.start(retry)
         self.assertEqual((retried["jobs"], retried["failed"], len(retried["documents"])), ([], [], 1))
         self.assertEqual(self.start(retry), retried)
@@ -372,7 +372,7 @@ class SubscriptionFlowCases:
         self.assert_problem(404, "plan_not_found", self.owner, "subscription_confirm", plan=plan["plan"])
         self.confirm(plan)
         self.article.side_effect = None
-        self.article.return_value = "私人正文"
+        self.article.return_value = "", "私人正文"
         receipt = self.start(plan)
         self.assertEqual(len(receipt["documents"]), 1)
         self.assert_problem(404, "plan_not_found", self.owner, "subscription_start", plan=plan["plan"])
@@ -477,9 +477,21 @@ class SubscriptionFlowCases:
         self.article.assert_not_called()
         plan = self.plan(snapshot, selected=[i["id"] for i in snapshot["items"]])
         self.confirm(plan)
-        self.article.side_effect = lambda url: "测试文稿"
+        self.article.side_effect = lambda url: ("", "测试文稿")
         result = self.start(plan)
         self.assertEqual((len(result["documents"]),len(result["jobs"])), (1,1))
+
+    def test_address_entered_by_hand_gets_the_title_of_its_page(self):
+        box = self.member("subscription_clip", urls=[ARTICLE])
+        item = next(item for item in box["items"] if item["url"] == ARTICLE)
+        self.assertEqual(item["title"], ARTICLE)
+        plan = self.plan(box, selected=[item["id"]])
+        self.confirm(plan)
+        self.article.side_effect = None
+        self.article.return_value = "真正的标题", "正文"
+        document = self.start(plan)["documents"][0]
+        self.assertEqual(self.member("read", id=document)["title"], "真正的标题")
+        self.assertIn("真正的标题", [item["title"] for item in self.member("subscription_inbox")["items"]])
 
     def test_revoked_between_two_articles(self):
         member_id = self.member("capabilities")["member"]
@@ -490,7 +502,7 @@ class SubscriptionFlowCases:
         self.confirm(plan)
         def revoke(url):
             self.owner("revoke", id=member_id)
-            return "first"
+            return "", "first"
         self.article.side_effect = revoke
         self.assert_problem(403, "access_denied", self.start, plan)
         self.article.assert_called_once()
@@ -512,7 +524,7 @@ class SubscriptionFlowCases:
                     self.confirm(plan)
                     data = {"plan": plan["plan"]}
                     fetch = self.article
-                    response = "不得写入的正文"
+                    response = "", "不得写入的正文"
 
                 entered = Event()
                 release = Event()
