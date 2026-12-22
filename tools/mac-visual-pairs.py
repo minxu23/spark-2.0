@@ -12,7 +12,7 @@ from urllib.parse import quote
 from PIL import Image
 
 
-SCENE_DOC = Path(__file__).resolve().parents[1] / "docs/Mac场景验收对照.md"
+SCENE_DOC = Path(__file__).resolve().parents[1] / "docs/验收记录/第1至11阶段/Mac场景验收对照.md"
 SCENE_ROW = re.compile(r"^\|\s*`([A-Za-z0-9_-]+)`\s*\|\s*([^|]+?)\s*\|", re.M)
 PREVIEW_WIDTH, PREVIEW_HEIGHT, GAP = 480, 320, 8
 STANDARD = r"1260[x×]820[-_](?:蓝浅|blue-light)"

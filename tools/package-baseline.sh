@@ -26,7 +26,7 @@ mkdir -p "$runtime"/{servers,packages/foundation,clients/web}
 cp packages/foundation/*.py "$runtime/packages/foundation/"
 cp servers/{service,transport}.py "$runtime/servers/"
 cp clients/web/{index.html,subscription.css,subscription.js} "$runtime/clients/web/"
-cp docs/基线版使用说明.md "$out/使用说明.md"
+cp docs/使用与迁移/基线版使用说明.md "$out/使用说明.md"
 python3 tools/verify-baseline.py launchers "$out"
 python3 tools/verify-baseline.py verify "$source_app" "$out"
 # Exchange only packaged entries. Leave the library and all user files in place.

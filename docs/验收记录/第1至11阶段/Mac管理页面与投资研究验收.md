@@ -1,6 +1,6 @@
 # Mac 管理页面与投资研究验收
 
-本轮覆盖 [Team 概览](../design/prototypes/apple/Mac.html#team)、[任务中心](../design/prototypes/apple/Mac.html#jobs)、[连接与同步](../design/prototypes/apple/Mac.html#sync)、[公共订阅](../design/prototypes/apple/Mac.html#public)和[广场](../design/prototypes/apple/Mac.html#square)。本记录更新[场景基线](Mac场景验收对照.md)中的同名条目。
+本轮覆盖 [Team 概览](../../../design/prototypes/apple/Mac.html#team)、[任务中心](../../../design/prototypes/apple/Mac.html#jobs)、[连接与同步](../../../design/prototypes/apple/Mac.html#sync)、[公共订阅](../../../design/prototypes/apple/Mac.html#public)和[广场](../../../design/prototypes/apple/Mac.html#square)。本记录更新[场景基线](Mac场景验收对照.md)中的同名条目。
 
 ## 管理页面
 
@@ -14,7 +14,7 @@
 
 ## 投资研究接入条件
 
-遵循[产品需求](投资研究与决策产品需求.md)第 2、7、8 节。保留今天、书架、复盘、我的四个入口。没有项目时不展示投资提醒，不新建分类，不移动旧资料。
+遵循[产品需求](../../产品规格/投资研究与决策产品需求.md)第 2、7、8 节。保留今天、书架、复盘、我的四个入口。没有项目时不展示投资提醒，不新建分类，不移动旧资料。
 
 | 管理页 | 后续接入必须验证的行为 |
 |---|---|
@@ -28,7 +28,7 @@
 ## 复验方法
 
 - 在有独立样本的隔离项目中运行 `SPARK_NO_BROWSER=1 python3 tools/audit-mac-windows.py`。工具只使用项目下的 `test_valut`，复制至新建私有临时目录，拒绝链接和特殊文件。独立验收构建在真实应用进程中使用临时主目录、离线 Team 连接和正常 WorkspaceView。普通构建不包含验收入口。
-- 对照[四套主题](../design/prototypes/apple/四套主题对照.html)，依次检查云卷天青、松风白露、星河入海、雨过山林。每套检查 1260 × 820 与 900 × 820。逐页确认窗口、主题、特有操作和返回入口，核对分栏、标题、选中态及空态。应用内抓取内容视图，不含系统桌面与窗口阴影。
+- 对照[四套主题](../../../design/prototypes/apple/四套主题对照.html)，依次检查云卷天青、松风白露、星河入海、雨过山林。每套检查 1260 × 820 与 900 × 820。逐页确认窗口、主题、特有操作和返回入口，核对分栏、标题、选中态及空态。应用内抓取内容视图，不含系统桌面与窗口阴影。
 - 独立窗口直接进入目标页。使用 ProfileMatrixTests 另验实际点击和返回，PublicSubscriptionSnapshotTests 检查范围确认及私密正文隔离。SceneCaptureTests 保留连接、失败记录、预览下载等次级操作图。服务集成使用临时 Team 和 Cloud 实例。
 
 ## Standards

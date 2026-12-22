@@ -93,7 +93,7 @@ class Stage17ReleaseTests(unittest.TestCase):
             "clients/web/index.html": "<title>Synthetic Web</title>\n",
             "clients/web/subscription.css": "body { color: black; }\n",
             "clients/web/subscription.js": '"use strict";\n',
-            "docs/基线版使用说明.md": "# 合成使用说明\n",
+            "docs/使用与迁移/基线版使用说明.md": "# 合成使用说明\n",
         }.items():
             self.write(self.project / name, data)
 

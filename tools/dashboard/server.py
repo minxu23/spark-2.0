@@ -89,7 +89,7 @@ def repo():
 
 
 def files():
-    return {p.name: p for p in DOCS.glob('*.md') if p.is_file() and not p.is_symlink()}
+    return {p.name: p for p in DOCS.rglob('*.md') if p.is_file() and not p.is_symlink()}
 
 
 def snapshot():
