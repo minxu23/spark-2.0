@@ -11,7 +11,8 @@
 | 系统 | 使用 systemd 的 Linux。已在 Ubuntu 24.04 和 22.04 上测试，其他发行版未测 |
 | Python | 3.11 或更新版本，不需要安装第三方库 |
 | HTTPS | nginx，以及一个指向这台服务器的域名。自动申请证书还需要 certbot |
-| 端口 | 对外开放 80 和 443。Spark Cloud 只监听本机的 18762，不要对外开放 |
+| 磁盘 | `/var/lib/spark-cloud` 须在本机磁盘上，不能放在 NFS 等网络盘，数据库锁在网络盘上不可靠 |
+| 端口 | 对外开放 80 和 443，云主机还要在云厂商的防火墙里放行。自动续期证书一直需要 80。Spark Cloud 只监听本机的 18762，不要对外开放 |
 
 Ubuntu 和 Debian 可以这样安装依赖：
 
@@ -92,17 +93,16 @@ sudo spark-cloud add-member
 | 要做的事 | 命令 |
 |---|---|
 | 查看版本和运行状态 | `sudo spark-cloud status` |
+| 查看备份是否成功 | `sudo systemctl status spark-cloud-backup` |
 | 查看日志 | `sudo journalctl -u spark-cloud` |
 | 停止、启动 | `sudo systemctl stop spark-cloud`、`sudo systemctl start spark-cloud` |
 | 备份 | `sudo spark-cloud backup`，也可以在后面写备份目录 |
 | 恢复 | `sudo spark-cloud restore 备份文件` |
 | 卸载 | `sudo spark-cloud uninstall` |
 
-**备份。** 备份时服务不停机，文件默认存入 `/var/backups/spark-cloud`。备份未加密，含全部成员的私人资料和管理员令牌，请限制访问，并另存一份到其他机器。每天自动备份可新建 `/etc/cron.d/spark-cloud`，旧备份不会自动删除：
+**备份。** 每天凌晨 4 点左右自动备份到 `/var/backups/spark-cloud`，服务不停机。自动备份成功后，会删除该目录中超过 14 天的备份，包括升级前的备份。需要长期保留的请移到别处。用 `sudo systemctl list-timers spark-cloud-backup.timer` 查看下次时间。
 
-```text
-0 4 * * * root /usr/local/bin/spark-cloud backup
-```
+备份与数据在同一台服务器上，请定期复制一份到其他机器。备份未加密，含全部成员的私人资料和管理员令牌，请限制访问。
 
 **恢复。** 恢复会替换现有数据，原数据改名保留在 `/var/lib/spark-cloud/` 下。迁移到新服务器时，先在新服务器安装，再恢复备份。
 
@@ -121,6 +121,8 @@ bash deploy/cloud/build.sh
 ```
 
 解压新安装包，再次运行 `sudo ./install.sh`。升级时服务会短暂停止。安装程序先备份数据，再切换到新版本。新版本不能正常启动时，自动换回原来的版本和数据。Web 客户端随服务一起升级，成员刷新页面即可。
+
+升级后的数据不能直接交给旧版本使用。安装程序发现数据由更新的版本写过时会停下。要退回旧版本，先用旧安装包加 `--allow-older` 安装，再立即恢复升级前的备份。
 
 ## 文件位置
 
@@ -142,5 +144,9 @@ bash deploy/cloud/build.sh
 - 管理员令牌泄露后无法更换。
 - 所有成员共用一个任务队列，一个人大量提交会让其他人等待。当前 Linux 版不接受这类任务，暂不受影响。
 - 每个请求都要先取得数据库写锁，请求过多时整个服务会变慢。
+
+**从云主机访问 YouTube 可能被拦。** 1.0 的服务器遇到过。2.0 没有代取办法，YouTube 频道可能检查失败，其他订阅不受影响。
+
+**没有告警。** 服务停止、备份失败或磁盘将满时不会发通知。请用自己的监控以 GET 请求检查 `https://你的域名/`（服务不支持 HEAD），并定期查看 `sudo spark-cloud status`。
 
 **服务器管理员能读到所有资料。** 数据没有端到端加密，请事先告诉成员。

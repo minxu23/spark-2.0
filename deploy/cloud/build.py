@@ -16,7 +16,8 @@ HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parents[1]
 # The service hard-codes these three client files. Anything else in clients/web is for development.
 WEB = ("index.html", "subscription.css", "subscription.js")
-INSTALLER = ("install.sh", "python.sh", "manage.py", "spark-cloud.service", "nginx.conf")
+INSTALLER = ("install.sh", "python.sh", "manage.py", "spark-cloud.service",
+             "spark-cloud-backup.service", "spark-cloud-backup.timer", "nginx.conf")
 GUIDE = PROJECT / "docs/使用与迁移/Spark Cloud 服务器安装说明.md"
 
 

@@ -30,6 +30,8 @@ STATE = DATA / "state"
 BACKUPS = Path("/var/backups/spark-cloud")
 SETTINGS = Path("/etc/spark-cloud.env")
 UNIT = Path("/etc/systemd/system/spark-cloud.service")
+BACKUP_UNIT = UNIT.with_name("spark-cloud-backup.service")
+BACKUP_TIMER = UNIT.with_name("spark-cloud-backup.timer")
 COMMAND = Path("/usr/local/bin/spark-cloud")
 NGINX = Path("/etc/nginx/conf.d/spark-cloud.conf")
 WEBROOT = Path("/var/www/spark-cloud")
@@ -147,7 +149,10 @@ def verify(package):
 
 
 def check(package):
-    """Run the packaged service on temporary data before anything on the server changes."""
+    """Run the packaged service on temporary data before anything on the server changes.
+
+    Return the manifest and the database columns that this version knows.
+    """
     manifest = verify(package)
     with tempfile.TemporaryDirectory(prefix="spark-cloud-check-") as tmp:
         env = {"PATH": os.environ.get("PATH", os.defpath), "HOME": tmp, "PYTHONUNBUFFERED": "1"}
@@ -161,13 +166,14 @@ def check(package):
                 call(port, token, "put", id="check", title="check", body="正文", base=0, request="check")
                 need(call(port, token, "read", id="check")["body"] == "正文", "正文读写检查失败。")
                 need(request(port, "POST", "/v1/capabilities", "wrong", {})[0] == 403, "身份检查没有生效。")
+                known = columns(Path(tmp, "state"))
             finally:
                 process.send_signal(signal.SIGINT)
                 try:
                     process.wait(30)
                 except subprocess.TimeoutExpired:
                     process.kill()
-    return manifest
+    return manifest, known
 
 
 # Settings and data
@@ -201,9 +207,31 @@ def as_service(*args, cwd):
         env={"PATH": os.defpath, "HOME": str(DATA)})
 
 
+def open_database(directory):
+    return sqlite3.connect(f"file:{directory}/service.sqlite?mode=rw", uri=True, timeout=30)
+
+
+def columns(directory):
+    database = open_database(directory)
+    try:
+        return set(database.execute("""SELECT t.name,c.name FROM sqlite_schema t, pragma_table_info(t.name) c
+                                       WHERE t.type='table' AND t.name NOT LIKE 'sqlite_%'"""))
+    finally:
+        database.close()
+
+
+def unknown_tables(present, known, package):
+    """Name the tables that this package cannot have written, including known tables with extra columns."""
+    fresh = {table for table, _ in known}
+    # Some tables appear only after an optional import, so look for their names in the code as well.
+    source = "\n".join(path.read_text() for path in (package / "runtime/packages").rglob("*.py"))
+    return sorted({table for table, _ in present - known
+                   if table in fresh or not re.search(rf"CREATE TABLE IF NOT EXISTS\s+{re.escape(table)}\b", source)})
+
+
 def inspect_state(directory):
     """Confirm that the database is intact and that the saved owner token opens it."""
-    database = sqlite3.connect(f"file:{directory}/service.sqlite?mode=rw", uri=True, timeout=30)
+    database = open_database(directory)
     try:
         need(database.execute("PRAGMA quick_check").fetchone()[0] == "ok", "数据库校验未通过。")
         need(database.execute("SELECT 1 FROM space WHERE mode='cloud'").fetchone(), "这不是 Spark Cloud 的数据。")
@@ -224,7 +252,7 @@ def backup(directory):
     with tempfile.TemporaryDirectory(prefix=".backup-", dir=directory) as tmp:
         tmp = Path(tmp)
         # SQLite's own copy stays consistent while the service keeps running.
-        source = sqlite3.connect(f"file:{STATE}/service.sqlite?mode=rw", uri=True, timeout=30)
+        source = open_database(STATE)
         copy = sqlite3.connect(tmp / "service.sqlite")
         try:
             source.backup(copy)
@@ -268,17 +296,34 @@ def swap_state(archive):
 
 # Commands
 
+def remove_units():
+    for path in (BACKUP_TIMER, UNIT):
+        if path.exists():
+            systemctl("disable", "--now", "--quiet", path.name)
+    for path in (BACKUP_TIMER, BACKUP_UNIT, UNIT):
+        path.unlink(missing_ok=True)
+    systemctl("daemon-reload")
+
+
 def install(args):
     need(Path("/run/systemd/system").is_dir(), "安装程序需要使用 systemd 的 Linux 服务器。")
     need(HERE.parent != APP / "releases", "请从新安装包的目录运行 install.sh。")
     print("正在校验安装包，并用临时数据试运行…")
-    version = check(HERE)["version"]
+    manifest, known = check(HERE)
+    version = manifest["version"]
     values = settings()
     if args.port:
         values["SPARK_PORT"] = str(args.port)
     present = [(STATE / name).is_file() for name in STATE_FILES]
     need(all(present) or not any(present), f"{STATE} 中的数据不完整，已停止安装。请先恢复备份。")
     upgrade = all(present)
+    # An unmounted data disk looks the same as a new server. Never start an empty library in its place.
+    need(upgrade or not UNIT.exists(), f"这台服务器装过 Spark Cloud，但 {STATE} 中没有数据。"
+         "请先检查数据盘是否已挂载。确实要从头开始时，先运行 spark-cloud uninstall。")
+    if upgrade and not args.allow_older:
+        newer = unknown_tables(columns(STATE), known, HERE)
+        need(not newer, "现有数据由更新的版本写过，这个安装包不认识其中的 " + "、".join(newer[:5]) +
+             "。请使用更新的安装包，或恢复升级前的备份。确认可以忽略时，加 --allow-older。")
 
     try:
         pwd.getpwnam(USER)
@@ -302,7 +347,7 @@ def install(args):
     run(sys.executable, "-I", "-m", "compileall", "-q", staged / "runtime")
 
     old_release = CURRENT.resolve() if CURRENT.exists() else None
-    old_files = {path: path.read_text() if path.exists() else None for path in (UNIT, SETTINGS, COMMAND)}
+    old_files = {path: path.read_text() if path.exists() else None for path in (UNIT, BACKUP_UNIT, BACKUP_TIMER, SETTINGS, COMMAND)}
     if old_files[UNIT] is not None:
         systemctl("stop", "spark-cloud")
     saved = None
@@ -322,6 +367,8 @@ def install(args):
         staged.rename(release)
         point(release)
         write(UNIT, (release / "spark-cloud.service").read_text().replace("@PYTHON@", sys.executable))
+        for path in (BACKUP_UNIT, BACKUP_TIMER):
+            write(path, (release / path.name).read_text())
         write(SETTINGS, "".join(f"{k}={v}\n" for k, v in values.items()))
         write(COMMAND, f'#!/bin/sh\nexec {sys.executable} -I {CURRENT}/manage.py "$@"\n', 0o755)
         if not upgrade:
@@ -331,6 +378,7 @@ def install(args):
                        cwd=release / "runtime")
         systemctl("daemon-reload")
         systemctl("enable", "--quiet", "spark-cloud")
+        systemctl("enable", "--now", "--quiet", BACKUP_TIMER.name)
         start()
         wait_ready(int(values["SPARK_PORT"]), release)
     except BaseException:
@@ -342,7 +390,9 @@ def install(args):
                 if old_release.exists():
                     point(old_release)
                 for path, text in old_files.items():
-                    if text is not None:
+                    if text is None:
+                        path.unlink(missing_ok=True)
+                    else:
                         write(path, text, 0o755 if path == COMMAND else 0o644)
                 if saved:
                     print(f"新版本启动后的数据保留在 {swap_state(saved)}", file=sys.stderr)
@@ -352,7 +402,7 @@ def install(args):
                 # Report this as well, but keep the reason the installation failed.
                 print(f"原来的版本没有恢复运行：{exc}", file=sys.stderr)
         elif UNIT.exists():
-            systemctl("stop", "spark-cloud")
+            remove_units()
         raise
 
     keep = {release, old_release}
@@ -378,6 +428,10 @@ def status(args):
     print("服务　　 正常，仅监听", f"127.0.0.1:{port()}")
     print("Web　　　正常，与安装包一致")
     print("数据　　", f"{size:.1f} MiB，{STATE}")
+    disk = shutil.disk_usage(STATE)
+    print("磁盘　　", f"剩余 {disk.free / 1073741824:.1f} GiB" + ("，即将写满，请尽快清理或扩容" if disk.free < disk.total / 10 else ""))
+    saved = sorted(BACKUPS.glob("spark-cloud-*.tar.gz"), key=lambda path: path.stat().st_mtime)
+    print("最近备份", time.strftime("%Y-%m-%d %H:%M", time.localtime(saved[-1].stat().st_mtime)) if saved else "还没有")
     print("节目整理", "可用" if identity["episode"] else "不可用（需要 Mac 处理程序）")
     domain = re.search(r"server_name (\S+);", NGINX.read_text()) if NGINX.exists() else None
     print("公网地址", f"https://{domain[1]}" if domain else "未配置，运行 spark-cloud https")
@@ -452,6 +506,7 @@ def https(args):
     need(re.fullmatch(r"(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9-]{2,63}", args.domain),
          "域名格式不正确。")
     need(bool(args.cert) == bool(args.key), "--cert 和 --key 需要一起提供。")
+    wait_ready(port(), CURRENT.resolve(), seconds=3)
     template = (CURRENT / "nginx.conf").read_text().replace("@DOMAIN@", args.domain).replace("@PORT@", str(port()))
     if args.cert:
         cert, key = (Path(os.path.abspath(p)) for p in (args.cert, args.key))
@@ -486,7 +541,14 @@ def https(args):
 
 
 def make_backup(args):
-    print(backup(args.directory.resolve()))
+    directory = args.directory.resolve()
+    created = backup(directory)
+    print(created)
+    # Old copies go only after a new one has been written and verified.
+    if args.keep_days:
+        for path in directory.glob("spark-cloud-*.tar.gz"):
+            if path != created and path.stat().st_mtime < time.time() - args.keep_days * 86400:
+                path.unlink()
 
 
 def restore(args):
@@ -514,10 +576,7 @@ def restore(args):
 
 
 def uninstall(args):
-    if UNIT.exists():
-        systemctl("disable", "--now", "--quiet", "spark-cloud")
-        UNIT.unlink()
-        systemctl("daemon-reload")
+    remove_units()
     if NGINX.exists():
         remove_nginx()
     COMMAND.unlink(missing_ok=True)
@@ -535,8 +594,9 @@ def main():
         sub.set_defaults(action=action, change=change)
         return sub
 
-    command("install", install, "安装或升级，由 install.sh 调用", True).add_argument(
-        "--port", type=int, choices=range(1024, 65536), metavar="端口", help="本机端口，默认 18762")
+    sub = command("install", install, "安装或升级，由 install.sh 调用", True)
+    sub.add_argument("--port", type=int, choices=range(1024, 65536), metavar="端口", help="本机端口，默认 18762")
+    sub.add_argument("--allow-older", action="store_true", help="允许用旧版本打开新版本写过的数据")
     command("check", lambda args: check(HERE), "校验安装包并用临时数据试运行")
     command("status", status, "查看版本和运行状态")
     command("token", token, "显示管理员令牌")
@@ -547,8 +607,9 @@ def main():
     sub.add_argument("--cert", help="已有证书的完整链")
     sub.add_argument("--key", help="已有证书的私钥")
     sub.add_argument("certbot", nargs="*", help="-- 之后的参数原样交给 certbot")
-    command("backup", make_backup, "备份数据，服务不停机", True).add_argument(
-        "directory", nargs="?", type=Path, default=BACKUPS, help=f"备份目录，默认 {BACKUPS}")
+    sub = command("backup", make_backup, "备份数据，服务不停机", True)
+    sub.add_argument("--keep-days", type=int, choices=range(1, 3651), metavar="天数", help="备份成功后删除更早的备份")
+    sub.add_argument("directory", nargs="?", type=Path, default=BACKUPS, help=f"备份目录，默认 {BACKUPS}")
     command("restore", restore, "从备份恢复", True).add_argument("archive", type=Path, help="备份文件")
     command("uninstall", uninstall, "卸载程序，保留数据", True)
     args = parser.parse_args()

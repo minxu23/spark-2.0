@@ -2,10 +2,12 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -83,6 +85,42 @@ class CloudPackage(unittest.TestCase):
                 self.assertEqual([d["id"] for d in owner("search")["items"]], ["kept"])
             with service(previous, "cloud") as owner:
                 self.assertEqual(owner("read", id="late")["body"], "备份后")
+
+    def test_data_from_a_newer_version_is_recognised(self):
+        _, known = self.manage.check(self.unpacked)
+        state = self.root / "state"
+        with service(state, "cloud", initialize=True):
+            pass
+        self.assertEqual(self.manage.columns(state), known)
+        database = self.manage.open_database(state)
+        # Created by the optional import of the 1.0 publication history, so this version does know it.
+        database.execute("CREATE TABLE legacy_publication_bindings(author TEXT)")
+        self.assertEqual(self.manage.unknown_tables(self.manage.columns(state), known, self.unpacked), [])
+        database.execute("ALTER TABLE docs ADD COLUMN later TEXT")
+        database.execute("CREATE TABLE from_the_future(id TEXT)")
+        database.close()
+        self.assertEqual(self.manage.unknown_tables(self.manage.columns(state), known, self.unpacked),
+                         ["docs", "from_the_future"])
+
+    def test_old_backups_go_only_after_a_new_one_succeeds(self):
+        state, backups = self.root / "state", self.root / "backups"
+        backups.mkdir(mode=0o700)
+        old, recent, other = (backups / name for name in
+                              ("spark-cloud-old.tar.gz", "spark-cloud-recent.tar.gz", "notes.txt"))
+        for path in (old, recent, other):
+            path.write_text("x")
+        for path in (old, other):
+            os.utime(path, (1, 1))
+        args = SimpleNamespace(directory=backups, keep_days=14)
+        with patch.object(self.manage, "STATE", state), patch("builtins.print"):
+            with self.assertRaises(self.manage.Failure):
+                self.manage.make_backup(args)
+            self.assertTrue(old.exists())
+            with service(state, "cloud", initialize=True):
+                self.manage.make_backup(args)
+        self.assertFalse(old.exists())
+        self.assertTrue(recent.exists() and other.exists())
+        self.assertEqual(len(list(backups.iterdir())), 3)
 
     def test_wrong_archive_leaves_the_data_alone(self):
         data = self.root / "data"

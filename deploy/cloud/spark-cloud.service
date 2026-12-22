@@ -2,6 +2,9 @@
 Description=Spark Cloud
 After=network-online.target
 Wants=network-online.target
+# 反复起不来时停下，不要无限重启。修好后运行 systemctl restart spark-cloud
+StartLimitIntervalSec=10min
+StartLimitBurst=10
 
 [Service]
 User=spark-cloud
