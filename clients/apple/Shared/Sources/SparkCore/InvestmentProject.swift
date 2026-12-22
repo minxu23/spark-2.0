@@ -308,6 +308,8 @@ public struct InvestmentProject: Sendable {
         }.sorted { (versions($0.type, $0.id)[0].seq, $0.id) < (versions($1.type, $1.id)[0].seq, $1.id) }
     }
 
+    var reportVersions: [InvestmentRecord] { history.values.filter { $0.first?.type == "report" }.flatMap { $0 } }
+
     public var currentRecords: [InvestmentRecord] {
         history.values.compactMap { $0.last }.filter { $0.data != nil }.sorted { $0.key < $1.key }
     }
@@ -413,6 +415,9 @@ public struct InvestmentProject: Sendable {
 
     private func verify(_ record: InvestmentRecord, before: InvestmentRecord?, author: String,
                         text: (InvestmentMaterial) -> String?) throws {
+        if author != info.lead, let old = before?.data, author != old.text("owner"), Self.isReserved(record.type, old, record.data) {
+            throw InvestmentProblem(403, "not_responsible")
+        }
         guard let data = record.data else {
             let users = currentRecords.filter { other in
                 guard let value = other.data, other.type != "signal",
@@ -430,21 +435,14 @@ public struct InvestmentProject: Sendable {
         case "thesis":
             if before != nil {
                 guard data["reason"] != nil else { throw InvestmentProblem(400, "reason_required", field: "reason") }
-                guard data.text("status") == before?.text("status") || lead || author == before?.text("owner") else {
-                    throw InvestmentProblem(403, "not_responsible")
-                }
             }
         case "condition":
-            if data["met"]?.flag == true, before?.data?["met"]?.flag != true {
-                guard lead || author == data.text("owner") else { throw InvestmentProblem(403, "not_responsible") }
+            if data["met"]?.flag == true,
+               before?.data?["met"]?.flag != true || ["kind", "rule", "metReason"].contains(where: { before?.data?[$0] != data[$0] }) {
+                guard before != nil || lead || author == data.text("owner") else { throw InvestmentProblem(403, "not_responsible") }
                 let open = current("task").filter { $0.data?["blocking"]?.flag == true && $0.text("state") == "open" }
                 guard open.isEmpty else { throw InvestmentProblem(409, "blocking_open", records: open.map(\.key)) }
-                if data.text("kind") == "count" {
-                    let count = countedSubjects(record).count
-                    guard count >= data["rule"]?["needed"]?.integer ?? .max else {
-                        throw InvestmentProblem(409, "evidence_insufficient")
-                    }
-                }
+                guard isFulfilled(record) else { throw InvestmentProblem(409, "evidence_insufficient") }
             }
         case "metric":
             if let old = before?.data, ["unit", "currency", "scope", "span"].contains(where: { old[$0] != data[$0] }),
@@ -460,7 +458,7 @@ public struct InvestmentProject: Sendable {
             let twins = current("observation").filter { $0.id != record.id && $0.data.map(observationIdentity) == identity }
             guard twins.isEmpty else { throw InvestmentProblem(409, "duplicate_observation", records: twins.map(\.key)) }
         case "evidence":
-            guard let material = materials[data.text("material")], let body = text(material) else {
+            guard let material = materials[data.text("material")], isReadable(material.id), let body = text(material) else {
                 throw InvestmentProblem(400, "missing_reference", field: "material")
             }
             guard InvestmentText(body).quote(data["position"] ?? .null) != nil else { throw InvestmentSchema.bad("position") }
@@ -489,9 +487,24 @@ public struct InvestmentProject: Sendable {
             }
         case "suggestion":
             // The passage itself is not copied, so withdrawing the material removes it here too.
-            guard let material = materials[data.text("material")], let body = text(material),
+            guard let material = materials[data.text("material")], isReadable(material.id), let body = text(material),
                   InvestmentText(body).quote(data["position"] ?? .null) != nil else { throw InvestmentSchema.bad("position") }
         default: break
+        }
+    }
+
+    /// True for a change that only the lead or the person responsible so far may make.
+    private static func isReserved(_ type: String, _ old: InvestmentValue, _ data: InvestmentValue?) -> Bool {
+        func differs(_ keys: String...) -> Bool { keys.contains { old[$0] != data?[$0] } }
+        let blocks = old["blocking"]?.flag == true
+        switch type {
+        case "thesis": return data != nil && differs("owner", "status")
+        case "task": return blocks && old.text("state") == "open" && (data == nil || differs("owner", "blocking", "state"))
+        case "condition":
+            guard let data else { return blocks }
+            return blocks && data["blocking"]?.flag != true || differs("owner")
+                || data["met"]?.flag == true && differs("met", "metReason", "text", "kind", "rule")
+        default: return false
         }
     }
 
@@ -504,7 +517,7 @@ public struct InvestmentProject: Sendable {
     /// Open items that keep a resolution from being a plain approval.
     public var blocking: [InvestmentRecord] {
         current("task").filter { $0.data?["blocking"]?.flag == true && $0.text("state") == "open" }
-            + current("condition").filter { $0.data?["blocking"]?.flag == true && $0.data?["met"]?.flag != true }
+            + current("condition").filter { $0.data?["blocking"]?.flag == true && !isFulfilled($0) }
     }
 
     private func observationIdentity(_ data: InvestmentValue) -> [InvestmentValue] {
@@ -539,7 +552,7 @@ public struct InvestmentProject: Sendable {
     /// Saving a judgement or a decision that names a signal, or confirming its condition, settles the reminder.
     private mutating func settleSignals(handledBy staged: [InvestmentRecord], author: String, now: Int) -> [InvestmentRecord] {
         var handled = Set(staged.compactMap { ["thesis", "decision"].contains($0.type) ? $0.data?["signal"]?.string : nil })
-        let met = Set(staged.filter { $0.type == "condition" && $0.data?["met"]?.flag == true }.map(\.id))
+        let met = Set(staged.filter { $0.type == "condition" && isFulfilled($0) }.map(\.id))
         handled.formUnion(openSignals.filter { met.contains($0.text("condition")) }.map(\.id))
         return handled.sorted().compactMap { id in
             guard let signal = record("signal", id), signal.text("standing") == "current" else { return nil }
@@ -565,7 +578,7 @@ public struct InvestmentProject: Sendable {
             let open = signals.filter { $0.text("standing") == "current" }
             let result = evaluate(condition)
             let ruleRev = lastChange("condition", condition.id, fields: ["kind", "rule"])
-            guard condition.data?["met"]?.flag != true, result.outcome.reminds else {
+            guard !isFulfilled(condition), result.outcome.reminds else {
                 let window = InvestmentValue.list(result.window.map { .text($0.period) })
                 for signal in open where result.outcome == .empty || result.outcome == .counting
                     || signal.data?["ruleRev"] != .int(ruleRev) || signal.data?["periods"] == window {
@@ -624,5 +637,10 @@ public struct InvestmentProject: Sendable {
             last = older
         }
         return last.rev
+    }
+
+    func lastSeq(_ type: String, _ id: String, fields: [String]) -> Int {
+        let rev = lastChange(type, id, fields: fields)
+        return versions(type, id).first { $0.rev == rev }?.seq ?? 0
     }
 }

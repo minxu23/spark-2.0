@@ -153,11 +153,29 @@ extension InvestmentProject {
         links(to: type, id).compactMap { link in record("evidence", link.text("evidence")).map { (link, $0) } }
     }
 
-    /// Withdrawn, or a report that cites something withdrawn.
-    public func isReadable(_ material: String) -> Bool {
-        materials[material]?.available == true && !current("report").contains { report in
-            report.text("material") == material && report.data?.strings("materials").contains { materials[$0]?.available != true } == true
+    /// The material, and for a report everything it was made from, through other reports too.
+    /// Every version of a report record counts, also a deleted one. Otherwise editing the record would free the text.
+    func origins(_ material: String) -> Set<String> {
+        var found: Set<String> = [], waiting = [material]
+        while let key = waiting.popLast() {
+            guard found.insert(key).inserted else { continue }
+            waiting += reportVersions.filter { $0.text("material") == key }.flatMap { $0.data?.strings("materials") ?? [] }
         }
+        return found
+    }
+
+    /// False when withdrawn, or for a report made from something withdrawn.
+    public func isReadable(_ material: String) -> Bool {
+        origins(material).allSatisfy { materials[$0]?.available == true }
+    }
+
+    /// Confirmed by the person responsible, and for a count still backed by enough of the evidence that was confirmed.
+    /// Later evidence doesn't replace what was lost. The person confirms again.
+    public func isFulfilled(_ condition: InvestmentRecord) -> Bool {
+        guard condition.data?["met"]?.flag == true else { return false }
+        guard condition.text("kind") == "count" else { return true }
+        let confirmed = lastSeq("condition", condition.id, fields: ["met", "metReason", "kind", "rule"])
+        return countedSubjects(condition, until: confirmed).count >= condition.data?["rule"]?["needed"]?.integer ?? .max
     }
 
     /// A figure backed only by withdrawn materials can no longer be shown or used.
@@ -166,8 +184,11 @@ extension InvestmentProject {
         return !sources.isEmpty && sources.allSatisfy { !isReadable($0.evidence.text("material")) }
     }
 
-    public func countedSubjects(_ condition: InvestmentRecord) -> [String] {
+    /// What counts for a condition. With `until`, only what was already so at that point in the project.
+    public func countedSubjects(_ condition: InvestmentRecord, until: Int = .max) -> [String] {
         Set(evidence(for: "condition", condition.id).compactMap { link, item -> String? in
+            guard until == .max || lastSeq("link", link.id, fields: ["evidence", "target", "relation"]) <= until
+                && lastSeq("evidence", item.id, fields: ["material", "position", "subject", "verdict"]) <= until else { return nil }
             guard link.text("relation") == "supports", item.text("verdict") == "valid",
                   isReadable(item.text("material")) else { return nil }
             let subject = SparkText.nfc(SparkText.trimECMAScriptWhitespace(item.text("subject"))).lowercased()
@@ -308,8 +329,7 @@ extension InvestmentProject {
 
     /// The strictest permission among the materials decides. A report is no freer than what it was made from.
     public func processing(_ ids: [String]) -> InvestmentMaterial.Processing {
-        let cited = current("report").filter { ids.contains($0.text("material")) }.flatMap { $0.data?.strings("materials") ?? [] }
-        let levels = (ids + cited).map { isReadable($0) ? materials[$0]?.model ?? .none : .none }
+        let levels = ids.flatMap(origins).map { isReadable($0) ? materials[$0]?.model ?? .none : .none }
         return levels.contains(.none) ? .none : levels.contains(.local) ? .local : levels.isEmpty ? .none : .external
     }
 }

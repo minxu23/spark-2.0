@@ -126,6 +126,20 @@ class TeamProjects(Base, unittest.TestCase):
         record = next(item for item in self.lead("investment_get", id=project)["records"] if item["id"] == "d1")
         self.assertEqual(record["author"], self.peer_id)
 
+    def test_a_correction_of_a_correction_stays_with_the_recorder(self):
+        project = self.create()
+        self.team(project, (self.peer_id, "edit", []))
+        note = lambda about, kind="correction": dict(kind=kind, about=about, reason="写错了")
+        self.write(self.lead, project, ("decision", "d1", 0, dict(kind="resolution", conclusion="deferred", reason="暂缓")))
+        self.write(self.lead, project, ("decision", "d2", 0, note("d1")))
+        for about in ("d1", "d2"):
+            self.reject("not_recorder", self.peer, "write", id=project, request=self.request(),
+                        changes=[dict(type="decision", id="d3", base=0, data=note(about))])
+        self.write(self.peer, project, ("decision", "d3", 0, note("d2", "outcome")))
+        # Two corrections that point at each other lead nowhere.
+        self.write(self.peer, project, ("decision", "x1", 0, note("x2")), ("decision", "x2", 0, note("x1")))
+        self.write(self.peer, project, ("decision", "x3", 0, note("x1")))
+
     def test_participants(self):
         project = self.create()
         _, guest = self.join("guest")
@@ -388,6 +402,49 @@ class Projects(Base):
         items = [item for line in texts["项目.jsonl"].splitlines() for item in json.loads(line)["items"]]
         self.assertEqual(items[0]["project"]["lead"], "local")
         self.assertEqual(items[-1]["record"]["data"]["owner"], "local")
+
+    def test_a_deleted_report_record_frees_nothing(self):
+        project = self.create(kind="security")
+        for key, model, export in (("source", "none", False), ("report", "external", True), ("digest", "external", True)):
+            self.add(self.lead, project, key, text="正文 " + key, kind="manual", title=key, model=model, export=export)
+        made = lambda key, material, *cited: ("report", key, 0, dict(title=key, material=material, materials=list(cited), asOf="2026-12-22"))
+        self.write(self.lead, project, made("r1", "report", "source"), made("r2", "digest", "report"))
+        self.write(self.lead, project, ("report", "r1", 1, None), ("report", "r2", 1, None))
+        sent = self.lead("investment_context", id=project, materials=["report", "digest"], destination="local")
+        self.assertEqual({item["reason"] for item in sent["excluded"]}, {"not_allowed"})
+        self.assertEqual(self.lead("investment_export", id=project)["materials"], 0)
+        self.lead("investment_material_withdraw", id=project, material="source", request="w", confirm=True)
+        for key in ("report", "digest"):
+            self.reject("material_withdrawn", self.lead, "material_read", id=project, material=key)
+        self.assertFalse(any(item["readable"] for item in self.lead("investment_get", id=project)["materials"]))
+
+    def test_export_leaves_out_figures_of_withdrawn_materials(self):
+        project = self.create(kind="security")
+        self.add(self.lead, project, "m1", text=BODY, kind="manual", title="公告", export=True)
+        proof = dict(material="m1", position=dict(section="body", paragraph=1))
+        self.write(self.lead, project, ("metric", "gm", 0, METRIC), ("observation", "o1", 0, quarter(3, "38.77")),
+                   ("observation", "o2", 0, quarter(2, "36.55")),
+                   ("condition", "c1", 0, dict(text="低于 40%", kind="metric", purpose="refute", owner=self.lead_id, rule=dict(RULE, periods=2))),
+                   ("evidence", "e1", 0, dict(proof, nature="disclosed")),
+                   ("link", "l1", 0, dict(evidence="e1", target=dict(type="observation", id="o1"), relation="supports")),
+                   ("suggestion", "g1", 0, dict(proof, state="pending", model="fixture", proposal=dict(
+                       type="observation", metric="gm", value="38.77", period=quarter(3, "0")["period"]))))
+        self.write(self.lead, project, ("observation", "o1", 1, quarter(3, "38.66", correction="更正")))
+
+        def archive():
+            packed = self.lead("investment_export", id=project, confirm=True)["zipBase64"]
+            with zipfile.ZipFile(io.BytesIO(base64.b64decode(packed))) as found:
+                return next(found.read(name).decode() for name in found.namelist() if name.endswith("项目.jsonl"))
+        self.assertTrue(all(value in archive() for value in ("38.77", "38.66", "36.55")))
+        self.lead("investment_material_withdraw", id=project, material="m1", request="w", confirm=True)
+        text = archive()
+        self.assertNotIn("38.77", text)
+        self.assertNotIn("38.66", text)
+        self.assertIn("36.55", text)
+        for line in text.splitlines():
+            for item in json.loads(line)["items"]:
+                if "record" in item and item["record"]["type"] != "signal":
+                    rules.validate(item["record"]["type"], item["record"]["data"])
 
     def test_existing_databases_gain_the_tables(self):
         project = self.create(kind="security")

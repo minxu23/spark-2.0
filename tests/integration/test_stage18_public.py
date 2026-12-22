@@ -292,7 +292,19 @@ class Stage18(unittest.TestCase):
                          "见 文章 和 附件，[原文](https://a.example)")
         self.assertEqual(text("![[a.png]]甲![x](<a b.png>)![y](p(1).png)<img src=x>"), "甲")
         self.assertEqual(text("```\na ==b== <!-- c -->\n```"), "```\na ==b== <!-- c -->\n```")
-        for body in ("---\ntitle: 私人\n正文", "甲 <!-- 未闭合", "甲\n### 读后感\n私人", "甲 %% 未闭合"):
+        for heading in (" ## 读后感", "   ##  读后感  ", "## 读后感：", "## 读后感:", "## 读后感 ##", "##\t读后感", "## 以前的划线", "## 以前的划线："):
+            with self.subTest(heading):
+                draft = public_text.prepare("题", f"甲\n\n{heading}\n- 私人\n\n### 小节\n私人\n\n## 公开\n乙")
+                self.assertEqual((draft["text"], draft["notes"]), ("甲\n\n## 公开\n乙", 1))
+        self.assertEqual(text("- 划线\n  - 备注：私人\n    续\n\n\n    再续\n- 乙\n* 备注: 私人"), "- 划线\n- 乙")
+        self.assertEqual(text("  [^note-a]: 一\n\n\n    续\n甲"), "甲")
+        self.assertEqual(text("```\n## 读后感\n- 备注：示例\n```\n甲"), "```\n## 读后感\n- 备注：示例\n```\n甲")
+        self.assertEqual(text("《活着》的读后感\n\n## 关于读后感\n甲"), "《活着》的读后感\n\n## 关于读后感\n甲")
+        draft = public_text.prepare("题", "甲![图][p]![p]，[附件 [1]](a/b.pdf)、[稿子][D]、[原文][o]、[注][x]![图 [1]](a/c.png)\n\n"
+                                    "[p]: attachments/p.png\n[d]: <a b/私人.pdf> \"稿\"\n[o]: https://a.example/o")
+        self.assertEqual((draft["text"], draft["images"]), ("甲，附件 [1]、稿子、[原文][o]、[注][x]\n\n[o]: https://a.example/o", 3))
+        for body in ("---\ntitle: 私人\n正文", "甲 <!-- 未闭合", "甲\n### 读后感\n私人", "甲 %% 未闭合", "甲\n\n读后感\n===\n私人",
+                     "甲\n\n以前的划线：\n---\n私人", "甲\n## **读后感**\n私人", "甲\n> ## 读后感\n> 私人", "甲\n## 读后感（私人）\n私人"):
             with self.assertRaises(Problem) as exc:
                 text(body)
             self.assertEqual(exc.exception.reason, "private_notes_unresolved")
@@ -397,7 +409,14 @@ class Stage18(unittest.TestCase):
         source = riff((b"VP8X", b"\x1c" + b"\0"*9), (b"VP8L", b"abc"), (b"EXIF", b"secret"), (b"XMP ", b"secret"))
         self.assertEqual(public_pictures.clean(source + b"secret"),
                          ("image/webp", riff((b"VP8X", b"\x10" + b"\0"*9), (b"VP8L", b"abc"))))
-        for raw in (b"", b"GIF89a", b"<svg/>", png()[:-6], b"\xff\xd8\xff", jpeg()[:-20], source[:-4]):
+        frame = lambda *chunks: b"\1" * 16 + riff(*chunks)[12:]
+        moving = lambda *extra: riff((b"VP8X", b"\x02" + b"\0"*9), (b"ANIM", b"\0"*6), (b"ANMF", frame((b"ALPH", b"a"), (b"VP8 ", b"abc"), *extra)))
+        self.assertEqual(public_pictures.clean(moving((b"EXIF", b"secret"), (b"XMP ", b"secret!"), (b"note", b"secret")))[1], moving())
+        cut = riff((b"ANMF", b"\1" * 16 + struct.pack("<4sI", b"VP8 ", 99) + b"abc"))
+        nested = b"abc"
+        for _ in range(3000):
+            nested = b"\1" * 16 + struct.pack("<4sI", b"ANMF", len(nested)) + nested
+        for raw in (cut, riff((b"ANMF", nested)), riff((b"ANMF", b"\1" * 16)), b"", b"GIF89a", b"<svg/>", png()[:-6], b"\xff\xd8\xff", jpeg()[:-20], source[:-4]):
             with self.subTest(raw=raw[:8]), self.assertRaises(Problem):
                 public_pictures.clean(raw)
 

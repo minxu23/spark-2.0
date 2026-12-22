@@ -3143,3 +3143,39 @@ test("研究项目：失去参与资格后清除内容", async () => {
   assert.doesNotMatch(app.document.querySelector("main").textContent, /封装产线|毛利率/);
   assert.match(app.$("feedback").textContent, /不在这个项目里/);
 });
+
+test("研究项目：材料撤回后，历史和表单都不再显示数值，确认失效的条件有提示", async () => {
+  const at = 1797926400, item = (type, id, rev, seq, data) => ({ type, id, rev, at, author: "m1", seq, data });
+  const figure = value => ({ metric: "gm", kind: "actual", value, confirmed: true, period: { type: "quarter", year: 2026, n: 3, end: "2026-09-30" } });
+  const position = { section: "body", paragraph: 0 };
+  const records = [
+    item("metric", "gm", 1, 2, { name: "毛利率", unit: "%", scope: "consolidated", span: "single" }),
+    item("observation", "o1", 1, 3, figure("38.77")), item("observation", "o1", 2, 4, { ...figure("38.66"), correction: "录错" }),
+    item("evidence", "e1", 1, 5, { material: "m1", position, nature: "third" }),
+    item("link", "l1", 1, 6, { evidence: "e1", target: { type: "observation", id: "o1" }, relation: "supports" }),
+    item("suggestion", "g1", 1, 7, { material: "m1", position, state: "pending", model: "fixture", proposal: { type: "observation", ...figure("38.55"), confirmed: undefined, kind: undefined } }),
+    item("condition", "c1", 1, 8, { text: "两家客户完成验收", kind: "count", purpose: "prerequisite", owner: "m1", blocking: true, met: true, metReason: "已核对", rule: { needed: 2 } })
+  ];
+  let withdrawn = 0;
+  const app = researchPage(op => op === "investment_get" ? { ...sampleProject(records),
+    materials: [{ id: "m1", owner: "m1", title: "公告", kind: "manual", withdrawn, readable: !withdrawn, added: at, model: "none", export: false, published: "", origin: "" }],
+    conditions: { c1: { outcome: "ready", fulfilled: !withdrawn, window: [], subjects: [] } } } : null);
+  await app.connect();
+  const history = async () => { await app.click("inv-history", ""); return app.$("dialog").textContent; };
+  await app.click("view", "research");
+  await app.click("inv-open", "p1");
+  assert.match(await history(), /38\.77.*38\.66|38\.66.*38\.77/s);
+  withdrawn = at;
+  app.$("dialog").close();
+  await app.click("inv-list");
+  await app.click("inv-open", "p1");
+  const text = await history();
+  assert.doesNotMatch(text, /38\.\d/);
+  assert.match(text, /材料已撤回/);
+  app.$("dialog").close();
+  await app.click("inv-tab", "judgement");
+  assert.match(app.$("main-list").textContent, /需重新确认/);
+  await app.click("inv-tab", "metrics");
+  await app.click("inv-edit", "observation:o1");
+  assert.equal(app.document.querySelector('#inv-form [name="value"]').value, "");
+});

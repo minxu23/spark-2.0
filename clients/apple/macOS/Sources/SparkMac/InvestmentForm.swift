@@ -391,6 +391,8 @@ struct InvestmentForm: View {
         // These belong to one version, not to the next.
         for key in ["reason", "signal"] where request.record != nil && request.type == "thesis" { value = value.setting(key, nil) }
         if request.type == "observation" { value = value.setting("correction", nil) }
+        // A figure that is no longer shown must not come back through the form.
+        if let record = request.record, record.type == "observation", entry.project.isLocked(record) { value = value.setting("value", nil) }
         for (key, field) in request.preset { value = value.setting(key, field) }
         draft = value
     }
@@ -484,6 +486,7 @@ enum InvestmentHistory {
         case .int(let number): return String(number)
         case .text(let text):
             if key == "owner" { return entry.name(text) }
+            if key == "value", record.type == "observation", project.isLocked(record) { return "材料已撤回" }
             if key == "metric" { return project.record("metric", text)?.text("name") ?? "指标" }
             if key == "about" { return project.label("decision:" + text) }
             if key == "signal" { return project.label("signal:" + text) }

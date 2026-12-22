@@ -559,8 +559,8 @@ private struct InvestmentJudgement: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text(condition.text("text")).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
                         Spacer()
-                        InvestmentChip(text: condition.data?["met"]?.flag == true ? "已确认满足" : InvestmentLabel.value("result", result.outcome.rawValue),
-                                       strong: result.outcome == .triggered)
+                        InvestmentChip(text: condition.data?["met"]?.flag == true ? project.isFulfilled(condition) ? "已确认满足" : "需重新确认" : InvestmentLabel.value("result", result.outcome.rawValue),
+                                       strong: result.outcome == .triggered || condition.data?["met"]?.flag == true && !project.isFulfilled(condition))
                         InvestmentRecordMenu(context: context, record: condition)
                     }
                     Text(InvestmentLabel.value("purpose", condition.text("purpose")) + "　·　" + InvestmentLabel.rule(condition, in: project)

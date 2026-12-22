@@ -106,10 +106,11 @@ def participants(c, project):
 def load(c, row, types=None):
     target = rules.Project(row["kind"], row["lead"], row["state"], json.loads(row["data"])["timezone"])
     if types:
+        # A report record that was changed or deleted still says what the text was made from.
         found = c.execute(f"""SELECT r.* FROM investment_records r JOIN (
                                 SELECT type,id,MAX(rev) AS rev FROM investment_records
                                 WHERE project=? AND type IN ({','.join('?' * len(types))}) GROUP BY type,id) last
-                              ON r.type=last.type AND r.id=last.id AND r.rev=last.rev
+                              ON r.type=last.type AND r.id=last.id AND (r.rev=last.rev OR r.type='report')
                               WHERE r.project=? ORDER BY r.seq""", (row["id"], *types, row["id"]))
     else:
         found = c.execute("SELECT * FROM investment_records WHERE project=? ORDER BY seq", (row["id"],))
@@ -261,7 +262,7 @@ def derived(target, now):
     conditions = {}
     for item in target.current("condition"):
         outcome, window, subjects = target.evaluate(item)
-        conditions[item["id"]] = dict(outcome=outcome, window=window, subjects=subjects)
+        conditions[item["id"]] = dict(outcome=outcome, window=window, subjects=subjects, fulfilled=target.fulfilled(item))
     independent = {}
     for link in target.current("link"):
         aim = link["data"]["target"]
@@ -435,8 +436,13 @@ def resolutions(target, people, me, changes):
     for change in changes:
         value = change.get("data") if type(change) is dict and change.get("type") == "decision" else None
         if type(value) is dict:
-            about = target.record("decision", value.get("about")) if value.get("kind") == "correction" else None
-            if value.get("kind") == "resolution" or about and about["data"]["kind"] == "resolution":
+            # A correction may point at another correction. What the first one is about decides.
+            seen = set()
+            while type(value) is dict and value.get("kind") == "correction" and isinstance(value.get("about"), str) and value["about"] not in seen:
+                seen.add(value["about"])
+                about = target.record("decision", value["about"])
+                value = about["data"] if about else None
+            if type(value) is dict and value.get("kind") == "resolution":
                 raise Refused(403, "not_recorder")
 
 
@@ -586,7 +592,8 @@ def material_withdraw(c, me, data, now):
 
 
 def affected(target, key):
-    reports = [item for item in target.current("report") if key in item["data"]["materials"] or item["data"].get("material") == key]
+    reports = [item for item in target.current("report") if key in item["data"]["materials"]
+               or "material" in item["data"] and key in target.origins(item["data"]["material"])]
     before = {item["id"] for item in target.current("observation") if target.locked(item)}
     after = target.fork()
     after.materials[key] = dict(after.materials[key], withdrawn=1)
@@ -620,11 +627,7 @@ def context(c, me, data):
 
 def permission(target, key):
     """A report is no freer than the materials it was made from."""
-    found = [LEVELS[target.materials[key]["model"]]]
-    for report in target.current("report"):
-        if report["data"].get("material") == key:
-            found += [LEVELS[target.materials[item]["model"]] for item in report["data"]["materials"] if item in target.materials]
-    return min(found)
+    return min(LEVELS[target.materials[item]["model"]] for item in target.origins(key))
 
 
 # Tracking
@@ -794,8 +797,9 @@ def export(c, me, data, now):
         if item["id"] not in allowed:
             shown["withdrawn"] = item["withdrawn"] or now
         lines.append(dict(at=item["added"], items=[dict(material=shown)]))
+    locked = {item["id"] for item in target.current("observation") if target.locked(item)}
     for item in sorted((version for versions in target.history.values() for version in versions), key=lambda value: value["seq"]):
-        value = item["data"]
+        value = without_figures(target, item, locked)
         if value and "owner" in value:
             value = dict(value, owner=mine(value["owner"]))
         lines.append(dict(at=item["at"], items=[dict(record=dict(item, author=mine(item["author"]), data=value))]))
@@ -817,10 +821,23 @@ def export(c, me, data, now):
     return dict(confirmed=True, filename=folder + ".zip", zipBase64=base64.b64encode(buffer.getbuffer()).decode(), excluded=excluded)
 
 
+def without_figures(target, item, locked):
+    """The record without figures that rest only on withdrawn materials. What people wrote stays."""
+    kind, value = item["type"], item["data"]
+    if not value:
+        return value
+    if kind == "observation" and item["id"] in locked:
+        return {key: field for key, field in value.items() if key != "value"} | {"missing": value.get("missing", "absent")}
+    if kind == "signal":
+        return dict(value, window=[{key: field for key, field in cell.items() if key != "value" or cell.get("observation") not in locked}
+                                   for cell in value["window"]])
+    if kind == "suggestion" and "value" in value["proposal"] and not target.readable(value["material"]):
+        return dict(value, proposal={key: field for key, field in value["proposal"].items() if key != "value"})
+    return value
+
+
 def exportable(target, key):
-    return target.materials[key]["export"] and all(
-        item in target.materials and target.materials[item]["export"]
-        for report in target.current("report") if report["data"].get("material") == key for item in report["data"]["materials"])
+    return all(target.materials[item]["export"] for item in target.origins(key))
 
 
 def call(c, op, user, data, now, mode):

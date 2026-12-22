@@ -522,7 +522,7 @@ globalThis.createInvestment = host => {
       ${conditions.map(item => {
         const result = outcome(item), metric = record("metric", item.data.rule?.metric);
         return `<article class="inv-item"><div class="inv-line"><strong>${esc(item.data.text)}</strong>
-          ${item.data.met ? chip("已确认满足") : result ? chip(word("result", result.outcome), result.outcome === "triggered") : ""}${menu(item)}</div>
+          ${item.data.met ? result?.fulfilled === false ? chip("需重新确认", true) : chip("已确认满足") : result ? chip(word("result", result.outcome), result.outcome === "triggered") : ""}${menu(item)}</div>
           <p class="muted">${esc([word("purpose", item.data.purpose), ruleText(item), item.data.blocking ? "未满足时阻断决议" : ""].filter(Boolean).join(" · "))}</p>
           ${(result?.window ?? []).map(cell => `<p>${esc(`${periodText(cell.period)}　${cell.value == null ? "—" : amount(cell.value, metric)}　${word("cell", cell.state)}`)}</p>`).join("")}
           ${item.data.kind === "count" && result ? `<p>有效对象 ${result.subjects.length} / ${item.data.rule.needed}${result.subjects.length ? "：" + esc(result.subjects.join("、")) : ""}</p>` : ""}
@@ -729,6 +729,7 @@ globalThis.createInvestment = host => {
     const kept = { ...start };
     if (item) for (const name of ["reason", "signal"]) if (type === "thesis") delete kept[name];
     if (item && type === "observation") delete kept.correction;
+    if (item && hides(item, "value")) delete kept.value;
     dialog(title || `${item ? "修改" : "新增"}${types[type]}`, `<div id="inv-conflict"></div>${fields.map(entry => control(entry, kept)).join("")}`, "保存", () => {
       const data = collect(type, kept, fields, item);
       perform(async () => {
@@ -772,11 +773,14 @@ globalThis.createInvestment = host => {
   const fixed = { decision: { kind: "decision" }, suggestion: { state: "proposed" }, link: { relation: "relation" } };
   const groupOf = (type, name) => fixed[type]?.[name] ?? forms[type]?.find(entry => entry[0] === name)?.[2].replace(/[?*]|\[\]/g, "");
 
-  function suggested(proposal) {
+  function suggested(proposal, hidden) {
     if (proposal.type === "thesis") return `新判断：${proposal.statement}`;
-    if (proposal.type === "observation") return `数值：${label("metric:" + proposal.metric)} ${periodName(proposal.period)} ${amount(proposal.value, record("metric", proposal.metric))}`;
+    if (proposal.type === "observation") return `数值：${label("metric:" + proposal.metric)} ${periodName(proposal.period)} ${hidden ? "材料已撤回" : amount(proposal.value, record("metric", proposal.metric))}`;
     return `${word("relation", proposal.relation)}判断`;
   }
+
+  // A figure that rests only on withdrawn materials stays hidden in every version.
+  const hides = (item, name) => item.type === "observation" && name === "value" && locked(item);
 
   function describe(type, name, value) {
     const group = groupOf(type, name);
@@ -787,7 +791,7 @@ globalThis.createInvestment = host => {
     if (!latest.data) return '<p class="warning">这条记录已在别处删除。</p>';
     const names = forms[type].map(entry => entry[0]).filter(name => JSON.stringify(latest.data[name]) !== JSON.stringify(mine[name]));
     return `<div class="inv-scroll"><table><caption>${esc(person(latest.author))} 于 ${esc(moment(latest.at))} 保存了另一版</caption><thead><tr><th>内容</th><th>对方的版本</th><th>你的版本</th></tr></thead><tbody>
-      ${names.map(name => `<tr><th scope="row">${esc(forms[type].find(entry => entry[0] === name)[1] || "条件公式")}</th><td>${esc(describe(type, name, latest.data[name]))}</td><td>${esc(describe(type, name, mine[name]))}</td></tr>`).join("")}</tbody></table></div>`;
+      ${names.map(name => `<tr><th scope="row">${esc(forms[type].find(entry => entry[0] === name)[1] || "条件公式")}</th><td>${esc(hides(latest, name) ? "材料已撤回" : describe(type, name, latest.data[name]))}</td><td>${esc(describe(type, name, mine[name]))}</td></tr>`).join("")}</tbody></table></div>`;
   }
 
   const permissions = (model, exported) => `<fieldset><legend>授权</legend>
@@ -1243,7 +1247,9 @@ globalThis.createInvestment = host => {
       const names = [...new Set([...Object.keys(before?.data ?? {}), ...Object.keys(item.data ?? {})])].filter(field => field !== "snapshot" && JSON.stringify(before?.data?.[field]) !== JSON.stringify(item.data?.[field]));
       const lines = !item.data ? ["已删除"] : item.type === "signal" ? [word("standing", item.data.standing)] : names.map(field => {
         const title = forms[item.type]?.find(entry => entry[0] === field)?.[1] || fieldNames[field] || field;
-        return before?.data ? `${title}：${describe(item.type, field, before.data[field])} → ${describe(item.type, field, item.data[field])}` : `${title}：${describe(item.type, field, item.data[field])}`;
+        if (hides(item, field)) return `${title}：材料已撤回`;
+        const text = version => field === "proposal" && version.data[field] ? suggested(version.data[field], !readable(version.data.material)) : describe(item.type, field, version.data[field]);
+        return before?.data ? `${title}：${text(before)} → ${text(item)}` : `${title}：${text(item)}`;
       });
       return `<article class="inv-item"><p class="muted">第 ${item.rev} 版 · ${esc(person(item.author))} · ${esc(moment(item.at))}</p>${name ? "" : `<strong>${esc(types[item.type])}：${esc(label(key(item)))}</strong>`}
         ${lines.map(line => `<p>${esc(line)}</p>`).join("")}</article>`;

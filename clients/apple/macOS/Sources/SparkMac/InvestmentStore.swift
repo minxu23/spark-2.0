@@ -90,6 +90,8 @@ final class InvestmentStore {
     /// Subscriptions of the local library, which local projects can follow.
     @ObservationIgnored var subscriptions: () -> LibraryJobs? = { nil }
     @ObservationIgnored var defaults = UserDefaults.standard
+    /// Changes that got no answer yet, by project and action.
+    @ObservationIgnored private var unanswered: [String: [String: (content: InvestmentValue, request: String)]] = [:]
     @ObservationIgnored private var checkedRemotes = Date.distantPast
     @ObservationIgnored private var files: InvestmentFiles?
     @ObservationIgnored private var texts: [String: String] = [:]
@@ -151,6 +153,7 @@ final class InvestmentStore {
         entries.removeAll { $0.id == id }
         drafts.removeAll { $0.project == id }
         fetched[id] = nil
+        unanswered[id] = nil
         tabs[id] = nil
         positions[id] = nil
         if reviewing == id { reviewing = nil }
@@ -234,6 +237,17 @@ final class InvestmentStore {
         }
     }
 
+    /// Like `remotely`, for a change the service would refuse the second time. After a lost answer nobody knows whether it
+    /// was stored, so the same change goes out again under the same request, which the service stores once.
+    private func repeatably(_ id: String, _ remote: InvestmentRemote, _ action: String, _ content: InvestmentValue,
+                            _ work: (String) async throws -> Void) async throws {
+        let last = unanswered[id]?[action]
+        let request = last?.content == content ? last?.request ?? "" : UUID().uuidString
+        unanswered[id, default: [:]][action] = (content, request)
+        try await remotely(id, remote) { try await work(request) }
+        unanswered[id]?[action] = nil
+    }
+
     private func loadLocal() async {
         guard let files else { return }
         generation += 1
@@ -300,7 +314,10 @@ final class InvestmentStore {
     func save(_ id: String, base: Int, data: InvestmentValue? = nil, state: String? = nil) async throws {
         if let data { try InvestmentSchema.validProject(data) }
         if let remote = entry(id)?.remote {
-            return try await remotely(id, remote) { try await remote.link.api.saveResearch(remote.key, base: base, data: data, state: state) }
+            let content: InvestmentValue = ["base": .int(base), "data": data ?? .null, "state": state.map { .text($0) } ?? .null]
+            return try await repeatably(id, remote, "project", content) {
+                try await remote.link.api.saveResearch(remote.key, $0, base: base, data: data, state: state)
+            }
         }
         try await change(id) { project, _, _ in
             var info = project.info
@@ -467,7 +484,9 @@ final class InvestmentStore {
 
     func withdraw(_ id: String, _ material: String) async throws {
         if let remote = entry(id)?.remote {
-            return try await remotely(id, remote) { try await remote.link.api.withdrawResearch(remote.key, material) }
+            return try await repeatably(id, remote, "withdraw:" + material, .null) {
+                try await remote.link.api.withdrawResearch(remote.key, $0, material)
+            }
         }
         let digest = entry(id)?.project.materials[material]?.digest
         try await update(id, material, signals: true) { $0.withdrawn = max(1, Self.now) }
@@ -521,7 +540,9 @@ final class InvestmentStore {
 
     func save(_ id: String, base: Int, participants: [InvestmentParticipant]) async throws {
         guard let remote = entry(id)?.remote else { return }
-        try await remotely(id, remote) { try await remote.link.api.saveResearchers(remote.key, base: base, participants) }
+        try await repeatably(id, remote, "members", ["base": .int(base), "members": .list(participants.map(\.value))]) {
+            try await remote.link.api.saveResearchers(remote.key, $0, base: base, participants)
+        }
     }
 
     func archive(_ id: String, confirm: Bool) async throws -> InvestmentArchive {
@@ -574,12 +595,13 @@ extension InvestmentProject {
 
     private func suggestion(_ record: InvestmentRecord) -> String {
         let proposal = record.data?["proposal"]
+        let value = isReadable(record.text("material")) ? nil : "材料已撤回"
         switch proposal?.text("type") {
         case "thesis": return "新判断：" + (proposal?.text("statement") ?? "")
         case "observation":
             let metric = self.record("metric", proposal?.text("metric") ?? "")
             return "数值：" + (metric?.text("name") ?? "指标") + "　" + InvestmentLabel.period(proposal?["period"]) + "　"
-                + InvestmentLabel.amount(proposal?.text("value") ?? "", metric)
+                + (value ?? InvestmentLabel.amount(proposal?.text("value") ?? "", metric))
         default:
             let thesis = self.record("thesis", record.data?["target"]?.text("id") ?? "")?.text("statement") ?? "判断已删除"
             return InvestmentLabel.value("relation", proposal?.text("relation") ?? "") + "判断：" + thesis

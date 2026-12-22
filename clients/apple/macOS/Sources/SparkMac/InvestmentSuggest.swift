@@ -224,12 +224,13 @@ extension InvestmentStore {
         return (reading.changes.count, reading.rejected)
     }
 
-    /// The records an accepted suggestion becomes, besides the proposal itself.
-    static func support(_ suggestion: InvestmentRecord, _ type: String, _ id: String, state: String) -> [InvestmentChange] {
+    /// The records an accepted suggestion becomes, besides the proposal itself. The model doesn't say what kind of
+    /// statement the passage is, so the person who accepts it does.
+    static func support(_ suggestion: InvestmentRecord, _ type: String, _ id: String, nature: String, state: String) -> [InvestmentChange] {
         let evidence = newID("e")
         let relation = suggestion.data?["proposal"]?["relation"] ?? "supports"
         return [
-            .init("evidence", evidence, ["material": .text(suggestion.text("material")), "position": suggestion.data?["position"] ?? .null, "nature": "disclosed"]),
+            .init("evidence", evidence, ["material": .text(suggestion.text("material")), "position": suggestion.data?["position"] ?? .null, "nature": .text(nature)]),
             .init("link", newID("l"), ["evidence": .text(evidence), "target": ["type": .text(type), "id": .text(id)], "relation": relation]),
             .init("suggestion", suggestion.id, base: suggestion.rev, suggestion.data?.setting("state", .text(state)))
         ]
@@ -241,15 +242,15 @@ extension InvestmentStore {
         return (proposal.text("type"), proposal.fields.filter { $0.key != "type" })
     }
 
-    func accept(_ id: String, _ suggestion: InvestmentRecord) async throws {
+    func accept(_ id: String, _ suggestion: InvestmentRecord, nature: String) async throws {
         guard let entry = entry(id) else { return }
         guard let (type, fields) = Self.preset(suggestion) else {
             let target = suggestion.data?["target"]
-            return _ = try await write(id, Self.support(suggestion, target?.text("type") ?? "", target?.text("id") ?? "", state: "accepted"))
+            return _ = try await write(id, Self.support(suggestion, target?.text("type") ?? "", target?.text("id") ?? "", nature: nature, state: "accepted"))
         }
         let key = Self.newID(String(type.prefix(1)))
         let data = fields.reduce(InvestmentField.starting(type, me: entry.me, zone: entry.project.info.zone)) { $0.setting($1.key, $1.value) }
-        try await write(id, [.init(type, key, data)] + Self.support(suggestion, type, key, state: "accepted"))
+        try await write(id, [.init(type, key, data)] + Self.support(suggestion, type, key, nature: nature, state: "accepted"))
     }
 
     func dismiss(_ id: String, _ suggestion: InvestmentRecord) async throws {
@@ -260,6 +261,8 @@ extension InvestmentStore {
 /// Suggestions that wait for a decision.
 struct InvestmentSuggestions: View {
     let context: InvestmentContext
+    /// What the person says each quoted passage is, by suggestion.
+    @State private var natures: [String: String] = [:]
 
     var body: some View {
         let project = context.project
@@ -272,6 +275,7 @@ struct InvestmentSuggestions: View {
             }
             if pending.isEmpty { Text("没有待处理的建议。建议只有在你接受后才成为正式记录。").foregroundStyle(Theme.muted) }
             ForEach(pending) { item in
+                let nature = natures[item.id] ?? "", usable = project.isReadable(item.text("material"))
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline) {
                         InvestmentChip(text: "未核实的建议")
@@ -286,12 +290,17 @@ struct InvestmentSuggestions: View {
                         .font(.caption).foregroundStyle(Theme.muted)
                     if context.editable {
                         HStack {
-                            Button("接受") { context.run { try await context.store.accept(context.entry.id, item) } }
+                            Picker("这段话的性质", selection: Binding(get: { nature }, set: { natures[item.id] = $0 })) {
+                                Text("请选择").tag("")
+                                ForEach(InvestmentSchema.choices("evidence", "nature"), id: \.self) { Text(InvestmentLabel.value("nature", $0)).tag($0) }
+                            }.secondaryPicker().fixedSize().disabled(!usable)
+                            Button("接受") { context.run { try await context.store.accept(context.entry.id, item, nature: nature) } }
+                                .disabled(nature.isEmpty || !usable)
                             if let (type, fields) = InvestmentStore.preset(item) {
                                 Button("修改后接受…") {
                                     context.present(.form(.init(type: type, preset: fields, title: "修改后接受",
-                                                                also: { InvestmentStore.support(item, type, $0, state: "modified") })))
-                                }
+                                                                also: { InvestmentStore.support(item, type, $0, nature: nature, state: "modified") })))
+                                }.disabled(nature.isEmpty || !usable)
                             }
                             Button("驳回") { context.run { try await context.store.dismiss(context.entry.id, item) } }
                         }

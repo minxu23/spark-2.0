@@ -10,6 +10,14 @@ LIMIT = 300_000
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 INLINE = re.compile(r"(?<!`)(`{1,2})(?!`)[^\n`]{1,500}\1(?!`)")
 SOURCE = re.compile(r'''(?im)^(?:链接|原文链接|url|source_url|link)[:：]\s*["']?(https?://[^\s"'<>]+)["']?[ \t]*$''')
+# Headings of the sections that hold private notes, in the spellings a Markdown reader treats alike.
+PRIVATE = r"(?:读后感|以前的划线)"
+CLOSING = r"[ \t]*[：:]?[ \t]*#*[ \t]*"
+UNRESOLVED = re.compile(rf"(?m)<!--|%%|\[\^note-|^[ \t>]*#+[ \t]*[*_]{{0,3}}{PRIVATE}|^[ \t>]*{PRIVATE}{CLOSING}\n[ \t>]*(?:=+|-+)[ \t]*$")
+INDENTED = r"(?:\n(?:[ \t]+\S.*|[ \t]*(?=\n[ \t]+\S)))*\n?"
+# A label may hold one pair of brackets, such as [图 [1]](a.png).
+LABEL = r"(?:[^\[\]\n]|\[[^\[\]\n]{0,200}\]){0,500}"
+DEFINITION = re.compile(r"""(?m)^ {0,3}\[(?!\^)([^\[\]\n]{1,500})\]:[ \t]*(<[^<>\n]{0,2000}>|[^\s<]\S{0,2000})(?:[ \t]+(?:"[^"\n]{0,500}"|'[^'\n]{0,500}'|\([^()\n]{0,500}\)))?[ \t]*(?:\n|\Z)""")
 LOCAL_PATH = re.compile(r"file://|(?<![\w/.])(?:/(?:Users|home|Volumes|private)/|~/|[A-Za-z]:\\)")
 
 
@@ -57,6 +65,33 @@ def drop_between(text, start, end):
     return "".join(parts) + text[position:], count
 
 
+def drop_references(text):
+    """Resolves [text][name] and ![text][name] whose address stands elsewhere. Returns the text and the pictures removed."""
+    known, private, images = set(), set(), 0
+    name = lambda value: " ".join(value.split()).casefold()
+
+    def define(match):
+        known.add(name(match[1]))
+        if re.match(r"<?https?://", match[2], re.I):
+            return match[0]
+        private.add(name(match[1]))
+        return ""
+
+    def picture(match):
+        nonlocal images
+        if match[2] is None and name(match[1]) not in known:
+            return match[0]
+        images += 1
+        return ""
+
+    text = DEFINITION.sub(define, text)
+    text = re.sub(rf"!\[({LABEL})\](?!\()(?:\[([^\[\]\n]{{0,500}})\])?", picture, text)
+    if private:
+        text = re.sub(rf"\[({LABEL})\]\[([^\[\]\n]{{0,500}})\]",
+                      lambda match: match[1] if name(match[2] or match[1]) in private else match[0], text)
+    return text, images
+
+
 def prepare(title, body):
     # Anything this long cannot fit after cleaning in practice. Skip the pattern work inside the transaction.
     require(len(body) <= LIMIT * 2, 413, "text_too_long")
@@ -72,6 +107,7 @@ def prepare(title, body):
         url, text = url or origin(first), rest
 
     text, codes = hide_code(text)
+    text = re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", text)
     notes = images = 0
 
     def strip(pattern, replacement=""):
@@ -82,17 +118,20 @@ def prepare(title, body):
     for start, end in (("<!--", "-->"), ("%%", "%%")):
         text, count = drop_between(text, start, end)
         notes += count
-    notes += strip(r"(?m)^## 读后感[ \t]*(?:\n(?!## ).*)*\n?")
-    notes += strip(r"(?m)^\[\^note-[^\[\]\n]{0,200}\]:.*(?:\n(?:[ \t]+\S.*|[ \t]*(?=\n[ \t]+\S)))*\n?")
+    notes += strip(rf"(?m)^ {{0,3}}##[ \t]+{PRIVATE}{CLOSING}$(?:\n(?!## ).*)*\n?")
+    notes += strip(rf"(?m)^[ \t]*\[\^note-[^\[\]\n]{{0,200}}\]:.*{INDENTED}")
+    notes += strip(rf"(?m)^[ \t]*[-*+][ \t]+备注[：:].*{INDENTED}")
     strip(r"\[\^note-[^\[\]\n]{0,200}\]")
     notes += strip(r"(?<!=)==([^=\n](?:=?[^=\n])*)==(?!=)", r"\1")
     # Pictures live in the private library. Their paths must not reach the public copy.
     images += strip(r"!\[\[[^\[\]\n]{0,500}\]\]")
-    images += strip(r"!\[[^\[\]\n]{0,500}\]\((?:<[^<>\n]{0,2000}>|[^()\n]{0,2000}(?:\([^()\n]{0,500}\)[^()\n]{0,500}){0,4})\)")
+    images += strip(rf"!\[{LABEL}\]" r"\((?:<[^<>\n]{0,2000}>|[^()\n]{0,2000}(?:\([^()\n]{0,500}\)[^()\n]{0,500}){0,4})\)")
     images += strip(r"(?i)<img\b[^<>]{0,4000}>")
     strip(r"\[\[(?:[^\[\]|\n]{0,500}\|)?([^\[\]|\n]{0,500})\]\]", r"\1")
-    strip(r"\[([^\[\]\n]{0,500})\]\((?!<?https?://)(?:<[^<>\n]{0,2000}>|[^()\n]{0,2000})\)", r"\1")
-    require(not re.search(r"<!--|%%|\[\^note-|(?m:^#+[ \t]*读后感[ \t]*$)", text), 409, "private_notes_unresolved")
+    strip(rf"\[({LABEL})\]" r"\((?!<?https?://)(?:<[^<>\n]{0,2000}>|[^()\n]{0,2000})\)", r"\1")
+    text, count = drop_references(text)
+    images += count
+    require(not UNRESOLVED.search(text), 409, "private_notes_unresolved")
     text = re.sub(r"\0(\d+)\0", lambda match: codes[int(match[1])], text)
     text = re.sub(r"[\x01-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
