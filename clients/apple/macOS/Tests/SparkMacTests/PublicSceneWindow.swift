@@ -63,6 +63,19 @@ final class PublicSceneWindow {
         }
     }
 
+    /// Presses again when nothing happened. Simulated clicks can get lost while the whole test run starts up.
+    func press(_ marker: String, until done: () async -> Bool) async throws {
+        for _ in 0..<5 {
+            try await press(marker)
+            for _ in 0..<40 {
+                if await done() { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        Issue.record("点击没有生效 \(marker)")
+        throw CancellationError()
+    }
+
     func type(_ text: String, into placeholder: String) async throws {
         try await wait(placeholder) { field(placeholder) != nil }
         let field = try #require(field(placeholder)), target = try #require(field.window)

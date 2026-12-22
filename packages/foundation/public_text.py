@@ -4,6 +4,8 @@ import re
 from .subscription_sources import address
 from .workspace import Problem, require
 
+# Characters in one public article. Transcripts of long interviews fit.
+LIMIT = 300_000
 # Every pattern below is bounded, because an unclosed marker must not make the scan quadratic.
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 INLINE = re.compile(r"(?<!`)(`{1,2})(?!`)[^\n`]{1,500}\1(?!`)")
@@ -92,7 +94,7 @@ def drop_references(text):
 
 def prepare(title, body):
     # Anything this long cannot fit after cleaning in practice. Skip the pattern work inside the transaction.
-    require(len(body) <= 200000, 413, "text_too_long")
+    require(len(body) <= LIMIT * 2, 413, "text_too_long")
     text = body.replace("\0", "").replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff\n")
     url = ""
     if text.startswith("---\n"):
@@ -134,7 +136,7 @@ def prepare(title, body):
     text = re.sub(r"[\x01-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     require(text, 409, "nothing_to_publish")
-    require(len(text) <= 50000, 413, "text_too_long")
+    require(len(text) <= LIMIT, 413, "text_too_long")
     heading = " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", " ", title).split())[:256]
     return dict(title=heading, text=text, url=url, notes=notes, images=images,
                 localPaths=bool(LOCAL_PATH.search(text)))

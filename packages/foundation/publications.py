@@ -3,11 +3,15 @@ import json
 import re
 
 from .public_marks import LIVE
+from .public_text import LIMIT
 from .workspace import check_revision, emit, require, string, uid
 
 OPERATIONS = {"publication_publish", "publication_history", "publication_withdraw", "publication_list",
               "publication_prepare", "publication_hide", "publication_picture"}
 PAGE = 30
+# A page ends early after this many characters, so that long articles do not add up to a huge reply.
+PAGE_TEXT = 1_000_000
+ANNOTATION = 50_000
 FIELDS = "id,kind,title,text,nickname,created,withdrawn,seq,url,hidden," \
          "(SELECT count(*) FROM publication_pictures WHERE publication=publications.id) AS pictures"
 
@@ -107,7 +111,7 @@ def publish(c, user, data, now):
             <= {"request", "kind", "title", "text", "nickname", "confirm", "url", "source", "pictures", "anchor"}
             and data["confirm"] is True and data["kind"] in ("annotation", "clip"))
     request = field(data, "request", 128)
-    values = (data["kind"], field(data, "title", 256), field(data, "text", 50000),
+    values = (data["kind"], field(data, "title", 256), field(data, "text", LIMIT if data["kind"] == "clip" else ANNOTATION),
               field(data, "nickname", 64), "")
     if "url" in data:
         from .subscription_sources import address
@@ -185,8 +189,14 @@ def page(c, data, author, now, hidden=0):
                    title,text,nickname,created,withdrawn,-ordinal AS seq,source_kind AS legacyKind
               FROM legacy_publications WHERE author=? AND suppressed=0 AND ordinal>?
              ORDER BY ordinal LIMIT ?""", (author, max(0,-before), PAGE+1-len(rows))).fetchall())
-    return dict(items=[view(row) for row in rows[:PAGE]],
-                next=rows[PAGE-1]["seq"] if len(rows) > PAGE else None)
+    count = size = 0
+    for row in rows[:PAGE]:
+        size += len(row["text"])
+        if count and size > PAGE_TEXT:
+            break
+        count += 1
+    return dict(items=[view(row) for row in rows[:count]],
+                next=rows[count-1]["seq"] if len(rows) > count else None)
 
 
 def call(c, op, user, data, now):
