@@ -48,6 +48,17 @@ PAGES = {
         <p>Here's a preview of a related post that shares tags with this one.</p><blockquote><p>Other post headline?</p><p>[[330]]</p>
         <a href="/o">Continue reading...</a></blockquote><div class="topics"><h5>Related Topics:</h5><ul class="related__topics"><li><a href="/t">Topic one</a></li></ul></div>
         </article>""", "Story title", ["Part3", "Pat Example"], ["Prefer the", "Subscribe to", "preview of", "Related Topics", "Topic one"]),
+    "words of a button in the text": ("""<article><h1>Story title</h1><p>[[420]]</p><p><em>Be sure to <a href="/s">subscribe to them</a> if you like it, or <a href="/m">learn more</a> about the show.</em></p>
+        <h2>Subscribe to events</h2><p>[[310]]</p><ol><li><a href="/u">Subscribe to the updates channel</a></li><li>Wait</li></ol><p>[[300]]</p></article>""",
+                                      "Story title", ["Part3", "subscribe to them", "learn more", "Subscribe to events", "Subscribe to the updates channel"], []),
+    "cards without links": (f"""<main><section><h1>Story title</h1><div>{THREE}</div></section><section><div><h2>Related posts</h2></div>
+        <div class="news-group"><article class="card"><a aria-hidden="true" href="/b/1"></a><h3>A model for the better understanding of genomes everywhere</h3>
+        <div class="meta__cta"><a href="/b/1"><div>Learn more</div></a></div></article><article class="card"><h3>Other story two</h3>
+        <div class="meta__cta"><a href="/b/2"><div>Learn more</div></a></div></article></div></section></main>""",
+                            "Story title", ["Part3"], ["Related posts", "genomes", "Other story"]),
+    "heading outside the text": (f"""<title>Story title is now here - Example</title><meta property="og:title" content="Story title is now here - Example">
+        <section class="hero"><h1>Story title is now here</h1></section><section class="single-content"><div class="post-content">{THREE}</div></section>""",
+                                 "Story title is now here", ["Part3"], []),
     "link in a link": (f"""<article><h1>Story title</h1><div class="body">{THREE}<div data-component-name="DigestPostEmbed"><a href="/o"><div><div><h4>Other story</h4>
         <div><div><a href="/pat">Pat Example</a>, and others</div><div>·</div><div>Nov 13</div></div></div></div></a></div><p>[[300]]</p></div></article>""",
                        "Story title", ["Part3", "Part4"], ["Other story", "Nov 13", "·"]),

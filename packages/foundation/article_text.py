@@ -45,7 +45,7 @@ _LABEL = re.compile(r"""[\W_]*(?:
     |(?:story|article)\s+continues\s+(?:below|after)(?:\s+(?:this\s+)?(?:advertisement|ad))?
     |(?:continue\s+reading|scroll)\s+(?:below|(?:down\s+)?to\s+continue)(?:\s+(?:with\s+)?(?:content|reading))?
     |skip\s+(?:advertisement|ad|to\s+(?:main\s+)?content)|scroll\s+to\s+top|back\s+to\s+top
-    |subscribe(?:\s+(?:now|to\s+[^.!?。！？]{1,40}))?|sign\s+up|prefer\s+[^.!?。！？]{1,40}\s+on\s+google
+    |subscribe(?:\s+now)?|sign\s+up|prefer\s+[^.!?。！？]{1,40}\s+on\s+google
     |here['’]s\s+a\s+preview\s+of\s+(?:a|another)\s+related\s+post[^.!?。！？]{0,60}|learn\s+more|read\s+full\s+story
     |skip\s+past\s+[\w\s]{0,40}|discussion\s+about\s+this\s+post|ready\s+for\s+more
     |广告|廣告|赞助(?:内容|商)|推广|文章继续|广告后继续|返回顶部|回到顶部
@@ -58,6 +58,7 @@ _MORE = re.compile(r"""[\W_]*(?:related(?:\s+(?:articles?|stories|posts?|content
     |most\s+(?:read|popular|viewed)|popular\s+(?:posts?|stories|articles)|trending(?:\s+now)?|latest\s+(?:news|posts?|stories)
     |相关(?:阅读|文章|新闻|推荐|内容|资讯|报道)|推荐(?:阅读|文章|内容)|猜你喜欢|热门(?:文章|推荐|阅读|新闻)|最新(?:文章|资讯|新闻)
     |更多(?:文章|精彩|新闻|推荐|内容)|大家都在看|延伸阅读)[\W_]*""", re.I | re.X)
+_INVITE = re.compile(r"[\W_]*subscribe\s+to\s+[^.!?。！？]{1,40}[\W_]*", re.I)
 _AUTHOR = re.compile(r"[\W_]*(?:about\s+the\s+authors?|关于作者|作者(?:简介|介绍))[\W_]*", re.I)
 _TEASER = re.compile(r"[\W_]*(?:continue\s+reading|read\s+(?:more|full\s+story)|阅读全文|继续阅读|查看全文)[\W_]*", re.I)
 _CARD = re.compile(r"[\W_]*(?:read(?:\s+(?:more|full\s+story))?|learn\s+more|阅读更多|了解更多|查看更多)[\W_]*", re.I)
@@ -342,7 +343,7 @@ def _has_link(node):
 
 
 def _is_cards(node):
-    """Whether an element holds nothing but short articles that link to somewhere else."""
+    """Whether an element holds nothing but short articles, whose links may already be gone."""
     cards, inside = [], None
     for item, state in _walk(node):
         if state is False and item is inside:
@@ -350,7 +351,7 @@ def _is_cards(node):
         elif state is True and inside is None and item.tag == "article":
             inside = item
             cards.append(item)
-    return bool(cards) and all(card.prose <= 200 and _has_link(card) for card in cards) \
+    return bool(cards) and all(card.prose <= 200 for card in cards) \
         and sum(card.text for card in cards) * 10 >= node.text * 9
 
 
@@ -413,6 +414,10 @@ def _trim(main):
                 or any(type(kid) is _Node and kid.tag in _BLOCKS and kid.text == node.text for kid in node.kids):
             continue
         text = _plain(node)
+        if node.tag in ("p", "div") and node.links == node.text and _INVITE.fullmatch(text):
+            # A button. The same words can be a heading, a step in a list or a part of a sentence.
+            remove(node)
+            continue
         about = _AUTHOR.fullmatch(text)
         if len(text) > 80 or not about and not _MORE.fullmatch(text):
             continue
@@ -519,13 +524,15 @@ def _render(main):
     return "\n\n".join(paragraphs)
 
 
-def _title(tree, main):
+def _title(tree, main, headings):
     """The title that the page declares, or its heading, or the name of the window."""
     heading = next((_plain(item) for item, state in _walk(main) if state is True and item.tag == "h1" and item.text), "")
     title = " ".join((tree.title or heading or "".join(tree.window)).split())
     # Some pages add the name of the site or the author to the heading.
-    rest = title.removeprefix(heading) if len(heading) * 2 > len(title) else ""
-    return heading if re.match(r"\s*(?:[|·–—]|::|\s-\s)", rest) else title
+    for text in [heading, *headings]:
+        if len(text) * 2 > len(title) and title.startswith(text) and re.match(r"\s*(?:[|·–—]|::|\s-\s)", title[len(text):]):
+            return text
+    return title
 
 
 def article(source):
@@ -535,11 +542,12 @@ def article(source):
     tree.feed(re.sub("[\ue000\ue001]", "", source))
     tree.close()
     locked = _strip(tree.root)
+    headings = [" ".join(_plain(item).split()) for item, state in _walk(tree.root) if state is True and item.tag == "h1"]
     _prune(tree.root)
     main = _main(tree.root)
     _trim(main)
     text = "\n\n".join(filter(None, map(_render, [main, *_notes(tree.root, main)])))
-    return _title(tree, main), text + "\n\n" + _CUT if locked and text else text
+    return _title(tree, main, headings), text + "\n\n" + _CUT if locked and text else text
 
 
 def article_text(source):

@@ -129,11 +129,12 @@ import WebKit
               const comments = words('comments commentlist commentform comment disqus respond replies pinglun')
               const describes = /^(?:has|no|not|with|without|is|tag|category|format|status|type|topic|section)[-_]/i
               const content = /(?:^|\s)(?:(?:entry|post|article|story|blog|news|rich[-_]media|single|markdown)[-_]?(?:content|body|text)|js_content|artibody|articlebody|articlecontent|markdown-body|post|article|story|entry)(?:\s|$)/i
-              const label = /^[^\p{L}\p{N}]*(?:(?:third[- ]party\s+)?(?:advertise?ment|advertising|sponsored(?:\s+(?:content|links?))?)(?:[^\p{L}\p{N}]+(?:continue\s+reading|scroll|story\s+continues|article\s+continues)[\p{L}\s]{0,40})?|(?:story|article)\s+continues\s+(?:below|after)(?:\s+(?:this\s+)?(?:advertisement|ad))?|subscribe(?:\s+(?:now|to\s+[^.!?。！？]{1,40}))?|share(?:\s+this(?:\s+(?:article|post|story))?)?|prefer\s+[^.!?。！？]{1,40}\s+on\s+google|here['’]s\s+a\s+preview\s+of\s+(?:a|another)\s+related\s+post[^.!?。！？]{0,60}|sign\s+up|learn\s+more|read\s+full\s+story|skip\s+(?:advertisement|ad)|skip\s+past\s+[\p{L}\s]{0,40}|discussion\s+about\s+this\s+post|ready\s+for\s+more|广告|廣告|赞助(?:内容|商)|推广|文章继续|广告后继续)[^\p{L}\p{N}]*$/iu
+              const label = /^[^\p{L}\p{N}]*(?:(?:third[- ]party\s+)?(?:advertise?ment|advertising|sponsored(?:\s+(?:content|links?))?)(?:[^\p{L}\p{N}]+(?:continue\s+reading|scroll|story\s+continues|article\s+continues)[\p{L}\s]{0,40})?|(?:story|article)\s+continues\s+(?:below|after)(?:\s+(?:this\s+)?(?:advertisement|ad))?|subscribe(?:\s+now)?|share(?:\s+this(?:\s+(?:article|post|story))?)?|prefer\s+[^.!?。！？]{1,40}\s+on\s+google|here['’]s\s+a\s+preview\s+of\s+(?:a|another)\s+related\s+post[^.!?。！？]{0,60}|sign\s+up|learn\s+more|read\s+full\s+story|skip\s+(?:advertisement|ad)|skip\s+past\s+[\p{L}\s]{0,40}|discussion\s+about\s+this\s+post|ready\s+for\s+more|广告|廣告|赞助(?:内容|商)|推广|文章继续|广告后继续)[^\p{L}\p{N}]*$/iu
               const more = /^[^\p{L}\p{N}]*(?:related(?:\s+(?:articles?|stories|posts?|content|topics?|coverage|reading|news|links?|sponsors?))?|recommended(?:\s+(?:for\s+you|reading|articles?|stories|posts?))?|you\s+(?:may|might)\s+(?:also\s+)?(?:like|enjoy)|more\s+(?:from|stories|articles|news|like\s+this)[^.!?]{0,40}|read\s+(?:next|also)|also\s+read|most\s+(?:read|popular|viewed)|popular\s+(?:posts?|stories|articles)|trending(?:\s+now)?|latest\s+(?:news|posts?|stories)|相关(?:阅读|文章|新闻|推荐|内容|资讯|报道)|推荐(?:阅读|文章|内容)|猜你喜欢|热门(?:文章|推荐|阅读|新闻)|最新(?:文章|资讯|新闻)|更多(?:文章|精彩|新闻|推荐|内容)|大家都在看|延伸阅读)[^\p{L}\p{N}]*$/iu
               const author = /^[^\p{L}\p{N}]*(?:about\s+the\s+authors?|关于作者|作者(?:简介|介绍))[^\p{L}\p{N}]*$/iu
               const teaser = /^[^\p{L}\p{N}]*(?:continue\s+reading|read\s+(?:more|full\s+story)|阅读全文|继续阅读|查看全文)[^\p{L}\p{N}]*$/iu
               const invitation = /^[^\p{L}\p{N}]*(?:read(?:\s+(?:more|full\s+story))?|learn\s+more|阅读更多|了解更多|查看更多)[^\p{L}\p{N}]*$/iu
+              const invite = /^[^\p{L}\p{N}]*subscribe\s+to\s+[^.!?。！？]{1,40}$/iu
               const wide = /[\u0e00-\u0eff\u1000-\u109f\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g
               const sentence = /[。！？；.!?…]["'”’」』)）\]]*$/
               const block = /^(?:P|DIV|SECTION|ARTICLE|MAIN|HEADER|ASIDE|BLOCKQUOTE|PRE|FIGURE|FIGCAPTION|UL|OL|DL|TABLE|HR|H[1-6]|FORM|FIELDSET|DETAILS|SUMMARY)$/
@@ -235,7 +236,7 @@ import WebKit
               }
               const isCards = e => {
                 const cards = [...e.querySelectorAll('article')].filter(card => !card.parentElement.closest('article') || card.parentElement.closest('article').contains(e))
-                return cards.length > 0 && cards.every(card => of(card).prose <= 200 && card.querySelector('a[href]'))
+                return cards.length > 0 && cards.every(card => of(card).prose <= 200)
                   && cards.reduce((sum,card) => sum + of(card).text, 0)*10 >= of(e).text*9
               }
               // Headings such as 相关阅读 go together with the links under them.
@@ -264,8 +265,14 @@ import WebKit
                 if (lines.length > 1 && of(e).text <= 400 && lines.some(line => invitation.test(clean(line.textContent)))) e.remove()
               }
               // Labels go after the cards, which are recognised by them.
-              for (const e of [...root.querySelectorAll('p,div,span,li,a,h1,h2,h3,h4,h5,h6')])
-                if (!e.closest('pre') && !e.querySelector('img') && e.textContent.length < 120 && label.test(clean(e.textContent))) e.remove()
+              for (const e of [...root.querySelectorAll('p,div,span,li,a,h1,h2,h3,h4,h5,h6')]) {
+                if (e.closest('pre') || e.querySelector('img') || e.textContent.length >= 120) continue
+                const text = clean(e.textContent), links = e.querySelectorAll('a')
+                // The same words can be a heading, a step in a list or a part of a sentence.
+                const button = /^(?:P|DIV)$/.test(e.tagName) && links.length === 1 && clean(links[0].textContent) === text
+                const sentence = /^(?:A|SPAN)$/.test(e.tagName) && of(e.closest('p,div,li,td,blockquote,h1,h2,h3,h4,h5,h6') || root).prose > 0
+                if (button && invite.test(text) || !sentence && label.test(text)) e.remove()
+              }
               // Rows of links before and after the text. A titled list after the text can be its sources.
               measure()
               const order = [...main.querySelectorAll('*')].filter(e => block.test(e.tagName) || e.tagName === 'LI')
