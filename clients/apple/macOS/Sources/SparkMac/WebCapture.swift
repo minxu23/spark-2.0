@@ -96,8 +96,8 @@ import WebKit
             guard finished || i > 30 else { continue }
             guard let finalURL = fixtureMode ? url : view.url, Self.allows(finalURL,from:url) else {continue}
             let values: [String] = try await withCheckedThrowingContinuation { completion in
-                view.callAsyncJavaScript("return ("+Self.extract+")(pageURL)",
-                    arguments:["pageURL":finalURL.absoluteString],in:nil,in:.defaultClient) { result in
+                view.callAsyncJavaScript("const articleOf = "+Self.article+"\nreturn ("+Self.extract+")(pageURL,wantsArticle)",
+                    arguments:["pageURL":finalURL.absoluteString,"wantsArticle":requiresBody],in:nil,in:.defaultClient) { result in
                     completion.resume(with:result.map { $0 as? [String] ?? [] })
                 }
             }
@@ -116,8 +116,131 @@ import WebKit
         throw LibraryWriter.Failure("未提取到可读正文。请检查原网页，或手动粘贴。")
     }
 
+    /// Removes advertising, sharing, comments and recommendations from a copy of the page and returns the
+    /// element that holds the article, or null when the page gives no clear sign of it. The rules follow
+    /// packages/foundation/article_text.py.
+    private static let article = #"""
+            root => {
+              const words = s => new Set(s.split(' '))
+              const clutter = words('ad ads adv advert adverts advertisement advertisements advertising advertorial adsbygoogle adsense adslot adbox adwrap adwrapper adcontainer adunit dfp guanggao sponsor sponsored sponsors promo promos promoted promotion taboola outbrain share shares sharing sharebar sharedaddy addthis addtoany social sns newsletter newsletters subscribe signup cookie cookies gdpr consent popup modal breadcrumb breadcrumbs sidebar menu navbar nav navigation pagination pager toolbar copyright footer qrcode reward donate dashang skiplink')
+              const related = words('related recommend recommended recommendation recommendations recirc recirculation readmore readnext morefrom trending popular tuijian xiangguan')
+              const comments = words('comments commentlist commentform comment disqus respond replies pinglun')
+              const describes = /^(?:has|no|not|with|without|is|tag|category|format|status|type|topic|section)[-_]/i
+              const content = /(?:^|\s)(?:(?:entry|post|article|story|blog|news|rich[-_]media|single|markdown)[-_]?(?:content|body|text)|js_content|artibody|articlebody|articlecontent|markdown-body|post|article|story|entry)(?:\s|$)/i
+              const label = /^[^\p{L}\p{N}]*(?:(?:third[- ]party\s+)?(?:advertise?ment|advertising|sponsored(?:\s+(?:content|links?))?)(?:[^\p{L}\p{N}]+(?:continue\s+reading|scroll|story\s+continues|article\s+continues)[\p{L}\s]{0,40})?|(?:story|article)\s+continues\s+(?:below|after)(?:\s+(?:this\s+)?(?:advertisement|ad))?|skip\s+(?:advertisement|ad)|广告|廣告|赞助(?:内容|商)|推广|文章继续|广告后继续)[^\p{L}\p{N}]*$/iu
+              const more = /^[^\p{L}\p{N}]*(?:related(?:\s+(?:articles?|stories|posts?|content|topics?|coverage|reading|news|links?))?|recommended(?:\s+(?:for\s+you|reading|articles?|stories|posts?))?|you\s+(?:may|might)\s+(?:also\s+)?(?:like|enjoy)|more\s+(?:from|stories|articles|news|like\s+this)[^.!?]{0,40}|read\s+(?:next|also)|also\s+read|most\s+(?:read|popular|viewed)|popular\s+(?:posts?|stories|articles)|trending(?:\s+now)?|latest\s+(?:news|posts?|stories)|相关(?:阅读|文章|新闻|推荐|内容|资讯|报道)|推荐(?:阅读|文章|内容)|猜你喜欢|热门(?:文章|推荐|阅读|新闻)|最新(?:文章|资讯|新闻)|更多(?:文章|精彩|新闻|推荐|内容)|大家都在看|延伸阅读)[^\p{L}\p{N}]*$/iu
+              const wide = /[\u0e00-\u0eff\u1000-\u109f\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g
+              const sentence = /[。！？；.!?…]["'”’」』)）\]]*$/
+              const block = /^(?:P|DIV|SECTION|ARTICLE|MAIN|HEADER|ASIDE|BLOCKQUOTE|PRE|FIGURE|FIGCAPTION|UL|OL|DL|TABLE|HR|H[1-6]|FORM|FIELDSET|DETAILS|SUMMARY)$/
+              const line = /^(?:LI|TR|DT|DD|TD|TH)$/
+              const clean = s => s.replace(/\s+/g,' ').trim()
+              const weight = s => s.length + (s.match(wide) || []).length
+              const none = {text:0,links:0,prose:0}
+              let sizes = new Map()
+              const of = e => sizes.get(e) || none
+              // For each element: its text, the part of it in links, and the part in running text.
+              const measure = () => {
+                sizes = new Map()
+                let run = '', link = 0, links = 0, owner = root
+                const flush = () => {
+                  const text = clean(run), size = weight(text), own = sizes.get(owner)
+                  own.text += size
+                  own.links += Math.min(link,size)
+                  if (link*2 <= size && (size-link >= 50 || size-link >= 20 && sentence.test(text))) own.prose += size
+                  run = ''; link = 0
+                }
+                const visit = e => {
+                  const own = {text:0,links:0,prose:0}, edge = e === root || block.test(e.tagName) || line.test(e.tagName)
+                  const outer = owner
+                  sizes.set(e,own)
+                  if (edge) { if (e !== root) flush(); owner = e }
+                  if (e.tagName === 'A') links++
+                  for (const kid of e.childNodes) {
+                    if (kid.nodeType === 3) { run += kid.data; if (links) link += weight(clean(kid.data)) }
+                    else if (kid.nodeType === 1) {
+                      visit(kid)
+                      for (const key in own) own[key] += sizes.get(kid)[key]
+                    }
+                  }
+                  if (e.tagName === 'A') links--
+                  if (edge) { flush(); owner = outer }
+                }
+                visit(root)
+              }
+              const names = value => value.split(/\s+/).filter(name => name && !describes.test(name))
+                .flatMap(name => name.replace(/([a-z])([A-Z])/g,'$1-$2').toLowerCase().split(/[^\p{L}]+/u))
+              const has = (list,set) => list.some(name => set.has(name))
+              const attribute = (e,name) => e.getAttribute(name) || ''
+              const isContent = e => e.tagName === 'ARTICLE' || /articlebody/i.test(attribute(e,'itemprop'))
+                || /^(?:DIV|SECTION|TD)$/.test(e.tagName) && content.test(attribute(e,'class')+' '+attribute(e,'id'))
+              measure()
+              const total = of(root).prose
+              const isClutter = e => {
+                const {prose} = of(e), small = prose <= 400 && prose*2 <= total
+                if (e.tagName === 'INS') return /adsbygoogle/.test(attribute(e,'class'))
+                if (/^(?:MAIN|PRE|H[1-6])$/.test(e.tagName) || !block.test(e.tagName) && !/^(?:LI|TR)$/.test(e.tagName) && !e.tagName.includes('-')) return false
+                if (/^(?:complementary|banner|contentinfo|search)$/.test(attribute(e,'role'))) return small
+                if (/display\s*:\s*none/.test(attribute(e,'style'))) return small
+                const own = names(attribute(e,'class')), all = [...own,...names(attribute(e,'id'))]
+                // Comments are often longer than the article.
+                if (has(all,comments)) return total-prose >= 200 || !prose
+                // The id of a section is often made from its heading, which can be about any of these words.
+                const part = e.tagName === 'SECTION' ? own : all
+                if (has(part,clutter)) return small
+                return has(part,related) && (small || has(own,related) && prose*3 <= total)
+              }
+              const keep = new Set()
+              for (const e of root.querySelectorAll('*')) {
+                if (!isContent(e) || of(e).prose*4 < total) continue
+                for (let node = e; node && !keep.has(node); node = node.parentElement) keep.add(node)
+              }
+              const prune = e => {
+                for (const kid of [...e.children]) {
+                  if (!keep.has(kid) && isClutter(kid)) kid.remove()
+                  else if (kid.tagName !== 'PRE') prune(kid)
+                }
+              }
+              prune(root)
+              for (const e of [...root.querySelectorAll('p,div,span,li')])
+                if (!e.closest('pre') && !e.querySelector('img') && e.textContent.length < 120 && label.test(clean(e.textContent))) e.remove()
+              measure()
+              const all = of(root).prose
+              if (all < 200) return null
+              const marked = [...root.querySelectorAll('*')].filter(isContent)
+              let best = marked.reduce((a,b) => !a || of(b).prose > of(a).prose ? b : a, null)
+              if (best) {
+                // Some pages split one article over several equal elements, and lists of articles look the same.
+                const key = e => [e.tagName,attribute(e,'class'),attribute(e,'itemprop')].join('\n')
+                const equal = marked.filter(e => key(e) === key(best) && of(e).prose*10 >= of(best).prose)
+                while (!equal.every(e => best.contains(e))) best = best.parentElement
+                if (of(best).prose*10 < all*6) best = null
+              }
+              let main = best || root
+              for (; !best;) {
+                // Go down only while nothing but short scraps stays behind.
+                const inner = [...main.children].find(e => of(e).prose*100 >= of(main).prose*99 && /^(?:DIV|SECTION|MAIN|ARTICLE|FORM|TABLE|TBODY|TR|TD|CENTER)$/.test(e.tagName))
+                if (!inner) break
+                const text = of(main).text-of(inner).text, links = of(main).links-of(inner).links
+                if (text > of(main).text/2 && links < of(main).links/2) break
+                main = inner
+              }
+              // Headings such as 相关阅读 go together with the links under them.
+              for (const e of [...main.querySelectorAll('h1,h2,h3,h4,h5,h6,p,div,strong,span')]) {
+                if (!main.contains(e) || e.textContent.length > 80 || !more.test(clean(e.textContent))) continue
+                let top = e
+                while (top.parentElement !== main && clean(top.parentElement.textContent) === clean(e.textContent)) top = top.parentElement
+                let next = top.nextElementSibling
+                while (next && !clean(next.textContent)) next = next.nextElementSibling
+                const box = top.parentElement
+                if (next && of(next).links*2 > of(next).text) { next.remove(); top.remove() }
+                else if (box !== main && of(box).links*2 > of(box).text-of(top).text && of(box).prose <= 400) box.remove()
+              }
+              return main
+            }
+            """#
+
     private static let extract = #"""
-            pageURL => {
+            (pageURL, wantsArticle) => {
               if (!document.body) return []
               const candidates = 'article,main,[role="main"],.post-content,.entry-content,.article-body'
               const live = document.querySelector('article,.post-content,.entry-content,.article-body')
@@ -143,13 +266,21 @@ import WebKit
               if (loading || placeholder.test(titleText)) return [titleText, '', '', '']
               const d = document.body.cloneNode(true)
               d.querySelectorAll('style,script,noscript,template,nav,aside,footer,form,button,[hidden],[inert],[aria-hidden="true"],[role="navigation"],[role="dialog"],.advertisement,.cookie-banner,.share').forEach(e=>e.remove())
-              const pick = d.querySelectorAll('article').length>1 ? (d.querySelector('main') || d)
+              const widest = d.querySelectorAll('article').length>1 ? (d.querySelector('main') || d)
                 : [...d.querySelectorAll(candidates)].sort((a,b)=>b.textContent.length-a.textContent.length)[0] || d
-              const title = clean(pick.querySelector('h1')?.textContent || titleText)
+              const teaser = /^(?:read more|continue reading(?: on .+)?|阅读原文|阅读全文|继续阅读|查看全文)[\s.。…»›!！]*$/i
+              const teased = e => {
+                const tail = [...e.querySelectorAll('a[href]')].at(-1)
+                return !!tail && teaser.test(clean(tail.textContent)) && clean(e.textContent).endsWith(clean(tail.textContent))
+              }
+              const heading = clean(widest.querySelector('h1')?.textContent || '')
+              // Cleaning may remove the link that shows this is only an excerpt.
+              const wasTeased = teased(widest)
+              const pick = wantsArticle && articleOf(d) || widest
+              const title = clean(pick.querySelector('h1')?.textContent || heading || titleText)
               const content = pick.cloneNode(true)
               content.querySelectorAll('header,h1,h2,h3,h4,h5,h6,a').forEach(e=>e.remove())
               const prose = clean(content.textContent)
-              const teaser = /^(?:read more|continue reading(?: on .+)?|阅读原文|阅读全文|继续阅读|查看全文)[\s.。…»›!！]*$/i
               let base = pageURL
               try {
                 const declared = document.querySelector('base[href]')?.getAttribute('href')
@@ -165,11 +296,10 @@ import WebKit
               }
               const links = [...pick.querySelectorAll('a[href]')]
               const linkList = links.some(e => link(e.getAttribute('href')))
-              const image = pick.matches(candidates) && [...pick.querySelectorAll('img')].some(e =>
+              const image = widest.matches(candidates) && [...pick.querySelectorAll('img')].some(e =>
                 !placeholder.test(clean(e.alt || '')) && link(e.dataset.src || e.getAttribute('src')))
               if (placeholder.test(prose) || blockedTitle.test(prose)) return [title, '', '', '']
-              const tail = links.at(-1)
-              const endsInTeaser = tail && teaser.test(clean(tail.textContent)) && clean(pick.textContent).endsWith(clean(tail.textContent))
+              const endsInTeaser = wasTeased || teased(pick)
               const text = prose && /[\p{L}\p{N}]/u.test(prose) && !teaser.test(prose)
               if (!text && !image && !linkList) return [title, '', '', '']
               const render = n => {
