@@ -269,10 +269,12 @@ struct PublicMarksPanel: View {
             }
         } else {
             Text("这篇文章不在公共目录中，没有公开划线。").foregroundStyle(Theme.muted)
-            // The service reports no participation for an unlisted article, yet an earlier count may remain.
-            Text("如果以前参与过人数统计，可以删除留下的计数。").foregroundStyle(Theme.muted)
-            Button("退出这篇的人数统计") { model.count(false, reader, on: link) }.disabled(model.busy)
-                .publicSceneIdentifier("public.marks.leave", label: "退出人数统计")
+            // The source may have been removed after this member joined.
+            if marks.counting {
+                Text("我以前参与过这篇的人数统计，计数还保留着。退出后立即删除。").foregroundStyle(Theme.muted)
+                Button("退出这篇的人数统计") { model.count(false, reader, on: link) }.disabled(model.busy)
+                    .publicSceneIdentifier("public.marks.leave", label: "退出人数统计")
+            }
         }
     }
 }

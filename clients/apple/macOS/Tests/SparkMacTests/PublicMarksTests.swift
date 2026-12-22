@@ -303,15 +303,18 @@ struct PublicMarksTests {
     }
 
     @Test func leavingWorksAfterTheArticleIsUnlisted() async throws {
-        let gone = #"{"listed":false,"counting":false,"counts":[],"notes":[]}"#
-        let stub = PublicStub(["public_marks": [.json(gone)], "public_count": [.json(gone)], "reader": [.json(text())]])
-        let link = try link(stub), item = try reader(text()), model = PublicMarksModel()
-        model.load(item, on: link)
-        await settle(model)
-        model.count(false, item, on: link)
-        await settle(model)
+        func gone(_ counting: Bool) -> String { #"{"listed":false,"counting":\#(counting),"counts":[],"notes":[]}"# }
+        let access = #"{"version":1,"workspace":"w","service":"cloud","member":"m","role":"member","paired":false,"continuity":{"version":1,"personal":true}}"#
+        let stub = PublicStub(["capabilities": [.json(access)], "personal_get": [.json(#"{"version":0,"fields":{}}"#)],
+                               "public_marks": [.json(gone(true))], "public_count": [.json(gone(false))], "reader": [.json(text())]])
+        let scene = PublicSceneWindow(PersonalSheet(link: try link(stub), origin: ReviewOrigin(kind: "doc", id: "d", rev: 4),
+                                                    composer: PublicationComposer()))
+        defer { scene.close() }
+        try await scene.press("public.marks.leave")
+        // The button follows the state reported by the service, so it goes away once the count is deleted.
+        try await scene.wait("退出后按钮消失") { scene.anchor("public.marks.leave") == nil }
         #expect(try await stub.bodies("public_count") == [["kind": "doc", "id": "d", "count": false]])
-        #expect(model.notice.contains("已退出") && model.marks?.listed == false)
+        #expect(scene.anchor("public.marks.count") == nil)
     }
 
     @Test func lateMarksAndCountsAreDiscardedAfterASwitch() async throws {
