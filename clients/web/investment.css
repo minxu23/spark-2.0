@@ -63,3 +63,11 @@ dialog:has(#inv-conflict table) { width: min(46rem, calc(100% - 2rem)); }
 .inv-scroll .inv-menu { flex-wrap: nowrap; }
 .inv-scroll .inv-menu button, .inv-scroll .inv-small { white-space: nowrap; }
 #inv-inputs { display: grid; gap: .5rem; }
+.inv-tally { padding: .7rem .9rem; border-radius: 8px; background: var(--soft); font-variant-numeric: tabular-nums; }
+.inv-tally p { margin: 0; }
+.inv-opinion { margin-top: .9rem; padding-inline-start: .9rem; border-inline-start: 2px solid var(--rule); }
+.inv-opinion > * + *, .inv-reply > * + * { margin-top: .35rem; }
+.inv-reply { margin-inline-start: 1.2rem; }
+.inv-reply p { margin-block: .2rem; }
+#inv-points { display: grid; gap: .7rem; }
+#inv-form details > summary { cursor: pointer; }

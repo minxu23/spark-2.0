@@ -1,0 +1,313 @@
+// Independent reviews, committee memos, who sees a material, and what earlier decisions taught.
+// Loaded before investment.js, which passes in its own helpers.
+globalThis.createInvestmentReviews = page => {
+  "use strict";
+  const { $, esc, button, select, field, input, heading, nothing, chip, add, word, words, label, person, current, record, versions } = page;
+  Object.assign(words, {
+    role: { industry: "行业", technology: "技术", customer: "客户", finance: "财务", strategy: "战略协同", risk: "风险" },
+    stance: { support: "支持", conditional: "附条件支持", oppose: "反对", undecided: "暂不能判断" },
+    point: { reason: "理由", failure: "失败路径", indicator: "预警指标", mitigation: "缓释措施", residual: "剩余风险", question: "无法回答的问题" },
+    reply: { accept: "接受", partly: "部分接受", reject: "不接受" },
+    opinion: { draft: "草稿", submitted: "已提交" }
+  });
+  Object.assign(page.types, { round: "评审轮次", opinion: "评审意见", memo: "投委会材料" });
+  Object.assign(page.fieldNames, {
+    reviewers: "评审人", cancelled: "取消原因", points: "意见", stance: "结论", role: "角色", to: "针对的意见", point: "第几条", reply: "回应",
+    memo: "投委会材料", lesson: "经验", request: "决策请求", amount: "金额及用途", strategy: "战略依据", worst: "最坏情景", plan: "投后计划", summary: "摘要", viewers: "可见范围"
+  });
+  Object.assign(page.reasons, {
+    round_sealed: "这一轮还没有开启，现在不能回应。", round_closed: "这一轮已经开启或取消，不能再提交。", duplicate_opinion: "你已经在这一轮写过意见。",
+    not_reviewer: "你不是这一轮的评审人。", material_restricted: "里面用到了你无权查看的材料，不能修改。", append_only: "已提交的内容不能修改。"
+  });
+  page.forms.decision.push(
+    ["memo", "依据的投委会材料", "memo#", "", draft => draft.kind === "resolution" && capable() && current("memo").length > 0],
+    ["cause", "和预想不同的主要原因", "cause?", "结果符合预想时不填", draft => draft.kind === "outcome" && capable()],
+    ["lesson", "以后可以沿用的经验", "text", "会出现在「跨项目复盘」里", draft => draft.kind === "outcome" && capable()]);
+  page.forms.memo = [["title", "标题", "line", "例如：第二版，补充了客户访谈"], ["request", "决策请求", "text", "请投委会决定什么"], ["amount", "金额及用途", "text"],
+    ["option", "建议的方案", "option#"], ["strategy", "战略依据", "text"], ["worst", "最坏情景", "text", "会损失多少，能不能承受"], ["plan", "投后计划", "text"],
+    ["summary", "摘要", "text", "反对意见会另外逐字列出，不需要在这里概括"]];
+
+  const unseen = "存在你无权查看的材料";
+  const capable = () => page.capabilities()?.investment?.review === true;
+  const project = () => page.project();
+  /** Said in place of what rests on a material that can't be read. Someone who doesn't see every material can't tell which it is. */
+  const gone = () => project().restricted ? "材料已撤回，或你无权查看" : "材料已撤回";
+  const title = id => project().materials.find(item => item.id === id)?.title ?? unseen;
+  const state = round => project().reviews?.[round.id] ?? { state: "sealed", submitted: 0, total: round.data.reviewers.length };
+  const muted = opinion => (opinion.data.materials ?? []).some(id => !page.readable(id));
+  const live = () => !page.past() && project().info.state === "active" && !project().info.readonly;
+  const role = round => live() ? round.data.reviewers.find(item => item.member === page.me())?.role : undefined;
+  const mine = round => current("opinion").find(item => item.data.round === round.id && !item.data.to && !item.data.model && item.author === page.me());
+
+  // Reviews
+
+  function renderReviews() {
+    const lead = page.editable() && project().info.access === "lead", rounds = current("round").reverse(), memos = current("memo").reverse();
+    return `${heading("独立评审", lead ? button("发起评审", "inv-round") : "")}
+      ${rounds.map(renderRound).join("") || nothing("每个人先各自写下意见，所有人提交或截止之后才互相公开，避免后写的人受影响。")}
+      ${project().info.kind === "enterprise" ? heading("投委会材料", page.editable() ? button("提交材料", "inv-memo-write") : "") + (memos.map(item => `<div class="inv-item inv-line">
+        <span><strong>${esc(item.data.title)}</strong><br><small>${esc(`${page.moment(item.at)} · ${person(item.author)}`)}</small></span>
+        <div class="actions">${button("查看", "inv-memo", item.id)}</div></div>`).join("") || nothing("提交时会带上当时的方案、假设、估值、阻断项和全部反对意见。提交后不能修改，下一版会列出和上一版的差异。")) : ""}`;
+  }
+
+  function renderRound(round) {
+    const now = state(round), own = mine(round), submitted = own?.data.state === "submitted", past = page.past();
+    const opinions = current("opinion").filter(item => item.data.round === round.id && item.data.state === "submitted");
+    const status = past ? "" : chip(now.state === "cancelled" ? "已取消" : now.state === "open" ? "已开启" : `已提交 ${now.submitted} / ${now.total}`);
+    const actions = [
+      !past && now.state === "sealed" && role(round) && !submitted ? button(own ? "继续写意见" : "写意见", "inv-opinion", round.id, "primary") : "",
+      now.state === "sealed" && page.editable() && project().info.access === "lead" ? button("取消评审", "inv-round-cancel", round.id) : ""
+    ].join("");
+    return `<article class="inv-item"><div class="inv-line"><strong>${esc(round.data.question)}</strong>${status}</div>
+      <p class="muted">${esc(`截止 ${round.data.due} · ${round.data.reviewers.map(item => `${person(item.member)}（${word("role", item.role)}）`).join("、")}`)}</p>
+      ${round.data.materials.length ? `<p class="muted">材料：${round.data.materials.map(id => page.readable(id) ? button(title(id), "inv-material", id, "inv-link") : esc(project().materials.some(item => item.id === id) ? title(id) + "（已撤回）" : unseen)).join(" ")}</p>` : ""}
+      ${round.data.cancelled ? `<p>取消原因：${esc(round.data.cancelled)}</p>` : ""}
+      ${!past && now.state === "sealed" ? `<p class="muted">意见会在所有人提交后，或过了截止日期后公开。在那之前，负责人也只能看到人数。</p>${submitted ? renderOpinion(own, [], false) : ""}` : ""}
+      ${actions ? `<div class="actions">${actions}</div>` : ""}
+      ${past || now.state === "open" ? `${now.tally && !past ? renderTally(now) : ""}
+        ${own && !submitted ? `<p class="warning">你的草稿没有在截止前提交，只有你能看到。</p>${renderOpinion(own, [], false)}` : ""}
+        ${opinions.filter(item => !item.data.to).map(item => renderOpinion(item, opinions.filter(reply => reply.data.to === item.id), !past && (page.editable() || Boolean(role(round))))).join("")}` : ""}</article>`;
+  }
+
+  /** Counts, never a verdict. People and models are kept apart. */
+  function renderTally({ tally, total }) {
+    const line = index => Object.entries(tally.stances).filter(([, counts]) => counts[index]).map(([name, counts]) => `${word("stance", name)} ${counts[index]}`).join("　");
+    return `<div class="inv-tally"><p>评审人 ${tally.people} / ${total}　${line(0)}</p>${tally.models ? `<p>模型 ${tally.models}　${line(1)}</p>` : ""}
+      <p class="muted">引用证据 ${tally.evidence} 条，来自 ${tally.sources} 个独立来源</p>${tally.people < total ? `<p>有 ${total - tally.people} 人没有在截止前提交。</p>` : ""}</div>`;
+  }
+
+  function renderPoint(point, opinion, index, plain = false) {
+    const cited = (point.evidence ?? []).map(id => record("evidence", id) ? page.quoteLink(record("evidence", id)) : '<span class="muted">证据已删除</span>');
+    if (point.material) cited.push(page.readable(point.material) ? button(title(point.material), "inv-point", `${opinion.id}|${index}`, "inv-link") : `<span class="muted">${gone()}</span>`);
+    return `<p class="inv-prose">${plain ? "" : `<span class="muted">${esc(word("point", point.kind))}</span>　`}${esc(point.text)}</p>${cited.length ? `<p>${cited.join(" ")}</p>` : ""}`;
+  }
+
+  function renderOpinion(opinion, replies, answering) {
+    const { data } = opinion;
+    return `<section class="inv-opinion"><div class="inv-line"><strong>${esc(word("role", data.role))}</strong>${data.stance ? chip(word("stance", data.stance), data.stance === "oppose") : ""}
+      ${data.state === "draft" ? chip("草稿") : ""}<small class="muted">${esc([data.model ? "模型 " + data.model : person(opinion.author), data.cost && "这次调用 " + data.cost, page.moment(opinion.at)].filter(Boolean).join(" · "))}</small></div>
+      ${muted(opinion) ? `<p class="muted">${gone()}，模型根据它写的意见不再显示。</p>` : data.points.map((point, index) => `${renderPoint(point, opinion, index)}
+        ${replies.filter(reply => reply.data.point === index).map(reply => `<div class="inv-reply"><p class="muted">回应：${esc(`${word("reply", reply.data.reply)}　${person(reply.author)}`)}</p>
+          ${reply.data.points.map((answer, place) => renderPoint(answer, reply, place, true)).join("")}</div>`).join("")}
+        ${answering ? button("回应这一条", "inv-reply", `${opinion.id}|${index}`, "inv-small") : ""}`).join("")}</section>`;
+  }
+
+  function roundForm() {
+    const people = project().members.filter(item => item.active), files = project().materials.filter(item => !item.withdrawn && item.readable !== false), id = page.newID("r");
+    const due = new Date(Date.parse(project().today + "T00:00:00Z") + 7 * 86400000).toISOString().slice(0, 10), zone = project().info.data.timezone;
+    page.dialog("发起独立评审", `<p>问题、材料、评审人和截止日期在发起后不能修改，只能取消重来。</p>
+      <label>请大家回答的问题<textarea name="question" rows="2" required>${esc(project().info.data.question)}</textarea></label>
+      <fieldset><legend>评审人和角色</legend>${people.map(item => `<label>${esc(person(item.member))}<select data-reviewer="${esc(item.member)}"><option value="">不参加</option>
+        ${Object.entries(words.role).map(([value, name]) => `<option value="${value}">${name}</option>`).join("")}</select></label>`).join("")}${people.length > 1 ? "<small>只能查看项目的参与人也可以当评审人。</small>" : ""}</fieldset>
+      <label>截止日期<input type="date" name="due" required min="${esc(project().today)}" value="${due}"><small>这一天结束后自动公开，按项目时区 ${esc(zone)} 计算。</small></label>
+      <fieldset><legend>供评审的材料</legend>${files.map(item => `<label class="inv-flag"><input type="checkbox" data-file="${esc(item.id)}"><span>${esc(item.title)}</span></label>`).join("") || "<p>项目里还没有材料。</p>"}
+        <p id="inv-blind" class="inv-alert" role="status"></p></fieldset>`, "发起", () => {
+      const reviewers = chosen();
+      if (!reviewers.length) return page.notify("请至少选择一位评审人。", true);
+      write([{ type: "round", id, base: 0, data: { question: input("question"), materials: picked("file"), reviewers, due: input("due"), timezone: zone } }], "已发起评审。");
+    });
+    const chosen = () => [...$("inv-form").querySelectorAll("[data-reviewer]")].filter(item => item.value).map(item => ({ member: item.dataset.reviewer, role: item.value }));
+    // Someone who can't read a material can still be asked, so this warns instead of refusing.
+    $("inv-form").addEventListener("change", () => {
+      const blind = chosen().filter(({ member }) => picked("file").some(key => {
+        const item = project().materials.find(entry => entry.id === key);
+        return item.viewers?.length && !item.viewers.includes(member) && item.owner !== member && project().info.lead !== member;
+      }));
+      $("inv-blind").textContent = blind.length ? `${blind.map(item => person(item.member)).join("、")}看不到其中的部分材料。` : "";
+    });
+  }
+
+  const picked = name => [...$("inv-form").querySelectorAll(`[data-${name}]`)].filter(item => item.checked).map(item => item.dataset[name]);
+  const write = (changes, message) => page.perform(async () => {
+    await page.send("write", { id: project().id, changes });
+    page.done(message);
+    await page.refresh();
+  });
+
+  function cancelForm(id) {
+    const round = record("round", id);
+    page.dialog("取消评审", `<h3>${esc(round.data.question)}</h3><p>已经提交的意见不会公开，也不能再提交。取消后不能恢复，需要时可以重新发起。</p>
+      <label>取消原因<input name="cancelled" required maxlength="1000" autocomplete="off"><small>所有参与人都会看到。</small></label>`, "取消评审", () =>
+      write([{ type: "round", id, base: round.rev, data: { ...round.data, cancelled: input("cancelled") } }], "评审已取消。"));
+  }
+
+  const evidenceBoxes = (chosen = []) => {
+    const items = current("evidence");
+    return `<details${chosen.length ? " open" : ""}><summary>引用证据</summary>${items.map(item => `<label class="inv-flag"><input type="checkbox" data-cite="${esc(item.id)}"${chosen.includes(item.id) ? " checked" : ""}>
+      <span>${esc(label(page.key(item)))}<small>${esc([page.positionText(item.data.position), item.data.subject, item.data.note].filter(Boolean).join(" · "))}</small></span></label>`).join("") || "<p>项目里还没有证据。可以先从材料里摘录。</p>"}</details>`;
+  };
+  const cited = scope => [...scope.querySelectorAll("[data-cite]")].filter(item => item.checked).map(item => item.dataset.cite);
+
+  const pointRow = (point = { kind: "reason", text: "" }) => `<fieldset data-point><legend>一条意见</legend><label>类型<select data-part="kind">${Object.entries(words.point).map(([value, name]) =>
+    `<option value="${value}"${value === point.kind ? " selected" : ""}>${name}</option>`).join("")}</select></label>
+    <label>内容<textarea data-part="text" rows="3" maxlength="2000">${esc(point.text)}</textarea></label>${evidenceBoxes(point.evidence)}</fieldset>`;
+
+  function opinionForm(id) {
+    const round = record("round", id), own = mine(round), key = own?.id ?? page.newID("o");
+    let base = own?.rev ?? 0, kind = "submitted";
+    if (own?.data.state === "submitted" || state(round).state !== "sealed") return page.notify(page.reasons.round_closed, true);
+    page.dialog("写评审意见", `<h3>${esc(round.data.question)}</h3><p>你的角色是「${esc(word("role", role(round)))}」。提交后不能修改。所有人提交或截止之后，其他人才能看到。</p>
+      ${round.data.materials.length ? `<p class="muted">供评审的材料：${esc(round.data.materials.map(title).join("、"))}</p>` : ""}
+      <label>结论${select("stance", [["", "请选择"], ...Object.entries(words.stance)], own?.data.stance)}</label>
+      <div id="inv-points">${(own?.data.points ?? [undefined]).map(point => pointRow(point)).join("")}</div>
+      <div class="actions">${button("再加一条", "inv-point-add")}<button type="submit" value="draft">存为草稿</button></div>`, "提交", () => {
+      const points = [...$("inv-form").querySelectorAll("[data-point]")].map(row => {
+        const evidence = cited(row);
+        return { kind: row.querySelector('[data-part="kind"]').value, text: row.querySelector('[data-part="text"]').value.trim(), ...(evidence.length ? { evidence } : {}) };
+      }).filter(point => point.text), stance = input("stance");
+      if (!points.length) return page.notify("请至少写一条意见。", true);
+      if (kind === "submitted" && !stance) return page.notify("请选择结论。", true);
+      const data = { round: id, state: kind, role: role(round), points, ...(stance ? { stance } : {}) };
+      page.perform(async () => {
+        await page.send("write", { id: project().id, changes: [{ type: "opinion", id: key, base, data }] });
+        page.done(kind === "draft" ? "草稿已保存，只有你能看到。" : "意见已提交。");
+        await page.refresh();
+      }, async problem => {
+        if (problem.message !== "revision_conflict") return "";
+        await page.refresh();
+        base = record("opinion", key)?.rev ?? base;
+        return "草稿刚在别处改过。再次保存会用这里的内容。";
+      });
+    });
+    // The click comes before the submission, and the next one starts from the main button again.
+    $("inv-form").addEventListener("click", event => { if (event.target.type === "submit") kind = "draft"; });
+    $("inv-form").addEventListener("submit", () => { kind = "submitted"; });
+  }
+
+  function replyForm(value) {
+    const [id, place] = value.split("|"), opinion = record("opinion", id), point = opinion.data.points[Number(place)], key = page.newID("o");
+    page.dialog("回应这一条意见", `<blockquote class="review-quote">${esc(`${word("point", point.kind)}：${point.text}`)}</blockquote>
+      <label>回应${select("reply", Object.entries(words.reply), "accept")}</label><label>说明<textarea name="text" rows="3" required maxlength="2000"></textarea></label>${evidenceBoxes()}
+      <p class="muted">回应必须引用至少一条证据。保存后不能修改，原来的意见也会保留。</p>`, "保存", () => {
+      const evidence = cited($("inv-form"));
+      if (!evidence.length) return page.notify("请引用至少一条证据。", true);
+      write([{ type: "opinion", id: key, base: 0, data: { round: opinion.data.round, state: "submitted", to: id, point: Number(place), reply: input("reply"),
+        points: [{ kind: "reason", text: input("text"), evidence }] } }], "已保存。");
+    });
+  }
+
+  // Committee memos
+
+  function memoForm() {
+    const last = current("memo").at(-1), sealed = current("round").filter(item => state(item).state === "sealed").length, blocking = project().blocking.length;
+    // The next version starts from the last one, so only what changed has to be written.
+    const { snapshot, ...start } = last?.data ?? {};
+    if (start.option && !record("option", start.option)) delete start.option;
+    page.edit("memo", null, start, "提交投委会材料");
+    $("inv-conflict").innerHTML = `<p>保存时会记下当时的方案、假设、估值、前提条件和未关闭的问题，并逐字列出已经公开的反对意见。提交后不能修改。</p>
+      ${blocking ? `<p class="inv-alert">还有 ${blocking} 项阻断没有关闭，会在材料里列出。</p>` : ""}${sealed ? `<p class="inv-alert">有 ${sealed} 轮评审还没有开启，里面的意见不会列入。</p>` : ""}`;
+  }
+
+  /** The memo as sections of plain text, for the page and for a Markdown file. The Mac client uses the same headings. */
+  function memoSections(memo) {
+    const parts = project().memos?.[memo.id], { data } = memo, result = [];
+    const add = (name, lines, empty = "") => { const kept = lines.filter(Boolean); if (kept.length || empty) result.push([name, kept.length ? kept : [empty]]); };
+    const kept = name => (parts?.[name] ?? []).map(([type, id, rev]) => versions(type, id).find(item => item.rev === rev)).filter(item => item?.data);
+    const replies = kept("replies");
+    add("摘要", [data.summary]);
+    add("决策请求", [data.request, data.amount && "金额及用途：" + data.amount]);
+    add("方案对比", kept("options").map(item => (item.id === data.option ? "【建议】" : "") + item.data.name + (item.data.baseline && item.data.name !== "维持现状或暂缓" ? "（维持现状或暂缓）" : "")
+      + page.forms.option.filter(([name]) => !["name", "baseline"].includes(name) && item.data[name]).map(([name, text]) => `\n${text}：${item.data[name]}`).join("")), "尚未记录");
+    add("战略依据", [data.strategy], "尚未填写");
+    add("关键假设", kept("assumptions").map(item => `「${word("status", item.data.status)}」${item.data.statement}`), "尚未记录");
+    add("财务结果", kept("valuations").map(item => page.figures(item)), "没有估值计算");
+    add("最坏情景", [data.worst], "尚未填写");
+    add("前提条件和阻断项", kept("prerequisites").map(({ data }) => `${data.text}（${data.kind !== "manual" ? "按数值或证据判断" : data.met ? "已确认满足" : "尚未确认满足"}${data.blocking ? "，未满足时阻断决议" : ""}）`), "没有前提条件");
+    add("未关闭的问题", kept("gaps").map(({ data }) => data.question + (data.blocking ? "（阻断决议）" : "") + (data.due ? `　期限 ${data.due}` : "")), "没有");
+    add("投后计划", [data.plan], "尚未填写");
+    // Word for word. A summary can't stand in for it.
+    add("反对意见和无法回答的问题", kept("dissent").map(item => `${word("role", item.data.role)}　${item.data.model ? "模型 " + item.data.model : person(item.author)}：${word("stance", item.data.stance)}\n`
+      + (muted(item) ? gone() : item.data.points.map((point, index) => [`${word("point", point.kind)}：${point.text}`, ...replies.filter(reply => reply.data.to === item.id && reply.data.point === index)
+        .map(reply => `　回应（${word("reply", reply.data.reply)}，${person(reply.author)}）：${reply.data.points[0].text}`)].join("\n")).join("\n"))), "没有收到反对意见");
+    add("还没有收齐的评审", (parts?.waiting ?? []).map(id => `${label("round:" + id)}：提交这份材料时还没有开启，里面的意见没有列入。`));
+    if (parts?.changes) {
+      const { fields, records, added, removed } = parts.changes, names = Object.fromEntries(page.forms.memo.map(([name, text]) => [name, text]));
+      add("和上一版相比", [fields.length && "改写了：" + fields.map(name => names[name]).join("、"),
+        ...records.map(([type, id, from, to]) => `${from === 0 ? "新增" : to === 0 ? "不再包含" : "改动"}${page.types[type]}：${label(`${type}:${id}`)}`),
+        added.length && "新增材料：" + added.map(title).join("、"), removed.length && "不再包含材料：" + removed.map(title).join("、")], "内容没有变化");
+    }
+    return result;
+  }
+
+  function showMemo(id) {
+    const memo = record("memo", id);
+    page.modal(memo.data.title, `<p class="muted">${esc(`${page.moment(memo.at)} · ${person(memo.author)}`)}。内容来自提交那一刻的记录，后来的修改不会改变它。</p>
+      ${memoSections(memo).map(([name, lines]) => `<h3>${esc(name)}</h3>${lines.map(line => `<p class="inv-prose">${esc(line)}</p>`).join("")}`).join("")}
+      <div class="actions">${button("存为 Markdown", "inv-memo-save", id)}</div>`);
+  }
+
+  function saveMemo(id) {
+    const memo = record("memo", id), head = `# ${memo.data.title}\n\n${project().info.data.name}　·　${person(memo.author)}　·　${page.moment(memo.at)}`;
+    const text = [head, ...memoSections(memo).map(([name, lines]) => `## ${name}\n\n${lines.map(line => "- " + line.replaceAll("\n", "\n  ")).join("\n")}`)].join("\n\n") + "\n";
+    page.download(new TextEncoder().encode(text), memo.data.title.replaceAll(/[\\/:]/g, "_") + ".md");
+  }
+
+  // Who sees a material. The lead and the person who put it in always do.
+
+  const limits = () => capable() && page.capabilities().service === "team" && project()?.info.kind === "enterprise";
+
+  function audience(viewers) {
+    if (!limits()) return "";
+    const others = project().members.filter(item => item.active && item.member !== page.me() && item.access !== "lead");
+    return `<fieldset><legend>谁能看到</legend><label class="inv-flag"><input type="checkbox" name="limited"${viewers?.length ? " checked" : ""}><span>只让部分参与人看到
+      <small>负责人始终能看到。其他人只会看到「${unseen}」，用到它的数值和文字也不显示。已经看过或导出的内容无法收回。</small></span></label>
+      ${others.map(item => `<label class="inv-flag"><input type="checkbox" data-viewer="${esc(item.member)}"${viewers?.includes(item.member) ? " checked" : ""}><span>${esc(person(item.member))}</span></label>`).join("")}</fieldset>`;
+  }
+
+  /** Empty means everyone. Left out where it doesn't apply. */
+  const viewers = () => limits() ? { viewers: field("limited").checked ? [page.me(), ...picked("viewer")] : [] } : {};
+  const audienceText = item => item.viewers?.length ? "只有部分参与人能看到：" + item.viewers.map(person).join("、") : "";
+
+  // Across projects
+
+  function showLessons() {
+    page.perform(async () => {
+      const found = [];
+      let after = "";
+      do {
+        const next = await page.post("investment_lessons", { after });
+        for (const item of next.items) found.push(...item.found.map(entry => ({ ...entry, project: item })));
+        after = next.next;
+      } while (after);
+      found.sort((a, b) => b.record.at - a.record.at);
+      const day = item => new Intl.DateTimeFormat("en-CA", { timeZone: item.project.timezone }).format(new Date(item.record.at * 1000));
+      page.modal("跨项目复盘", `<p class="muted">决策后来的结果，以及预算和实际的偏差，按原因归在一起。持仓和组合风险只在 Mac 上提供，数据不离开那台电脑。</p>
+        ${[...Object.keys(words.cause), undefined].map(cause => {
+          const items = found.filter(item => item.record.data.cause === cause);
+          return items.length ? `<h3>${esc(cause ? word("cause", cause) : "没有写明原因")}　${items.length}</h3>${items.map(item => `<article class="inv-item">
+            <p class="muted">${esc(`${item.project.name} · ${day(item)}`)}</p>${item.about ? `<p class="muted">${item.record.type === "variance" ? "偏差" : "当时"}：${esc(item.about)}${item.record.type === "variance" ? "　" + esc(page.periodName(item.record.data.period)) : ""}</p>` : ""}
+            <p class="inv-prose">${esc(item.record.data.reason)}</p>${item.record.data.lesson ? `<p class="inv-prose"><strong>经验：${esc(item.record.data.lesson)}</strong></p>` : ""}</article>`).join("")}` : "";
+        }).join("") || nothing("在项目里记录决策的结果，或说明预算和实际的偏差，这里会按原因归在一起。")}`);
+    });
+  }
+
+  // Lists and history
+
+  const brief = latest => [["评审与投委会材料", latest.filter(item => item.data && (["round", "memo"].includes(item.type) || item.type === "opinion" && item.data.state === "submitted")).map(item =>
+    (item.type === "round" ? item.data.cancelled ? "已取消的评审：" : "评审：" : item.type === "memo" ? "提交了投委会材料：" : "") + label(page.key(item)))]];
+
+  function describe(type, name, value, data = {}) {
+    if (type === "round" && name === "reviewers") return value.map(item => `${person(item.member)}（${word("role", item.role)}）`).join("、");
+    if (name === "materials") return value.map(title).join("、");
+    if (type !== "opinion") return null;
+    if (name === "points") return (data.materials ?? []).some(id => !page.readable(id)) ? gone() : value.map(point => `${word("point", point.kind)}：${point.text}`).join("；");
+    if (name === "point") return String(value + 1);
+    if (name === "round") return label("round:" + value);
+    if (name === "to") return label("opinion:" + value);
+    return { role: words.role, stance: words.stance, reply: words.reply, state: words.opinion }[name]?.[value] ?? null;
+  }
+
+  /** The name of an opinion. It has no title of its own. */
+  const opinionName = data => data.to ? `对「${label("opinion:" + data.to)}」的回应` : `${word("role", data.role)}意见${data.model ? "（模型）" : ""}`;
+
+  const actions = {
+    "inv-round": roundForm, "inv-round-cancel": cancelForm, "inv-opinion": opinionForm, "inv-reply": replyForm,
+    "inv-point-add": () => { if ($("inv-points").children.length < 20) $("inv-points").insertAdjacentHTML("beforeend", pointRow({ kind: "failure", text: "" })); },
+    "inv-point": value => {
+      const [id, index] = value.split("|"), point = record("opinion", id).data.points[Number(index)];
+      page.showMaterial(point.material, { evidence: { data: { material: point.material, position: point.position } } });
+    },
+    "inv-memo-write": memoForm, "inv-memo": showMemo, "inv-memo-save": saveMemo, "inv-lessons": showLessons
+  };
+  return { actions, audience, audienceText, brief, capable, describe, gone, opinionName, renderReviews, unseen, viewers };
+};

@@ -698,7 +698,7 @@ extension InvestmentProject {
         case "finding": return isShown(record) ? record.text("text") : gone
         case "round": return record.text("question")
         case "opinion":
-            if record.data?["to"] != nil { return "对「" + label("opinion:" + record.text("to")) + "」的回应" }
+            if record.data?["to"] != nil { return "对「" + (self.record("opinion", record.text("to")).map(label) ?? "意见") + "」的回应" }
             return InvestmentLabel.value("role", record.text("role")) + "意见" + (record.data?["model"] == nil ? "" : "（模型）")
         case "memo": return record.text("title")
         case "signal": return self.record("condition", record.text("condition"))?.text("text") ?? "条件已删除"

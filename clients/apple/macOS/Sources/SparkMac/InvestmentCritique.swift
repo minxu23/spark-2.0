@@ -109,7 +109,7 @@ enum InvestmentMemoText {
         add("决策请求", field("request") + (memo.data?["amount"]?.string.map { ["金额及用途：" + $0] } ?? []))
         add("方案对比", parts.options.map { item in
             let fields = [("investment", "投入"), ("funding", "资金来源"), ("timing", "时间"), ("benefits", "预期收益"), ("risks", "风险"), ("exit", "退出方式")]
-            return (item.id == memo.text("option") ? "【建议】" : "") + item.text("name") + (item.data?["baseline"]?.flag == true ? "（维持现状或暂缓）" : "")
+            return (item.id == memo.text("option") ? "【建议】" : "") + item.text("name") + (item.data?["baseline"]?.flag == true && item.text("name") != "维持现状或暂缓" ? "（维持现状或暂缓）" : "")
                 + fields.compactMap { key, label in item.data?[key]?.string.map { "\n" + label + "：" + $0 } }.joined()
         }, empty: "尚未记录")
         add("战略依据", field("strategy"), empty: "尚未填写")
@@ -147,11 +147,13 @@ enum InvestmentMemoText {
         let who = item.data?["model"]?.string.map { "模型 " + $0 } ?? entry.name(item.author)
         let head = InvestmentLabel.value("role", item.text("role")) + "　" + who + "：" + InvestmentLabel.value("stance", item.text("stance"))
         if project.isMuted(item) { return head + "\n" + project.gone }
-        let points = (item.data?["points"]?.array ?? []).enumerated().flatMap { index, point in
-            [InvestmentLabel.value("point", point.text("kind")) + "：" + point.text("text")]
-                + replies.filter { $0.text("to") == item.id && $0.data?["point"]?.integer == index }.map {
-                    "　回应（" + InvestmentLabel.value("reply", $0.text("reply")) + "，" + entry.name($0.author) + "）：" + ($0.data?["points"]?.array.first?.text("text") ?? "")
-                }
+        let points = (item.data?["points"]?.array ?? []).enumerated().flatMap { index, point -> [String] in
+            let line = InvestmentLabel.value("point", point.text("kind")) + "：" + point.text("text")
+            let answers = replies.filter { $0.text("to") == item.id && $0.data?["point"]?.integer == index }
+            return [line] + answers.map { reply -> String in
+                let text = reply.data?["points"]?.array.first?.text("text") ?? ""
+                return "　回应（" + InvestmentLabel.value("reply", reply.text("reply")) + "，" + entry.name(reply.author) + "）：" + text
+            }
         }
         return ([head] + points).joined(separator: "\n")
     }

@@ -62,7 +62,7 @@ struct InvestmentReviewTests {
         try await f.store.write(f.id, [.init("opinion", "o2", [
             "round": "r1", "state": "submitted", "to": "o1", "point": 0, "reply": "partly", "points": [["kind": "reason", "text": "先签框架协议。", "evidence": ["e1"]]]
         ])])
-        #expect(try f.project.label("opinion:o2") == "对「财务意见」的回应")
+        #expect(try f.project.label("opinion:o2") == "评审意见「对「财务意见」的回应」")
     }
 
     @Test func aModelAnswersFromTheMaterialsAloneAndMustQuoteThem() async throws {
@@ -98,7 +98,8 @@ struct InvestmentReviewTests {
         await #expect(throws: LibraryWriter.Failure.self) {
             _ = try await f.store.critique(request, current: { .init(provider: .local, model: "other") }) { _, _, _ in sent += 1; return "" }
         }
-        #expect(sent == 0 && (try f.project.current("opinion").count) == 2)
+        let kept = try f.project.current("opinion").count
+        #expect(sent == 0 && kept == 2)
 
         try await f.store.withdraw(f.id, "m1")
         #expect(try f.project.isMuted(stored))
@@ -172,7 +173,8 @@ struct InvestmentReviewTests {
         #expect(try files.portfolio() == first && InvestmentFiles.owns("Spark/研究项目/持仓.jsonl", prefix: "Spark/"))
         #expect(try await LibraryExport.preview(f.root).entries.map(\.path).contains("Spark/研究项目/持仓.jsonl"))
         // It is no project, and it doesn't show up as one that can't be read.
-        #expect(files.list().folders.count == 1 && files.list().unreadable.isEmpty)
+        let listed = try files.list()
+        #expect(listed.folders.count == 1 && listed.unreadable.isEmpty)
 
         // Another window saved meanwhile.
         var second = first
@@ -240,7 +242,9 @@ struct InvestmentReviewTests {
             try await ShelfTests().capture(WorkspaceView(workspace: workspace).environment(prefs), CGSize(width: 1260, height: 1300), folder, "评审" + tail, dark: dark)
             workspace.open(project: InvestmentPortfolioPage.route, fresh: true)
             try await ShelfTests().capture(WorkspaceView(workspace: workspace).environment(prefs), CGSize(width: 1260, height: 1300), folder, "组合与复盘" + tail, dark: dark)
-            let project = try #require(workspace.research.entry(f.id)?.project), round = try #require(project.record("round", "r2"))
+            let entry = try #require(workspace.research.entry(f.id)), project = entry.project, round = try #require(project.record("round", "r2"))
+            try await ShelfTests().capture(InvestmentMemoBody(entry: entry, memo: #require(project.record("memo", "b1"))).padding(24).background(Theme.paper).environment(prefs),
+                                           CGSize(width: 800, height: 1700), folder, "投委会材料-全文" + tail, dark: dark)
             for (name, sheet) in [("发起评审", InvestmentSheet.round), ("写意见", .opinion(round)), ("请模型评审", .critique(round)), ("取消评审", .cancelRound(round)),
                                   ("回应", .reply(try #require(project.record("opinion", "o1")), 0)), ("提交材料", .writeMemo),
                                   ("投委会材料", .memo(try #require(project.record("memo", "b1"))))] {

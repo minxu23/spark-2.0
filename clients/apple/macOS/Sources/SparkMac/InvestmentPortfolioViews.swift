@@ -212,9 +212,11 @@ struct InvestmentPortfolioPage: View {
 
     // MARK: Numbers
 
-    private func money(_ value: Decimal) -> String { value.formatted(.number.precision(.fractionLength(0...2))) }
-    private func signed(_ value: Decimal) -> String { value.formatted(.number.precision(.fractionLength(0...2)).sign(strategy: .always(includingZero: false))) }
-    private func percent(_ value: Decimal) -> String { value.formatted(.number.precision(.fractionLength(1))) + "%" }
+    /// Written the same way on every Mac, as the other figures of a project are.
+    private static let plain = Decimal.FormatStyle(locale: Locale(identifier: "en_US_POSIX")).grouping(.automatic)
+    private func money(_ value: Decimal) -> String { value.formatted(Self.plain.precision(.fractionLength(0...2))) }
+    private func signed(_ value: Decimal) -> String { value.formatted(Self.plain.precision(.fractionLength(0...2)).sign(strategy: .always(includingZero: false))) }
+    private func percent(_ value: Decimal) -> String { value.formatted(Self.plain.precision(.fractionLength(1))) + "%" }
 }
 
 private struct InvestmentHoldingForm: View {

@@ -711,6 +711,7 @@ private struct InvestmentManualForm: View {
     @State private var origin = ""
     @State private var published = ""
     @State private var text = ""
+    @State private var viewers: [String]?
     @State private var error = ""
     @State private var saving = false
     @Environment(\.dismiss) private var dismiss

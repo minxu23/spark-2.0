@@ -171,11 +171,12 @@ extension ServiceConnection {
             }))
         }
         if let material, let materialID {
-            payload = payload.setting("material", [
+            let sent: InvestmentValue = [
                 "id": .text(materialID), "kind": .text(material.kind), "title": .text(material.title), "text": .text(material.text.body),
                 "summary": .text(material.text.summary), "origin": .text(material.origin), "published": .text(String(material.published.prefix(10))),
                 "file": .text(material.file ?? ""), "model": .text(material.model.rawValue), "export": .bool(material.export)
-            ].setting("viewers", material.viewers.map { .list($0.map { .text($0) }) }))
+            ]
+            payload = payload.setting("material", sent.setting("viewers", material.viewers.map { .list($0.map { .text($0) }) }))
         }
         let written: Written = try await research("write", payload)
         return written.material

@@ -164,12 +164,18 @@ private struct InvestmentPointView: View {
             (Text(plain ? "" : InvestmentLabel.value("point", point.text("kind")) + "　").foregroundStyle(Theme.muted) + Text(point.text("text")))
                 .lineSpacing(3).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             ForEach(point.strings("evidence"), id: \.self) { id in
-                if let evidence = project.record("evidence", id) { InvestmentSourceLink(context: context, evidence: evidence) }
-                else { Text("证据已删除").foregroundStyle(Theme.muted) }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("证据").foregroundStyle(Theme.muted)
+                    if let evidence = project.record("evidence", id) { InvestmentSourceLink(context: context, evidence: evidence) }
+                    else { Text("已删除").foregroundStyle(Theme.muted) }
+                }.font(.callout)
             }
             if point["material"] != nil {
-                InvestmentSourceLink(context: context, evidence: .init(type: "evidence", id: opinion.id + ".\(index)", rev: 0, at: opinion.at, author: opinion.author, seq: 0,
-                                                                       data: ["material": point["material"] ?? .null, "position": point["position"] ?? .null]))
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("原文").foregroundStyle(Theme.muted)
+                    InvestmentSourceLink(context: context, evidence: .init(type: "evidence", id: opinion.id + ".\(index)", rev: 0, at: opinion.at, author: opinion.author, seq: 0,
+                                                                           data: ["material": point["material"] ?? .null, "position": point["position"] ?? .null]))
+                }.font(.callout)
             }
         }
     }
@@ -272,7 +278,7 @@ struct InvestmentCancelForm: View {
             Text("已经提交的意见不会公开，也不能再提交。取消后不能恢复，需要时可以重新发起。").foregroundStyle(Theme.muted)
             InvestmentLabelled("取消原因") { TextField("取消原因", text: $reason, prompt: Text("所有参与人都会看到")).textFieldStyle(.roundedBorder).labelsHidden() }
         } actions: {
-            Button("取消评审", role: .destructive) {
+            Button("确认取消评审", role: .destructive) {
                 saving = true
                 Task {
                     defer { saving = false }
@@ -565,13 +571,30 @@ struct InvestmentMemoForm: View {
     }
 }
 
+struct InvestmentMemoBody: View {
+    let entry: InvestmentStore.Entry
+    let memo: InvestmentRecord
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            ForEach(InvestmentMemoText.sections(entry, memo), id: \.title) { section in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(section.title).font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                    ForEach(Array(section.lines.enumerated()), id: \.offset) { _, line in
+                        Text(line).lineSpacing(4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    }
+                }
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct InvestmentMemoSheet: View {
     let entry: InvestmentStore.Entry
     let memo: InvestmentRecord
     @State private var message = ""
 
     var body: some View {
-        let sections = InvestmentMemoText.sections(entry, memo)
         InvestmentFrame(memo.text("title"), width: 760, error: message) {
             HStack {
                 Text(InvestmentLabel.date(memo.at, in: entry.project.info.zone) + "　·　" + entry.name(memo.author)).foregroundStyle(Theme.muted)
@@ -583,14 +606,7 @@ struct InvestmentMemoSheet: View {
                 Button("存为 Markdown…") { Task { await save() } }
             }
             Text("内容来自提交那一刻的记录，后来的修改不会改变它。").font(.caption).foregroundStyle(Theme.muted)
-            ForEach(sections, id: \.title) { section in
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(section.title).font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
-                    ForEach(Array(section.lines.enumerated()), id: \.offset) { _, line in
-                        Text(line).lineSpacing(4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                    }
-                }.padding(.top, 6)
-            }
+            InvestmentMemoBody(entry: entry, memo: memo)
         }
     }
 

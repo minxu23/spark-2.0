@@ -1,8 +1,8 @@
-// Research projects. Loaded before subscription.js, which passes in the shared page helpers, and after investment-analysis.js.
+// Research projects. Loaded before subscription.js, which passes in the shared page helpers, and after investment-analysis.js and investment-reviews.js.
 globalThis.createInvestment = host => {
   "use strict";
   const { $, esc, button, option, modal, notify, post, disconnect, rerender } = host;
-  const tabs = { overview: "概览", judgement: "判断与证据", metrics: "指标", calendar: "日历", reports: "报告与决策" };
+  const tabs = { overview: "概览", judgement: "判断与证据", metrics: "指标", review: "评审", calendar: "日历", reports: "报告与决策" };
   const types = {
     thesis: "判断", condition: "条件", metric: "指标", observation: "数值", evidence: "证据", link: "关联", option: "方案",
     task: "待办", event: "事件", decision: "决策", signal: "提醒", suggestion: "模型建议", report: "报告"
@@ -245,17 +245,25 @@ globalThis.createInvestment = host => {
   }
 
   async function read(id, before = null) {
-    const history = new Map(before?.history);
-    let after = 0, page;
-    do {
-      page = await post("investment_get", { id, since: before?.info.rev ?? 0, after });
-      for (const record of page.records) {
-        const versions = history.get(key(record)) ?? [];
-        if (!versions.some(item => item.rev === record.rev)) history.set(key(record), [...versions, record]);
-      }
-      after = page.next;
-    } while (after);
-    return { ...page, id, info: page.project, history };
+    const known = before?.view && reviews.capable() ? { view: before.view } : {};
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let history = new Map(before?.history), after = 0, page, view;
+      do {
+        page = await post("investment_get", { id, since: before?.info.rev ?? 0, after, ...known });
+        // What this person may see changed between two pages. Only a fresh start gives one consistent answer.
+        if (after && page.view !== view) break;
+        // Older versions look different now, so nothing read before may stay.
+        if (!after && page.reset) history = new Map();
+        view = page.view;
+        for (const record of page.records) {
+          const versions = history.get(key(record)) ?? [];
+          if (!versions.some(item => item.rev === record.rev)) history.set(key(record), [...versions, record]);
+        }
+        after = page.next;
+      } while (after);
+      if (!after) return { ...page, id, info: page.project, history };
+    }
+    throw Object.assign(new Error("service_unavailable"), { status: 503 });
   }
 
   async function refresh() {
@@ -275,7 +283,8 @@ globalThis.createInvestment = host => {
     try {
       const next = await read(id, project);
       if (active !== ticket || project?.id !== id || sending) return;
-      const changed = next.info.rev !== project.info.rev || next.info.access !== project.info.access || next.info.readonly !== project.info.readonly;
+      const changed = next.info.rev !== project.info.rev || next.info.access !== project.info.access || next.info.readonly !== project.info.readonly
+        || next.view !== project.view || JSON.stringify(next.reviews) !== JSON.stringify(project.reviews);
       project = next;
       if (changed && !$("dialog").open && !past) rerender();
     } catch (problem) {
@@ -316,14 +325,15 @@ globalThis.createInvestment = host => {
   function label(name) {
     if (!project) return "";
     const split = name.indexOf(":"), type = name.slice(0, split), id = name.slice(split + 1);
-    if (type === "material") return project.materials.find(item => item.id === id)?.title ?? "材料";
+    if (type === "material") return project.materials.find(item => item.id === id)?.title ?? reviews.unseen;
     const data = versions(type, id).findLast(item => item.data)?.data;
     if (!data) return types[type] ?? "";
     if (type === "signal") return label("condition:" + data.condition);
     if (type === "observation") return `${label("metric:" + data.metric)} ${periodName(data.period)}`;
     if (type === "evidence") return material(data.material)?.title ?? "证据";
     if (type === "variance") return `${label("metric:" + data.metric)} ${periodName(data.period)}的偏差`;
-    if (type === "finding" && sealed({ id })) return "材料已撤回";
+    if (type === "finding" && sealed({ id })) return reviews.gone();
+    if (type === "opinion") return reviews.opinionName(data);
     if (type === "link") return `${label("evidence:" + data.evidence)} → ${label(`${data.target.type}:${data.target.id}`)}`;
     return data.statement ?? data.text ?? data.name ?? data.question ?? data.title ?? data.reason ?? types[type];
   }
@@ -373,12 +383,12 @@ globalThis.createInvestment = host => {
   const nothing = text => `<p class="muted">${esc(text)}</p>`;
   const add = (type, text, preset = "") => editable() ? button(text, "inv-new", `${type}|${preset}`) : "";
   // Kept as first written.
-  const final = new Set(["decision", "preview"]);
+  const final = new Set(["decision", "preview", "memo", "round", "opinion"]);
   const menu = item => `<div class="actions inv-menu">${editable() && !final.has(item.type) ? button("修改", "inv-edit", key(item)) : ""}
     ${button("历史", "inv-history", key(item))}
     ${editable() && !final.has(item.type) ? button("删除", "inv-delete", key(item)) : ""}</div>`;
   const quoteLink = evidence => readable(evidence.data.material) ?
-    button(material(evidence.data.material).title, "inv-quote", evidence.id, "inv-link") : '<span class="muted">材料已撤回</span>';
+    button(material(evidence.data.material).title, "inv-quote", evidence.id, "inv-link") : `<span class="muted">${material(evidence.data.material) ? "材料已撤回" : reviews.unseen}</span>`;
 
   function render() {
     const main = $("main-list");
@@ -390,7 +400,7 @@ globalThis.createInvestment = host => {
     const { info } = project;
     $("workspace-title").textContent = info.data.name;
     const subjects = (info.data.subjects ?? []).map(item => [item.name, item.code].filter(Boolean).join(" "));
-    const body = { overview: renderOverview, judgement: renderJudgement, metrics: renderMetrics, calendar: renderCalendar, reports: renderReports }[tab]();
+    const body = { overview: renderOverview, judgement: renderJudgement, metrics: renderMetrics, review: reviews.renderReviews, calendar: renderCalendar, reports: renderReports }[tab]();
     main.innerHTML = `<div class="inv-page">
       <div class="inv-top"><p class="muted">${esc([info.data.topic || word("project", info.kind), ...subjects].join(" · "))}</p>
         <div class="actions">${button("全部项目", "inv-list")}${isLead() && info.state === "active" ? button("编辑信息", "inv-info") : ""}
@@ -400,10 +410,11 @@ globalThis.createInvestment = host => {
       ${info.data.question ? `<p class="inv-question">${esc(info.data.question)}</p>` : ""}
       ${info.state === "archived" ? '<p class="warning">项目已归档，内容只读。恢复后可以继续修改。</p>' : ""}
       ${info.readonly ? `<p class="warning">${reasons.project_readonly}</p>` : ""}
+      ${project.restricted ? `<p class="warning">${reviews.unseen}。用到它们的数值和文字不会显示。</p>` : ""}
       ${past ? `<div class="warning"><p>这是 ${esc(past.day)} 结束时的项目，只读。</p>
         ${past.late.length ? `<p>后来补录、当时没有依据的材料：${past.late.map(item => esc(`${item.title}（发布于 ${item.published}）`)).join("、")}</p>` : ""}
         <div class="actions">${button("回到现在", "inv-now")}</div></div>` : ""}
-      <nav class="inv-tabs" aria-label="项目内容">${Object.entries(tabs).map(([id, name]) =>
+      <nav class="inv-tabs" aria-label="项目内容">${Object.entries(tabs).filter(([id]) => id !== "review" || reviews.capable()).map(([id, name]) =>
         `<button type="button" data-action="inv-tab" data-value="${id}" aria-current="${id === tab ? "page" : "false"}">${name}</button>`).join("")}</nav>
       ${body}</div>`;
   }
@@ -415,7 +426,7 @@ globalThis.createInvestment = host => {
       <small>${esc([item.data.topic || word("project", item.kind), word("access", item.access), item.readonly ? "缺少负责人" : ""].filter(Boolean).join(" · "))}</small></div>
       ${button("打开", "inv-open", item.id)}</div>`;
     const active = (list ?? []).filter(item => item.state === "active"), archived = (list ?? []).filter(item => item.state === "archived");
-    return `<div class="actions inv-create">${button("新建研究项目", "inv-create", "", "primary")}${host.capabilities().investment.analysis ? button("批量新建", "inv-batch") : ""}</div>
+    return `<div class="actions inv-create">${button("新建研究项目", "inv-create", "", "primary")}${host.capabilities().investment.analysis ? button("批量新建", "inv-batch") : ""}${reviews.capable() && list?.length ? button("跨项目复盘", "inv-lessons") : ""}</div>
       ${active.length ? `<section class="bucket reading-list" aria-label="进行中的项目">${active.map(row).join("")}</section>`
         : nothing("还没有研究项目。项目把判断、证据、数值和决策放在一起，资料仍留在原处。")}
       ${archived.length ? `<details class="bucket"><summary>已归档 ${archived.length}</summary>${archived.map(row).join("")}</details>` : ""}`;
@@ -435,9 +446,9 @@ globalThis.createInvestment = host => {
       ${editable() ? `<div class="actions">${button("处理", "inv-review", item.id)}${button("明天再说", "inv-hide", "signal:" + item.id)}</div>` : ""}</div>${windowRows(item)}</article>`;
 
   function dueRow({ key: name, date, type, id }) {
-    const act = type === "decision" ? button("记录结果", "inv-new", `decision|outcome:${id}`) : button("处理", "inv-edit", `${type}:${id}`);
+    const act = type === "round" ? button("写意见", "inv-opinion", id) : type === "decision" ? button("记录结果", "inv-new", `decision|outcome:${id}`) : button("处理", "inv-edit", `${type}:${id}`);
     return `<div class="inv-item inv-line"><span>${esc(date)}</span><span class="muted">${types[type]}</span><span>${esc(label(`${type}:${id}`))}</span>
-      ${editable() ? `<div class="actions">${act}${button("明天再说", "inv-hide", name)}</div>` : ""}</div>`;
+      ${editable() || type === "round" ? `<div class="actions">${act}${editable() ? button("明天再说", "inv-hide", name) : ""}</div>` : ""}</div>`;
   }
 
   function renderOverview() {
@@ -477,7 +488,7 @@ globalThis.createInvestment = host => {
       return esc(`${item.data.statement}：${old.data.status === item.data.status ? `仍为「${status}」` : `「${word("status", old.data.status)}」改为「${status}」`}${item.data.reason ? "。" + item.data.reason : ""}`);
     }));
     add("数值", latest.filter(item => item.type === "observation" && item.data).map(item => {
-      const old = before(item), now = locked(item) ? "材料已撤回" : figure(item), head = `${label(key(item))}　${word("observation", item.data.kind)}　`;
+      const old = before(item), now = locked(item) ? reviews.gone() : figure(item), head = `${label(key(item))}　${word("observation", item.data.kind)}　`;
       if (!old?.data || locked(item)) return esc(`${old ? "" : "新增："}${head}${now}`);
       return esc(figure(old) === now ? head + now : `更正：${head}${figure(old)} 改为 ${now}`);
     }));
@@ -485,7 +496,7 @@ globalThis.createInvestment = host => {
     const fresh = project.updates.filter(item => item.seq > start), other = fresh.filter(item => item.state === "other").length;
     add("来源的新条目", [...fresh.filter(item => item.state === "match").map(item => host.link(item.url, item.title)),
       ...(other ? [`另有 ${other} 条未包含关键词`] : [])]);
-    for (const [title, lines] of analysis.brief(latest)) add(title, lines.map(esc));
+    for (const [title, lines] of [...analysis.brief(latest), ...reviews.brief(latest)]) add(title, lines.map(esc));
     add("待办、事件与方案", latest.filter(item => ["task", "event", "option"].includes(item.type)).map(item => {
       if (!item.data) return esc("已删除：" + label(key(item)));
       const state = item.type === "event" ? word("eventStatus", item.data.status) : word("state", item.data.state);
@@ -553,7 +564,7 @@ globalThis.createInvestment = host => {
       ${items.map(item => {
         const mine = item.owner === me(), usable = !item.withdrawn && item.readable !== false;
         return `<div class="inv-item inv-line"><span><strong>${esc(item.title)}</strong><br><small>${esc([item.kind === "manual" ? "手工摘录，尚未核对原文" : "", item.published && "发布于 " + item.published,
-          "放入于 " + day(item.added, zone()), person(item.owner), "模型：" + word("model", item.model), item.export ? "可导出" : "不可导出", state[item.original] ?? ""].filter(Boolean).join(" · "))}</small></span>
+          "放入于 " + day(item.added, zone()), person(item.owner), "模型：" + word("model", item.model), item.export ? "可导出" : "不可导出", reviews.audienceText(item), state[item.original] ?? ""].filter(Boolean).join(" · "))}</small></span>
           ${usable ? "" : chip(item.withdrawn ? "材料已撤回" : "引用的材料已撤回")}
           ${past || item.withdrawn ? "" : `<div class="actions">${usable ? button("查看", "inv-material", item.id) : ""}
             ${mine && editable() ? button("授权", "inv-permission", item.id) : ""}${mine || isLead() ? button("撤回", "inv-withdraw", item.id) : ""}</div>`}</div>`;
@@ -569,7 +580,7 @@ globalThis.createInvestment = host => {
         <span class="muted">${esc([metric.data.unit, metric.data.currency, word("scope", metric.data.scope), word("span", metric.data.span)].filter(Boolean).join(" · "))}</span>${menu(metric)}</div>
         ${rows.length ? `<div class="inv-scroll"><table><thead><tr><th>期间</th><th>数值</th><th>说明</th><th>出处</th><th></th></tr></thead><tbody>${rows.map(item => {
           const sources = evidenceFor("observation", item.id);
-          return `<tr><th scope="row">${esc(periodName(item.data.period))}</th><td class="inv-number">${locked(item) ? '<span class="muted">材料已撤回</span>' : esc(figure(item))}</td>
+          return `<tr><th scope="row">${esc(periodName(item.data.period))}</th><td class="inv-number">${locked(item) ? `<span class="muted">${reviews.gone()}</span>` : esc(figure(item))}</td>
             <td>${esc([word("observation", item.data.kind), item.data.scenario, item.data.confirmed ? "" : "未确认", item.data.scope && word("scope", item.data.scope), item.data.span && word("span", item.data.span), item.data.correction ? "已更正" : ""].filter(Boolean).join(" · "))}</td>
             <td>${item.data.feed ? analysis.feedText(item.data.feed, cik) : ""}${sources.map(({ evidence }) => quoteLink(evidence)).join("") || item.data.feed ? sources.map(({ evidence }) => quoteLink(evidence)).join("") : '<span class="muted">没有出处</span>'}${editable() ? button("添加出处", "inv-evidence", key(item), "inv-small") : ""}</td><td>${menu(item)}</td></tr>`;
         }).join("")}</tbody></table></div>` : nothing("还没有数值。")}</article>`;
@@ -597,11 +608,12 @@ globalThis.createInvestment = host => {
         ${editable() && (!enterprise || records()) ? button("更正", "inv-new", `decision|correction:${item.id}`) : ""}${editable() ? button("记录结果", "inv-new", `decision|outcome:${item.id}`) : ""}</div></div>
         <p class="inv-prose">${esc(item.data.reason)}</p>${item.data.dissent ? `<p class="inv-prose">不同意见：${esc(item.data.dissent)}</p>` : ""}
         ${["conditions", "tasks"].flatMap(name => (item.data[name] ?? []).map(id => `<p class="muted">· ${esc(label(`${name.slice(0, -1)}:${id}`))}</p>`)).join("")}
+        ${item.data.memo && record("memo", item.data.memo) ? `<p>${button("依据的投委会材料：" + record("memo", item.data.memo).data.title, "inv-memo", item.data.memo, "inv-link")}</p>` : ""}
         ${item.data.external ? `<p>外部审批编号 ${esc(item.data.external)}</p>` : ""}
-        ${decisions.filter(later => later.data.about === item.id).map(later => `<p class="inv-later">${esc(`${word("decision", later.data.kind)}（${day(later.at, zone())}）：${later.data.reason}`)}</p>`).join("")}</article>`).join("") || nothing("尚未记录")}
+        ${decisions.filter(later => later.data.about === item.id).map(later => `<p class="inv-later">${esc(`${word("decision", later.data.kind)}（${day(later.at, zone())}）：${later.data.reason}${later.data.cause ? `\n主要原因：${word("cause", later.data.cause)}` : ""}${later.data.lesson ? `\n经验：${later.data.lesson}` : ""}`)}</p>`).join("")}</article>`).join("") || nothing("尚未记录")}
       ${heading("报告")}
       ${current("report").reverse().map(item => `<div class="inv-item inv-line"><span><strong>${esc(item.data.title)}</strong><br><small>截至 ${esc(item.data.asOf)} · 引用 ${item.data.materials.length} 份材料</small></span>
-        ${item.data.material && readable(item.data.material) && item.data.materials.every(id => readable(id)) ? button("查看", "inv-material", item.data.material) : '<span class="muted">引用的材料已撤回，报告已锁定</span>'}${menu(item)}</div>`).join("")
+        ${item.data.material && readable(item.data.material) && item.data.materials.every(id => readable(id)) ? button("查看", "inv-material", item.data.material) : `<span class="muted">${item.data.materials.every(material) ? "引用的材料已撤回，报告已锁定" : reviews.unseen}</span>`}${menu(item)}</div>`).join("")
         || nothing("还没有报告。报告可在 Mac 的复盘里生成，再存回项目。")}
       <p class="muted">可在 Mac 上生成建议。</p>`;
   }
@@ -625,6 +637,7 @@ globalThis.createInvestment = host => {
       const items = current(kind.slice(0, -2));
       return items.length ? `<fieldset data-field="${name}"><legend>${esc(title)}</legend>${items.map(item => `<label class="inv-flag"><input type="checkbox" data-many="${name}" value="${esc(item.id)}"${value?.includes(item.id) ? " checked" : ""}><span>${esc(label(key(item)))}</span></label>`).join("")}</fieldset>` : "";
     }
+    if (kind.endsWith("#")) return wrap(select(name, [["", "不填"], ...current(kind.slice(0, -1)).map(item => [item.id, label(key(item))])], value));
     if (kind === "metric*") return wrap(select(name, current("metric").map(item => [item.id, item.data.name]), value));
     if (kind === "period*") return periodControl(value);
     if (kind === "rule") return ruleControl(draft);
@@ -779,19 +792,19 @@ globalThis.createInvestment = host => {
     if (typeof value === "object") return Object.values(value).join(" ");
     if (typeof value === "boolean") return value ? "是" : "否";
     if (name === "owner") return person(value);
-    if (["metric", "signal", "material"].includes(name)) return label(`${name}:${value}`);
+    if (["metric", "signal", "material", "memo", "option"].includes(name)) return label(`${name}:${value}`);
     if (name === "about") return label("decision:" + value);
     return String(value);
   }
 
   // Fields that no form offers, but the history shows.
   const fixed = { decision: { kind: "decision" }, suggestion: { state: "proposed" }, link: { relation: "relation" } };
-  const groupOf = (type, name) => fixed[type]?.[name] ?? forms[type]?.find(entry => entry[0] === name)?.[2].replace(/[?*]|\[\]/g, "");
+  const groupOf = (type, name) => fixed[type]?.[name] ?? forms[type]?.find(entry => entry[0] === name)?.[2].replace(/[?*#]|\[\]/g, "");
 
   function suggested(proposal, hidden) {
     if (proposal.type === "thesis") return `新判断：${proposal.statement}`;
     if (proposal.type === "promise") return `管理层承诺：${proposal.topic}，${proposal.statement}`;
-    if (proposal.type === "observation") return `数值：${label("metric:" + proposal.metric)} ${periodName(proposal.period)} ${hidden ? "材料已撤回" : amount(proposal.value, record("metric", proposal.metric))}`;
+    if (proposal.type === "observation") return `数值：${label("metric:" + proposal.metric)} ${periodName(proposal.period)} ${hidden ? reviews.gone() : amount(proposal.value, record("metric", proposal.metric))}`;
     return `${word("relation", proposal.relation)}判断`;
   }
 
@@ -800,7 +813,7 @@ globalThis.createInvestment = host => {
     || item.type === "finding" && name === "text" && sealed(item);
 
   function describe(type, name, value, data) {
-    const special = value === undefined || value === null ? null : analysis.describe(type, name, value, data);
+    const special = value === undefined || value === null ? null : reviews.describe(type, name, value, data) ?? analysis.describe(type, name, value, data);
     if (special !== null) return special;
     const group = groupOf(type, name);
     return typeof value === "string" && words[group]?.[value] ? words[group][value] : shown(name, value);
@@ -810,12 +823,12 @@ globalThis.createInvestment = host => {
     if (!latest.data) return '<p class="warning">这条记录已在别处删除。</p>';
     const names = forms[type].map(entry => entry[0]).filter(name => JSON.stringify(latest.data[name]) !== JSON.stringify(mine[name]));
     return `<div class="inv-scroll"><table><caption>${esc(person(latest.author))} 于 ${esc(moment(latest.at))} 保存了另一版</caption><thead><tr><th>内容</th><th>对方的版本</th><th>你的版本</th></tr></thead><tbody>
-      ${names.map(name => `<tr><th scope="row">${esc(forms[type].find(entry => entry[0] === name)[1] || "条件公式")}</th><td>${esc(hides(latest, name) ? "材料已撤回" : describe(type, name, latest.data[name]))}</td><td>${esc(describe(type, name, mine[name]))}</td></tr>`).join("")}</tbody></table></div>`;
+      ${names.map(name => `<tr><th scope="row">${esc(forms[type].find(entry => entry[0] === name)[1] || "条件公式")}</th><td>${esc(hides(latest, name) ? reviews.gone() : describe(type, name, latest.data[name]))}</td><td>${esc(describe(type, name, mine[name]))}</td></tr>`).join("")}</tbody></table></div>`;
   }
 
-  const permissions = (model, exported) => `<fieldset><legend>授权</legend>
+  const permissions = (model, exported, viewers) => `<fieldset><legend>授权</legend>
     <label>模型处理${select("model", Object.entries(words.model), model)}</label>
-    <label class="inv-flag"><input type="checkbox" name="export"${exported ? " checked" : ""}><span>允许导出正文</span></label></fieldset>`;
+    <label class="inv-flag"><input type="checkbox" name="export"${exported ? " checked" : ""}><span>允许导出正文</span></label></fieldset>${reviews.audience(viewers)}`;
   const defaultModel = info => host.capabilities().service === "team" && info.kind === "enterprise" ? "none" : "external";
   const consent = info => info.kind === "enterprise" && host.capabilities().service === "team"
     ? "项目的全部参与人都能看到这一版，以后加入的人也能看到。你离开团队后，材料仍会保留，由项目负责人撤回。私人批注不会带入。"
@@ -1058,7 +1071,7 @@ globalThis.createInvestment = host => {
         ${older ? '<p class="warning">项目里有这份资料较早的版本。这次会作为另一份材料放入，原来的引用不变。</p>' : ""}${permissions(defaultModel(project.info), false)}`}`, "加入", () => {
       const purpose = input("purpose"), changes = [], materialID = known ?? newID("m");
       const payload = { id: project.id };
-      if (!known) payload.material = { id: materialID, ...origin, model: input("model"), export: Boolean(field("export")?.checked) };
+      if (!known) payload.material = { id: materialID, ...origin, model: input("model"), export: Boolean(field("export")?.checked), ...reviews.viewers() };
       if (purpose !== "background") {
         let target = input("target-" + purpose);
         const evidence = { material: materialID, position, nature: input("nature") };
@@ -1156,15 +1169,15 @@ globalThis.createInvestment = host => {
       <label>发布日期<input type="date" name="published"></label><p>会标明「手工摘录，尚未核对原文」。${esc(consent(project.info))}</p>${permissions(defaultModel(project.info), false)}`, "加入", () => {
       form.id ??= newID("m");
       const material = { id: form.id, kind: "manual", title: input("title"), text: field("text").value, origin: input("origin"), published: input("published"),
-        model: input("model"), export: Boolean(field("export").checked) };
+        model: input("model"), export: Boolean(field("export").checked), ...reviews.viewers() };
       perform(async () => { await send("material_add", { id: project.id, material }); done("已加入。"); await refresh(); });
     });
   }
 
   function permission(id) {
     const item = project.materials.find(entry => entry.id === id);
-    dialog("材料授权", `<p>${esc(item.title)}</p>${permissions(item.model, item.export)}<small>一次用到多份材料时，按最严的一档执行。</small>`, "保存", () => perform(async () => {
-      await send("material_save", { id: project.id, material: id, model: input("model"), export: field("export").checked });
+    dialog("材料授权", `<p>${esc(item.title)}</p>${permissions(item.model, item.export, item.viewers)}<small>一次用到多份材料时，按最严的一档执行。</small>`, "保存", () => perform(async () => {
+      await send("material_save", { id: project.id, material: id, model: input("model"), export: field("export").checked, ...reviews.viewers() });
       done("已保存。");
       await refresh();
     }));
@@ -1277,7 +1290,7 @@ globalThis.createInvestment = host => {
       const names = [...new Set([...Object.keys(before?.data ?? {}), ...Object.keys(item.data ?? {})])].filter(field => !["snapshot", "result", "device", "lease"].includes(field) && JSON.stringify(before?.data?.[field]) !== JSON.stringify(item.data?.[field]));
       const lines = !item.data ? ["已删除"] : item.type === "signal" ? [word("standing", item.data.standing)] : names.map(field => {
         const title = forms[item.type]?.find(entry => entry[0] === field)?.[1] || fieldNames[field] || field;
-        if (hides(item, field)) return `${title}：材料已撤回`;
+        if (hides(item, field)) return `${title}：${reviews.gone()}`;
         const text = version => field === "proposal" && version.data[field] ? suggested(version.data[field], !readable(version.data.material)) : describe(item.type, field, version.data[field], version.data);
         return before?.data ? `${title}：${text(before)} → ${text(item)}` : `${title}：${text(item)}`;
       });
@@ -1292,12 +1305,12 @@ globalThis.createInvestment = host => {
     modal("当时的依据", `<p>保存这个决定时的版本。之后的修改不会改变这里的内容。</p>${["thesis", "condition", "observation", "task", "option"].map(type => {
       const items = rows.filter(item => item.type === type);
       return items.length ? `<h3>${types[type]}</h3><ul class="inv-brief">${items.map(item => {
-        const latest = versions(type, item.id).at(-1), text = type === "observation" ? `${periodName(item.data.period)}　${label("metric:" + item.data.metric)}　${locked(item) ? "材料已撤回" : figure(item)}` : item.data.statement ?? item.data.text ?? item.data.question ?? item.data.name;
+        const latest = versions(type, item.id).at(-1), text = type === "observation" ? `${periodName(item.data.period)}　${label("metric:" + item.data.metric)}　${locked(item) ? reviews.gone() : figure(item)}` : item.data.statement ?? item.data.text ?? item.data.question ?? item.data.name;
         return `<li>${esc(text)}${type === "thesis" ? `（${word("status", item.data.status)}）` : ""}${latest.rev !== item.rev ? ' <span class="muted">后来改过</span>' : ""}</li>`;
       }).join("")}</ul>` : "";
     }).join("")}<h3>材料</h3><ul class="inv-brief">${files.map(([name]) => {
       const item = project.materials.find(entry => entry.id === name);
-      return `<li>${esc(item?.title ?? "材料")}${item?.withdrawn ? "（已撤回）" : ""}</li>`;
+      return `<li>${esc(item?.title ?? reviews.unseen)}${item?.withdrawn ? "（已撤回）" : ""}</li>`;
     }).join("") || "<li>没有材料</li>"}</ul>`);
   }
 
@@ -1422,7 +1435,7 @@ globalThis.createInvestment = host => {
         done();
       }
     })[action]?.();
-    analysis.actions[action]?.(value);
+    (analysis.actions[action] ?? reviews.actions[action])?.(value);
     return true;
   }
 
@@ -1487,7 +1500,13 @@ globalThis.createInvestment = host => {
     }));
   }
 
+  const reviews = globalThis.createInvestmentReviews({
+    $, esc, button, select, field, input, heading, nothing, chip, add, word, words, types, fieldNames, reasons, forms, newID, record, current, versions, person, label, key,
+    editable, periodName, positionText, moment, readable, quoteLink, perform, send, post, done, refresh, dialog, modal, notify, edit, showMaterial, download: host.download, me,
+    capabilities: host.capabilities, figures: item => analysis.figures(item), project: () => project, past: () => past
+  });
   const analysis = globalThis.createInvestmentAnalysis({
+    gone: reviews.gone,
     $, esc, button, select, control, field, input, heading, nothing, chip, menu, add, word, words, types, fieldNames, reasons, forms, requiredChoices,
     newID, record, current, versions, sealed, person, amount, figure, label, key, editable, periodName, positionText, moment, evidenceList, readable, locked, perform, send, post, done,
     refresh, dialog, notify, collect, edit, showMaterial, coreQuestions, loadList, link: host.link, offline: host.offline, project: () => project, past: () => past, list: () => list

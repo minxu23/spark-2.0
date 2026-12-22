@@ -8,7 +8,7 @@ const { parseHTML } = require("linkedom");
 
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 const code = fs.readFileSync(path.join(__dirname, "subscription.js"), "utf8");
-const research = ["investment-analysis.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
+const research = ["investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
 
 const execution = actions => ({ location: "team", waitReason: "", actions: ["status", ...actions] });
 const freeTerms = { result: "private", paidModel: false, modelCost: 0, audioUploadBytes: 0 };
@@ -3179,6 +3179,141 @@ test("研究项目：材料撤回后，历史和表单都不再显示数值，�
   await app.click("inv-tab", "metrics");
   await app.click("inv-edit", "observation:o1");
   assert.equal(app.document.querySelector('#inv-form [name="value"]').value, "");
+});
+
+// Reviews and committee memos
+
+const reviewing = { ...researcher, investment: { ...researcher.investment, analysis: true, review: true } };
+const noted = (type, id, data, author = "m1", rev = 1, seq = 5) => ({ type, id, rev, at: 1797926400, author, seq, data });
+const sampleRound = noted("round", "r1", { question: "风险能不能<b>承受</b>？", materials: ["x9"], due: "2026-12-30", timezone: "Asia/Shanghai",
+  reviewers: [{ member: "m1", role: "finance" }, { member: "m2", role: "risk" }] });
+const objection = noted("opinion", "o2", { round: "r1", state: "submitted", role: "risk", stance: "oppose",
+  points: [{ kind: "failure", text: "订单可能不来。\n产线会<i>闲置</i>。", evidence: ["e1"] }, { kind: "question", text: "补贴能到位吗？" }] }, "m2");
+const cited = noted("evidence", "e1", { material: "m1", position: { section: "body", paragraph: 0 }, nature: "disclosed" });
+const sealedState = { r1: { state: "sealed", submitted: 1, total: 2 } };
+const reviewProject = (more = {}) => ({ ...sampleProject([sampleRound, cited]), today: "2026-12-22", view: "v1", restricted: false, reviews: sealedState, memos: {},
+  members: [{ member: "m1", name: "", access: "lead", duties: [], active: true }, { member: "m2", name: "周明", access: "edit", duties: [], active: true }],
+  materials: [{ id: "m1", owner: "m1", title: "公告", kind: "document", withdrawn: 0, readable: true, added: 1797926400, model: "none", export: false, published: "", origin: "" }], ...more });
+async function reviewPage(answer = () => null) {
+  const app = page(fixture(), (op, body) => op === "capabilities" ? reviewing : answer(op, body)
+    ?? (op === "investment_list" ? { items: body.state === "archived" ? [] : [sampleProject().project], next: null } : op === "investment_get" ? reviewProject()
+      : op === "investment_write" ? { id: "p1", rev: 3, records: [], signals: [] } : null));
+  await app.connect();
+  await app.click("view", "research");
+  return app;
+}
+const sentChange = app => app.calls.filter(call => call.operation === "investment_write").at(-1).body.changes[0];
+
+test("评审：开启前只显示人数，可以先存草稿再提交", async () => {
+  const app = await reviewPage();
+  await app.click("inv-open", "p1");
+  await app.click("inv-tab", "review");
+  assert.match(content(app), /已提交 1 \/ 2/);
+  assert.match(content(app), /存在你无权查看的材料/);
+  assert.equal(app.$("main-list").querySelector("b"), null);
+  await app.click("inv-opinion", "r1");
+  const form = app.$("inv-form"), box = (name, value) => { form.querySelector(name).value = value; };
+  box('[data-part="text"]', "回报太低");
+  await app.fire(form, "submit");
+  assert.match(app.$("dialog").textContent, /请选择结论/);
+  await app.fire(form.querySelector('button[value="draft"]'), "click");
+  await app.fire(form, "submit");
+  assert.deepEqual(sentChange(app).data, { round: "r1", state: "draft", role: "finance", points: [{ kind: "reason", text: "回报太低" }] });
+  assert.equal(app.$("dialog").open, false);
+  await app.click("inv-opinion", "r1");
+  const again = app.$("inv-form");
+  again.querySelector('[data-part="text"]').value = "回报太低";
+  again.querySelector('[name="stance"]').value = "oppose";
+  await app.fire(again, "submit");
+  assert.equal(sentChange(app).data.state, "submitted");
+  assert.equal(sentChange(app).data.stance, "oppose");
+});
+
+test("评审：开启后显示统计和意见，回应必须引用证据", async () => {
+  const tally = { people: 2, models: 1, stances: { support: [1, 0], conditional: [0, 0], oppose: [1, 1], undecided: [0, 0] }, evidence: 1, sources: 1 };
+  const model = noted("opinion", "o3", { round: "r1", state: "submitted", role: "technology", stance: "oppose", model: "模拟模型", materials: ["gone"], points: [{ kind: "failure", text: "机密 38.66" }] });
+  const app = await reviewPage(op => op === "investment_get" ? { ...reviewProject({ reviews: { r1: { state: "open", submitted: 2, total: 2, tally } } }), records: [sampleRound, cited, objection, model] } : null);
+  await app.click("inv-open", "p1");
+  await app.click("inv-tab", "review");
+  assert.match(content(app), /评审人 2 \/ 2 支持 1 反对 1/);
+  assert.match(content(app), /模型 1 反对 1/);
+  assert.match(content(app), /产线会<i>闲置<\/i>/);
+  assert.doesNotMatch(content(app), /38\.66/);
+  await app.click("inv-reply", "o2|1");
+  app.document.querySelector('#inv-form [name="text"]').value = "已有批文";
+  await app.fire(app.$("inv-form"), "submit");
+  assert.match(app.$("dialog").textContent, /至少一条证据/);
+  app.document.querySelector("#inv-form [data-cite]").checked = true;
+  await app.fire(app.$("inv-form"), "submit");
+  assert.deepEqual(sentChange(app).data, { round: "r1", state: "submitted", to: "o2", point: 1, reply: "accept", points: [{ kind: "reason", text: "已有批文", evidence: ["e1"] }] });
+  await app.click("inv-history", "");
+  assert.doesNotMatch(app.$("dialog").textContent, /38\.66|object Object|undefined/);
+});
+
+test("投委会材料：逐字列出反对意见，并说明和上一版的差异", async () => {
+  const option = noted("option", "a1", { name: "一次建成", risks: "产能闲置" });
+  const memo = noted("memo", "b1", { title: "第二版", request: "批准投入", option: "a1", summary: "各方基本支持。", snapshot: { records: [], materials: [] } });
+  const parts = { options: [["option", "a1", 1]], valuations: [], assumptions: [], prerequisites: [], gaps: [], dissent: [["opinion", "o2", 1]], replies: [], waiting: [],
+    changes: { previous: "b0", fields: ["request"], records: [["option", "a1", 0, 1]], added: ["m1"], removed: ["x9"] } };
+  const app = await reviewPage(op => op === "investment_get" ? { ...reviewProject({ memos: { b1: parts } }), records: [sampleRound, cited, objection, option, memo] } : null);
+  await app.click("inv-open", "p1");
+  await app.click("inv-tab", "review");
+  await app.click("inv-memo", "b1");
+  const text = app.$("dialog").textContent;
+  assert.match(text, /订单可能不来。\n产线会<i>闲置<\/i>。/);
+  assert.match(text, /【建议】一次建成/);
+  assert.match(text, /改写了：决策请求/);
+  assert.match(text, /不再包含材料：存在你无权查看的材料/);
+  assert.equal(app.$("dialog").querySelector("i"), null);
+});
+
+test("能看到的内容变化后，旧版本全部重新读取", async () => {
+  let reset = false;
+  const app = await reviewPage((op, body) => op !== "investment_get" ? null : !reset ? { ...reviewProject(), records: [sampleRound, cited, objection] }
+    : { ...reviewProject({ view: "v2", restricted: true, materials: [], reset: true }), records: [sampleRound] });
+  await app.click("inv-open", "p1");
+  reset = true;
+  await app.click("inv-seen");
+  await app.click("inv-tab", "review");
+  await app.click("inv-opinion", "r1");
+  app.document.querySelector('#inv-form [data-part="text"]').value = "意见";
+  await app.fire(app.$("inv-form").querySelector('button[value="draft"]'), "click");
+  await app.fire(app.$("inv-form"), "submit");
+  assert.equal(app.calls.filter(call => call.operation === "investment_get").at(-1).body.view, "v1");
+  await app.click("inv-history", "");
+  assert.doesNotMatch(app.$("dialog").textContent, /订单可能不来|公告/);
+  assert.match(content(app), /存在你无权查看的材料/);
+});
+
+test("材料可以只让部分参与人看到，旧版服务不发送这一项", async () => {
+  const app = await reviewPage(op => op === "investment_material_save" ? {} : null);
+  await app.click("inv-open", "p1");
+  await app.click("inv-tab", "judgement");
+  await app.click("inv-permission", "m1");
+  app.document.querySelector('#inv-form [name="limited"]').checked = true;
+  app.document.querySelector('#inv-form [data-viewer="m2"]').checked = true;
+  await app.fire(app.$("inv-form"), "submit");
+  assert.deepEqual(app.calls.find(call => call.operation === "investment_material_save").body.viewers, ["m1", "m2"]);
+  const old = researchPage(op => op === "investment_get" ? { ...sampleProject(), materials: reviewProject().materials } : op === "investment_material_save" ? {} : null);
+  await old.connect();
+  await old.click("view", "research");
+  await old.click("inv-open", "p1");
+  assert.equal(old.document.querySelector('[data-action="inv-tab"][data-value="review"]'), null);
+  await old.click("inv-tab", "judgement");
+  await old.click("inv-permission", "m1");
+  await old.fire(old.$("inv-form"), "submit");
+  assert.ok(!("viewers" in old.calls.find(call => call.operation === "investment_material_save").body));
+  assert.ok(old.calls.filter(call => call.operation === "investment_get").every(call => !("view" in call.body)));
+});
+
+test("跨项目复盘按原因归类", async () => {
+  const record = (cause, reason) => noted("decision", "d-" + reason, { kind: "outcome", reason, ...(cause ? { cause, lesson: "先看<b>订单</b>" } : {}) });
+  const app = await reviewPage(op => op === "investment_lessons" ? { next: null, items: [{ id: "p1", name: "封装产线", kind: "enterprise", state: "active", timezone: "Asia/Shanghai",
+    found: [{ record: record("external", "订单没来"), about: "等订单" }, { record: record("", "符合预想"), about: "" }] }] } : null);
+  await app.click("inv-lessons");
+  const text = app.$("dialog").textContent;
+  assert.match(text, /外部变化　1[\s\S]*等订单[\s\S]*订单没来[\s\S]*没有写明原因　1/);
+  assert.equal(app.$("dialog").querySelector("b"), null);
 });
 
 const analysed = { ...researcher, investment: { ...researcher.investment, analysis: true } };

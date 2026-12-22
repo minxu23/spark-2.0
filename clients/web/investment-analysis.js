@@ -141,7 +141,7 @@ globalThis.createInvestmentAnalysis = page => {
     const [code, key = ""] = text.split(":"), name = key && inputName(key, method);
     return {
       missing: `缺少${name}，没有当作零。`, undisclosed: `${name}引用的数值未披露。`, incomparable: `${name}引用的数值不可比。`, absent: `${name}引用的数值缺失。`,
-      unconfirmed: `${name}引用的数值还没有确认。`, withdrawn: `${name}引用的材料已撤回。`, irr_none: "现金流没有由负转正或由正转负，算不出内部收益率。",
+      unconfirmed: `${name}引用的数值还没有确认。`, withdrawn: `${name}引用的材料已撤回，或你无权查看。`, irr_none: "现金流没有由负转正或由正转负，算不出内部收益率。",
       irr_range: "内部收益率不在 −90% 到 1000% 之间，没有给出。", irr_multiple: "现金流不止一次变号，有多个内部收益率，不能只看其中一个。",
       not_recovered: `${key === "payback" ? "" : "折现后"}在预测期内没有收回投入。`, growth_too_high: "永续增长率不低于折现率，终值没有意义。",
       terminal_not_positive: "末年数值不是正数，不能用来推算终值。", base_not_positive: "基数不是正数，这种倍数不适用。",
@@ -245,7 +245,7 @@ globalThis.createInvestmentAnalysis = page => {
     return heading("估值计算", actions) + (page.current("calculation").reverse().map(entry => {
       const closed = sealed(entry), old = data.outdated.includes(entry.id), { name, method, unit, currency, option, note } = entry.data;
       return `<article class="inv-item"><div class="inv-line"><strong>${esc(name)}</strong><span class="muted">${esc([word("method", method), unit, currency, option && page.label("option:" + option)].filter(Boolean).join(" · "))}</span>${menu(entry)}</div>
-        ${closed ? nothing("材料已撤回，用到它的结果不再显示。") : renderResult(entry.data)}
+        ${closed ? nothing(`${page.gone()}，用到它的结果不再显示。`) : renderResult(entry.data)}
         ${closed || old ? `<div class="inv-line"><span class="inv-alert">${closed ? "可以改用其他数值后重新计算。" : "引用的数值或计算方法后来有变化，上面是当时的结果。"}</span>${page.editable() ? button("重新计算", "inv-recalculate", entry.id, "inv-small") : ""}</div>` : ""}
         ${note ? `<p class="inv-prose">${esc(note)}</p>` : ""}</article>`;
     }).join("") || nothing("可以算净现值、内部收益率、现金流折现和可比倍数。只用填写或引用的数值，缺一项就说明缺什么，不当作零。"));
@@ -276,7 +276,7 @@ globalThis.createInvestmentAnalysis = page => {
           const group = found.filter(finding => finding.data.kind === kind);
           return group.length ? `<h3>${name}</h3><ul class="inv-brief">${group.map(finding => {
             const { material, position, text, used } = finding.data, open = !page.sealed(finding);
-            return `<li>${open ? esc(text) : '<span class="muted">材料已撤回</span>'}${open && material ? ` ${button(page.label("material:" + material), "inv-finding", finding.id, "inv-link")}<span class="muted">${esc(page.positionText(position))}</span>` : ""}${used ? ' <span class="muted">已采用</span>' : ""}</li>`;
+            return `<li>${open ? esc(text) : `<span class="muted">${page.gone()}</span>`}${open && material ? ` ${button(page.label("material:" + material), "inv-finding", finding.id, "inv-link")}<span class="muted">${esc(page.positionText(position))}</span>` : ""}${used ? ' <span class="muted">已采用</span>' : ""}</li>`;
           }).join("")}</ul>` : "";
         }).join("")}
         ${found.length ? '<p class="muted">以上内容由模型整理，引文和数字已和材料逐字核对，推断没有核实。</p>' : ""}</article>`;
@@ -505,5 +505,13 @@ globalThis.createInvestmentAnalysis = page => {
       page.showMaterial(finding.data.material, { evidence: finding });
     }
   };
-  return { actions, brief, companies, describe, feedText, renderInvestigations, renderMetrics, calculationForm, short, starters };
+  /** One valuation as plain text, with every scenario. */
+  function figures({ id, rev, data }) {
+    const head = `${data.name}（${word("method", data.method)}，${data.unit}）`;
+    if (!data.result || page.project().analysis?.sealed.some(entry => entry[0] === id && entry[1] === rev)) return `${head}：${page.gone()}`;
+    return [head, ...data.result.cases.map(entry => [entry.name, [...Object.keys(results).filter(key => entry.values[key] !== undefined).map(key => `${results[key]} ${result(key, entry.values[key], data.unit)}`),
+      ...entry.problems.map(text => problem(text, data.method))].join("；")].filter(Boolean).join("："))].join("\n");
+  }
+
+  return { actions, brief, figures, companies, describe, feedText, renderInvestigations, renderMetrics, calculationForm, short, starters };
 };
