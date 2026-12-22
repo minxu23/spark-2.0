@@ -25,7 +25,6 @@ struct ResearchDesk: View {
     @State private var useCloud = false
     @State private var includeHistory = false
     @State private var scopeError = ""
-    @State private var reportError: String?
     private var current: ReviewTurn? { jobs.turns.first { $0.id == jobs.activeTurn } }
     private var reportUsesAnswer: Bool {
         let sources = Set(jobs.sources.map(\.id))
@@ -37,10 +36,10 @@ struct ResearchDesk: View {
     @State private var related=[PeriodicReview.Related]()
     @State private var organizing=false
     @State private var followUp=false
-    @State private var pending = false
-    @State private var failure = ""
-    @State private var step = ""
-    @State private var work:Task<Void,Never>?
+    private var review: ReviewRun { jobs.review }
+    private var pending: Bool { review.pending }
+    private var step: String { review.step }
+    private var failure: String { review.failure }
 
     @Environment(ReaderPreferences.self) private var prefs
     @State private var settings = false
@@ -93,10 +92,19 @@ struct ResearchDesk: View {
                     HStack {
                         ProgressView().controlSize(.small)
                         Text(step)
-                        Button("停止") { work?.cancel() }
+                        Button("停止") { review.stop() }
                     }
                 }
-                if let reportError {
+                if let draft = review.drafts.first, !pending {
+                    HStack {
+                        Text(review.drafts.count == 1 ? "报告草稿已生成。" : "已生成 \(review.drafts.count) 份报告草稿。")
+                        Button("打开草稿") {
+                            review.drafts.removeFirst()
+                            openReport(draft.text, target: draft.target)
+                        }.accessibilityIdentifier("review.report.ready")
+                    }.font(.callout).padding(.top,10)
+                }
+                if let reportError = review.reportError {
                     Text(reportError).font(.callout).foregroundStyle(.red)
                         .frame(maxWidth:.infinity,alignment:.leading).padding(.top,10)
                         .accessibilityIdentifier("review.report.error")
@@ -112,9 +120,11 @@ struct ResearchDesk: View {
                                   }, showOrganization: { organizing = true })
                 }.id(page)
             }.padding(.horizontal,layout.margin).frame(maxWidth:1320).frame(maxWidth:.infinity)
-        }.onDisappear { work?.cancel() }
-        .onChange(of: page) { reportError = nil }
-        .onChange(of: workspace.selection) { reportError = nil }
+        }
+        .onAppear { review.visible = true }
+        .onDisappear { review.visible = false }
+        .onChange(of: page) { review.reportError = nil }
+        .onChange(of: workspace.selection) { review.reportError = nil }
         .sheet(isPresented:$organizing){OrganizationSheet(ws:workspace,jobs:jobs)}
         .sheet(item:$scopePresentation) { presentation in
             scopeSheet(presentation)
@@ -175,7 +185,7 @@ struct ResearchDesk: View {
                 if pending {
                     ProgressView().controlSize(.small)
                     if step != "生成报告草稿" {
-                        Button("停止"){work?.cancel()}
+                        Button("停止"){review.stop()}
                     }
                 } else {
                     Button("找资料"){run(false)}.buttonStyle(.plain).foregroundStyle(prefs.accent).disabled(emptyQuestion).fixedSize()
@@ -310,7 +320,7 @@ struct ResearchDesk: View {
     }
     private func makeReport(target:Article?=nil, usingAnswer: Bool? = nil) {
         guard let library = workspace.local else {
-            reportError = "请打开本机资料库后重试。"
+            review.reportError = "请打开本机资料库后重试。"
             return
         }
         let articles = workspace.articles
@@ -318,7 +328,7 @@ struct ResearchDesk: View {
         if target != nil {
             guard let currentTarget, currentTarget.kind == "报告", currentTarget.documents.count == 1,
                   ReviewPermission.forArticle(currentTarget, localLibrary: true) != .readOnly else {
-                reportError = "这份报告无法追加选材。请重新打开一份可编辑的单文件报告。"
+                review.reportError = "这份报告无法追加选材。请重新打开一份可编辑的单文件报告。"
                 return
             }
         }
@@ -327,7 +337,7 @@ struct ResearchDesk: View {
         do {
             let chosen = try Self.reportMaterials(ids: ids, in: articles, excluding: currentTarget?.id)
             let path = currentTarget?.documents.first?.path ?? LibraryWriter.path(library,kind:"报告",title:"复盘")
-            reportError = nil
+            review.reportError = nil
             let draft = ReviewReport.draft(chosen, workspace: workspace, turn: fromAnswer ? current : nil, path: path)
             let model = jobs.target(.report)
             if model.model.isEmpty {
@@ -336,34 +346,36 @@ struct ResearchDesk: View {
             }
             let snapshot = reportSnapshot(ids: chosen.map(\.id), target: currentTarget)
             guard let snapshot else {
-                reportError = "资料库或选材已变化，请重新生成报告。"
+                review.reportError = "资料库或选材已变化，请重新生成报告。"
                 return
             }
             guard snapshot.targets.isConfigured else {
-                reportError = "请检查报告模型和服务地址。"
+                review.reportError = "请检查报告模型和服务地址。"
                 return
             }
             guard !snapshot.targets.usesCloud || snapshot.canSend else {
-                reportError = "云端报告需要 1 至 8 篇允许发送的资料，请调整选材后重试。"
+                review.reportError = "云端报告需要 1 至 8 篇允许发送的资料，请调整选材后重试。"
                 return
             }
             let presentation = ReportPresentation(snapshot: snapshot, target: currentTarget, draft: draft)
             if snapshot.targets.usesCloud { reportPresentation = presentation }
             else { generateReport(presentation) }
         } catch {
-            reportError = fromAnswer
+            review.reportError = fromAnswer
                 ? "回答没有可用的报告选材。请重新提问，或从书架另选资料后点「整理成报告」。"
                 : error.localizedDescription
         }
     }
 
     private func openReport(_ draft: String, target: Article?) {
+        // The target may have changed while the draft was waiting.
+        let target = target.flatMap { target in workspace.articles.first { $0.id == target.id } }
         jobs.reportTarget = target
         jobs.report = draft
         workspace.tools(target == nil ? "收录" : "编辑")
     }
 
-    private func reportSnapshot(ids: [String], target: Article?) -> ReviewScope.Confirmation? {
+    private func reportSnapshot(ids: [String], target: Article?, approved: Set<String>? = nil) -> ReviewScope.Confirmation? {
         guard let library = workspace.local,
               (try? LibraryLocation(library.location.folder)) == library.location,
               let chosen = try? Self.reportMaterials(ids: ids, in: workspace.articles, excluding: target?.id),
@@ -374,7 +386,8 @@ struct ResearchDesk: View {
                   current.documents.first?.path == target.documents.first?.path,
                   ReviewPermission.forArticle(current, localLibrary: true) != .readOnly else { return nil }
         }
-        return .init(generation: library.generation, selection: workspace.selection,
+        return .init(generation: library.generation,
+                     selection: ReviewScope.selection(workspace.selection, approved: approved, ids: Set(ids)),
                      materials: chosen.map { .init($0, localLibrary: true, excerpts: workspace.extracts($0)) },
                      targets: .init(planner: nil, response: jobs.target(.report)),
                      question: ReviewReport.modelPrompt, previous: nil, history: "", approvedIDs: Set(ids))
@@ -402,13 +415,10 @@ struct ResearchDesk: View {
         guard !pending else { return }
         let approval = presentation.snapshot
         let ids = approval.materials.map(\.id)
-        pending = true
-        step = "生成报告草稿"
-        work = Task {
-            defer { pending = false; work = nil }
+        review.start("生成报告草稿") {
             do {
                 let current: @MainActor () -> ReviewScope.Confirmation? = {
-                    reportSnapshot(ids: ids, target: presentation.target)
+                    reportSnapshot(ids: ids, target: presentation.target, approved: approval.selection)
                 }
                 let request: @MainActor () async throws -> String = {
                     try await approval.targets.response.ask(approval.question,
@@ -424,12 +434,14 @@ struct ResearchDesk: View {
                 }
                 try Task.checkCancellation()
                 guard current() == approval else { throw LibraryIssue.changed }
-                let target = presentation.target.flatMap { target in workspace.articles.first { $0.id == target.id } }
-                openReport(generated + "\n\n## 研究资料\n" + ReviewReport.modelSources(approval.materials)
-                           + "\n\n" + presentation.draft, target: target)
+                let text = generated + "\n\n## 研究资料\n" + ReviewReport.modelSources(approval.materials)
+                    + "\n\n" + presentation.draft
+                // Don't open an editor over whatever the user is reading now.
+                if review.visible { openReport(text, target: presentation.target) }
+                else { review.drafts.append(.init(text: text, target: presentation.target)) }
             } catch {
                 if !Task.isCancelled {
-                    reportError = error is LibraryIssue
+                    review.reportError = error is LibraryIssue
                         ? "选材、权限或模型已变化，请重新生成报告。"
                         : ((error as? LibraryWriter.Failure)?.errorDescription ?? "报告生成失败，请检查报告模型和服务连接。")
                 }
@@ -450,14 +462,16 @@ struct ResearchDesk: View {
         return chosen
     }
 
-    private func snapshot(ids: Set<String>, attachHistory: Bool, deepResearch: Bool) -> ReviewScope.Confirmation? {
+    private func snapshot(ids: Set<String>, attachHistory: Bool, deepResearch: Bool,
+                          approved: Set<String>? = nil) -> ReviewScope.Confirmation? {
         guard let generation = workspace.local?.generation else { return nil }
         let selected = items.filter { ids.contains($0.id) }
         guard Set(selected.map(\.id)) == ids else { return nil }
         let previous = attachHistory ? current : nil
         guard let history = ReviewScope.history(from: previous, in: jobs.turns, allowed: ids) else { return nil }
         return ReviewScope.Confirmation(
-            generation: generation, selection: workspace.selection,
+            generation: generation,
+            selection: ReviewScope.selection(workspace.selection, approved: approved, ids: ids),
             materials: selected.map {
                 ReviewScope.Material($0, localLibrary: true, excerpts: workspace.extracts($0))
             }, targets: targets(deepResearch: deepResearch), question: jobs.question.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -570,17 +584,15 @@ struct ResearchDesk: View {
         }
         let discover = discoverLocally && selection == nil && confirmation == nil
         guard selected.allSatisfy({ ReviewPermission.forArticle($0, localLibrary: true) != .readOnly }) else {
-            failure = "选材中有仅阅读资料，请先移除再复盘。"
+            review.failure = "选材中有仅阅读资料，请先移除再复盘。"
             return
         }
         let parent = confirmation?.previous ?? (confirmation == nil && model && followUp ? current?.id : nil)
         let history = confirmation?.history ?? (parent == nil ? "" : current?.context(in: jobs.turns) ?? "")
         let prompt = question + (history.isEmpty ? "" : "\n历史对话（仅供理解问题）\n" + history)
         let ids = Set(selected.map(\.id))
-        pending = true; failure = ""
-        step = "检索资料"
-        work = Task {
-            defer { pending = false; work = nil }
+        review.failure = ""
+        review.start("检索资料") {
             do {
                 let result: (String,[Article])
                 var paragraphs=[String:Int]()
@@ -594,7 +606,7 @@ struct ResearchDesk: View {
                                 guard let library = workspace.local,
                                       (try? LibraryLocation(library.location.folder)) == library.location else { return nil }
                                 return snapshot(ids: ids, attachHistory: confirmation.previous != nil,
-                                                deepResearch: deepResearch)
+                                                deepResearch: deepResearch, approved: confirmation.selection)
                             } request: {
                                 try await target.ask(question, context: context)
                             }
@@ -608,7 +620,7 @@ struct ResearchDesk: View {
                         discoverLocally: discover, relationIndex: relationIndex, usesCloud: route.usesCloud,
                         deepResearch: deepResearch, plan: { try await send(planner, $0, $1) },
                         discoveries: { reasons = $0 }, evidence: { paragraphs = $0 },
-                        references: { references = $0 }, progress: { step = $0 }) {
+                        references: { references = $0 }, progress: { review.step = $0 }) {
                         try await send(route.response, $0, $1)
                     }
                 } else {
@@ -616,7 +628,7 @@ struct ResearchDesk: View {
                                                                     discover: discover, includeSelection: false, relationIndex: relationIndex)
                     let items = materials.items
                     reasons = materials.reasons
-                    guard !items.isEmpty else { failure = "没有找到相关资料。请更换关键词或调整选材。"; return }
+                    guard !items.isEmpty else { review.failure = "没有找到相关资料。请更换关键词或调整选材。"; return }
                     result = (items.enumerated().map { index, item in
                         let excerpt = item.summary.isEmpty ? String((item.sections.first ?? item.title).prefix(200)) : item.summary
                         return "[\(index + 1)] " + excerpt
@@ -639,8 +651,8 @@ struct ResearchDesk: View {
                 jobs.turns=Array(([turn]+jobs.turns).prefix(30))
             } catch {
                 if !Task.isCancelled {
-                    if error is LibraryIssue { failure = "资料库已更新，请重新提问以核对引用。" }
-                    else { failure = (error as? LibraryWriter.Failure)?.errorDescription ?? (route.usesCloud ? "云端复盘失败，请检查网络、服务和模型配置。" : "本机问答失败，请检查 Ollama 和模型名称。") }
+                    if error is LibraryIssue { review.failure = "资料库已更新，请重新提问以核对引用。" }
+                    else { review.failure = (error as? LibraryWriter.Failure)?.errorDescription ?? (route.usesCloud ? "云端复盘失败，请检查网络、服务和模型配置。" : "本机问答失败，请检查 Ollama 和模型名称。") }
                 }
             }
         }

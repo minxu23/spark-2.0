@@ -18,6 +18,9 @@ import AppKit
         let alert = NSAlert()
         alert.messageText = "本机仍有任务运行"
         alert.informativeText = "退出会暂停任务。已保存的稿件会保留，已译段落可在下次打开时继续。"
+        if Self.jobs.allObjects.contains(where: { $0.review.pending }) {
+            alert.informativeText += "正在进行的复盘会停止，需要重新提问。"
+        }
         alert.addButton(withTitle: "继续运行")
         alert.addButton(withTitle: "暂停并退出")
         return alert.runModal() == .alertSecondButtonReturn
@@ -28,7 +31,7 @@ import AppKit
                           reply: @escaping @MainActor () -> Void) -> NSApplication.TerminateReply {
         if waitingForStop { return .terminateLater }
         if asking { return .terminateCancel }
-        guard currentJobs().contains(where: \.hasServiceWork) else {
+        guard currentJobs().contains(where: { $0.hasServiceWork || $0.review.pending }) else {
             willQuit()
             return .terminateNow
         }
