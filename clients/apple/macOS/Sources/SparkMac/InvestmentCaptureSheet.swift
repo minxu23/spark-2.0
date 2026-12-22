@@ -25,6 +25,7 @@ struct InvestmentCaptureSheet: View {
     @State private var model = InvestmentMaterial.Processing.external
     @State private var export = false
     @State private var creating = false
+    @State private var adding: InvestmentForm.Request?
     @State private var error = ""
     @State private var saving = false
     @Environment(\.dismiss) private var dismiss
@@ -76,6 +77,10 @@ struct InvestmentCaptureSheet: View {
             model = entry?.defaultModel ?? store.defaultModel
         }
         .onChange(of: purpose) { target = "" }
+        .sheet(item: $adding, onDismiss: {
+            // The new judgement is what the passage was picked for.
+            if target.isEmpty, let added = entry?.project.current("thesis"), added.count == 1 { target = added[0].id }
+        }) { InvestmentForm(store: store, project: project, request: $0) }
         .sheet(isPresented: $creating) { InvestmentInfoForm(store: store, entry: nil) { project = $0 } }
     }
 
@@ -162,9 +167,12 @@ struct InvestmentCaptureSheet: View {
                 HStack {
                     Text("引用　" + InvestmentLabel.position(position)).font(.system(size: 12, weight: .medium))
                     Spacer()
-                    Button("换一段") { self.position = nil }.buttonStyle(.link)
+                    Button("换一段") { self.position = nil }.buttonStyle(.link).foregroundStyle(Theme.accent)
                 }
-                Text(quote).lineLimit(8).lineSpacing(3).textSelection(.enabled)
+                if !capture.quote.isEmpty, position["start"] == nil, InvestmentPassage.plain(quote) != InvestmentPassage.plain(capture.quote) {
+                    Text(position["page"] == nil ? "选中的文字不能精确定位，这里引用的是整段。" : "PDF 按整页引用。").font(.caption).foregroundStyle(Theme.gold)
+                }
+                Text(InvestmentPassage.shown(quote)).lineLimit(8).lineSpacing(3).textSelection(.enabled)
             }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.soft, in: .rect(cornerRadius: 8))
         } else {
             VStack(alignment: .leading, spacing: 8) {
@@ -176,7 +184,7 @@ struct InvestmentCaptureSheet: View {
                     Button { position = item.position } label: {
                         HStack(alignment: .firstTextBaseline) {
                             Text(InvestmentLabel.position(item.position)).font(.caption).foregroundStyle(Theme.muted).frame(width: 82, alignment: .leading)
-                            Text(item.text).lineLimit(2).multilineTextAlignment(.leading)
+                            Text(InvestmentPassage.shown(item.text)).lineLimit(2).multilineTextAlignment(.leading)
                         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
@@ -201,7 +209,8 @@ struct InvestmentCaptureSheet: View {
     @ViewBuilder private func targetFields(_ entry: InvestmentStore.Entry) -> some View {
         let records = entry.project
         switch purpose {
-        case .supports, .opposes: choose("判断", records.current("thesis"), records, missing: "项目里还没有判断，请先在项目页新增，或选择「仅作背景」。")
+        case .supports, .opposes: choose("判断", records.current("thesis"), records, missing: "项目里还没有判断。可以现在新增，也可以选择「仅作背景」。")
+            if records.current("thesis").isEmpty { Button("新增判断…") { adding = .init(type: "thesis") } }
         case .condition: choose("条件", records.current("condition").filter { $0.text("kind") != "metric" }, records, missing: "项目里没有计数条件或人工条件。")
         case .task:
             choose("待办", records.current("task").filter { $0.text("state") == "open" }, records, missing: "没有未关闭的待办。")
@@ -371,7 +380,7 @@ struct InvestmentNoticeBar: View {
                 Button("查看") {
                     workspace.research.notice = nil
                     workspace.open(project: notice.project)
-                }.buttonStyle(.link)
+                }.buttonStyle(.link).foregroundStyle(Theme.accent)
                 Spacer()
                 Button("关闭提示", systemImage: "xmark") { workspace.research.notice = nil }.labelStyle(.iconOnly).buttonStyle(.plain)
             }

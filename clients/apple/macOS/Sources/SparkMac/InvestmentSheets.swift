@@ -205,8 +205,10 @@ private struct InvestmentReader: View {
         guard let article = workspace.articles.first(where: { $0.id == id }) else { return }
         dismiss()
         workspace.open(article)
-        if material?.kind != "pdf", let quote = evidence.flatMap({ text.quote($0.data?["position"] ?? .null) }) {
-            workspace.pendingCitation = ReviewExtract(part: part, text: quote)
+        // The reader finds whole paragraphs. A passage inside one isn't a highlight of the person's own.
+        if material?.kind != "pdf", let position = evidence?.data?["position"], position["paragraph"] != nil,
+           let paragraph = text.quote(position.setting("start", nil).setting("end", nil).setting("through", nil)) {
+            workspace.pendingCitation = ReviewExtract(part: part, text: paragraph, target: "evidence")
         }
     }
 }
@@ -249,17 +251,21 @@ private struct InvestmentReviewSheet: View {
                     Text("有一期数据还没有确认。可以先到「指标」里补录，数据齐全后会自动重新计算。").foregroundStyle(Theme.gold)
                 }
                 Theme.rule.frame(height: 1)
-                Picker("处理方式", selection: $target) {
-                    if signal.text("result") == "ready" { Text("确认条件已满足").tag(Self.met) }
-                    ForEach(theses) { Text("复核判断：" + $0.text("statement")).tag($0.id) }
-                    if !entry.project.info.enterprise { Text("只写一条投资日记").tag(Self.diary) }
-                }.secondaryPicker()
+                InvestmentLabelled("处理方式") {
+                    Picker("处理方式", selection: $target) {
+                        if signal.text("result") == "ready" { Text("确认条件已满足").tag(Self.met) }
+                        ForEach(theses) { Text("复核判断：" + $0.text("statement")).tag($0.id) }
+                        if !entry.project.info.enterprise { Text("只写一条投资日记").tag(Self.diary) }
+                    }.secondaryPicker().labelsHidden()
+                }
                 if let thesis = bases[target] {
-                    Picker("判断的状态", selection: $status) {
-                        ForEach(InvestmentSchema.choices("thesis", "status"), id: \.self) {
-                            Text(InvestmentLabel.value("status", $0) + ($0 == thesis.text("status") ? "（保留原判断）" : "")).tag($0)
-                        }
-                    }.secondaryPicker()
+                    InvestmentLabelled("判断的状态") {
+                        Picker("判断的状态", selection: $status) {
+                            ForEach(InvestmentSchema.choices("thesis", "status"), id: \.self) {
+                                Text(InvestmentLabel.value("status", $0) + ($0 == thesis.text("status") ? "（保留原判断）" : "")).tag($0)
+                            }
+                        }.secondaryPicker().labelsHidden()
+                    }
                 }
                 VStack(alignment: .leading, spacing: 5) {
                     Text(target == Self.met ? "确认的依据" : "理由").font(.system(size: 12, weight: .medium))
@@ -435,9 +441,11 @@ struct InvestmentInfoForm: View {
     var body: some View {
         InvestmentFrame(entry == nil ? "新建研究项目" : "项目信息", error: error) {
             if entry == nil {
-                Picker("类型", selection: $kind) {
-                    ForEach(["security", "enterprise"], id: \.self) { Text(InvestmentLabel.value("kind", $0)).tag($0) }
-                }.secondaryPicker().pickerStyle(.segmented)
+                InvestmentLabelled("类型") {
+                    Picker("类型", selection: $kind) {
+                        ForEach(["security", "enterprise"], id: \.self) { Text(InvestmentLabel.value("kind", $0)).tag($0) }
+                    }.secondaryPicker().pickerStyle(.segmented).labelsHidden()
+                }
                 let places = store.places
                 if places.count > 1 {
                     InvestmentLabelled("保存在") {

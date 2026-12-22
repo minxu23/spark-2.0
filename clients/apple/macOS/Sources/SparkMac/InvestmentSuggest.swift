@@ -278,7 +278,7 @@ struct InvestmentSuggestions: View {
                         Text(project.label(item)).fontWeight(.medium).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     }
                     if let quote = context.store.quote(context.entry.id, item) {
-                        Button { context.present(.quote(item)) } label: { Text("「" + quote + "」").lineLimit(4).multilineTextAlignment(.leading) }
+                        Button { context.present(.quote(item)) } label: { Text("「" + InvestmentPassage.shown(quote) + "」").lineLimit(4).multilineTextAlignment(.leading) }
                             .buttonStyle(.plain).help("查看放入时的原文")
                     }
                     Text([project.materials[item.text("material")]?.title, InvestmentLabel.position(item.data?["position"]), item.text("model"),

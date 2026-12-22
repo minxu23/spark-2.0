@@ -84,18 +84,45 @@ enum InvestmentPassage {
         let position: InvestmentValue = ["section": "body", "paragraph": .int(index)]
         let source = paragraphs[index]
         let exact = SparkText.trimECMAScriptWhitespace(quote)
-        guard let range = source.range(of: exact), source[range.upperBound...].range(of: exact) == nil else { return position }
+        guard let range = exactly(exact, in: source) ?? around(wanted, in: source) else { return position }
         let scalars = source.unicodeScalars
         let start = scalars.distance(from: scalars.startIndex, to: range.lowerBound)
         return position.setting("start", .int(start)).setting("end", .int(start + scalars.distance(from: range.lowerBound, to: range.upperBound)))
     }
 
+    private static func exactly(_ quote: String, in source: String) -> Range<String.Index>? {
+        guard let range = source.range(of: quote), source[range.upperBound...].range(of: quote) == nil else { return nil }
+        return range
+    }
+
+    /// The part of the stored text that reads as the wanted words, including the Markdown marks between them.
+    /// Nil when links or notes make the two differ in more than marks and white space, or when the words occur twice.
+    private static func around(_ wanted: String, in source: String) -> Range<String.Index>? {
+        var kept: [(character: Character, place: String.Index)] = []
+        for line in source.split(separator: "\n") {
+            let from = line.prefixMatch(of: lead)?.range.upperBound ?? line.startIndex
+            for place in line[from...].indices where !line[place].isWhitespace && !marks.contains(line[place]) { kept.append((line[place], place)) }
+        }
+        let characters = kept.map(\.character), words = Array(wanted)
+        guard characters == Array(plain(source)), !words.isEmpty, words.count <= characters.count else { return nil }
+        let starts = (0...(characters.count - words.count)).filter { characters[$0..<($0 + words.count)].elementsEqual(words) }
+        guard starts.count == 1, let first = starts.first else { return nil }
+        return kept[first].place..<source.index(after: kept[first + words.count - 1].place)
+    }
+
+    /// A quotation as it is shown, without the marks for bold text, highlights and code.
+    static func shown(_ quote: String) -> String {
+        quote.replacing("**", with: "").replacing("==", with: "").replacing("`", with: "")
+    }
+
+    private static let marks = Set("*_`#>|~=\\[]")
+    private static var lead: Regex<Substring> { /^\s*(?:>\s*)*(?:[-+*]\s+|\d+[.)]\s+)?/ }
+
     /// Text as it reads on the page, without Markdown marks and white space.
     static func plain(_ source: String) -> String {
         var text = source.replacing(/!?\[([^\]]*)\]\((?:<[^>]*>|[^)]*)\)/) { String($0.output.1) }
         text = text.replacing(/\[\^[^\]]+\]:?/, with: "").replacing(/<\/?[A-Za-z][^>]*>/, with: "")
-        text = text.split(separator: "\n").map { $0.replacing(/^\s*(?:>\s*)*(?:[-+*]\s+|\d+[.)]\s+)?/, with: "") }.joined()
-        let marks = Set("*_`#>|~=\\[]")
+        text = text.split(separator: "\n").map { $0.replacing(lead, with: "") }.joined()
         return String(SparkText.nfc(text).filter { !$0.isWhitespace && !marks.contains($0) })
     }
 }

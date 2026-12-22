@@ -650,7 +650,7 @@ struct InvestmentEvidenceRow: View {
                 if let relation { InvestmentChip(text: InvestmentLabel.value("relation", relation.text("relation")), strong: relation.text("relation") == "opposes") }
                 if let quote = context.store.quote(context.entry.id, evidence) {
                     Button { context.present(.quote(evidence)) } label: {
-                        Text(quote).lineLimit(3).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(InvestmentPassage.shown(quote)).lineLimit(3).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                     }.buttonStyle(.plain).help("查看放入时的原文")
                 } else {
                     Text(material?.available != true ? "材料已撤回" : context.entry.remote == nil ? "冻结的原文缺失或已损坏，暂时无法显示引文" : "引文尚未读取").foregroundStyle(Theme.muted)

@@ -412,6 +412,7 @@ final class Workspace {
             history.append(previous)
         }
         route = Destination(space: .library, project: id)
+        if research.notice?.project == id, research.notice?.text.hasPrefix("已加入") == true { research.notice = nil }
         location = nil
         focus = false
     }

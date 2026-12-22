@@ -67,9 +67,12 @@ struct InvestmentStoreTests {
         #expect(material.published == "2026-10-28" && material.origin.hasPrefix("https://example.com/q3"))
         #expect(!material.text.frozen.contains("私人备注"))
 
-        // Selected text has no Markdown marks. The paragraph is certain, the exact words only when they match.
+        // Selected text has no Markdown marks. The place still covers only the selected words, with the marks between them.
         let bold = try #require(InvestmentPassage.locate("本季综合毛利率为 38%", in: material.text))
-        #expect(bold["start"] == nil && material.text.quote(bold)?.contains("**综合毛利率**") == true)
+        #expect(material.text.quote(bold) == "本季**综合毛利率**为 38%" && InvestmentPassage.shown("本季**综合毛利率**为 38%") == "本季综合毛利率为 38%")
+        let listed = InvestmentText(body: "- 第一点\n- **第二点**很重要\n\n见[公告](https://example.com)里的说明")
+        #expect(InvestmentPassage.locate("第二点很重", in: listed).flatMap(listed.quote) == "第二点**很重")
+        #expect(InvestmentPassage.locate("公告里的说明", in: listed)?["start"] == nil)
         let exact = try #require(InvestmentPassage.locate("上年同期为 41%", in: material.text))
         #expect(material.text.quote(exact) == "上年同期为 41%")
         #expect(InvestmentPassage.locate("收入 12.4 亿元", in: material.text) != nil)
