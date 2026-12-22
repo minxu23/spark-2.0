@@ -372,14 +372,35 @@ struct InvestmentStoreTests {
             }
         }
         PaletteSelection.app.value = palette
+        for dark in [false, true] {
+            try await ShelfTests().capture(InvestmentSheetView(workspace: f.workspace, project: id, sheet: .history("", "")) { _ in }.environment(prefs), CGSize(width: 760, height: 660), folder, "分析表单-修改历史" + (dark ? "-深色" : ""), dark: dark)
+        }
+        // Complete valuations, added after the pages and the history were taken.
+        let flows: [InvestmentValue] = [["key": "flow-1", "value": "100"], ["key": "flow-2", "value": "110"], ["key": "flow-3", "value": "121"], ["key": "rate", "value": "10"],
+                                        ["key": "growth", "value": "3"], ["key": "debt", "value": "200", "note": "取自年报"], ["key": "shares", "value": "50"]]
+        try await f.store.write(id, [
+            .init("calculation", "v3", ["name": "Example Inc.", "method": "dcf", "terminal": "growth", "unit": "亿美元", "currency": "USD", "inputs": .list(flows),
+                                        "scenarios": [["name": "审慎", "changes": [["key": "scale", "value": "85"], ["key": "growth", "value": "2"]]]],
+                                        "sensitivity": ["row": "rate", "rows": ["9", "10"], "column": "growth", "columns": ["2", "3", "9"]]]),
+            .init("calculation", "v4", ["name": "Example Inc.", "method": "multiple", "basis": "equity", "unit": "亿美元", "currency": "USD", "inputs": [["key": "base", "value": "12"], ["key": "shares", "value": "4"]],
+                                        "peers": [["name": "甲公司", "multiple": "18", "note": "年报，2026-12-01"], ["name": "乙公司", "multiple": "25"], ["name": "丙公司", "multiple": "20.5"]],
+                                        "scenarios": [["name": "审慎", "changes": [["key": "base", "value": "9"]]]]])
+        ])
         let project = try #require(f.store.entry(id)?.project)
         let sheets: [(String, InvestmentSheet)] = [
             ("数据来源", .sources), ("SEC导入", .importing), ("常用指标", .starters), ("财报预期", .preview), ("投资现金流", .calculation(project.record("calculation", "v1"))),
-            ("现金流折现", .calculation(nil)), ("调查计划", .plan(project.record("investigation", "i2"))), ("项目信息", .info), ("修改历史", .history("", "")),
+            ("新建估值", .calculation(nil)), ("现金流折现", .calculation(project.record("calculation", "v3"))), ("可比倍数", .calculation(project.record("calculation", "v4"))), ("调查计划", .plan(project.record("investigation", "i2"))), ("项目信息", .info),
             ("承诺", .form(.init(type: "promise", record: project.record("promise", "r3")))), ("偏差", .form(.init(type: "variance", record: project.record("variance", "x1"))))
         ]
         for (name, sheet) in sheets {
-            try await ShelfTests().capture(InvestmentSheetView(workspace: f.workspace, project: id, sheet: sheet) { _ in }.environment(prefs), CGSize(width: 760, height: 660), folder, "分析表单-\(name)")
+            for dark in [false, true] {
+                let view = InvestmentSheetView(workspace: f.workspace, project: id, sheet: sheet) { _ in }.environment(prefs), size = CGSize(width: 760, height: 660), title = "分析表单-\(name)" + (dark ? "-深色" : "")
+                try await ShelfTests().capture(view, size, folder, title, dark: dark)
+                guard case .calculation(.some) = sheet else { continue }
+                // The rest of a long form, further down.
+                try await ShelfTests().capture(view.defaultScrollAnchor(.center), size, folder, title + "-中段", dark: dark)
+                try await ShelfTests().capture(view.defaultScrollAnchor(.bottom), size, folder, title + "-末段", dark: dark)
+            }
         }
         try await ShelfTests().capture(InvestmentListSheet(store: f.store) { _ in }.environment(prefs), CGSize(width: 660, height: 560), folder, "分析表单-批量新建")
         f.store.tabs[id] = .metrics
