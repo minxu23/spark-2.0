@@ -144,8 +144,10 @@ struct InvestmentInvestigationTests {
         #expect(try f.project.current("finding").count == 2)
     }
 
-    @Test func pausingKeepsWhatIsDoneAndSaysTheStepMayBeCharged() async throws {
-        let f = try await fixture([Self.step("s1", "第一步"), Self.step("s2", "第二步")])
+    /// A model on this Mac costs nothing, so only a paid one leaves the remark.
+    @Test(arguments: [false, true]) func pausingKeepsWhatIsDoneAndSaysTheStepMayBeCharged(paid: Bool) async throws {
+        let target = paid ? ModelConnection(provider: .claude, model: "claude-haiku-5-5") : Self.target
+        let f = try await fixture([Self.step("s1", "第一步"), Self.step("s2", "第二步")], model: target)
         defer { f.close() }
         let model = Model([#"{"findings":[{"kind":"unknown","text":"未知。"}]}"#])
         model.before = { count in
@@ -153,13 +155,22 @@ struct InvestmentInvestigationTests {
             f.store.pause(f.id, "i1")
             try Task.checkCancellation()
         }
-        await f.run(f.tools(model))
+        var tools = f.tools(model)
+        let ask = tools.ask, ledger = tools.ledger
+        // The real call enters the request in the ledger before it leaves, with the most it can cost.
+        tools.ask = { target, instruction, context, id in
+            if target.provider != .local {
+                try ledger.update { $0.entries.append(.init(id: id, date: .now, month: "2026-12", key: ModelUsage.key(target), amount: InvestmentSuggest.decimal("0.02"), source: "测试")) }
+            }
+            return try await ask(target, instruction, context, id)
+        }
+        await f.run(tools, target: target)
         let data = try f.plan(), steps = try #require(data["steps"]?.array)
         #expect(data.text("state") == "paused" && data.text("reason") == "手动暂停。")
-        #expect(steps.map { $0.text("state") } == ["done", "pending"] && steps[1].text("note").contains("可能已经计费"))
+        #expect(steps.map { $0.text("state") } == ["done", "pending"] && steps[1].text("note").contains("可能已经计费") == paid)
         #expect(!f.store.isInvestigating(f.id, "i1"))
         model.before = nil
-        await f.run(f.tools(model))
+        await f.run(tools, target: target)
         #expect(try f.plan().text("state") == "completed")
     }
 
