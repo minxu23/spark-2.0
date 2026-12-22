@@ -219,6 +219,8 @@ public enum InvestmentFilings {
         public var differing: [(period: InvestmentValue, own: String, reported: String)] = []
         public var added = 0
         public var updated = 0
+
+        public init() {}
     }
 
     public static func metricID(_ tag: String) -> String {

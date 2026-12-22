@@ -471,7 +471,10 @@ struct InvestmentCalculationForm: View {
     @State private var scenarios: [Scenario] = []
     @State private var peers: [Peer] = []
     @State private var sensitive = false
-    @State private var row = "rate", rows = "", column = "scale", columns = ""
+    @State private var row = "rate"
+    @State private var rows = ""
+    @State private var column = "scale"
+    @State private var columns = ""
     @State private var error = ""
     @State private var saving = false
     @State private var key = InvestmentStore.newID("v")

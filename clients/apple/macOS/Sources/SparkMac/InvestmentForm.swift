@@ -164,7 +164,7 @@ struct InvestmentFields: View {
         Binding(get: { draft.text(key) }, set: { draft = draft.setting(key, $0.isEmpty ? nil : .text($0)) })
     }
 
-    private var required: Set<String> { ["status", "kind", "purpose", "scope", "span", "nature", "state", "cause"]
+    private var required: Set<String> { Set(["status", "kind", "purpose", "scope", "span", "nature", "state", "cause"])
         .union(type == "decision" ? ["action", "conclusion"] : []) }
 
     @ViewBuilder private func control(_ field: InvestmentField) -> some View {

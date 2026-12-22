@@ -161,7 +161,7 @@ struct InvestmentInvestigationTests {
         f = try await fixture([Self.step("s1", "第一步")], model: unknown)
         await f.run(f.tools(model), target: unknown)
         #expect(try f.plan().text("reason").hasPrefix("没有这个模型的单价"))
-        #expect(model.sent.isEmpty && (try f.plan())["cost"] == "0")
+        #expect(try model.sent.isEmpty && f.plan()["cost"] == "0")
         f.close()
         // With room for one call only, the second is not made.
         let model2 = Model([#"{"findings":[{"kind":"unknown","text":"未知。"}]}"#])
@@ -194,7 +194,7 @@ struct InvestmentInvestigationTests {
         try await g.store.allow(g.id, "m1", model: .none, export: false)
         let none = Model([])
         await g.run(g.tools(none))
-        #expect(none.sent.isEmpty && (try g.plan())["steps"]?.array.first?.text("state") == "skipped")
+        #expect(try none.sent.isEmpty && g.plan()["steps"]?.array.first?.text("state") == "skipped")
     }
 
     @Test func publicFiguresAreFrozenBeforeTheyAreRead() async throws {
