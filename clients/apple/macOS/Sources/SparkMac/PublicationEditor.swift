@@ -25,9 +25,7 @@ struct PublicationEditor: View {
                 }
                 if !preview.url.isEmpty { Text(verbatim: "原文 · " + preview.url).textSelection(.enabled) }
                 Text(verbatim: preview.title).font(.headline)
-                Text(verbatim: preview.text)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                LongText(text: preview.text)
                 ForEach(Array(composer.chosen.enumerated()), id: \.element) { position, index in
                     if case .ready(let picture) = composer.pictureStates[index] {
                         PublicPictureView(picture: picture, label: "将公开的图片 \(position + 1)")
@@ -48,7 +46,7 @@ struct PublicationEditor: View {
                     Text("已去掉 \(copy.notes) 处私人批注或划线标记，正文里的 \(copy.images) 处图片引用也已去掉。请通读正文，确认没有其他私人内容。")
                         .accessibilityIdentifier("public.recommend.removed")
                     if let heic = copy.heic, heic > 0 {
-                        Text("附件里有 \(heic) 张 HEIC 照片不能公开。请重新发送文稿并选择照片，发送时会转成 JPEG。原来的 HEIC 需勾选「允许移除或替换远端现有附件」才能换掉。")
+                        Text("附件里有 \(heic) 张 HEIC 照片不能公开。请重新分享这篇文章，发送时会转成 JPEG。需要勾选「替换以前发过的图片和附件」才能换掉原来的 HEIC。")
                             .font(.callout).foregroundStyle(Theme.muted)
                             .publicSceneIdentifier("public.recommend.heic", label: "附件里有 HEIC 照片不能公开")
                     }
@@ -87,7 +85,7 @@ struct PublicationEditor: View {
                 Toggle("我拥有公开发布这段内容的权利", isOn: $composer.draft.confirmsRights)
                     .publicSceneIdentifier("public.history.rights", label: "我拥有公开发布这段内容的权利")
                 if composer.draft.confirmsRights && composer.draft.invalidFields {
-                    Text("请填写三项内容。标题最多 256 字，公开昵称最多 64 字，正文最多 50,000 字。标题和昵称需为单行。")
+                    Text("请填写三项内容。标题最多 256 字，公开昵称最多 64 字，剪藏正文最多 30 万字，批注最多 5 万字。标题和昵称需为单行。")
                         .font(.callout).foregroundStyle(Theme.muted)
                 }
                 Button("预览内容与受众") {

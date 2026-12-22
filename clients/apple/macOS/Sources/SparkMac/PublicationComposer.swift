@@ -240,7 +240,7 @@ final class PublicationComposer {
         switch (error as? ServiceConnection.Failure)?.reason {
         case "private_notes_unresolved": "文稿里有无法可靠分离的私人批注，没有生成公开副本。可以手工发布一条，只摘录要公开的部分。"
         case "nothing_to_publish": "去掉图片和私人批注后没有可公开的正文。"
-        case "text_too_long": "正文超过 50,000 字，不能整篇推荐。可以手工发布一条，只摘录要公开的部分。"
+        case "text_too_long": "正文太长，超过了这台 Cloud 的上限，不能整篇公开。旧版 Cloud 的上限是 5 万字，更新后是 30 万字。也可以手工发布一条，只摘录要公开的部分。"
         case "not_found": "只能推荐自己的文稿，且文稿未归档。"
         default: "未能生成公开副本，请重试。"
         }

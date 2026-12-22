@@ -50,12 +50,18 @@ struct ServicePhotosTests {
         #expect(throws: ServiceAttachments.Rejection.capacity) { try ServicePhotos.prepare([large]) }
     }
 
+    static func location(_ bytes: Data) -> Any? {
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              let values = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return nil }
+        return values[kCGImagePropertyGPSDictionary]
+    }
+
     private func properties(_ bytes: Data) throws -> [CFString: Any] {
         let source = try #require(CGImageSourceCreateWithData(bytes as CFData, nil))
         return try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
     }
 
-    private func picture(_ name: String, _ type: UTType, _ width: Int, _ height: Int, orientation: Int = 1,
+    func picture(_ name: String, _ type: UTType, _ width: Int, _ height: Int, orientation: Int = 1,
                          noise: Bool = false, in root: URL) throws -> URL {
         var pixels = [UInt8](repeating: 120, count: width * height * 4)
         if noise { arc4random_buf(&pixels, pixels.count) }

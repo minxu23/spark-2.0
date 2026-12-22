@@ -304,7 +304,8 @@ struct ServicePanel: View {
                 Label("访客只能阅读，不能发送。请选择其他位置。",systemImage:"lock").foregroundStyle(Theme.gold)
             }
             if let link = current, link.info.role != "guest" { audiencePicker(state,link) }
-            ServiceSendPreview(plan:ServiceSync.Outgoing(state.article),link:current,compact:compact,
+            ServiceSendPreview(plan:ServiceSync.Outgoing(state.article),pictures:pictures(state.article),
+                               sentBefore:sentBefore(state.article),link:current,compact:compact,
                                backTitle:"取消",back:{ dismiss() },send:sendShared)
                 .id("\(current?.id ?? "")-\(state.edition)")
         }
@@ -367,6 +368,15 @@ struct ServicePanel: View {
         articleShare?.article = article
         articleShare?.edition += 1
         message = "文章已更新，请重新核对预览。"
+    }
+
+    private func pictures(_ article: Article) -> [ArticlePicture] {
+        workspace.local.map { ArticlePicture.shown(in:article,library:$0) } ?? []
+    }
+
+    private func sentBefore(_ article: Article) -> Bool {
+        guard let library = workspace.local, let link = current else { return false }
+        return ServiceSync(link:link,library:library,book:workspace.receipts).hasSent(article.id)
     }
 
     private func sendShared(_ plan: ServiceSync.Outgoing, _ link: ServiceLink,
@@ -782,7 +792,8 @@ struct ServicePanel: View {
             }
         } else if let article = publishing {
             destination
-            ServiceSendPreview(plan:ServiceSync.Outgoing(article),link:current,compact:compact,back:{ publishing = nil }) {
+            ServiceSendPreview(plan:ServiceSync.Outgoing(article),pictures:pictures(article),
+                               sentBefore:sentBefore(article),link:current,compact:compact,back:{ publishing = nil }) {
                 plan,link,attachments,replacing in
                 sendPreview(plan,link,attachments:attachments,replacing:replacing)
             }.id(current?.id)
@@ -1893,52 +1904,57 @@ extension ServiceLink {
 
 private struct ServiceSendPreview: View {
     let plan: ServiceSync.Outgoing
+    let pictures: [ArticlePicture]
+    let sentBefore: Bool
     let link: ServiceLink?
     let compact: Bool
     var backTitle = "返回"
     let back: () -> Void
     let send: (ServiceSync.Outgoing,ServiceLink,ServiceAttachments,Bool) -> Void
     @State private var picking = false
-    @State private var attachments = ServiceAttachments.empty
+    @State private var parcel: ArticleParcel?
+    @State private var removed = Set<URL>()
+    @State private var extras = [URL]()
     @State private var replacing = false
     @State private var selectionError: String?
-    @State private var files = [URL]()
     @State private var convertsPhotos = true
-    @State private var converted = 0
     @State private var preparing: Task<Void,Never>?
+
+    private var wanted: [ArticlePicture] { pictures.filter { !removed.contains($0.url) } }
+    private var attachments: ServiceAttachments { parcel?.photos.attachments ?? .empty }
+    private var converted: Int { parcel?.photos.converted ?? 0 }
+    private var isReady: Bool { preparing == nil && selectionError == nil && (parcel != nil || wanted.isEmpty && extras.isEmpty) }
 
     var body: some View {
         VStack(alignment:.leading, spacing:10) {
             preview
-        }.onDisappear { preparing?.cancel() }
+        }
+        .onAppear { prepare() }
+        .onChange(of:pictures) { prepare() }
+        .onDisappear { preparing?.cancel() }
     }
 
-    private func clear() {
+    /// Packs the current choice again. The confirm button stays off until this has finished.
+    private func prepare() {
         preparing?.cancel()
         preparing = nil
-        files = []
-        attachments = .empty
-        converted = 0
         selectionError = nil
-        replacing = false
-    }
-
-    private func prepare(_ urls: [URL]) {
-        clear()
-        files = urls
-        let converts = convertsPhotos
+        let wanted = self.wanted, extras = self.extras, converts = convertsPhotos
+        guard !wanted.isEmpty || !extras.isEmpty else {
+            parcel = nil
+            return
+        }
         preparing = Task {
             let work = Task.detached(priority:.userInitiated) {
-                converts ? try ServicePhotos.prepare(urls)
-                    : ServicePhotos(attachments:try ServiceAttachments(selected:urls),converted:0)
+                try ArticleParcel.pack(wanted,adding:extras,converts:converts)
             }
             let result = await withTaskCancellationHandler { await work.result } onCancel: { work.cancel() }
             guard !Task.isCancelled else { return }
             switch result {
-            case .success(let photos):
-                attachments = photos.attachments
-                converted = photos.converted
-            case .failure(let error): selectionError = error.localizedDescription
+            case .success(let packed): parcel = packed
+            case .failure(let error):
+                parcel = nil
+                selectionError = error.localizedDescription
             }
             preparing = nil
         }
@@ -1948,40 +1964,13 @@ private struct ServiceSendPreview: View {
         Text("发送预览").font(.headline)
         Text("发送的是私人副本，只有自己可见，不含划线和批注。内容有变化时会更新同一份副本，已有的成员共享随之失效。")
             .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-        Text(verbatim:plan.title).font(.headline)
-        HStack {
-            Button("选择附件…") { picking = true }
-            if !files.isEmpty || selectionError != nil {
-                Button("清空所选") { clear() }
-            }
-            if preparing != nil { ProgressView().controlSize(.small).accessibilityLabel("正在处理附件") }
-        }.fileImporter(isPresented:$picking,allowedContentTypes:[.item],allowsMultipleSelection:true) { result in
-            do {
-                let files = try result.get()
-                guard !files.isEmpty else { return }
-                prepare(files)
-            } catch {
-                clear()
-                selectionError = error.localizedDescription
-            }
-        }
-        if converted > 0 || !convertsPhotos || files.contains(where:ServicePhotos.isHEIC) {
-            Toggle("照片转成 JPEG，并缩小到上限以内",isOn:$convertsPhotos)
-                .accessibilityIdentifier("service.send.convertPhotos")
-                .onChange(of:convertsPhotos) { if !files.isEmpty { prepare(files) } }
-            Text(!convertsPhotos ? "将发送原件，包括拍摄地点等信息。HEIC 不能公开到广场。"
-                 : converted > 0 ? "\(converted) 张照片已转成 JPEG，不带拍摄地点等信息。本机原件不变。"
-                 : "HEIC 不能公开到广场，所以会先转换。本机原件不变。")
-                .font(.callout).foregroundStyle(.secondary)
-        }
-        if let selectionError { Text(selectionError).foregroundStyle(.secondary) }
-        if !attachments.items.isEmpty {
-            Toggle("允许移除或替换远端现有附件",isOn:$replacing)
-        }
         ScrollView {
             VStack(alignment:.leading,spacing:10) {
-                ServiceAttachmentList(attachments:attachments,empty:"未选择本机附件。远端现有附件会保留。")
-                Text(verbatim:plan.body).textSelection(.enabled)
+                pictureChoice
+                extraFiles
+                Divider()
+                Text(verbatim:plan.title).font(.headline)
+                LongText(text:plan.body,lazy:true)
             }.frame(maxWidth:.infinity,alignment:.leading)
         }
         let actions = compact ? AnyLayout(VStackLayout(alignment:.trailing, spacing:8)) : AnyLayout(HStackLayout(spacing:8))
@@ -1990,11 +1979,102 @@ private struct ServiceSendPreview: View {
             if let link {
                 Button("确认发送至 " + link.label) { send(plan,link,attachments,replacing) }
                     .buttonStyle(.borderedProminent)
-                    .disabled(link.info.role == "guest" || plan.body.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || selectionError != nil || preparing != nil)
+                    .disabled(link.info.role == "guest" || plan.body.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || !isReady)
                     .publicSceneIdentifier("service.send.confirm", label: "确认发送")
             }
         }
         .frame(maxWidth:.infinity, alignment:.trailing)
+    }
+
+    private var pictureSummary: String {
+        if pictures.isEmpty { return "文章里没有保存在本机的图片。" }
+        if wanted.isEmpty { return "不带图片。" + (sentBefore ? "以前发过的图片会保留在副本里。" : "") }
+        guard let parcel else { return preparing == nil ? "图片没有准备好。" : "正在准备文章里的 \(wanted.count) 张图片…" }
+        let packed = parcel.pictures.filter(wanted.contains).count
+        let left = wanted.count - packed
+        return (packed == 0 ? "图片没有带上。" : "已带上文章里的 \(packed) 张图片，不需要的可以去掉。")
+            + (left > 0 && preparing == nil ? "有 \(left) 张无法读取或超出大小上限，不会发送。" : "")
+    }
+
+    @ViewBuilder private var pictureChoice: some View {
+        HStack {
+            Text(pictureSummary).fixedSize(horizontal:false,vertical:true)
+                .accessibilityIdentifier("service.send.pictures")
+            if preparing != nil { ProgressView().controlSize(.small).accessibilityLabel("正在准备图片和附件") }
+            if !removed.isDisjoint(with:pictures.map(\.url)) {
+                Button("恢复全部图片") { removed = []; prepare() }
+                    .publicSceneIdentifier("service.send.pictures.restore", label: "恢复全部图片")
+            }
+        }
+        if let parcel {
+            let shown = parcel.pictures.filter { !removed.contains($0.url) }
+            LazyVGrid(columns:[GridItem(.adaptive(minimum:84,maximum:84),spacing:10)],alignment:.leading,spacing:10) {
+                ForEach(shown) { picture in
+                    thumbnail(picture,parcel.thumbnails[picture.url],index:pictures.firstIndex(of:picture) ?? 0)
+                }
+            }
+        }
+    }
+
+    private func thumbnail(_ picture: ArticlePicture, _ image: ArticleParcel.Thumbnail?, index: Int) -> some View {
+        Group {
+            if let image {
+                Image(decorative:image.image,scale:2).resizable().scaledToFill()
+            } else {
+                Image(systemName:"photo")
+            }
+        }
+        .frame(width:84,height:64).background(Theme.soft).clipShape(.rect(cornerRadius:6))
+        .accessibilityElement().accessibilityLabel("第 \(index + 1) 张图片，\(picture.name)")
+        .help(picture.name)
+        .overlay(alignment:.topTrailing) {
+            Button { removed.insert(picture.url); prepare() } label: {
+                Image(systemName:"xmark.circle.fill").font(.title3)
+                    .symbolRenderingMode(.palette).foregroundStyle(.white,.black.opacity(0.65))
+            }
+            .buttonStyle(.plain).padding(3)
+            .help("不带这张图片")
+            .accessibilityLabel("不带第 \(index + 1) 张图片")
+            .publicSceneIdentifier("service.send.picture.\(index).remove", label: "不带这张图片")
+        }
+    }
+
+    @ViewBuilder private var extraFiles: some View {
+        ForEach(extras,id:\.self) { file in
+            HStack {
+                Label { Text(verbatim:file.lastPathComponent).lineLimit(1).truncationMode(.middle) } icon: { Image(systemName:"paperclip") }
+                Button("移除") { extras.removeAll { $0 == file }; prepare() }
+                    .accessibilityLabel("移除 " + file.lastPathComponent)
+            }
+        }
+        Button("添加其他文件…") { picking = true }
+            .fileImporter(isPresented:$picking,allowedContentTypes:[.item],allowsMultipleSelection:true) { result in
+                switch result {
+                case .success(let files):
+                    extras += files.filter { !extras.contains($0) }
+                    prepare()
+                case .failure(let error): selectionError = error.localizedDescription
+                }
+            }
+        if let selectionError {
+            HStack {
+                Text(selectionError).foregroundStyle(Theme.gold).fixedSize(horizontal:false,vertical:true)
+                if extras.isEmpty { Button("重试") { prepare() } }
+            }
+        }
+        if converted > 0 || !convertsPhotos {
+            Toggle("照片转成 JPEG，并缩小到上限以内",isOn:$convertsPhotos)
+                .accessibilityIdentifier("service.send.convertPhotos")
+                .onChange(of:convertsPhotos) { prepare() }
+            Text(!convertsPhotos ? "将发送原件，包括拍摄地点等信息。HEIC 不能公开到广场。"
+                 : "\(converted) 张图片已转成 JPEG，不带拍摄地点等信息。本机原件不变。")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+        if sentBefore, !attachments.items.isEmpty {
+            Toggle("替换以前发过的图片和附件",isOn:$replacing)
+            Text("这篇以前发过。不勾选时，只有图片和附件没有减少或改变才能发送。")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+        }
     }
 }
 

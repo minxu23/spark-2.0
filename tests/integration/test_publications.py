@@ -64,9 +64,23 @@ class Publications(unittest.TestCase):
             self.assertEqual(first["items"], items[:0:-1])
             self.assertEqual(self.call(action, before=first["next"]), dict(items=items[:1], next=None))
 
+    def test_long_articles_end_a_page_early(self):
+        for i in range(5):
+            self.call("publish", **dict(self.payload, request=str(i), kind="clip", text=str(i) * publications.LIMIT))
+        for action in ("history", "list"):
+            seen, before = [], {}
+            while True:
+                page = self.call(action, **before)
+                self.assertLessEqual(sum(len(item["text"]) for item in page["items"]), publications.PAGE_TEXT)
+                seen += [item["text"][0] for item in page["items"]]
+                if page["next"] is None:
+                    break
+                before = dict(before=page["next"])
+            self.assertEqual("".join(seen), "43210")
+
     def test_validation_and_audit(self):
         for change in [dict(confirm=False), dict(confirm=1), dict(kind="team"), dict(text=" "),
-                       dict(text="x"*50001), dict(title="\ud800"), dict(nickname="a\nb"),
+                       dict(kind="annotation", text="x"*50001), dict(kind="clip", text="x"*300001), dict(title="\ud800"), dict(nickname="a\nb"),
                        dict(request=""), dict(author="owner"), dict(title="a\0b")]:
             self.reject(400, self.call, "publish", **dict(self.payload, **change))
         for value in (None, True, -1, 0, 1.1, 2**63, "2"):
@@ -76,7 +90,7 @@ class Publications(unittest.TestCase):
         self.assertEqual(self.call("list")["items"], [])
         with self.space.transaction() as c:
             rows = list(map(tuple, c.execute("SELECT result,target FROM audit WHERE action='publication_publish'")))
-        self.assertCountEqual(rows, [("failed", "")]*10 + [("denied", "")])
+        self.assertCountEqual(rows, [("failed", "")]*11 + [("denied", "")])
 
     def test_permissions(self):
         pair = self.space.call("pair", self.member, {})["pairing"]

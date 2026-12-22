@@ -10,6 +10,7 @@ struct ArticleShareTests {
     private actor Log {
         private(set) var calls: [String] = []
         private var stored: [String: Any] = [:]
+        private(set) var sent: [String] = []
 
         func answer(_ request: URLRequest) throws -> (Data, URLResponse) {
             let url = try #require(request.url), name = url.lastPathComponent
@@ -19,7 +20,8 @@ struct ArticleShareTests {
             switch name {
             case "put":
                 stored = ["id": payload["id"] ?? "", "owner": "m", "title": payload["title"] ?? "",
-                          "body": payload["body"] ?? "", "rev": 1, "archived": false, "attachments": [Any]()]
+                          "body": payload["body"] ?? "", "rev": 1, "archived": false, "attachments": payload["attachments"] ?? [Any]()]
+                sent = (payload["attachments"] as? [[String: String]] ?? []).compactMap { $0["name"] }
                 json = ["id": payload["id"] ?? "", "rev": 1]
             case "read": json = stored
             case "publication_prepare":
@@ -50,6 +52,104 @@ struct ArticleShareTests {
                                     text: LibraryWriter.document(title, kind: "剪藏", source: "合成来源", body: body))
         }
         return Workspace(local: try await LocalLibrary.load(LocalLibrary.scan(location)))
+    }
+
+    /// Three pictures in the text, one of them shown twice, one only in a private note, one missing and one in code.
+    private func illustrated(body extra: String = "") async throws -> Workspace {
+        let root = try WorkflowTests().root(), location = try LibraryLocation(root)
+        let folder = root.appendingPathComponent("Spark/剪藏")
+        for name in ["a/图.png", "b/图.png", "a/c d.jpg", "私人.png", "code.png"] {
+            let file = folder.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            _ = try ServicePhotosTests().picture(file.lastPathComponent, name.hasSuffix("jpg") ? .jpeg : .png, 300, 200,
+                                                 in: file.deletingLastPathComponent())
+        }
+        let body = """
+            第一段。
+
+            ![一](a/图.png) ![[b/图.png|二]] ![重复](<a/图.png>)
+
+            <img alt="三" src="a/c%20d.jpg"> ![没有](missing.png) `![代码](code.png)`
+            \(extra)
+
+            ## 读后感
+
+            ![私人](私人.png)
+            """
+        try LibraryWriter.write(location, path: "Spark/剪藏/带图文章.md",
+                                text: LibraryWriter.document("带图文章", kind: "剪藏", source: "合成来源", body: body))
+        return Workspace(local: try await LocalLibrary.load(LocalLibrary.scan(location)))
+    }
+
+    @Test func articlePicturesAreFoundInTheSentTextOnly() async throws {
+        let workspace = try await illustrated()
+        let library = try #require(workspace.local), article = try #require(workspace.articles.first)
+        let pictures = ArticlePicture.shown(in: article, library: library)
+        #expect(pictures.map { $0.url.pathComponents.suffix(2).joined(separator: "/") } == ["a/图.png", "b/图.png", "a/c d.jpg"])
+        let parcel = try ArticleParcel.pack(pictures, adding: [], converts: true)
+        #expect(parcel.pictures == pictures && parcel.thumbnails.count == 3)
+        #expect(Set(parcel.photos.attachments.items.map(\.name)).count == 3)
+        // The place in the photos is not sent along with pictures that the app picked by itself.
+        #expect(parcel.photos.attachments.items.allSatisfy { ServicePhotosTests.location($0.bytes) == nil })
+    }
+
+    @Test func unusablePicturesNeverHoldUpTheText() throws {
+        let root = try WorkflowTests().root()
+        let bad = root.appendingPathComponent("bad.png"), huge = root.appendingPathComponent("huge.gif")
+        try Data("not a picture".utf8).write(to: bad)
+        let good = try ServicePhotosTests().picture("good.png", .png, 1400, 1100, noise: true, in: root)
+        var animation = try Data(contentsOf: ServicePhotosTests().picture("small.gif", .gif, 20, 20, in: root))
+        animation.append(Data(repeating: 0, count: ServiceAttachments.maximumBytes))
+        try animation.write(to: huge)
+        let parcel = try ArticleParcel.pack([bad, good, huge].map { ArticlePicture(url: $0) }, adding: [], converts: true)
+        #expect(parcel.pictures.map(\.name) == ["good.png"])
+        #expect(parcel.photos.attachments.items.map(\.name) == ["good.jpg"] && parcel.photos.converted == 1)
+        // A file that the person added is reported instead of dropped.
+        #expect(throws: ServiceAttachments.Rejection.capacity) { try ArticleParcel.pack([], adding: [huge], converts: true) }
+    }
+
+    @Test func picturesTravelWithTheArticleAndCanBeRemoved() async throws {
+        let log = Log(), workspace = try await illustrated()
+        workspace.services = [try link(log)]
+        let article = try #require(workspace.articles.first)
+        let page = PublicSceneWindow(ServicePanel(workspace: workspace, sharedArticle: article), size: CGSize(width: 800, height: 600))
+        defer { page.close() }
+        try await page.wait("三张图片") { page.anchor("service.send.picture.2.remove") != nil }
+        try await page.wait("可以发送") { page.anchor("service.send.confirm")?.isEnabled == true }
+        #expect(await log.calls.isEmpty)
+        try await snapshot(page, "带图预览")
+        try await page.press("service.send.picture.1.remove")
+        try await page.wait("去掉一张") { page.anchor("service.send.picture.1.remove") == nil && page.anchor("service.send.pictures.restore") != nil }
+        try await snapshot(page, "去掉一张")
+        try await page.press("service.send.confirm")
+        try await page.wait("已发送") { page.anchor("service.share.square") != nil }
+        #expect(await log.sent.count == 2)
+    }
+
+    @Test func aVeryLongArticleCanBeSentAndPreparedForTheSquare() async throws {
+        let line = String(repeating: "长", count: 99) + "\n"
+        let log = Log(), workspace = try await illustrated(body: String(repeating: line, count: 1200))
+        workspace.services = [try link(log)]
+        let article = try #require(workspace.articles.first)
+        let clock = ContinuousClock(), start = clock.now
+        let page = PublicSceneWindow(ServicePanel(workspace: workspace, sharedArticle: article, sharedAudience: .square),
+                                     size: CGSize(width: 800, height: 600))
+        defer { page.close() }
+        try await page.press("service.send.confirm")
+        let composer = workspace.publicDrafts.composer(for: workspace.services[0])
+        try await page.wait("公开副本") { composer.step == .editing }
+        #expect(clock.now - start < .seconds(10))
+        #expect(composer.draft.text.count > 100_000)
+        composer.draft.nickname = "合成昵称"
+        composer.draft.confirmsRights = true
+        #expect(composer.draft.canPreview)
+    }
+
+    @Test func longTextKeepsEveryLine() {
+        let text = "甲\n\n" + String(repeating: "乙", count: 4500) + "\n\n" + String(repeating: "丙丁\n", count: 3000)
+        let pieces = LongText.pieces(text)
+        #expect(pieces.allSatisfy { $0.count <= LongText.piece && !$0.isEmpty })
+        #expect(pieces.joined().filter { !$0.isWhitespace } == text.filter { !$0.isWhitespace })
     }
 
     private func snapshot(_ page: PublicSceneWindow, _ name: String) async throws {

@@ -297,10 +297,18 @@ class Stage18(unittest.TestCase):
                 text(body)
             self.assertEqual(exc.exception.reason, "private_notes_unresolved")
         self.assertTrue(public_text.prepare("题", "见 /Users/me/a.md")["localPaths"])
-        for body, reason in (("==\n==\n![](a)"[6:], "nothing_to_publish"), ("字" * 50001, "text_too_long")):
+        for body, reason in (("==\n==\n![](a)"[6:], "nothing_to_publish"), ("字" * (public_text.LIMIT + 1), "text_too_long")):
             with self.assertRaises(Problem) as exc:
                 text(body)
             self.assertEqual(exc.exception.reason, reason)
+
+    def test_long_article_can_be_published_whole(self):
+        body = "字" * 120_000
+        self.call("put", id="long", base=0, title="长文", body=body, request=secrets.token_hex(8))
+        copy = self.call("publication_prepare", id="long")
+        self.assertEqual(copy["text"], body)
+        post = self.post(request="long", kind="clip", title="长文", text=body, source=dict(id="long", rev=copy["rev"]))
+        self.assertEqual(post["text"], body)
 
     # Permissions
 

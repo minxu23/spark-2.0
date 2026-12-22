@@ -115,8 +115,11 @@ struct PublicationDraft {
     private var address: String { url.trimmingCharacters(in: .whitespacesAndNewlines) }
     var invalidURL: Bool { !address.isEmpty && PublicLink(address) == nil }
 
+    /// The limits of the current service. An older one refuses long text with its own answer.
+    private var textLimit: Int { kind == .clip ? 300_000 : 50_000 }
+
     var invalidFields: Bool {
-        !Self.valid(title, limit: 256) || !Self.valid(text, limit: 50_000, multiline: true)
+        !Self.valid(title, limit: 256) || !Self.valid(text, limit: textLimit, multiline: true)
             || !Self.valid(nickname, limit: 64)
     }
 
@@ -376,9 +379,7 @@ private struct PublicationServiceHistory: View {
                 }
                 .font(.callout)
                 .foregroundStyle(Theme.muted)
-                Text(verbatim: item.text)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                PostText(text: item.text)
                 if let url = item.link { Link("查看原文 ↗", destination: url).help(url.absoluteString) }
                 if item.pictures > 0 { pictures(of: item) }
                 if item.isLegacy && !history.isWithdrawn(item) {
@@ -649,5 +650,23 @@ private struct PublicationServiceHistory: View {
 
     private func accepts(_ operation: UUID) -> Bool {
         !Task.isCancelled && isCurrentService() && history.accepts(operation)
+    }
+}
+
+/// A long post starts folded, so that one article does not push every other post off the page.
+private struct PostText: View {
+    let text: String
+    @State private var open = false
+    private static let limit = 600
+
+    var body: some View {
+        if text.utf8.count <= Self.limit || text.count <= Self.limit {
+            LongText(text: text)
+        } else {
+            if open { LongText(text: text) } else {
+                Text(verbatim: String(text.prefix(Self.limit / 2)) + "…").textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+            Button(open ? "收起" : "展开全文") { open.toggle() }.buttonStyle(.link)
+        }
     }
 }

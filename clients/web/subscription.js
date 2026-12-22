@@ -1973,7 +1973,7 @@ function collectPublic(value) {
 const prepareErrors = {
   private_notes_unresolved: "文稿里有无法可靠分离的私人批注，没有生成公开副本。可以手写一条，只摘录要公开的部分。",
   nothing_to_publish: "去掉图片和私人批注后没有可公开的正文。",
-  text_too_long: "正文超过 5 万字，不能整篇推荐。可以手写一条，只摘录要公开的部分。",
+  text_too_long: "正文超过 30 万字，不能整篇推荐。可以手写一条，只摘录要公开的部分。",
   not_found: "只能推荐自己的文稿，且文稿未归档。"
 };
 
@@ -2187,7 +2187,8 @@ function compose(fields) {
     for (const key of keys) composer[key] = form.querySelector(`[name="${key}"]`).value;
     if (!form.querySelector("[name=rights]").checked) return notify("请先确认有权公开这些内容。", true);
     if (keys.some(key => key !== "url" && !composer[key].trim())) return notify("请填写标题、公开昵称和正文。", true);
-    if ([...composer.text].length > 50000) return notify("正文最多 5 万字。", true);
+    const limit = composer.kind === "clip" ? 300000 : 50000;
+    if ([...composer.text].length > limit) return notify(`正文最多 ${limit / 10000} 万字。`, true);
     if (composer.url.trim() && !composer.url.trim().startsWith("https://")) return notify("原文链接需要以 https:// 开头，也可以留空。", true);
     previewPublication();
   });
