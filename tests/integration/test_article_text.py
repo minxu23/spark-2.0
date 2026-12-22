@@ -57,6 +57,13 @@ class ArticleTextTests(unittest.TestCase):
         <div class="page-footnotes"><div id="footnote-1"><p>数据截至十月。</p></div></div>"""
         self.assertEqual(paragraphs(page), BODY + ["数据截至十月。"])
 
+    def test_random_ids_and_lines_beside_the_text_are_kept(self):
+        page = f"""<article><div class="row">版本 0.5 发布</div><div class="note">{tags(BODY)}</div>
+        <div class="caption" id="caption-30d32ded-091f-4e2d-bf5b-0ad21ede66e3">图注一</div><div id="x-0ad21ede">图注二</div>
+        <div id="ad-300x250">立即购买</div><form class="rate"><p>给文章评分</p></form>
+        <article class="card"><h3><a href="/2">别的文章</a></h3><p>摘要。</p></article></article>"""
+        self.assertEqual(paragraphs(page), ["版本 0.5 发布"] + BODY + ["图注一", "图注二"])
+
     def test_pages_without_running_text_stay_whole(self):
         self.assertEqual(paragraphs("<nav>菜单</nav><div><p>短句</p></div><div><p>又一句</p></div>"), ["短句", "又一句"])
         self.assertEqual(article_text(""), "")

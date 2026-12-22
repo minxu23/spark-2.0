@@ -104,6 +104,7 @@ import WebKit
         "<main><article><h1>文章标题</h1><p>这是公开导语。</p><div>登录后阅读</div></article></main>",
         "<main><article><h1>文章标题</h1><p>这是公开导语。</p></article><div><span>登录后</span> <span>阅读</span></div></main>",
         "<main><h1>欢迎</h1><form><p>账户</p><input type='password'></form></main>",
+        "<div><h2>环境异常</h2><p>当前环境异常，完成验证后即可继续访问。</p><a href='#'>去验证</a></div>",
         "<main><h1>404 Not Found</h1><p>The requested page has moved.</p></main>"
     ])
     func rejectsNonArticles(_ html:String) async throws {

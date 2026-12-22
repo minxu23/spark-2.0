@@ -25,13 +25,15 @@ _CLUTTER = set("""ad ads adv advert adverts advertisement advertisements adverti
     adslot adbox adwrap adwrapper adcontainer adunit dfp guanggao sponsor sponsored sponsors promo promos promoted
     promotion taboola outbrain share shares sharing sharebar sharedaddy addthis addtoany social sns newsletter newsletters
     subscribe signup cookie cookies gdpr consent popup modal breadcrumb breadcrumbs sidebar menu navbar nav navigation
-    pagination pager toolbar copyright footer qrcode reward donate dashang skiplink""".split())
+    pagination pager toolbar copyright footer qrcode reward donate dashang skiplink
+    tags taglist crumbs cta offer offers overlay button buttons""".split())
 _RELATED = set("""related recommend recommended recommendation recommendations recirc recirculation readmore readnext
     morefrom trending popular tuijian xiangguan""".split())
 _COMMENTS = set("comments commentlist commentform comment disqus respond replies pinglun".split())
 _NOTES = {"footnote", "footnotes", "endnote", "endnotes"}
 # These prefixes describe the page or its topic, not the element.
 _DESCRIBES = re.compile(r"(?:has|no|not|with|without|is|tag|category|format|status|type|topic|section)[-_]", re.I)
+_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 _CONTENT = re.compile(r"""(?:^|\s)(?:(?:entry|post|article|story|blog|news|rich[-_]media|single|markdown)[-_]?
     (?:content|body|text)|js_content|artibody|articlebody|articlecontent|markdown-body|(?:post|article|story|entry))(?:\s|$)""",
                       re.I | re.X)
@@ -43,6 +45,7 @@ _LABEL = re.compile(r"""[\W_]*(?:
     |(?:story|article)\s+continues\s+(?:below|after)(?:\s+(?:this\s+)?(?:advertisement|ad))?
     |(?:continue\s+reading|scroll)\s+(?:below|(?:down\s+)?to\s+continue)(?:\s+(?:with\s+)?(?:content|reading))?
     |skip\s+(?:advertisement|ad|to\s+(?:main\s+)?content)|scroll\s+to\s+top|back\s+to\s+top
+    |skip\s+past\s+[\w\s]{0,40}|discussion\s+about\s+this\s+post|ready\s+for\s+more
     |广告|廣告|赞助(?:内容|商)|推广|文章继续|广告后继续|返回顶部|回到顶部
     |(?:点击|打开|展开)?(?:阅读|查看|展开)(?:全文|原文)
     |(?:share|tweet|email|print|分享|点赞|收藏|打印)(?:\s*(?:this|on|to|分享|到)?\s*[:：]?\s*(?:facebook|twitter|x|weibo|微信|微博|朋友圈)?)
@@ -186,9 +189,11 @@ def _plain(node):
 
 
 def _words(value):
-    for name in value.split():
+    for name in _UUID.sub(" ", value).split():
         if not _DESCRIBES.match(name):
-            yield from re.split(r"[\W_\d]+", re.sub(r"([a-z])([A-Z])", r"\1-\2", name).lower())
+            for part in re.split(r"[\W_]+", re.sub(r"([a-z])([A-Z])", r"\1-\2", name).lower()):
+                # Letters between digits are part of a random code.
+                yield re.sub(r"^([^\W\d]+)\d+$", r"\1", part)
 
 
 def _is_content(node):
@@ -207,14 +212,14 @@ def _clutter(node, total):
     if tag not in _BLOCKS and tag != "li" and tag != "tr" and "-" not in tag or tag in _HEADINGS or tag in ("main", "pre"):
         return False
     small = prose <= 400 and prose * 2 <= total
-    if attrs.get("role") in ("navigation", "complementary", "banner", "contentinfo", "dialog", "search") or tag == "aside":
+    if attrs.get("role") in ("navigation", "complementary", "banner", "contentinfo", "dialog", "search") or tag in ("aside", "form"):
         return small
     if "hidden" in attrs or attrs.get("aria-hidden") == "true" or re.search(r"display\s*:\s*none", attrs.get("style", "")):
         return small
     words = set(_words(attrs.get("class", "")))
     # The id of a section is often made from its heading, which can be about any of these words.
     names = words | set(_words(attrs.get("id", "")))
-    parts = words if tag == "section" else names
+    parts = words if tag == "section" and prose and node.links * 2 <= node.text else names
     if names & _COMMENTS:
         # Comments are often longer than the article. An article about comments is not in such an element.
         return total - prose >= 200 or prose == 0
@@ -277,14 +282,21 @@ def _main(root):
         best = _shared([best] + [node for node in marked if key(node) == key(best) and node.prose * 10 >= best.prose])
         if best.prose * 10 < total * 6:
             best = None
-    node = best or root
+        elif best in marked:
+            # Cards of other articles are often articles of their own.
+            for item in [node for node in marked if node.tag == "article" and node is not best]:
+                if best in item.path() and item.prose <= 400 and item.prose * 5 <= best.prose \
+                        and any(state is True and kid.tag == "a" for kid, state in _walk(item) if type(kid) is _Node):
+                    item.tag, item.kids = "hr", []
+            _measure(root)
+    if best is not None:
+        return best
+    node = root
     while True:
         # Go down only while nothing but short scraps stays behind.
         inner = next((kid for kid in node.kids if type(kid) is not str and kid.prose * 100 >= node.prose * 99
                       and kid.tag in _BLOCKS | {"td", "tr", "tbody", "center"}), None)
         if inner is None or node.text - inner.text > node.text // 2 and node.links - inner.links < node.links // 2:
-            return node
-        if best is not None and any(type(kid) is not str and kid.tag in _HEADINGS for kid in node.kids):
             return node
         node = inner
 

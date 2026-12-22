@@ -224,13 +224,20 @@ def _decode(body, charset):
         return body.decode("utf-8-sig")
 
 
+# Sites answer some requests with a check instead of the article.
+_CHECK = re.compile(r"完成验证后即可继续访问|请完成.{0,8}验证|verify (?:that )?you are (?:a )?human|checking your browser before"
+                    r"|enable javascript and cookies to continue", re.I)
+
+
 def article(url):
     _, headers, body = _fetch(url)
     mime = headers.get_content_type()
     if mime not in ("text/html", "application/xhtml+xml", "text/plain"):
         raise ValueError("Expected HTML or text")
     source = _decode(body, headers.get_content_charset())
-    return source.strip() if mime == "text/plain" and "Content-Type" in headers else article_text(source)
+    text = source.strip() if mime == "text/plain" and "Content-Type" in headers else article_text(source)
+    # An empty text marks the item as failed, so it can be collected again.
+    return "" if len(text) < 400 and _CHECK.search(text) else text
 
 
 class _Channel(HTMLParser):

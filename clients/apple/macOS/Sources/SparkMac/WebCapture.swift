@@ -122,12 +122,12 @@ import WebKit
     private static let article = #"""
             root => {
               const words = s => new Set(s.split(' '))
-              const clutter = words('ad ads adv advert adverts advertisement advertisements advertising advertorial adsbygoogle adsense adslot adbox adwrap adwrapper adcontainer adunit dfp guanggao sponsor sponsored sponsors promo promos promoted promotion taboola outbrain share shares sharing sharebar sharedaddy addthis addtoany social sns newsletter newsletters subscribe signup cookie cookies gdpr consent popup modal breadcrumb breadcrumbs sidebar menu navbar nav navigation pagination pager toolbar copyright footer qrcode reward donate dashang skiplink')
+              const clutter = words('ad ads adv advert adverts advertisement advertisements advertising advertorial adsbygoogle adsense adslot adbox adwrap adwrapper adcontainer adunit dfp guanggao sponsor sponsored sponsors promo promos promoted promotion taboola outbrain share shares sharing sharebar sharedaddy addthis addtoany social sns newsletter newsletters subscribe signup cookie cookies gdpr consent popup modal breadcrumb breadcrumbs sidebar menu navbar nav navigation pagination pager toolbar copyright footer qrcode reward donate dashang skiplink tags taglist crumbs cta offer offers overlay button buttons')
               const related = words('related recommend recommended recommendation recommendations recirc recirculation readmore readnext morefrom trending popular tuijian xiangguan')
               const comments = words('comments commentlist commentform comment disqus respond replies pinglun')
               const describes = /^(?:has|no|not|with|without|is|tag|category|format|status|type|topic|section)[-_]/i
               const content = /(?:^|\s)(?:(?:entry|post|article|story|blog|news|rich[-_]media|single|markdown)[-_]?(?:content|body|text)|js_content|artibody|articlebody|articlecontent|markdown-body|post|article|story|entry)(?:\s|$)/i
-              const label = /^[^\p{L}\p{N}]*(?:(?:third[- ]party\s+)?(?:advertise?ment|advertising|sponsored(?:\s+(?:content|links?))?)(?:[^\p{L}\p{N}]+(?:continue\s+reading|scroll|story\s+continues|article\s+continues)[\p{L}\s]{0,40})?|(?:story|article)\s+continues\s+(?:below|after)(?:\s+(?:this\s+)?(?:advertisement|ad))?|skip\s+(?:advertisement|ad)|广告|廣告|赞助(?:内容|商)|推广|文章继续|广告后继续)[^\p{L}\p{N}]*$/iu
+              const label = /^[^\p{L}\p{N}]*(?:(?:third[- ]party\s+)?(?:advertise?ment|advertising|sponsored(?:\s+(?:content|links?))?)(?:[^\p{L}\p{N}]+(?:continue\s+reading|scroll|story\s+continues|article\s+continues)[\p{L}\s]{0,40})?|(?:story|article)\s+continues\s+(?:below|after)(?:\s+(?:this\s+)?(?:advertisement|ad))?|skip\s+(?:advertisement|ad)|skip\s+past\s+[\p{L}\s]{0,40}|discussion\s+about\s+this\s+post|ready\s+for\s+more|广告|廣告|赞助(?:内容|商)|推广|文章继续|广告后继续)[^\p{L}\p{N}]*$/iu
               const more = /^[^\p{L}\p{N}]*(?:related(?:\s+(?:articles?|stories|posts?|content|topics?|coverage|reading|news|links?))?|recommended(?:\s+(?:for\s+you|reading|articles?|stories|posts?))?|you\s+(?:may|might)\s+(?:also\s+)?(?:like|enjoy)|more\s+(?:from|stories|articles|news|like\s+this)[^.!?]{0,40}|read\s+(?:next|also)|also\s+read|most\s+(?:read|popular|viewed)|popular\s+(?:posts?|stories|articles)|trending(?:\s+now)?|latest\s+(?:news|posts?|stories)|相关(?:阅读|文章|新闻|推荐|内容|资讯|报道)|推荐(?:阅读|文章|内容)|猜你喜欢|热门(?:文章|推荐|阅读|新闻)|最新(?:文章|资讯|新闻)|更多(?:文章|精彩|新闻|推荐|内容)|大家都在看|延伸阅读)[^\p{L}\p{N}]*$/iu
               const wide = /[\u0e00-\u0eff\u1000-\u109f\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g
               const sentence = /[。！？；.!?…]["'”’」』)）\]]*$/
@@ -167,8 +167,10 @@ import WebKit
                 }
                 visit(root)
               }
-              const names = value => value.split(/\s+/).filter(name => name && !describes.test(name))
-                .flatMap(name => name.replace(/([a-z])([A-Z])/g,'$1-$2').toLowerCase().split(/[^\p{L}]+/u))
+              // Letters between digits are part of a random code.
+              const names = value => value.replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi,' ').split(/\s+/).filter(name => name && !describes.test(name))
+                .flatMap(name => name.replace(/([a-z])([A-Z])/g,'$1-$2').toLowerCase().split(/[^\p{L}\p{N}]+/u))
+                .map(part => part.replace(/^(\p{L}+)\p{N}+$/u,'$1'))
               const has = (list,set) => list.some(name => set.has(name))
               const attribute = (e,name) => e.getAttribute(name) || ''
               const isContent = e => e.tagName === 'ARTICLE' || /articlebody/i.test(attribute(e,'itemprop'))
@@ -176,7 +178,7 @@ import WebKit
               measure()
               const total = of(root).prose
               const isClutter = e => {
-                const {prose} = of(e), small = prose <= 400 && prose*2 <= total
+                const {prose,text,links} = of(e), small = prose <= 400 && prose*2 <= total
                 if (e.tagName === 'INS') return /adsbygoogle/.test(attribute(e,'class'))
                 if (/^(?:MAIN|PRE|H[1-6])$/.test(e.tagName) || !block.test(e.tagName) && !/^(?:LI|TR)$/.test(e.tagName) && !e.tagName.includes('-')) return false
                 if (/^(?:complementary|banner|contentinfo|search)$/.test(attribute(e,'role'))) return small
@@ -185,7 +187,7 @@ import WebKit
                 // Comments are often longer than the article.
                 if (has(all,comments)) return total-prose >= 200 || !prose
                 // The id of a section is often made from its heading, which can be about any of these words.
-                const part = e.tagName === 'SECTION' ? own : all
+                const part = e.tagName === 'SECTION' && prose && links*2 <= text ? own : all
                 if (has(part,clutter)) return small
                 return has(part,related) && (small || has(own,related) && prose*3 <= total)
               }
@@ -214,6 +216,11 @@ import WebKit
                 const equal = marked.filter(e => key(e) === key(best) && of(e).prose*10 >= of(best).prose)
                 while (!equal.every(e => best.contains(e))) best = best.parentElement
                 if (of(best).prose*10 < all*6) best = null
+                else if (marked.includes(best)) for (const e of marked) {
+                  // Cards of other articles are often articles of their own.
+                  if (e !== best && e.tagName === 'ARTICLE' && best.contains(e) && of(e).prose <= 400
+                    && of(e).prose*5 <= of(best).prose && e.querySelector('a[href]')) e.remove()
+                }
               }
               let main = best || root
               for (; !best;) {
@@ -253,7 +260,7 @@ import WebKit
               const clean = s => s.replace(/\s+/g,' ').trim()
               const titleText = clean(document.title)
               const visible = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'
-              const gate = /(?:sign in|log in|login|subscribe|register)\s+(?:now\s+)?to\s+(?:continue|read|view|access)|(?:please\s+)?(?:sign in|log in)\s+to\s+your account|(?:请)?(?:登录|登陆|注册|订阅|付费)\s*后\s*(?:继续\s*)?(?:阅读|查看)|仅限(?:付费)?会员|请完成.{0,8}验证/i
+              const gate = /(?:sign in|log in|login|subscribe|register)\s+(?:now\s+)?to\s+(?:continue|read|view|access)|(?:please\s+)?(?:sign in|log in)\s+to\s+your account|(?:请)?(?:登录|登陆|注册|订阅|付费)\s*后\s*(?:继续\s*)?(?:阅读|查看)|仅限(?:付费)?会员|请完成.{0,8}验证|完成验证后即可继续访问/i
               const blockedTitle = /^(?:403(?: forbidden)?|404(?: not found)?|access denied|forbidden|page not found|just a moment|verify (?:that )?you are human|sign in|log in|login|登录|请登录|访问受限|页面不存在)(?:\s*[.!…。]*\s*$|\s*[|:：–—-])/i
               const accountPath = /(?:^|\/)(?:login|log-in|signin|sign-in|auth)(?:\/|$)/i
               const blocked = gate.test(titleText) || blockedTitle.test(titleText) || accountPath.test(new URL(pageURL).pathname)
@@ -304,7 +311,8 @@ import WebKit
               const image = widest.matches(candidates) && [...pick.querySelectorAll('img')].some(e =>
                 !placeholder.test(clean(e.alt || '')) && link(e.dataset.src || e.getAttribute('src')))
               if (placeholder.test(prose) || blockedTitle.test(prose)) return [title, '', '', '']
-              const endsInTeaser = wasTeased || teased(pick)
+              // A long article can end with previews of others.
+              const endsInTeaser = (wasTeased || teased(pick)) && prose.length < 2000
               const text = prose && /[\p{L}\p{N}]/u.test(prose) && !teaser.test(prose)
               if (!text && !image && !linkList) return [title, '', '', '']
               const render = n => {
