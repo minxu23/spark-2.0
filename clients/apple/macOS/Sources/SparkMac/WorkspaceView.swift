@@ -508,7 +508,8 @@ struct WorkspaceView: View {
                     ForEach([Space.today, .library, .review], id: \.self) { space in
                         navigation(space.rawValue, systemImage: space.symbol,
                                    selected: workspace.route.space == space &&
-                                       (space != .library || Article.categories.contains(workspace.libraryScope) && workspace.libraryScope != "报告")) {
+                                       (space != .library || Article.categories.contains(workspace.libraryScope) && workspace.libraryScope != "报告"),
+                                   status: space == .review ? reviewStatus : nil) {
                             if space == .library { workspace.resetFilters(); workspace.libraryScope = "全部" }
                             workspace.go(space)
                         }
@@ -600,7 +601,12 @@ struct WorkspaceView: View {
         }
     }
 
-    private func navigation(_ title: String, systemImage: String, selected: Bool,
+    private var reviewStatus: String? {
+        guard let review = workspace.jobs?.review else { return nil }
+        return review.pending ? "正在处理" : (review.unseen ? "有新结果" : nil)
+    }
+
+    private func navigation(_ title: String, systemImage: String, selected: Bool, status: String? = nil,
                             action: @escaping () -> Void) -> some View {
         Button {
             clearManagement()
@@ -609,6 +615,10 @@ struct WorkspaceView: View {
             HStack(spacing: 11) {
                 ToolbarIcon(symbol: systemImage).foregroundStyle(selected || prefs.green ? prefs.signal : Theme.ink)
                 Text(title).lineLimit(1).truncationMode(.middle).foregroundStyle(selected ? prefs.accent : Theme.ink)
+                if let status {
+                    Spacer(minLength: 0)
+                    Text(status).font(.system(size: 11)).foregroundStyle(prefs.accent).lineLimit(1).fixedSize()
+                }
             }
                 .font(.system(size: 14, weight: selected ? .semibold : .regular))
                 .frame(maxWidth: .infinity, minHeight: 37, alignment: .leading)
@@ -618,6 +628,7 @@ struct WorkspaceView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
+        .accessibilityValue(status ?? "")
         .accessibilityIdentifier("navigation."+title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

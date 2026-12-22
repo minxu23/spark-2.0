@@ -122,7 +122,10 @@ struct MacLibraryWindow: View {
             #endif
             session.restore()
         }
-        .onDisappear { session.cancel() }
+        .onDisappear {
+            session.cancel()
+            session.workspace.jobs?.review.stop()
+        }
         .onChange(of: scenePhase) {
             if scenePhase == .active, !session.busy, paused == nil,
                let location = workspace.local?.location, (try? LibraryLocation(location.folder)) != location {

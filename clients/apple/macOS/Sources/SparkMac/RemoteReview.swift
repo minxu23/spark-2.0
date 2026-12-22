@@ -124,7 +124,7 @@ struct RemoteReview: View {
         let materials: [ReviewOrigin:ReviewMaterial]
         let expiry: Int?
     }
-    enum Failure: Error { case invalid }
+    enum Failure: Error { case invalid, changed }
 
     let link: ServiceLink
     let origin: ReviewOrigin?
@@ -142,12 +142,20 @@ struct RemoteReview: View {
     @State private var response = ""
     @State private var syncDraft = false
     @State private var busy = false
-    @State private var reviewFailed = false
+    @State private var notice = ""
+    @State private var closing = false
+    // Repeated saves reuse these IDs, so a lost receipt never creates a second session or note.
+    @State private var newSession = UUID().uuidString
+    @State private var savingSession = false
+    @State private var note = (id:UUID().uuidString, text:"")
     @State private var confirm = false
     @State private var generation = UUID()
     @State private var operation: Task<Void,Never>?
     private var palette: AppPalette { PaletteSelection.app.value }
     private var now: Int { Int(Date().timeIntervalSince1970) }
+    private var unsaved: ReviewUnsaved { .shared }
+    private var account: String { ReviewUnsaved.account(link) }
+    private var hasUnsaved: Bool { SparkText.hasVisibleText(response) || SparkText.hasVisibleText(draft) }
 
     var body: some View {
         VStack(alignment: .leading) {
@@ -155,9 +163,17 @@ struct RemoteReview: View {
                 Text("复盘  ·  " + link.label).font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
-                Button("关闭") { reset(); dismiss() }
+                Button("关闭") {
+                    if hasUnsaved { closing = true } else { dismiss() }
+                }
+                .confirmationDialog("还有未保存的文字", isPresented:$closing) {
+                    Button("保留并关闭") { dismiss() }
+                    Button("放弃并关闭", role:.destructive) { response = ""; draft = ""; dismiss() }
+                    Button("继续编辑", role:.cancel) {}
+                } message: { Text("保留的文字在退出 Spark 前仍可找回。") }
             }
-            if reviewFailed { Text("无法确认访问权限、版本或引用有效性。请重新加载，保存前先检查最近复盘。") }
+            if !notice.isEmpty { Text(notice).fixedSize(horizontal:false, vertical:true) }
+            unsavedText
             Group {
                 if let opened {
                     sessionView(opened)
@@ -197,39 +213,74 @@ struct RemoteReview: View {
             if let initialRef { receive(initialRef) } else { load(origin) }
         }
         .onDisappear { reset() }
+        .interactiveDismissDisabled(hasUnsaved)
         .onChange(of: phase) { _, value in
-            if value != .active { reset(); dismiss() }
+            // Check access again as soon as the user returns.
+            guard value == .active else { return }
+            let token = generation
+            Task { _ = await check(token) }
         }
         .task {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 if let ticket, ticket.expires <= now { self.ticket = nil }
-                if let expiry = opened?.expiry, expiry <= now { reset(); reviewFailed = true }
+                if let expiry = opened?.expiry, expiry <= now { reset(); notice = Self.denied }
             }
         }
         .task(id: generation) {
             let token = generation
             while !Task.isCancelled {
-                do {
-                    try await Task.sleep(for: .seconds(15))
-                    guard !busy else { continue }
-                    try await checkAccount()
-                    if let opened {
-                        let latest = try await fetch(opened.id)
-                        guard latest.version == opened.session.version else { throw Failure.invalid }
-                        _ = try await verify(latest)
-                    } else if let origin, material != nil {
-                        _ = try await read(origin)
-                    } else if !recent.isEmpty {
-                        let page: Page = try await link.api.call("continuity_list", ["type":"review","limit":20])
-                        try Task.checkCancellation()
-                        if generation == token { recent = page.items.filter { $0.accepts(version:$0.stateVersion, now:now, imported:false) } }
-                    }
-                } catch {
-                    if !Task.isCancelled && token == generation { reset(); reviewFailed = true }
-                    return
-                }
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                guard await check(token) else { return }
             }
+        }
+    }
+
+    private static let denied = "无法确认访问权限、版本或引用有效性。请重新加载，保存前先检查最近复盘。"
+    private static let offline = "暂时连不上服务，无法核对最新状态。你写的内容仍在。"
+
+    /// Returns false when this generation should stop checking.
+    private func check(_ token: UUID) async -> Bool {
+        guard token == generation else { return false }
+        guard !busy else { return true }
+        do {
+            try await checkAccount()
+            if let opened {
+                let latest = try await fetch(opened.id)
+                guard latest.version == opened.session.version else { throw Failure.changed }
+                _ = try await verify(latest)
+            } else if let origin, material != nil {
+                _ = try await read(origin)
+            } else if !recent.isEmpty {
+                let page: Page = try await link.api.call("continuity_list", ["type":"review","limit":20])
+                try Task.checkCancellation()
+                if generation == token { recent = page.items.filter { $0.accepts(version:$0.stateVersion, now:now, imported:false) } }
+            }
+            if generation == token && notice == Self.offline { notice = "" }
+            return generation == token
+        } catch {
+            guard !Task.isCancelled, generation == token, !busy else { return generation == token }
+            fail(error, message:Self.offline)
+            return generation == token
+        }
+    }
+
+    @ViewBuilder private var unsavedText: some View {
+        ForEach(unsaved.entries(account)) { entry in
+            VStack(alignment: .leading, spacing: 6) {
+                Text("未保存的文字").font(.callout).foregroundStyle(.secondary)
+                Text(verbatim: entry.text).lineLimit(3).textSelection(.enabled)
+                HStack {
+                    if opened != nil && !SparkText.hasVisibleText(response) {
+                        Button("继续编辑") { response = entry.text; unsaved.remove(entry, account:account) }
+                    }
+                    Button("复制") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(entry.text, forType:.string)
+                    }
+                    Button("放弃", role:.destructive) { unsaved.remove(entry, account:account) }
+                }
+            }.padding(.vertical, 4)
         }
     }
 
@@ -262,8 +313,8 @@ struct RemoteReview: View {
                 let content = ReviewSession.Content(title:title.isEmpty ? "选段复盘" : title, messages:[],
                                                     draft:syncDraft && !draft.isEmpty ? draft : nil)
                 run {
-                    let id = UUID().uuidString
-                    try await save(id, 0, sources, content, expiry:nil)
+                    savingSession = true
+                    try await save(newSession, 0, sources, content, expiry:nil)
                 }
             }.disabled(selection.isEmpty || (syncDraft && draft.unicodeScalars.count > 32000))
         }
@@ -350,10 +401,11 @@ struct RemoteReview: View {
             HStack {
                 TextField("补充我的复盘想法", text: $response, axis: .vertical).lineLimit(1...3)
                 Button("保存想法") {
-                    let note = ReviewSession.Message(id:UUID().uuidString, role:"user", text:response,
+                    if note.text != response { note = (UUID().uuidString, response) }
+                    let message = ReviewSession.Message(id:note.id, role:"user", text:response,
                                                      sourceIndices:Array(session.sources.indices))
                     let content = ReviewSession.Content(title:session.content.title,
-                        messages:session.content.messages + [note], draft:session.content.draft)
+                        messages:session.content.messages + [message], draft:session.content.draft)
                     run { try await save(entry.id, session.version, session.sources, content, expiry:entry.expiry) }
                 }.disabled(!SparkText.hasVisibleText(response) || response.unicodeScalars.count > 32000 ||
                            session.content.messages.count >= 200)
@@ -403,7 +455,6 @@ struct RemoteReview: View {
         }
         guard receipt.version == version + 1 else { throw Failure.invalid }
         try await open(id, version:receipt.version, expiry:expiry)
-        response = ""
         ticket = nil
         focus = nil
     }
@@ -470,20 +521,34 @@ struct RemoteReview: View {
 
     private func open(_ id: String, version: Int, expiry: Int?) async throws {
         let session = try await fetch(id)
-        guard version == session.version else { throw Failure.invalid }
+        guard version == session.version else { throw Failure.changed }
         let items = try await verify(session)
         try await checkAccount()
-        guard try await fetch(id).version == session.version else { throw Failure.invalid }
+        guard try await fetch(id).version == session.version else { throw Failure.changed }
         try Task.checkCancellation()
         guard expiry.map({ $0 > now }) ?? true else { throw Failure.invalid }
+        if draft != session.content.draft { unsaved.keep(draft, session:id, account:account) }
+        if let old = opened?.id, old != id {
+            unsaved.keep(response, session:old, account:account)
+            response = ""
+        }
+        // The service already has this note when only its receipt was lost.
+        if session.content.messages.contains(where: { $0.id == note.id }) && response == note.text { response = "" }
         material = nil
         selection = []
         draft = ""
-        if opened?.id != id { response = "" }
+        savingSession = false
+        newSession = UUID().uuidString
         opened = Opened(id:id, session:session, materials:items, expiry:expiry)
+        if !SparkText.hasVisibleText(response), let text = unsaved.take(session:id, account:account) { response = text }
     }
 
+    /// Hides everything that came from the service. The user's own unsaved text is set aside first.
     private func reset() {
+        unsaved.keep(response, session:opened?.id, account:account)
+        unsaved.keep(draft, session:nil, account:account)
+        savingSession = false
+        newSession = UUID().uuidString
         generation = UUID()
         operation?.cancel()
         operation = nil
@@ -512,14 +577,52 @@ struct RemoteReview: View {
         let token = UUID()
         generation = token
         busy = true
-        reviewFailed = false
+        notice = ""
         operation = Task {
             do {
                 try await checkAccount()
                 try await action()
                 if generation == token { busy = false; operation = nil }
             } catch {
-                if generation == token { reset(); reviewFailed = true }
+                if generation == token { fail(error, message:"操作未确认，请检查网络后重试。你写的内容仍在。") }
+            }
+        }
+    }
+
+    private func fail(_ error: Error, message: String) {
+        busy = false
+        operation = nil
+        switch ReviewFailure(error) {
+        case .retry: notice = message
+        case .changed:
+            guard let id = opened?.id ?? (savingSession ? newSession : nil) else { reset(); notice = Self.denied; return }
+            reload(id, expiry:opened?.expiry)
+        case .denied: reset(); notice = Self.denied
+        }
+    }
+
+    private func reload(_ id: String, expiry: Int?) {
+        let token = UUID()
+        generation = token
+        busy = true
+        operation = Task {
+            do {
+                try await checkAccount()
+                try await open(id, version:try await fetch(id).version, expiry:expiry)
+                guard generation == token else { return }
+                focus = nil
+                ticket = nil
+                busy = false
+                operation = nil
+                notice = SparkText.hasVisibleText(response)
+                    ? "这次复盘已更新，已载入最新内容。你写的文字仍在，请核对后保存。"
+                    : "这次复盘已更新，已载入最新内容。"
+            } catch {
+                guard generation == token else { return }
+                busy = false
+                operation = nil
+                if ReviewFailure(error) == .denied { reset(); notice = Self.denied }
+                else { notice = Self.offline }
             }
         }
     }

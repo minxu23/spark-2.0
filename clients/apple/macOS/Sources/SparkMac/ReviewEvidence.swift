@@ -132,6 +132,12 @@ enum ReviewScope {
         }.joined(separator: "　·　")
     }
 
+    /// Choosing more articles while a run is active does not affect the approved ones. Removing one does.
+    static func selection(_ current: Set<String>, approved: Set<String>?, ids: Set<String>) -> Set<String> {
+        guard let approved, approved.intersection(ids).isSubset(of: current) else { return current }
+        return approved
+    }
+
     @MainActor static func send<T>(_ approval: Confirmation, current: @MainActor () -> Confirmation?,
                                   request: @MainActor () async throws -> T) async throws -> T {
         try Task.checkCancellation()

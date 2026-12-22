@@ -619,6 +619,7 @@ enum LocalTasks {
         }
     }
     var activeTurn: UUID?
+    let review = ReviewRun()
     private var mergingTurns=false
     var turns=[ReviewTurn]() {
         didSet {

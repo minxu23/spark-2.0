@@ -28,6 +28,7 @@ extension LibraryJobs {
     func stopService() {
         service.close()
         task?.cancel()
+        review.stop()
         translation.stop()
     }
 
