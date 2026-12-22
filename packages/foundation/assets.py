@@ -22,6 +22,8 @@ def validated_rows(doc, items):
         require(key not in seen)
         seen.add(key)
         require(type(item["sha256"]) is str)
+        # Report an oversized file as such, before the length check inside string().
+        require(type(item["data"]) is not str or len(item["data"]) <= 5_592_408, 413, "attachment_limit")
         try:
             raw = base64.b64decode(string(item, "data", 6_000_000), validate=True)
         except (binascii.Error, ValueError):

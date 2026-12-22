@@ -27,7 +27,7 @@ struct ServiceAttachments: Sendable {
     }
 
     enum Rejection: LocalizedError {
-        case capacity, name, invalidData, checksum, unsafeFile
+        case capacity, name, invalidData, checksum, unsafeFile, photo
 
         var errorDescription: String? {
             switch self {
@@ -36,6 +36,7 @@ struct ServiceAttachments: Sendable {
             case .invalidData: "服务返回了无效附件，或所选附件为空。"
             case .checksum: "附件 SHA-256 校验失败。请重新预览。"
             case .unsafeFile: "请选取普通文件。文件可能已被替换，或位于受保护的位置。"
+            case .photo: "有照片无法读取，不能转成 JPEG。请换一张，或关闭转换后发送原件。"
             }
         }
     }
@@ -83,6 +84,12 @@ struct ServiceAttachments: Sendable {
         self.init(items:selected,isLocalSelection:true)
     }
 
+    init(prepared files: [(name: String, bytes: Data)]) throws {
+        try Self.validateNames(files.map(\.name))
+        guard files.reduce(0, { $0 + $1.bytes.count }) <= Self.maximumBytes else { throw Rejection.capacity }
+        self.init(items:files.map { Item(name:$0.name, bytes:$0.bytes, sha256:Self.hash($0.bytes)) },isLocalSelection:true)
+    }
+
     private static func validateNames(_ names: [String]) throws {
         guard names.count <= maximumCount else { throw Rejection.capacity }
         var seen = Set<Data>()
@@ -98,7 +105,7 @@ struct ServiceAttachments: Sendable {
         SHA256.hash(data:data).map { String(format:"%02x",$0) }.joined()
     }
 
-    private static func readSelection(_ url: URL, limit: Int) throws -> Data {
+    static func readSelection(_ url: URL, limit: Int) throws -> Data {
         guard url.isFileURL, !url.pathComponents.contains(where:LocalLibrary.excluded) else {
             throw Rejection.unsafeFile
         }
