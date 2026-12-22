@@ -52,6 +52,11 @@ class ArticleTextTests(unittest.TestCase):
 <div class="share">x = 1</div></pre><h2>参考资料</h2><ul><li><a href="/a">论文甲</a></li><li><a href="/b">论文乙</a></li><li><a href="/c">论文丙</a></li></ul></article>"""
         self.assertEqual(paragraphs(page), BODY + ["广告收入", "相关工作", ONE, "# note", "x = 1", "参考资料", "论文甲\n论文乙\n论文丙"])
 
+    def test_footnotes_outside_the_article_are_kept(self):
+        page = f"""<article>{tags(BODY)}</article><div class="promo"><p>立即购买</p></div>
+        <div class="page-footnotes"><div id="footnote-1"><p>数据截至十月。</p></div></div>"""
+        self.assertEqual(paragraphs(page), BODY + ["数据截至十月。"])
+
     def test_pages_without_running_text_stay_whole(self):
         self.assertEqual(paragraphs("<nav>菜单</nav><div><p>短句</p></div><div><p>又一句</p></div>"), ["短句", "又一句"])
         self.assertEqual(article_text(""), "")

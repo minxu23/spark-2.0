@@ -29,6 +29,7 @@ _CLUTTER = set("""ad ads adv advert adverts advertisement advertisements adverti
 _RELATED = set("""related recommend recommended recommendation recommendations recirc recirculation readmore readnext
     morefrom trending popular tuijian xiangguan""".split())
 _COMMENTS = set("comments commentlist commentform comment disqus respond replies pinglun".split())
+_NOTES = {"footnote", "footnotes", "endnote", "endnotes"}
 # These prefixes describe the page or its topic, not the element.
 _DESCRIBES = re.compile(r"(?:has|no|not|with|without|is|tag|category|format|status|type|topic|section)[-_]", re.I)
 _CONTENT = re.compile(r"""(?:^|\s)(?:(?:entry|post|article|story|blog|news|rich[-_]media|single|markdown)[-_]?
@@ -344,6 +345,22 @@ def _trim(main):
             remove(node)
 
 
+def _notes(root, main):
+    """Footnotes that the page keeps outside the article."""
+    around, found, inside = set(map(id, main.path())), [], None
+    for item, state in _walk(root):
+        if state is False and item is inside:
+            inside = None
+        elif state is True and inside is None:
+            if item is main:
+                inside = item
+            elif id(item) not in around and item.tag in _BLOCKS and item.text \
+                    and not _NOTES.isdisjoint(_words(item.attrs.get("class", "") + " " + item.attrs.get("id", ""))):
+                inside = item
+                found.append(item)
+    return found
+
+
 def _render(main):
     parts, pre = [], 0
     for item, state in _walk(main):
@@ -375,4 +392,4 @@ def article_text(source):
     _prune(tree.root)
     main = _main(tree.root)
     _trim(main)
-    return _render(main)
+    return "\n\n".join(filter(None, map(_render, [main, *_notes(tree.root, main)])))

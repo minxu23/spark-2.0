@@ -235,6 +235,11 @@ import WebKit
                 if (next && of(next).links*2 > of(next).text) { next.remove(); top.remove() }
                 else if (box !== main && of(box).links*2 > of(box).text-of(top).text && of(box).prose <= 400) box.remove()
               }
+              // Footnotes that the page keeps outside the article.
+              const notes = words('footnote footnotes endnote endnotes')
+              const found = [...root.querySelectorAll('*')].filter(e => !main.contains(e) && !e.contains(main)
+                && block.test(e.tagName) && clean(e.textContent) && has(names(attribute(e,'class')+' '+attribute(e,'id')),notes))
+              for (const e of found.filter(e => !found.some(other => other !== e && other.contains(e)))) main.append(e)
               return main
             }
             """#
