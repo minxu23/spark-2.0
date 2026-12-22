@@ -17,6 +17,7 @@ struct SparkMacApp: App {
             }
                 .environment(prefs)
                 .frame(minWidth: 680, minHeight: 520)
+                .onChange(of: prefs.icon, initial: true) { _, icon in icon.apply() }
         }
         .defaultSize(width: 1260, height: 820)
         .windowStyle(.hiddenTitleBar)
