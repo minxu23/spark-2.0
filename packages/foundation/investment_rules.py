@@ -430,8 +430,10 @@ class Project:
         self.history, self.materials, self.latest = defaultdict(list), {}, defaultdict(dict)
         # What each report text was made from, by any version of its record.
         self.cited = defaultdict(set)
-        # The evidence each figure was ever linked to.
+        # The evidence each figure and promise was ever linked to.
         self.backed = defaultdict(set)
+        # Figures and promises that this view must not show, and the project it is a view of.
+        self.veiled, self.whole, self.known = frozenset(), None, {}
 
     def fork(self):
         other = copy.copy(self)
@@ -440,6 +442,7 @@ class Project:
         other.materials = dict(self.materials)
         other.cited = defaultdict(set, {key: set(value) for key, value in self.cited.items()})
         other.backed = defaultdict(set, {key: set(value) for key, value in self.backed.items()})
+        other.known = {}
         return other
 
     def add(self, record):
@@ -448,8 +451,8 @@ class Project:
         self.latest[record["type"]][record["id"]] = record
         if record["type"] == "report" and record["data"] and "material" in record["data"]:
             self.cited[record["data"]["material"]].update(record["data"]["materials"])
-        if record["type"] == "link" and record["data"] and record["data"]["target"]["type"] == "observation":
-            self.backed[record["data"]["target"]["id"]].add(record["data"]["evidence"])
+        if record["type"] == "link" and record["data"] and record["data"]["target"]["type"] in ("observation", "promise"):
+            self.backed[record["data"]["target"]["type"], record["data"]["target"]["id"]].add(record["data"]["evidence"])
         self.seq = max(self.seq, record["seq"])
 
     def versions(self, kind, key):
@@ -503,10 +506,46 @@ class Project:
     def locked(self, observation):
         """A figure that nothing readable backs now, and that something withdrawn once did.
         Deleting the link, the evidence or the figure itself doesn't free it. Linking a readable source does."""
+        if ("observation", observation["id"]) in self.veiled:
+            return True
         if any(self.readable(item["data"]["material"]) for _, item in self.evidence("observation", observation["id"])):
             return False
         return any(item["data"] and not self.readable(item["data"]["material"])
-                   for key in self.backed.get(observation["id"], ()) for item in self.versions("evidence", key))
+                   for key in self.backed.get(("observation", observation["id"]), ()) for item in self.versions("evidence", key))
+
+    def unseen(self, viewer):
+        """Figures and promises that rest on a material this person may not see. Linking a source of their own doesn't
+        show them one: that takes someone who can see what is hidden, or a link that was there before it."""
+        whole = self.whole or self
+        if viewer == whole.lead or not any(item.get("viewers") for item in whole.materials.values()):
+            return frozenset()
+        if (viewer, whole.seq) not in whole.known:
+            hidden = {key for key in whole.materials if not whole.allowed(key, viewer)}
+            whole.known[viewer, whole.seq] = frozenset(
+                name for name, evidence in whole.backed.items() if whole._rests(name, evidence, hidden))
+        return whole.known[viewer, whole.seq]
+
+    def _rests(self, name, evidence, hidden):
+        """True when a figure or promise was ever linked to one of these materials, and nobody entitled gave it another source."""
+        involved, since = set(), []
+        for key in evidence:
+            found = [item for item in self.versions("evidence", key) if item["data"] and item["data"]["material"] in hidden]
+            if found:
+                involved.update(item["data"]["material"] for item in found)
+                since.append(max(found[0]["seq"], next(
+                    item["seq"] for (kind, _), versions in self.history.items() if kind == "link" for item in versions
+                    if item["data"] and item["data"]["evidence"] == key and item["data"]["target"] == dict(type=name[0], id=name[1]))))
+        if not since:
+            return False
+        content = self.last_seq(*name, VALUE_FIELDS if name[0] == "observation" else ("statement",))
+        for link, item in self.evidence(*name):
+            if item["data"]["material"] in hidden or not self.readable(item["data"]["material"]):
+                continue
+            sources = [self._changed("link", link["id"], ("evidence", "target")), self._changed("evidence", item["id"], ("material", "position"))]
+            if (max(content, *(source["seq"] for source in sources)) < min(since)
+                    or all(self.allowed(key, source["author"]) for source in sources for key in involved)):
+                return False
+        return True
 
     def hidden(self, finding):
         """True when any version of a finding rests on something withdrawn. Calling it an inference later doesn't free it."""
@@ -583,23 +622,28 @@ class Project:
                 rows[period_index(data["period"])[1]].append(item)
         if not rows:
             return "empty", [], []
+        # Otherwise trying thresholds one after another would tell the figure to someone who may not see it.
+        author = self._changed("condition", condition["id"], ("kind", "rule"))["author"]
+        unseen = {key for kind, key in self.unseen(author) | self.veiled if kind == "observation"}
         cursor, window = max(rows), []
         for index in range(cursor - rule["periods"] + 1, cursor + 1):
             here = rows.get(index, [])
             match = next((item for item in here if all(
                 item["data"].get(key, metric["data"][key]) == metric["data"][key] for key in ("scope", "span"))), None)
-            window.append(self._cell(period_key(rule["period"], index), match, here, rule))
+            window.append(self._cell(period_key(rule["period"], index), match, here, rule, unseen))
         states = [cell["state"] for cell in window]
         outcome = "untriggered" if "fails" in states else "triggered" if set(states) == {"meets"} else "unverified"
         return outcome, window, []
 
-    def _cell(self, period, match, others, rule):
+    def _cell(self, period, match, others, rule, unseen):
         item = match or (others[0] if others else None)
         if item is None:
             return dict(period=period, state="unrecorded", observation="", revision=0, rev=0, value=None)
         data = item["data"]
         if match is None:
             state = "basis"
+        elif item["id"] in unseen:
+            state = "restricted"
         elif self.locked(item):
             state = "withdrawn"
         elif "missing" in data:
@@ -610,21 +654,23 @@ class Project:
                                 "ge": value >= limit}[rule["op"]] else "fails"
         return dict(period=period, state=state, observation=item["id"], rev=item["rev"],
                     revision=self.last_change("observation", item["id"], VALUE_FIELDS),
-                    value=None if state == "withdrawn" else data.get("value"))
+                    value=None if state in ("withdrawn", "restricted") or item["id"] in unseen else data.get("value"))
 
     def last_change(self, kind, key, fields):
         """The version in which any of these fields last changed. Editing a note is not a new figure."""
+        return self._changed(kind, key, fields)["rev"]
+
+    def _changed(self, kind, key, fields):
         versions = self.versions(kind, key)
         last = versions[-1]
         for older in reversed(versions[:-1]):
             if any((older["data"] or {}).get(field) != (last["data"] or {}).get(field) for field in fields):
                 break
             last = older
-        return last["rev"]
+        return last
 
     def last_seq(self, kind, key, fields):
-        rev = self.last_change(kind, key, fields)
-        return next(item["seq"] for item in self.versions(kind, key) if item["rev"] == rev)
+        return self._changed(kind, key, fields)["seq"]
 
     def fulfilled(self, condition):
         """Confirmed by the person responsible, and for a count still backed by enough of the evidence that was confirmed.
@@ -955,6 +1001,15 @@ class Project:
             return True
         return sum(item["id"] != without for item in self.submitted(review)) >= len(review["data"]["reviewers"])
 
+    def waiting(self, review, record):
+        """True when the round had not opened yet when this record was written."""
+        return (day(record["at"], review["data"]["timezone"]) <= review["data"]["due"]
+                and sum(item["seq"] < record["seq"] for item in self.submitted(review)) < len(review["data"]["reviewers"]))
+
+    def cited_as(self, key, seq):
+        """The evidence as it was when something cited it. Changing it later doesn't change what was meant."""
+        return next((item for item in reversed(self.versions("evidence", key)) if item["seq"] < seq and item["data"]), None)
+
     def shown(self, record, viewer, now):
         """Whether someone may see this version. Drafts belong to their author, also after the round has opened."""
         if record["type"] != "opinion" or record["author"] == viewer:
@@ -973,6 +1028,7 @@ class Project:
                 other.history[key], other.latest["opinion"][key[1]] = versions, versions[-1]
             else:
                 del other.history[key], other.latest["opinion"][key[1]]
+        other.whole, other.veiled = self, self.unseen(viewer)
         other.materials = {key: item for key, item in self.materials.items() if self.allowed(key, viewer)}
         return other
 
@@ -1029,14 +1085,14 @@ class Project:
                  else "unconfirmed" if kind == "actual" and not data["confirmed"] else "value")
         return dict(state=state, observation=item["id"], rev=item["rev"], **(dict(value=data["value"]) if state == "value" else {}))
 
-    def _pointed(self, record, wanted="observation"):
+    def pointed(self, record, wanted="observation"):
         """The versions a snapshot points at, of figures unless another type is named."""
         return [item for kind, key, rev in record["data"]["snapshot"]["records"] if kind == wanted
                 for item in self.versions(kind, key) if item["rev"] == rev and item["data"]]
 
     def _seen(self, preview):
         """The metrics whose result had been recorded in any form before the expectation was written, or with it."""
-        period, pointed = period_index(preview["data"]["period"]), {(item["id"], item["rev"]) for item in self._pointed(preview)}
+        period, pointed = period_index(preview["data"]["period"]), {(item["id"], item["rev"]) for item in self.pointed(preview)}
         found = set()
         for (kind, key), versions in self.history.items():
             if kind != "observation":
@@ -1053,7 +1109,7 @@ class Project:
     def compare(self, preview):
         """Results beside what was frozen before them. Earlier figures keep the version of that moment."""
         kind, index = period_index(preview["data"]["period"])
-        frozen, live, rows = self._table(self._pointed(preview)), self._table(self.current("observation")), []
+        frozen, live, rows = self._table(self.pointed(preview)), self._table(self.current("observation")), []
         seen = self._seen(preview)
         for item in preview["data"]["items"]:
             percent = self.record("metric", item["metric"])["data"]["unit"] == "%"
@@ -1075,8 +1131,8 @@ class Project:
         approval = next((item for item in reversed(self.current("decision")) if item["data"].get("conclusion") in ("approved", "conditional")), None)
         forecast = lambda item: item["data"]["kind"] == "forecast"
         # Changing or deleting a forecast afterwards doesn't take it out of what was approved.
-        approved = {item["id"]: item for item in self._pointed(approval) if forecast(item)} if approval else {}
-        bases = {item["id"]: item["data"] for item in self._pointed(approval, "metric")} if approval else {}
+        approved = {item["id"]: item for item in self.pointed(approval) if forecast(item)} if approval else {}
+        bases = {item["id"]: item["data"] for item in self.pointed(approval, "metric")} if approval else {}
         reasons = {(item["data"]["metric"], period_index(item["data"]["period"])): item["id"] for item in self.current("variance")}
         live, rows = self._table(self.current("observation")), []
         for item in [*approved.values(), *(item for item in self.current("observation") if forecast(item) and item["id"] not in approved)]:
@@ -1131,7 +1187,7 @@ class Project:
                         produced.append(self._restate(item, "withdrawn", now))
                 continue
             parts = [cell["period"] + "=" + (f"{cell['observation']}@{cell['revision']}" if cell["observation"] else "-")
-                     + ("!" if cell["state"] == "withdrawn" else "") for cell in window]
+                     + ("!" if cell["state"] in ("withdrawn", "restricted") else "") for cell in window]
             key = "s-" + digest("|".join([condition["id"], str(rule_rev), outcome, *parts, *subjects]))[:24]
             produced += [self._restate(item, "superseded", now) for item in opened if item["id"] != key]
             earlier = self.record("signal", key)
@@ -1141,7 +1197,7 @@ class Project:
                     produced.append(self._restate(earlier, "current", now))
                 continue
             # Losing a source is not a correction by the company.
-            corrected = all(cell["state"] != "withdrawn" for cell in window) and any(
+            corrected = all(cell["state"] not in ("withdrawn", "restricted") for cell in window) and any(
                 item["data"]["result"] == "triggered" and item["data"]["ruleRev"] == rule_rev
                 and item["data"]["periods"] == periods for item in signals)
             cells = []

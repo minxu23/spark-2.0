@@ -12,7 +12,7 @@ from .workspace import Workspace, emit, fingerprint, require, string, uid
 
 OPERATIONS = tuple("investment_" + name for name in (
     "list", "create", "get", "history", "write", "project_save", "members", "material_add", "material_read",
-    "material_save", "material_withdraw", "context", "track", "today", "mark", "export", "lessons", "orphans"))
+    "material_save", "material_withdraw", "context", "track", "today", "mark", "export", "memo_export", "lessons", "orphans"))
 
 # `seq` in investment_projects belongs to the project's own details, `rev` counts every write in it.
 SCHEMA = """
@@ -63,6 +63,7 @@ LEVELS = {"none": 0, "local": 1, "external": 2}
 # What Today needs. Loading only this keeps it fast with many projects.
 AGENDA = ("thesis", "condition", "task", "event", "decision", "signal", "promise", "variance", "round", "opinion")
 UNSEEN = "存在你无权查看的材料"
+NOT_EXPORTED = "依据的材料不允许导出"
 
 
 def initialize(c):
@@ -159,7 +160,7 @@ class View:
         self.full, self.me, self.now = full, me, now
         self.target = full.viewed(me, now)
         self.restricted = set(full.materials) - set(self.target.materials)
-        self.locked = set(self.target.locked_figures()) if self.restricted else set()
+        self.veiled = self.target.veiled
 
     def record(self, item):
         """The version as this person may see it, or None."""
@@ -167,7 +168,7 @@ class View:
             return None
         if not self.restricted or item["data"] is None:
             return item
-        data = self._veil(item, without_figures(self.target, item, self.locked))
+        data = self._veil(item, item["data"])
         return None if data is None else item if data == item["data"] else dict(item, data=data)
 
     def _veil(self, item, value):
@@ -175,11 +176,18 @@ class View:
         drop = lambda source, *names: {key: field for key, field in source.items() if key not in names}
         if kind == "evidence" and value["material"] in hidden:
             return drop(value, "note", "subject", "origin")
-        if kind == "link" and any(version["data"] and version["data"]["material"] in hidden
-                                  for version in self.full.versions("evidence", value["evidence"])):
+        if kind == "link" and self._touches(value["evidence"]):
             return drop(value, "note")
-        if kind == "observation" and item["id"] in self.locked:
-            return drop(value, "note", "correction", "feed")
+        if kind == "observation" and ("observation", item["id"]) in self.veiled:
+            value = drop(value, "note", "correction", "feed")
+            return drop(value, "value") | {"missing": "absent"} if "value" in value else value
+        if kind == "promise" and ("promise", item["id"]) in self.veiled:
+            return dict(drop(value, "speaker", "reason"), topic=UNSEEN, statement=UNSEEN)
+        if kind == "calculation" and any(("observation", key) in self.veiled for key, _ in value["result"]["used"]):
+            return drop(value, "result")
+        if kind == "signal" and any(("observation", cell.get("observation")) in self.veiled for cell in value["window"]):
+            # That there is a reminder already tells on which side of the threshold the figure lies.
+            return None
         if kind == "signal" and value.get("subjects"):
             condition = self.target.record("condition", value["condition"])
             known = set(self.target.subjects(condition)) if condition else set()
@@ -190,7 +198,8 @@ class View:
             return dict(drop(value, "path", "document"), title=UNSEEN)
         if kind == "opinion" and hidden & set(value.get("materials", ())):
             return dict(value, points=[dict(point, text=UNSEEN) for point in value["points"]])
-        if kind == "finding" and value["text"] != item["data"]["text"]:
+        if kind == "finding" and any(version["data"] and hidden & {version["data"].get("material"), *version["data"].get("materials", ())}
+                                     for version in self.full.versions("finding", item["id"])):
             return dict(value, text=UNSEEN)
         if kind == "investigation":
             return dict(value, steps=[drop(step, "note") if hidden & set(step.get("materials", ())) else step for step in value["steps"]])
@@ -198,6 +207,10 @@ class View:
             kept = [entry for entry in value["snapshot"]["materials"] if entry[0] not in hidden]
             return dict(value, snapshot=dict(value["snapshot"], materials=kept))
         return value
+
+    def _touches(self, evidence):
+        """True for evidence that quotes, or once quoted, a material this person may not see."""
+        return any(version["data"] and version["data"]["material"] in self.restricted for version in self.full.versions("evidence", evidence))
 
     def token(self):
         """Changes whenever an earlier version looks different to this person, for example when a round opens."""
@@ -213,13 +226,26 @@ class View:
             if type(change) is not dict or not isinstance(change.get("type"), str) or not isinstance(change.get("id"), str):
                 continue
             latest = self.full.record(change["type"], change["id"])
-            if latest and self.record(latest) is not latest:
+            links = [value["evidence"] for value in (latest and latest["data"], change.get("data"))
+                     if change["type"] == "link" and type(value) is dict and isinstance(value.get("evidence"), str)]
+            if (latest and self.record(latest) is not latest or change["type"] == "evidence" and self._touches(change["id"])
+                    or any(map(self._touches, links))):
                 raise Refused(403, "material_restricted", records=[change["type"] + ":" + change["id"]])
             if change["type"] in rules.RECORD_TYPES and type(change.get("data")) is dict:
                 known = set(rules.validate(change["type"], sent(latest["data"])).materials) if latest else set()
                 unseen = (set(rules.validate(change["type"], change["data"]).materials) - known) & self.restricted
                 if unseen:
                     raise Refused(400, "missing_reference", records=["material:" + key for key in sorted(unseen)])
+
+
+def sealed_rounds(c, now):
+    """Fingerprints of rounds whose opinions aren't open. The audit log doesn't tell who wrote one of those."""
+    found = set()
+    for row in c.execute("""SELECT p.*,'' AS access FROM investment_projects p WHERE id IN
+                            (SELECT project FROM investment_records WHERE type='round')""").fetchall():
+        target = load(c, row, ("round", "opinion"))
+        found.update(fingerprint(row["id"] + item["id"]) for item in target.current("round") if not target.opened(item, now))
+    return found
 
 
 def sent(data):
@@ -539,15 +565,33 @@ def write(c, me, data, now, mode):
             records = target.stage(data["changes"], me, {item["member"] for item in people if item["active"]}, now,
                                    lambda item: frozen(c, row["id"], item["digest"]))
             store(c, row["id"], records)
+            for item in records:
+                target.add(item)
         rev = max([target.seq] + [item["seq"] for item in records])
         advance(c, row["id"], rev, now)
-        emit(c, me, "investment_write", fingerprint(row["id"]), at=now)
+        first = [item for item in records if item["type"] == "opinion" and is_first(target, item)]
+        for item in first:
+            emit(c, me, "investment_opinion", fingerprint(row["id"] + round_of(target, item)), at=now)
+        if len(first) < len(records) or used:
+            emit(c, me, "investment_write", fingerprint(row["id"]), at=now)
+        view = View(target, me, now)
+        records = [item for item in records if item["type"] != "signal" or view.record(item)]
         result = dict(id=row["id"], rev=rev, records=[[item["type"], item["id"], item["rev"]] for item in records],
                       signals=[item["id"] for item in records if item["type"] == "signal" and item["data"]["standing"] == "current"])
         if used:
             result["material"] = used
         return result
     return once(c, me, "write", data, work)
+
+
+def round_of(target, opinion):
+    """Also of a draft that was deleted."""
+    return next(item["data"]["round"] for item in reversed(target.versions("opinion", opinion["id"])) if item["data"])
+
+
+def is_first(target, opinion):
+    data = next(item["data"] for item in reversed(target.versions("opinion", opinion["id"])) if item["data"])
+    return "to" not in data and "model" not in data
 
 
 def only_opinions(c, row, me, changes):
@@ -708,7 +752,14 @@ def material_save(c, me, data, now, mode):
     item = one_material(c, row["id"], data)
     visible(c, row, me, item)
     require(item["owner"] == me, 403, "not_owner")
-    viewers = audience(c, row, data, mode) if "viewers" in data else json.loads(item["viewers"] or "[]")
+    viewers = json.loads(item["viewers"] or "[]")
+    if "viewers" in data:
+        # Someone who has left the project since can't be taken off a list that no longer shows them.
+        gone = set(viewers) - {person["member"] for person in participants(c, row["id"])}
+        value = data["viewers"]
+        kept = [key for key in value if not (isinstance(key, str) and key in gone)] if type(value) is list else value
+        # Without them the list may be empty, which would mean everyone.
+        viewers = audience(c, row, dict(viewers=kept), mode) or (viewers if value else [])
     need(isinstance(data["model"], str) and data["model"] in LEVELS, "model")
     need(type(data["export"]) is bool, "export")
     require(data["model"] == "none" or not rules.closed(item["origin"]), 409, "source_closed")
@@ -923,14 +974,15 @@ def today(c, me, data, now):
         def shown(key):
             return value["hidden"].get(key, "") <= day
 
+        seen = view.record if view else lambda item: item
         signals = []
         for item in target.open_signals():
             condition = target.record("condition", item["data"]["condition"])
-            item = view.record(item) if view else item
-            if condition and shown("signal:" + item["id"]):
+            item = seen(item)
+            if item and condition and shown("signal:" + item["id"]):
                 signals.append(dict(id=item["id"], at=item["at"], text=condition["data"]["text"], **{
                     key: item["data"][key] for key in ("condition", "result", "periods", "window", "corrected")}))
-        due = [dict(item, label=label(target.record(item["type"], item["id"]))) for item in agenda(target, day, me) if shown(item["key"])]
+        due = [dict(item, label=label(seen(target.record(item["type"], item["id"])))) for item in agenda(target, day, me) if shown(item["key"])]
         fresh = [item for item in updates(c, row["id"]) if item["seq"] > value["seen"]]
         gaps = [item for item in tracks(c, me, row["id"], now) if item["gap"]]
         items.append(dict(id=row["id"], name=json.loads(row["data"])["name"], kind=row["kind"], rev=row["rev"], today=day,
@@ -976,6 +1028,11 @@ def export(c, me, data, now):
         if item is None:
             continue
         value = without_figures(target, item, locked)
+        if value and item["type"] in ("opinion", "finding") and any(
+                not exportable(target, key) for key in {value.get("material"), *value.get("materials", ())} - {None} if key in target.materials):
+            # What a model wrote is no freer than what it was made from.
+            value = (dict(value, text=NOT_EXPORTED) if item["type"] == "finding"
+                     else dict(value, points=[dict(point, text=NOT_EXPORTED) for point in value["points"]]))
         if value and "owner" in value:
             value = dict(value, owner=mine(value["owner"]))
         if value and "reviewers" in value:
@@ -997,6 +1054,18 @@ def export(c, me, data, now):
     require(buffer.tell() <= MAX_EXPORT, 413, "export_too_large")
     emit(c, me, "investment_export", fingerprint(row["id"]), at=now)
     return dict(confirmed=True, filename=folder + ".zip", zipBase64=base64.b64encode(buffer.getbuffer()).decode(), excluded=excluded)
+
+
+def memo_export(c, me, data, now):
+    """Clients write a memo to a file themselves. Asking first checks access once more and leaves a trace."""
+    fields(data, ("id", "memo"))
+    row = participant(c, me, data)
+    target = load(c, row)
+    memo = target.record("memo", string(data, "memo"))
+    require(memo, 404, "not_found")
+    emit(c, me, "investment_memo_export", fingerprint(row["id"]), at=now)
+    return dict(id=row["id"], memo=memo["id"], hidden=sorted(
+        item["id"] for item in target.current("opinion") if not all(exportable(target, key) for key in item["data"].get("materials", ()) if key in target.materials)))
 
 
 def without_figures(target, item, locked):
@@ -1032,10 +1101,11 @@ def lessons(c, me, data):
     items = []
     for row in rows[:50]:
         target = load(c, row, ("decision", "variance", "metric"))
-        found = [dict(record=item, about=answered(target, item)) for item in target.current("decision") if item["data"]["kind"] == "outcome"]
+        found = [dict(record=item, about=answered(target, item), corrections=corrections(target, item))
+                 for item in target.current("decision") if item["data"]["kind"] == "outcome"]
         for item in target.current("variance"):
             metric = target.record("metric", item["data"]["metric"])
-            found.append(dict(record=item, about=metric["data"]["name"] if metric else ""))
+            found.append(dict(record=item, about=metric["data"]["name"] if metric else "", corrections=[]))
         if found:
             details = json.loads(row["data"])
             items.append(dict(id=row["id"], name=details["name"], kind=row["kind"], state=row["state"], timezone=details["timezone"],
@@ -1051,6 +1121,16 @@ def answered(target, outcome):
         seen.add(item["id"])
         item = target.record("decision", item["data"]["about"])
     return item["data"]["reason"] if item else ""
+
+
+def corrections(target, outcome):
+    """What was said later to correct an outcome, also corrections of a correction. Both stay visible."""
+    keys, found = {outcome["id"]}, []
+    for item in target.current("decision"):
+        if item["data"]["kind"] == "correction" and item["data"]["about"] in keys:
+            keys.add(item["id"])
+            found.append(dict(at=item["at"], author=item["author"], reason=item["data"]["reason"]))
+    return found
 
 
 def exportable(target, key):
@@ -1093,6 +1173,8 @@ def call(c, op, user, data, now, mode):
         return mark(c, me, data, now)
     if name == "export":
         return export(c, me, data, now)
+    if name == "memo_export":
+        return memo_export(c, me, data, now)
     if name == "lessons":
         return lessons(c, me, data)
     return orphans(c, me, user["role"], data, now, mode)

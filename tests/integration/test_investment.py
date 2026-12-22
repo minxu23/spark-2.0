@@ -673,6 +673,118 @@ class Reviews(Base, unittest.TestCase):
         self.assertIn("38.77", json.dumps(after))
         self.reject("not_owner", self.peer, "material_save", id=self.project, material="hid", request="d", model="none", export=False, viewers=[])
 
+    def hidden_figure(self, *more):
+        """A figure of the third quarter that only the lead may see."""
+        self.add(self.lead, self.project, "hid", text="保密正文", kind="manual", title="保密标题", viewers=[self.lead_id], export=True)
+        self.proof = dict(material="hid", position=dict(section="body", paragraph=0), nature="party")
+        self.write(self.lead, self.project, ("metric", "gm", 0, METRIC), ("observation", "o1", 0, quarter(3, "38.77")), ("evidence", "e1", 0, self.proof),
+                   ("link", "l1", 0, dict(evidence="e1", target=dict(type="observation", id="o1"), relation="supports")), *more)
+        self.add(self.peer, self.project, "own", text="自己的文字", kind="manual", title="自己的", export=True)
+        self.mine = dict(self.proof, material="own")
+
+    def test_a_source_of_ones_own_does_not_show_a_hidden_figure(self):
+        self.hidden_figure()
+        link = lambda key, evidence: ("link", key, 0, dict(evidence=evidence, target=dict(type="observation", id="o1"), relation="supports"))
+        self.write(self.peer, self.project, ("evidence", "e2", 0, self.mine), link("l2", "e2"))
+        for session in (self.peer, self.third):
+            self.assertNotIn("38.77", self.everything(session))
+            self.assertEqual(self.view(session)["locked"], ["o1"])
+        self.assertIn("38.77", self.everything(self.lead))
+        for change in (("evidence", "e1", 1, self.mine), ("evidence", "e1", 1, None), ("link", "l1", 1, None),
+                       ("link", "l1", 1, dict(evidence="e2", target=dict(type="observation", id="o1"), relation="supports")), link("l3", "e1")):
+            self.reject("material_restricted", self.peer, "write", id=self.project, request=self.request(),
+                        changes=[dict(zip(("type", "id", "base", "data"), change))])
+        # Someone who sees what is hidden can say that the figure is public as well.
+        self.write(self.lead, self.project, ("evidence", "e4", 0, self.mine), link("l4", "e4"))
+        self.assertIn("38.77", self.everything(self.peer))
+
+    def test_a_figure_that_was_public_before_stays_so(self):
+        self.write(self.peer, self.project, ("metric", "gm", 0, METRIC), ("observation", "o1", 0, quarter(3, "38.77")))
+        self.add(self.peer, self.project, "own", text="自己的文字", kind="manual", title="自己的")
+        place = dict(position=dict(section="body", paragraph=0), nature="party")
+        link = lambda key, evidence: ("link", key, 0, dict(evidence=evidence, target=dict(type="observation", id="o1"), relation="supports"))
+        self.write(self.peer, self.project, ("evidence", "e1", 0, dict(place, material="own")), link("l1", "e1"))
+        self.add(self.lead, self.project, "hid", text="保密正文", kind="manual", title="保密标题", viewers=[self.lead_id])
+        self.write(self.lead, self.project, ("evidence", "e2", 0, dict(place, material="hid")), link("l2", "e2"))
+        self.assertIn("38.77", self.everything(self.peer))
+        # A new figure of someone who sees more isn't covered by the old link.
+        self.write(self.lead, self.project, ("observation", "o1", 1, quarter(3, "41.23", correction="按保密材料更正")))
+        self.assertNotIn("41.23", self.everything(self.peer))
+
+    def test_thresholds_do_not_tell_a_hidden_figure(self):
+        self.hidden_figure(("condition", "c0", 0, dict(text="低于 40%", kind="metric", purpose="refute", owner=self.lead_id, rule=dict(RULE, periods=1))))
+        self.assertEqual(self.lead("investment_today")["items"][0]["signals"][0]["result"], "triggered")
+        self.assertEqual(self.peer("investment_today")["items"][0]["signals"], [])
+        answers = set()
+        for index, threshold in enumerate(("30", "38", "39", "50")):
+            before = self.view(self.peer)["project"]["rev"]
+            saved = self.write(self.peer, self.project, ("condition", f"t{index}", 0, dict(
+                text="试", kind="metric", purpose="refute", owner=self.peer_id, rule=dict(RULE, periods=1, threshold=threshold))))
+            view = self.view(self.peer)
+            answers.add(json.dumps([len(saved["records"]), saved["signals"], saved["rev"] - before, view["conditions"][f"t{index}"],
+                                    [item for item in view["records"] if item["type"] == "signal"]]))
+        self.assertEqual(len(answers), 1, answers)
+        self.assertNotIn("meets", self.everything(self.peer))
+        # Changing the threshold of the lead's condition makes it one of the person who changed it.
+        self.write(self.peer, self.project, ("condition", "c0", 1, dict(text="低于 40%", kind="metric", purpose="refute", owner=self.lead_id, rule=dict(RULE, periods=1, threshold="38"))))
+        self.assertEqual(self.view(self.lead)["conditions"]["c0"]["window"][0]["state"], "restricted")
+
+    def test_an_unrelated_restriction_changes_nothing_else(self):
+        self.add(self.lead, self.project, "open", text="公开正文", kind="manual", title="公开")
+        proof = dict(material="open", position=dict(section="body", paragraph=0), nature="party", note="人写的备注")
+        self.write(self.lead, self.project, ("metric", "gm", 0, METRIC), ("observation", "o1", 0, quarter(3, "38.77", note="人写的说明")), ("evidence", "e1", 0, proof),
+                   ("link", "l1", 0, dict(evidence="e1", target=dict(type="observation", id="o1"), relation="supports")))
+        self.lead("investment_material_withdraw", id=self.project, material="open", request=self.request(), confirm=True)
+        before = self.view(self.peer)["records"]
+        self.add(self.lead, self.project, "hid", text="保密正文", kind="manual", title="保密标题", viewers=[self.lead_id])
+        self.assertEqual(self.view(self.peer)["records"], before)
+        self.write(self.peer, self.project, ("observation", "o1", 1, quarter(3, "38.8", correction="更正")))
+
+    def test_promises_from_restricted_materials_are_hidden(self):
+        self.hidden_figure(("promise", "a1", 0, dict(topic="保密主题", statement="保密承诺", status="open", due="2026-01-01")),
+                           ("link", "l9", 0, dict(evidence="e1", target=dict(type="promise", id="a1"), relation="supports")))
+        self.assertNotIn("保密", self.everything(self.peer))
+        self.assertIn("保密承诺", self.everything(self.lead))
+
+    def test_a_person_who_left_does_not_block_a_material(self):
+        self.add(self.lead, self.project, "hid", text="保密正文", kind="manual", title="保密标题", viewers=[self.peer_id])
+        self.team(self.project, (self.third_id, "read", ["reviewer"]))
+        self.lead("investment_material_save", id=self.project, material="hid", request="c", model="local", export=True, viewers=[self.peer_id])
+        self.assertEqual(self.view(self.third)["materials"], [])
+
+    def test_the_audit_log_keeps_a_sealed_round_closed(self):
+        self.write(self.lead, self.project, self.round())
+        self.write(self.peer, self.project, self.opinion("p1", "finance", "甲", state="draft"))
+        self.write(self.peer, self.project, self.opinion("p1", "finance", "甲", base=1))
+        actors = lambda: [item["actor"] for item in self.owner("audit")["events"] if item["action"] == "investment_opinion"]
+        self.assertEqual(actors(), ["", ""])
+        self.assertNotIn(self.peer_id, [item["actor"] for item in self.owner("audit")["events"] if item["action"] == "investment_write"])
+        self.write(self.third, self.project, self.opinion("p2", "risk", "乙"))
+        self.assertEqual(actors(), [self.third_id, self.peer_id, self.peer_id])
+
+    def test_models_say_no_more_than_their_materials_in_an_export(self):
+        self.add(self.lead, self.project, "kept", text="不许导出的正文", kind="manual", title="甲")
+        self.write(self.lead, self.project, self.round(materials=["kept"]), ("opinion", "g1", 0, dict(
+            round="r1", state="submitted", role="risk", stance="oppose", model="示例", materials=["kept"], points=[dict(kind="reason", text="模型的转述")])),
+            ("memo", "w1", 0, dict(title="甲", request="乙")))
+        self.write(self.peer, self.project, self.opinion("p1", "finance", "甲"))
+        self.write(self.third, self.project, self.opinion("p2", "risk", "乙"))
+        packed = self.lead("investment_export", id=self.project, confirm=True)["zipBase64"]
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(packed))) as archive:
+            text = "".join(archive.read(name).decode() for name in archive.namelist())
+        self.assertNotIn("模型的转述", text)
+        self.assertIn("依据的材料不允许导出", text)
+        self.assertEqual(self.third("investment_memo_export", id=self.project, memo="w1")["hidden"], ["g1"])
+        self.reject("not_found", self.third, "memo_export", id=self.project, memo="w9")
+        self.assertIn("investment_memo_export", [item["action"] for item in self.owner("audit")["events"]])
+
+    def test_a_memo_does_not_mention_a_restricted_material(self):
+        self.write(self.lead, self.project, ("memo", "w1", 0, dict(title="甲", request="乙")))
+        self.add(self.lead, self.project, "hid", text="保密正文", kind="manual", title="保密标题", viewers=[self.lead_id])
+        self.write(self.lead, self.project, ("memo", "w2", 0, dict(title="甲", request="乙")))
+        self.assertEqual(self.view(self.lead)["memos"]["w2"]["changes"]["added"], ["hid"])
+        self.assertEqual(self.view(self.peer)["memos"]["w2"]["changes"]["added"], [])
+
     def test_who_may_be_allowed(self):
         manual = dict(text="甲", kind="manual", title="乙")
         for viewers in (["nobody"], "x", [1], [self.peer_id, self.peer_id]):
@@ -693,6 +805,9 @@ class Reviews(Base, unittest.TestCase):
         self.assertEqual([(item["name"], [(entry["about"], entry["record"]["data"]["lesson"]) for entry in item["found"]]) for item in items],
                          [("云川", [("新品放量", "先看价格")])])
         self.assertNotIn("snapshot", json.dumps(items))
+        self.write(self.lead, diary, ("decision", "d3", 0, dict(kind="correction", about="d2", reason="其实是判断有误")))
+        found = self.lead("investment_lessons")["items"][0]["found"]
+        self.assertEqual([(entry["record"]["id"], [item["reason"] for item in entry["corrections"]]) for entry in found], [("d2", ["其实是判断有误"])])
         self.assertEqual(self.peer("investment_lessons")["items"], [])
 
     def test_databases_of_19a_gain_the_column(self):

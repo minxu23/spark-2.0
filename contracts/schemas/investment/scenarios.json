@@ -7447,7 +7447,8 @@
          ]
         },
         "evidence": 3,
-        "sources": 1
+        "sources": 1,
+        "late": []
        }
       }
      }
@@ -7507,8 +7508,11 @@
           0
          ]
         },
-        "evidence": 4,
-        "sources": 1
+        "evidence": 3,
+        "sources": 1,
+        "late": [
+         "g2"
+        ]
        }
       }
      }
@@ -7959,8 +7963,9 @@
           0
          ]
         },
-        "evidence": 0,
-        "sources": 0
+        "evidence": 1,
+        "sources": 1,
+        "late": []
        }
       },
       "r2": {
@@ -8148,6 +8153,7 @@
        "waiting": [
         "r1"
        ],
+       "cancelled": [],
        "changes": null
       }
      }
@@ -8301,6 +8307,7 @@
         ]
        ],
        "waiting": [],
+       "cancelled": [],
        "changes": {
         "previous": "w1",
         "fields": [
@@ -8336,6 +8343,206 @@
           "task",
           "k1",
           1,
+          2
+         ]
+        ],
+        "added": [],
+        "removed": []
+       }
+      }
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p4",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "to": "p1",
+        "point": 0,
+        "reply": "reject",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "回报没有算上补贴退坡",
+          "evidence": [
+           "e2"
+          ]
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m3"
+    },
+    {
+     "changes": [
+      {
+       "type": "round",
+       "id": "r2",
+       "base": 0,
+       "data": {
+        "question": "是否扩产？",
+        "materials": [
+         "a1"
+        ],
+        "reviewers": [
+         {
+          "member": "m2",
+          "role": "finance"
+         },
+         {
+          "member": "m3",
+          "role": "risk"
+         }
+        ],
+        "due": "1970-01-02",
+        "timezone": "Asia/Shanghai"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p5",
+       "base": 0,
+       "data": {
+        "round": "r2",
+        "state": "submitted",
+        "role": "finance",
+        "stance": "oppose",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "不扩"
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m2"
+    },
+    {
+     "changes": [
+      {
+       "type": "round",
+       "id": "r2",
+       "base": 1,
+       "data": {
+        "question": "是否扩产？",
+        "materials": [
+         "a1"
+        ],
+        "reviewers": [
+         {
+          "member": "m2",
+          "role": "finance"
+         },
+         {
+          "member": "m3",
+          "role": "risk"
+         }
+        ],
+        "due": "1970-01-02",
+        "timezone": "Asia/Shanghai",
+        "cancelled": "问题写错了"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "memo",
+       "id": "w3",
+       "base": 0,
+       "data": {
+        "title": "封装产线",
+        "request": "批准第一期投资"
+       }
+      }
+     ],
+     "memo": {
+      "w3": {
+       "options": [
+        [
+         "option",
+         "b0",
+         1
+        ],
+        [
+         "option",
+         "b1",
+         1
+        ]
+       ],
+       "valuations": [],
+       "assumptions": [
+        [
+         "thesis",
+         "t1",
+         1
+        ]
+       ],
+       "prerequisites": [
+        [
+         "condition",
+         "c1",
+         1
+        ]
+       ],
+       "gaps": [],
+       "dissent": [
+        [
+         "opinion",
+         "p1",
+         1
+        ],
+        [
+         "opinion",
+         "p2",
+         1
+        ]
+       ],
+       "replies": [
+        [
+         "opinion",
+         "p3",
+         1
+        ],
+        [
+         "opinion",
+         "p4",
+         1
+        ]
+       ],
+       "waiting": [],
+       "cancelled": [
+        "r2"
+       ],
+       "changes": {
+        "previous": "w2",
+        "fields": [
+         "amount",
+         "option",
+         "summary"
+        ],
+        "records": [
+         [
+          "opinion",
+          "p4",
+          0,
+          1
+         ],
+         [
+          "round",
+          "r2",
+          0,
           2
          ]
         ],
