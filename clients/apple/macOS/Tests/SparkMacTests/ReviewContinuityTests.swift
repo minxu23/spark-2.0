@@ -76,6 +76,33 @@ import Testing
         #expect(ReviewFailure(RemoteReview.Failure.invalid) == .denied)
     }
 
+    @Test func closingAsksOnlyAboutTextSetAsideInThisWindow() {
+        let unsaved = ReviewUnsaved()
+        unsaved.keep("上次保留", session: nil, account: "a")
+        let known = Set(unsaved.entries("a").map(\.id))
+        #expect(unsaved.added(since: known, account: "a").isEmpty)
+        unsaved.keep("权限失效前写的", session: "s", account: "a")
+        #expect(unsaved.added(since: known, account: "a").map(\.text) == ["权限失效前写的"])
+        #expect(unsaved.added(since: known, account: "b").isEmpty)
+        unsaved.added(since: known, account: "a").forEach { unsaved.remove($0, account: "a") }
+        #expect(unsaved.entries("a").map(\.text) == ["上次保留"])
+    }
+
+    @Test func relatedArticlesChoiceIsRemembered() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("review-related-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let location = try LibraryLocation(root)
+        let suite = "ReviewContinuityTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = LibraryJobs(location, defaults: defaults)
+        #expect(first.discoversRelated)
+        first.discoversRelated = false
+        #expect(!LibraryJobs(location, defaults: defaults).discoversRelated)
+        first.discoversRelated = true
+        #expect(LibraryJobs(location, defaults: defaults).discoversRelated)
+    }
+
     @Test func unsavedTextReturnsOnlyToItsAccountAndSession() {
         let unsaved = ReviewUnsaved()
         unsaved.keep("我的想法", session: "s", account: "a")

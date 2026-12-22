@@ -620,6 +620,10 @@ enum LocalTasks {
     }
     var activeTurn: UUID?
     let review = ReviewRun()
+    /// Add related articles to local searches and answers.
+    var discoversRelated = true {
+        didSet { defaults?.set(discoversRelated,forKey:key+".discoversRelated") }
+    }
     private var mergingTurns=false
     var turns=[ReviewTurn]() {
         didSet {
@@ -681,6 +685,7 @@ enum LocalTasks {
         organization=(try? JSONDecoder().decode(Organization.self,from:defaults?.data(forKey:key+".organization") ?? Data())) ?? Organization()
         speakerMode = SpeakerMode(rawValue:defaults?.string(forKey:key+".speakerMode") ?? "") ?? .plain
         autoTranscribe = defaults?.bool(forKey:key+".asr") ?? false
+        if let saved = defaults?.object(forKey:key+".discoversRelated") as? Bool { discoversRelated = saved }
         log = defaults?.stringArray(forKey:key+".status") ?? []
         subscriptions = (try? JSONDecoder().decode([Subscription].self,from:defaults?.data(forKey:"spark2.subscriptions." + id) ?? Data())) ?? []
         readOutcomes()

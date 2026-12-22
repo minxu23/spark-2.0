@@ -32,7 +32,6 @@ struct ResearchDesk: View {
         return page == "问答" && !sources.isEmpty && (items.isEmpty ||
             (workspace.selection.isSubset(of: sources) && sources.subtracting(automatic).isSubset(of: workspace.selection)))
     }
-    @State private var discoverLocally = true
     @State private var related=[PeriodicReview.Related]()
     @State private var organizing=false
     @State private var followUp=false
@@ -259,7 +258,7 @@ struct ResearchDesk: View {
                         .buttonStyle(.link)
                 }
             }
-            Toggle("本机检索和问答自动补充最多 2 篇关联资料", isOn: $discoverLocally)
+            Toggle("本机检索和问答自动补充最多 2 篇关联资料", isOn: $jobs.discoversRelated)
                 .font(.callout).disabled(pending)
             if !items.isEmpty {
                 DisclosureGroup("相关资料") {
@@ -582,7 +581,7 @@ struct ResearchDesk: View {
         if model && (route.usesCloud || confirmation != nil) {
             guard let confirmation, confirmation.canSend, confirmation.targets == route else { return }
         }
-        let discover = discoverLocally && selection == nil && confirmation == nil
+        let discover = jobs.discoversRelated && selection == nil && confirmation == nil
         guard selected.allSatisfy({ ReviewPermission.forArticle($0, localLibrary: true) != .readOnly }) else {
             review.failure = "选材中有仅阅读资料，请先移除再复盘。"
             return

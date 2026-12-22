@@ -145,6 +145,8 @@ struct RemoteReview: View {
     @State private var busy = false
     @State private var notice = ""
     @State private var closing = false
+    // Text kept by an earlier window needs no second prompt.
+    @State private var known = Set<UUID>()
     // Repeated saves reuse these IDs, so a lost receipt never creates a second session or note.
     @State private var newSession = UUID().uuidString
     @State private var savingSession = false
@@ -156,7 +158,10 @@ struct RemoteReview: View {
     private var now: Int { Int(Date().timeIntervalSince1970) }
     private var unsaved: ReviewUnsaved { .shared }
     private var account: String { ReviewUnsaved.account(link) }
-    private var hasUnsaved: Bool { SparkText.hasVisibleText(response) || SparkText.hasVisibleText(draft) }
+    private var setAside: [ReviewUnsaved.Entry] { unsaved.added(since:known, account:account) }
+    private var hasUnsaved: Bool {
+        SparkText.hasVisibleText(response) || SparkText.hasVisibleText(draft) || !setAside.isEmpty
+    }
 
     var body: some View {
         VStack(alignment: .leading) {
@@ -169,8 +174,13 @@ struct RemoteReview: View {
                 }
                 .confirmationDialog("还有未保存的文字", isPresented:$closing) {
                     Button("保留并关闭") { dismiss() }
-                    Button("放弃并关闭", role:.destructive) { response = ""; draft = ""; dismiss() }
-                    Button("继续编辑", role:.cancel) {}
+                    Button("放弃并关闭", role:.destructive) {
+                        response = ""
+                        draft = ""
+                        for entry in setAside { unsaved.remove(entry, account:account) }
+                        dismiss()
+                    }
+                    Button("返回", role:.cancel) {}
                 } message: { Text("保留的文字在退出 Spark 前仍可找回。") }
             }
             if !notice.isEmpty { Text(notice).fixedSize(horizontal:false, vertical:true) }
@@ -211,6 +221,7 @@ struct RemoteReview: View {
         .background(Theme.adaptive(palette.soft, 0x222321))
         .tint(palette.controlColor)
         .onAppear {
+            known = Set(unsaved.entries(account).map(\.id))
             if let initialRef { receive(initialRef) } else { load(origin) }
         }
         .onDisappear { reset() }
