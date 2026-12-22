@@ -21,6 +21,8 @@ struct InvestmentFiles: Sendable {
     static let folder = "研究项目"
     static let log = "项目.jsonl"
     static let texts = "原文"
+    /// What the person holds. It belongs to no project, so it never leaves with one.
+    static let holdings = "持仓.jsonl"
     static let logBytes = 128 * 1024 * 1024
     private static let hex = Set("0123456789abcdef")
 
@@ -38,6 +40,7 @@ struct InvestmentFiles: Sendable {
     static func owns(_ path: String, prefix: String) -> Bool {
         guard path.hasPrefix(prefix + folder + "/") else { return false }
         let parts = path.dropFirst(prefix.count).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        if parts.count == 2 { return parts[1] == holdings }
         if parts.count == 3 { return isLog(parts[2]) }
         return parts.count == 4 && parts[2] == texts && isText(parts[3])
     }
@@ -199,8 +202,49 @@ struct InvestmentFiles: Sendable {
         return folder
     }
 
-    private func openLog(_ directory: FileHandle, flags: Int32) throws -> FileHandle {
-        let fd = openat(directory.fileDescriptor, Self.log, O_RDWR | O_APPEND | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC | flags, 0o600)
+    // MARK: Holdings
+
+    /// Nil when nothing was ever saved.
+    func portfolio() throws -> InvestmentPortfolio? {
+        var info = stat()
+        guard lstat(location.folder.appendingPathComponent(prefix + Self.folder + "/" + Self.holdings).path, &info) == 0 else {
+            guard errno == ENOENT else { throw LibraryIssue.unavailable }
+            return nil
+        }
+        let directory = try LibraryWriter.directory(location, prefix + Self.folder + "/x.md", create: false).0
+        defer { try? directory.close() }
+        return try holdings(in: directory).portfolio
+    }
+
+    private func holdings(in directory: FileHandle) throws -> (portfolio: InvestmentPortfolio?, torn: Bool) {
+        let data = try LibraryWriter.read(directory.fileDescriptor, Self.holdings, limit: Self.logBytes)
+        let lines = data.split(separator: 0x0A)
+        guard !lines.isEmpty else { return (nil, false) }
+        struct Version: Decodable { let version: Int }
+        for line in lines.reversed() {
+            if let version = try? JSONDecoder().decode(Version.self, from: line), version.version != 1 {
+                throw LibraryWriter.Failure("持仓由更新版本的 Spark 写入，请更新后再打开。")
+            }
+            if let found = try? JSONDecoder().decode(InvestmentPortfolioLine.self, from: line) { return (found.portfolio, data.last != 0x0A) }
+        }
+        throw LibraryWriter.Failure("持仓文件无法读取。原文件没有改动。")
+    }
+
+    /// Saves only when nothing else was saved since `expected` was read.
+    func save(_ portfolio: InvestmentPortfolio, expected: InvestmentPortfolio?, at now: Int) throws {
+        let directory = try LibraryWriter.directory(location, prefix + Self.folder + "/x.md", create: true).0
+        defer { try? directory.close() }
+        let file = try openLog(directory, flags: O_CREAT, name: Self.holdings)
+        defer { try? file.close() }
+        try lock(file)
+        guard LibraryWriter.ownsStage(directory.fileDescriptor, Self.holdings, file: file.fileDescriptor) else { throw LibraryIssue.changed }
+        let current = try holdings(in: directory)
+        guard current.portfolio == expected else { throw LibraryWriter.Failure("持仓刚在别处改过。请重新打开这一页再修改。") }
+        try append(InvestmentPortfolioLine(at: now, portfolio: portfolio), to: file, torn: current.torn)
+    }
+
+    private func openLog(_ directory: FileHandle, flags: Int32, name: String = InvestmentFiles.log) throws -> FileHandle {
+        let fd = openat(directory.fileDescriptor, name, O_RDWR | O_APPEND | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC | flags, 0o600)
         guard fd >= 0 else {
             throw LibraryWriter.Failure("项目文件无法写入。请检查磁盘空间和文件夹权限。")
         }
@@ -219,7 +263,7 @@ struct InvestmentFiles: Sendable {
         throw LibraryWriter.Failure("项目正在被另一个窗口写入，请稍后重试。")
     }
 
-    private func append(_ commit: InvestmentCommit, to file: FileHandle, torn: Bool) throws {
+    private func append(_ commit: some Encodable, to file: FileHandle, torn: Bool) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         // An unfinished last line is closed off first, so it can never swallow the new one.

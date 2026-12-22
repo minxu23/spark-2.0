@@ -225,6 +225,75 @@ struct InvestmentRemoteTests {
         #expect(sent == 2 && a.store.entry(id)?.project.record("investigation", "i1")?.text("state") == "completed")
     }
 
+    private func both(_ a: Person, _ b: Person, access: String) async throws -> String {
+        let id = try await project(a.store, a.link)
+        let people = try await a.store.candidates(id).map { person in
+            var person = person
+            if person.member == b.link.info.member { person.access = access }
+            return person
+        }.filter { !$0.access.isEmpty }
+        try await a.store.save(id, base: #require(a.store.entry(id)).project.info.seq, participants: people)
+        return id
+    }
+
+    /// Two people review. The lead sees a number until both are done, and then everything at once.
+    @Test func opinionsStaySealedUntilBothSubmitted() async throws {
+        let a = try await Person("A"), b = try await Person("B")
+        #expect(a.link.info.investment?.review == true)
+        let id = try await both(a, b, access: "read"), lead = a.link.info.member, guest = b.link.info.member
+        let due = InvestmentClock.day(InvestmentStore.today + 3 * 86_400, in: .gmt)
+        try await a.store.write(id, [.init("round", "r1", ["question": "要不要扩产？", "materials": [], "due": .text(due), "timezone": "Asia/Shanghai",
+                                                           "reviewers": [["member": .text(lead), "role": "finance"], ["member": .text(guest), "role": "risk"]]])])
+        func opinion(_ role: String, _ text: String) -> InvestmentValue {
+            ["round": "r1", "state": "submitted", "role": .text(role), "stance": "oppose", "points": [["kind": "reason", "text": .text(text)]]]
+        }
+        await b.store.load(open: id)
+        let entry = try #require(b.store.entry(id)), round = try #require(entry.project.record("round", "r1"))
+        #expect(!entry.editable && entry.role(in: round) == "risk")
+        #expect(entry.project.due(on: InvestmentClock.day(InvestmentStore.today, in: .gmt), viewer: entry.me).contains { $0.record.id == "r1" })
+        try await b.store.write(id, [.init("opinion", "o1", opinion("risk", "订单没有约定数量"))])
+
+        await a.store.load(open: id)
+        var seen = try #require(a.store.entry(id)?.project)
+        #expect(seen.state(of: round, at: InvestmentStore.today).submitted == 1 && seen.current("opinion").isEmpty)
+        try await a.store.write(id, [.init("opinion", "o2", opinion("finance", "回报太低"))])
+        seen = try #require(a.store.entry(id)?.project)
+        #expect(seen.state(of: round, at: InvestmentStore.today).tally?.people == 2)
+        #expect(seen.current("opinion").map { $0.data?["points"]?.array.first?.text("text") } == ["订单没有约定数量", "回报太低"])
+        await b.store.load(open: id)
+        #expect(b.store.entry(id)?.project.current("opinion").count == 2)
+    }
+
+    /// Someone who may not see a material gets neither its name nor what rests on it, also when that is decided later.
+    @Test func aRestrictedMaterialDisappearsForOthers() async throws {
+        let a = try await Person("A"), b = try await Person("B")
+        let id = try await both(a, b, access: "edit")
+        try await a.store.write(id, [
+            .init("evidence", "e1", ["material": "m1", "position": ["section": "body", "paragraph": 1], "nature": "disclosed", "subject": "机密客户"])
+        ], material: .init(resource: "", title: "机密报价单", text: Self.text), materialID: "m1")
+        await b.store.load(open: id)
+        #expect(b.store.entry(id)?.project.materials["m1"]?.title == "机密报价单")
+        try await a.store.allow(id, "m1", model: .none, export: false, viewers: [a.link.info.member])
+        await b.store.load(open: id)
+        let hidden = try #require(b.store.entry(id)?.project)
+        #expect(hidden.materials.isEmpty && hidden.told?.fulfilled != nil && hidden.gone.contains("无权"))
+        #expect(hidden.versions("evidence", "e1").allSatisfy { $0.data?["subject"] == nil })
+        #expect(a.store.entry(id)?.project.materials["m1"]?.viewers == [a.link.info.member])
+        try await a.store.allow(id, "m1", model: .none, export: false, viewers: [])
+        await b.store.load(open: id)
+        #expect(b.store.entry(id)?.project.record("evidence", "e1")?.text("subject") == "机密客户")
+    }
+
+    @Test func lessonsOfTheTeamAreRead() async throws {
+        let a = try await Person("A")
+        let id = try await project(a.store, a.link)
+        try await a.store.write(id, [.init("option", "a1", ["name": "暂缓", "baseline": true])])
+        try await a.store.write(id, [.init("decision", "d1", ["kind": "resolution", "conclusion": "deferred", "reason": "等订单"])])
+        try await a.store.write(id, [.init("decision", "d2", ["kind": "outcome", "about": "d1", "reason": "订单没有来", "cause": "external", "lesson": "先看订单"])])
+        let result = await a.store.lessons()
+        #expect(result.missing.isEmpty && result.found.contains { $0.project == id && $0.cause == "external" && $0.about == "等订单" })
+    }
+
     @Test func withdrawalTracksAndExport() async throws {
         let a = try await Person("A")
         let id = try await project(a.store, a.link)

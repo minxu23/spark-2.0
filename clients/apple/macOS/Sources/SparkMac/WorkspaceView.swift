@@ -546,7 +546,12 @@ struct WorkspaceView: View {
                     if !workspace.isLocal { collection("主题", symbol: "number") }
                     collection("报告", symbol: "doc.text")
 
-                    InvestmentSidebar(workspace: workspace, heading: { sidebarHeading("研究项目") }) { entry in
+                    InvestmentSidebar(workspace: workspace, heading: {
+                        sidebarHeading("研究项目")
+                        navigation("组合与复盘", systemImage: "chart.pie", selected: workspace.route.project == InvestmentPortfolioPage.route) {
+                            workspace.open(project: InvestmentPortfolioPage.route, fresh: true)
+                        }
+                    }) { entry in
                         navigation(entry.project.info.name, systemImage: "scope", selected: workspace.route.project == entry.id,
                                    status: entry.project.openSignals.isEmpty ? nil : "\(entry.project.openSignals.count) 条提醒") {
                             workspace.open(project: entry.id, fresh: true)
@@ -668,6 +673,8 @@ struct WorkspaceView: View {
         case .library:
             if let route = managementPath.last {
                 management(route).id(route.isPublic ? .subscriptions : route)
+            } else if workspace.route.project == InvestmentPortfolioPage.route {
+                InvestmentPortfolioPage(workspace: workspace)
             } else if let project = workspace.route.project {
                 InvestmentPage(workspace: workspace, id: project).id(project)
             } else {

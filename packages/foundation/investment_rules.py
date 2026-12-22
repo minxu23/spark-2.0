@@ -776,6 +776,8 @@ class Project:
         elif kind == "option":
             if (old or {}).get("baseline") and not data.get("baseline"):
                 self._require_baseline()
+        elif kind == "memo":
+            need(self.kind == "enterprise", "type")
         elif kind == "decision":
             need(data["kind"] != "resolution" or self.kind == "enterprise", "kind")
             need(data["kind"] != "diary" or self.kind != "enterprise", "kind")

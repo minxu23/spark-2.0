@@ -281,6 +281,9 @@ public struct InvestmentProject: Sendable {
         }
     }
 
+    /// Materials that a service no longer lists are ones this person may not see any more.
+    public mutating func keep(materials ids: Set<String>) { materials = materials.filter { ids.contains($0.key) } }
+
     private mutating func add(_ record: InvestmentRecord) {
         var versions = history[record.key] ?? []
         if let index = versions.firstIndex(where: { $0.rev == record.rev }) {
@@ -508,6 +511,8 @@ public struct InvestmentProject: Sendable {
             guard twins.isEmpty else { throw InvestmentProblem(409, "duplicate_link", records: twins.map(\.key)) }
         case "option":
             if before?.data?["baseline"]?.flag == true, data["baseline"]?.flag != true { try requireBaseline() }
+        case "memo":
+            guard info.enterprise else { throw InvestmentSchema.bad("type") }
         case "decision":
             let kind = data.text("kind")
             guard kind != "resolution" || info.enterprise, kind != "diary" || !info.enterprise else {

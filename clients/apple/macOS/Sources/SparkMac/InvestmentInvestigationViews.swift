@@ -98,7 +98,7 @@ private struct InvestmentInvestigationRow: View {
         let project = context.project, shown = project.isShown(finding), material = finding.data?["material"]?.string.flatMap { project.materials[$0] }
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline) {
-                Text(shown ? finding.text("text") : "材料已撤回").foregroundStyle(shown ? Theme.ink : Theme.muted)
+                Text(shown ? finding.text("text") : context.project.gone).foregroundStyle(shown ? Theme.ink : Theme.muted)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 Spacer()
                 if finding.data?["used"]?.flag == true { Text("已采用").font(.caption).foregroundStyle(Theme.muted) }

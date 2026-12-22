@@ -81,12 +81,21 @@ struct InvestmentField {
             .init("tasks", "后续待办", .many("task"), shown: { $0.text("kind") == "resolution" }),
             .init("date", "决定日期", .date),
             .init("nextReview", "下次复核日", .date, shown: { ["diary", "resolution"].contains($0.text("kind")) }),
-            .init("external", "外部审批编号", .line, shown: { $0.text("kind") == "resolution" })
+            .init("external", "外部审批编号", .line, shown: { $0.text("kind") == "resolution" }),
+            .init("memo", "依据的投委会材料", .one("memo"), shown: { $0.text("kind") == "resolution" }),
+            .init("cause", "和预想不同的主要原因", .choice, "结果符合预想时不填", shown: { $0.text("kind") == "outcome" }),
+            .init("lesson", "以后可以沿用的经验", .text, "会出现在「组合与复盘」里", shown: { $0.text("kind") == "outcome" })
         ]
         case "promise": [
             .init("topic", "主题", .line, "例如：毛利率"), .init("statement", "承诺的内容", .text, "写明做到什么、到什么时候"),
             .init("speaker", "谁说的", .line, "例如：首席财务官，第二季度业绩会"), .init("due", "兑现期限", .date, "到期后会出现在日历里"),
             .init("status", "状态", .choice), .init("reason", "这样判断的依据", .text, shown: { $0.text("status") != "open" })
+        ]
+        case "memo": [
+            .init("title", "标题", .line, "例如：第二版，补充了客户访谈"), .init("request", "决策请求", .text, "请投委会决定什么"),
+            .init("amount", "金额及用途", .text), .init("option", "建议的方案", .one("option")), .init("strategy", "战略依据", .text),
+            .init("worst", "最坏情景", .text, "会损失多少，能不能承受"), .init("plan", "投后计划", .text),
+            .init("summary", "摘要", .text, "反对意见会另外逐字列出，不需要在这里概括")
         ]
         case "variance": [
             .init("metric", "指标", .one("metric")), .init("period", "期间", .period), .init("cause", "主要原因", .choice),
@@ -153,6 +162,8 @@ struct InvestmentFields: View {
     /// With one person in the project there is nobody else to choose.
     private func hidden(_ field: InvestmentField) -> Bool {
         if case .member = field.control { return entry.members.count < 2 }
+        // An older service refuses what it doesn't know.
+        if type == "decision", ["memo", "cause", "lesson"].contains(field.key) { return !entry.reviews || field.key == "memo" && entry.project.current("memo").isEmpty }
         return false
     }
 
@@ -165,7 +176,7 @@ struct InvestmentFields: View {
     }
 
     private var required: Set<String> { Set(["status", "kind", "purpose", "scope", "span", "nature", "state", "cause"])
-        .union(type == "decision" ? ["action", "conclusion"] : []) }
+        .union(type == "decision" ? ["action", "conclusion"] : []).subtracting(type == "decision" ? ["cause"] : []) }
 
     @ViewBuilder private func control(_ field: InvestmentField) -> some View {
         switch field.control {
@@ -461,7 +472,8 @@ enum InvestmentMessage {
             let names = ["value": "数值", "rule": "条件规则", "threshold": "阈值", "metric": "指标", "period": "期间", "statement": "判断", "name": "名称", "title": "标题",
                          "items": "指标和预期", "low": "指引下限", "high": "指引上限", "expected": "我的预期", "inputs": "填写的数值", "peers": "可比公司", "multiple": "倍数",
                          "scenarios": "情景", "changes": "情景里的改动", "rows": "敏感性取值", "columns": "敏感性取值", "unit": "单位", "currency": "币种",
-                         "limits": "上限", "cost": "费用上限", "steps": "步骤", "materials": "步骤的材料", "query": "步骤的数据", "question": "问题", "secrets": "保密词"]
+                         "limits": "上限", "cost": "费用上限", "steps": "步骤", "materials": "步骤的材料", "query": "步骤的数据", "question": "问题", "secrets": "保密词",
+                         "reviewers": "评审人", "due": "截止日期", "points": "意见", "text": "内容", "stance": "结论", "request": "决策请求"]
             let key = problem.field.split(separator: ".").last.map(String.init) ?? ""
             let label = names[key] ?? InvestmentSchema.recordTypes.lazy.flatMap { InvestmentField.all($0, editing: true) }.first { $0.key == key }?.label
             if key == "observation" { return "选中的数值已不能使用，请重新选择。" }
@@ -486,7 +498,9 @@ enum InvestmentHistory {
         "feed": "数据来源", "items": "指标和预期", "method": "方法", "unit": "单位", "currency": "币种", "year": "基准年", "option": "对应方案", "terminal": "终值",
         "basis": "倍数的口径", "inputs": "填写的数值", "peers": "可比公司", "scenarios": "情景", "sensitivity": "敏感性", "note": "备注", "name": "名称", "date": "日期",
         "steps": "步骤", "limits": "上限", "entity": "对象", "round": "轮次", "elapsed": "用时（秒）", "reason": "说明", "text": "内容", "step": "步骤",
-        "investigation": "调查", "used": "已采用", "materials": "引用的材料", "asOf": "资料截至", "period": "期间", "timezone": "时区"
+        "investigation": "调查", "used": "已采用", "materials": "引用的材料", "asOf": "资料截至", "period": "期间", "timezone": "时区",
+        "reviewers": "评审人", "due": "截止日期", "cancelled": "取消原因", "points": "意见", "stance": "结论", "role": "角色", "to": "针对的意见", "point": "第几条", "reply": "回应",
+        "memo": "投委会材料", "cause": "主要原因", "lesson": "经验", "request": "决策请求", "amount": "金额及用途", "strategy": "战略依据", "worst": "最坏情景", "plan": "投后计划", "summary": "摘要"
     ]
 
     /// Describes what one version says differently from an earlier one.
@@ -509,6 +523,7 @@ enum InvestmentHistory {
             let numbers = ["low": "下限", "high": "上限", "expected": "预期"].sorted { $0.key > $1.key }.compactMap { pair in item[pair.key]?.string.map { pair.value + " " + $0 } }
             return (project.record("metric", metric)?.text("name") ?? "指标") + " " + (numbers + [item.text("guidance"), item.text("question")].filter { !$0.isEmpty }).joined(separator: "，")
         }
+        if record.type == "opinion" { return InvestmentLabel.value("point", item.text("kind")) + "：" + (project.isMuted(record) ? project.gone : item.text("text")) }
         if let changes = item["changes"]?.array { return item.text("name") + "（" + changes.map { summary($0, record, project) }.joined(separator: "，") + "）" }
         if let multiple = item["multiple"]?.string { return item.text("name") + " " + multiple + " 倍" }
         if item["key"] == nil { return item.text("name") }
@@ -519,24 +534,30 @@ enum InvestmentHistory {
         let project = entry.project
         switch value {
         case .bool(let on): return on ? "是" : "否"
-        case .int(let number): return String(number)
+        case .int(let number): return String(key == "point" ? number + 1 : number)
         case .text(let text):
             if key == "owner" { return entry.name(text) }
-            if key == "value", record.type == "observation", project.isLocked(record) { return "材料已撤回" }
+            if key == "value", record.type == "observation", project.isLocked(record) { return project.gone }
             if key == "metric" { return project.record("metric", text)?.text("name") ?? "指标" }
             if key == "about" { return project.label("decision:" + text) }
             if key == "signal" { return project.label("signal:" + text) }
             if key == "evidence", record.type == "link" { return project.label("evidence:" + text) }
-            if key == "material" { return project.materials[text]?.title ?? "材料" }
+            if key == "material" { return project.materials[text]?.title ?? InvestmentLabel.unseen }
+            if key == "round" { return project.label("round:" + text) }
+            if key == "to" { return project.label("opinion:" + text) }
+            if key == "memo" { return project.label("memo:" + text) }
             if key == "option" { return project.label("option:" + text) }
             if key == "investigation" { return project.versions("investigation", text).last { $0.data != nil }?.text("question") ?? "调查" }
             if key == "step", record.type == "finding" {
                 let steps = project.record("investigation", record.text("investigation"))?.data?["steps"]?.array ?? []
                 return steps.first { $0.text("key") == text }?.text("question") ?? "已不在计划里"
             }
-            if key == "text", record.type == "finding", !project.isShown(record) { return "材料已撤回" }
+            if key == "text", record.type == "finding", !project.isShown(record) { return project.gone }
             return InvestmentLabel.value(key, text, of: record.type)
         case .list(let items):
+            if key == "reviewers" {
+                return items.map { entry.name($0.text("member")) + "（" + InvestmentLabel.value("role", $0.text("role")) + "）" }.joined(separator: "、")
+            }
             if items.contains(where: { !$0.fields.isEmpty }) { return items.map { summary($0, record, project) }.joined(separator: "；") }
             let type = String(key.dropLast())
             return items.compactMap(\.string).map { project.label(type + ":" + $0) }.joined(separator: "、")

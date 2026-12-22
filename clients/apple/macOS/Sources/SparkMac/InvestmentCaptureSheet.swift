@@ -24,6 +24,7 @@ struct InvestmentCaptureSheet: View {
     @State private var cited = Set<String>()
     @State private var model = InvestmentMaterial.Processing.external
     @State private var export = false
+    @State private var viewers: [String]?
     @State private var creating = false
     @State private var adding: InvestmentForm.Request?
     @State private var error = ""
@@ -74,6 +75,7 @@ struct InvestmentCaptureSheet: View {
         .onChange(of: project) {
             pickOnlyThesis()
             cited = []
+            viewers = nil
             model = entry?.defaultModel ?? store.defaultModel
         }
         .onChange(of: purpose) { pickOnlyThesis() }
@@ -155,6 +157,7 @@ struct InvestmentCaptureSheet: View {
             Text("第一次放入时，会在项目里保存一份当前版本的正文。以后原文改动或删除，引用仍显示这一版。").font(.callout)
             Text(audience + "私人批注和阅读记录不会带入。").font(.caption).foregroundStyle(entry?.remote == nil ? Theme.muted : Theme.gold)
             InvestmentPermissions(model: $model, export: $export)
+            if let entry { InvestmentAudience(entry: entry, viewers: $viewers) }
         }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.soft, in: .rect(cornerRadius: 8))
     }
 
@@ -357,6 +360,7 @@ struct InvestmentCaptureSheet: View {
                 if article != nil, var material {
                     material.model = model
                     material.export = export
+                    material.viewers = viewers
                     let id = existing?.id ?? InvestmentStore.newID("m")
                     try await store.write(entry.id, changes(id), material: material, materialID: id)
                 } else if let library = workspace.local {
@@ -365,6 +369,7 @@ struct InvestmentCaptureSheet: View {
                         var value = try await source.freeze(item, in: library)
                         value.model = model
                         value.export = export
+                        value.viewers = viewers
                         try await store.write(entry.id, [], material: value)
                     }
                 }
@@ -407,7 +412,7 @@ struct InvestmentToday: View {
     var body: some View {
         let rows = workspace.research.active.compactMap { entry -> (entry: InvestmentStore.Entry, review: InvestmentReview, gaps: [InvestmentTracking])? in
             let day = InvestmentClock.day(InvestmentStore.today, in: entry.project.info.zone)
-            let review = entry.project.review(on: day)
+            let review = entry.project.review(on: day, viewer: entry.me)
             let gaps = workspace.research.tracking(entry).filter { !$0.gap.isEmpty }
             return review.isEmpty && gaps.isEmpty ? nil : (entry, review, gaps)
         }.sorted { rank($0.review, $0.gaps) < rank($1.review, $1.gaps) }
