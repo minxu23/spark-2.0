@@ -6,8 +6,9 @@ from urllib.parse import urlsplit, urlunsplit
 from .workspace import Problem, require, string, uid
 
 OPERATIONS = ("subscription_sources", "subscription_save", "subscription_unsubscribe")
-# Checked in Spark 1.0: a dead feed, and two sites that show their text only after running scripts.
-UNREADABLE = ("skyfall.dev", "chadnauseam.com", "danielwirtz.com")
+# A dead feed, two sites that show their text only after running scripts, and one that answers feeds with
+# a verification page. Checked in Spark 1.0 and on 2026-12-22.
+UNREADABLE = ("skyfall.dev", "chadnauseam.com", "danielwirtz.com", "venturebeat.com")
 # These feeds open, but the sites often refuse to serve the articles.
 LIMITED = ("fastcompany.com", "towardsai.net")
 FIELDS = 'id, revision, name, kind, url, group_name AS "group"'

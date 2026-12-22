@@ -220,7 +220,7 @@ test("批量导入跳过正文抓不到的来源，常被拦截的来源有提�
   app.$("source-import-form").querySelector('[name="urls"]').value = "https://skyfall.dev/rss.xml\nhttps://example.org/rss";
   await app.fire(app.$("source-import-form"), "submit");
   assert.equal(app.calls.filter(call => call.operation === "subscription_save").length, 2);
-  assert.match(app.$("feedback").textContent, /已导入 1 个来源。skyfall\.dev 的正文抓不到/);
+  assert.match(app.$("feedback").textContent, /已导入 1 个来源。skyfall\.dev 的内容抓不到/);
 });
 
 test("来源编辑携带版本，选择与忽略互斥，陈旧计划保留仍有效的草稿", async () => {

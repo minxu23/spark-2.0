@@ -293,7 +293,7 @@ function disconnect(message = "", error = false) {
 const limitedNote = source => source.limited ? "<small>文章常被网站拦截，可能只收到一部分</small>" : "";
 
 function errorText(error) {
-  if (error instanceof APIError && error.message === "source_unreadable") return "这个来源的正文抓不到，暂不支持订阅。";
+  if (error instanceof APIError && error.message === "source_unreadable") return "这个来源的内容抓不到，暂不支持订阅。";
   const detail = error instanceof APIError && error.message ? `（${error.message}）` : "";
   if (error.status === 400) return `请检查输入或所选范围${detail}。`;
   if (error.status === 404) return `服务未找到记录或接口${detail}。`;
@@ -2740,7 +2740,7 @@ function importForm() {
       }
       $("dialog").close();
       await load();
-      notify(`已导入 ${entries.length - refused.length} 个来源。` + (refused.length ? `${refused.join("、")} 的正文抓不到，没有导入。` : ""));
+      notify(`已导入 ${entries.length - refused.length} 个来源。` + (refused.length ? `${refused.join("、")} 的内容抓不到，没有导入。` : ""));
     }, async error => "保留了尚未确认导入的地址。" + await reconcile(error));
   });
 }

@@ -30,12 +30,12 @@ import Testing
         jobs.turns=[turn]
         try await ShelfTests().capture(WorkspaceView(workspace:ws).environment(prefs),CGSize(width:1260,height:800),dir,stage+"复盘引用")
         let rows=try FeedSource.legacy(Data(contentsOf:dir.appendingPathComponent("feeds.json")),location:lib.location)
-        #expect(rows.count==143)
+        #expect(rows.count==142)
         jobs.mergeFeeds(rows)
         jobs.mergeFeeds(rows)
-        #expect(jobs.subscriptions.count==143)
+        #expect(jobs.subscriptions.count==142)
         #expect(SubscriptionDesk.filter(jobs.subscriptions,kind:"播客",query:"").count==22)
-        #expect(SubscriptionDesk.filter(jobs.subscriptions,kind:"信息",query:"").count==121)
+        #expect(SubscriptionDesk.filter(jobs.subscriptions,kind:"信息",query:"").count==120)
         #expect(!jobs.subscriptions.contains(where:{$0.automatic}))
         let size=CGSize(width:850,height:640)
         try await ShelfTests().capture(LibraryTools(workspace:ws,library:lib,jobs:jobs,tab:"订阅").environment(prefs),size,dir,stage+"订阅")
@@ -49,7 +49,7 @@ import Testing
 extension DeskTests {
     @Test func skipsSourcesThatCannotBeRead() throws {
         let loc = try LibraryLocation(WorkflowTests().root())
-        let addresses = ["https://skyfall.dev/rss.xml","https://www.danielwirtz.com/rss.xml","https://chadnauseam.com/rss.xml",
+        let addresses = ["https://skyfall.dev/rss.xml","https://www.danielwirtz.com/rss.xml","https://chadnauseam.com/rss.xml","https://venturebeat.com/feed/",
                          "https://www.fastcompany.com/rss","https://pub.towardsai.net/feed","https://notskyfall.dev/rss"]
         let data = try JSONSerialization.data(withJSONObject:addresses.map {
             ["kind":"track","name":$0,"url":$0,"output_dir":loc.folder.path+"/Spark"]

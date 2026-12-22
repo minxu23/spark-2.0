@@ -30,6 +30,31 @@ PAGES = {
         <div class="pw-offer pw-offer--plus not-prose"><h2>Keep reading with PLUS</h2><ul><li><span>Finish this article and get full access</span></li>
         </ul><p>Already a subscriber? <a href="/sign-in/">Sign in</a></p></div></div></section></div></article></main>""",
                 "Story title", ["Part1", "Part2", "其余部分需要订阅"], ["Keep reading"]),
+    "short paywall": ("""<main><article class="post"><h1>Story title</h1><div class="entry-content"><p>[[320]]</p><p>[[220]]</p>
+        <section class="paywall-content"><h2>Keep reading with PLUS</h2><p>[[209]]</p><a href="/sign-in/">Sign in</a></section><p>[[224]]</p></div></article></main>""",
+                      "Story title", ["Part1", "Part2", "其余部分需要订阅"], []),
+    "paywall and sidebar": ("""<div><main><article class="post"><div class="entry-content"><h1>Story title</h1><p>[[259]]</p><p>[[167]]</p>
+        <section class="paywall-content"><p>THE PLUS</p><h2>Keep reading with PLUS</h2><ul><li>[[78]]</li></ul><p>[[72]]</p></section></div></article></main>
+        <aside><p>[[72]]</p></aside><div class="card"><ul><li>[[96]]</li><li>[[124]]</li></ul><p>[[71]]</p></div></div>""",
+                            "Story title", ["Part1", "Part2", "其余部分需要订阅"], ["Keep reading"]),
+    "card section": (f"""<main><section><h1>Story title</h1><a class="button" href="/paper"><div>Read the paper</div></a><label role="button">Share</label></section>
+        <section><div>{THREE}</div></section><section class="grey"><div class="inner"><div><div class="header"><h2>Related posts</h2></div></div>
+        <div class="news-group"><div><article class="card"><a aria-hidden="true" href="/b/1"></a><h3>A model for the better understanding of genomes everywhere</h3>
+        <time>June 2025</time><a href="/b/1"><div>Learn more</div></a></article></div><div><article class="card"><h3>Other story two</h3>
+        <a href="/b/2"><div>Learn more</div></a></article></div></div></div></section></main>""",
+                     "Story title", ["Part3", "Read the paper"], ["Related posts", "genomes", "Other story", "Learn more"]),
+    "labels": (f"""<article><h1>Story title</h1><aside><address>Pat Example</address><div><a href="https://www.google.com/preferences">Prefer the Example on Google</a></div></aside>
+        {THREE}<p class="button-wrapper"><a class="button" href="/subscribe"><span>Subscribe to Example Frontier</span></a></p>
+        <p>Here's a preview of a related post that shares tags with this one.</p><blockquote><p>Other post headline?</p><p>[[330]]</p>
+        <a href="/o">Continue reading...</a></blockquote><div class="topics"><h5>Related Topics:</h5><ul class="related__topics"><li><a href="/t">Topic one</a></li></ul></div>
+        </article>""", "Story title", ["Part3", "Pat Example"], ["Prefer the", "Subscribe to", "preview of", "Related Topics", "Topic one"]),
+    "link in a link": (f"""<article><h1>Story title</h1><div class="body">{THREE}<div data-component-name="DigestPostEmbed"><a href="/o"><div><div><h4>Other story</h4>
+        <div><div><a href="/pat">Pat Example</a>, and others</div><div>·</div><div>Nov 13</div></div></div></div></a></div><p>[[300]]</p></div></article>""",
+                       "Story title", ["Part3", "Part4"], ["Other story", "Nov 13", "·"]),
+    "title with the site": (f"""<title>Story title of some length | Example Capital</title><meta property="og:title" content="Story title of some length | Example Capital">
+        <article><h1>Story title of some length</h1>{THREE}</article>""", "Story title of some length", ["Part3"], []),
+    "nested cards": (f"""<article><h1>Story title</h1>{THREE}<div class="news-group"><h2>Related posts</h2><div><article class="card"><h3>Other story one</h3>
+        <a href="/b"><div>Other story</div><div>Learn more</div></a></article></div></div></article>""", "Story title", ["Part3"], ["Related posts", "Other story"]),
     "scripts": (f"""<div class="site"><div class="single-post comments-open"><h1>Story title</h1>{THREE}</div></div>[[JS]]""",
                 "Story title", ["Part1", "Part2", "Part3"], ["var a"]),
     "short with scripts": ("""<div class="site"><div class="post-content social-story"><h1>Story title</h1><p>[[180]]</p><p>[[190]]</p></div>

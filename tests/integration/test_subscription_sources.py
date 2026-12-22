@@ -142,7 +142,8 @@ class SubscriptionSourcesCases:
         self.assert_problem(409, self.member, "subscription_save", **alternative)
 
     def test_sources_that_cannot_be_read(self):
-        for url in ("https://skyfall.dev/rss.xml", "https://www.chadnauseam.com/feed", "https://DANIELWIRTZ.com./rss"):
+        for url in ("https://skyfall.dev/rss.xml", "https://www.chadnauseam.com/feed", "https://DANIELWIRTZ.com./rss",
+                    "https://venturebeat.com/feed/"):
             with self.subTest(url=url), self.assertRaises(Problem) as refused:
                 self.member("subscription_save", **dict(self.source, url=url))
             self.assertEqual((refused.exception.code, refused.exception.reason), (409, "source_unreadable"))

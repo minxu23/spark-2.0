@@ -45,7 +45,8 @@ _LABEL = re.compile(r"""[\W_]*(?:
     |(?:story|article)\s+continues\s+(?:below|after)(?:\s+(?:this\s+)?(?:advertisement|ad))?
     |(?:continue\s+reading|scroll)\s+(?:below|(?:down\s+)?to\s+continue)(?:\s+(?:with\s+)?(?:content|reading))?
     |skip\s+(?:advertisement|ad|to\s+(?:main\s+)?content)|scroll\s+to\s+top|back\s+to\s+top
-    |subscribe(?:\s+now)?|sign\s+up|learn\s+more|read\s+full\s+story
+    |subscribe(?:\s+(?:now|to\s+[^.!?。！？]{1,40}))?|sign\s+up|prefer\s+[^.!?。！？]{1,40}\s+on\s+google
+    |here['’]s\s+a\s+preview\s+of\s+(?:a|another)\s+related\s+post[^.!?。！？]{0,60}|learn\s+more|read\s+full\s+story
     |skip\s+past\s+[\w\s]{0,40}|discussion\s+about\s+this\s+post|ready\s+for\s+more
     |广告|廣告|赞助(?:内容|商)|推广|文章继续|广告后继续|返回顶部|回到顶部
     |(?:点击|打开|展开)?(?:阅读|查看|展开)(?:全文|原文)
@@ -111,7 +112,9 @@ class _Tree(HTMLParser):
             # Text after an unclosed heading is not part of the heading.
             if tag in _HEADINGS and self.open[-1].tag in _HEADINGS:
                 self.counts[self.open.pop().tag] -= 1
-        if tag in _ENDS:
+        # Cards of other posts are links that hold further links. They are removed as a whole.
+        if tag in _ENDS and not (tag == "a" and self.counts["a"] and any(
+                node.attrs.get("data-component-name") == "DigestPostEmbed" for node in self.open)):
             self.close_to(*_ENDS[tag])
         node = _Node(tag, attrs, self.open[-1])
         if tag == "meta" and node.attrs.get("property") == "og:title" and not self.title:
@@ -263,7 +266,12 @@ def _strip(root):
                      if type(kid) is _Node and kid.tag in _HIDDEN else kid for kid in node.kids]
         queue += [kid for kid in node.kids if type(kid) is _Node]
     _measure(root)
-    return _locked(root)
+    offer = _locked(root)
+    if offer is None:
+        return False
+    offer.tag, offer.kids = "hr", []
+    _measure(root)
+    return True
 
 
 def _prune(root):
@@ -317,13 +325,6 @@ def _main(root):
         best = _shared([best] + [node for node in marked if key(node) == key(best) and node.prose * 10 >= best.prose])
         if best.prose * 10 < total * 6:
             best = None
-        elif best in marked:
-            # Cards of other articles are often articles of their own.
-            for item in [node for node in marked if node.tag == "article" and node is not best]:
-                if best in item.path() and item.prose <= 400 and item.prose * 5 <= best.prose \
-                        and _has_link(item):
-                    item.tag, item.kids = "hr", []
-            _measure(root)
     if best is not None:
         return best
     node = root
@@ -340,25 +341,45 @@ def _has_link(node):
     return any(state is True and item.tag == "a" for item, state in _walk(node) if type(item) is _Node)
 
 
+def _is_cards(node):
+    """Whether an element holds nothing but short articles that link to somewhere else."""
+    cards, inside = [], None
+    for item, state in _walk(node):
+        if state is False and item is inside:
+            inside = None
+        elif state is True and inside is None and item.tag == "article":
+            inside = item
+            cards.append(item)
+    return bool(cards) and all(card.prose <= 200 and _has_link(card) for card in cards) \
+        and sum(card.text for card in cards) * 10 >= node.text * 9
+
+
 def _locked(root):
-    """Whether the page shows only the beginning of a paid article."""
-    seen, offer, hidden = 0, None, None
+    """The offer that takes the place of the rest of a paid article, if only its beginning is public."""
+    seen, hidden, scopes = 0, None, [(root, 0)]
     for item, state in _walk(root):
         if type(item) is str:
             continue
         if state is False:
             hidden = None if item is hidden else hidden
+            if item is scopes[-1][0]:
+                scopes.pop()
             continue
-        seen += item.prose - sum(kid.prose for kid in item.kids if type(kid) is _Node)
+        if item.tag == "article":
+            scopes.append((item, seen))
+        before, own = seen, item.prose - sum(kid.prose for kid in item.kids if type(kid) is _Node)
+        seen += own
         if hidden is not None:
             continue
         if _unseen(item):
             hidden = item
         elif seen and 0 < item.text <= 2000 and "paywall" in _words(item.attrs.get("class", "") + " " + item.attrs.get("id", "")) \
                 and _LOCKED.search(_plain(item)):
-            offer = seen
-    # A note in the middle of the text is only an advertisement.
-    return offer is not None and (root.prose - offer) * 3 <= root.prose
+            # The offer itself is no part of the text. In the middle of the text it is only an advertisement.
+            scope, start = next((pair for pair in reversed(scopes) if before > pair[1]), scopes[0])
+            if (start + scope.prose - before - item.prose) * 3 <= scope.prose - item.prose:
+                return item
+    return None
 
 
 def _trim(main):
@@ -387,12 +408,6 @@ def _trim(main):
         gone.update(id(item) for item, state in _walk(node) if state is True)
         node.tag, node.kids = "hr", []
 
-    for node in links:
-        # A card links to another article with several lines, one of which is only an invitation to read it.
-        lines = [item for item, state in _walk(node) if state is True and item.tag in _BLOCKS and item.text
-                 and not any(type(kid) is _Node and kid.text and kid.tag in _BLOCKS for kid in item.kids)]
-        if len(lines) > 1 and node.text <= 400 and any(_CARD.fullmatch(_plain(item)) for item in lines):
-            remove(node)
     for node in blocks:
         if node.text > 160 or node.tag in ("ul", "ol", "table", "pre") or id(node) in gone \
                 or any(type(kid) is _Node and kid.tag in _BLOCKS and kid.text == node.text for kid in node.kids):
@@ -409,11 +424,29 @@ def _trim(main):
         if about:
             if box is not main and box.prose <= 600 and box.prose * 3 <= main.prose:
                 remove(box)
-        elif following and (following.links * 2 > following.text or not following.prose and _has_link(following)):
+        elif following and (following.links * 2 > following.text or not following.prose and _has_link(following)
+                            or _is_cards(following)):
             remove(top)
             remove(following)
+        elif not following and node.tag in _HEADINGS:
+            # What stood under it is already gone.
+            remove(top)
         elif box is not main and box.links * 2 > box.text - top.text and box.prose <= 400:
             remove(box)
+    if _is_content(main):
+        # Cards of other articles are often articles of their own.
+        for node in blocks:
+            if node.tag == "article" and id(node) not in gone and node.prose <= 400 \
+                    and node.prose * 5 <= main.prose and _has_link(node):
+                remove(node)
+    for node in links:
+        if id(node) in gone:
+            continue
+        # A card links to another article with several lines, one of which is only an invitation to read it.
+        lines = [item for item, state in _walk(node) if state is True and item.tag in _BLOCKS and item.text
+                 and not any(type(kid) is _Node and kid.text and kid.tag in _BLOCKS for kid in item.kids)]
+        if len(lines) > 1 and node.text <= 400 and any(_CARD.fullmatch(_plain(item)) for item in lines):
+            remove(node)
     order = [node for node in blocks if id(node) not in gone]
     texts = [i for i, node in enumerate(order) if node.prose > sum(kid.prose for kid in node.kids if type(kid) is _Node)]
     if not texts:
@@ -489,7 +522,10 @@ def _render(main):
 def _title(tree, main):
     """The title that the page declares, or its heading, or the name of the window."""
     heading = next((_plain(item) for item, state in _walk(main) if state is True and item.tag == "h1" and item.text), "")
-    return " ".join((tree.title or heading or "".join(tree.window)).split())
+    title = " ".join((tree.title or heading or "".join(tree.window)).split())
+    # Some pages add the name of the site or the author to the heading.
+    rest = title.removeprefix(heading) if len(heading) * 2 > len(title) else ""
+    return heading if re.match(r"\s*(?:[|·–—]|::|\s-\s)", rest) else title
 
 
 def article(source):

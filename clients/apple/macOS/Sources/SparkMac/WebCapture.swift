@@ -129,7 +129,7 @@ import WebKit
               const comments = words('comments commentlist commentform comment disqus respond replies pinglun')
               const describes = /^(?:has|no|not|with|without|is|tag|category|format|status|type|topic|section)[-_]/i
               const content = /(?:^|\s)(?:(?:entry|post|article|story|blog|news|rich[-_]media|single|markdown)[-_]?(?:content|body|text)|js_content|artibody|articlebody|articlecontent|markdown-body|post|article|story|entry)(?:\s|$)/i
-              const label = /^[^\p{L}\p{N}]*(?:(?:third[- ]party\s+)?(?:advertise?ment|advertising|sponsored(?:\s+(?:content|links?))?)(?:[^\p{L}\p{N}]+(?:continue\s+reading|scroll|story\s+continues|article\s+continues)[\p{L}\s]{0,40})?|(?:story|article)\s+continues\s+(?:below|after)(?:\s+(?:this\s+)?(?:advertisement|ad))?|subscribe(?:\s+now)?|sign\s+up|learn\s+more|read\s+full\s+story|skip\s+(?:advertisement|ad)|skip\s+past\s+[\p{L}\s]{0,40}|discussion\s+about\s+this\s+post|ready\s+for\s+more|广告|廣告|赞助(?:内容|商)|推广|文章继续|广告后继续)[^\p{L}\p{N}]*$/iu
+              const label = /^[^\p{L}\p{N}]*(?:(?:third[- ]party\s+)?(?:advertise?ment|advertising|sponsored(?:\s+(?:content|links?))?)(?:[^\p{L}\p{N}]+(?:continue\s+reading|scroll|story\s+continues|article\s+continues)[\p{L}\s]{0,40})?|(?:story|article)\s+continues\s+(?:below|after)(?:\s+(?:this\s+)?(?:advertisement|ad))?|subscribe(?:\s+(?:now|to\s+[^.!?。！？]{1,40}))?|share(?:\s+this(?:\s+(?:article|post|story))?)?|prefer\s+[^.!?。！？]{1,40}\s+on\s+google|here['’]s\s+a\s+preview\s+of\s+(?:a|another)\s+related\s+post[^.!?。！？]{0,60}|sign\s+up|learn\s+more|read\s+full\s+story|skip\s+(?:advertisement|ad)|skip\s+past\s+[\p{L}\s]{0,40}|discussion\s+about\s+this\s+post|ready\s+for\s+more|广告|廣告|赞助(?:内容|商)|推广|文章继续|广告后继续)[^\p{L}\p{N}]*$/iu
               const more = /^[^\p{L}\p{N}]*(?:related(?:\s+(?:articles?|stories|posts?|content|topics?|coverage|reading|news|links?|sponsors?))?|recommended(?:\s+(?:for\s+you|reading|articles?|stories|posts?))?|you\s+(?:may|might)\s+(?:also\s+)?(?:like|enjoy)|more\s+(?:from|stories|articles|news|like\s+this)[^.!?]{0,40}|read\s+(?:next|also)|also\s+read|most\s+(?:read|popular|viewed)|popular\s+(?:posts?|stories|articles)|trending(?:\s+now)?|latest\s+(?:news|posts?|stories)|相关(?:阅读|文章|新闻|推荐|内容|资讯|报道)|推荐(?:阅读|文章|内容)|猜你喜欢|热门(?:文章|推荐|阅读|新闻)|最新(?:文章|资讯|新闻)|更多(?:文章|精彩|新闻|推荐|内容)|大家都在看|延伸阅读)[^\p{L}\p{N}]*$/iu
               const author = /^[^\p{L}\p{N}]*(?:about\s+the\s+authors?|关于作者|作者(?:简介|介绍))[^\p{L}\p{N}]*$/iu
               const teaser = /^[^\p{L}\p{N}]*(?:continue\s+reading|read\s+(?:more|full\s+story)|阅读全文|继续阅读|查看全文)[^\p{L}\p{N}]*$/iu
@@ -223,11 +223,6 @@ import WebKit
                 const equal = marked.filter(e => key(e) === key(best) && of(e).prose*10 >= of(best).prose)
                 while (!equal.every(e => best.contains(e))) best = best.parentElement
                 if (of(best).prose*10 < all*6) best = null
-                else if (marked.includes(best)) for (const e of marked) {
-                  // Cards of other articles are often articles of their own.
-                  if (e !== best && e.tagName === 'ARTICLE' && best.contains(e) && of(e).prose <= 400
-                    && of(e).prose*5 <= of(best).prose && e.querySelector('a[href]')) e.remove()
-                }
               }
               let main = best || root
               for (; !best;) {
@@ -238,11 +233,10 @@ import WebKit
                 if (text > of(main).text/2 && links < of(main).links/2) break
                 main = inner
               }
-              // A card links to another article with several lines, one of which is only an invitation to read it.
-              for (const e of [...main.querySelectorAll('a')]) {
-                const lines = [...e.querySelectorAll('*')].filter(line => block.test(line.tagName) && clean(line.textContent)
-                  && ![...line.children].some(kid => block.test(kid.tagName) && clean(kid.textContent)))
-                if (lines.length > 1 && of(e).text <= 400 && lines.some(line => invitation.test(clean(line.textContent)))) e.remove()
+              const isCards = e => {
+                const cards = [...e.querySelectorAll('article')].filter(card => !card.parentElement.closest('article') || card.parentElement.closest('article').contains(e))
+                return cards.length > 0 && cards.every(card => of(card).prose <= 200 && card.querySelector('a[href]'))
+                  && cards.reduce((sum,card) => sum + of(card).text, 0)*10 >= of(e).text*9
               }
               // Headings such as 相关阅读 go together with the links under them.
               for (const e of [...main.querySelectorAll('h1,h2,h3,h4,h5,h6,p,div,strong,span')]) {
@@ -253,11 +247,24 @@ import WebKit
                 while (next && (!clean(next.textContent) || label.test(clean(next.textContent)))) next = next.nextElementSibling
                 const box = top.parentElement
                 if (author.test(clean(e.textContent))) { if (box !== main && of(box).prose <= 600 && of(box).prose*3 <= of(main).prose) box.remove() }
-                else if (next && (of(next).links*2 > of(next).text || !of(next).prose && next.querySelector('a'))) { next.remove(); top.remove() }
+                else if (next && (of(next).links*2 > of(next).text || !of(next).prose && next.querySelector('a') || isCards(next))) { next.remove(); top.remove() }
+                else if (!next && /^H[1-6]$/.test(e.tagName)) top.remove()
                 else if (box !== main && of(box).links*2 > of(box).text-of(top).text && of(box).prose <= 400) box.remove()
               }
+              // Cards go after the headings above, which are recognised by the links under them.
+              if (best && marked.includes(best)) for (const e of marked) {
+                // Cards of other articles are often articles of their own.
+                if (e !== best && e.tagName === 'ARTICLE' && best.contains(e) && of(e).prose <= 400
+                  && of(e).prose*5 <= of(best).prose && e.querySelector('a[href]')) e.remove()
+              }
+              // A card links to another article with several lines, one of which is only an invitation to read it.
+              for (const e of [...main.querySelectorAll('a')]) {
+                const lines = [...e.querySelectorAll('*')].filter(line => block.test(line.tagName) && clean(line.textContent)
+                  && ![...line.children].some(kid => block.test(kid.tagName) && clean(kid.textContent)))
+                if (lines.length > 1 && of(e).text <= 400 && lines.some(line => invitation.test(clean(line.textContent)))) e.remove()
+              }
               // Labels go after the cards, which are recognised by them.
-              for (const e of [...root.querySelectorAll('p,div,span,li,a')])
+              for (const e of [...root.querySelectorAll('p,div,span,li,a,h1,h2,h3,h4,h5,h6')])
                 if (!e.closest('pre') && !e.querySelector('img') && e.textContent.length < 120 && label.test(clean(e.textContent))) e.remove()
               // Rows of links before and after the text. A titled list after the text can be its sources.
               measure()
@@ -319,7 +326,7 @@ import WebKit
                   (e.matches('[aria-busy="true"]') || placeholder.test(clean(e.textContent))) && visible(e))
               if (loading || placeholder.test(titleText)) return [titleText, '', '', '']
               const d = document.body.cloneNode(true)
-              d.querySelectorAll('style,script,noscript,template,nav,aside:not(:has(address)),footer,form,button,[hidden],[inert],[aria-hidden="true"],[role="navigation"],[role="dialog"],.advertisement,.cookie-banner,.share').forEach(e=>e.remove())
+              d.querySelectorAll('style,script,noscript,template,nav,aside:not(:has(address)),footer,form,button,label[role="button"],[hidden],[inert],[aria-hidden="true"],[role="navigation"],[role="dialog"],.advertisement,.cookie-banner,.share').forEach(e=>e.remove())
               const widest = d.querySelectorAll('article').length>1 ? (d.querySelector('main') || d)
                 : [...d.querySelectorAll(candidates)].sort((a,b)=>b.textContent.length-a.textContent.length)[0] || d
               const teaser = /^(?:read more|continue reading(?: on .+)?|阅读原文|阅读全文|继续阅读|查看全文)[\s.。…»›!！]*$/i
@@ -336,7 +343,9 @@ import WebKit
               // Cleaning may remove the link that shows this is only an excerpt.
               const wasTeased = teased(widest)
               const pick = wantsArticle && articleOf(d) || widest
-              const title = headingOf(pick) || heading || titleText
+              // Some pages add the name of the site to the name of the window.
+              const declared = clean(document.querySelector('meta[property="og:title"]')?.getAttribute('content') || '')
+              const title = headingOf(pick) || heading || (declared && titleText.startsWith(declared) ? declared : titleText)
               const content = pick.cloneNode(true)
               content.querySelectorAll('header,h1,h2,h3,h4,h5,h6,a').forEach(e=>e.remove())
               const prose = clean(content.textContent)
@@ -377,7 +386,9 @@ import WebKit
                 if(t==='IMG'){let src=link(source(n));return src?'\n\n!['+(n.alt||'')+'](<'+src+'>)\n\n':''}
                 if(t==='A'&&n.hasAttribute('href')&&link(n.getAttribute('href'),wantsArticle)) {
                   const text = body(), end = '](<'+link(n.getAttribute('href'),wantsArticle)+'>)'
-                  if (!wantsArticle || !/\n/.test(text)) return wantsArticle && !text ? '' : '['+text+end
+                  if (!wantsArticle) return '['+text+end
+                  // Buttons in a row are separate links.
+                  if (!/\n/.test(text)) return !text ? '' : n.querySelector('div,p') ? '\n\n['+text+end+'\n\n' : '['+text+end
                   // A link can't go across paragraphs, so its pictures and its words are written apart.
                   const picture = /!\[[^\]]*\]\(<[^>]*>\)/g
                   const words = clean(text.replace(picture,'').split('\n').map(s => s.trim().replace(/^(?:#{1,6}|>|-)\s+/,'')).join(' '))
