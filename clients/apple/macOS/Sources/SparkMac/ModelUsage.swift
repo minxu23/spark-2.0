@@ -82,14 +82,14 @@ enum ModelUsage {
             }
         }
 
-        func perform(_ target: ModelConnection, request: URLRequest, date: Date = Date(),
+        func perform(_ target: ModelConnection, request: URLRequest, id: UUID = UUID(), date: Date = Date(),
                      send: (URLRequest) async throws -> (Data, Int)) async throws -> (Data, Int) {
             try Task.checkCancellation()
             if target.provider == .local {
                 try local(target.model, date: date)
                 return try await send(request)
             }
-            let name = key(target), period = month(date), id = UUID()
+            let name = key(target), period = month(date)
             let payload = request.httpBody ?? Data()
             let params = object(payload)
             let maximum = count(params["max_completion_tokens"] ?? params["max_tokens"])
@@ -188,9 +188,10 @@ enum ModelUsage {
     static let store = Store(directory: URL.applicationSupportDirectory
         .appendingPathComponent("SparkMac/ModelUsage", isDirectory: true))
 
-    static func perform(_ target: ModelConnection, request: URLRequest,
+    /// `id` names the entry in the ledger, for a caller that wants to know what this one request cost.
+    static func perform(_ target: ModelConnection, request: URLRequest, id: UUID = UUID(),
                         send: (URLRequest) async throws -> (Data, Int)) async throws -> (Data, Int) {
-        do { return try await store.perform(target, request: request, send: send) }
+        do { return try await store.perform(target, request: request, id: id, send: send) }
         catch let issue as Failure { throw LibraryWriter.Failure(issue.message) }
     }
 

@@ -55,10 +55,10 @@ actor InvestmentSEC {
         return InvestmentFilings.search(known, query)
     }
 
-    /// Companies change their tags over the years, so the one with the latest figures wins.
-    func series(_ cik: String, _ concept: InvestmentFilings.Concept, kind: String, contact: String, today: String) async throws -> InvestmentFilings.Series? {
+    /// Companies change their tags over the years, so the one with the latest figures wins, unless `only` names one.
+    func series(_ cik: String, _ concept: InvestmentFilings.Concept, only: String? = nil, kind: String, contact: String, today: String) async throws -> InvestmentFilings.Series? {
         var best: InvestmentFilings.Series?
-        for tag in concept.tags {
+        for tag in only.map({ [$0] }) ?? concept.tags {
             guard let data = try await get(InvestmentFilings.conceptURL(cik, tag), contact: contact),
                   let found = try InvestmentFilings.series(data, kind: kind), let latest = found.figures.first?.period.text("end") else { continue }
             if latest > best?.figures.first?.period.text("end") ?? "" { best = found }
@@ -82,9 +82,20 @@ extension InvestmentProject {
     var lastFeed: String { current("observation").compactMap { $0.data?["feed"]?.text("filed") }.max() ?? "" }
 }
 
+/// What the daily look at the filings of one company found.
+struct InvestmentWatch: Codable, Equatable {
+    /// The person allowed it when importing.
+    var on = true
+    var checked = ""
+    var filed = ""
+    var form = ""
+}
+
 extension InvestmentStore {
     private static let contactKey = "spark2.research.sec.contact"
-    private static let newsKey = "spark2.research.sec.news"
+    private static let newsKey = "spark2.research.sec.watch"
+    private static let expected = "预计发布定期报告（"
+    private static let estimate = "按去年同期的申报日推算，公司没有公布日期。"
 
     var contact: String {
         get { access(keyPath: \.contact); return defaults.string(forKey: Self.contactKey) ?? "" }
@@ -116,34 +127,50 @@ extension InvestmentStore {
     static func reportEvents(_ filings: [InvestmentFilings.Filing], in project: InvestmentProject, today: String) -> [InvestmentChange] {
         guard let last = filings.first(where: \.periodic) else { return [] }
         let key = "sec-next-" + last.accession
-        var changes: [InvestmentChange] = project.current("event").filter { $0.id.hasPrefix("sec-next-") && $0.id != key && $0.text("status") == "expected" }.map {
+        var changes: [InvestmentChange] = project.current("event").filter {
+            // Once a person has changed the event, it is theirs.
+            $0.id.hasPrefix("sec-next-") && $0.id != key && $0.text("status") == "expected" && $0.text("title").hasPrefix(expected) && $0.text("note") == estimate
+        }.map {
             .init("event", $0.id, base: $0.rev, $0.data?.setting("status", "occurred").setting("date", .text(last.filed))
                 .setting("title", .text("发布定期报告（" + last.form + "）")).setting("note", nil))
         }
-        // Once a person has changed the event, it is theirs.
         if project.versions("event", key).isEmpty, let next = InvestmentFilings.nextReport(filings, after: today) {
-            changes.append(.init("event", key, ["title": .text("预计发布定期报告（" + next.form + "）"), "date": .text(next.date), "status": "expected",
-                                                "note": "按去年同期的申报日推算，公司没有公布日期。"]))
+            changes.append(.init("event", key, ["title": .text(expected + next.form + "）"), "date": .text(next.date), "status": "expected",
+                                                "note": .text(estimate)]))
         }
         return changes
     }
 
-    /// Looks once a day whether the company has filed a new report. It only tells; importing stays with the person.
+    /// By project, and kept on this Mac only.
+    private var watches: [String: InvestmentWatch] {
+        get {
+            access(keyPath: \.contact)
+            return defaults.data(forKey: Self.newsKey).flatMap { try? JSONDecoder().decode([String: InvestmentWatch].self, from: $0) } ?? [:]
+        }
+        set { withMutation(keyPath: \.contact) { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.newsKey) } }
+    }
+
+    func watch(_ id: String) -> InvestmentWatch? { watches[id] }
+
+    func setWatch(_ id: String, _ on: Bool) { watches[id, default: .init()].on = on }
+
+    /// Looks once a day whether the company has filed a new report, when the person allowed it. It only tells; importing stays with the person.
     func checkFilings(_ id: String, sec: InvestmentSEC = .shared) async {
-        guard let entry = entry(id), entry.loaded, entry.editable, let cik = entry.project.cik, !entry.project.lastFeed.isEmpty, !contact.isEmpty else { return }
+        guard let entry = entry(id), entry.loaded, entry.editable, let cik = entry.project.cik, !contact.isEmpty, var watch = watch(id), watch.on else { return }
         let today = InvestmentClock.day(Self.now, in: entry.project.info.zone)
-        var news = defaults.dictionary(forKey: Self.newsKey) as? [String: String] ?? [:]
-        guard news[id]?.hasPrefix(today) != true, let filings = try? await sec.filings(cik, contact: contact) else { return }
-        let last = filings.first(where: \.periodic)
-        news[id] = [today, last?.filed ?? "", last?.form ?? ""].joined(separator: "|")
-        withMutation(keyPath: \.contact) { defaults.set(news, forKey: Self.newsKey) }
+        guard watch.checked != today else { return }
+        // A day the SEC does not answer counts as well, so opening the page never asks again and again.
+        watch.checked = today
+        watches[id] = watch
+        guard let last = try? await sec.filings(cik, contact: contact).first(where: \.periodic), let now = self.watch(id) else { return }
+        watch.on = now.on
+        (watch.filed, watch.form) = (last.filed, last.form)
+        watches[id] = watch
     }
 
     func newFiling(_ entry: Entry) -> String? {
-        access(keyPath: \.contact)
-        let parts = (defaults.dictionary(forKey: Self.newsKey) as? [String: String])?[entry.id]?.split(separator: "|", omittingEmptySubsequences: false).map(String.init) ?? []
-        guard parts.count == 3, !entry.project.lastFeed.isEmpty, parts[1] > entry.project.lastFeed else { return nil }
-        return "公司在 \(parts[1]) 向 SEC 申报了新的 \(parts[2])。"
+        guard let watch = watch(entry.id), watch.on, !entry.project.lastFeed.isEmpty, watch.filed > entry.project.lastFeed else { return nil }
+        return "公司在 \(watch.filed) 向 SEC 申报了新的 \(watch.form)。"
     }
 }
 
@@ -153,7 +180,7 @@ struct InvestmentImportSheet: View {
     let project: String
     private struct Found: Identifiable {
         let concept: InvestmentFilings.Concept
-        let series: InvestmentFilings.Series?
+        var series: InvestmentFilings.Series?
         var id: String { concept.id }
     }
     @State private var contact = ""
@@ -165,10 +192,11 @@ struct InvestmentImportSheet: View {
     @State private var chosen: Set<String> = ["revenue", "gross", "net", "eps", "cash-flow", "capex"]
     @State private var found: [Found] = []
     @State private var filings: [InvestmentFilings.Filing] = []
-    /// The metric each concept goes to, when it isn't its own.
+    /// The metric the person chose for a concept. Empty means one of its own.
     @State private var targets: [String: String] = [:]
     @State private var confirmed = false
     @State private var calendar = true
+    @State private var watching = true
     @State private var work: Task<Void, Never>?
     @State private var progress = ""
     @State private var error = ""
@@ -208,6 +236,7 @@ struct InvestmentImportSheet: View {
                         .disabled(work != nil || merges(entry).allSatisfy(\.changes.isEmpty) && events(entry).isEmpty)
                 }
             }
+            .onAppear { watching = store.watch(project)?.on ?? true }
             .onDisappear { work?.cancel() }
         }
     }
@@ -258,12 +287,18 @@ struct InvestmentImportSheet: View {
                     Text(item.concept.name).fontWeight(.semibold)
                     if let series = item.series {
                         Text(series.unit).foregroundStyle(Theme.muted)
+                        // Companies use several tags for one thing, and which one fits is for the person to see.
+                        Menu("科目 " + Self.short(series.tag)) {
+                            ForEach(item.concept.tags, id: \.self) { tag in
+                                Button(Self.short(tag) + (tag == series.tag ? "（正在使用）" : "")) { change(item, tag, entry) }.disabled(tag == series.tag)
+                            }
+                        }.fixedSize().disabled(work != nil).help(series.tag)
                         Spacer()
                         let own = entry.project.current("metric").filter {
-                            $0.id != InvestmentFilings.metricID(series.tag) && $0.text("unit") == series.unit && $0.data?["currency"]?.string == series.currency
+                            $0.id != InvestmentFilings.metricID(series) && InvestmentFilings.fits(series, item.concept, $0)
                         }
                         if !own.isEmpty {
-                            Picker("放入", selection: Binding(get: { targets[item.id] ?? "" }, set: { targets[item.id] = $0.isEmpty ? nil : $0 })) {
+                            Picker("放入", selection: Binding(get: { target(item, entry) }, set: { targets[item.id] = $0 })) {
                                 Text("单独的指标").tag("")
                                 ForEach(own) { Text($0.text("name")).tag($0.id) }
                             }.secondaryPicker().fixedSize()
@@ -279,7 +314,19 @@ struct InvestmentImportSheet: View {
                             Text(figure.form + "，" + figure.filed + " 申报" + (figure.first.map { "，首次申报为 " + $0 } ?? "")).foregroundStyle(Theme.muted)
                         }.font(.callout)
                     }
-                    Text(summary(merge) + (series.unclear > 0 ? "　另有 \(series.unclear) 期无法确定属于哪个财年，没有列出。" : "")).font(.caption).foregroundStyle(Theme.muted)
+                    switch merge.refusal {
+                    case .company(let name)?: Text("这个指标里是另一家公司（\(name)）的数值，不能混在一起。请在「放入」里选单独的指标。").font(.callout).foregroundStyle(Theme.gold)
+                    case .basis?: Text("这个指标的单位、币种或口径和 SEC 数据不同。请在「放入」里选单独的指标。").font(.callout).foregroundStyle(Theme.gold)
+                    case nil: Text(summary(merge)).font(.caption).foregroundStyle(Theme.muted)
+                    }
+                    if series.unclear > 0 { Text("另有 \(series.unclear) 期无法确定属于哪个财年，没有列出。").font(.caption).foregroundStyle(Theme.muted) }
+                    if !series.cumulative.isEmpty {
+                        Text("这几期只有年初至今的累计数，没有单季数，没有列出：" + series.cumulative.prefix(periods).map { InvestmentLabel.period($0) }.joined(separator: "、") + "。")
+                            .font(.caption).foregroundStyle(Theme.muted)
+                    }
+                    ForEach(Array(merge.restated.enumerated()), id: \.offset) { _, item in
+                        Text(InvestmentLabel.period(item.period) + "：上次导入的是 \(item.before)，公司现在报 \(item.reported)。导入后改用新数值，旧数值留在历史里。").font(.caption).foregroundStyle(Theme.gold)
+                    }
                     ForEach(Array(merge.differing.enumerated()), id: \.offset) { _, item in
                         Text(InvestmentLabel.period(item.period) + "：你录入的是 \(item.own)，SEC 数据是 \(item.reported)。不会改动你录入的数值。").font(.caption).foregroundStyle(Theme.gold)
                     }
@@ -290,21 +337,49 @@ struct InvestmentImportSheet: View {
         Toggle("我已对照原文核对这些数值", isOn: $confirmed)
         Text("不勾选时标为「未确认」，可以查看，但不参与条件和估值计算。").font(.caption).foregroundStyle(Theme.muted)
         let events = events(entry)
+        ForEach(events.filter { $0.data?.text("status") == "occurred" }, id: \.id) { event in
+            Text("日历里的「" + (entry.project.record("event", event.id)?.text("title") ?? "") + "」会改为已在 " + (event.data?.text("date") ?? "") + " 发布。").font(.callout)
+        }
         if let next = events.last(where: { $0.data?.text("status") == "expected" }) {
             Toggle("把下次财报的预计日期 " + (next.data?.text("date") ?? "") + " 加入日历", isOn: $calendar)
             Text("按去年同期的申报日推算，公司没有公布日期。").font(.caption).foregroundStyle(Theme.muted)
         }
+        Toggle("打开这个项目时，每天向 SEC 查一次有没有新的定期报告", isOn: $watching)
+        Text("只发送公司编号和联系邮箱。有新报告时在「指标」里提示，不会自动导入。").font(.caption).foregroundStyle(Theme.muted)
+    }
+
+    private static func short(_ tag: String) -> String { tag.split(separator: "/").last.map(String.init) ?? tag }
+
+    /// Goes on where earlier imports of the same company went, unless the person chose something else.
+    private func target(_ item: Found, _ entry: InvestmentStore.Entry) -> String {
+        guard let series = item.series else { return "" }
+        let home = targets[item.id] ?? InvestmentFilings.home(series, item.concept, in: entry.project) ?? ""
+        return home == InvestmentFilings.metricID(series) ? "" : home
+    }
+
+    private func change(_ item: Found, _ tag: String, _ entry: InvestmentStore.Entry) {
+        guard let cik = entry.project.cik else { return }
+        let today = InvestmentClock.day(InvestmentStore.now, in: entry.project.info.zone)
+        run("正在读取" + item.concept.name + "…") {
+            guard let series = try await InvestmentSEC.shared.series(cik, item.concept, only: tag, kind: kind, contact: store.contact, today: today) else {
+                throw LibraryWriter.Failure("公司没有用 " + Self.short(tag) + " 申报「\(item.concept.name)」。")
+            }
+            guard let index = found.firstIndex(where: { $0.id == item.id }) else { return }
+            found[index].series = series
+            targets[item.id] = nil
+        }
     }
 
     private func summary(_ merge: InvestmentFilings.Merge) -> String {
-        [merge.added > 0 ? "新增 \(merge.added) 期" : nil, merge.updated > 0 ? "公司更新了 \(merge.updated) 期" : nil,
-         merge.same > 0 ? "\(merge.same) 期已有相同数值" : nil].compactMap { $0 }.joined(separator: "，") + "。"
+        [merge.added > 0 ? "新增 \(merge.added) 期" : nil, merge.restated.isEmpty ? nil : "公司更新了 \(merge.restated.count) 期",
+         merge.confirmed > 0 ? "\(merge.confirmed) 期改为已确认" : nil, merge.same > 0 ? "\(merge.same) 期已有相同数值" : nil].compactMap { $0 }.joined(separator: "，") + "。"
     }
 
     private func merges(_ entry: InvestmentStore.Entry) -> [InvestmentFilings.Merge] {
         found.map { item in
             guard let series = item.series else { return .init() }
-            return InvestmentFilings.merge(series, item.concept, into: entry.project, metric: targets[item.id], periods: periods, confirmed: confirmed, now: InvestmentStore.now)
+            let target = target(item, entry)
+            return InvestmentFilings.merge(series, item.concept, into: entry.project, metric: target.isEmpty ? nil : target, periods: periods, confirmed: confirmed, now: InvestmentStore.now)
         }
     }
 
@@ -339,9 +414,11 @@ struct InvestmentImportSheet: View {
     }
 
     private func importAll(_ entry: InvestmentStore.Entry) {
-        let changes = merges(entry).flatMap(\.changes) + (calendar ? events(entry) : [])
+        // Without the box no new date is added. What was expected before has still happened.
+        let changes = merges(entry).flatMap(\.changes) + events(entry).filter { calendar || $0.data?.text("status") != "expected" }
         run("正在保存…") {
             try await store.writeAll(project, changes)
+            store.setWatch(project, watching)
             dismiss()
         }
     }

@@ -206,7 +206,7 @@ struct InvestmentRemoteTests {
         await other.store.load(open: id)
         var sent = 0
         var tools = InvestmentStore.Tools()
-        tools.ask = { _, _, _ in
+        tools.ask = { _, _, _, _ in
             sent += 1
             if sent == 1 { try await other.store.allow(id, "m2", model: .none, export: false) } else { a.network.mode = .down }
             return #"{"findings":[{"kind":"fact","text":"毛利率为 38%。","material":"M1","quote":"单季毛利率为 38%"}]}"#

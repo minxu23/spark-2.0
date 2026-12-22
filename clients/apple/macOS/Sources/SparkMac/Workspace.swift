@@ -197,6 +197,7 @@ final class Workspace {
            ["zh","en","both"].contains(value) { readingLanguage = value }
         self.quietDay = quietDay
         if let defaults { research.defaults = defaults }
+        ServiceExit.research.add(research)
         if let local {
             let local = local.bound(defaults)
             self.local = local

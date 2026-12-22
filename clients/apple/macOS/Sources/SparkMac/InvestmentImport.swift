@@ -77,20 +77,14 @@ struct InvestmentListSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(ReaderPreferences.self) private var prefs
 
-    private func key(_ item: InvestmentStarters.Company) -> String { [item.name, item.code, item.market].joined(separator: "|") }
-
-    /// The companies of the list, each once.
-    private var companies: [InvestmentStarters.Company] {
-        var seen = Set<String>()
-        return InvestmentStarters.companies(in: text).found.filter { seen.insert(key($0)).inserted }
-    }
+    private func key(_ item: InvestmentStarters.Company) -> String { [item.name, item.code, item.market, item.currency].joined(separator: "|") }
 
     private func wanted(_ item: InvestmentStarters.Company) -> Bool {
         made[key(item)] == nil && (store.duplicate(item, in: place) == nil || forced.contains(key(item)))
     }
 
     var body: some View {
-        let companies = companies, open = companies.filter(wanted)
+        let list = InvestmentStarters.companies(in: text), companies = list.found, open = companies.filter(wanted)
         InvestmentFrame("批量新建研究项目", width: 640, error: error) {
             Text("每行一家公司：名称，代码，市场，币种。后三项可以不填。也可以从表格里复制后粘贴。").foregroundStyle(Theme.muted)
             TextEditor(text: $text).font(.system(size: 13, design: .monospaced)).frame(minHeight: 110, maxHeight: 180).padding(4)
@@ -103,7 +97,7 @@ struct InvestmentListSheet: View {
             }
             Toggle("加入常用指标（\(InvestmentStarters.metrics.count) 个，不含数值）", isOn: $metrics)
             Toggle("加入公司研究的核心问题", isOn: $questions)
-            ForEach(InvestmentStarters.companies(in: text).problems, id: \.self) { Text($0).foregroundStyle(Theme.gold) }
+            ForEach(list.problems, id: \.self) { Text($0).foregroundStyle(Theme.gold) }
             ForEach(companies, id: \.line) { item in
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text(item.name).fontWeight(.medium)

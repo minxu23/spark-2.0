@@ -19,6 +19,7 @@ private struct InvestmentInvestigationRow: View {
     let context: InvestmentContext
     let item: InvestmentRecord
     @State private var expanded = true
+    @State private var stopping = false
 
     var body: some View {
         let project = context.project, state = item.text("state"), steps = item.data?["steps"]?.array ?? []
@@ -37,8 +38,10 @@ private struct InvestmentInvestigationRow: View {
                   "用时 \((item.data?["elapsed"]?.integer ?? 0) / 60) 分钟，最多 \(item.data?["limits"]?["minutes"]?.integer ?? 0) 分钟",
                   "费用 $\(item.text("cost"))，最多 $\(item.data?["limits"]?.text("cost") ?? "0")", item.text("model")].joined(separator: "　·　"))
                 .font(.caption).foregroundStyle(Theme.muted)
-            if let reason = item.data?["reason"]?.string { Text("已暂停：" + reason).foregroundStyle(Theme.gold).textSelection(.enabled) }
-            if state == "running", !running {
+            if let reason = item.data?["reason"]?.string { Text((state == "stopped" ? "已停止：" : "已暂停：") + reason).foregroundStyle(Theme.gold).textSelection(.enabled) }
+            if state == "stopped", !running, steps.contains(where: { $0["reserve"] != nil }) { Text("停止时有一次回答还没有回来，费用里没有算上它。").foregroundStyle(Theme.gold) }
+            if context.store.runsElsewhere(item) { Text("正在另一台 Mac 上运行。结果存好后会显示在这里。").foregroundStyle(Theme.muted) }
+            else if state == "running", !running {
                 Text("这台 Mac 没有在运行它。如果上次没有正常退出，可以从停下的地方继续，已完成的步骤不会重做。").foregroundStyle(Theme.gold)
             }
             DisclosureGroup("步骤", isExpanded: $expanded) {
@@ -73,17 +76,20 @@ private struct InvestmentInvestigationRow: View {
         if running { Button("暂停") { context.store.pause(context.entry.id, item.id) } }
         else if context.editable, context.workspace.jobs != nil {
             if state == "draft" { Button("编辑并批准…") { context.present(.plan(item)) } }
-            if ["approved", "paused", "running"].contains(state) {
+            if ["approved", "paused", "running"].contains(state), !context.store.runsElsewhere(item) {
                 Button(state == "approved" ? "开始" : "继续") {
                     context.store.start(context.entry.id, item.id, current: { context.workspace.jobs?.target(.report) })
                 }
             }
             if ["approved", "paused", "running"].contains(state) {
-                Button("停止") {
-                    context.run {
-                        try await context.store.write(context.entry.id, [.init("investigation", item.id, base: item.rev, item.data?.setting("state", "stopped"))])
-                    }
-                }.help("停止后不能继续。已有的结果会保留。")
+                Button("停止…") { stopping = true }
+                    .confirmationDialog("停止这次调查？", isPresented: $stopping) {
+                        Button("停止", role: .destructive) {
+                            context.run {
+                                try await context.store.write(context.entry.id, [.init("investigation", item.id, base: item.rev, item.data?.setting("state", "stopped").setting("reason", nil))])
+                            }
+                        }
+                    } message: { Text("停止后不能继续，没有完成的步骤不再运行。已有的结果会保留。") }
             }
         }
     }
@@ -190,7 +196,10 @@ struct InvestmentPlanSheet: View {
                     Button("添加一步") { steps.append(Step()) }.disabled(steps.count >= 12)
                 }
                 if steps.isEmpty { Text("还没有步骤。可以让模型起草，也可以自己添加。").foregroundStyle(Theme.muted) }
-                ForEach($steps) { $step in editor($step, materials, sources) }
+                ForEach($steps) { $step in editor($step, materials, sources, target) }
+                if !steps.isEmpty {
+                    Text("每一步会把问题和这些材料里最相关的段落发给模型。" + total(target)).font(.caption).foregroundStyle(Theme.muted)
+                }
                 Theme.rule.frame(height: 1)
                 Text("上限").font(.headline)
                 HStack(spacing: 18) {
@@ -201,11 +210,18 @@ struct InvestmentPlanSheet: View {
                         TextField("费用上限（美元）", text: $cost, prompt: Text("0.5")).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 70)
                     }
                 }
-                Text("第一轮之后，模型可以对已批准的材料追问，追问的步骤会显示出来。到达任何一个上限就暂停。每步发送前按最高费用核对，本月总预算仍然有效。")
+                Text("第一轮之后，模型可以对已批准的材料追问，追问的步骤会显示出来。到达时间或费用上限就停止，并列出没有完成的问题。每步发送前按最高费用核对，本月总预算仍然有效。")
                     .font(.caption).foregroundStyle(Theme.muted)
                 if external {
                     Text("外部查询只发往 SEC，内容是下面这些公开地址和你的联系邮箱，不含项目内容：").font(.callout)
-                    ForEach(steps.filter { $0.kind != "materials" && !$0.query.isEmpty }) { Text(String($0.query.prefix { $0 != "#" })).font(.system(size: 11, design: .monospaced)).textSelection(.enabled) }
+                    ForEach(steps.filter { $0.kind != "materials" && !$0.query.isEmpty }) { step in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(String(step.query.prefix { $0 != "#" }))
+                            if step.kind == "filing", let cik = entry.project.cik, let form = step.query.split(separator: "#").last {
+                                Text("https://www.sec.gov/Archives/edgar/data/\(Int(cik) ?? 0)/… （上面列出的最近一份 \(form) 原文）")
+                            }
+                        }.font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                    }
                     if store.contact.isEmpty { Text("还没有填写联系邮箱。请先在「指标」里打开「从 SEC 导入…」填写。").foregroundStyle(Theme.gold) }
                 }
             } actions: {
@@ -252,7 +268,7 @@ struct InvestmentPlanSheet: View {
         }
     }
 
-    private func editor(_ step: Binding<Step>, _ materials: [InvestmentMaterial], _ sources: [InvestmentInvestigation.Source]) -> some View {
+    private func editor(_ step: Binding<Step>, _ materials: [InvestmentMaterial], _ sources: [InvestmentInvestigation.Source], _ target: ModelConnection) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Picker("类型", selection: step.kind) {
@@ -281,9 +297,35 @@ struct InvestmentPlanSheet: View {
                     })).toggleStyle(.checkbox).font(.callout)
                 }
             }
+            if let size = size(step.wrappedValue) {
+                Text("最多发送约 \(size.letters) 字。" + InvestmentSuggest.estimate(target, bytes: size.bytes) + "。").font(.caption).foregroundStyle(Theme.muted)
+            }
         }
         .padding(12).background(Theme.soft, in: .rect(cornerRadius: 8))
         .onChange(of: step.wrappedValue.kind) { step.wrappedValue.query = "" }
+    }
+
+    /// The most one step can send. A material that has not been read yet counts in full.
+    private func size(_ step: Step) -> (letters: Int, bytes: Int)? {
+        guard let entry = store.entry(project), step.kind == "materials" ? !step.materials.isEmpty : !step.query.isEmpty else { return nil }
+        let fixed = (InvestmentInvestigation.instruction + question + step.question).utf8.count
+        // Filings are in English, where a letter is one byte.
+        guard step.kind == "materials" else {
+            let letters = step.kind == "filing" ? InvestmentInvestigation.room : 3000
+            return (letters, letters + fixed)
+        }
+        let share = InvestmentInvestigation.room / step.materials.count
+        return step.materials.reduce((0, fixed)) { sum, id in
+            guard let part = entry.project.materials[id].flatMap({ store.text(project, $0) })?.body.prefix(share) else { return (sum.0 + share, sum.1 + share * 3) }
+            return (sum.0 + part.count, sum.1 + part.utf8.count + 200)
+        }
+    }
+
+    private func total(_ target: ModelConnection) -> String {
+        guard target.provider != .local else { return "使用本机模型，不产生费用。" }
+        let amounts = steps.compactMap(size).map { InvestmentSuggest.worst(target, bytes: $0.bytes) }
+        guard !amounts.isEmpty, !amounts.contains(where: { $0 == nil }) else { return "" }
+        return "这些步骤合计最多约 " + InvestmentSuggest.money(amounts.compactMap { $0 }.reduce(0, +)) + "，追问另计，都不超过下面的上限。"
     }
 
     private static func step(_ value: InvestmentValue) -> Step {

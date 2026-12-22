@@ -98,6 +98,7 @@ public struct InvestmentProblem: Error, Equatable, LocalizedError, Sendable {
         case "duplicate_variance": "这一期已有偏差说明，请修改原来的那条。"
         case "unit_mismatch": "引用的数值和估值的单位或币种不同。请换算后手工填写，并注明汇率和日期。"
         case "investigation_state": "调查的状态已变化，不能这样操作。请刷新后再试。"
+        case "investigation_running": "这次调查正在另一台 Mac 上运行。请在那台 Mac 上暂停，或等它结束。"
         case "plan_locked": "批准后不能再改计划。请停止这次调查，另建一个。"
         case "external_off": "项目设置里没有允许外部查询。"
         case "secret_in_query": "查询内容含有项目的保密词，没有发出。"

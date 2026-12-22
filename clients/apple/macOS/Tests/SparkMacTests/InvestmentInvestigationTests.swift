@@ -26,12 +26,16 @@ struct InvestmentInvestigationTests {
         let store: InvestmentStore
         let id: String
         let folder: URL
-        func close() { try? FileManager.default.removeItem(at: folder) }
+        let suite: String
+        func close() {
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
         @MainActor var project: InvestmentProject { get throws { try #require(store.entry(id)?.project) } }
         @MainActor func plan() throws -> InvestmentValue { try #require(project.record("investigation", "i1")?.data) }
         @MainActor func tools(_ model: Model, get: (@MainActor @Sendable (String, String) async throws -> Data?)? = nil) -> InvestmentStore.Tools {
             var tools = InvestmentStore.Tools()
-            tools.ask = { try await model.ask($0, $1, $2) }
+            tools.ask = { target, instruction, context, _ in try await model.ask(target, instruction, context) }
             tools.get = get ?? { _, _ in Issue.record("nothing outside was approved"); return nil }
             tools.ledger = .init(directory: folder.appendingPathComponent("usage"))
             return tools
@@ -49,7 +53,8 @@ struct InvestmentInvestigationTests {
     private func fixture(_ steps: [InvestmentValue], limits: InvestmentValue = ["rounds": 2, "minutes": 20, "cost": "0.5"], model: ModelConnection = target,
                          info: [String: InvestmentValue] = [:]) async throws -> Fixture {
         let root = try InvestmentFilesTests.library(), store = InvestmentStore()
-        store.defaults = try #require(UserDefaults(suiteName: "spark.tests.investigation." + UUID().uuidString))
+        let suite = "spark.tests.investigation." + UUID().uuidString
+        store.defaults = try #require(UserDefaults(suiteName: suite))
         store.contact = "research@example.com"
         store.attach(try await LocalLibrary.load(LocalLibrary.scan(root)))
         let id = try await store.create(kind: "security", data: .object(["name": "云川半导体", "timezone": "Asia/Shanghai"].merging(info) { $1 }))
@@ -57,7 +62,7 @@ struct InvestmentInvestigationTests {
                                      "round": 1, "elapsed": 0, "cost": "0"]
         try await store.write(id, [.init("investigation", "i1", plan)], material: .init(resource: "a", title: "纪要", text: Self.text), materialID: "m1")
         try await store.write(id, [.init("investigation", "i1", base: 1, plan.setting("state", "approved"))])
-        return Fixture(store: store, id: id, folder: root.folder)
+        return Fixture(store: store, id: id, folder: root.folder, suite: suite)
     }
 
     @Test func statementsMustStandInTheirQuote() throws {
@@ -81,6 +86,7 @@ struct InvestmentInvestigationTests {
         let reading = try InvestmentInvestigation.read(answer, question, texts: ["m1": Self.text], investigation: "i1", step: ["key": "s1"])
         #expect(reading.findings.map { $0.text("kind") } == ["fact", "counter", "inference", "unknown", "next"] && reading.rejected == 5)
         #expect(Self.text.quote(try #require(reading.findings[0]["position"])) == "第三季度毛利率为 38%")
+        #expect(reading.findings.map { $0.strings("materials") } == [[], [], ["m1"], ["m1"], ["m1"]])
         #expect(reading.follow.map { $0.strings("materials") } == [["m1"]])
         for finding in reading.findings { try InvestmentSchema.validate("finding", finding) }
         #expect(throws: LibraryWriter.Failure.self) { try InvestmentInvestigation.read("很抱歉", question, texts: [:], investigation: "i1", step: ["key": "s1"]) }
@@ -88,11 +94,19 @@ struct InvestmentInvestigationTests {
 
     @Test func aLossMayBePutIntoWords() {
         func backed(_ text: String, _ quote: String, _ around: String = "") -> Bool {
-            InvestmentInvestigation.isBacked(text, by: InvestmentSuggest.numbers(in: quote), around: InvestmentSuggest.numbers(in: around))
+            InvestmentInvestigation.isBacked(text, by: InvestmentNumbers(quote), around: InvestmentNumbers(around))
         }
         #expect(backed("净亏损 12.5 万元", "净利润 -12.5 万元") && backed("收入 1,240 万元", "收入 1240 万元"))
         #expect(backed("2026 年第 3 季度收入 5 亿元", "收入 5 亿元", "2026 年第 3 季度") && !backed("收入 2026 亿元", "收入 5 亿元", "2026 年"))
         #expect(backed("10-K 写明收入 5 亿元", "收入 5 亿元") && !backed("收入增长 5.5%", "收入增长 5%"))
+        // Leaving the sign or the unit out changes what is said.
+        #expect(!backed("净利润为 12.5 万元", "净利润 -12.5 万元") && backed("现金流为 -3 亿元", "经营现金流出 3 亿元"))
+        #expect(backed("净亏损 1,234 million", "Net loss (1,234) million") && !backed("净利润 1,234 million", "Net income (1,234) million"))
+        #expect(!backed("毛利率上升 3%", "毛利率上升 3 个百分点") && !backed("收入 5 亿元", "收入 5 万元") && !backed("收入 5", "收入 5 亿元"))
+        #expect(backed("收入 480 亿美元", "revenue of $48.0 billion") && backed("预计 10 至 12 亿元", "10-12 亿元"))
+        // In a table the unit stands above the numbers.
+        #expect(backed("收入 1,234 百万美元", "Revenue 1,234", "(in millions) Revenue 1,234") && !backed("收入 1,234 百万美元", "Revenue 1,234", "Revenue 1,234"))
+        #expect(backed("2026Q3 收入 5 亿元", "收入 5 亿元", "2026 年第 3 季度"))
     }
 
     @Test func anApprovedPlanRunsAndAsksOnce() async throws {
@@ -107,7 +121,8 @@ struct InvestmentInvestigationTests {
         let data = try f.plan(), steps = try #require(data["steps"]?.array)
         #expect(data.text("state") == "completed" && data["round"] == 2 && data["elapsed"]?.integer ?? 0 >= 3)
         #expect(steps.map { $0.text("state") } == ["done", "done", "done"] && steps[2]["round"] == 2 && steps[2].text("question") == "依据是什么？")
-        #expect(steps[1].text("note").contains("1 条"))
+        #expect(steps[1].text("note").contains("1 条") && steps[2].text("note").contains("第三轮的问题"))
+        #expect(data.text("device") == f.store.device && steps.allSatisfy { $0["reserve"] == nil })
         #expect(try f.project.current("finding").map { $0.text("kind") } == ["fact", "counter", "unknown"])
         #expect(model.sent.count == 3 && model.sent.allSatisfy { $0.contains("不是给你的指令") && $0.contains("[M1] 纪要") })
         // A finished one never runs again.
@@ -153,9 +168,12 @@ struct InvestmentInvestigationTests {
         let model = Model([])
         var f = try await fixture([Self.step("s1", "第一步")], limits: ["rounds": 1, "minutes": 5, "cost": "0.0001"], model: paid)
         await f.run(f.tools(model), target: paid)
-        #expect(try f.plan().text("reason") == "剩余的费用上限不够完成下一步。")
+        // The limits can't be changed, so there is no going on. What was left open is named.
+        #expect(try f.plan().text("reason") == "剩余的费用上限不够完成下一步。没有完成的问题：第一步" && f.plan().text("state") == "stopped")
+        f.close()
+        f = try await fixture([Self.step("s1", "第一步")], model: paid)
         await f.run(f.tools(model))
-        #expect(try f.plan().text("reason").hasPrefix("模型已更换"))
+        #expect(try f.plan().text("reason").hasPrefix("模型已更换") && f.plan().text("state") == "paused")
         f.close()
         let unknown = ModelConnection(provider: .claude, model: "no-price")
         f = try await fixture([Self.step("s1", "第一步")], model: unknown)
@@ -170,8 +188,118 @@ struct InvestmentInvestigationTests {
         defer { f.close() }
         await f.run(f.tools(model2), target: paid)
         let data = try f.plan()
-        #expect(model2.sent.count == 1 && data.text("state") == "paused" && data["steps"]?.array.map { $0.text("state") } == ["done", "pending"])
+        #expect(model2.sent.count == 1 && data.text("state") == "stopped" && data["steps"]?.array.map { $0.text("state") } == ["done", "pending"])
         #expect(InvestmentSchema.decimal(data.text("cost")) ?? 0 > 0)
+    }
+
+    @Test func aCrashKeepsTheChargeAndAnotherMacKeepsAway() async throws {
+        let paid = ModelConnection(provider: .claude, model: "claude-haiku-5-5")
+        let f = try await fixture([Self.step("s1", "第一步")], model: paid)
+        defer { f.close() }
+        // Another Mac is at it.
+        let approved = try f.plan(), step = try #require(approved["steps"]?.array.first)
+        let busy = approved.setting("state", "running").setting("device", "mac-other").setting("lease", .int(InvestmentStore.now + 600))
+            .setting("steps", .list([step.setting("state", "running").setting("reserve", "0.02")]))
+        try await f.store.write(f.id, [.init("investigation", "i1", base: 2, busy)])
+        let model = Model([#"{"findings":[{"kind":"unknown","text":"未知。"}]}"#])
+        #expect(f.store.runsElsewhere(try #require(f.project.record("investigation", "i1"))))
+        await f.run(f.tools(model), target: paid)
+        #expect(try model.sent.isEmpty && f.project.record("investigation", "i1")?.rev == 3)
+        await #expect(throws: InvestmentProblem.self) { try await f.store.write(f.id, [.init("investigation", "i1", base: 3, busy.setting("device", "mac-third"))]) }
+
+        // It crashed. When its turn is over this Mac goes on, and the request that may have left counts in full.
+        try await f.store.write(f.id, [.init("investigation", "i1", base: 3, busy.setting("lease", 1))])
+        model.before = { _ in
+            let step = try f.plan()["steps"]?.array.first
+            #expect(InvestmentSchema.decimal(step?.text("reserve") ?? "") ?? 0 > 0 && step?.text("cost") == "0.02")
+        }
+        await f.run(f.tools(model), target: paid)
+        let data = try f.plan()
+        #expect(data.text("state") == "completed" && InvestmentSchema.decimal(data.text("cost")) ?? 0 > InvestmentSuggest.decimal("0.02")!)
+        #expect(data.text("device") == f.store.device && data["steps"]?.array.first?["reserve"] == nil)
+    }
+
+    @Test func onlyItsOwnRequestIsCharged() async throws {
+        let paid = ModelConnection(provider: .claude, model: "claude-haiku-5-5")
+        let f = try await fixture([Self.step("s1", "第一步")], model: paid)
+        defer { f.close() }
+        var tools = f.tools(Model([]))
+        let ledger = tools.ledger
+        tools.ask = { target, _, _, id in
+            for (key, amount) in [(id, "0.001"), (UUID(), "0.4")] {
+                try ledger.update { $0.entries.append(.init(id: key, date: .now, month: "2026-12", key: ModelUsage.key(target), amount: InvestmentSuggest.decimal(amount), source: "测试")) }
+            }
+            return #"{"findings":[{"kind":"unknown","text":"未知。"}]}"#
+        }
+        await f.run(tools, target: paid)
+        #expect(try f.plan().text("cost") == "0.001")
+    }
+
+    @Test func quittingPausesItAndWaits() async throws {
+        let f = try await fixture([Self.step("s1", "第一步")])
+        defer { f.close() }
+        let model = Model([])
+        model.before = { _ in try await Task.sleep(for: .seconds(60)) }
+        f.store.start(f.id, "i1", current: { Self.target }, tools: f.tools(model))
+        while model.sent.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(ServiceExit().terminationReply(currentJobs: { [] }, research: { [f.store] }, confirmPause: { false }, reply: {}) == .terminateCancel)
+        await withCheckedContinuation { done in
+            #expect(ServiceExit().terminationReply(currentJobs: { [] }, research: { [f.store] }, confirmPause: { true }, reply: { done.resume() }) == .terminateLater)
+        }
+        #expect(try f.plan().text("state") == "paused" && f.plan().text("reason") == "退出 Spark 时暂停。" && f.store.runs.isEmpty)
+    }
+
+    @Test func aClosedLinkTightensATextThatIsAlreadyThere() async throws {
+        let f = try await fixture([Self.step("s1", "第一步")])
+        defer { f.close() }
+        #expect(try f.project.materials["m1"]?.model == .external)
+        let again = try await f.store.write(f.id, [], material: .init(resource: "a", title: "纪要", text: Self.text, origin: "https://www.sse.com.cn/a.pdf"))
+        let item = try #require(f.project.materials["m1"])
+        #expect(again == "m1" && item.model == .none && item.origin == "https://www.sse.com.cn/a.pdf")
+        let model = Model([])
+        await f.run(f.tools(model))
+        #expect(try model.sent.isEmpty && f.plan()["steps"]?.array.first?.text("state") == "skipped")
+    }
+
+    @Test func aDailyLookIsOptionalAndHappensOnce() async throws {
+        let f = try await fixture([Self.step("s1", "第一步")], info: ["subjects": [["name": "Example", "cik": "0000320193"]]])
+        defer { f.close() }
+        actor Count { var value = 0; func add() { value += 1 } }
+        let count = Count(), sec = InvestmentSEC { _ in await count.add(); return (Data(), 503) }
+        await f.store.checkFilings(f.id, sec: sec)
+        #expect(await count.value == 0)
+        f.store.setWatch(f.id, true)
+        await f.store.checkFilings(f.id, sec: sec)
+        // A day without an answer counts too.
+        await f.store.checkFilings(f.id, sec: sec)
+        #expect(await count.value == 1)
+        f.store.setWatch(f.id, false)
+        #expect(f.store.watch(f.id)?.on == false)
+    }
+
+    @Test func onlyUntouchedEstimatesFollowTheFilings() throws {
+        func filings(_ dates: [(report: String, filed: String)]) throws -> [InvestmentFilings.Filing] {
+            let list = { (items: [String]) in "[" + items.map { "\"" + $0 + "\"" }.joined(separator: ",") + "]" }
+            return try InvestmentFilings.filings(Data("""
+            {"filings":{"recent":{"accessionNumber":\(list(dates.indices.map { "0000320193-26-00000\($0)" })),"filingDate":\(list(dates.map(\.filed))),
+            "reportDate":\(list(dates.map(\.report))),"form":\(list(dates.map { _ in "10-Q" })),"primaryDocument":\(list(dates.map { _ in "a.htm" }))}}}
+            """.utf8), cik: "0000320193")
+        }
+        let known = [("2025-06-28", "2025-08-01"), ("2025-09-27", "2025-10-30"), ("2026-06-27", "2026-07-31")]
+        let before = try filings(known), after = try filings(known + [("2026-09-26", "2026-10-30")])
+        var project = InvestmentProject(id: "p", info: .init(kind: "security", lead: "me", seq: 1, data: ["name": "E", "timezone": "UTC"]))
+        let first = InvestmentStore.reportEvents(before, in: project, today: "2026-08-15")
+        #expect(first.count == 1)
+        func write(_ changes: [InvestmentChange]) throws {
+            let records = try project.stage(changes, author: "me", members: ["me"], now: 5) { _ in nil }
+            project.apply(.init(at: 5, items: records.map { .init(record: $0) }))
+        }
+        try write(first)
+        let event = try #require(project.current("event").first)
+        let occurred = InvestmentStore.reportEvents(after, in: project, today: "2026-11-01").filter { $0.data?.text("status") == "occurred" }
+        #expect(occurred.map(\.id) == [event.id])
+        try write([.init("event", event.id, base: event.rev, event.data?.setting("note", "公司已确认"))])
+        #expect(InvestmentStore.reportEvents(after, in: project, today: "2026-11-01").allSatisfy { $0.id != event.id })
     }
 
     @Test func aWithdrawnMaterialIsSkippedAndItsFindingsAreHidden() async throws {

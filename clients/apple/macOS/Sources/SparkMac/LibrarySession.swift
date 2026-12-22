@@ -93,6 +93,10 @@ final class LibrarySession {
         if workspace.local?.location == library.location {
             workspace.reload(library)
         } else {
+            if !workspace.research.runs.isEmpty {
+                phase = .stopping
+                await workspace.research.pauseAll("切换资料库时暂停。")
+            }
             if let jobs = workspace.jobs {
                 jobs.stopService()
                 if jobs.hasServiceWork {
@@ -139,10 +143,12 @@ final class LibrarySession {
         guard !stopping else { return }
         cancel()
         workspace.jobs?.stopService()
-        if let jobs = workspace.jobs, jobs.hasServiceWork {
+        let jobs = workspace.jobs, research = workspace.research
+        if jobs?.hasServiceWork == true || !research.runs.isEmpty {
             phase = .stopping
             task = Task {
-                await jobs.waitForServiceStop()
+                await research.pauseAll("切换资料库时暂停。")
+                await jobs?.waitForServiceStop()
                 guard !ServiceExit.isQuitting else { return }
                 finishDemo()
             }

@@ -37,7 +37,7 @@ public struct InvestmentMaterial: Codable, Equatable, Identifiable, Sendable {
     public let digest: String
     public let title: String
     /// Link to the original publication, when the source names one.
-    public let origin: String
+    public var origin: String
     public let published: String
     public let added: Int
     public var model: Processing

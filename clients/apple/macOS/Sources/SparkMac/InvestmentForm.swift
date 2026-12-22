@@ -423,6 +423,10 @@ struct InvestmentForm: View {
         let shown = Set(InvestmentField.all(request.type, editing: true).filter { $0.shown(value) }.map(\.key))
         for field in InvestmentField.all(request.type, editing: true) where !shown.contains(field.key) { value = value.setting(field.key, nil) }
         if request.type == "condition", value.text("kind") == "manual" { value = value.setting("rule", nil) }
+        // A figure changed by hand no longer comes from the SEC.
+        if request.type == "observation", let old = request.record?.data, ["metric", "period", "value", "missing"].contains(where: { value.tidied[$0] != old[$0] }) {
+            value = value.setting("feed", nil)
+        }
         return value.tidied
     }
 
@@ -488,7 +492,7 @@ enum InvestmentHistory {
     /// Describes what one version says differently from an earlier one.
     static func differences(_ new: InvestmentRecord, _ old: InvestmentRecord?, in entry: InvestmentStore.Entry) -> [String] {
         guard let data = new.data else { return ["已删除"] }
-        let keys = Set(data.fields.keys).union(old?.data?.fields.keys.map { $0 } ?? []).subtracting(["snapshot", "result"])
+        let keys = Set(data.fields.keys).union(old?.data?.fields.keys.map { $0 } ?? []).subtracting(["snapshot", "result", "device", "lease"])
         let order = InvestmentField.all(new.type, editing: true).map(\.key)
         let labels = Dictionary(InvestmentField.all(new.type, editing: true).map { ($0.key, $0.label) }, uniquingKeysWith: { a, _ in a })
         return keys.filter { data[$0] != old?.data?[$0] }

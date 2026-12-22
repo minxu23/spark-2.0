@@ -453,6 +453,13 @@ extension InvestmentProject {
         }
     }
 
+    /// The metric as a row was measured: as approved, or as it last was when it has been deleted since.
+    public func metric(of row: InvestmentPlanRow) -> InvestmentRecord? {
+        let approval = row.approved ? current("decision").last { ["approved", "conditional"].contains($0.text("conclusion")) } : nil
+        return approval.flatMap { snapshotRecords(of: $0).last { $0.type == "metric" && $0.id == row.metric && $0.data != nil } }
+            ?? versions("metric", row.metric).last { $0.data != nil }
+    }
+
     // MARK: Investigations
 
     private static let moves = ["draft": ["draft", "approved"], "approved": ["approved", "running", "stopped"],

@@ -85,6 +85,8 @@ final class InvestmentStore {
     var listing = false
     /// Investigations at work, by project and record.
     var runs: [String: Task<Void, Never>] = [:]
+    /// Why the app itself pauses one of them, by the same key.
+    @ObservationIgnored var pausing: [String: String] = [:]
     /// The project whose materials were last taken to the review page. Its reports go back there first.
     var reviewing: String?
     var lastUsed: String?
@@ -357,8 +359,10 @@ final class InvestmentStore {
         let used = material.map { _ in known?.id ?? materialID }
         let target = used
         if entry(id)?.remote != nil {
-            guard !changes.isEmpty || known == nil else { return used }
-            try await send(.init(project: id, changes: changes, material: known == nil ? material : nil, materialID: used))
+            // A known text goes out again when its link says more than before. The service decides what it may be used for.
+            let news = known.map { !InvestmentSources.isClosed($0.origin) && InvestmentSources.isClosed(material?.origin ?? "") } ?? true
+            guard !changes.isEmpty || news else { return used }
+            try await send(.init(project: id, changes: changes, material: news ? material : nil, materialID: used))
             return used
         }
         try await change(id) { project, now, text in
@@ -367,12 +371,19 @@ final class InvestmentStore {
             var frozen: [String] = []
             if let material, let target {
                 guard !project.info.archived else { throw InvestmentProblem(409, "archived") }
-                if project.materials[target] == nil {
+                let closed = InvestmentSources.isClosed(material.origin)
+                if var known = project.materials[target] {
+                    // The same text, now known to come from a closed site. The stricter of the two holds.
+                    if closed, !InvestmentSources.isClosed(known.origin) {
+                        (known.origin, known.model, known.seq) = (material.origin, .none, project.seq + 1)
+                        items.append(.init(material: known))
+                    }
+                } else {
                     guard project.availableMaterials.count < InvestmentLimits.materials else { throw InvestmentProblem(413, "project_limit") }
                     let value = InvestmentMaterial(
                         id: target, owner: Self.localAuthor, kind: material.kind, resource: material.resource,
                         digest: material.text.digest, title: String(material.title.prefix(300)), origin: material.origin,
-                        published: material.published, added: now, model: material.model, export: material.export,
+                        published: material.published, added: now, model: closed ? .none : material.model, export: material.export,
                         seq: project.seq + 1, file: material.file)
                     items.append(.init(material: value))
                     frozen.append(material.text.frozen)

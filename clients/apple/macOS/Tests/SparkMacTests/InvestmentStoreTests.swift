@@ -319,7 +319,7 @@ struct InvestmentStoreTests {
         try await f.store.write(id, Self.basics + [
             .init("metric", "rv", ["name": "营业收入", "unit": "亿美元", "currency": "USD", "scope": "consolidated", "span": "single"]),
             .init("observation", "r2", ["metric": "rv", "kind": "actual", "period": InvestmentPeriodField.make("quarter", 2026, 2), "value": "94.93", "confirmed": true,
-                                        "feed": ["provider": "sec", "entity": "Example Inc.", "tag": "us-gaap/Revenues", "form": "10-Q", "accession": "0000320193-26-000001", "filed": "2026-07-31", "retrieved": 1_797_926_400]]),
+                                        "feed": ["provider": "sec", "cik": "0000320193", "entity": "Example Inc.", "tag": "us-gaap/Revenues", "form": "10-Q", "accession": "0000320193-26-000001", "filed": "2026-07-31", "retrieved": 1_797_926_400]]),
             figure(1, "41"), figure(2, "39"), forecast("f3", 3, "41"), forecast("f4", 4, "42")
         ], material: .init(resource: "a", title: "第三季度业绩公告", text: text), materialID: "m1")
         try await f.store.write(id, [
@@ -359,6 +359,7 @@ struct InvestmentStoreTests {
         ])
         // A synthetic answer stands for today's check, so opening the pages never reaches the SEC.
         let answer = #"{"filings":{"recent":{"accessionNumber":["0000320193-26-000002"],"filingDate":["2026-10-30"],"reportDate":["2026-09-26"],"form":["10-K"],"primaryDocument":["a.htm"]}}}"#
+        f.store.setWatch(id, true)
         await f.store.checkFilings(id, sec: InvestmentSEC { _ in (Data(answer.utf8), 200) })
         #expect(try f.store.newFiling(#require(f.store.entry(id))) == "公司在 2026-10-30 向 SEC 申报了新的 10-K。")
         for choice in AppPalette.allCases {

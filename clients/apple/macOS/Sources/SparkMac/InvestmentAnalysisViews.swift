@@ -317,7 +317,7 @@ struct InvestmentPlan: View {
                     .font(.callout).foregroundStyle(Theme.muted)
             }
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                let metric = project.record("metric", row.metric), variance = project.record("variance", row.variance)
+                let metric = project.metric(of: row), variance = project.record("variance", row.variance)
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .firstTextBaseline, spacing: 14) {
                         Text(metric?.text("name") ?? "指标").frame(width: 120, alignment: .leading)
@@ -482,6 +482,8 @@ struct InvestmentCalculationForm: View {
     @State private var columns = ""
     @State private var error = ""
     @State private var saving = false
+    /// The version this form began with, or the one stored elsewhere that the person has been told about.
+    @State private var base = 0
     @State private var key = InvestmentStore.newID("v")
     @Environment(\.dismiss) private var dismiss
     @Environment(ReaderPreferences.self) private var prefs
@@ -678,6 +680,7 @@ struct InvestmentCalculationForm: View {
 
     private func begin() {
         guard data == .null, let entry = store.entry(project) else { return }
+        base = record?.rev ?? 0
         guard let old = record?.data.map(InvestmentSchema.sent) else {
             let currency = entry.project.info.data["subjects"]?.array.first?.text("currency") ?? ""
             data = InvestmentValue.object(["name": "", "method": .text(entry.project.info.enterprise ? "cashflow" : "dcf"), "unit": "亿元"])
@@ -727,8 +730,16 @@ struct InvestmentCalculationForm: View {
         error = ""
         Task {
             defer { saving = false }
-            do { try await store.write(project, [.init("calculation", record?.id ?? key, base: record?.rev ?? 0, assembled())]); dismiss() }
-            catch { self.error = InvestmentMessage.text(error, store.entry(project)?.project) }
+            do { try await store.write(project, [.init("calculation", record?.id ?? key, base: base, assembled())]); dismiss() }
+            catch {
+                self.error = InvestmentMessage.text(error, store.entry(project)?.project)
+                guard (error as? InvestmentProblem)?.reason == "revision_conflict" else { return }
+                await store.load(open: project)
+                guard let entry = store.entry(project), let other = entry.project.versions("calculation", record?.id ?? key).last, other.rev != base else { return }
+                base = other.rev
+                self.error = "这份估值已在别处改过（" + entry.name(other.author) + "，" + InvestmentLabel.date(other.at, in: entry.project.info.zone) + "）：\n"
+                    + InvestmentHistory.differences(other, record, in: entry).joined(separator: "\n") + "\n再次保存会以你的内容为准，对方那一版仍留在历史里。"
+            }
         }
     }
 }

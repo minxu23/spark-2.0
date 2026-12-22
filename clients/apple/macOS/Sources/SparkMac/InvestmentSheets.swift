@@ -564,7 +564,12 @@ struct InvestmentInfoForm: View {
     private func save() {
         var value = data
         let rest = value["subjects"]?.array.dropFirst().map { $0 } ?? []
-        let first = subject.tidied
+        var first = subject.tidied
+        // The number belongs to the company it was chosen for. Without a code the name says which one that is.
+        let before = data["subjects"]?.array.first, named = (before?.text("code") ?? "").isEmpty && first.text("code").isEmpty
+        if first["cik"] != nil, named ? first.text("name") != before?.text("name") : first.text("code").uppercased() != before?.text("code").uppercased() {
+            first = first.setting("cik", nil)
+        }
         let subjects = (first["name"] == nil ? [] : [first]) + rest
         value = value.setting("subjects", subjects.isEmpty ? nil : .list(subjects))
         if entry?.analysis == true {
@@ -677,6 +682,13 @@ private struct InvestmentManualForm: View {
     @State private var saving = false
     @Environment(\.dismiss) private var dismiss
 
+    /// Nil when what was typed is no address. One typed without its scheme is completed.
+    private var link: String? {
+        let typed = origin.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return "" }
+        return [typed, "https://" + typed].first { ($0 == typed || !typed.contains(":") && typed.contains(".")) && Workspace.webURL($0) != nil }
+    }
+
     var body: some View {
         InvestmentFrame("手工录入材料", error: error) {
             InvestmentLabelled("标题") {
@@ -684,6 +696,8 @@ private struct InvestmentManualForm: View {
             }
             InvestmentLabelled("来源网址") {
                 TextField("来源网址", text: $origin, prompt: Text("可不填")).textFieldStyle(.roundedBorder).labelsHidden()
+                if link == nil { Text("这不是可以打开的网址。请改成 https:// 开头的完整地址，或留空。").font(.caption).foregroundStyle(Theme.gold) }
+                else if let link, InvestmentSources.isClosed(link) { Text("这个来源的条款不允许把内容交给模型，放入后只能自己阅读和引用。").font(.caption).foregroundStyle(Theme.muted) }
             }
             InvestmentLabelled("发布日期") { InvestmentDateField(label: "发布日期", value: $published) }
             InvestmentLabelled("摘录的文字") {
@@ -698,12 +712,12 @@ private struct InvestmentManualForm: View {
                     defer { saving = false }
                     do {
                         try await store.write(project, [], material: .init(kind: "manual", resource: "", title: title, text: InvestmentText(body: text),
-                                                                          origin: Workspace.webURL(origin) == nil ? "" : origin, published: published,
+                                                                          origin: link ?? "", published: published,
                                                                           model: store.entry(project)?.defaultModel ?? store.defaultModel))
                         dismiss()
                     } catch { self.error = InvestmentMessage.text(error, store.entry(project)?.project) }
                 }
-            }.keyboardShortcut(.defaultAction).disabled(saving || !SparkText.hasVisibleText(title) || !SparkText.hasVisibleText(text))
+            }.keyboardShortcut(.defaultAction).disabled(saving || link == nil || !SparkText.hasVisibleText(title) || !SparkText.hasVisibleText(text))
         }
     }
 }

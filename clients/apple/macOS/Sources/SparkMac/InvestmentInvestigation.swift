@@ -102,8 +102,8 @@ enum InvestmentInvestigation {
     static func read(_ answer: String, _ question: Question, texts: [String: InvestmentText], investigation: String, step: InvestmentValue) throws -> Reading {
         var result = Reading()
         let value = try object(answer, "findings")
-        let around = question.excerpts.map { InvestmentSuggest.numbers(in: $0.title + "\n" + $0.text) }
-        let given = around.reduce(InvestmentSuggest.numbers(in: question.investigation + "\n" + question.step)) { $0.union($1) }
+        let around = question.excerpts.map { InvestmentNumbers($0.title + "\n" + $0.text) }
+        let given = InvestmentNumbers(([question.investigation, question.step] + question.excerpts.map { $0.title + "\n" + $0.text }).joined(separator: "\n"))
         for item in value["findings"]?.array ?? [] {
             let text = SparkText.trimECMAScriptWhitespace(item.text("text")), kind = item.text("kind")
             guard result.findings.count < findings, InvestmentSchema.choices("finding", "kind").contains(kind), SparkText.hasVisibleText(text), text.count <= 1000 else {
@@ -115,9 +115,13 @@ enum InvestmentInvestigation {
                 let quote = item.text("quote")
                 guard let (excerpt, near) = pick(item.text("material"), "M", Array(zip(question.excerpts, around))), let source = texts[excerpt.material],
                       let position = InvestmentSuggest.position(of: quote, in: source, paged: excerpt.paged),
-                      isBacked(text, by: InvestmentSuggest.numbers(in: quote), around: near) else { result.rejected += 1; continue }
+                      isBacked(text, by: InvestmentNumbers(quote), around: near) else { result.rejected += 1; continue }
                 finding = finding.setting("material", .text(excerpt.material)).setting("position", position)
-            } else if !isBacked(text, by: given, around: given) { result.rejected += 1; continue }
+            } else {
+                guard isBacked(text, by: given, around: given) else { result.rejected += 1; continue }
+                // It may repeat what any of these texts say, so it goes when one of them is withdrawn.
+                finding = finding.setting("materials", .list(question.excerpts.map { .text($0.material) }))
+            }
             if !result.findings.contains(where: { $0.text("text") == text }) { result.findings.append(finding) }
         }
         for item in (value["follow"]?.array ?? []).prefix(2) {
@@ -131,14 +135,17 @@ enum InvestmentInvestigation {
         return result
     }
 
-    /// Every figure in a statement has to stand in the quote. A date may come from the text around it, and a statement may
-    /// put a minus sign into words.
-    static func isBacked(_ text: String, by quoted: Set<Decimal>, around: Set<Decimal>) -> Bool {
-        let plain = text.replacing(/[0-9]{1,2}-[A-Z](?:\/A)?/, with: "")
-        return plain.matches(of: /(第\s*)?((?:[0-9]{1,3}(?:[,，][0-9]{3})+(?![0-9])|[0-9]+)(?:\.[0-9]+)?)(\s*(?:年|季|月|日|个月|财年|Q))?/).allSatisfy { match in
-            guard let number = InvestmentSuggest.decimal(String(match.output.2).replacing(",", with: "").replacing("，", with: "")) else { return false }
-            let dated = match.output.1 != nil || match.output.3 != nil
-            return quoted.contains(number) || quoted.contains(-number) || dated && around.contains(number)
+    /// Every figure in a statement has to stand in the quote, in the same unit. A date may come from the text around it, and
+    /// a statement may put a minus sign into words, but not leave it out.
+    static func isBacked(_ text: String, by quoted: InvestmentNumbers, around: InvestmentNumbers) -> Bool {
+        let own = InvestmentNumbers(text)
+        return own.figures.allSatisfy { figure in
+            figure.dated && around.figures.contains { $0.value == figure.value } || quoted.figures.contains { found in
+                guard figure.negative == found.negative || (figure.negative ? quoted : own).mentionsLoss else { return false }
+                if figure.kind == found.kind, figure.value * figure.scale == found.value * found.scale { return true }
+                // In a table the unit stands above the numbers.
+                return figure.value == found.value && found.unit.isEmpty && around.units.contains(figure.unit)
+            }
         }
     }
 
@@ -158,28 +165,136 @@ enum InvestmentInvestigation {
     }
 }
 
+/// The figures of a text, with the unit and the sign each of them carries.
+struct InvestmentNumbers: Sendable {
+    struct Figure: Equatable, Sendable {
+        let value: Decimal
+        var unit = ""
+        var negative = false
+        /// Written as a year, a month or a numbered period.
+        var dated = false
+
+        /// Percentages, percentage points and amounts are never the same.
+        var kind: String { ["%", "百分点"].contains(unit) ? unit : "" }
+        var scale: Decimal { InvestmentNumbers.scales[unit] ?? 1 }
+    }
+
+    let figures: [Figure]
+    let mentionsLoss: Bool
+    /// Units the text names, with or without a number.
+    let units: Set<String>
+
+    fileprivate static let scales: [String: Decimal] = ["千": 1000, "万": 10_000, "百万": 1_000_000, "亿": 100_000_000, "十亿": 1_000_000_000, "万亿": 1_000_000_000_000]
+    /// Longer words first, because 「万亿」 begins with 「万」.
+    private static let words = [("个百分点", "百分点"), ("百分点", "百分点"), ("percentage point", "百分点"), ("percent", "%"), ("%", "%"), ("％", "%"), ("万亿", "万亿"), ("trillion", "万亿"),
+                                ("十亿", "十亿"), ("billion", "十亿"), ("亿", "亿"), ("百万", "百万"), ("million", "百万"), ("万", "万"), ("千", "千"), ("thousand", "千")]
+    private static let losses = ["亏", "损", "负", "减", "降", "跌", "下滑", "流出", "缩", "loss", "decrease", "decline", "negative", "used in"]
+
+    init(_ text: String) {
+        // The name of a form is not a figure.
+        let plain = text.replacing(/[0-9]{1,2}-[A-Z](?:\/A)?/, with: ""), lower = plain.lowercased()
+        mentionsLoss = Self.losses.contains { lower.contains($0) }
+        units = Set(Self.words.filter { lower.contains($0.0) }.map(\.1)).union([""])
+        let matches = plain.matches(of: /(第\s*|[QH])?((?:[0-9]{1,3}(?:[,，][0-9]{3})+(?![0-9])|[0-9]+)(?:\.[0-9]+)?)(\s*(?:年|季|月|日|个月|财年|(?=[QH][1-4])))?/)
+        var found: [Figure] = [], next: (start: String.Index, unit: String)?
+        for match in matches.reversed() {
+            let digits = String(match.output.2).replacing(",", with: "").replacing("，", with: "")
+            guard let value = InvestmentSuggest.decimal(digits) else { continue }
+            var figure = Figure(value: value)
+            figure.dated = match.output.1 != nil || match.output.3 != nil
+            let end = match.output.2.endIndex, after = plain[end...].drop { $0 == " " || $0 == "\u{A0}" }
+            let near = after.prefix(18).lowercased()
+            figure.unit = Self.words.first { near.hasPrefix($0.0) }?.1 ?? ""
+            // 「10 至 12 亿元」 states the unit once.
+            if figure.unit.isEmpty, let next, plain[end..<next.start].allSatisfy({ "-–—−－~～至到 ".contains($0) }) { figure.unit = next.unit }
+            let before = plain[..<match.output.2.startIndex].reversed().drop { $0 == "$" || $0 == " " }
+            if let mark = before.first, "-−－".contains(mark) {
+                // 「2-3」 is a range, so the mark before 3 is not a sign.
+                figure.negative = before.dropFirst().first.map { !$0.isNumber && !$0.isLetter } ?? true
+            } else if before.first == "(", after.first == ")" {
+                // Accounts put losses in brackets. A bare small number there is a footnote, and four digits may be a year.
+                figure.negative = match.output.2.contains { ",，.".contains($0) } || digits.count >= 3 && !(1900...2200).contains(value)
+            }
+            next = (match.output.2.startIndex, figure.unit)
+            found.append(figure)
+        }
+        figures = found.reversed()
+    }
+}
+
 extension InvestmentStore {
     /// Everything the engine reaches outside the project. Tests replace it.
     struct Tools: Sendable {
-        var ask: @MainActor @Sendable (ModelConnection, String, String) async throws -> String = { try await $0.research($1, $2) }
+        /// The last value names the request in the ledger.
+        var ask: @MainActor @Sendable (ModelConnection, String, String, UUID) async throws -> String = { try await $0.research($1, $2, id: $3) }
         var get: @MainActor @Sendable (String, String) async throws -> Data? = { try await InvestmentSEC.shared.get($0, contact: $1) }
         var ledger = ModelUsage.store
     }
 
-    /// Why a run ended early. The person sees the words and can go on from there.
-    private struct Halt: Error { let reason: String }
+    /// Why a run ended early. The person sees the words.
+    private struct Halt: Error {
+        /// Empty when the person paused it.
+        var reason = ""
+        /// The approved limits never change, so after one of them is reached there is no going on.
+        var ended = false
+        var data: InvestmentValue?
+    }
+
+    /// The service did not take a record, so nothing more may be asked.
+    private struct Unsaved: Error { let cause: Error? }
+
+    /// No single answer may take longer, in seconds.
+    private static let patience = 900
+    private static let deviceKey = "spark2.research.device"
+
+    /// Names this Mac in a plan, so that no other one works on it at the same time.
+    var device: String {
+        if let known = defaults.string(forKey: Self.deviceKey) { return known }
+        let made = Self.newID("mac")
+        defaults.set(made, forKey: Self.deviceKey)
+        return made
+    }
 
     func isInvestigating(_ project: String, _ id: String) -> Bool { runs[project + "|" + id] != nil }
 
+    /// True while another Mac works on it. If that one crashed, its turn runs out by itself.
+    func runsElsewhere(_ item: InvestmentRecord) -> Bool {
+        item.text("state") == "running" && item.data?["device"] != nil && item.text("device") != device && item.data?["lease"]?.integer ?? 0 > Self.now
+    }
+
     func pause(_ project: String, _ id: String) { runs[project + "|" + id]?.cancel() }
+
+    /// Before the app quits or the library changes. Returns when everything is stored.
+    func pauseAll(_ reason: String) async {
+        let running = runs
+        for (key, task) in running {
+            pausing[key] = reason
+            task.cancel()
+        }
+        for task in running.values { await task.value }
+    }
 
     /// Runs in the background. The page may be closed, the app may not.
     func start(_ project: String, _ id: String, current: @escaping @MainActor () -> ModelConnection?, tools: Tools = Tools()) {
         let key = project + "|" + id
-        guard runs[key] == nil else { return }
+        guard runs[key] == nil, !ServiceExit.isQuitting else { return }
         runs[key] = Task {
             await investigate(project, id, current: current, tools: tools)
             runs[key] = nil
+            pausing[key] = nil
+        }
+    }
+
+    /// Nil when the time is over. The request is cancelled then.
+    private static func within<T: Sendable>(_ seconds: Int, _ work: @escaping @MainActor @Sendable () async throws -> T) async throws -> T? {
+        try await withThrowingTaskGroup(of: T?.self) { group in
+            group.addTask { try await work() }
+            group.addTask {
+                try await Task.sleep(for: .seconds(seconds))
+                return nil
+            }
+            defer { group.cancelAll() }
+            return try await group.next() ?? nil
         }
     }
 
@@ -205,46 +320,92 @@ extension InvestmentStore {
     }
 
     /// Stores and makes sure it was stored. A lost connection would otherwise let the run go on without a record.
-    private func record(_ project: String, _ id: String, _ data: InvestmentValue, _ more: [InvestmentChange] = []) async throws {
-        guard let base = entry(project)?.project.record("investigation", id)?.rev else { throw InvestmentProblem(404, "not_found") }
-        try await write(project, [.init("investigation", id, base: base, data)] + more)
-        guard entry(project)?.project.record("investigation", id)?.rev == base + 1 else {
-            throw Halt(reason: "暂时连不上服务，这一步的结果留在草稿里。")
+    /// Pausing never interrupts this. Only results that were paid for are worth keeping as a draft.
+    private func record(_ project: String, _ id: String, _ data: InvestmentValue, _ more: [InvestmentChange] = [], results: Bool = false) async throws {
+        try await Task {
+            guard let base = entry(project)?.project.record("investigation", id)?.rev else { throw InvestmentProblem(404, "not_found") }
+            do { try await write(project, [.init("investigation", id, base: base, data)] + more) } catch { throw Unsaved(cause: error) }
+            guard entry(project)?.project.record("investigation", id)?.rev == base + 1 else {
+                if !results { for draft in unsent(project, id) { discard(draft) } }
+                throw Unsaved(cause: nil)
+            }
+        }.value
+    }
+
+    private func unsent(_ project: String, _ id: String) -> [InvestmentDraft] {
+        drafts(project).filter { $0.changes.contains { $0.type == "investigation" && $0.id == id } }
+    }
+
+    /// Someone may stop it elsewhere while the model answers. What was paid for is stored all the same.
+    private func keep(_ project: String, _ id: String, _ data: InvestmentValue, _ findings: [InvestmentChange]) async throws {
+        do { try await record(project, id, data, findings, results: true) } catch let error as Unsaved where (error.cause as? InvestmentProblem)?.reason == "revision_conflict" {
+            await load(open: project)
+            guard let now = entry(project)?.project.record("investigation", id)?.data, now.text("state") == "stopped" else { throw error }
+            try await record(project, id, data.setting("state", "stopped").setting("reason", now["reason"]), findings, results: true)
         }
     }
 
-    private func investigate(_ project: String, _ id: String, current: @MainActor () -> ModelConnection?, tools: Tools) async {
-        var stop = ""
-        do {
-            guard var data = entry(project)?.project.record("investigation", id)?.data else { return }
-            // What was interrupted or failed is tried again. What is done stays done.
-            data = data.setting("steps", .list((data["steps"]?.array ?? []).map {
-                ["running", "failed"].contains($0.text("state")) ? $0.setting("state", "pending").setting("note", nil) : $0
-            }))
-            // A run that another start left behind is still marked as running, so this also covers that.
-            if data.text("state") != "running" || data != entry(project)?.project.record("investigation", id)?.data {
-                try await record(project, id, data.setting("state", "running").setting("reason", nil))
-            }
-            while try await step(project, id, current: current, tools: tools) { try Task.checkCancellation() }
-        } catch let halt as Halt { stop = halt.reason }
-        catch is CancellationError { stop = "手动暂停。" }
-        catch let error as URLError where error.code == .cancelled { stop = "手动暂停。" }
-        catch { stop = InvestmentMessage.text(error, entry(project)?.project) }
-        guard !stop.isEmpty, let data = entry(project)?.project.record("investigation", id)?.data, data.text("state") == "running" else { return }
-        // A step that was cut short goes back to the line. It may have been charged, and the note says so.
-        let steps = (data["steps"]?.array ?? []).map {
-            $0.text("state") == "running" ? $0.setting("state", "pending").setting("note", "这一步中断了，可能已经计费。") : $0
+    /// What was interrupted or failed is tried again. What is done stays done. A request that was about to leave counts as charged.
+    private static func recovered(_ data: InvestmentValue) -> InvestmentValue {
+        var cost = InvestmentSchema.decimal(data.text("cost")) ?? 0
+        let steps = (data["steps"]?.array ?? []).map { step -> InvestmentValue in
+            guard ["running", "failed"].contains(step.text("state")) else { return step }
+            let next = step.setting("state", "pending").setting("note", nil).setting("reserve", nil)
+            guard let reserve = InvestmentSchema.decimal(step.text("reserve")) else { return next }
+            cost += reserve
+            return next.setting("cost", .text(InvestmentInvestigation.plain((InvestmentSchema.decimal(step.text("cost")) ?? 0) + reserve)))
+                .setting("note", "上次中断时，这一步可能已经计费，按最高费用记入。")
         }
-        // Without a connection the pause would only become one more draft. The page offers to go on either way.
-        guard entry(project)?.remote?.offline != true else { return }
-        // The task may be cancelled, and storing the pause must still work.
-        let paused = data.setting("state", "paused").setting("reason", .text(String(stop.prefix(900)))).setting("steps", .list(steps))
-        await Task { try? await self.record(project, id, paused) }.value
+        return data.setting("steps", .list(steps)).setting("cost", .text(InvestmentInvestigation.plain(cost)))
+    }
+
+    /// Says which Mac works on it and until when nobody else may.
+    private func held(_ data: InvestmentValue, _ seconds: Int) -> InvestmentValue {
+        data.setting("device", .text(device)).setting("lease", .int(Self.now + min(seconds, Self.patience) + 300))
+    }
+
+    private func investigate(_ project: String, _ id: String, current: @MainActor () -> ModelConnection?, tools: Tools) async {
+        var halt = Halt()
+        do {
+            // Results that never reached the service come first. Going on without them would ask, and pay, again.
+            if let left = unsent(project, id).first {
+                if !left.conflict { await resend(left) }
+                guard unsent(project, id).isEmpty else {
+                    notice = .init(project: project, text: "上次的调查结果还没有提交。请先提交或放弃页面上方的草稿，再继续调查。")
+                    return
+                }
+            }
+            guard let item = entry(project)?.project.record("investigation", id), let data = item.data, ["approved", "paused", "running"].contains(data.text("state")) else { return }
+            guard !runsElsewhere(item) else { throw InvestmentProblem(409, "investigation_running") }
+            try await record(project, id, held(Self.recovered(data), 0).setting("state", "running").setting("reason", nil))
+            while try await step(project, id, current: current, tools: tools) { try Task.checkCancellation() }
+            return
+        } catch let error as Halt { halt = error }
+        catch is CancellationError {}
+        catch {
+            let cause = (error as? Unsaved).map(\.cause) ?? error
+            let words = cause.map { InvestmentMessage.text($0, entry(project)?.project) } ?? "暂时连不上服务，调查已停下。恢复连接后可以继续。"
+            notice = .init(project: project, text: words)
+            // Without a connection the pause would only become one more draft. The page offers to go on either way.
+            guard cause != nil else { return }
+            await load(open: project)
+            halt.reason = words
+        }
+        guard let item = entry(project)?.project.record("investigation", id), item.text("state") == "running", item.text("device") == device,
+              entry(project)?.remote?.offline != true else { return }
+        // A failed step keeps its message until the person goes on.
+        let data = halt.data ?? Self.recovered(item.data ?? .null)
+        var reason = halt.reason.isEmpty ? pausing[project + "|" + id] ?? "手动暂停。" : halt.reason
+        if halt.ended {
+            let open = (data["steps"]?.array ?? []).filter { !["done", "skipped"].contains($0.text("state")) }.map { $0.text("question") }
+            reason += "没有完成的问题：" + open.joined(separator: "；")
+        }
+        try? await record(project, id, data.setting("state", halt.ended ? "stopped" : "paused").setting("reason", .text(String(reason.prefix(900)))))
     }
 
     /// One step. False when none is left.
     private func step(_ project: String, _ id: String, current: @MainActor () -> ModelConnection?, tools: Tools) async throws -> Bool {
-        guard let investigation = entry(project)?.project, let data = investigation.record("investigation", id)?.data, data.text("state") == "running" else { return false }
+        guard let data = entry(project)?.project.record("investigation", id)?.data, data.text("state") == "running" else { return false }
         var steps = data["steps"]?.array ?? []
         guard let index = steps.firstIndex(where: { $0.text("state") == "pending" }) else {
             try await record(project, id, data.setting("state", "completed").setting("reason", nil))
@@ -253,79 +414,98 @@ extension InvestmentStore {
         guard let target = current(), !target.model.isEmpty, String(target.description.prefix(200)) == data.text("model") else {
             throw Halt(reason: "模型已更换。请改回 " + data.text("model") + "，或另建一次调查。")
         }
-        let limits = data["limits"], started = Date()
-        let elapsed = data["elapsed"]?.integer ?? 0
-        guard elapsed < (limits?["minutes"]?.integer ?? 0) * 60 else { throw Halt(reason: "已达到时间上限。") }
+        let started = Date(), elapsed = data["elapsed"]?.integer ?? 0, minutes = data["limits"]?["minutes"]?.integer ?? 0
+        let late = Halt(reason: "已达到时间上限。", ended: true)
+        func left() -> Int { minutes * 60 - elapsed - Int(Date().timeIntervalSince(started)) }
+        guard left() > 0 else { throw late }
+        /// The most a request of this size can cost. Refused when the approved limit does not cover it.
+        func worst(_ bytes: Int) throws -> Decimal {
+            guard target.provider != .local else { return 0 }
+            guard let most = InvestmentSuggest.worst(target, bytes: InvestmentInvestigation.instruction.utf8.count + bytes, ledger: tools.ledger) else {
+                throw Halt(reason: "没有这个模型的单价，无法核对费用上限。请先到「用量与费用」填写单价。")
+            }
+            let before = InvestmentSchema.decimal(data.text("cost")) ?? 0
+            guard before + most <= InvestmentSchema.decimal(data["limits"]?.text("cost") ?? "") ?? 0 else { throw Halt(reason: "剩余的费用上限不够完成下一步。", ended: true) }
+            return most
+        }
+        // Nothing is fetched for a request that could not be paid for.
+        if steps[index]["query"] != nil { _ = try worst(steps[index].text("kind") == "filing" ? InvestmentInvestigation.room : 0) }
 
         steps[index] = steps[index].setting("state", "running")
         let round = max(data["round"]?.integer ?? 1, steps[index]["round"]?.integer ?? 1)
-        var running = data.setting("steps", .list(steps)).setting("round", .int(round))
+        var running = held(data, left()).setting("steps", .list(steps)).setting("round", .int(round))
         try await record(project, id, running)
 
-        var spent = Decimal(0), asked: Date?
-        /// What the ledger says about the call that was just made.
-        func charged() -> Decimal?? {
-            guard let asked, target.provider != .local else { return nil }
-            let name = ModelUsage.key(target)
-            return (try? tools.ledger.read())?.entries.last { $0.key == name && $0.date >= asked }.map(\.amount)
+        var most = Decimal(0), sent: UUID?, answered = false
+        /// What the ledger says about the request of this step. One that never got there never left.
+        func charged() -> Decimal {
+            guard let sent, target.provider != .local else { return 0 }
+            guard let book = try? tools.ledger.read() else { return most }
+            guard let entry = book.entries.first(where: { $0.id == sent }) else { return answered ? most : 0 }
+            return entry.amount ?? most
+        }
+        func finished(_ state: String, _ note: String) -> InvestmentValue {
+            steps[index] = steps[index].setting("state", .text(state)).setting("note", note.isEmpty ? nil : .text(String(note.prefix(900))))
+            return finish(running, steps, index, charged(), elapsed, started)
         }
         do {
-            let materials = try await gather(project, steps[index], target, tools)
+            let materials = try await gather(project, steps[index], data.text("entity"), target, tools)
             let texts = try await check(project, materials, target)
             guard let known = entry(project)?.project else { throw InvestmentProblem(404, "not_found") }
             let share = InvestmentInvestigation.room / max(1, materials.count)
             let excerpts = materials.compactMap { key -> InvestmentSuggest.Excerpt? in
                 guard let item = known.materials[key], let text = texts[key] else { return nil }
-                return .init(material: key, title: item.title, digest: item.digest,
-                             text: text.passages(for: data.text("question") + "\n" + steps[index].text("question"), limit: share),
-                             total: text.body.count, paged: item.kind == "pdf")
+                let part = text.passages(for: data.text("question") + "\n" + steps[index].text("question"), limit: share)
+                guard SparkText.hasVisibleText(part) else { return nil }
+                return .init(material: key, title: item.title, digest: item.digest, text: part, total: text.body.count, paged: item.kind == "pdf")
+            }
+            guard !excerpts.isEmpty else {
+                try await record(project, id, finished("skipped", "材料里没有可以读取的文字，跳过了这一步。"))
+                return true
             }
             let question = InvestmentInvestigation.Question(investigation: data.text("question"), step: steps[index].text("question"), excerpts: excerpts)
-
-            if target.provider != .local {
-                guard let worst = InvestmentSuggest.worst(target, bytes: InvestmentInvestigation.instruction.utf8.count + question.context.utf8.count, ledger: tools.ledger) else {
-                    throw Halt(reason: "没有这个模型的单价，无法核对费用上限。请先到「用量与费用」填写单价。")
-                }
-                let before = InvestmentSchema.decimal(data.text("cost")) ?? 0
-                guard before + worst <= InvestmentSchema.decimal(limits?.text("cost") ?? "") ?? 0 else { throw Halt(reason: "剩余的费用上限不够完成下一步。") }
-                spent = worst
+            most = try worst(question.context.utf8.count)
+            if most > 0 {
+                // Written down before it leaves, so that a crash can't lose the charge.
+                steps[index] = steps[index].setting("reserve", .text(InvestmentInvestigation.plain(most)))
+                running = held(running, left()).setting("steps", .list(steps))
+                try await record(project, id, running)
             }
-            asked = Date()
-            let answer = try await tools.ask(target, InvestmentInvestigation.instruction, question.context)
-            // Without an exact charge the highest possible one counts.
-            if let known = charged(), let amount = known { spent = amount }
+            try Task.checkCancellation()
+            let seconds = min(left(), Self.patience), request = UUID()
+            guard seconds > 0 else { throw late }
+            sent = request
+            guard let answer = try await Self.within(seconds, { try await tools.ask(target, InvestmentInvestigation.instruction, question.context, request) }) else {
+                throw seconds < Self.patience ? late : LibraryWriter.Failure("模型超过 \(Self.patience / 60) 分钟没有回答。")
+            }
+            answered = true
             let reading = try InvestmentInvestigation.read(answer, question, texts: texts, investigation: id, step: steps[index])
 
-            var note = reading.findings.isEmpty ? "没有得到可以核对的结果。" : ""
-            if reading.rejected > 0 { note += "有 \(reading.rejected) 条的引文或数字对不上原文，已丢弃。" }
-            steps[index] = steps[index].setting("state", "done").setting("note", note.isEmpty ? nil : .text(note))
             // Later rounds only ask the materials that were approved, never what a step brought in.
-            let approved = Set(steps.flatMap { $0.strings("materials") })
-            let next = (steps[index]["round"]?.integer ?? 1) + 1
-            if next <= limits?["rounds"]?.integer ?? 1 {
-                for item in reading.follow where steps.count < 12 && approved.isSuperset(of: item.strings("materials")) {
+            let approved = Set(steps.flatMap { $0.strings("materials") }), next = (steps[index]["round"]?.integer ?? 1) + 1
+            var dropped: [String] = []
+            for item in reading.follow where approved.isSuperset(of: item.strings("materials")) {
+                if next <= data["limits"]?["rounds"]?.integer ?? 1, steps.count < 12 {
                     steps.append(item.setting("round", .int(next)).setting("key", .text("r\(next)-\(steps.count + 1)")))
-                }
+                } else { dropped.append(item.text("question")) }
             }
-            running = finish(running, steps, index, spent, elapsed, started)
-            // The answer has been paid for, so it is stored even when the person pauses right now.
-            let changes = reading.findings.map { InvestmentChange("finding", Self.newID("n"), $0) }
-            try await Task { try await self.record(project, id, running, changes) }.value
-        } catch let error as InvestmentProblem where ["material_withdrawn", "missing_reference"].contains(error.reason) {
-            steps[index] = steps[index].setting("state", "skipped").setting("note", "材料已撤回，或不允许交给这个模型，跳过了这一步。")
-            try await record(project, id, finish(running, steps, index, spent, elapsed, started))
+            let note = [reading.findings.isEmpty ? "没有得到可以核对的结果。" : "", reading.rejected > 0 ? "有 \(reading.rejected) 条的引文或数字对不上原文，已丢弃。" : "",
+                        dropped.isEmpty ? "" : "已到轮数或步数上限，没有继续追问：" + dropped.joined(separator: "；")].joined()
+            try await keep(project, id, finished("done", note), reading.findings.map { InvestmentChange("finding", Self.newID("n"), $0) })
         } catch {
-            // A call that never left costs nothing.
-            spent = charged().map { $0 ?? spent } ?? 0
-            guard !(error is Halt), !(error is CancellationError), (error as? URLError)?.code != .cancelled else {
-                // Whatever was sent before the pause may be charged.
-                if !(error is Halt), spent > 0 { try? await Task { try await self.record(project, id, self.finish(running, steps, index, spent, elapsed, started)) }.value }
-                throw error
+            let cause = (error as? Unsaved).map(\.cause) ?? error
+            if let problem = cause as? InvestmentProblem, ["material_withdrawn", "missing_reference"].contains(problem.reason) {
+                try await record(project, id, finished("skipped", "材料已撤回，或不允许交给这个模型，跳过了这一步。"))
+                return true
+            }
+            if error is Unsaved { throw error }
+            let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled
+            if cancelled || error is Halt {
+                let halt = error as? Halt ?? Halt()
+                throw Halt(reason: halt.reason, ended: halt.ended, data: finished("pending", charged() > 0 ? "这一步中断了，可能已经计费。" : ""))
             }
             let words = InvestmentMessage.text(error, entry(project)?.project)
-            steps[index] = steps[index].setting("state", "failed").setting("note", .text(String(words.prefix(900))))
-            try await record(project, id, finish(running, steps, index, spent, elapsed, started))
-            throw Halt(reason: "第 \(index + 1) 步没有完成：" + words)
+            throw Halt(reason: "第 \(index + 1) 步没有完成：" + words, data: finished("failed", words))
         }
         return true
     }
@@ -333,17 +513,18 @@ extension InvestmentStore {
     private func finish(_ data: InvestmentValue, _ steps: [InvestmentValue], _ index: Int, _ spent: Decimal, _ elapsed: Int, _ started: Date) -> InvestmentValue {
         var steps = steps
         let before = InvestmentSchema.decimal(data.text("cost")) ?? 0, own = InvestmentSchema.decimal(steps[index].text("cost")) ?? 0
+        steps[index] = steps[index].setting("reserve", nil)
         if spent > 0 { steps[index] = steps[index].setting("cost", .text(InvestmentInvestigation.plain(own + spent))) }
         return data.setting("steps", .list(steps)).setting("cost", .text(InvestmentInvestigation.plain(before + spent)))
             .setting("elapsed", .int(min(100_000, elapsed + max(1, Int(Date().timeIntervalSince(started))))))
     }
 
     /// The materials a step reads. What comes from the SEC is frozen in the project first, so that it can be quoted.
-    private func gather(_ project: String, _ step: InvestmentValue, _ target: ModelConnection, _ tools: Tools) async throws -> [String] {
+    private func gather(_ project: String, _ step: InvestmentValue, _ entity: String, _ target: ModelConnection, _ tools: Tools) async throws -> [String] {
         guard let query = step["query"]?.string else { return step.strings("materials") }
         // The rules checked this when the plan was approved. The settings may have changed since.
         guard let known = entry(project)?.project, known.info.data["external"]?.flag == true else { throw InvestmentProblem(409, "external_off") }
-        guard known.secrets(in: query + "\n" + step.text("question")).isEmpty else { throw InvestmentProblem(409, "secret_in_query") }
+        guard known.secrets(in: [query, step.text("question"), entity].joined(separator: "\n")).isEmpty else { throw InvestmentProblem(409, "secret_in_query") }
         guard InvestmentSchema.isQuery(step.text("kind"), query), let cik = query.firstMatch(of: /CIK([0-9]{10})/).map({ String($0.output.1) }) else { throw URLError(.badURL) }
         let address = String(query.prefix { $0 != "#" })
         guard let data = try await tools.get(address, contact) else { throw LibraryWriter.Failure("公司没有用这个科目申报。") }
@@ -371,7 +552,7 @@ extension InvestmentStore {
         // Public filings may go to a model, and the plan named which one.
         material.model = target.provider == .local ? .local : .external
         guard let id = try await write(project, [], material: material) else { throw InvestmentProblem(404, "not_found") }
-        guard entry(project)?.project.materials[id] != nil else { throw Halt(reason: "暂时连不上服务，读到的原文还没有放入项目。") }
+        guard entry(project)?.project.materials[id] != nil else { throw LibraryWriter.Failure("暂时连不上服务，读到的原文还没有放入项目。") }
         return [id]
     }
 
@@ -380,7 +561,7 @@ extension InvestmentStore {
         guard let known = entry(project)?.project, let context = planContext(project, question, materials: materials, target: target) else {
             throw LibraryWriter.Failure("没有发送。材料或授权刚有变化，请重新确认。")
         }
-        let answer = try await tools.ask(target, InvestmentInvestigation.planning, context)
+        let answer = try await tools.ask(target, InvestmentInvestigation.planning, context, UUID())
         let steps = try InvestmentInvestigation.steps(answer, materials: materials, sources: InvestmentInvestigation.sources(known))
         guard !steps.isEmpty else { throw LibraryWriter.Failure("模型没有给出可用的步骤，可以自己添加。") }
         return steps

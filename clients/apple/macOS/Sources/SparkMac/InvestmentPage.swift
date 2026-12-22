@@ -260,7 +260,7 @@ struct InvestmentRecordMenu: View {
     let context: InvestmentContext
     let record: InvestmentRecord
     /// Kept as first written.
-    private var final: Bool { ["decision", "preview"].contains(record.type) }
+    private var final: Bool { InvestmentSchema.finalTypes.contains(record.type) }
     /// An approved plan runs as it was approved, and what came out of it stays.
     private var settled: Bool { record.type == "investigation" && record.text("state") != "draft" }
 
@@ -841,7 +841,7 @@ private struct InvestmentFigureRow: View {
 
     @ViewBuilder private func source(_ feed: InvestmentValue) -> some View {
         let text = "SEC " + [feed.text("form"), feed.text("filed")].filter { !$0.isEmpty }.joined(separator: "，")
-        if let cik = context.project.cik, let url = Workspace.webURL(InvestmentFilings.pageURL(cik, feed.text("accession"))) {
+        if let cik = feed["cik"]?.string ?? context.project.cik, let url = Workspace.webURL(InvestmentFilings.pageURL(cik, feed.text("accession"))) {
             Link(text, destination: url).font(.callout).foregroundStyle(Theme.accent).help(feed.text("tag"))
         } else { Text(text).font(.callout).foregroundStyle(Theme.muted) }
     }
