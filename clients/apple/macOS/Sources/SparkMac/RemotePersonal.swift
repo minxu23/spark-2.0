@@ -10,6 +10,7 @@ struct PersonalReader: Decodable, Sendable {
     let kind, id, body, summary, section: String
     let rev, version, paragraph: Int
     let marks: [Mark]
+    var owner: String? = nil
 
     func lines(_ area: String) -> [String] {
         SparkText.paragraphs(area == "body" ? body : summary)
@@ -76,13 +77,14 @@ struct PersonalFields: Decodable, Equatable, Sendable {
 struct RemotePersonal: View {
     let link: ServiceLink
     let origin: ReviewOrigin
+    let drafts: PublicationDrafts
     @State private var presented = false
 
     var body: some View {
         if link.info.continuity?.version == 1 && ["owner","member"].contains(link.info.role) {
             Button("阅读与标记") { presented = true }
                 .sheet(isPresented:$presented) {
-                    PersonalSheet(link:link,origin:origin)
+                    PersonalSheet(link:link,origin:origin,composer:drafts.composer(for:link))
                         .id(link.connectionSession.uuidString + "/\(origin)")
                 }
                 .onChange(of:link.connectionSession) { presented = false }
@@ -112,7 +114,7 @@ struct PersonalStateReply: Decodable, Sendable {
     let fields: PersonalFields
 }
 
-private struct PersonalSheet: View {
+struct PersonalSheet: View {
     typealias StateReply = PersonalStateReply
     struct Receipt: Decodable, Sendable { let version: Int }
     enum Action: Equatable { case load, progress, fields, verify }
@@ -120,6 +122,7 @@ private struct PersonalSheet: View {
 
     let link: ServiceLink
     let origin: ReviewOrigin
+    @Bindable var composer: PublicationComposer
     @Environment(\.dismiss) private var dismiss
     @State private var reader: PersonalReader?
     @State private var saved: StateReply?
@@ -130,6 +133,11 @@ private struct PersonalSheet: View {
     @State private var conflict: Action?
     @State private var operation: Task<Void,Never>?
     @State private var generation = UUID()
+    @State private var shared = PublicMarksModel()
+    @State private var replacement: PublicationDraft?
+    @State private var replacing = false
+    @State private var composing = false
+    @State private var sharing = ""
     private var target: [String:String] { ["kind":origin.kind,"id":origin.id] }
 
     var body: some View {
@@ -148,9 +156,27 @@ private struct PersonalSheet: View {
             } else if operation == nil {
                 Button("重新读取") { run(.load) }
             }
+            if composer.hasDraft && !composing {
+                PublicationDraftNotice(composer:composer) { sharing = ""; composing = true }
+            }
+            if !sharing.isEmpty { Text(sharing).foregroundStyle(.secondary) }
             if !notice.isEmpty { Text(notice).foregroundStyle(.secondary) }
         }
         .padding().frame(width:800,height:540)
+        // Attached here so that a check of the text neither disables nor closes an unfinished post.
+        .sheet(isPresented:$composing,onDismiss:{ composer.leave() }) {
+            PublicMarkSheet(composer:composer,link:link) {
+                sharing = "已公开发布。"
+                if let reader { shared.load(reader,on:link) }
+            }
+        }
+        .alert("用新内容替换未发布的草稿？",isPresented:$replacing) {
+            Button("保留草稿",role:.cancel) { replacement = nil }
+            Button("替换",role:.destructive) {
+                if let replacement { composer.annotate(replacement); composing = true }
+                replacement = nil
+            }
+        } message: { Text(composer.discardWarning) }
         .task {
             run(.load)
             while !Task.isCancelled {
@@ -162,6 +188,10 @@ private struct PersonalSheet: View {
             generation = UUID()
             operation?.cancel()
             operation = nil
+            composing = false
+            replacement = nil
+            composer.leave()
+            sharing = ""
             clear()
         }
     }
@@ -184,6 +214,16 @@ private struct PersonalSheet: View {
                     Text(lines[index]).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
                     ForEach(item.marks.filter { $0.section == area && $0.paragraph == index },id:\.paragraph) {
                         Text($0.note.isEmpty ? "已划线" : $0.note).foregroundStyle(.secondary)
+                            .frame(maxWidth:.infinity,alignment:.leading)
+                    }
+                    if area == "body", PublicMarksModel.available(item,link), let marks = shared.marks {
+                        if let mark = item.marks.first(where:{ $0.section == "body" && $0.paragraph == index }) {
+                            Button(mark.note.isEmpty ? "公开这条划线…" : "公开这条批注…") { share(mark,item) }
+                                .disabled(shared.busy)
+                                .publicSceneIdentifier("public.marks.share",label:"公开这条划线或批注")
+                                .frame(maxWidth:.infinity,alignment:.leading)
+                        }
+                        PublicMarksBeside(marks:marks,paragraph:index)
                     }
                 }
             }.id("\(area)/\(index)")
@@ -223,6 +263,24 @@ private struct PersonalSheet: View {
                 }
                 Button(conflict == .fields ? "确认保存本地改动" : "保存个人标记") { run(.fields) }
                     .disabled(!draft.valid || draft == state.fields || conflict == .progress)
+                if let reader {
+                    PublicMarksPanel(model:shared,reader:reader,link:link) { area = "body"; index = $0 }
+                }
+            }
+        }
+    }
+
+    private func share(_ mark: PersonalReader.Mark, _ item: PersonalReader) {
+        sharing = ""
+        let token = generation
+        Task {
+            guard let value = await shared.draft(mark,item,on:link), generation == token, !composing else { return }
+            if composer.hasDraft {
+                replacement = value
+                replacing = true
+            } else {
+                composer.annotate(value)
+                composing = true
             }
         }
     }
@@ -247,6 +305,7 @@ private struct PersonalSheet: View {
     }
 
     private func clear() {
+        shared.reset()
         reader = nil; saved = nil; draft = PersonalFields(); conflict = nil
         area = "body"; index = 0; notice = ""
     }
@@ -265,6 +324,7 @@ private struct PersonalSheet: View {
                     try await authorize()
                     reader = item; saved = state; draft = state.fields
                     area = item.section; index = item.paragraph; notice = ""
+                    shared.load(item,on:link)
                     return
                 }
                 guard let old = reader, let base = saved else { throw Invalid.response }

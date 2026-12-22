@@ -32,6 +32,7 @@ enum ServiceConnectionStatus: Equatable {
 @MainActor
 @Observable
 final class Workspace {
+    @ObservationIgnored let publicDrafts = PublicationDrafts()
     var services = [ServiceLink]() {
         didSet {
             let sources = Set(services.map(\.searchSource))
@@ -41,6 +42,7 @@ final class Workspace {
             }
             interruptedDrafts.retainSources(sources)
             let sessions = Set(services.map(\.connectionSession))
+            publicDrafts.retain(sessions)
             connectionStatuses = connectionStatuses.filter { sessions.contains($0.key) }
             connectionChecks = connectionChecks.filter { sessions.contains($0.key) }
         }
