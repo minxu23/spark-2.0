@@ -273,7 +273,7 @@ def derived(target, now):
     today = rules.day(now, target.zone)
     return dict(conditions=conditions, sources=independent, today=today, due=agenda(target, today),
                 blocking=[item["type"] + ":" + item["id"] for item in target.blocking()],
-                locked=[item["id"] for item in target.current("observation") if target.locked(item)])
+                locked=target.locked_figures())
 
 
 def agenda(target, today):
@@ -797,7 +797,7 @@ def export(c, me, data, now):
         if item["id"] not in allowed:
             shown["withdrawn"] = item["withdrawn"] or now
         lines.append(dict(at=item["added"], items=[dict(material=shown)]))
-    locked = {item["id"] for item in target.current("observation") if target.locked(item)}
+    locked = set(target.locked_figures())
     for item in sorted((version for versions in target.history.values() for version in versions), key=lambda value: value["seq"]):
         value = without_figures(target, item, locked)
         if value and "owner" in value:

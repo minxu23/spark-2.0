@@ -329,10 +329,7 @@ globalThis.createInvestment = host => {
     .replace(/^(\d{4})-(\d\d)$/, (_, year, month) => `${year} 年 ${Number(month)} 月`).replace(/^(\d{4})$/, "$1 年");
   const amount = (value, metric) => value + (!metric?.data.unit ? "" : metric.data.unit === "%" ? "%" : " " + metric.data.unit);
   const figure = observation => observation.data.missing ? word("missing", observation.data.missing) : amount(observation.data.value, record("metric", observation.data.metric));
-  const locked = observation => {
-    const sources = evidenceFor("observation", observation.id);
-    return sources.length > 0 && sources.every(({ evidence }) => !readable(evidence.data.material));
-  };
+  const locked = observation => project.locked?.includes(observation.id) === true;
 
   function ruleText(condition) {
     const { kind, rule } = condition.data;

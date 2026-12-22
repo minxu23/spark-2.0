@@ -178,10 +178,13 @@ extension InvestmentProject {
         return countedSubjects(condition, until: confirmed).count >= condition.data?["rule"]?["needed"]?.integer ?? .max
     }
 
-    /// A figure backed only by withdrawn materials can no longer be shown or used.
+    /// A figure that nothing readable backs now, and that something withdrawn once did, can no longer be shown or used.
+    /// Deleting the link, the evidence or the figure itself doesn't free it. Linking a readable source does.
     public func isLocked(_ observation: InvestmentRecord) -> Bool {
-        let sources = evidence(for: "observation", observation.id)
-        return !sources.isEmpty && sources.allSatisfy { !isReadable($0.evidence.text("material")) }
+        if evidence(for: "observation", observation.id).contains(where: { isReadable($0.evidence.text("material")) }) { return false }
+        return (backing[observation.id] ?? []).contains { evidence in
+            versions("evidence", evidence).contains { $0.data != nil && !isReadable($0.text("material")) }
+        }
     }
 
     /// What counts for a condition. With `until`, only what was already so at that point in the project.

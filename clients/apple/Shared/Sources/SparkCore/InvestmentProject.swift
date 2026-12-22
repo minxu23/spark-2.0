@@ -233,6 +233,8 @@ public struct InvestmentProject: Sendable {
     public private(set) var tracks: [String: InvestmentTrack] = [:]
     public private(set) var updates: [String: InvestmentUpdate] = [:]
     private var history: [String: [InvestmentRecord]] = [:]
+    /// The evidence each figure was ever linked to.
+    private(set) var backing: [String: Set<String>] = [:]
     private var clashes: [String: [InvestmentRecord]] = [:]
     private var seenCommits: Set<String> = []
     /// Time of the latest commit. The next one must not be earlier, whatever the clock says.
@@ -285,6 +287,9 @@ public struct InvestmentProject: Sendable {
             versions.sort { $0.rev < $1.rev }
         }
         history[record.key] = versions
+        if record.type == "link", let target = record.data?["target"], target.text("type") == "observation" {
+            backing[target.text("id"), default: []].insert(record.text("evidence"))
+        }
         seq = max(seq, record.seq)
     }
 

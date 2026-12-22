@@ -3159,6 +3159,7 @@ test("研究项目：材料撤回后，历史和表单都不再显示数值，�
   let withdrawn = 0;
   const app = researchPage(op => op === "investment_get" ? { ...sampleProject(records),
     materials: [{ id: "m1", owner: "m1", title: "公告", kind: "manual", withdrawn, readable: !withdrawn, added: at, model: "none", export: false, published: "", origin: "" }],
+    locked: withdrawn ? ["o1"] : [],
     conditions: { c1: { outcome: "ready", fulfilled: !withdrawn, window: [], subjects: [] } } } : null);
   await app.connect();
   const history = async () => { await app.click("inv-history", ""); return app.$("dialog").textContent; };

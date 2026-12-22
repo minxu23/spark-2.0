@@ -2364,6 +2364,298 @@
      "error": "blocking_open"
     }
    ]
+  },
+  {
+   "name": "材料撤回后，删掉关联、证据或数值也不能解锁数值",
+   "kind": "security",
+   "materials": [
+    {
+     "id": "a1",
+     "text": "第二季度毛利率为 39%。"
+    },
+    {
+     "id": "a2",
+     "text": "第三季度毛利率为 39%。"
+    }
+   ],
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "metric",
+       "id": "gm",
+       "base": 0,
+       "data": {
+        "name": "毛利率",
+        "unit": "%",
+        "scope": "consolidated",
+        "span": "single"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "e1",
+       "base": 0,
+       "data": {
+        "material": "a1",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "disclosed"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "e2",
+       "base": 0,
+       "data": {
+        "material": "a1",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "disclosed"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "e3",
+       "base": 0,
+       "data": {
+        "material": "a2",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "disclosed"
+       }
+      },
+      {
+       "type": "observation",
+       "id": "o1",
+       "base": 0,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2021,
+         "n": 2,
+         "end": "2021-06-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "39"
+       }
+      },
+      {
+       "type": "observation",
+       "id": "o2",
+       "base": 0,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2022,
+         "n": 2,
+         "end": "2022-06-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "39"
+       }
+      },
+      {
+       "type": "observation",
+       "id": "o3",
+       "base": 0,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2023,
+         "n": 2,
+         "end": "2023-06-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "39"
+       }
+      },
+      {
+       "type": "observation",
+       "id": "o4",
+       "base": 0,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2024,
+         "n": 2,
+         "end": "2024-06-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "39"
+       }
+      },
+      {
+       "type": "observation",
+       "id": "o5",
+       "base": 0,
+       "data": {
+        "metric": "gm",
+        "period": {
+         "type": "quarter",
+         "year": 2025,
+         "n": 2,
+         "end": "2025-06-30"
+        },
+        "kind": "actual",
+        "confirmed": true,
+        "value": "39"
+       }
+      },
+      {
+       "type": "link",
+       "id": "l1",
+       "base": 0,
+       "data": {
+        "evidence": "e1",
+        "target": {
+         "type": "observation",
+         "id": "o1"
+        },
+        "relation": "supports"
+       }
+      },
+      {
+       "type": "link",
+       "id": "l2",
+       "base": 0,
+       "data": {
+        "evidence": "e2",
+        "target": {
+         "type": "observation",
+         "id": "o2"
+        },
+        "relation": "supports"
+       }
+      },
+      {
+       "type": "link",
+       "id": "l3",
+       "base": 0,
+       "data": {
+        "evidence": "e1",
+        "target": {
+         "type": "observation",
+         "id": "o3"
+        },
+        "relation": "supports"
+       }
+      },
+      {
+       "type": "link",
+       "id": "l4",
+       "base": 0,
+       "data": {
+        "evidence": "e3",
+        "target": {
+         "type": "observation",
+         "id": "o4"
+        },
+        "relation": "supports"
+       }
+      }
+     ],
+     "locked": {
+      "o1": false,
+      "o2": false,
+      "o3": false,
+      "o4": false,
+      "o5": false
+     }
+    },
+    {
+     "withdraw": "a1",
+     "locked": {
+      "o1": true,
+      "o2": true,
+      "o3": true,
+      "o4": false,
+      "o5": false
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "link",
+       "id": "l1",
+       "base": 1,
+       "data": null
+      },
+      {
+       "type": "link",
+       "id": "l2",
+       "base": 1,
+       "data": null
+      },
+      {
+       "type": "evidence",
+       "id": "e2",
+       "base": 1,
+       "data": null
+      },
+      {
+       "type": "observation",
+       "id": "o3",
+       "base": 1,
+       "data": null
+      },
+      {
+       "type": "link",
+       "id": "l3",
+       "base": 1,
+       "data": null
+      },
+      {
+       "type": "link",
+       "id": "l4",
+       "base": 1,
+       "data": null
+      }
+     ],
+     "locked": {
+      "o1": true,
+      "o2": true,
+      "o3": true,
+      "o4": false,
+      "o5": false
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "link",
+       "id": "l5",
+       "base": 0,
+       "data": {
+        "evidence": "e3",
+        "target": {
+         "type": "observation",
+         "id": "o1"
+        },
+        "relation": "supports"
+       }
+      }
+     ],
+     "locked": {
+      "o1": false,
+      "o2": true
+     }
+    }
+   ]
   }
  ]
 }

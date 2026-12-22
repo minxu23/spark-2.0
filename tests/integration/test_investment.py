@@ -441,9 +441,15 @@ class Projects(Base):
         self.assertNotIn("38.77", text)
         self.assertNotIn("38.66", text)
         self.assertIn("36.55", text)
+        for change in (("link", "l1", 1, None), ("evidence", "e1", 1, None), ("observation", "o1", 2, None)):
+            self.write(self.lead, project, change)
+            self.assertEqual(self.lead("investment_get", id=project)["locked"], ["o1"])
+            text = archive()
+            self.assertNotIn("38.77", text)
+            self.assertNotIn("38.66", text)
         for line in text.splitlines():
             for item in json.loads(line)["items"]:
-                if "record" in item and item["record"]["type"] != "signal":
+                if "record" in item and item["record"]["data"] and item["record"]["type"] != "signal":
                     rules.validate(item["record"]["type"], item["record"]["data"])
 
     def test_existing_databases_gain_the_tables(self):
