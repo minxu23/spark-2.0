@@ -44,6 +44,11 @@ enum ReviewFailure: Equatable {
 
     func entries(_ account: String) -> [Entry] { accounts[account] ?? [] }
 
+    /// Text set aside after the given entries were listed.
+    func added(since known: Set<UUID>, account: String) -> [Entry] {
+        entries(account).filter { !known.contains($0.id) }
+    }
+
     func keep(_ text: String, session: String?, account: String) {
         guard SparkText.hasVisibleText(text),
               !entries(account).contains(where: { $0.session == session && $0.text == text }) else { return }
