@@ -23,6 +23,7 @@ globalThis.createInvestment = host => {
     verdict: { valid: "有效", insufficient: "不足" },
     relation: { supports: "支持", opposes: "反驳", context: "背景" },
     state: { open: "未关闭", closed: "已关闭" },
+    proposed: { pending: "待处理", accepted: "已接受", modified: "修改后接受", dismissed: "已驳回" },
     action: { follow: "关注", buy: "买入", add: "加仓", reduce: "减仓", sell: "卖出", hold: "持有不动" },
     conclusion: { approved: "通过", conditional: "附条件通过", diligence: "补充尽调", deferred: "暂缓", rejected: "否决" },
     op: { lt: "低于", le: "不高于", gt: "高于", ge: "不低于" },
@@ -69,7 +70,9 @@ globalThis.createInvestment = host => {
     statement: "判断", status: "状态", owner: "责任人", nextReview: "下次复核日", due: "期限", conditions: "条件", reason: "理由",
     text: "正文或条件", rule: "条件公式", name: "名称", unit: "单位", value: "数值", correction: "更正原因", title: "标题", date: "日期",
     question: "问题", closing: "关闭说明", tasks: "后续待办", position: "引用位置", member: "参与人", members: "参与人", timezone: "时区",
-    period: "期间", metricReason: "确认的依据", metReason: "确认的依据", keywords: "关键词", scenario: "情景名称"
+    period: "期间", metricReason: "确认的依据", metReason: "确认的依据", keywords: "关键词", scenario: "情景名称",
+    kind: "类型", state: "状态", signal: "对应提醒", about: "针对的决策", target: "关联对象", evidence: "证据", material: "材料", materials: "引用的材料",
+    metric: "指标", relation: "关系", proposal: "建议", model: "模型", cost: "费用", path: "文件", document: "文稿", asOf: "资料截至"
   };
 
   // [field, label, control, hint, condition]. The condition decides whether the field applies.
@@ -754,14 +757,27 @@ globalThis.createInvestment = host => {
     if (value === undefined || value === null) return "—";
     if (Array.isArray(value)) return value.map(id => label(`${name.replace(/s$/, "")}:${id}`)).join("、");
     if (name === "period") return `${periodName(value)}（截至 ${value.end}）`;
+    if (name === "position") return positionText(value);
+    if (name === "proposal") return suggested(value);
+    if (name === "target") return label(`${value.type}:${value.id}`);
     if (typeof value === "object") return Object.values(value).join(" ");
     if (typeof value === "boolean") return value ? "是" : "否";
     if (name === "owner") return person(value);
-    if (name === "metric") return label("metric:" + value);
+    if (["metric", "signal", "material"].includes(name)) return label(`${name}:${value}`);
+    if (name === "about") return label("decision:" + value);
     return String(value);
   }
 
-  const groupOf = (type, name) => forms[type]?.find(entry => entry[0] === name)?.[2].replace(/[?*]|\[\]/g, "");
+  // Fields that no form offers, but the history shows.
+  const fixed = { decision: { kind: "decision" }, suggestion: { state: "proposed" }, link: { relation: "relation" } };
+  const groupOf = (type, name) => fixed[type]?.[name] ?? forms[type]?.find(entry => entry[0] === name)?.[2].replace(/[?*]|\[\]/g, "");
+
+  function suggested(proposal) {
+    if (proposal.type === "thesis") return `新判断：${proposal.statement}`;
+    if (proposal.type === "observation") return `数值：${label("metric:" + proposal.metric)} ${periodName(proposal.period)} ${amount(proposal.value, record("metric", proposal.metric))}`;
+    return `${word("relation", proposal.relation)}判断`;
+  }
+
   function describe(type, name, value) {
     const group = groupOf(type, name);
     return typeof value === "string" && words[group]?.[value] ? words[group][value] : shown(name, value);

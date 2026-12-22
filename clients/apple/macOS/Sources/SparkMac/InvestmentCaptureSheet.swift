@@ -44,9 +44,11 @@ struct InvestmentCaptureSheet: View {
                 Text("还没有可以写入的研究项目。").foregroundStyle(Theme.muted)
                 Button("新建研究项目…") { creating = true }
             } else {
-                HStack {
-                    Picker("项目", selection: $project) { ForEach(targets) { Text(label($0)).tag($0.id) } }.secondaryPicker()
-                    Button("新建…") { creating = true }
+                labelled("项目") {
+                    HStack {
+                        Picker("项目", selection: $project) { ForEach(targets) { Text(label($0)).tag($0.id) } }.secondaryPicker().labelsHidden()
+                        Button("新建…") { creating = true }
+                    }
                 }
             }
             if let article { single(article) } else {
@@ -109,13 +111,17 @@ struct InvestmentCaptureSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(article.title).font(.headline).fixedSize(horizontal: false, vertical: true)
             if sources.count > 1 {
-                Picker("引用哪一份", selection: $source) { ForEach(sources) { Text($0.label).tag(Optional($0)) } }.secondaryPicker()
+                labelled("引用哪一份") {
+                    Picker("引用哪一份", selection: $source) { ForEach(sources) { Text($0.label).tag(Optional($0)) } }.secondaryPicker().labelsHidden()
+                }
             }
             if sources.isEmpty { Text("这篇资料没有可以引用的正文。").foregroundStyle(Theme.gold) }
         }
         if let entry, let material {
             let purposes = Purpose.allCases.filter { $0 != .report || article.kind == "报告" }
-            Picker("用途", selection: $purpose) { ForEach(purposes, id: \.self) { Text($0.rawValue).tag($0) } }.secondaryPicker()
+            labelled("用途") {
+                Picker("用途", selection: $purpose) { ForEach(purposes, id: \.self) { Text($0.rawValue).tag($0) } }.secondaryPicker().labelsHidden()
+            }
             switch purpose {
             case .context: Text("只放入材料，以后可以在项目里逐段引用。").foregroundStyle(Theme.muted)
             case .report: reportFields(entry)
@@ -199,16 +205,20 @@ struct InvestmentCaptureSheet: View {
         case .condition: choose("条件", records.current("condition").filter { $0.text("kind") != "metric" }, records, missing: "项目里没有计数条件或人工条件。")
         case .task:
             choose("待办", records.current("task").filter { $0.text("state") == "open" }, records, missing: "没有未关闭的待办。")
-            TextField("关闭说明", text: $closing).textFieldStyle(.roundedBorder)
+            labelled("关闭说明") {
+                TextField("关闭说明", text: $closing, prompt: Text("")).textFieldStyle(.roundedBorder).labelsHidden().accessibilityLabel("关闭说明")
+            }
         case .figure:
             let figures = records.current("observation")
             if !figures.isEmpty {
-                Picker("数值", selection: $target) {
-                    Text("录入新的数值").tag("")
-                    ForEach(figures) { item in
-                        Text("佐证已有的：" + records.label(item) + "　" + InvestmentLabel.figure(item, metric: records.record("metric", item.text("metric")))).tag(item.id)
-                    }
-                }.secondaryPicker()
+                labelled("数值") {
+                    Picker("数值", selection: $target) {
+                        Text("录入新的数值").tag("")
+                        ForEach(figures) { item in
+                            Text("佐证已有的：" + records.label(item) + "　" + InvestmentLabel.figure(item, metric: records.record("metric", item.text("metric")))).tag(item.id)
+                        }
+                    }.secondaryPicker().labelsHidden()
+                }
             }
             if target.isEmpty {
                 let metrics = records.current("metric")
@@ -227,11 +237,21 @@ struct InvestmentCaptureSheet: View {
     @ViewBuilder private func choose(_ label: String, _ items: [InvestmentRecord], _ project: InvestmentProject, missing: String) -> some View {
         if items.isEmpty { Text(missing).foregroundStyle(Theme.gold) }
         else {
-            Picker(label, selection: $target) {
-                Text("请选择").tag("")
-                ForEach(items) { Text(project.label($0)).tag($0.id) }
-            }.secondaryPicker()
+            labelled(label) {
+                Picker(label, selection: $target) {
+                    Text("请选择").tag("")
+                    ForEach(items) { Text(project.label($0)).tag($0.id) }
+                }.secondaryPicker().labelsHidden()
+            }
         }
+    }
+
+    /// The label stands above the control, as in the record forms.
+    private func labelled<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.system(size: 12, weight: .medium)).accessibilityHidden(true)
+            content()
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private func reportFields(_ entry: InvestmentStore.Entry) -> some View {

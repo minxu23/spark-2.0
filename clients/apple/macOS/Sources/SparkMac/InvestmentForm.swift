@@ -449,7 +449,9 @@ enum InvestmentMessage {
 enum InvestmentHistory {
     private static let names = [
         "conditions": "条件", "tasks": "待办", "signal": "对应提醒", "rule": "规则", "metric": "指标", "material": "材料", "position": "位置",
-        "metReason": "确认的依据", "about": "针对的决策", "target": "关联对象", "evidence": "证据", "snapshot": "快照", "relation": "关系", "question": "问题"
+        "metReason": "确认的依据", "about": "针对的决策", "target": "关联对象", "evidence": "证据", "snapshot": "快照", "relation": "关系", "question": "问题",
+        "kind": "类型", "state": "状态", "model": "模型", "cost": "费用", "proposal": "建议", "title": "标题", "path": "文件", "document": "文稿",
+        "materials": "引用的材料", "asOf": "资料截至", "period": "期间", "timezone": "时区"
     ]
 
     /// Describes what one version says differently from an earlier one.
@@ -485,6 +487,7 @@ enum InvestmentHistory {
             if key == "rule" { return InvestmentLabel.rule(record, in: project) }
             if key == "period" { return InvestmentLabel.period(value) }
             if key == "position" { return InvestmentLabel.position(value) }
+            if key == "proposal" { return project.label(record) }
             if key == "target" { return project.label(value.text("type") + ":" + value.text("id")) }
             return ""
         default: return ""

@@ -114,18 +114,42 @@ private struct InvestmentReader: View {
         return result
     }
 
+    /// The frozen text without its Markdown marks. Positions always refer to the text as it was stored.
+    private func shown(_ block: Block, quoted: Bool, pdf: Bool) -> AttributedString {
+        var result = quoted ? marked(block) : AttributedString(block.text)
+        guard !pdf else { return result }
+        let source = String(result.characters)
+        func place(_ range: Range<String.Index>) -> Range<AttributedString.Index> {
+            let start = result.characters.index(result.startIndex, offsetBy: source.distance(from: source.startIndex, to: range.lowerBound))
+            return start..<result.characters.index(start, offsetBy: source.distance(from: range.lowerBound, to: range.upperBound))
+        }
+        var edits: [(range: Range<String.Index>, text: String)] = []
+        for match in source.matches(of: /\*\*([^*\n]+)\*\*/) {
+            result[place(match.1.startIndex..<match.1.endIndex)].inlinePresentationIntent = .stronglyEmphasized
+            edits.append((match.range.lowerBound..<match.1.startIndex, ""))
+            edits.append((match.1.endIndex..<match.range.upperBound, ""))
+        }
+        for match in source.matches(of: /^#{1,6}[ \t]+/.anchorsMatchLineEndings()) { edits.append((match.range, "")) }
+        for match in source.matches(of: /^[-+*][ \t]+/.anchorsMatchLineEndings()) { edits.append((match.range, "• ")) }
+        // From the end, so the places still to come do not move.
+        for edit in edits.sorted(by: { $0.range.lowerBound > $1.range.lowerBound }) {
+            result.replaceSubrange(place(edit.range), with: AttributedString(edit.text))
+        }
+        return result
+    }
+
     var body: some View {
         InvestmentFrame(material?.title ?? "材料", width: 680) {
             if let material, let text = workspace.research.text(entry.id, material) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text([material.published.isEmpty ? "发布日期未记录" : "发布 " + material.published,
-                          "放入 " + InvestmentLabel.date(material.added, in: entry.project.info.zone)].joined(separator: "　·　"))
+                          "放入 " + InvestmentLabel.date(material.added, in: entry.project.info.zone)].joined(separator: "　·　")).foregroundStyle(Theme.muted)
                     if let original { Text(original.note).foregroundStyle(original.isSame ? Theme.muted : Theme.gold) }
                     if let url = Workspace.webURL(material.origin) { Link("打开来源网页", destination: url) }
                     if case .same(let article, let part) = original {
                         Button("在资料库中打开原文") { open(article, part, text) }.buttonStyle(.link)
                     }
-                }.font(.callout).foregroundStyle(Theme.muted)
+                }.font(.callout)
                 let blocks = blocks(text, pdf: material.kind == "pdf")
                 ScrollViewReader { reader in
                     LazyVStack(alignment: .leading, spacing: 12) {
@@ -133,7 +157,7 @@ private struct InvestmentReader: View {
                             let quoted = isQuoted(block)
                             HStack(alignment: .top, spacing: 12) {
                                 Text(block.label).font(.caption).foregroundStyle(Theme.muted).frame(width: 46, alignment: .trailing)
-                                Text(quoted ? marked(block) : AttributedString(block.text)).lineSpacing(5).textSelection(.enabled)
+                                Text(shown(block, quoted: quoted, pdf: material.kind == "pdf")).lineSpacing(5).textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                 if evidence == nil && entry.editable && !block.text.isEmpty {
                                     Button("引用") {
@@ -472,9 +496,12 @@ struct InvestmentPermissions: View {
     @Binding var model: InvestmentMaterial.Processing
     @Binding var export: Bool
     var body: some View {
-        Picker("交给模型处理", selection: $model) {
-            ForEach(InvestmentMaterial.Processing.allCases, id: \.self) { Text(InvestmentLabel.value("model", $0.rawValue)).tag($0) }
-        }.secondaryPicker().fixedSize()
+        VStack(alignment: .leading, spacing: 5) {
+            Text("交给模型处理").font(.system(size: 12, weight: .medium)).accessibilityHidden(true)
+            Picker("交给模型处理", selection: $model) {
+                ForEach(InvestmentMaterial.Processing.allCases, id: \.self) { Text(InvestmentLabel.value("model", $0.rawValue)).tag($0) }
+            }.secondaryPicker().labelsHidden().fixedSize()
+        }
         Text("每次发送前仍会显示内容和费用，等你确认。").font(.caption).foregroundStyle(Theme.muted)
         Toggle("允许随项目导出", isOn: $export)
     }

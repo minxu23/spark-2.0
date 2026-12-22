@@ -275,7 +275,7 @@ struct InvestmentSuggestions: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline) {
                         InvestmentChip(text: "未核实的建议")
-                        Text(title(item)).fontWeight(.medium).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        Text(project.label(item)).fontWeight(.medium).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     }
                     if let quote = context.store.quote(context.entry.id, item) {
                         Button { context.present(.quote(item)) } label: { Text("「" + quote + "」").lineLimit(4).multilineTextAlignment(.leading) }
@@ -299,19 +299,6 @@ struct InvestmentSuggestions: View {
                 }.padding(.vertical, 10)
                 Theme.rule.frame(height: 1)
             }
-        }
-    }
-
-    private func title(_ item: InvestmentRecord) -> String {
-        let proposal = item.data?["proposal"]
-        switch proposal?.text("type") {
-        case "thesis": return "新判断：" + (proposal?.text("statement") ?? "")
-        case "observation":
-            let metric = context.project.record("metric", proposal?.text("metric") ?? "")
-            return "数值：" + (metric?.text("name") ?? "指标") + "　" + InvestmentLabel.period(proposal?["period"]) + "　" + InvestmentLabel.amount(proposal?.text("value") ?? "", metric)
-        default:
-            let thesis = context.project.record("thesis", item.data?["target"]?.text("id") ?? "")?.text("statement") ?? "判断已删除"
-            return InvestmentLabel.value("relation", proposal?.text("relation") ?? "") + "判断：" + thesis
         }
     }
 }
@@ -342,6 +329,9 @@ struct InvestmentSuggestSheet: View {
                 }
                 Theme.rule.frame(height: 1)
                 Text("发送到　" + target.description).fontWeight(.medium).textSelection(.enabled)
+                if target.model.isEmpty {
+                    Text("还没有设置模型。请到「我的」的「助手与模型」里，为「深度研究与报告」选择模型。").foregroundStyle(Theme.gold)
+                }
                 if !refused.isEmpty {
                     Text("不会发送。以下材料不允许交给这个模型，请去掉后再试：" + refused.map(\.title).joined(separator: "、")).foregroundStyle(Theme.gold)
                 }

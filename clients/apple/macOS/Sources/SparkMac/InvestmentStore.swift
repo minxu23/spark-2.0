@@ -567,13 +567,29 @@ extension InvestmentProject {
         case "event", "report": return record.text("title")
         case "decision": return record.text("reason")
         case "signal": return self.record("condition", record.text("condition"))?.text("text") ?? "条件已删除"
+        case "suggestion": return suggestion(record)
         default: return InvestmentLabel.type(record.type)
+        }
+    }
+
+    private func suggestion(_ record: InvestmentRecord) -> String {
+        let proposal = record.data?["proposal"]
+        switch proposal?.text("type") {
+        case "thesis": return "新判断：" + (proposal?.text("statement") ?? "")
+        case "observation":
+            let metric = self.record("metric", proposal?.text("metric") ?? "")
+            return "数值：" + (metric?.text("name") ?? "指标") + "　" + InvestmentLabel.period(proposal?["period"]) + "　"
+                + InvestmentLabel.amount(proposal?.text("value") ?? "", metric)
+        default:
+            let thesis = self.record("thesis", record.data?["target"]?.text("id") ?? "")?.text("statement") ?? "判断已删除"
+            return InvestmentLabel.value("relation", proposal?.text("relation") ?? "") + "判断：" + thesis
         }
     }
 
     func label(_ key: String) -> String {
         guard let split = key.firstIndex(of: ":") else { return key }
         let type = String(key[..<split]), id = String(key[key.index(after: split)...])
+        if type == "material" { return materials[id]?.title ?? "材料" }
         guard let found = versions(type, id).last(where: { $0.data != nil }) else { return InvestmentLabel.type(type) }
         return InvestmentLabel.type(type) + "「" + String(label(found).prefix(60)) + "」"
     }

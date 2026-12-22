@@ -267,7 +267,7 @@ struct InvestmentStoreTests {
         for (name, sheet) in sheets {
             for dark in [false, true] {
                 try await ShelfTests().capture(InvestmentSheetView(workspace: f.workspace, project: id, sheet: sheet) { _ in }.environment(prefs),
-                                               CGSize(width: 680, height: 660), folder, "表单-\(name)" + (dark ? "-深色" : ""), dark: dark)
+                                               CGSize(width: name == "决策复盘" ? 800 : 720, height: 660), folder, "表单-\(name)" + (dark ? "-深色" : ""), dark: dark)
             }
         }
         try await ShelfTests().capture(InvestmentInfoForm(store: f.store, entry: nil) { _ in }.environment(prefs), CGSize(width: 520, height: 660), folder, "表单-新建项目")

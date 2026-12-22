@@ -120,7 +120,8 @@ struct WorkspaceView: View {
         }
     }
 
-    var body: some View {
+    /// Split from `body` so the compiler can type-check it in reasonable time.
+    private var presentedContent: some View {
         workspaceContent
         .environment(episodeMenu)
         .ignoresSafeArea(.container, edges: .top)
@@ -164,6 +165,10 @@ struct WorkspaceView: View {
         .sheet(item: Binding(get: { workspace.sharing }, set: { workspace.sharing = $0 })) { article in
             ServicePanel(workspace: workspace, sharedArticle: article)
         }
+    }
+
+    var body: some View {
+        presentedContent
         .sheet(isPresented: $showSearch) { searchSheet }
         .sheet(item: Binding(get: { workspace.research.capture }, set: { workspace.research.capture = $0 })) {
             InvestmentCaptureSheet(workspace: workspace, capture: $0)
