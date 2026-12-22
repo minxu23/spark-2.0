@@ -1,0 +1,146 @@
+# Spark Cloud 服务器安装说明
+
+面向服务器管理员。从源码生成安装包，再安装到自己的 Linux 服务器。安装包含 Cloud 服务和 Web 客户端，两者由同一个程序提供，成员用浏览器打开你的域名即可使用。
+
+> 目前仍是 Beta。真实域名、真实账号和长时间运行尚未验收。先读[已知限制](#已知限制)，再决定是否放到公网。
+
+## 需要准备
+
+| 项目 | 要求 |
+|---|---|
+| 系统 | 使用 systemd 的 Linux。已在 Ubuntu 24.04 和 22.04 上测试，其他发行版未测 |
+| Python | 3.11 或更新版本，不需要安装第三方库 |
+| HTTPS | nginx，以及一个指向这台服务器的域名。自动申请证书还需要 certbot |
+| 端口 | 对外开放 80 和 443。Spark Cloud 只监听本机的 18762，不要对外开放 |
+
+Ubuntu 和 Debian 可以这样安装依赖：
+
+```bash
+sudo apt install git python3 nginx certbot
+```
+
+系统自带的 Python 低于 3.11 时，另装新版本，再用 `SPARK_PYTHON` 指定路径，例如 `sudo SPARK_PYTHON=/usr/bin/python3.11 ./install.sh`。服务账号也要能运行这个 Python，因此不要用装在个人主目录里的版本。
+
+## 编译安装包
+
+```bash
+git clone https://github.com/minxu23/spark-2.0.git
+cd spark-2.0
+bash deploy/cloud/build.sh
+```
+
+脚本检查全部服务代码，用临时数据试运行服务和 Web 客户端，通过后在 `dist/` 生成安装包和校验文件：
+
+```text
+dist/spark-cloud-<版本>.tar.gz
+dist/spark-cloud-<版本>.tar.gz.sha256
+```
+
+编译不需要 root，也不联网。可以在另一台 Linux 或 Mac 上编译，再把这两个文件复制到服务器。源码相同，生成的安装包也相同。
+
+## 安装
+
+在两个文件所在的目录运行，把 `<版本>` 换成实际文件名：
+
+```bash
+sha256sum -c spark-cloud-<版本>.tar.gz.sha256
+tar xzf spark-cloud-<版本>.tar.gz
+cd spark-cloud-<版本>
+sudo ./install.sh
+```
+
+安装程序先校验文件并试运行，再创建专用账号 `spark-cloud`、建立空的数据库、设置开机启动。端口 18762 被占用时，加上 `--port 其他端口`。
+
+### 开启 HTTPS
+
+先确认域名已解析到服务器，然后运行：
+
+```bash
+sudo spark-cloud https --domain spark.example.com --email you@example.com
+```
+
+首次申请证书时，certbot 会请你阅读并同意证书机构的条款。证书由 certbot 自动续期，续期后 nginx 自动重新加载。
+
+已有证书时直接指定文件，不需要 certbot：
+
+```bash
+sudo spark-cloud https --domain spark.example.com --cert /路径/fullchain.pem --key /路径/privkey.pem
+```
+
+这条命令写入 `/etc/nginx/conf.d/spark-cloud.conf`，并按来源 IP 限制请求频率和连接数。使用其他反向代理时，自行转发到 `http://127.0.0.1:18762`，同时设置 16 MiB 的请求上限、限流和 HTTPS。RHEL 系列开启 SELinux 时，还需运行 `sudo setsebool -P httpd_can_network_connect 1`。
+
+### 登录
+
+```bash
+sudo spark-cloud token
+```
+
+用浏览器打开你的域名，输入显示的管理员令牌。Mac 客户端在「资料与服务」中填写同一个 `https://` 地址和令牌。
+
+管理员令牌可以管理成员和公共目录，目前无法更换，请妥善保管，不要发给成员。
+
+### 添加成员
+
+```bash
+sudo spark-cloud add-member
+```
+
+命令显示新成员的访问令牌，只显示一次。成员用它登录 Web 或 Mac 客户端。也可以在 Mac 客户端的「成员与设备」中邀请、移除和恢复成员，但用邀请码加入需要 Mac 客户端。
+
+## 日常管理
+
+| 要做的事 | 命令 |
+|---|---|
+| 查看版本和运行状态 | `sudo spark-cloud status` |
+| 查看日志 | `sudo journalctl -u spark-cloud` |
+| 停止、启动 | `sudo systemctl stop spark-cloud`、`sudo systemctl start spark-cloud` |
+| 备份 | `sudo spark-cloud backup`，也可以在后面写备份目录 |
+| 恢复 | `sudo spark-cloud restore 备份文件` |
+| 卸载 | `sudo spark-cloud uninstall` |
+
+**备份。** 备份时服务不停机，文件默认存入 `/var/backups/spark-cloud`。备份未加密，含全部成员的私人资料和管理员令牌，请限制访问，并另存一份到其他机器。每天自动备份可新建 `/etc/cron.d/spark-cloud`，旧备份不会自动删除：
+
+```text
+0 4 * * * root /usr/local/bin/spark-cloud backup
+```
+
+**恢复。** 恢复会替换现有数据，原数据改名保留在 `/var/lib/spark-cloud/` 下。迁移到新服务器时，先在新服务器安装，再恢复备份。
+
+旧数据不会自动删除，确认恢复无误后可自行清理。
+
+**卸载。** 卸载只删除程序，数据、备份和设置都会保留。
+
+每位成员每 24 小时的任务额度默认为 100，可在 `/etc/spark-cloud.env` 中修改 `SPARK_QUOTA`，然后运行 `sudo systemctl restart spark-cloud`。
+
+## 升级
+
+```bash
+cd spark-2.0
+git pull
+bash deploy/cloud/build.sh
+```
+
+解压新安装包，再次运行 `sudo ./install.sh`。升级时服务会短暂停止。安装程序先备份数据，再切换到新版本。新版本不能正常启动时，自动换回原来的版本和数据。Web 客户端随服务一起升级，成员刷新页面即可。
+
+## 文件位置
+
+| 位置 | 内容 |
+|---|---|
+| `/opt/spark-cloud/` | 程序，保留当前和上一个版本 |
+| `/var/lib/spark-cloud/state/` | 数据库和管理员令牌，仅服务账号和 root 可读 |
+| `/var/backups/spark-cloud/` | 备份 |
+| `/etc/spark-cloud.env` | 端口和任务额度 |
+| `/etc/nginx/conf.d/spark-cloud.conf` | 域名、证书和限流 |
+
+## 已知限制
+
+**Linux 上不能整理节目。** YouTube 字幕、转写、译文和小结依赖 Mac 处理程序，目前没有 Linux 版本。提交这类任务会提示执行器未启用。阅读、搜索、批注、同步、网页文章订阅、公共订阅与广场不依赖它。
+
+**开放给不熟悉的人之前，还有四个服务问题要修。** nginx 限流只能减轻第一项和第四项。
+
+- 未登录的人反复提交错误的邀请码或配对码，会不断写入审计记录，占用磁盘。
+- 管理员令牌泄露后无法更换。
+- 所有成员共用一个任务队列，一个人大量提交会让其他人等待。当前 Linux 版不接受这类任务，暂不受影响。
+- 每个请求都要先取得数据库写锁，请求过多时整个服务会变慢。
+
+**服务器管理员能读到所有资料。** 数据没有端到端加密，请事先告诉成员。
