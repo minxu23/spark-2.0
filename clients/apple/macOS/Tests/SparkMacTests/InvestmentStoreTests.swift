@@ -7,7 +7,7 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct InvestmentStoreTests {
-    private struct Fixture {
+    @MainActor private struct Fixture {
         let root: LibraryLocation
         let workspace: Workspace
         let suite: String
@@ -31,7 +31,7 @@ struct InvestmentStoreTests {
         return Fixture(root: root, workspace: Workspace(local: library, defaults: try #require(UserDefaults(suiteName: suite))), suite: suite)
     }
 
-    private func project(_ store: InvestmentStore, kind: String = "securities") async throws -> String {
+    private func project(_ store: InvestmentStore, kind: String = "security") async throws -> String {
         try await store.create(kind: kind, data: ["name": "云川半导体", "question": "新品能否改善毛利率", "timezone": "Asia/Shanghai"])
     }
 
@@ -218,6 +218,7 @@ struct InvestmentStoreTests {
         let f = try await fixture()
         let palette = PaletteSelection.app.value
         defer { f.close(); PaletteSelection.app.value = palette }
+        let prefs = ReaderPreferences(defaults: nil, selection: .app)
         let id = try await project(f.store)
         let article = try #require(f.workspace.articles.first { $0.title == "第三季度业绩公告" })
         let material = try await #require(InvestmentSource.all(article).first).freeze(article, in: #require(f.workspace.local))
@@ -236,15 +237,15 @@ struct InvestmentStoreTests {
             for tab in InvestmentTab.allCases {
                 f.store.tabs[id] = tab
                 f.workspace.open(project: id, fresh: true)
-                try await ShelfTests().capture(WorkspaceView(workspace: f.workspace), CGSize(width: 1260, height: 1000), folder, "\(choice.title)-\(tab.rawValue)")
+                try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 1260, height: 1000), folder, "\(choice.title)-\(tab.rawValue)")
             }
             f.workspace.go(.today)
-            try await ShelfTests().capture(WorkspaceView(workspace: f.workspace), CGSize(width: 1260, height: 820), folder, "\(choice.title)-今天")
+            try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 1260, height: 820), folder, "\(choice.title)-今天")
         }
         let capture = InvestmentCapture(articles: [article], part: 0, quote: "上年同期为 41%")
-        try await ShelfTests().capture(InvestmentCaptureSheet(workspace: f.workspace, capture: capture), CGSize(width: 600, height: 660), folder, "加入研究项目")
+        try await ShelfTests().capture(InvestmentCaptureSheet(workspace: f.workspace, capture: capture).environment(prefs), CGSize(width: 600, height: 660), folder, "加入研究项目")
         f.store.tabs[id] = .judgement
         f.workspace.open(project: id, fresh: true)
-        try await ShelfTests().capture(WorkspaceView(workspace: f.workspace), CGSize(width: 860, height: 820), folder, "窄窗-判断与证据")
+        try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 860, height: 820), folder, "窄窗-判断与证据")
     }
 }

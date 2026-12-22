@@ -237,7 +237,8 @@ struct InvestmentChip: View {
     @Environment(ReaderPreferences.self) private var prefs
     var body: some View {
         Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(strong ? Theme.gold : prefs.accent)
-            .padding(.horizontal, 8).padding(.vertical, 3).background(Theme.soft, in: .capsule).fixedSize()
+            .padding(.horizontal, 8).padding(.vertical, 3).background(Theme.soft, in: .capsule)
+            .overlay { Capsule().strokeBorder(Theme.rule) }.fixedSize()
     }
 }
 
@@ -381,8 +382,8 @@ struct InvestmentSourceLink: View {
     let evidence: InvestmentRecord
     var body: some View {
         let material = context.project.materials[evidence.text("material")]
-        if material?.available == true {
-            Button(material?.title ?? "出处") { context.present(.quote(evidence)) }.buttonStyle(.link).lineLimit(1).help("查看放入时的原文")
+        if let material, context.project.isReadable(material.id) {
+            Button(material.title) { context.present(.quote(evidence)) }.buttonStyle(.link).lineLimit(1).help("查看放入时的原文")
         } else { Text("材料已撤回").foregroundStyle(Theme.muted) }
     }
 }
@@ -504,6 +505,7 @@ private struct InvestmentJudgement: View {
             if conditions.isEmpty { empty("还没有条件。条件写明什么情况下要推翻或重新检查判断。") }
             ForEach(conditions) { condition in
                 let result = project.evaluate(condition)
+                let metric = condition.data?["rule"]?["metric"]?.string.flatMap { project.record("metric", $0) }
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(condition.text("text")).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
@@ -515,7 +517,7 @@ private struct InvestmentJudgement: View {
                     Text(InvestmentLabel.value("purpose", condition.text("purpose")) + "　·　" + InvestmentLabel.rule(condition, in: project)
                          + (condition.data?["blocking"]?.flag == true ? "　·　未满足时阻断决议" : "")).font(.callout).foregroundStyle(Theme.muted)
                     ForEach(result.window, id: \.period) { cell in
-                        Text(InvestmentPeriod.label(cell.period) + "　" + (cell.value ?? "—") + "　" + InvestmentLabel.value("cell", cell.state.rawValue)).font(.callout)
+                        Text(InvestmentPeriod.label(cell.period) + "　" + (cell.value.map { InvestmentLabel.amount($0, metric) } ?? "—") + "　" + InvestmentLabel.value("cell", cell.state.rawValue)).font(.callout)
                     }
                     if condition.text("kind") == "count" {
                         Text("有效对象 \(result.subjects.count) / \(condition.data?["rule"]?["needed"]?.integer ?? 0)"
@@ -736,7 +738,7 @@ private struct InvestmentFigureRow: View {
             Spacer()
             let sources = project.evidence(for: "observation", observation.id)
             if sources.isEmpty { Text("没有出处").font(.callout).foregroundStyle(Theme.gold) }
-            ForEach(sources, id: \.link.id) { InvestmentSourceLink(context: context, evidence: $0.evidence).frame(maxWidth: 200) }
+            ForEach(sources, id: \.link.id) { InvestmentSourceLink(context: context, evidence: $0.evidence).frame(maxWidth: 200, alignment: .trailing) }
             InvestmentRecordMenu(context: context, record: observation)
         }.padding(.vertical, 6)
     }

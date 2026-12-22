@@ -467,9 +467,9 @@ public struct InvestmentProject: Sendable {
                 guard blockers.isEmpty else { throw InvestmentProblem(409, "blocking_open", records: blockers.map(\.key)) }
             }
         case "suggestion":
+            // The passage itself is not copied, so withdrawing the material removes it here too.
             guard let material = materials[data.text("material")], let body = text(material),
-                  let quoted = InvestmentText(body).quote(data["position"] ?? .null),
-                  quoted.contains(data.text("quote")) else { throw InvestmentSchema.bad("quote") }
+                  InvestmentText(body).quote(data["position"] ?? .null) != nil else { throw InvestmentSchema.bad("position") }
         default: break
         }
     }

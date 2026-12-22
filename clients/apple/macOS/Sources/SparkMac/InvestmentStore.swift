@@ -59,6 +59,26 @@ final class InvestmentStore {
     var archived: [Entry] { entries.filter { $0.project.info.archived } }
     var available: Bool { files != nil }
 
+    struct Event: Identifiable {
+        let project: String
+        let name: String
+        let date: String
+        let title: String
+        let id: String
+    }
+
+    /// Calendar events of all projects within the next 60 days, nearest first.
+    func upcoming(on moment: Date) -> [Event] {
+        let now = Int(moment.timeIntervalSince1970)
+        return active.flatMap { entry in
+            let zone = entry.project.info.zone
+            let last = InvestmentClock.day(now + 60 * 86_400, in: zone)
+            return entry.project.upcoming(after: InvestmentClock.day(now, in: zone)).filter { $0.record.type == "event" && $0.date <= last }.map {
+                Event(project: entry.id, name: entry.project.info.name, date: $0.date, title: $0.record.text("title"), id: entry.id + $0.id)
+            }
+        }.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
+    }
+
     func entry(_ id: String?) -> Entry? { entries.first { $0.id == id } }
 
     func attach(_ library: LocalLibrary?) {
@@ -96,7 +116,7 @@ final class InvestmentStore {
         entries.sort(by: Self.order)
     }
 
-    static var now: Int { Int(Date().timeIntervalSince1970) }
+    nonisolated static var now: Int { Int(Date().timeIntervalSince1970) }
 
     // MARK: Projects
 
@@ -186,7 +206,7 @@ final class InvestmentStore {
     // MARK: Materials
 
     func text(_ id: String, _ material: InvestmentMaterial) -> InvestmentText? {
-        guard material.available, let files else { return nil }
+        guard entry(id)?.project.isReadable(material.id) == true, let files else { return nil }
         if let known = texts[material.digest] { return InvestmentText(known) }
         guard let text = files.text(id, material.digest) else { return nil }
         if texts.count > 40 { texts.removeAll() }

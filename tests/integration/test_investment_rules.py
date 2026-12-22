@@ -1,0 +1,102 @@
+"""The samples in contracts/schemas/investment also run against the Swift implementation in SparkCore."""
+import json
+import unittest
+from pathlib import Path
+
+from packages.foundation import investment_rules as rules
+from packages.foundation.workspace import Problem
+
+FOLDER = Path(__file__).resolve().parents[2] / "contracts/schemas/investment"
+
+
+def load(name):
+    return json.loads((FOLDER / f"{name}.json").read_text("utf-8"))
+
+
+def project(kind="security"):
+    return rules.Project(kind, "m1", zone="Asia/Shanghai", seq=1)
+
+
+def write(target, changes, now, texts=None):
+    changes = [dict(type=item["type"], id=item["id"], base=item.get("base", 0), data=item["data"]) for item in changes]
+    before = rules.compact({"history": [value for value in target.history.values()], "seq": target.seq})
+    try:
+        records = target.stage(changes, "m1", {"m1"}, now, lambda material: (texts or {}).get(material["digest"]))
+    finally:
+        assert before == rules.compact({"history": [value for value in target.history.values()], "seq": target.seq})
+    for record in records:
+        target.add(record)
+    return records
+
+
+class InvestmentRules(unittest.TestCase):
+    def test_samples(self):
+        for sample in load("samples")["samples"]:
+            with self.subTest(sample["name"]):
+                try:
+                    rules.validate(sample["type"], sample["data"])
+                    self.assertTrue(sample["ok"])
+                except rules.Refused as problem:
+                    self.assertFalse(sample["ok"], problem.field)
+                    self.assertEqual(problem.field, sample["field"])
+
+    def test_conditions(self):
+        for sample in load("conditions")["cases"]:
+            with self.subTest(sample["name"]):
+                target = project()
+                write(target, [dict(type="metric", id="gm", data=sample["metric"]),
+                               dict(type="condition", id="c1", data=sample["condition"])]
+                      + [dict(type="observation", id=f"o{index}", data=row) for index, row in enumerate(sample["observations"])], 10)
+                outcome, window, _ = target.evaluate(target.record("condition", "c1"))
+                self.assertEqual(outcome, sample["outcome"])
+                self.assertEqual({cell["period"]: cell["state"] for cell in window}, sample["window"])
+
+    def test_scenarios(self):
+        for scenario in load("scenarios")["scenarios"]:
+            target, texts, now = project(scenario["kind"]), {}, 100
+            for item in scenario.get("materials", []):
+                text = rules.freeze(item["text"])
+                texts[rules.digest(text)] = text
+                target.materials[item["id"]] = dict(id=item["id"], digest=rules.digest(text), resource=item["id"],
+                                                    origin=item.get("origin", ""), withdrawn=0, model="local")
+                target.seq += 1
+            for number, step in enumerate(scenario["steps"], 1):
+                now += 1
+                with self.subTest(scenario["name"], step=number):
+                    opened = target.open_signals()
+                    if "withdraw" in step:
+                        target.materials[step["withdraw"]] = dict(target.materials[step["withdraw"]], withdrawn=now)
+                        target.seq += 1
+                        target.refresh_signals(now)
+                    else:
+                        changes = json.loads(json.dumps(step["changes"]))
+                        for item in changes:
+                            if (item["data"] or {}).get("signal") == "$signal":
+                                item["data"]["signal"] = opened[0]["id"]
+                        if "error" in step:
+                            with self.assertRaises(Problem) as refused:
+                                write(target, changes, now, texts)
+                            self.assertEqual(refused.exception.reason, step["error"])
+                        else:
+                            first = target.seq + 1
+                            records = write(target, changes, now, texts)
+                            self.assertEqual([item["seq"] for item in records], list(range(first, first + len(records))))
+                    if "signals" in step:
+                        self.assertEqual([{key: item["data"][key] for key in ("condition", "result", "standing", "corrected")}
+                                          for item in target.current("signal")], step["signals"])
+                    for key, count in step.get("counts", {}).items():
+                        self.assertEqual(len(target.subjects(target.record("condition", key))), count)
+                    for key, counts in step.get("sources", {}).items():
+                        evidence = [item for _, item in target.evidence(*key.split(":"))]
+                        self.assertEqual([len(evidence), len(target.sources(evidence))], counts)
+                    for key, rev in step.get("snapshot", {}).items():
+                        snapshot = target.current("decision")[-1]["data"]["snapshot"]["records"]
+                        self.assertIn([*key.split(":"), rev], snapshot)
+
+    def test_links(self):
+        for raw, expected in load("links")["links"]:
+            self.assertEqual(rules.canonical_link(raw), expected)
+
+
+if __name__ == "__main__":
+    unittest.main()

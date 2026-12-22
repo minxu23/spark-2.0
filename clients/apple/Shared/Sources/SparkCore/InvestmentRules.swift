@@ -153,16 +153,23 @@ extension InvestmentProject {
         links(to: type, id).compactMap { link in record("evidence", link.text("evidence")).map { (link, $0) } }
     }
 
+    /// Withdrawn, or a report that cites something withdrawn.
+    public func isReadable(_ material: String) -> Bool {
+        materials[material]?.available == true && !current("report").contains { report in
+            report.text("material") == material && report.data?.strings("materials").contains { materials[$0]?.available != true } == true
+        }
+    }
+
     /// A figure backed only by withdrawn materials can no longer be shown or used.
     public func isLocked(_ observation: InvestmentRecord) -> Bool {
         let sources = evidence(for: "observation", observation.id)
-        return !sources.isEmpty && sources.allSatisfy { materials[$0.evidence.text("material")]?.available != true }
+        return !sources.isEmpty && sources.allSatisfy { !isReadable($0.evidence.text("material")) }
     }
 
     public func countedSubjects(_ condition: InvestmentRecord) -> [String] {
         Set(evidence(for: "condition", condition.id).compactMap { link, item -> String? in
             guard link.text("relation") == "supports", item.text("verdict") == "valid",
-                  materials[item.text("material")]?.available == true else { return nil }
+                  isReadable(item.text("material")) else { return nil }
             let subject = SparkText.nfc(SparkText.trimECMAScriptWhitespace(item.text("subject"))).lowercased()
             return subject.isEmpty ? nil : subject
         }).sorted { $0.unicodeScalars.lexicographicallyPrecedes($1.unicodeScalars) }
@@ -301,7 +308,7 @@ extension InvestmentProject {
 
     /// The strictest permission among the materials decides.
     public func processing(_ ids: [String]) -> InvestmentMaterial.Processing {
-        let levels = ids.map { materials[$0].flatMap { $0.available ? $0.model : nil } ?? .none }
+        let levels = ids.map { isReadable($0) ? materials[$0]?.model ?? .none : .none }
         return levels.contains(.none) ? .none : levels.contains(.local) ? .local : levels.isEmpty ? .none : .external
     }
 }

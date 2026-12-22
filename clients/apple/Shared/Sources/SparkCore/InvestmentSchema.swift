@@ -198,7 +198,7 @@ public enum InvestmentSchema {
         "event": {"title": "line:200", "date": "date", "timezone": "zone?", "status": "enum:expected|confirmed|postponed|cancelled|occurred", "note": "text:2000?"},
         "decision": {"kind": "enum:diary|resolution|correction|outcome", "action": "enum:follow|buy|add|reduce|sell|hold?", "conclusion": "enum:approved|conditional|diligence|deferred|rejected?", "about": "ref:decision?", "reason": "text:8000", "dissent": "text:8000?", "conditions": "refs:condition?", "tasks": "refs:task?", "nextReview": "date?", "external": "line:200?", "date": "date?", "signal": "ref:signal?"},
         "signal": {},
-        "suggestion": {"proposal": "object:proposal", "target": "object:target?", "material": "material", "quote": "text:4000", "position": "object:position", "model": "line:120", "cost": "line:40?", "state": "enum:pending|accepted|modified|dismissed"},
+        "suggestion": {"proposal": "object:proposal", "target": "object:target?", "material": "material", "position": "object:position", "model": "line:120", "cost": "line:40?", "state": "enum:pending|accepted|modified|dismissed"},
         "report": {"title": "line:200", "path": "line:1000?", "document": "line:128?", "material": "material?", "materials": "materials", "asOf": "date"}
       }
     }

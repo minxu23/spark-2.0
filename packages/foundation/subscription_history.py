@@ -212,8 +212,11 @@ def ingest(c, target, rows, now):
 def record_check(c, target, rows, now):
     error = ""
     if rows is not None:
+        from . import investment
+        known = investment.known_items(c, target["id"])
         try:
             ingest(c, target, rows, now)
+            investment.discovered(c, target, known, now)
         except Problem:
             error = "invalid_feed"
     else:

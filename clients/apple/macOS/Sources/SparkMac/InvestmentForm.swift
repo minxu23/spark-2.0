@@ -216,7 +216,7 @@ struct InvestmentDateField: View {
             }
             if let date = Self.parse(value) {
                 DatePicker(label, selection: Binding(get: { date }, set: { value = Self.text($0) }), displayedComponents: .date)
-                    .labelsHidden().datePickerStyle(.field).accessibilityLabel(label)
+                    .labelsHidden().datePickerStyle(.field).environment(\.locale, Locale(identifier: "zh_CN")).accessibilityLabel(label)
             } else { Text("不设定").foregroundStyle(Theme.muted) }
         }
     }

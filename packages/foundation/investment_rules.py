@@ -1,0 +1,675 @@
+"""Rules for research projects. Mirrors InvestmentProject, InvestmentRules and InvestmentSchema in SparkCore.
+
+contracts/schemas/investment holds the samples that both implementations must pass.
+"""
+from collections import defaultdict
+from datetime import datetime
+from decimal import Decimal
+import copy
+import hashlib
+import json
+from pathlib import Path
+import re
+from zoneinfo import ZoneInfo
+
+from .reading import has_text, normalized, _EDGE
+from .workspace import Problem
+
+MAX_CHANGES = 20
+MAX_RECORD = 64 * 1024
+MAX_MATERIALS = 200
+MAX_RECORDS = 5000
+MAX_TEXT = 2 * 1024 * 1024
+MAX_TEXTS = 64 * 1024 * 1024
+SEPARATOR = "\x1e"
+PERIODS = {"year": 1, "half": 2, "quarter": 4, "month": 12}
+VALUE_FIELDS = ("metric", "period", "kind", "value", "missing", "confirmed", "scope", "span")
+
+_TABLE = json.loads((Path(__file__).resolve().parents[2] / "contracts/schemas/investment/records.json").read_text("utf-8"))
+RECORD_TYPES = frozenset(_TABLE["types"])
+
+
+class Refused(Problem):
+    """A refusal that names the field or the records that caused it."""
+
+    def __init__(self, code, reason, field="", records=()):
+        super().__init__(code, reason)
+        self.field, self.records = field, list(records)
+
+
+def bad(field):
+    return Refused(400, "invalid_request", field)
+
+
+def need(ok, field):
+    if not ok:
+        raise bad(field)
+
+
+def compact(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+# Schema
+
+def is_id(text):
+    return isinstance(text, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", text) is not None
+
+
+def is_date(text):
+    if not isinstance(text, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
+        return False
+    try:
+        datetime.strptime(text, "%Y-%m-%d")
+    except ValueError:
+        return False
+    return True
+
+
+def decimal(text):
+    if isinstance(text, str) and re.fullmatch(r"-?(?:0|[1-9][0-9]{0,23})(?:\.[0-9]{1,12})?", text):
+        return Decimal(text)
+    return None
+
+
+def is_zone(text):
+    if not isinstance(text, str) or not (text == "UTC" or "/" in text):
+        return False
+    try:
+        ZoneInfo(text)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+class References:
+    def __init__(self):
+        self.records, self.materials, self.members = [], [], []
+
+
+def _check_object(data, spec, path, found):
+    need(type(data) is dict, path)
+    for key in sorted(data):
+        need(key in spec, path + key)
+    for key, rule in sorted(spec.items()):
+        optional = rule.endswith("?")
+        if key not in data:
+            need(optional, path + key)
+        else:
+            _check(data[key], rule.removesuffix("?"), path + key, found)
+
+
+def _check(value, rule, path, found):
+    kind, *rest = rule.split(":")
+    if kind in ("text", "line"):
+        ok = (isinstance(value, str) and has_text(value) and len(value) <= int(rest[0]) and "\0" not in value
+              and not re.search("[\ud800-\udfff]", value) and (kind == "text" or not re.search(r"[\r\n]", value)))
+    elif kind == "enum":
+        ok = isinstance(value, str) and value in rest[0].split("|")
+    elif kind == "date":
+        ok = is_date(value)
+    elif kind == "decimal":
+        ok = decimal(value) is not None
+    elif kind == "int":
+        ok = type(value) is int and int(rest[0]) <= value <= int(rest[1])
+    elif kind == "bool":
+        ok = type(value) is bool
+    elif kind == "zone":
+        ok = is_zone(value)
+    elif kind == "id":
+        ok = is_id(value)
+    elif kind in ("member", "material", "ref"):
+        ok = isinstance(value, str) and 0 < len(value) <= 128 and value.isprintable()
+        need(ok, path)
+        if kind == "ref":
+            found.records.append(rest[0] + ":" + value)
+        else:
+            (found.members if kind == "member" else found.materials).append(value)
+    elif kind in ("refs", "materials"):
+        ok = (type(value) is list and len(value) <= 200 and all(isinstance(item, str) for item in value)
+              and len(set(value)) == len(value))
+        need(ok, path)
+        if kind == "refs":
+            found.records += [rest[0] + ":" + item for item in value]
+        else:
+            found.materials += value
+    elif kind == "object":
+        _check_object(value, _TABLE["objects"][rest[0]], path + ".", found)
+        _relations(rest[0], value, path + ".")
+        if rest[0] == "target":
+            found.records.append(value["type"] + ":" + value["id"])
+        ok = True
+    elif kind == "objects":
+        need(type(value) is list and len(value) <= int(rest[1]), path)
+        for item in value:
+            _check_object(item, _TABLE["objects"][rest[0]], path + ".", found)
+        ok = True
+    else:
+        ok = False
+    need(ok, path)
+
+
+def _relations(kind, data, path=""):
+    if kind == "period":
+        need(data["n"] <= PERIODS[data["type"]], path + "n")
+    elif kind == "position":
+        kinds = [key for key in ("section", "page", "ms") if key in data]
+        need(len(kinds) == 1 or kinds == ["section", "ms"], path + "section")
+        need(("section" in data) == ("paragraph" in data), path + "paragraph")
+        if "through" in data:
+            need("paragraph" in data and data["through"] >= data["paragraph"], path + "through")
+        need(("start" in data) == ("end" in data), path + "end")
+        if "start" in data:
+            need(data["start"] < data["end"] and "through" not in data, path + "end")
+    elif kind == "condition":
+        rule = set(data.get("rule", {}))
+        if data["kind"] == "metric":
+            need(rule == {"metric", "op", "threshold", "periods", "period"}, path + "rule")
+        elif data["kind"] == "count":
+            need(rule in ({"needed"}, {"needed", "unit"}), path + "rule")
+        else:
+            need("rule" not in data, path + "rule")
+        if data.get("met"):
+            need("metReason" in data, path + "metReason")
+    elif kind == "observation":
+        need(("value" in data) != ("missing" in data), path + "value")
+        need((data["kind"] == "scenario") == ("scenario" in data), path + "scenario")
+    elif kind == "task":
+        need(data["state"] == "open" or "closing" in data, path + "closing")
+    elif kind == "decision":
+        need((data["kind"] == "diary") == ("action" in data), path + "action")
+        need((data["kind"] == "resolution") == ("conclusion" in data), path + "conclusion")
+        need((data["kind"] in ("correction", "outcome")) == ("about" in data), path + "about")
+        if data.get("conclusion") == "diligence":
+            need(data.get("tasks"), path + "tasks")
+
+
+def valid_project(data):
+    _check_object(data, _TABLE["project"], "", References())
+
+
+def validate(kind, data):
+    need(kind in RECORD_TYPES, "type")
+    found = References()
+    _check_object(data, _TABLE["types"][kind], "", found)
+    _relations(kind, data)
+    return found
+
+
+# Texts and time
+
+def clean(text):
+    return normalized(text).replace(SEPARATOR, "").replace("\0", "")
+
+
+def freeze(body, summary=""):
+    body, summary = clean(body), clean(summary)
+    return body + SEPARATOR + summary if summary else body
+
+
+def paragraphs(frozen, section):
+    body, _, summary = frozen.partition(SEPARATOR)
+    return [item for item in re.split(r"\n[ \t]*\n+", summary if section == "summary" else body) if has_text(item)]
+
+
+def quote(frozen, position):
+    """Returns None outside the text. A similar passage is never used instead."""
+    if "page" in position:
+        pages = frozen.partition(SEPARATOR)[0].split("\f")
+        if position["page"] > len(pages):
+            return None
+        text = pages[position["page"] - 1]
+    elif "paragraph" in position:
+        blocks = paragraphs(frozen, position.get("section"))
+        first, last = position["paragraph"], position.get("through")
+        if first >= len(blocks) or last is not None and not first <= last < len(blocks):
+            return None
+        if last is not None:
+            return "\n\n".join(blocks[first:last + 1])
+        text = blocks[first]
+    elif "ms" in position:
+        return frozen.partition(SEPARATOR)[0]
+    else:
+        return None
+    if "start" in position:
+        if position["end"] > len(text):
+            return None
+        text = text[position["start"]:position["end"]]
+    return text
+
+
+def day(moment, zone):
+    return datetime.fromtimestamp(moment, ZoneInfo(zone)).strftime("%Y-%m-%d")
+
+
+def period_index(value):
+    if type(value) is not dict or value.get("type") not in PERIODS:
+        return None
+    return value["type"], value["year"] * PERIODS[value["type"]] + value["n"] - 1
+
+
+def period_key(kind, index):
+    year, number = divmod(index, PERIODS[kind])
+    return {"half": f"{year}H{number + 1}", "quarter": f"{year}Q{number + 1}",
+            "month": f"{year}-{number + 1:02d}"}.get(kind, str(year))
+
+
+def canonical_link(raw):
+    """Drops what varies between copies of one link: scheme, case of the host, fragment and tracking tags."""
+    scheme, mark, rest = raw.strip(_EDGE).partition("://")
+    if not mark or scheme.lower() not in ("http", "https"):
+        return ""
+    address, _, query = rest.partition("#")[0].partition("?")
+    host, slash, path = address.partition("/")
+    query = "&".join(item for item in query.split("&") if item and not item.lower().startswith("utm_"))
+    if not host:
+        return ""
+    return host.lower() + (slash + path).rstrip("/") + ("?" + query if query else "")
+
+
+# Project
+
+class Project:
+    """All versions of one project. Materials are plain dicts with id, digest, resource, origin, withdrawn and model."""
+
+    def __init__(self, kind, lead, state="active", zone="UTC", seq=0):
+        self.kind, self.lead, self.state, self.zone, self.seq = kind, lead, state, zone, seq
+        self.history, self.materials, self.latest = defaultdict(list), {}, defaultdict(dict)
+
+    def fork(self):
+        other = copy.copy(self)
+        other.history = defaultdict(list, {key: list(value) for key, value in self.history.items()})
+        other.latest = defaultdict(dict, {key: dict(value) for key, value in self.latest.items()})
+        other.materials = dict(self.materials)
+        return other
+
+    def add(self, record):
+        """Versions arrive in order."""
+        self.history[record["type"], record["id"]].append(record)
+        self.latest[record["type"]][record["id"]] = record
+        self.seq = max(self.seq, record["seq"])
+
+    def versions(self, kind, key):
+        return self.history.get((kind, key), [])
+
+    def record(self, kind, key):
+        found = self.latest[kind].get(key)
+        return found if found and found["data"] is not None else None
+
+    def current(self, kind):
+        """Current records of a type, oldest first. Insertion order follows the first version."""
+        return [item for item in self.latest[kind].values() if item["data"] is not None]
+
+    def everything(self):
+        return [item for kind in self.latest for item in self.current(kind)]
+
+    # Evidence
+
+    def evidence(self, kind, key):
+        found = []
+        for link in self.current("link"):
+            if link["data"]["target"] == {"type": kind, "id": key}:
+                item = self.record("evidence", link["data"]["evidence"])
+                if item:
+                    found.append((link, item))
+        return found
+
+    def available(self, material):
+        return material in self.materials and not self.materials[material]["withdrawn"]
+
+    def readable(self, material):
+        """False when withdrawn, or for a report that cites something withdrawn."""
+        return self.available(material) and not any(
+            report["data"].get("material") == material and not all(map(self.available, report["data"]["materials"]))
+            for report in self.current("report"))
+
+    def locked(self, observation):
+        sources = self.evidence("observation", observation["id"])
+        return bool(sources) and not any(self.readable(item["data"]["material"]) for _, item in sources)
+
+    def subjects(self, condition):
+        import unicodedata
+        found = set()
+        for link, item in self.evidence("condition", condition["id"]):
+            if (link["data"]["relation"] == "supports" and item["data"].get("verdict") == "valid"
+                    and self.readable(item["data"]["material"])):
+                found.add(unicodedata.normalize("NFC", item["data"].get("subject", "").strip(_EDGE)).lower())
+        return sorted(found - {""})
+
+    def sources(self, evidence):
+        """Groups evidence that goes back to the same publication. A group chosen by hand wins."""
+        parent = list(range(len(evidence)))
+
+        def root(index):
+            while parent[index] != index:
+                index = parent[index]
+            return index
+
+        owners = {}
+        for index, item in enumerate(evidence):
+            for key in self._source_keys(item):
+                if key in owners:
+                    parent[root(index)] = root(owners[key])
+                else:
+                    owners[key] = index
+        groups = {}
+        for index, item in enumerate(evidence):
+            groups.setdefault(root(index), []).append(item)
+        return list(groups.values())
+
+    def _source_keys(self, item):
+        if "origin" in item["data"]:
+            return ["origin:" + item["data"]["origin"]]
+        material = self.materials.get(item["data"]["material"])
+        if not material:
+            return ["evidence:" + item["id"]]
+        keys = ["digest:" + material["digest"]]
+        if material["resource"]:
+            keys.append("resource:" + material["resource"])
+        link = canonical_link(material["origin"])
+        return keys + (["link:" + link] if link else [])
+
+    # Conditions
+
+    def evaluate(self, condition):
+        rule = condition["data"].get("rule")
+        if rule is None:
+            return "manual", [], []
+        if condition["data"]["kind"] == "count":
+            subjects = self.subjects(condition)
+            return ("ready" if len(subjects) >= rule["needed"] else "counting"), [], subjects
+        metric = self.record("metric", rule["metric"])
+        if not metric:
+            return "empty", [], []
+        rows = defaultdict(list)
+        for item in self.current("observation"):
+            data = item["data"]
+            if (data["metric"] == rule["metric"] and data["kind"] == "actual" and data["confirmed"]
+                    and data["period"]["type"] == rule["period"]):
+                rows[period_index(data["period"])[1]].append(item)
+        if not rows:
+            return "empty", [], []
+        cursor, window = max(rows), []
+        for index in range(cursor - rule["periods"] + 1, cursor + 1):
+            here = rows.get(index, [])
+            match = next((item for item in here if all(
+                item["data"].get(key, metric["data"][key]) == metric["data"][key] for key in ("scope", "span"))), None)
+            window.append(self._cell(period_key(rule["period"], index), match, here, rule))
+        states = [cell["state"] for cell in window]
+        outcome = "untriggered" if "fails" in states else "triggered" if set(states) == {"meets"} else "unverified"
+        return outcome, window, []
+
+    def _cell(self, period, match, others, rule):
+        item = match or (others[0] if others else None)
+        if item is None:
+            return dict(period=period, state="unrecorded", observation="", revision=0, rev=0, value=None)
+        data = item["data"]
+        if match is None:
+            state = "basis"
+        elif self.locked(item):
+            state = "withdrawn"
+        elif "missing" in data:
+            state = data["missing"]
+        else:
+            value, limit = decimal(data["value"]), decimal(rule["threshold"])
+            state = "meets" if {"lt": value < limit, "le": value <= limit, "gt": value > limit,
+                                "ge": value >= limit}[rule["op"]] else "fails"
+        return dict(period=period, state=state, observation=item["id"], rev=item["rev"],
+                    revision=self.last_change("observation", item["id"], VALUE_FIELDS),
+                    value=None if state == "withdrawn" else data.get("value"))
+
+    def last_change(self, kind, key, fields):
+        """The version in which any of these fields last changed. Editing a note is not a new figure."""
+        versions = self.versions(kind, key)
+        last = versions[-1]
+        for older in reversed(versions[:-1]):
+            if any((older["data"] or {}).get(field) != (last["data"] or {}).get(field) for field in fields):
+                break
+            last = older
+        return last["rev"]
+
+    # Writing
+
+    def stage(self, changes, author, members, now, text):
+        """Checks one write and returns the records to store. Leaves the project itself unchanged."""
+        if self.state != "active":
+            raise Refused(409, "archived")
+        need(type(changes) is list and 1 <= len(changes) <= MAX_CHANGES, "changes")
+        for change in changes:
+            need(type(change) is dict and set(change) == {"type", "id", "base", "data"}, "changes")
+            need(change["type"] in RECORD_TYPES, "type")
+            if change["type"] == "signal":
+                raise Refused(400, "system_only")
+            need(is_id(change["id"]) and type(change["base"]) is int and change["base"] >= 0, "id")
+            if change["type"] == "decision" and self.versions("decision", change["id"]):
+                raise Refused(409, "append_only", records=[_key(change)])
+        need(len(set(map(_key, changes))) == len(changes), "changes")
+        stale = [_key(change) for change in changes if change["base"] != self._rev(change["type"], change["id"])]
+        if stale:
+            raise Refused(409, "revision_conflict", records=stale)
+        after, staged, references = self.fork(), [], []
+        for change in changes:
+            if change["data"] is None:
+                need(self.record(change["type"], change["id"]), "data")
+            else:
+                if len(compact(change["data"]).encode("utf-8", "replace")) > MAX_RECORD:
+                    raise Refused(413, "project_limit")
+                references.append(validate(change["type"], change["data"]))
+            record = dict(type=change["type"], id=change["id"], rev=change["base"] + 1, at=now, author=author,
+                          seq=after.seq + 1, data=change["data"])
+            after.add(record)
+            staged.append(record)
+        for found in references:
+            after._verify_references(found, members)
+        for record in staged:
+            after._verify(record, self.record(record["type"], record["id"]), author, text)
+        if len(after.everything()) > MAX_RECORDS:
+            raise Refused(413, "project_limit")
+        for record in staged:
+            if record["type"] == "decision":
+                # `after` holds the same dict, so the stored version carries its snapshot everywhere.
+                record["data"] = dict(record["data"], snapshot=after.snapshot(_key(record)))
+        staged += after._settle(staged, now)
+        return staged + after.refresh_signals(now)
+
+    def _rev(self, kind, key):
+        versions = self.versions(kind, key)
+        return versions[-1]["rev"] if versions else 0
+
+    def _verify_references(self, found, members):
+        for reference in found.records:
+            if not self.record(*reference.split(":", 1)):
+                raise Refused(400, "missing_reference", records=[reference])
+        for material in found.materials:
+            if not self.available(material):
+                raise Refused(400, "missing_reference", records=["material:" + material])
+        need(all(member in members for member in found.members), "owner")
+
+    def _verify(self, record, before, author, text):
+        data, kind = record["data"], record["type"]
+        old = before["data"] if before else None
+        if data is None:
+            users = [_key(other) for other in self.everything() if other["type"] != "signal" and _key(record) in
+                     validate(other["type"], {k: v for k, v in other["data"].items() if k != "snapshot"}).records]
+            if users:
+                raise Refused(409, "still_referenced", records=users)
+            if kind == "option" and old.get("baseline"):
+                self._require_baseline()
+            return
+        lead = author == self.lead
+        if kind == "thesis" and old is not None:
+            if "reason" not in data:
+                raise Refused(400, "reason_required", "reason")
+            if data["status"] != old["status"] and not lead and author != old["owner"]:
+                raise Refused(403, "not_responsible")
+        elif kind == "condition" and data.get("met") and not (old or {}).get("met"):
+            if not lead and author != data["owner"]:
+                raise Refused(403, "not_responsible")
+            opened = [_key(item) for item in self.current("task") if item["data"]["blocking"] and item["data"]["state"] == "open"]
+            if opened:
+                raise Refused(409, "blocking_open", records=opened)
+            if data["kind"] == "count" and len(self.subjects(record)) < data["rule"]["needed"]:
+                raise Refused(409, "evidence_insufficient")
+        elif kind == "metric" and old is not None:
+            if (any(old.get(key) != data.get(key) for key in ("unit", "currency", "scope", "span"))
+                    and any(item["data"]["metric"] == record["id"] for item in self.current("observation"))):
+                raise Refused(409, "metric_in_use", records=[_key(record)])
+        elif kind == "observation":
+            if (old and old["confirmed"] and old["kind"] == "actual" and "correction" not in data
+                    and any(old.get(key) != data.get(key) for key in VALUE_FIELDS)):
+                raise Refused(400, "correction_required", "correction")
+            self._refuse_twins(record, "duplicate_observation", self._observation_identity)
+        elif kind == "evidence":
+            material = self.materials.get(data["material"])
+            body = text(material) if material and self.readable(data["material"]) else None
+            if body is None:
+                raise Refused(400, "missing_reference", "material")
+            need(quote(body, data["position"]) is not None, "position")
+            if "verdict" in data and data["verdict"] != (old or {}).get("verdict"):
+                owners = [self.record("condition", link["data"]["target"]["id"])["data"]["owner"] for link in self.current("link")
+                          if link["data"]["evidence"] == record["id"] and link["data"]["target"]["type"] == "condition"
+                          and self.record("condition", link["data"]["target"]["id"])]
+                if not lead and author not in owners:
+                    raise Refused(403, "not_responsible")
+        elif kind == "link":
+            self._refuse_twins(record, "duplicate_link", lambda value: (value["evidence"], value["target"]))
+        elif kind == "option":
+            if (old or {}).get("baseline") and not data.get("baseline"):
+                self._require_baseline()
+        elif kind == "decision":
+            need(data["kind"] != "resolution" or self.kind == "enterprise", "kind")
+            need(data["kind"] != "diary" or self.kind != "enterprise", "kind")
+            if data.get("conclusion") == "approved" and self.blocking():
+                raise Refused(409, "blocking_open", records=map(_key, self.blocking()))
+        elif kind == "suggestion":
+            material = self.materials.get(data["material"])
+            body = text(material) if material and self.readable(data["material"]) else None
+            need(body is not None and quote(body, data["position"]) is not None, "position")
+
+    def _refuse_twins(self, record, reason, identity):
+        mine = identity(record["data"])
+        twins = [_key(item) for item in self.current(record["type"]) if item["id"] != record["id"] and identity(item["data"]) == mine]
+        if twins:
+            raise Refused(409, reason, records=twins)
+
+    def _observation_identity(self, data):
+        metric = self.record("metric", data["metric"])["data"]
+        period = data["period"]
+        return (data["metric"], period["type"], period["year"], period["n"], data["kind"], data.get("scenario"),
+                data.get("scope", metric["scope"]), data.get("span", metric["span"]))
+
+    def _require_baseline(self):
+        if self.kind == "enterprise" and not any(item["data"].get("baseline") for item in self.current("option")):
+            raise Refused(409, "baseline_required")
+
+    def blocking(self):
+        """Open items that keep a resolution from being a plain approval."""
+        return ([item for item in self.current("task") if item["data"]["blocking"] and item["data"]["state"] == "open"]
+                + [item for item in self.current("condition") if item["data"].get("blocking") and not item["data"].get("met")])
+
+    def snapshot(self, excluding):
+        records = sorted((item for item in self.everything() if _key(item) != excluding), key=_key)
+        return {"records": [[item["type"], item["id"], item["rev"]] for item in records],
+                "materials": [[key, item["digest"]] for key, item in sorted(self.materials.items()) if not item["withdrawn"]]}
+
+    # Signals
+
+    def _settle(self, staged, now):
+        """Saving a judgement or decision that names a signal, or confirming its condition, settles the reminder."""
+        handled = {item["data"]["signal"] for item in staged if item["type"] in ("thesis", "decision")
+                   and item["data"] and "signal" in item["data"]}
+        met = {item["id"] for item in staged if item["type"] == "condition" and item["data"] and item["data"].get("met")}
+        handled |= {item["id"] for item in self.open_signals() if item["data"]["condition"] in met}
+        found = [self.record("signal", key) for key in sorted(handled)]
+        return [self._restate(item, "resolved", now) for item in found if item["data"]["standing"] == "current"]
+
+    def open_signals(self):
+        return [item for item in self.current("signal") if item["data"]["standing"] == "current"]
+
+    def _restate(self, signal, standing, now):
+        record = dict(type="signal", id=signal["id"], rev=signal["rev"] + 1, at=now, author="system", seq=self.seq + 1,
+                      data=dict(signal["data"], standing=standing))
+        self.add(record)
+        return record
+
+    def refresh_signals(self, now):
+        """Evaluates every condition against the current records and returns what changed."""
+        produced, known = [], defaultdict(list)
+        for item in self.current("signal"):
+            known[item["data"]["condition"]].append(item)
+        for condition in self.current("condition"):
+            signals = known.pop(condition["id"], [])
+            opened = [item for item in signals if item["data"]["standing"] == "current"]
+            outcome, window, subjects = self.evaluate(condition)
+            rule_rev = self.last_change("condition", condition["id"], ("kind", "rule"))
+            periods = [cell["period"] for cell in window]
+            if condition["data"].get("met") or outcome not in ("unverified", "triggered", "ready"):
+                for item in opened:
+                    if outcome in ("empty", "counting") or item["data"]["ruleRev"] != rule_rev or item["data"]["periods"] == periods:
+                        produced.append(self._restate(item, "withdrawn", now))
+                continue
+            parts = [cell["period"] + "=" + (f"{cell['observation']}@{cell['revision']}" if cell["observation"] else "-")
+                     + ("!" if cell["state"] == "withdrawn" else "") for cell in window]
+            key = "s-" + digest("|".join([condition["id"], str(rule_rev), outcome, *parts, *subjects]))[:24]
+            produced += [self._restate(item, "superseded", now) for item in opened if item["id"] != key]
+            earlier = self.record("signal", key)
+            if earlier:
+                # The same figures again. Remind only if this reminder lapsed without being handled.
+                if earlier["data"]["standing"] in ("superseded", "withdrawn"):
+                    produced.append(self._restate(earlier, "current", now))
+                continue
+            # Losing a source is not a correction by the company.
+            corrected = all(cell["state"] != "withdrawn" for cell in window) and any(
+                item["data"]["result"] == "triggered" and item["data"]["ruleRev"] == rule_rev
+                and item["data"]["periods"] == periods for item in signals)
+            cells = []
+            for cell in window:
+                entry = dict(period=cell["period"], state=cell["state"])
+                if cell["observation"]:
+                    entry.update(observation=cell["observation"], rev=cell["rev"])
+                if cell["value"] is not None:
+                    entry["value"] = cell["value"]
+                cells.append(entry)
+            record = dict(type="signal", id=key, rev=1, at=now, author="system", seq=self.seq + 1, data=dict(
+                condition=condition["id"], ruleRev=rule_rev, result=outcome, periods=periods, window=cells,
+                subjects=subjects, corrected=corrected, standing="current"))
+            self.add(record)
+            produced.append(record)
+        for items in known.values():
+            for item in sorted(items, key=lambda value: value["id"]):
+                if item["data"]["standing"] == "current":
+                    produced.append(self._restate(item, "withdrawn", now))
+        return produced
+
+    # Due items
+
+    def due(self, today):
+        """Computed on read, so nothing is missed while no client was running."""
+        found = []
+
+        def add(item, field):
+            if item["data"].get(field, "9999") <= today:
+                found.append(dict(record=item, date=item["data"][field], key=f"due:{_key(item)}:{item['data'][field]}"))
+
+        for item in self.current("thesis"):
+            if item["data"]["status"] not in ("refuted", "retired"):
+                add(item, "nextReview")
+        for item in self.current("task"):
+            if item["data"]["state"] == "open":
+                add(item, "due")
+        for item in self.current("event"):
+            if item["data"]["status"] in ("expected", "confirmed", "postponed"):
+                add(item, "date")
+        reviewed = {item["data"].get("about") for item in self.current("decision")}
+        for item in self.current("decision"):
+            if item["id"] not in reviewed:
+                add(item, "nextReview")
+        return sorted(found, key=lambda item: (item["date"], item["key"]))
+
+
+def _key(record):
+    return record["type"] + ":" + record["id"]

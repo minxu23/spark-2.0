@@ -20,7 +20,7 @@ enum InvestmentLabel {
                    "retired": "不再适用", "expected": "预计", "confirmed": "已确认", "postponed": "已推迟", "cancelled": "已取消", "occurred": "已发生"],
         "kind": ["metric": "指标条件", "count": "计数条件", "manual": "人工条件", "actual": "实际", "forecast": "预测", "scenario": "情景",
                  "diary": "投资日记", "resolution": "决议", "correction": "更正", "outcome": "后来的结果",
-                 "securities": "证券研究", "enterprise": "企业投资",
+                 "security": "证券研究", "enterprise": "企业投资",
                  "document": "文稿", "transcript": "文字记录", "pdf": "PDF"],
         "purpose": ["refute": "推翻判断", "review": "提醒复核", "prerequisite": "前提条件"],
         "scope": ["consolidated": "合并", "parent": "母公司", "segment": "分部", "entity": "单体"],

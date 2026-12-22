@@ -361,7 +361,7 @@ struct InvestmentInfoForm: View {
     /// Nil when a project is being created.
     let entry: InvestmentStore.Entry?
     let done: (String) -> Void
-    @State private var kind = "securities"
+    @State private var kind = "security"
     @State private var data: InvestmentValue = .null
     @State private var subject: InvestmentValue = .object([:])
     @State private var base = 0
@@ -381,7 +381,7 @@ struct InvestmentInfoForm: View {
         InvestmentFrame(entry == nil ? "新建研究项目" : "项目信息", error: error) {
             if entry == nil {
                 Picker("类型", selection: $kind) {
-                    ForEach(["securities", "enterprise"], id: \.self) { Text(InvestmentLabel.value("kind", $0)).tag($0) }
+                    ForEach(["security", "enterprise"], id: \.self) { Text(InvestmentLabel.value("kind", $0)).tag($0) }
                 }.secondaryPicker().pickerStyle(.segmented)
                 if kind == "enterprise" { Text("会自动加入一条「维持现状或暂缓」的方案，用来和其他方案对照。").font(.caption).foregroundStyle(Theme.muted) }
             }
@@ -392,7 +392,7 @@ struct InvestmentInfoForm: View {
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("要回答的问题")
             }
             line(kind == "enterprise" ? "投资对象" : "公司或证券", detail("name"))
-            if kind == "securities" {
+            if kind == "security" {
                 HStack { line("市场", detail("market")); line("代码", detail("code")); line("币种", detail("currency")) }
             }
             Picker("复核周期", selection: Binding(get: { data.text("cycle") }, set: { data = data.setting("cycle", .text($0)) })) {

@@ -5,7 +5,7 @@ import Testing
 @testable import SparkMac
 
 struct InvestmentFilesTests {
-    static let info = InvestmentInfo(kind: "securities", lead: "local", seq: 1, data: [
+    static let info = InvestmentInfo(kind: "security", lead: "local", seq: 1, data: [
         "name": "云川半导体", "question": "新品能否改善毛利率", "timezone": "Asia/Shanghai"
     ])
 
