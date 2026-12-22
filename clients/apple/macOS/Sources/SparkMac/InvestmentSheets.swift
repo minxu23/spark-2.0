@@ -66,7 +66,7 @@ struct InvestmentFrame<Content: View, Actions: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader).padding(.bottom, 14)
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) { content }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 12)
+                VStack(alignment: .leading, spacing: 14) { content }.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 2).padding(.trailing, 12)
             }
             if !error.isEmpty { Text(error).foregroundStyle(Theme.gold).textSelection(.enabled).padding(.top, 10) }
             HStack {
@@ -284,7 +284,7 @@ private struct InvestmentReviewSheet: View {
                 }
                 VStack(alignment: .leading, spacing: 5) {
                     Text(target == Self.met ? "确认的依据" : "理由").font(.system(size: 12, weight: .medium))
-                    TextEditor(text: $reason).font(.system(size: 13)).frame(minHeight: 70, maxHeight: 120).padding(4)
+                    TextEditor(text: $reason).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 70, maxHeight: 120).padding(4)
                         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("理由")
                     if bases[target] != nil { Text("保留原判断也要写明理由。").font(.caption).foregroundStyle(Theme.muted) }
                 }
@@ -490,7 +490,7 @@ struct InvestmentInfoForm: View {
             line("名称", text("name"))
             VStack(alignment: .leading, spacing: 5) {
                 Text("要回答的问题").font(.system(size: 12, weight: .medium))
-                TextEditor(text: text("question")).font(.system(size: 13)).frame(minHeight: 54, maxHeight: 100).padding(4)
+                TextEditor(text: text("question")).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 54, maxHeight: 100).padding(4)
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("要回答的问题")
                 if let template { Text("例如：" + template.aim).font(.caption).foregroundStyle(Theme.muted) }
             }
@@ -515,7 +515,7 @@ struct InvestmentInfoForm: View {
                 Text("目前只有 SEC。查询只含公司编号和科目名称，每次都会在计划里列出，由你批准。").font(.caption).foregroundStyle(Theme.muted)
                 VStack(alignment: .leading, spacing: 5) {
                     Text("保密词").font(.system(size: 12, weight: .medium)).accessibilityHidden(true)
-                    TextEditor(text: $secrets).font(.system(size: 13)).frame(minHeight: 44, maxHeight: 90).padding(4)
+                    TextEditor(text: $secrets).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 44, maxHeight: 90).padding(4)
                         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("保密词")
                     Text("每行一个，例如项目代号、未公开的交易对方。外部查询里出现这些词就不会发出。").font(.caption).foregroundStyle(Theme.muted)
                 }
@@ -735,7 +735,7 @@ private struct InvestmentManualForm: View {
             }
             InvestmentLabelled("发布日期") { InvestmentDateField(label: "发布日期", value: $published) }
             InvestmentLabelled("摘录的文字") {
-                TextEditor(text: $text).font(.system(size: 13)).frame(minHeight: 160).padding(4)
+                TextEditor(text: $text).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 160).padding(4)
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("摘录的文字")
             }
             Text("粘贴或输入原文里的文字。材料会标明「尚未核对原文」。").font(.caption).foregroundStyle(Theme.muted)

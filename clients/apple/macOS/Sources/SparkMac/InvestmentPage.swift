@@ -454,7 +454,7 @@ struct InvestmentSourceLink: View {
     var body: some View {
         let material = context.project.materials[evidence.text("material")]
         if let material, context.project.isReadable(material.id) {
-            Button(material.title) { context.present(.quote(evidence)) }.buttonStyle(.link).lineLimit(1).help("查看放入时的原文")
+            Button(material.title) { context.present(.quote(evidence)) }.buttonStyle(.link).foregroundStyle(Theme.accent).lineLimit(1).help("查看放入时的原文")
         } else { Text(material == nil ? InvestmentLabel.unseen : "材料已撤回").foregroundStyle(Theme.muted) }
     }
 }

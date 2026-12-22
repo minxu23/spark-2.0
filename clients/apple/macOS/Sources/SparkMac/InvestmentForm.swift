@@ -184,7 +184,7 @@ struct InvestmentFields: View {
             TextField(field.label, text: text(field.key), prompt: Text("")).textFieldStyle(.roundedBorder).labelsHidden()
                 .accessibilityLabel(field.label)
         case .text:
-            TextEditor(text: text(field.key)).font(.system(size: 13)).frame(minHeight: 54, maxHeight: 110).padding(4)
+            TextEditor(text: text(field.key)).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 54, maxHeight: 110).padding(4)
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel(field.label)
         case .choice:
             Picker(field.label, selection: text(field.key)) {

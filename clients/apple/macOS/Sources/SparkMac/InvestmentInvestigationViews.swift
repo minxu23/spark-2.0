@@ -178,7 +178,7 @@ struct InvestmentPlanSheet: View {
             let external = steps.contains { $0.kind != "materials" }
             InvestmentFrame(record == nil ? "新建调查" : "编辑调查计划", width: 720, error: error) {
                 InvestmentLabelled("要调查的问题") {
-                    TextEditor(text: $question).font(.system(size: 13)).frame(minHeight: 48, maxHeight: 90).padding(4)
+                    TextEditor(text: $question).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 48, maxHeight: 90).padding(4)
                         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("要调查的问题")
                 }
                 Text("使用的模型　" + target.description).fontWeight(.medium)

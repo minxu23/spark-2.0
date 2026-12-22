@@ -87,7 +87,7 @@ struct InvestmentListSheet: View {
         let list = InvestmentStarters.companies(in: text), companies = list.found, open = companies.filter(wanted)
         InvestmentFrame("批量新建研究项目", width: 640, error: error) {
             Text("每行一家公司：名称，代码，市场，币种。后三项可以不填。也可以从表格里复制后粘贴。").foregroundStyle(Theme.muted)
-            TextEditor(text: $text).font(.system(size: 13, design: .monospaced)).frame(minHeight: 110, maxHeight: 180).padding(4)
+            TextEditor(text: $text).font(.system(size: 13, design: .monospaced)).scrollContentBackground(.hidden).frame(minHeight: 110, maxHeight: 180).padding(4)
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("公司名单").disabled(work != nil)
             Text("例如：贵州茅台，600519，A股").font(.caption).foregroundStyle(Theme.muted)
             if store.places.count > 1 {

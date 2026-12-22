@@ -62,7 +62,7 @@ private struct InvestmentRoundView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(materials, id: \.self) { id in
                             if let material = project.materials[id], material.available {
-                                Button(material.title) { context.present(.material(material)) }.buttonStyle(.link).lineLimit(1)
+                                Button(material.title) { context.present(.material(material)) }.buttonStyle(.link).foregroundStyle(Theme.accent).lineLimit(1)
                             } else { Text(project.materials[id].map { $0.title + "（已撤回）" } ?? InvestmentLabel.unseen).foregroundStyle(Theme.muted) }
                         }
                     }
@@ -217,7 +217,7 @@ struct InvestmentRoundForm: View {
         InvestmentFrame("发起独立评审", width: 600, error: error) {
             Text("问题、材料、评审人和截止日期在发起后不能修改，只能取消重来。").foregroundStyle(Theme.muted)
             InvestmentLabelled("请大家回答的问题") {
-                TextEditor(text: $question).font(.system(size: 13)).frame(minHeight: 60).padding(4)
+                TextEditor(text: $question).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 60).padding(4)
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("请大家回答的问题")
             }
             InvestmentLabelled("评审人和角色") {
@@ -353,7 +353,7 @@ struct InvestmentOpinionForm: View {
                                 Spacer()
                                 if rows.count > 1 { Button("去掉") { rows.removeAll { $0.id == row.id } }.buttonStyle(.link).foregroundStyle(Theme.accent) }
                             }
-                            TextEditor(text: $row.text).font(.system(size: 13)).frame(minHeight: 54).padding(4)
+                            TextEditor(text: $row.text).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 54).padding(4)
                                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel(InvestmentLabel.value("point", row.kind))
                             InvestmentEvidencePicker(project: entry.project, chosen: $row.evidence)
                         }.padding(12).background(Theme.soft, in: .rect(cornerRadius: 8))
@@ -423,7 +423,7 @@ struct InvestmentReplyForm: View {
                     }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 }
                 InvestmentLabelled("说明") {
-                    TextEditor(text: $text).font(.system(size: 13)).frame(minHeight: 70).padding(4)
+                    TextEditor(text: $text).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 70).padding(4)
                         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("说明")
                 }
                 InvestmentEvidencePicker(project: entry.project, chosen: $evidence)
