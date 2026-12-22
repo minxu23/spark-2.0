@@ -306,9 +306,10 @@ extension InvestmentProject {
         return result.filter { $0.date > day }.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
     }
 
-    /// The strictest permission among the materials decides.
+    /// The strictest permission among the materials decides. A report is no freer than what it was made from.
     public func processing(_ ids: [String]) -> InvestmentMaterial.Processing {
-        let levels = ids.map { isReadable($0) ? materials[$0]?.model ?? .none : .none }
+        let cited = current("report").filter { ids.contains($0.text("material")) }.flatMap { $0.data?.strings("materials") ?? [] }
+        let levels = (ids + cited).map { isReadable($0) ? materials[$0]?.model ?? .none : .none }
         return levels.contains(.none) ? .none : levels.contains(.local) ? .local : levels.isEmpty ? .none : .external
     }
 }

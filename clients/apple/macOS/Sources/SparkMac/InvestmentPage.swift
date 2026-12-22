@@ -4,7 +4,7 @@ import SwiftUI
 enum InvestmentSheet: Identifiable {
     case form(InvestmentForm.Request), quote(InvestmentRecord), material(InvestmentMaterial), review(InvestmentRecord)
     case history(String, String), snapshot(InvestmentRecord), info, manual, permission(InvestmentMaterial), withdraw(InvestmentMaterial)
-    case members, track(InvestmentTrack?), export
+    case members, track(InvestmentTrack?), export, suggest
 
     var id: String {
         switch self {
@@ -21,6 +21,7 @@ enum InvestmentSheet: Identifiable {
         case .members: "members"
         case .track(let item): "track" + (item?.source ?? "")
         case .export: "export"
+        case .suggest: "suggest"
         }
     }
 }
@@ -601,6 +602,7 @@ private struct InvestmentJudgement: View {
                 InvestmentHeading("尚未关联的证据")
                 ForEach(loose) { InvestmentEvidenceRow(context: context, evidence: $0, relation: nil) }
             }
+            InvestmentSuggestions(context: context)
             InvestmentMaterials(context: context)
         }
     }

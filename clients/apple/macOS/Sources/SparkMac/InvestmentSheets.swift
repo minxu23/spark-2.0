@@ -24,6 +24,7 @@ struct InvestmentSheetView: View {
             case .members: InvestmentMembersForm(store: store, entry: entry)
             case .track(let track): InvestmentTrackForm(store: store, entry: entry, track: track)
             case .export: InvestmentExportSheet(store: store, entry: entry)
+            case .suggest: InvestmentSuggestSheet(workspace: workspace, project: project)
             }
         } else { InvestmentFrame("项目不可用") { Text(project.contains("/") ? "你已不在这个项目里，或者项目已被移除。" : "项目文件已被移动或删除。") } }
     }
