@@ -11,7 +11,7 @@ globalThis.createInvestment = host => {
   const words = {
     status: { pending: "待验证", partial: "部分支持", supported: "获得支持", challenged: "受到挑战", refuted: "已证伪", retired: "不再适用" },
     eventStatus: { expected: "预计", confirmed: "已确认", postponed: "已推迟", cancelled: "已取消", occurred: "已发生" },
-    project: { security: "个人研究", enterprise: "投资决策" },
+    project: { security: "个人研究", enterprise: "投资建议" },
     condition: { metric: "指标条件", count: "计数条件", manual: "人工条件" },
     observation: { actual: "实际", forecast: "预测", scenario: "情景" },
     decision: { diary: "投资日记", resolution: "决议", correction: "更正", outcome: "后来的结果" },
@@ -925,7 +925,7 @@ globalThis.createInvestment = host => {
       <label>研究类型<input name="topic" list="inv-topics" value="${esc(data.topic)}" maxlength="40" autocomplete="off" placeholder="从列表选择，或自己填写"></label>
       <datalist id="inv-topics">${topics.map(name => `<option value="${name}"></option>`).join("")}</datalist>
       ${existing ? "" : `<label>用途${select("kind", Object.entries(words.project), "security")}</label>
-        <small>个人研究写投资日记。投资决策比较几个方案，最后录入决议。${cloud ? "项目只有你能看到。" : "个人研究只有你能看到。投资决策可以再邀请参与人。团队所有者在界面里看不到你的项目，但能接触服务器磁盘。"}</small>`}
+        <small>个人研究写投资日记。投资建议比较几个方案，最后录入决议。${cloud ? "项目只有你能看到。" : "个人研究只有你能看到。投资建议可以再邀请参与人。团队所有者在界面里看不到你的项目，但能接触服务器磁盘。"}</small>`}
       <label>名称<input name="name" value="${esc(data.name)}" required maxlength="120" autocomplete="off"></label>
       <label>研究问题<textarea name="question" rows="2" maxlength="1000">${esc(data.question)}</textarea></label>
       ${existing ? "" : '<div id="inv-picks"></div>'}
