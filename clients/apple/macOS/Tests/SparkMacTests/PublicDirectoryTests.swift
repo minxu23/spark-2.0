@@ -615,4 +615,112 @@ struct PublicDirectoryTests {
             .write(to: folder.appendingPathComponent("\(scene)-\(Int(width)).png"))
         #expect(await stub.names() == expected)
     }
+
+    /// Works through the real controls, from choosing a document to the confirmed post.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_SNAPSHOT_DIR"] != nil), arguments: [340.0, 500.0])
+    func recommendsThroughTheVisibleControls(width: Double) async throws {
+        let target = try #require(ProcessInfo.processInfo.environment["SPARK_SNAPSHOT_DIR"])
+        let folder = URL(fileURLWithPath: target).appendingPathComponent("PublicDirectory", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let long = String(repeating: "合成正文，用来检查较长的公开副本能否完整核对。", count: 200)
+        let stub = PublicStub(["capabilities": [.json(capabilities())],
+                               "search": [.json(#"{"items":[{"id":"b","title":"合成剪藏","rev":4,"owner":"m","archived":false}],"next":null}"#)],
+                               "publication_prepare": [.json(prepared.replacingOccurrences(of: "正文第一段。", with: long))],
+                               "publication_publish": [.json(published)], "publication_history": [.json(page([published]))]])
+        let link = try link(stub)
+        let workspace = Workspace(local: LocalLibrary(location: try LibraryLocation(WorkflowTests().root()), articles: [], skipped: 0),
+                                  defaults: try #require(UserDefaults(suiteName: "SparkPublicDirectory-\(UUID())")))
+        workspace.services = [link]
+        _ = NSApplication.shared
+        let size = CGSize(width: width, height: 510)
+        let host = NSHostingView(rootView: PublicationHistoryView(workspace: workspace, title: "推荐我的剪藏",
+                                                                  initialService: link.connectionSession, start: .recommend)
+            .environment(ReaderPreferences(defaults: nil))
+            .environment(\.publicSnapshotIdentifiers, true)
+            .frame(width: size.width, height: size.height))
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+
+        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        /// SwiftUI omits accessibility nodes inside a scroll document here, so click the laid-out control.
+        func press(_ marker: String) async throws {
+            for _ in 0..<100 {
+                host.layoutSubtreeIfNeeded()
+                let anchor = views(host).compactMap { $0 as? PublicSceneAnchorView }.first { $0.identifier?.rawValue == marker }
+                if let anchor, anchor.isEnabled {
+                    anchor.scrollToVisible(anchor.bounds)
+                    try await Task.sleep(for: .milliseconds(100))
+                    let area = anchor.convert(anchor.bounds, to: nil)
+                    let point = CGPoint(x: min(area.midX, area.minX + 10), y: area.midY)
+                    try #require(host.bounds.contains(host.convert(point, from: nil)), "控件不在可见范围内")
+                    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                        window.sendEvent(try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                            eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)))
+                    }
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            Issue.record("找不到可用控件 \(marker)")
+            throw CancellationError()
+        }
+        func capture(_ name: String, bottom: Bool = false) async throws {
+            try await Task.sleep(for: .milliseconds(300))
+            if bottom, let document = views(host).compactMap({ $0 as? NSScrollView }).first?.documentView {
+                document.scroll(CGPoint(x: 0, y: document.isFlipped ? document.bounds.height : 0))
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            try #require(image.representation(using: .png, properties: [:]))
+                .write(to: folder.appendingPathComponent("\(name)-\(Int(width)).png"))
+        }
+
+        try await press("public.recommend.choose.b")
+        for _ in 0..<100 where !views(host).contains(where: { ($0 as? NSTextField)?.placeholderString == "公开昵称" }) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await capture("editor")
+        let field = try #require(views(host).compactMap { $0 as? NSTextField }.first { $0.placeholderString == "公开昵称" })
+        window.makeFirstResponder(field)
+        try #require(field.currentEditor() as? NSTextView).insertText("合成读者", replacementRange: NSRange(location: 0, length: 0))
+        window.makeFirstResponder(nil)
+        try await capture("editor-bottom", bottom: true)
+        try await press("public.history.rights")
+        try await press("public.history.preview")
+        try await capture("preview")
+        try await capture("preview-bottom", bottom: true)
+        #expect(await stub.names() == ["search", "publication_prepare"])
+        try await press("public.history.confirmPublish")
+        for _ in 0..<100 where await !stub.names().contains("publication_history") { try await Task.sleep(for: .milliseconds(50)) }
+        let body = try #require(try await stub.bodies("publication_publish").first)
+        #expect(body["text"] as? String == long && body["nickname"] as? String == "合成读者")
+        #expect(body["source"] as? NSDictionary == ["id": "b", "rev": 4])
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_SNAPSHOT_DIR"] != nil))
+    func capturesSuggestionForm() async throws {
+        let target = try #require(ProcessInfo.processInfo.environment["SPARK_SNAPSHOT_DIR"])
+        let folder = URL(fileURLWithPath: target).appendingPathComponent("PublicDirectory", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let model = PublicDirectoryModel()
+        let link = try link(PublicStub([:]))
+        model.form = PublicSourceForm(mode: .suggest, name: "合成来源", url: "http://example.com")
+        model.submit(link)
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: PublicSourceFormSheet(model: model, link: link))
+        host.appearance = NSAppearance(named: .aqua)
+        host.frame = CGRect(origin: .zero, size: host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: image)
+        try #require(image.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent("suggest.png"))
+        #expect(model.formError.contains("https://"))
+    }
 }

@@ -27,7 +27,8 @@ struct PublicationHistoryView: View {
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("public.sheet.back")
             }
-            Text("本人历史包含当前 Cloud 服务的发布记录，以及已迁移的 Spark 1.0 历史快照。快照仅本人可见。")
+            Text(start == .mine ? "本人历史包含当前 Cloud 服务的发布记录，以及已迁移的 Spark 1.0 历史快照。快照仅本人可见。"
+                 : "公开后，这台 Cloud 的所有成员都能看到正文和公开昵称。")
                 .font(.callout)
                 .foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -397,7 +398,7 @@ private struct PublicationServiceHistory: View {
                             Button("选择") { prepare(document) }
                                 .disabled(busy)
                                 .accessibilityLabel(Text(verbatim: "选择 " + document.title))
-                                .accessibilityIdentifier("public.recommend.choose." + document.id)
+                                .publicSceneIdentifier("public.recommend.choose." + document.id, label: document.title)
                         }
                         .padding(.vertical, 8)
                         Divider()
@@ -427,7 +428,7 @@ private struct PublicationServiceHistory: View {
                 Button(composer.attempted ? "再次确认公开发布" : "确认公开发布") { publish() }
                     .buttonStyle(.borderedProminent)
                     .disabled(busy || !link.info.canPublish)
-                    .accessibilityIdentifier("public.history.confirmPublish")
+                    .publicSceneIdentifier("public.history.confirmPublish", label: "确认公开发布")
                 if !composer.attempted {
                     Button("返回编辑") { composer.edit() }
                 }
@@ -465,6 +466,7 @@ private struct PublicationServiceHistory: View {
                     .background(Theme.sidebar, in: .rect(cornerRadius: 6))
                     .accessibilityLabel("正文")
                 Toggle("我拥有公开发布这段内容的权利", isOn: $composer.draft.confirmsRights)
+                    .publicSceneIdentifier("public.history.rights", label: "我拥有公开发布这段内容的权利")
                 if composer.draft.confirmsRights && composer.draft.invalidFields {
                     Text("请填写三项内容。标题最多 256 字，公开昵称最多 64 字，正文最多 50,000 字。标题和昵称需为单行。")
                         .font(.callout).foregroundStyle(Theme.muted)
@@ -474,7 +476,7 @@ private struct PublicationServiceHistory: View {
                     composer.showPreview()
                 }
                     .disabled(!composer.draft.canPreview || !link.info.canPublish)
-                    .accessibilityIdentifier("public.history.preview")
+                    .publicSceneIdentifier("public.history.preview", label: "预览内容与受众")
             }
         }
         .fixedSize(horizontal: false, vertical: true)

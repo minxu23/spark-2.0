@@ -210,7 +210,7 @@ struct PublicDirectoryView: View {
     }
 }
 
-private struct PublicSourceFormSheet: View {
+struct PublicSourceFormSheet: View {
     @Bindable var model: PublicDirectoryModel
     let link: ServiceLink
 
