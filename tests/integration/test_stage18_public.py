@@ -206,6 +206,13 @@ class Stage18(unittest.TestCase):
             self.call("public_suggest", name="n", kind="info", url=f"https://example.com/{i}", note="", confirm=True)
         self.reject(429, "suggestion_limit", "public_suggest", name="n", kind="info", url=FEED, note="", confirm=True)
 
+    def test_sources_that_cannot_be_read(self):
+        dead = dict(name="n", kind="info", url="https://skyfall.dev/rss.xml")
+        self.reject(409, "source_unreadable", "public_source_save", self.owner, about="", **dead)
+        self.reject(409, "source_unreadable", "public_suggest", note="", confirm=True, **dead)
+        self.call("public_source_save", self.owner, name="n", kind="info", url="https://www.fastcompany.com/rss", about="")
+        self.assertTrue(self.call("public_sources")["sources"][0]["limited"])
+
     def test_directory_revisions(self):
         key = self.source()
         self.reject(409, "duplicate_source", "public_source_save", self.owner, name="x", kind="info", url=FEED, about="")

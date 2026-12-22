@@ -290,7 +290,10 @@ function disconnect(message = "", error = false) {
   $("token").focus();
 }
 
+const limitedNote = source => source.limited ? "<small>文章常被网站拦截，可能只收到一部分</small>" : "";
+
 function errorText(error) {
+  if (error instanceof APIError && error.message === "source_unreadable") return "这个来源的正文抓不到，暂不支持订阅。";
   const detail = error instanceof APIError && error.message ? `（${error.message}）` : "";
   if (error.status === 400) return `请检查输入或所选范围${detail}。`;
   if (error.status === 404) return `服务未找到记录或接口${detail}。`;
@@ -544,7 +547,7 @@ function renderSources() {
     .map(source => `<article class="row panel source-row">
       <div class="title"><strong>${esc(source.name)}</strong>
       <small>${esc(kindName(source.kind))} · ${esc(source.group || "未分组")} · ${esc(serviceName(inbox.service))} · ${esc(date(source.checked))}</small>
-      <small>${esc(source.url)}</small>
+      <small>${esc(source.url)}</small>${limitedNote(source)}
       ${canSchedule && Number.isInteger(source.automationRevision) ? `<small>${esc(scheduleSummary(source))}</small>` : ""}</div>
       <div class="actions">${button("查看条目", "source-items", source.id)}
       ${button("检查", "check-one", source.id)}${button("编辑", "edit", source.id)}
@@ -1845,7 +1848,7 @@ function renderDirectory() {
   const others = sources.filter(source => !source.followed);
   const row = source => `<article class="row source-row"><div class="title"><strong>${esc(source.name)}</strong>
     <small>${esc(kindName(source.kind))} · ${source.active ? `${esc(date(source.checked))}${source.error ? " · 最近检查失败" : ""}` : "已从目录移除，不再更新"}</small>
-    ${source.about ? `<small>${esc(source.about)}</small>` : ""}<small>${esc(source.url)}</small></div>
+    ${source.about ? `<small>${esc(source.about)}</small>` : ""}<small>${esc(source.url)}</small>${limitedNote(source)}</div>
     <div class="actions">${source.active ? button("查看条目", "public-items", source.id) : ""}
     ${button(source.followed ? "取消关注" : "关注", source.followed ? "public-unfollow" : "public-follow", source.id, source.followed ? "" : "primary")}
     ${canAdminister() && source.active ? button("检查", "public-check", source.id) + button("编辑", "public-edit", source.id) +
@@ -1948,7 +1951,7 @@ function changeDirectory(operation, data, message) {
     notify(typeof message === "function" ? message(receipt) : message);
   }, async error => {
     // Keep the form after a rejected value. Refresh when the record itself changed.
-    if (![404, 409].includes(error.status) || error.message === "duplicate_source") return "";
+    if (![404, 409].includes(error.status) || ["duplicate_source", "source_unreadable"].includes(error.message)) return "";
     if ($("dialog").open) $("dialog").close();
     return readDirectory().then(() => "已重新读取目录。", () => "");
   });
@@ -2701,12 +2704,12 @@ function clipForm() {
 }
 
 function importForm() {
-  modal("批量导入", `<form id="import-form">
+  modal("批量导入", `<form id="source-import-form">
     <label>类别<select name="kind"><option value="info">信息</option><option value="podcast">播客</option></select></label>
     <label>分组<input name="group" maxlength="128"></label>
     <label>订阅地址<textarea name="urls" rows="6" placeholder="每行一个 HTTPS 地址" required></textarea></label>
-    </form>`, button("取消", "close") + '<button class="primary" form="import-form">导入来源</button>');
-  $("import-form").addEventListener("submit", event => {
+    </form>`, button("取消", "close") + '<button class="primary" form="source-import-form">导入来源</button>');
+  $("source-import-form").addEventListener("submit", event => {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
@@ -2725,14 +2728,19 @@ function importForm() {
     }
     run(async () => {
       const remaining = entries.slice();
+      const refused = [];
       for (const entry of entries) {
-        await post("subscription_save", entry);
+        try { await post("subscription_save", entry); }
+        catch (error) {
+          if (!(error instanceof APIError) || error.message !== "source_unreadable") throw error;
+          refused.push(entry.name);
+        }
         remaining.shift();
         form.elements.urls.value = remaining.map(item => item.url).join("\n");
       }
       $("dialog").close();
       await load();
-      notify(`已导入 ${entries.length} 个来源。`);
+      notify(`已导入 ${entries.length - refused.length} 个来源。` + (refused.length ? `${refused.join("、")} 的正文抓不到，没有导入。` : ""));
     }, async error => "保留了尚未确认导入的地址。" + await reconcile(error));
   });
 }

@@ -115,6 +115,7 @@ struct PublicDirectoryView: View {
             detail(status(source))
             if !source.about.isEmpty { detail(source.about) }
             detail(source.url).textSelection(.enabled)
+            if let note = SourceReach.note(URL(string: source.url)) { detail(note) }
         } actions: {
             if source.active { Button("查看条目") { model.show(source.id, on: link) } }
             Button(source.followed ? "取消关注" : "关注") { model.follow(source, !source.followed, on: link) }

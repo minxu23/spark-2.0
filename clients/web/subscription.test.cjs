@@ -206,6 +206,23 @@ test("检查未完成的来源转入后台时提示刷新", async () => {
   assert.match(app.$("feedback").textContent, /检查完成/);
 });
 
+test("批量导入跳过正文抓不到的来源，常被拦截的来源有提示", async () => {
+  const snapshot = fixture();
+  snapshot.sources[0].limited = true;
+  const app = page(snapshot, (operation, body) => {
+    if (operation !== "subscription_save") return;
+    return body.url.includes("skyfall.dev") ? { status: 409, body: { error: "source_unreadable" } } : { id: "new", revision: 1 };
+  });
+  await app.connect();
+  await app.click("view", "sources");
+  assert.equal(app.$("main-list").textContent.split("文章常被网站拦截").length, 2);
+  await app.click("import");
+  app.$("source-import-form").querySelector('[name="urls"]').value = "https://skyfall.dev/rss.xml\nhttps://example.org/rss";
+  await app.fire(app.$("source-import-form"), "submit");
+  assert.equal(app.calls.filter(call => call.operation === "subscription_save").length, 2);
+  assert.match(app.$("feedback").textContent, /已导入 1 个来源。skyfall\.dev 的正文抓不到/);
+});
+
 test("来源编辑携带版本，选择与忽略互斥，陈旧计划保留仍有效的草稿", async () => {
   const snapshot = fixture();
   const app = page(snapshot, (operation, body) => {

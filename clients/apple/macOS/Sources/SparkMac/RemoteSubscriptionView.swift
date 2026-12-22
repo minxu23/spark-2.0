@@ -432,6 +432,9 @@ struct RemoteSubscriptionView: View {
           } else if !source.id.hasPrefix("single-") {
             Text("尚未检查").font(.caption).foregroundStyle(Theme.muted)
           }
+          if let note = SourceReach.note(URL(string: source.url)) {
+            Text(note).font(.caption).foregroundStyle(Theme.muted)
+          }
         }
         Spacer(minLength: 0)
         sourceMenu(source)

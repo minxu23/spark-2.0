@@ -4,7 +4,7 @@ import json
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from .subscription_sources import address, manage
+from .subscription_sources import address, limited, manage
 from .workspace import Problem, fingerprint, require
 
 SCHEMA = """
@@ -129,6 +129,7 @@ def inbox(c, owner, space):
         row = c.execute("SELECT * FROM feed_checks WHERE source=?", (source["id"],)).fetchone()
         checks.append(row["generation"] if row else 0)
         source["generation"] = checks[-1]
+        source["limited"] = limited(source["url"])
         source.update(checked=row["checked"] if row else 0, error=row["error"] if row else "")
     history = {row["id"]: row for row in c.execute("SELECT * FROM feed_history WHERE owner=?", (owner,))}
     documents = library(c, owner)
