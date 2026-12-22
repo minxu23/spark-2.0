@@ -112,7 +112,7 @@ def webp_chunks(raw, at, end, kept):
         if name == b"VP8X":
             # Clear the flags that announce the removed EXIF and XMP blocks.
             body = bytes((body[0] & ~0x0c,)) + body[1:]
-        if name == b"ANMF":
+        if name == b"ANMF" and name in kept:
             # A frame starts with 16 bytes of position and timing, then holds chunks of its own.
             require(size > 16)
             body = body[:16] + webp_chunks(body, 16, size, WEBP_FRAME)

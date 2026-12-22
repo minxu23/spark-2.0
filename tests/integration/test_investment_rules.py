@@ -88,6 +88,8 @@ class InvestmentRules(unittest.TestCase):
                         self.assertEqual(len(target.subjects(target.record("condition", key))), count)
                     if "blocking" in step:
                         self.assertEqual([f"{item['type']}:{item['id']}" for item in target.blocking()], step["blocking"])
+                    if "reminders" in step:
+                        self.assertEqual([item["data"]["condition"] for item in target.open_signals()], step["reminders"])
                     for key, expected in step.get("readable", {}).items():
                         self.assertEqual(target.readable(key), expected, key)
                     for key, counts in step.get("sources", {}).items():

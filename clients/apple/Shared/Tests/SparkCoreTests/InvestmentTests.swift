@@ -118,6 +118,9 @@ struct InvestmentTests {
                 if let expected = step["blocking"]?.array {
                     #expect(project.blocking.map(\.key) == expected.compactMap(\.string), name)
                 }
+                if let expected = step["reminders"]?.array {
+                    #expect(project.openSignals.map { $0.text("condition") } == expected.compactMap(\.string), name)
+                }
                 for (id, expected) in step["readable"]?.fields ?? [:] {
                     #expect(project.isReadable(id) == expected.flag, name)
                 }

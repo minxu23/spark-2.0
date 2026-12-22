@@ -522,7 +522,7 @@ globalThis.createInvestment = host => {
       ${conditions.map(item => {
         const result = outcome(item), metric = record("metric", item.data.rule?.metric);
         return `<article class="inv-item"><div class="inv-line"><strong>${esc(item.data.text)}</strong>
-          ${item.data.met ? item.data.kind === "count" && result && result.outcome !== "ready" ? chip("证据不足，需重新确认", true) : chip("已确认满足") : result ? chip(word("result", result.outcome), result.outcome === "triggered") : ""}${menu(item)}</div>
+          ${item.data.met ? result?.fulfilled === false ? chip("需重新确认", true) : chip("已确认满足") : result ? chip(word("result", result.outcome), result.outcome === "triggered") : ""}${menu(item)}</div>
           <p class="muted">${esc([word("purpose", item.data.purpose), ruleText(item), item.data.blocking ? "未满足时阻断决议" : ""].filter(Boolean).join(" · "))}</p>
           ${(result?.window ?? []).map(cell => `<p>${esc(`${periodText(cell.period)}　${cell.value == null ? "—" : amount(cell.value, metric)}　${word("cell", cell.state)}`)}</p>`).join("")}
           ${item.data.kind === "count" && result ? `<p>有效对象 ${result.subjects.length} / ${item.data.rule.needed}${result.subjects.length ? "：" + esc(result.subjects.join("、")) : ""}</p>` : ""}

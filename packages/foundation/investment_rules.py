@@ -346,10 +346,14 @@ class Project:
         sources = self.evidence("observation", observation["id"])
         return bool(sources) and not any(self.readable(item["data"]["material"]) for _, item in sources)
 
-    def subjects(self, condition):
+    def subjects(self, condition, until=None):
+        """What counts for a condition. With `until`, only what was already so at that point in the project."""
         import unicodedata
         found = set()
         for link, item in self.evidence("condition", condition["id"]):
+            if until is not None and max(self.last_seq("link", link["id"], ("evidence", "target", "relation")), self.last_seq(
+                    "evidence", item["id"], ("material", "position", "subject", "verdict"))) > until:
+                continue
             if (link["data"]["relation"] == "supports" and item["data"].get("verdict") == "valid"
                     and self.readable(item["data"]["material"])):
                 found.add(unicodedata.normalize("NFC", item["data"].get("subject", "").strip(_EDGE)).lower())
@@ -447,10 +451,18 @@ class Project:
             last = older
         return last["rev"]
 
+    def last_seq(self, kind, key, fields):
+        rev = self.last_change(kind, key, fields)
+        return next(item["seq"] for item in self.versions(kind, key) if item["rev"] == rev)
+
     def fulfilled(self, condition):
-        """Confirmed by the person responsible, and for a count still backed by enough evidence."""
+        """Confirmed by the person responsible, and for a count still backed by enough of the evidence that was confirmed.
+        Later evidence doesn't replace what was lost. The person confirms again."""
         data = condition["data"]
-        return bool(data.get("met")) and (data["kind"] != "count" or len(self.subjects(condition)) >= data["rule"]["needed"])
+        if not data.get("met") or data["kind"] != "count":
+            return bool(data.get("met"))
+        confirmed = self.last_seq("condition", condition["id"], ("met", "metReason", "kind", "rule"))
+        return len(self.subjects(condition, confirmed)) >= data["rule"]["needed"]
 
     # Writing
 
@@ -527,13 +539,13 @@ class Project:
             if "reason" not in data:
                 raise Refused(400, "reason_required", "reason")
         elif kind == "condition" and data.get("met") and not (
-                old and old.get("met") and all(old.get(key) == data.get(key) for key in ("kind", "rule"))):
+                old and old.get("met") and all(old.get(key) == data.get(key) for key in ("kind", "rule", "metReason"))):
             if old is None and not lead and author != data["owner"]:
                 raise Refused(403, "not_responsible")
             opened = [_key(item) for item in self.current("task") if item["data"]["blocking"] and item["data"]["state"] == "open"]
             if opened:
                 raise Refused(409, "blocking_open", records=opened)
-            if data["kind"] == "count" and len(self.subjects(record)) < data["rule"]["needed"]:
+            if not self.fulfilled(record):
                 raise Refused(409, "evidence_insufficient")
         elif kind == "metric" and old is not None:
             if (any(old.get(key) != data.get(key) for key in ("unit", "currency", "scope", "span"))
@@ -620,7 +632,7 @@ class Project:
         """Saving a judgement or decision that names a signal, or confirming its condition, settles the reminder."""
         handled = {item["data"]["signal"] for item in staged if item["type"] in ("thesis", "decision")
                    and item["data"] and "signal" in item["data"]}
-        met = {item["id"] for item in staged if item["type"] == "condition" and item["data"] and item["data"].get("met")}
+        met = {item["id"] for item in staged if item["type"] == "condition" and item["data"] and self.fulfilled(item)}
         handled |= {item["id"] for item in self.open_signals() if item["data"]["condition"] in met}
         found = [self.record("signal", key) for key in sorted(handled)]
         return [self._restate(item, "resolved", now) for item in found if item["data"]["standing"] == "current"]
@@ -645,7 +657,7 @@ class Project:
             outcome, window, subjects = self.evaluate(condition)
             rule_rev = self.last_change("condition", condition["id"], ("kind", "rule"))
             periods = [cell["period"] for cell in window]
-            if condition["data"].get("met") or outcome not in ("unverified", "triggered", "ready"):
+            if self.fulfilled(condition) or outcome not in ("unverified", "triggered", "ready"):
                 for item in opened:
                     if outcome in ("empty", "counting") or item["data"]["ruleRev"] != rule_rev or item["data"]["periods"] == periods:
                         produced.append(self._restate(item, "withdrawn", now))

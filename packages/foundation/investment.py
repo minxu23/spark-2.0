@@ -262,7 +262,7 @@ def derived(target, now):
     conditions = {}
     for item in target.current("condition"):
         outcome, window, subjects = target.evaluate(item)
-        conditions[item["id"]] = dict(outcome=outcome, window=window, subjects=subjects)
+        conditions[item["id"]] = dict(outcome=outcome, window=window, subjects=subjects, fulfilled=target.fulfilled(item))
     independent = {}
     for link in target.current("link"):
         aim = link["data"]["target"]

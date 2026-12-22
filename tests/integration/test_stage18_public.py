@@ -405,7 +405,10 @@ class Stage18(unittest.TestCase):
         moving = lambda *extra: riff((b"VP8X", b"\x02" + b"\0"*9), (b"ANIM", b"\0"*6), (b"ANMF", frame((b"ALPH", b"a"), (b"VP8 ", b"abc"), *extra)))
         self.assertEqual(public_pictures.clean(moving((b"EXIF", b"secret"), (b"XMP ", b"secret!"), (b"note", b"secret")))[1], moving())
         cut = riff((b"ANMF", b"\1" * 16 + struct.pack("<4sI", b"VP8 ", 99) + b"abc"))
-        for raw in (cut, riff((b"ANMF", b"\1" * 16)), b"", b"GIF89a", b"<svg/>", png()[:-6], b"\xff\xd8\xff", jpeg()[:-20], source[:-4]):
+        nested = b"abc"
+        for _ in range(3000):
+            nested = b"\1" * 16 + struct.pack("<4sI", b"ANMF", len(nested)) + nested
+        for raw in (cut, riff((b"ANMF", nested)), riff((b"ANMF", b"\1" * 16)), b"", b"GIF89a", b"<svg/>", png()[:-6], b"\xff\xd8\xff", jpeg()[:-20], source[:-4]):
             with self.subTest(raw=raw[:8]), self.assertRaises(Problem):
                 public_pictures.clean(raw)
 

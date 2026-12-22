@@ -438,16 +438,11 @@ public struct InvestmentProject: Sendable {
             }
         case "condition":
             if data["met"]?.flag == true,
-               before?.data?["met"]?.flag != true || ["kind", "rule"].contains(where: { before?.data?[$0] != data[$0] }) {
+               before?.data?["met"]?.flag != true || ["kind", "rule", "metReason"].contains(where: { before?.data?[$0] != data[$0] }) {
                 guard before != nil || lead || author == data.text("owner") else { throw InvestmentProblem(403, "not_responsible") }
                 let open = current("task").filter { $0.data?["blocking"]?.flag == true && $0.text("state") == "open" }
                 guard open.isEmpty else { throw InvestmentProblem(409, "blocking_open", records: open.map(\.key)) }
-                if data.text("kind") == "count" {
-                    let count = countedSubjects(record).count
-                    guard count >= data["rule"]?["needed"]?.integer ?? .max else {
-                        throw InvestmentProblem(409, "evidence_insufficient")
-                    }
-                }
+                guard isFulfilled(record) else { throw InvestmentProblem(409, "evidence_insufficient") }
             }
         case "metric":
             if let old = before?.data, ["unit", "currency", "scope", "span"].contains(where: { old[$0] != data[$0] }),
@@ -557,7 +552,7 @@ public struct InvestmentProject: Sendable {
     /// Saving a judgement or a decision that names a signal, or confirming its condition, settles the reminder.
     private mutating func settleSignals(handledBy staged: [InvestmentRecord], author: String, now: Int) -> [InvestmentRecord] {
         var handled = Set(staged.compactMap { ["thesis", "decision"].contains($0.type) ? $0.data?["signal"]?.string : nil })
-        let met = Set(staged.filter { $0.type == "condition" && $0.data?["met"]?.flag == true }.map(\.id))
+        let met = Set(staged.filter { $0.type == "condition" && isFulfilled($0) }.map(\.id))
         handled.formUnion(openSignals.filter { met.contains($0.text("condition")) }.map(\.id))
         return handled.sorted().compactMap { id in
             guard let signal = record("signal", id), signal.text("standing") == "current" else { return nil }
@@ -583,7 +578,7 @@ public struct InvestmentProject: Sendable {
             let open = signals.filter { $0.text("standing") == "current" }
             let result = evaluate(condition)
             let ruleRev = lastChange("condition", condition.id, fields: ["kind", "rule"])
-            guard condition.data?["met"]?.flag != true, result.outcome.reminds else {
+            guard !isFulfilled(condition), result.outcome.reminds else {
                 let window = InvestmentValue.list(result.window.map { .text($0.period) })
                 for signal in open where result.outcome == .empty || result.outcome == .counting
                     || signal.data?["ruleRev"] != .int(ruleRev) || signal.data?["periods"] == window {
@@ -642,5 +637,10 @@ public struct InvestmentProject: Sendable {
             last = older
         }
         return last.rev
+    }
+
+    func lastSeq(_ type: String, _ id: String, fields: [String]) -> Int {
+        let rev = lastChange(type, id, fields: fields)
+        return versions(type, id).first { $0.rev == rev }?.seq ?? 0
     }
 }

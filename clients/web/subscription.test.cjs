@@ -3159,7 +3159,7 @@ test("研究项目：材料撤回后，历史和表单都不再显示数值，�
   let withdrawn = 0;
   const app = researchPage(op => op === "investment_get" ? { ...sampleProject(records),
     materials: [{ id: "m1", owner: "m1", title: "公告", kind: "manual", withdrawn, readable: !withdrawn, added: at, model: "none", export: false, published: "", origin: "" }],
-    conditions: { c1: { outcome: withdrawn ? "counting" : "ready", window: [], subjects: [] } } } : null);
+    conditions: { c1: { outcome: "ready", fulfilled: !withdrawn, window: [], subjects: [] } } } : null);
   await app.connect();
   const history = async () => { await app.click("inv-history", ""); return app.$("dialog").textContent; };
   await app.click("view", "research");
@@ -3174,7 +3174,7 @@ test("研究项目：材料撤回后，历史和表单都不再显示数值，�
   assert.match(text, /材料已撤回/);
   app.$("dialog").close();
   await app.click("inv-tab", "judgement");
-  assert.match(app.$("main-list").textContent, /证据不足，需重新确认/);
+  assert.match(app.$("main-list").textContent, /需重新确认/);
   await app.click("inv-tab", "metrics");
   await app.click("inv-edit", "observation:o1");
   assert.equal(app.document.querySelector('#inv-form [name="value"]').value, "");

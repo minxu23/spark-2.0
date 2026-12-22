@@ -1979,6 +1979,10 @@
     {
      "id": "a2",
      "text": "客户乙验收单：合格。"
+    },
+    {
+     "id": "a3",
+     "text": "客户丙验收单：合格。"
     }
    ],
    "steps": [
@@ -2190,6 +2194,159 @@
      "counts": {
       "c1": 1
      }
+    },
+    {
+     "author": "m3",
+     "changes": [
+      {
+       "type": "condition",
+       "id": "c2",
+       "base": 0,
+       "data": {
+        "text": "一家新客户",
+        "kind": "count",
+        "purpose": "review",
+        "rule": {
+         "needed": 5
+        },
+        "owner": "m3"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "e3",
+       "base": 0,
+       "data": {
+        "material": "a3",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "party",
+        "subject": "客户丙",
+        "verdict": "valid"
+       }
+      },
+      {
+       "type": "link",
+       "id": "l3",
+       "base": 0,
+       "data": {
+        "evidence": "e3",
+        "target": {
+         "type": "condition",
+         "id": "c2"
+        },
+        "relation": "supports"
+       }
+      },
+      {
+       "type": "link",
+       "id": "l4",
+       "base": 0,
+       "data": {
+        "evidence": "e3",
+        "target": {
+         "type": "condition",
+         "id": "c1"
+        },
+        "relation": "supports"
+       }
+      }
+     ],
+     "blocking": [
+      "condition:c1"
+     ],
+     "counts": {
+      "c1": 2
+     },
+     "reminders": [
+      "c1"
+     ]
+    },
+    {
+     "author": "m3",
+     "changes": [
+      {
+       "type": "condition",
+       "id": "c1",
+       "base": 4,
+       "data": {
+        "text": "两家客户完成验收",
+        "kind": "count",
+        "purpose": "review",
+        "rule": {
+         "needed": 2,
+         "unit": "家"
+        },
+        "owner": "m2",
+        "blocking": true,
+        "met": true,
+        "metReason": "两份验收单已核对"
+       }
+      }
+     ],
+     "blocking": [
+      "condition:c1"
+     ],
+     "reminders": [
+      "c1"
+     ]
+    },
+    {
+     "author": "m3",
+     "changes": [
+      {
+       "type": "condition",
+       "id": "c1",
+       "base": 5,
+       "data": {
+        "text": "两家客户完成验收",
+        "kind": "count",
+        "purpose": "prerequisite",
+        "rule": {
+         "needed": 2,
+         "unit": "家"
+        },
+        "owner": "m2",
+        "blocking": true,
+        "met": true,
+        "metReason": "替责任人确认"
+       }
+      }
+     ],
+     "error": "not_responsible"
+    },
+    {
+     "author": "m2",
+     "changes": [
+      {
+       "type": "condition",
+       "id": "c1",
+       "base": 5,
+       "data": {
+        "text": "两家客户完成验收",
+        "kind": "count",
+        "purpose": "prerequisite",
+        "rule": {
+         "needed": 2,
+         "unit": "家"
+        },
+        "owner": "m2",
+        "blocking": true,
+        "met": true,
+        "metReason": "改按客户甲、丙的验收单确认"
+       }
+      }
+     ],
+     "blocking": [],
+     "reminders": []
+    },
+    {
+     "withdraw": "a3",
+     "blocking": [
+      "condition:c1"
+     ]
     },
     {
      "changes": [
