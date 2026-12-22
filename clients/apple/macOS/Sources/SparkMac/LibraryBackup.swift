@@ -153,7 +153,7 @@ enum LibraryBackup {
   }
 
   private static func libraryFiles(_ scan: LibraryPreview, root: FileHandle) throws -> [String: UInt64] {
-    var files = scan.assets
+    var files = scan.assets.merging(scan.projects) { file, _ in file }
     let base = scan.sparkPrefix ?? ""
     var candidates = Set([base + ".tags.json", base + ".remarks.json"])
     for file in scan.files {
@@ -240,7 +240,8 @@ enum LibraryBackup {
     guard !parts.contains(where: { $0.isEmpty || $0.contains("\0") }),
           !directories.contains(where: LocalLibrary.excluded),
           sidecars.contains(leaf) || !LocalLibrary.excluded(leaf) &&
-            (LibraryAsset.types[ext] != nil || ["md", "markdown"].contains(ext)) else {
+            (LibraryAsset.types[ext] != nil || ["md", "markdown"].contains(ext) ||
+             ["", "Spark/"].contains(where: { InvestmentFiles.owns(path, prefix: $0) })) else {
       throw LibraryIssue.protected
     }
     let (input, before) = try openFile(path, inode: version.st_ino, in: root)
@@ -481,7 +482,7 @@ struct BackupPanel: View {
   @State private var message = ""
   var body: some View {
     Section("备份与恢复") {
-      Text("复制库内文稿与支持的附件、旧版标签、备注、清单和本机阅读记录。副本未加密，请妥善保管。不导出钥匙串和订阅设置。恢复写入新目录。").font(.caption)
+      Text("复制库内文稿与支持的附件、研究项目、旧版标签、备注、清单和本机阅读记录。副本未加密，请妥善保管。不导出钥匙串和订阅设置。恢复写入新目录。").font(.caption)
       HStack {
         Button("创建备份…") { start(false) }.disabled(operation != nil)
         Button("恢复到新目录…") { start(true) }.disabled(operation != nil)

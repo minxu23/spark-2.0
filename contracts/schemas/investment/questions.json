@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "topics": [
+    {"name": "公司研究", "aim": "这家公司值得长期持有吗？什么证据会改变结论？", "questions": [
+      {"question": "公司靠什么赚钱？各项业务占收入和利润多少？", "evidence": "年报的分部数据和业务说明", "core": true},
+      {"question": "收入增长来自销量、价格还是份额？能持续多久？", "evidence": "近三到五年的量价数据，与同行对比", "core": true},
+      {"question": "比对手强在哪里？从哪些数字能看出来？", "evidence": "份额、毛利率和客户留存，与两三家同行对比", "core": true},
+      {"question": "利润和现金流是否一致？差异来自哪里？", "evidence": "现金流量表，应收、存货和一次性损益的附注", "core": true},
+      {"question": "毛利率和费用率为什么变化？成本里有多少是固定的？", "evidence": "成本构成、费用明细和产能利用率", "core": false},
+      {"question": "投入的资本回报如何？债务压力大不大？", "evidence": "资本开支、投入资本回报率和债务到期表", "core": false},
+      {"question": "管理层过去说的做到了多少？利益和股东一致吗？", "evidence": "历年业绩指引与实际结果，持股和薪酬披露", "core": false},
+      {"question": "现在的价格包含了什么预期？", "evidence": "至少两种估值方法，列出关键假设", "core": true},
+      {"question": "未来一年有哪些事会改变市场的看法？", "evidence": "财报、产品和监管日程，记入日历", "core": false},
+      {"question": "出现什么情况，就说明判断错了？", "evidence": "可以观察的指标和阈值，写成项目里的条件", "core": true}
+    ]},
+    {"name": "产业研究", "aim": "这个产业的利润会流向哪里？哪些公司受益？", "questions": [
+      {"question": "产业的边界在哪里？哪些产品和公司算在内？", "evidence": "行业分类和产品定义，写明没有算进去的部分", "core": true},
+      {"question": "市场有多大？增长来自哪里？", "evidence": "至少两个来源的规模数据，注明口径和年份，再自行估算一次", "core": true},
+      {"question": "产业链上哪一环最赚钱？为什么？", "evidence": "各环节代表公司的毛利率和集中度", "core": true},
+      {"question": "供给和需求现在哪边紧？新产能什么时候投产？", "evidence": "产能、利用率、库存、价格和在建项目", "core": true},
+      {"question": "竞争在集中还是分散？", "evidence": "前五名份额的变化，进入和退出的公司", "core": true},
+      {"question": "新进入者和替代品的威胁有多大？", "evidence": "进入所需的资金、许可和技术，替代品的价格与性能", "core": false},
+      {"question": "上游和下游谁更能提价？", "evidence": "原料与产品的价格走势，合同的调价条款", "core": false},
+      {"question": "政策怎样影响需求、供给和准入？", "evidence": "政策原文和生效日期，区分已生效与征求意见", "core": false},
+      {"question": "现在处在周期的什么位置？以往哪些指标最先转向？", "evidence": "覆盖几轮周期的价格、库存和资本开支", "core": false},
+      {"question": "哪些公司会受益，哪些会受损？", "evidence": "公司在各环节的收入占比和成本敏感度", "core": true}
+    ]},
+    {"name": "趋势研究", "aim": "这个变化是真的吗？会走多远？", "questions": [
+      {"question": "具体是什么在变？用哪个指标衡量？", "evidence": "能持续获取的数据，注明起点和口径", "core": true},
+      {"question": "是长期趋势、周期波动，还是一时热度？", "evidence": "至少覆盖一轮周期的数据，对比讨论热度和实际使用", "core": true},
+      {"question": "什么力量在推动？什么力量在阻碍？", "evidence": "技术、成本、人口、政策和社会因素各自的证据", "core": true},
+      {"question": "现在谁在用？普及到什么程度？", "evidence": "渗透率、付费用户和重复使用情况", "core": false},
+      {"question": "哪些影响大又不确定？", "evidence": "把推动因素按重要程度和确定程度排列", "core": true},
+      {"question": "最可能有哪几种走法？", "evidence": "两到四种情景各自的前提和结果", "core": false},
+      {"question": "谁受益，谁受损？影响先到哪个环节？", "evidence": "各方的收入、成本或行为变化", "core": false},
+      {"question": "历史上有没有相似的变化？这次哪里不同？", "evidence": "以往案例的时间、条件和结局", "core": false},
+      {"question": "大家已经相信了多少？", "evidence": "估值、融资额和主流预测", "core": false},
+      {"question": "什么信号说明它在加速、放缓或逆转？", "evidence": "可以定期检查的指标、阈值和检查周期", "core": true}
+    ]},
+    {"name": "技术研究", "aim": "这项技术能否走到大规模使用？还差什么？", "questions": [
+      {"question": "要做成什么？不用术语，一句话说清楚。", "evidence": "外行能听懂的目标，写明做成后能看到的结果", "core": true},
+      {"question": "现在是怎么做的？局限在哪里？", "evidence": "现有方案的性能、成本和用户的抱怨", "core": true},
+      {"question": "新在哪里？凭什么认为能成功？", "evidence": "与现有做法的关键差别，支持它的原理和实验结果", "core": true},
+      {"question": "谁会在乎？做成了会带来什么改变？", "evidence": "目标用户、愿意付的价格和可能的市场规模", "core": true},
+      {"question": "有哪些风险？最没有把握的是哪一部分？", "evidence": "拆开整个系统，标出新的技术和新的用法", "core": true},
+      {"question": "要花多少钱？", "evidence": "到量产前的研发和设备投入，已有资金能撑多久", "core": true},
+      {"question": "要花多长时间？", "evidence": "各阶段的时间表，与同类技术实际用时对比", "core": true},
+      {"question": "中期和最终用什么检验成败？", "evidence": "里程碑日期和事先写好的合格标准", "core": true},
+      {"question": "成熟到哪一步：实验室、样机、试点还是量产？", "evidence": "测试报告和实际部署，论文与演示分开算", "core": false},
+      {"question": "性能是在什么条件下测出来的？离真实使用有多远？", "evidence": "测试环境、样本量和第三方复现结果", "core": false},
+      {"question": "单位成本要降到多少才有人用？靠什么降下来？", "evidence": "当前成本构成和规模假设", "core": false},
+      {"question": "和其他技术路线相比，优势能保持多久？", "evidence": "相同条件下的性能、成本和进度对比", "core": false},
+      {"question": "到量产还缺什么？要过哪些标准或监管门槛？", "evidence": "良率、设备、供应链、标准原文和审批流程", "core": false},
+      {"question": "专利和关键人才在谁手里？有没有侵权风险？", "evidence": "专利检索、许可协议和团队背景", "core": false}
+    ]},
+    {"name": "投资策略", "aim": "这个策略为什么能赚钱？什么时候该停用？", "questions": [
+      {"question": "目标是什么？能承受多大亏损？", "evidence": "目标收益、最大回撤、投资期限和资金用途", "core": true},
+      {"question": "为什么能赚钱？赚的是谁的钱？", "evidence": "看数据之前写下的经济逻辑", "core": true},
+      {"question": "买入、卖出和仓位的规则是什么？", "evidence": "写到别人能照着做，不留临时判断", "core": true},
+      {"question": "历史检验可信吗？一共试过多少个版本？", "evidence": "全部尝试的记录、数据来源和样本外结果", "core": true},
+      {"question": "扣掉交易成本和税，还剩多少？", "evidence": "佣金、价差、冲击成本和税率", "core": false},
+      {"question": "在哪些市场环境里会失效？", "evidence": "分阶段的表现，最差的一年和最长的亏损期", "core": false},
+      {"question": "拿什么作基准？多赚的是不是只因为多担了风险？", "evidence": "基准收益、波动和回撤的对比", "core": false},
+      {"question": "资金变大或同类策略变多后会怎样？", "evidence": "成交量占比和拥挤程度", "core": false},
+      {"question": "流动性、税务和法规上有什么限制？", "evidence": "随时可能用到的现金，账户和产品的限制", "core": false},
+      {"question": "多久复核一次？出现什么情况就停用？", "evidence": "复核日期、再平衡范围和停用阈值", "core": true}
+    ]},
+    {"name": "尽职调查", "aim": "这笔投资该不该做？哪些问题要在签约前解决？", "questions": [
+      {"question": "这笔投资要达到什么目的？不投或晚投会怎样？", "evidence": "投资方案，与「维持现状或暂缓」对照", "core": true},
+      {"question": "股权清楚吗？谁是实际控制人？有没有代持或争议？", "evidence": "工商登记、章程、历次出资和转让文件", "core": true},
+      {"question": "收入和利润是否真实？能否持续？", "evidence": "审计报告，抽查合同、发票、回款和银行流水", "core": true},
+      {"question": "客户和供应商是否过于集中？", "evidence": "前十名名单、合同期限和访谈记录", "core": false},
+      {"question": "有哪些债务、担保、诉讼和没有入账的负债？", "evidence": "征信报告、担保合同、诉讼查询和函证", "core": true},
+      {"question": "关联交易和同业竞争有多少？价格公允吗？", "evidence": "关联方清单和同类交易价格", "core": false},
+      {"question": "核心技术和主要资产归公司所有吗？", "evidence": "专利、商标、房产权属和许可协议", "core": false},
+      {"question": "资质、税务、环保、用工和数据合规有没有缺口？", "evidence": "许可证、完税证明、处罚记录和社保缴纳情况", "core": false},
+      {"question": "关键人员是谁？离开后业务还能运转吗？", "evidence": "劳动合同、竞业限制和激励安排", "core": false},
+      {"question": "估值依据什么假设？最坏会损失多少？", "evidence": "财务模型、可比交易和压力情景", "core": true},
+      {"question": "投后怎么管理？怎么退出？", "evidence": "股东协议、董事会席位和退出条款", "core": false},
+      {"question": "哪些问题必须在签约前解决？", "evidence": "列成交割条件，在待办里勾选阻断决议", "core": true}
+    ]}
+  ]
+}

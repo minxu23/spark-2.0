@@ -1005,6 +1005,10 @@ enum LocalTasks {
             }
         }
         guard authorized() else {return}
+        if !due.isEmpty {
+            do { try InvestmentFiles(location,prefix:library.prefix).track(checkedFeeds,at:Int(Date().timeIntervalSince1970)) }
+            catch { log.insert("研究项目没有记下来源的新条目："+error.localizedDescription,at:0) }
+        }
         currentFeed=nil
         if media != nil || plan.autoTranscribe {
             log.insert("正在本机转写音视频",at:0)

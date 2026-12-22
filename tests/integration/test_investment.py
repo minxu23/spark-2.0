@@ -1,0 +1,416 @@
+"""Research projects on temporary Team and Cloud workspaces: access, materials, replay, tracking and export."""
+import base64
+import io
+import json
+import secrets
+import tempfile
+import time
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+from packages.foundation import investment_rules as rules
+from packages.foundation import subscription_history as history
+from packages.foundation.workspace import Problem, Workspace
+from servers.service import Session
+
+ZONE = "Asia/Shanghai"
+BODY = "第三季度业绩公告\n\n单季毛利率为 38%，上年同期为 41%。\n\n公司称降价影响将持续。"
+
+
+class Base:
+    mode = "team"
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path, self.count = root / "space.sqlite", 0
+        token = secrets.token_urlsafe(32)
+        self.space = Workspace(self.path, self.mode, owner=token)
+        self.owner = Session(self.space, token)
+        self.lead, self.lead_id = self.join()
+        self.peer, self.peer_id = self.join()
+
+    def join(self, role="member"):
+        info = self.space.call("join", self.owner("invite", role=role)["invitation"], {})
+        return Session(self.space, info["token"]), info["id"]
+
+    def request(self):
+        self.count += 1
+        return f"r-{self.count}"
+
+    def reject(self, reason, session, op, **data):
+        with self.assertRaises(Problem) as error:
+            session("investment_" + op, **data)
+        self.assertEqual(error.exception.reason, reason)
+        return error.exception
+
+    def create(self, session=None, kind="enterprise", name="封装产线"):
+        return (session or self.lead)("investment_create", request=self.request(), kind=kind, data={"name": name, "timezone": ZONE})["id"]
+
+    def write(self, session, project, *changes, **more):
+        return session("investment_write", id=project, request=self.request(),
+                       changes=[dict(type=kind, id=key, base=base, data=data) for kind, key, base, data in changes], **more)
+
+    def team(self, project, *people):
+        values = [dict(member=self.lead_id, name="负责人", access="lead", duties=["recorder"])]
+        values += [dict(member=who, name="", access=access, duties=duties) for who, access, duties in people]
+        seq = self.lead("investment_get", id=project)["project"]["seq"]
+        return self.lead("investment_members", id=project, rev=seq, request=self.request(), members=values)
+
+    def put(self, session, key, body=BODY, base=0, title="第三季度业绩公告"):
+        return session("put", id=key, base=base, title=title, body=body, request=self.request())["rev"]
+
+    def add(self, session, project, material="m1", **options):
+        return session("investment_material_add", id=project, request=self.request(), material=dict(id=material, **options))
+
+    def rows(self, sql, *args):
+        with self.space.transaction() as c:
+            return [tuple(row) for row in c.execute(sql, args)]
+
+
+def thesis(owner, **more):
+    return dict(dict(statement="毛利率稳定在 40% 以上", status="pending", owner=owner), **more)
+
+
+METRIC = dict(name="毛利率", unit="%", scope="consolidated", span="single")
+RULE = dict(metric="gm", op="lt", threshold="40", periods=2, period="quarter")
+
+
+def quarter(n, value, **more):
+    end = {1: "03-31", 2: "06-30", 3: "09-30", 4: "12-31"}[n]
+    return dict(dict(metric="gm", kind="actual", confirmed=True, value=value,
+                     period=dict(type="quarter", year=2026, n=n, end="2026-" + end)), **more)
+
+
+class TeamProjects(Base, unittest.TestCase):
+    def test_only_participants_know_a_project_exists(self):
+        project = self.create()
+        guest, _ = self.join("guest")
+        device = Session(self.space, self.space.call("redeem", self.lead("pair")["pairing"], {"label": "平板"})["token"])
+        for session, reason in ((guest, "access_denied"), (device, "primary_only")):
+            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, participants=False, tracking=False))
+            self.reject(reason, session, "list")
+        self.assertTrue(self.peer("capabilities")["investment"]["participants"])
+        for session in (self.owner, self.peer):
+            self.assertEqual(session("investment_list"), dict(items=[], next=None))
+            self.assertEqual(session("investment_today")["items"], [])
+            for op, data in (("get", {}), ("history", dict(at=1)), ("write", dict(request="x", changes=[])),
+                             ("material_read", dict(material="m")), ("context", dict(materials=["m"], destination="local")),
+                             ("export", {}), ("mark", dict(seen=1)), ("members", {}),
+                             ("project_save", dict(rev=1, request="x", state="archived")),
+                             ("track", dict(source="s", keywords=[], enabled=True)),
+                             ("material_withdraw", dict(material="m", request="x"))):
+                missing = self.reject("not_found", session, op, id="absent", **data)
+                hidden = self.reject("not_found", session, op, id=project, **data)
+                self.assertEqual((missing.code, vars(missing)), (hidden.code, vars(hidden)))
+
+    def test_roles(self):
+        project = self.create()
+        self.write(self.lead, project, ("thesis", "t1", 0, thesis(self.lead_id)))
+        self.team(project, (self.peer_id, "read", []))
+        self.assertEqual(self.peer("investment_get", id=project)["project"]["access"], "read")
+        self.reject("read_only", self.peer, "write", id=project, request="q1", changes=[])
+        self.reject("read_only", self.peer, "members", id=project)
+        self.team(project, (self.peer_id, "edit", []))
+        changed = dict(type="thesis", id="t1", base=1, data=thesis(self.lead_id, status="supported", reason="数据改善"))
+        self.reject("not_responsible", self.peer, "write", id=project, request="q2", changes=[changed])
+        resolution = dict(type="decision", id="d1", base=0, data=dict(kind="resolution", conclusion="deferred", reason="等待验收"))
+        self.reject("not_recorder", self.peer, "write", id=project, request="q3", changes=[resolution])
+        self.team(project, (self.peer_id, "edit", ["recorder"]))
+        self.peer("investment_write", id=project, request="q4", changes=[resolution])
+        self.reject("read_only", self.peer, "project_save", id=project, rev=1, request="q5", state="archived")
+        # Someone removed sees nothing at the next request.
+        self.team(project)
+        self.reject("not_found", self.peer, "get", id=project)
+        record = next(item for item in self.lead("investment_get", id=project)["records"] if item["id"] == "d1")
+        self.assertEqual(record["author"], self.peer_id)
+
+    def test_participants(self):
+        project = self.create()
+        _, guest = self.join("guest")
+        seq = self.lead("investment_get", id=project)["project"]["seq"]
+        me = dict(member=self.lead_id, name="", access="lead", duties=[])
+        other = dict(member=self.peer_id, name="", access="edit", duties=[])
+        for people in ([other], [me, dict(other, access="lead")], [me, me], [me, dict(other, member=guest)],
+                       [me, dict(other, member="nobody")], [me, dict(other, access="read", duties=["recorder"])]):
+            self.reject("invalid_request", self.lead, "members", id=project, rev=seq, request=self.request(), members=people)
+        self.reject("revision_conflict", self.lead, "members", id=project, rev=seq - 1, request=self.request(), members=[me])
+        self.assertNotIn(guest, [item["member"] for item in self.lead("investment_members", id=project)["candidates"]])
+        self.reject("personal_project", self.lead, "members", id=self.create(kind="security"))
+
+    def test_lead_leaves(self):
+        project, personal = self.create(), self.create(kind="security")
+        self.put(self.peer, "doc")
+        self.team(project, (self.peer_id, "edit", []))
+        self.add(self.peer, project, source=dict(kind="doc", id="doc", rev=1))
+        self.owner("revoke", id=self.lead_id, rev=1)
+        self.assertTrue(self.peer("investment_get", id=project)["project"]["readonly"])
+        self.reject("project_readonly", self.peer, "write", id=project, request="w", changes=[])
+        self.reject("owner_only", self.peer, "orphans")
+        listed = self.owner("investment_orphans")
+        self.assertEqual(listed, dict(items=[dict(project=project, participants=[self.peer_id])]))
+        self.assertNotIn("封装", json.dumps(listed, ensure_ascii=False))
+        self.reject("not_found", self.owner, "orphans", project=personal, lead=self.peer_id)
+        self.reject("unknown_member", self.owner, "orphans", project=project, lead="owner")
+        self.owner("investment_orphans", project=project, lead=self.peer_id)
+        self.reject("not_found", self.owner, "get", id=project)
+        self.write(self.peer, project, ("thesis", "t1", 0, thesis(self.peer_id)))
+
+    def test_material_stays_after_its_owner_leaves(self):
+        project = self.create()
+        self.put(self.peer, "doc")
+        self.team(project, (self.peer_id, "edit", []))
+        self.add(self.peer, project, source=dict(kind="doc", id="doc", rev=1))
+        self.owner("revoke", id=self.peer_id, rev=1)
+        view = self.lead("investment_get", id=project)
+        self.assertEqual([item["member"] for item in view["members"]], [self.lead_id])
+        self.assertIn("38%", self.lead("investment_material_read", id=project, material="m1")["body"])
+        self.lead("investment_material_withdraw", id=project, material="m1", request="w", confirm=True)
+        self.reject("material_withdrawn", self.lead, "material_read", id=project, material="m1")
+
+    def test_shared_documents_stay_with_their_owner(self):
+        project = self.create()
+        rev = self.put(self.peer, "doc")
+        self.peer("share", id="doc", rev=rev, scope="team")
+        self.reject("not_owner", self.lead, "material_add", id=project, request="a",
+                    material=dict(id="m1", source=dict(kind="doc", id="doc", rev=rev + 1)))
+        self.put(self.lead, "mine")
+        self.reject("revision_conflict", self.lead, "material_add", id=project, request="b",
+                    material=dict(id="m1", source=dict(kind="doc", id="mine", rev=9)))
+        self.lead("archive", id="mine", rev=1)
+        self.reject("not_found", self.lead, "material_add", id=project, request="c",
+                    material=dict(id="m1", source=dict(kind="doc", id="mine", rev=2)))
+
+    def test_models_get_only_what_was_allowed(self):
+        project = self.create()
+        text = dict(kind="manual", title="摘录")
+        self.add(self.lead, project, "none", text="甲", **text)
+        self.add(self.lead, project, "local", text="乙", model="local", **text)
+        self.add(self.lead, project, "open", text="丙", model="external", **text)
+        keys = ["none", "local", "open", "absent"]
+
+        def sent(destination):
+            result = self.lead("investment_context", id=project, materials=keys, destination=destination)
+            return [item["id"] for item in result["items"]], {item["id"]: item["reason"] for item in result["excluded"]}
+        self.assertEqual(sent("external"), (["open"], dict(none="not_allowed", local="not_allowed", absent="missing")))
+        self.assertEqual(sent("local"), (["local", "open"], dict(none="not_allowed", absent="missing")))
+        # A report made from a restricted material is just as restricted.
+        self.write(self.lead, project, ("report", "r1", 0, dict(title="简报", material="open", materials=["none"], asOf="2026-12-01")))
+        self.assertEqual(sent("local")[0], ["local"])
+        self.lead("investment_material_withdraw", id=project, material="none", request="w", confirm=True)
+        self.assertEqual(sent("local")[1]["open"], "withdrawn")
+        self.lead("investment_material_save", id=project, material="local", request="s", model="external", export=False)
+        self.assertEqual(sent("external")[0], ["local"])
+
+    def test_audit_keeps_the_topic_private(self):
+        project = self.create(name="秘密并购")
+        self.write(self.lead, project, ("thesis", "t1", 0, thesis(self.lead_id)))
+        events = json.dumps(self.owner("audit"), ensure_ascii=False)
+        self.assertIn("investment_write", events)
+        for secret in (project, "秘密并购", "毛利率"):
+            self.assertNotIn(secret, events)
+
+
+class Projects(Base):
+    def test_a_repeated_request_writes_once(self):
+        first = self.lead("investment_create", request="c", kind="security", data=dict(name="云川", timezone=ZONE))
+        self.assertEqual(self.lead("investment_create", request="c", kind="security", data=dict(name="云川", timezone=ZONE)), first)
+        self.reject("request_changed", self.lead, "create", request="c", kind="security", data=dict(name="改名", timezone=ZONE))
+        project, change = first["id"], [dict(type="thesis", id="t1", base=0, data=thesis(self.lead_id))]
+        saved = self.lead("investment_write", id=project, request="w", changes=change)
+        self.assertEqual(self.lead("investment_write", id=project, request="w", changes=change), saved)
+        self.assertEqual(len(self.lead("investment_get", id=project)["records"]), 1)
+        conflict = self.reject("revision_conflict", self.lead, "write", id=project, request="w2", changes=change)
+        self.assertEqual((conflict.code, conflict.records), (409, ["thesis:t1"]))
+        # One bad change stores nothing.
+        self.reject("invalid_request", self.lead, "write", id=project, request="w3", changes=[
+            dict(type="metric", id="gm", base=0, data=METRIC), dict(type="metric", id="bad", base=0, data={})])
+        self.assertEqual(len(self.lead("investment_get", id=project)["records"]), 1)
+        self.assertNotIn("毛利率", str(self.rows("SELECT * FROM investment_receipts")))
+
+    def test_evidence_to_review(self):
+        project = self.create(kind="security")
+        self.put(self.lead, "doc", "---\nurl: https://example.com/q3\n发布日期: 2026-10-28\n---\n\n" + BODY)
+        self.write(self.lead, project, ("metric", "gm", 0, METRIC), ("condition", "c1", 0, dict(
+            text="连续两季低于 40%", kind="metric", purpose="review", rule=RULE, owner=self.lead_id)),
+                   ("thesis", "t1", 0, thesis(self.lead_id, conditions=["c1"])), ("observation", "q2", 0, quarter(2, "39")))
+        # The material and what quotes it arrive as one write.
+        saved = self.write(self.lead, project, ("evidence", "e1", 0, dict(
+            material="m1", position=dict(section="body", paragraph=2), nature="disclosed")),
+            ("observation", "q3", 0, quarter(3, "38")), ("link", "l1", 0, dict(
+                evidence="e1", target=dict(type="observation", id="q3"), relation="supports")),
+            material=dict(id="m1", source=dict(kind="doc", id="doc", rev=1)))
+        self.assertEqual((saved["material"], len(saved["signals"])), ("m1", 1))
+        view = self.lead("investment_get", id=project)
+        self.assertEqual(view["conditions"]["c1"]["outcome"], "triggered")
+        item = view["materials"][0]
+        self.assertEqual((item["origin"], item["published"], item["original"], item["model"], item["export"]),
+                         ("https://example.com/q3", "2026-10-28", "same", "external", False))
+        self.assertEqual([signal["result"] for signal in self.lead("investment_today")["items"][0]["signals"]], ["triggered"])
+        self.write(self.lead, project, ("thesis", "t1", 1, thesis(self.lead_id, status="challenged", reason="连续两季低于 40%",
+                                                                conditions=["c1"], signal=saved["signals"][0])))
+        self.assertEqual(self.lead("investment_today")["items"][0]["signals"], [])
+        self.assertEqual([row["data"]["status"] for row in self.lead(
+            "investment_history", id=project, type="thesis", record="t1")["records"]], ["pending", "challenged"])
+        # Changing the original leaves the frozen copy alone.
+        self.put(self.lead, "doc", "全文重写", base=1)
+        self.assertEqual(self.lead("investment_get", id=project)["materials"][0]["original"], "changed")
+        self.assertIn("38%", self.lead("investment_material_read", id=project, material="m1")["body"])
+        # Withdrawing removes the text everywhere and asks for the figure to be checked again.
+        effect = self.lead("investment_material_withdraw", id=project, material="m1", request="p")
+        self.assertEqual(effect, dict(confirmed=False, evidence=1, observations=1, reports=0))
+        self.lead("investment_material_withdraw", id=project, material="m1", request="w", confirm=True)
+        view = self.lead("investment_get", id=project)
+        self.assertEqual((view["locked"], view["conditions"]["c1"]["outcome"]), (["q3"], "unverified"))
+        self.assertEqual(self.rows("SELECT * FROM investment_texts"), [])
+        self.assertNotIn("上年同期", json.dumps(view, ensure_ascii=False))
+
+    def test_since_returns_only_later_versions(self):
+        project = self.create(kind="security")
+        first = self.write(self.lead, project, ("thesis", "t1", 0, thesis(self.lead_id)), ("metric", "gm", 0, METRIC))
+        self.write(self.lead, project, ("metric", "gm", 1, None))
+        records = self.lead("investment_get", id=project, since=first["rev"])["records"]
+        self.assertEqual([(item["type"], item["rev"], item["data"]) for item in records], [("metric", 2, None)])
+
+    def test_pages_cover_every_version(self):
+        project = self.create(kind="security")
+        for batch in range(26):
+            self.write(self.lead, project, *[("metric", f"m{batch}-{index}", 0, METRIC) for index in range(20)])
+        first = self.lead("investment_get", id=project)
+        second = self.lead("investment_get", id=project, after=first["next"])
+        self.assertEqual((len(first["records"]), len(second["records"]), second["next"]), (500, 20, None))
+        self.assertNotIn("materials", first)
+
+    def test_the_past_leaves_out_later_additions(self):
+        project = self.create(kind="security")
+        day = 86_400
+        start = int(time.time())
+        with mock.patch("packages.foundation.workspace.time.time", return_value=start):
+            self.write(self.lead, project, ("thesis", "t1", 0, thesis(self.lead_id)))
+        with mock.patch("packages.foundation.workspace.time.time", return_value=start + 9 * day):
+            self.write(self.lead, project, ("thesis", "t1", 1, thesis(self.lead_id, status="supported", reason="改善")))
+            self.add(self.lead, project, "late", text="甲", kind="manual", title="旧报告", published="2020-01-01")
+        past = self.lead("investment_history", id=project, at=start + day)
+        self.assertEqual([item["rev"] for item in past["records"]], [1])
+        self.assertEqual((past["materials"], [item["id"] for item in past["late"]]), ([], ["late"]))
+
+    def test_a_project_names_what_it_studies(self):
+        data = {"name": "固态电池", "timezone": ZONE, "topic": "技术研究"}
+        project = self.lead("investment_create", request=self.request(), kind="security", data=data)["id"]
+        self.assertEqual(self.lead("investment_list")["items"][0]["data"]["topic"], "技术研究")
+        info = self.lead("investment_get", id=project)["project"]
+        self.lead("investment_project_save", id=project, rev=info["seq"], request=self.request(), data=dict(data, topic="政策研究"))
+        self.assertEqual(self.lead("investment_get", id=project)["project"]["data"]["topic"], "政策研究")
+        self.assertEqual(self.reject("invalid_request", self.lead, "create", request=self.request(), kind="security",
+                                     data=dict(data, topic="长" * 41)).field, "topic")
+
+    def test_archived_projects_are_read_only(self):
+        project = self.create(kind="security")
+        self.add(self.lead, project, text="甲", kind="manual", title="摘录")
+        seq = self.lead("investment_get", id=project)["project"]["seq"]
+        saved = self.lead("investment_project_save", id=project, rev=seq, request="a", state="archived")
+        self.reject("archived", self.lead, "write", id=project, request="b", changes=[dict(type="metric", id="gm", base=0, data=METRIC)])
+        self.assertEqual(self.lead("investment_today")["items"], [])
+        self.assertEqual(len(self.lead("investment_list", state="archived")["items"]), 1)
+        self.reject("revision_conflict", self.lead, "project_save", id=project, rev=seq, request="c", state="active")
+        self.lead("investment_material_withdraw", id=project, material="m1", request="d", confirm=True)
+        self.lead("investment_project_save", id=project, rev=saved["seq"], request="e", state="active")
+
+    def test_limits(self):
+        project = self.create(kind="security")
+        manual = dict(kind="manual", title="摘录")
+        with mock.patch.object(rules, "MAX_TEXT", 8), mock.patch.object(rules, "MAX_TEXTS", 9), mock.patch.object(rules, "MAX_MATERIALS", 2):
+            for text in ("甲乙丙", "甲", "乙", "丙"):
+                try:
+                    self.add(self.lead, project, "m" + rules.digest(text)[:6], text=text, **manual)
+                except Problem as problem:
+                    self.assertEqual((problem.code, problem.reason), (413, "project_limit"))
+        self.assertEqual(len(self.lead("investment_get", id=project)["materials"]), 2)
+        # The same version is frozen once.
+        self.assertEqual(self.add(self.lead, project, "again", text="甲", **manual)["material"], "m" + rules.digest("甲")[:6])
+
+    def test_tracked_sources(self):
+        project = self.create(kind="security")
+        source = self.lead("subscription_save", kind="info", name="行业新闻", url="https://feeds.example.invalid/a")["id"]
+        other = self.lead("subscription_save", kind="info", name="第二来源", url="https://feeds.example.invalid/b")["id"]
+
+        def check(key, items, at):
+            with self.space.transaction() as c:
+                row = c.execute("SELECT checked FROM feed_checks WHERE source=?", (key,)).fetchone()
+                history.record_check(c, dict(id=key, checked=row["checked"] if row else 0), items and [
+                    dict(url=f"https://example.com/{name}", title=name, guid="", published="2026-12-20T00:00:00Z") for name in items], at)
+
+        def shown():
+            item = self.lead("investment_today")["items"][0]
+            return [update["title"] for update in item["updates"]], item["other"], [gap["gap"] for gap in item["gaps"]]
+        now = int(time.time())
+        self.reject("source_not_found", self.peer, "track", id=self.create(self.peer, "security"), source=source, keywords=[], enabled=True)
+        for key in (source, other):
+            self.lead("investment_track", id=project, source=key, keywords=["云川"], enabled=True)
+        check(source, ["云川旧闻"], now)
+        check(other, ["云川另一旧闻"], now)
+        self.assertEqual(shown(), ([], 0, []))
+        check(source, ["云川旧闻", "云川发布新品", "别家消息"], now + 1)
+        check(other, ["云川另一旧闻", "云川发布新品"], now + 1)
+        self.assertEqual(shown(), (["云川发布新品"], 1, []))
+        check(source, None, now + 2)
+        self.assertEqual(shown()[2], ["check_failed"])
+        view = self.lead("investment_get", id=project)
+        self.lead("investment_mark", id=project, seen=view["project"]["rev"])
+        self.assertEqual(shown()[:2], ([], 0))
+        self.assertEqual(self.lead("investment_get", id=project)["mark"]["confirmed"], 0)
+        self.lead("investment_track", id=project, source=source, keywords=[], enabled=False)
+        self.assertEqual(shown()[2], [])
+        self.lead("subscription_unsubscribe", id=other, revision=1)
+        self.assertEqual(shown()[2], ["removed"])
+
+    def test_due_items_can_wait(self):
+        project = self.create(kind="security")
+        self.write(self.lead, project, ("task", "k1", 0, dict(question="核对口径", owner=self.lead_id, blocking=False, state="open", due="2026-01-01")))
+        due = self.lead("investment_today")["items"][0]["due"]
+        self.assertEqual([(item["label"], item["key"]) for item in due], [("核对口径", "due:task:k1:2026-01-01")])
+        self.lead("investment_mark", id=project, hide=dict(key=due[0]["key"], until="2999-01-01"))
+        self.assertEqual(self.lead("investment_today")["items"][0]["due"], [])
+
+    def test_export_leaves_out_what_was_not_allowed(self):
+        project = self.create(kind="security", name="云川/半导体")
+        self.add(self.lead, project, "open", text="可以导出的正文", kind="manual", title="公开", export=True)
+        self.add(self.lead, project, "kept", text="不能导出的正文", kind="manual", title="内部")
+        self.write(self.lead, project, ("thesis", "t1", 0, thesis(self.lead_id)))
+        excluded = [dict(id="kept", title="内部", reason="not_allowed")]
+        self.assertEqual(self.lead("investment_export", id=project)["excluded"], excluded)
+        result = self.lead("investment_export", id=project, confirm=True)
+        archive = zipfile.ZipFile(io.BytesIO(base64.b64decode(result["zipBase64"])))
+        texts = {name.split("/", 1)[1]: archive.read(name).decode() for name in archive.namelist()}
+        self.assertNotIn("不能导出的正文", "".join(texts.values()))
+        self.assertEqual(texts["原文/" + rules.digest("可以导出的正文") + ".txt"], "可以导出的正文")
+        items = [item for line in texts["项目.jsonl"].splitlines() for item in json.loads(line)["items"]]
+        self.assertEqual(items[0]["project"]["lead"], "local")
+        self.assertEqual(items[-1]["record"]["data"]["owner"], "local")
+
+    def test_existing_databases_gain_the_tables(self):
+        project = self.create(kind="security")
+        again = Workspace(self.path, self.mode)
+        self.assertEqual(again.call("investment_get", self.lead.token, {"id": project})["project"]["id"], project)
+
+
+class TeamStorage(Projects, unittest.TestCase):
+    mode = "team"
+
+
+class CloudStorage(Projects, unittest.TestCase):
+    mode = "cloud"
+
+    def test_cloud_projects_have_one_participant(self):
+        project = self.create()
+        self.assertFalse(self.lead("capabilities")["investment"]["participants"])
+        self.reject("access_denied", self.lead, "members", id=project)
+        self.reject("owner_only", self.owner, "orphans")
+        self.assertEqual(self.owner("investment_list")["items"], [])
+        self.lead("account_delete_request", primaryToken=self.lead.token, confirm=True)
+        self.reject("account_pending", self.lead, "get", id=project)
+
+
+if __name__ == "__main__":
+    unittest.main()

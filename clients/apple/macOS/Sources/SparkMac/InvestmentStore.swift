@@ -1,0 +1,613 @@
+import Foundation
+import Observation
+import SparkCore
+
+/// What the project pages show and change. Every write is checked against the project as stored, not as displayed.
+@MainActor
+@Observable
+final class InvestmentStore {
+    struct Entry: Identifiable, Sendable {
+        let id: String
+        var project: InvestmentProject
+        var damaged = 0
+        /// The person using this app, as an author in this project.
+        var me = InvestmentStore.localAuthor
+        var members = [InvestmentStore.localAuthor: "我"]
+        /// People whose membership ended. They keep their name but can't be given anything.
+        var former: [String: String] = [:]
+        /// Nil for a project kept in the local library.
+        var remote: InvestmentRemote?
+
+        init(id: String, project: InvestmentProject, damaged: Int = 0) {
+            self.id = id
+            self.project = project
+            self.damaged = damaged
+        }
+
+        var loaded: Bool { remote?.loaded ?? true }
+        var lead: Bool { remote?.lead ?? true }
+        var editable: Bool {
+            guard !project.info.archived else { return false }
+            return remote.map { $0.loaded && !$0.readonly && $0.access != "read" } ?? true
+        }
+        /// Others in the Team see this project as well.
+        var shared: Bool { remote?.team == true && project.info.enterprise }
+        var defaultModel: InvestmentMaterial.Processing? { shared ? InvestmentMaterial.Processing.none : nil }
+        func owns(_ material: InvestmentMaterial) -> Bool { material.owner == me }
+        /// A service lets the owner take a material back even when the project is archived or has no lead.
+        func canWithdraw(_ material: InvestmentMaterial) -> Bool {
+            material.available && (remote == nil ? editable : loaded && (owns(material) || lead))
+        }
+        func name(_ member: String) -> String { member == "system" ? "系统" : members[member] ?? former[member] ?? "已离开的参与人" }
+    }
+
+    /// Where a project can be created. The id is empty for the local library.
+    struct Place: Identifiable, Hashable {
+        let id: String
+        let name: String
+        var team = false
+    }
+
+    /// A text about to be frozen. It joins the project together with the records that refer to it.
+    struct NewMaterial: Sendable {
+        var kind = "document"
+        var resource: String
+        var title: String
+        var text: InvestmentText
+        var origin = ""
+        var published = ""
+        var model = InvestmentMaterial.Processing.external
+        var export = false
+        /// Digest of the original file, for a PDF.
+        var file: String?
+    }
+
+    struct Notice: Equatable {
+        let project: String
+        let text: String
+    }
+
+    nonisolated static let localAuthor = "local"
+
+    private(set) var entries: [Entry] = []
+    private(set) var unreadable: [String: String] = [:]
+    private(set) var failure = ""
+    private(set) var loaded = false
+    var notice: Notice?
+    var capture: InvestmentCapture?
+    /// Remembered per project, so opening a source and coming back changes nothing.
+    var tabs: [String: InvestmentTab] = [:]
+    var positions: [String: String] = [:]
+    var creating = false
+    /// The project whose materials were last taken to the review page. Its reports go back there first.
+    var reviewing: String?
+    var lastUsed: String?
+    /// Writes that wait for a connection.
+    private(set) var drafts: [InvestmentDraft] = []
+    /// Texts read from a service, by project and digest. They are never written to disk.
+    private var fetched: [String: [String: String]] = [:]
+    private var links: [ServiceLink] = []
+    /// Subscriptions of the local library, which local projects can follow.
+    @ObservationIgnored var subscriptions: () -> LibraryJobs? = { nil }
+    @ObservationIgnored var defaults = UserDefaults.standard
+    @ObservationIgnored private var checkedRemotes = Date.distantPast
+    @ObservationIgnored private var files: InvestmentFiles?
+    @ObservationIgnored private var texts: [String: String] = [:]
+    @ObservationIgnored private var generation = 0
+
+    var active: [Entry] { entries.filter { !$0.project.info.archived } }
+    var archived: [Entry] { entries.filter { $0.project.info.archived } }
+    var available: Bool { files != nil || !links.isEmpty }
+    var places: [Place] {
+        (files == nil ? [] : [Place(id: "", name: "本机资料库")]) + links.map { Place(id: $0.id, name: $0.label, team: $0.info.service == "team") }
+    }
+
+    struct Event: Identifiable {
+        let project: String
+        let name: String
+        let date: String
+        let title: String
+        let id: String
+    }
+
+    /// Calendar events of all projects within the next 60 days, nearest first.
+    func upcoming(on moment: Date) -> [Event] {
+        let now = Int(moment.timeIntervalSince1970)
+        return active.flatMap { entry in
+            let zone = entry.project.info.zone
+            let last = InvestmentClock.day(now + 60 * 86_400, in: zone)
+            return entry.project.upcoming(after: InvestmentClock.day(now, in: zone)).filter { $0.record.type == "event" && $0.date <= last }.map {
+                Event(project: entry.id, name: entry.project.info.name, date: $0.date, title: $0.record.text("title"), id: entry.id + $0.id)
+            }
+        }.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
+    }
+
+    func entry(_ id: String?) -> Entry? { entries.first { $0.id == id } }
+
+    func attach(_ library: LocalLibrary?) {
+        files = library.map { InvestmentFiles($0.location, prefix: $0.prefix) }
+        texts = [:]
+        if library == nil { entries.removeAll { $0.remote == nil }; unreadable = [:] }
+    }
+
+    /// Follows the connected services. Projects of a service that is gone leave the app, with their texts and drafts.
+    func connect(_ services: [ServiceLink]) {
+        links = services.filter(\.info.canResearch)
+        for entry in entries {
+            guard let remote = entry.remote else { continue }
+            // Signing in again as the same member keeps what was open and what was not sent yet.
+            if let link = links.first(where: { $0.id == remote.link.id && $0.info.member == remote.link.info.member }) {
+                edit(entry.id) { $0.remote?.link = link }
+            } else { forget(entry.id) }
+        }
+    }
+
+    private func edit(_ id: String, _ change: (inout Entry) -> Void) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        change(&entries[index])
+    }
+
+    private func forget(_ id: String) {
+        entries.removeAll { $0.id == id }
+        drafts.removeAll { $0.project == id }
+        fetched[id] = nil
+        tabs[id] = nil
+        positions[id] = nil
+        if reviewing == id { reviewing = nil }
+        if lastUsed == id { lastUsed = nil }
+        if notice?.project == id { notice = nil }
+    }
+
+    /// Reads the local projects and the connected services. `id` is the project on screen, which is always read again.
+    func load(open id: String? = nil) async {
+        await loadLocal()
+        loaded = true
+        checkedRemotes = .now
+        for link in links { await load(link, open: id) }
+    }
+
+    /// Today shows figures from services too, so they are read again now and then.
+    func reloadIfOld() async {
+        guard !links.isEmpty, checkedRemotes.timeIntervalSinceNow < -300 else { return }
+        await load()
+    }
+
+    private func load(_ link: ServiceLink, open: String?) async {
+        func current() -> Bool { links.contains { $0.connectionSession == link.connectionSession } }
+        do {
+            let found = try await link.api.researchProjects()
+            guard current() else { return }
+            let names = Set(found.map { link.id + "/" + $0.id })
+            for entry in entries where entry.remote?.link.id == link.id && !names.contains(entry.id) { forget(entry.id) }
+            for summary in found {
+                let id = link.id + "/" + summary.id
+                if let known = entry(id) {
+                    if known.remote?.loaded == true, known.remote?.rev == summary.rev, id != open {
+                        edit(id) { $0.remote?.offline = false }
+                        continue
+                    }
+                } else {
+                    entries.append(Entry(summary, link: link))
+                    entries.sort(by: Self.order)
+                }
+                // An archived project is read when someone opens it.
+                guard summary.state == "active" || id == open || entry(id)?.remote?.loaded == true else { continue }
+                do { try await refresh(id) } catch where Self.isLost(error) { continue }
+                guard current() else { return }
+            }
+        } catch {
+            guard current(), !(error is CancellationError) else { return }
+            for entry in entries where entry.remote?.link.id == link.id {
+                if Self.isLost(error) { forget(entry.id) } else { edit(entry.id) { $0.remote?.offline = true } }
+            }
+        }
+    }
+
+    /// Reads what changed since the last time. Losing the project removes everything kept about it.
+    private func refresh(_ id: String) async throws {
+        guard let remote = entry(id)?.remote else { return }
+        do {
+            let detail = try await remote.link.api.researchProject(remote.key, since: remote.loaded ? remote.rev : 0)
+            edit(id) { $0.apply(detail, at: Self.now) }
+        } catch {
+            if Self.isLost(error) { forget(id) } else { edit(id) { $0.remote?.offline = true } }
+            throw error
+        }
+        if let project = entry(id)?.project {
+            let kept = Set(project.materials.values.filter { project.isReadable($0.id) }.map(\.digest))
+            fetched[id] = fetched[id]?.filter { kept.contains($0.key) }
+        }
+    }
+
+    /// Runs one change on a service and reads the result back.
+    private func remotely<T>(_ id: String, _ remote: InvestmentRemote, _ work: () async throws -> T) async throws -> T {
+        do {
+            let result = try await work()
+            // The change is stored. A failed read only leaves the page behind, which the page says.
+            try? await refresh(id)
+            return result
+        } catch {
+            // Missing may mean one material or the whole project. Reading the project tells which.
+            if Self.isLost(error) { try? await refresh(id) }
+            else if Self.isOffline(error) { edit(id) { $0.remote?.offline = true } }
+            throw error
+        }
+    }
+
+    private func loadLocal() async {
+        guard let files else { return }
+        generation += 1
+        let ticket = generation
+        do {
+            let result = try await Task.detached { try files.list() }.value
+            guard ticket == generation else { return }
+            entries = (result.folders.map { Entry(id: $0.id, project: $0.project, damaged: $0.damaged) }
+                + entries.filter { $0.remote != nil }).sorted(by: Self.order)
+            unreadable = result.unreadable
+            failure = ""
+        } catch {
+            guard ticket == generation else { return }
+            failure = error.localizedDescription
+        }
+    }
+
+    private static func order(_ a: Entry, _ b: Entry) -> Bool {
+        let result = a.project.info.name.localizedStandardCompare(b.project.info.name)
+        return result == .orderedSame ? a.id < b.id : result == .orderedAscending
+    }
+
+    private func store(_ folder: InvestmentFolder) {
+        generation += 1
+        let entry = Entry(id: folder.id, project: folder.project, damaged: folder.damaged)
+        if let index = entries.firstIndex(where: { $0.id == folder.id }) { entries[index] = entry } else { entries.append(entry) }
+        entries.sort(by: Self.order)
+    }
+
+    /// What a new material in a personal project may be used for, unless the person says otherwise.
+    var defaultModel: InvestmentMaterial.Processing {
+        get { access(keyPath: \.defaultModel); return defaults.string(forKey: Self.modelKey).flatMap { .init(rawValue: $0) } ?? .external }
+        set { withMutation(keyPath: \.defaultModel) { defaults.set(newValue.rawValue, forKey: Self.modelKey) } }
+    }
+    private static let modelKey = "spark2.research.model"
+
+    nonisolated static var now: Int { Int(Date().timeIntervalSince1970) }
+
+    // MARK: Projects
+
+    /// `place` names a connected service, or is empty for the local library.
+    func create(kind: String, data: InvestmentValue, in place: String = "", request: String = UUID().uuidString) async throws -> String {
+        try InvestmentSchema.validProject(data)
+        if !place.isEmpty {
+            guard let link = links.first(where: { $0.id == place }) else { throw ServiceConnection.Failure(code: 403) }
+            let id = link.id + "/" + (try await link.api.createResearch(request, kind: kind, data: data))
+            await load(link, open: id)
+            return id
+        }
+        guard let files else { throw LibraryIssue.unavailable }
+        let now = Self.now
+        let info = InvestmentInfo(kind: kind, lead: Self.localAuthor, seq: 1, data: data)
+        var items: [InvestmentCommit.Item] = []
+        if kind == "enterprise" {
+            let baseline = InvestmentChange("option", Self.newID("o"), ["name": "维持现状或暂缓", "baseline": true])
+            items = try InvestmentProject(id: "new", info: info)
+                .stage([baseline], author: Self.localAuthor, members: [Self.localAuthor], now: now) { _ in nil }.map { .init(record: $0) }
+        }
+        let folder = try await Task.detached { [items] in try files.create(info, items: items, at: now) }.value
+        store(folder)
+        return folder.id
+    }
+
+    func save(_ id: String, base: Int, data: InvestmentValue? = nil, state: String? = nil) async throws {
+        if let data { try InvestmentSchema.validProject(data) }
+        if let remote = entry(id)?.remote {
+            return try await remotely(id, remote) { try await remote.link.api.saveResearch(remote.key, base: base, data: data, state: state) }
+        }
+        try await change(id) { project, _, _ in
+            var info = project.info
+            guard info.seq == base else { throw InvestmentProblem(409, "revision_conflict", records: ["project"]) }
+            if let data { info.data = data }
+            if let state { info.state = state }
+            info.seq = project.seq + 1
+            return .init(items: [.init(project: info)])
+        }
+    }
+
+    // MARK: Records
+
+    nonisolated static func newID(_ prefix: String) -> String {
+        prefix + "-" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(20)
+    }
+
+    /// The same version of a source is frozen once.
+    func existing(_ id: String, _ material: NewMaterial) -> InvestmentMaterial? {
+        guard let entry = entry(id) else { return nil }
+        let digest = material.text.digest
+        return entry.project.availableMaterials.first { $0.digest == digest && (entry.remote != nil || $0.resource == material.resource) }
+    }
+
+    /// Stores the records, and the material they quote when it is new to the project, as one write.
+    @discardableResult
+    func write(_ id: String, _ changes: [InvestmentChange], material: NewMaterial? = nil,
+               materialID: String = InvestmentStore.newID("m")) async throws -> String? {
+        let known = material.flatMap { existing(id, $0) }
+        let used = material.map { _ in known?.id ?? materialID }
+        let target = used
+        if entry(id)?.remote != nil {
+            guard !changes.isEmpty || known == nil else { return used }
+            try await send(.init(project: id, changes: changes, material: known == nil ? material : nil, materialID: used))
+            return used
+        }
+        try await change(id) { project, now, text in
+            var next = project
+            var items: [InvestmentCommit.Item] = []
+            var frozen: [String] = []
+            if let material, let target {
+                guard !project.info.archived else { throw InvestmentProblem(409, "archived") }
+                if project.materials[target] == nil {
+                    guard project.availableMaterials.count < InvestmentLimits.materials else { throw InvestmentProblem(413, "project_limit") }
+                    let value = InvestmentMaterial(
+                        id: target, owner: Self.localAuthor, kind: material.kind, resource: material.resource,
+                        digest: material.text.digest, title: String(material.title.prefix(300)), origin: material.origin,
+                        published: material.published, added: now, model: material.model, export: material.export,
+                        seq: project.seq + 1, file: material.file)
+                    items.append(.init(material: value))
+                    frozen.append(material.text.frozen)
+                    next.apply(InvestmentCommit(at: now, items: items))
+                }
+            }
+            if !changes.isEmpty {
+                let staged = try next.stage(changes, author: Self.localAuthor, members: [Self.localAuthor], now: now) { item in
+                    item.digest == material?.text.digest ? material?.text.frozen : text(item)
+                }
+                items += staged.map { .init(record: $0) }
+            }
+            return .init(items: items, texts: frozen)
+        }
+        return used
+    }
+
+    /// An unreachable service turns the write into a draft. Any other refusal is thrown and nothing is kept.
+    private func send(_ draft: InvestmentDraft) async throws {
+        guard let remote = entry(draft.project)?.remote else { throw InvestmentProblem(404, "not_found") }
+        do {
+            _ = try await remotely(draft.project, remote) {
+                try await remote.link.api.writeResearch(remote.key, draft.request, draft.changes, material: draft.material, materialID: draft.materialID)
+            }
+            drafts.removeAll { $0.id == draft.id }
+        } catch where Self.isOffline(error) {
+            if !drafts.contains(where: { $0.id == draft.id }) { drafts.append(draft) }
+        }
+    }
+
+    func drafts(_ project: String) -> [InvestmentDraft] { drafts.filter { $0.project == project } }
+
+    func discard(_ draft: InvestmentDraft) { drafts.removeAll { $0.id == draft.id } }
+
+    /// Sends a draft as it was written. Only after a conflict was shown does it follow the version stored meanwhile.
+    func resend(_ draft: InvestmentDraft) async {
+        var draft = draft
+        if draft.conflict, let project = entry(draft.project)?.project {
+            draft.request = UUID().uuidString
+            draft.changes = draft.changes.map {
+                InvestmentChange($0.type, $0.id, base: project.versions($0.type, $0.id).last?.rev ?? 0, $0.data)
+            }
+        }
+        draft.conflict = false
+        draft.problem = ""
+        do {
+            try await send(draft)
+            guard let index = drafts.firstIndex(where: { $0.id == draft.id }) else { return }
+            draft.problem = "仍然连不上服务。"
+            drafts[index] = draft
+        } catch {
+            draft.problem = InvestmentMessage.text(error, entry(draft.project)?.project)
+            draft.conflict = (error as? InvestmentProblem)?.reason == "revision_conflict"
+            if draft.conflict { try? await refresh(draft.project) }
+            // The project may be gone, and the draft with it.
+            if let index = drafts.firstIndex(where: { $0.id == draft.id }) { drafts[index] = draft }
+        }
+    }
+
+    /// Keeps one of two versions that were written on different devices.
+    func settle(_ id: String, _ chosen: InvestmentRecord) async throws {
+        var data = chosen.data
+        let note = InvestmentValue.text("两台设备各改了一次，对照后保留这一版。")
+        if chosen.type == "thesis" { data = data?.setting("reason", note) }
+        if chosen.type == "observation" { data = data?.setting("correction", note) }
+        try await write(id, [.init(chosen.type, chosen.id, base: chosen.rev, data)])
+    }
+
+    // MARK: Materials
+
+    func text(_ id: String, _ material: InvestmentMaterial) -> InvestmentText? {
+        guard let entry = entry(id), entry.project.isReadable(material.id) else { return nil }
+        if entry.remote != nil { return fetched[id]?[material.digest].map { InvestmentText($0) } }
+        guard let files else { return nil }
+        if let known = texts[material.digest] { return InvestmentText(known) }
+        guard let text = files.text(id, material.digest) else { return nil }
+        if texts.count > 40 { texts.removeAll() }
+        texts[material.digest] = text
+        return InvestmentText(text)
+    }
+
+    /// Reads a text from the service, once. Local texts need no fetching.
+    func fetch(_ id: String, _ material: InvestmentMaterial) async throws {
+        guard let entry = entry(id), let remote = entry.remote, entry.project.isReadable(material.id),
+              fetched[id]?[material.digest] == nil else { return }
+        do {
+            let text = try await remote.link.api.researchText(remote.key, material)
+            if self.entry(id)?.project.isReadable(material.id) == true { fetched[id, default: [:]][material.digest] = text.frozen }
+        } catch {
+            if Self.isLost(error) || (error as? InvestmentProblem)?.reason == "material_withdrawn" { try? await refresh(id) }
+            throw error
+        }
+    }
+
+    /// Reads the texts that evidence quotes, so the page can show the passages.
+    func fetchQuoted(_ id: String) async {
+        guard let entry = entry(id), entry.remote != nil else { return }
+        let wanted = Set(entry.project.changes(since: 0).filter { $0.type == "evidence" }.map { $0.text("material") })
+        for key in wanted.sorted() {
+            guard !Task.isCancelled, let material = entry.project.materials[key] else { continue }
+            do { try await fetch(id, material) } catch where Self.isOffline(error) { return } catch { continue }
+        }
+    }
+
+    func quote(_ id: String, _ evidence: InvestmentRecord) -> String? {
+        guard let material = entry(id)?.project.materials[evidence.text("material")] else { return nil }
+        return text(id, material)?.quote(evidence.data?["position"] ?? .null)
+    }
+
+    func allow(_ id: String, _ material: String, model: InvestmentMaterial.Processing, export: Bool) async throws {
+        if let remote = entry(id)?.remote {
+            return try await remotely(id, remote) { try await remote.link.api.allowResearch(remote.key, material, model: model, export: export) }
+        }
+        try await update(id, material) { $0.model = model; $0.export = export }
+    }
+
+    func withdraw(_ id: String, _ material: String) async throws {
+        if let remote = entry(id)?.remote {
+            return try await remotely(id, remote) { try await remote.link.api.withdrawResearch(remote.key, material) }
+        }
+        let digest = entry(id)?.project.materials[material]?.digest
+        try await update(id, material, signals: true) { $0.withdrawn = max(1, Self.now) }
+        if let digest { texts[digest] = nil }
+    }
+
+    private func update(_ id: String, _ material: String, signals: Bool = false,
+                        _ edit: @escaping @Sendable (inout InvestmentMaterial) -> Void) async throws {
+        try await change(id) { project, now, _ in
+            guard !project.info.archived else { throw InvestmentProblem(409, "archived") }
+            guard var item = project.materials[material], item.available else { throw InvestmentProblem(404, "material_withdrawn") }
+            edit(&item)
+            item.seq = project.seq + 1
+            var items = [InvestmentCommit.Item(material: item)]
+            if signals {
+                var next = project
+                next.apply(InvestmentCommit(at: now, items: items))
+                items += next.refreshSignals(now: now).map { .init(record: $0) }
+            }
+            return .init(items: items)
+        }
+    }
+
+    // MARK: Reading position
+
+    func mark(_ id: String, seen: Int? = nil, confirmed: Int? = nil, hide: (key: String, until: String)? = nil) async throws {
+        if let remote = entry(id)?.remote {
+            let field = seen != nil ? "seen" : confirmed != nil ? "confirmed" : "hide"
+            let value: InvestmentValue = (seen ?? confirmed).map { .int($0) } ?? ["key": .text(hide?.key ?? ""), "until": .text(hide?.until ?? "")]
+            return try await remotely(id, remote) { try await remote.link.api.markResearch(remote.key, field, value) }
+        }
+        try await change(id) { project, now, _ in
+            var mark = project.mark
+            if let seen { mark.seen = max(mark.seen, min(seen, project.seq)) }
+            if let confirmed { mark.confirmed = max(mark.confirmed, min(confirmed, project.seq)); mark.seen = max(mark.seen, mark.confirmed) }
+            let today = InvestmentClock.day(now, in: project.info.zone)
+            mark.hidden = mark.hidden.filter { $0.value > today }
+            if let hide { mark.hidden[hide.key] = hide.until }
+            return .init(items: mark == project.mark ? [] : [.init(mark: mark)])
+        }
+    }
+
+    // MARK: Participants of a Team project
+
+    func candidates(_ id: String) async throws -> [InvestmentParticipant] {
+        guard let remote = entry(id)?.remote else { return [] }
+        let found = try await remote.link.api.researchCandidates(remote.key)
+        let known = Set(remote.participants.map(\.member))
+        return remote.participants.filter(\.active) + found.filter { !known.contains($0) }.map { InvestmentParticipant(member: $0) }
+    }
+
+    func save(_ id: String, base: Int, participants: [InvestmentParticipant]) async throws {
+        guard let remote = entry(id)?.remote else { return }
+        try await remotely(id, remote) { try await remote.link.api.saveResearchers(remote.key, base: base, participants) }
+    }
+
+    func archive(_ id: String, confirm: Bool) async throws -> InvestmentArchive {
+        guard let remote = entry(id)?.remote else { throw LibraryIssue.unavailable }
+        return try await remote.link.api.exportResearch(remote.key, confirm: confirm)
+    }
+
+    /// Projects whose lead has left. Only the Team owner learns of them, without a name or content.
+    func orphans() async -> [(link: ServiceLink, item: InvestmentOrphan)] {
+        var result: [(link: ServiceLink, item: InvestmentOrphan)] = []
+        for link in links where link.info.role == "owner" && link.info.investment?.participants == true {
+            result += ((try? await link.api.researchOrphans()) ?? []).map { (link, $0) }
+        }
+        return result
+    }
+
+    func trackRemotely(_ id: String, source: String, keywords: [String], enabled: Bool) async throws {
+        guard let remote = entry(id)?.remote else { return }
+        try await remotely(id, remote) { try await remote.link.api.trackResearch(remote.key, source: source, keywords: keywords, enabled: enabled) }
+    }
+
+    func change(_ id: String, _ body: @escaping @Sendable (InvestmentProject, Int, (InvestmentMaterial) -> String?) throws -> InvestmentFiles.Edit) async throws {
+        guard let files else { throw LibraryIssue.unavailable }
+        let now = Self.now
+        store(try await Task.detached {
+            try files.change(id, at: now) { project, text in try body(project, now, text) }
+        }.value)
+    }
+}
+
+extension InvestmentProject {
+    /// Names what a record is about, for lists and messages.
+    func label(_ record: InvestmentRecord) -> String {
+        switch record.type {
+        case "thesis": return record.text("statement")
+        case "condition": return record.text("text")
+        case "metric", "option": return record.text("name")
+        case "observation":
+            let name = self.record("metric", record.text("metric"))?.text("name") ?? "指标"
+            return name + "　" + InvestmentLabel.period(record.data?["period"])
+        case "evidence": return materials[record.text("material")]?.title ?? "证据"
+        case "task": return record.text("question")
+        case "event", "report": return record.text("title")
+        case "decision": return record.text("reason")
+        case "signal": return self.record("condition", record.text("condition"))?.text("text") ?? "条件已删除"
+        case "suggestion": return suggestion(record)
+        default: return InvestmentLabel.type(record.type)
+        }
+    }
+
+    private func suggestion(_ record: InvestmentRecord) -> String {
+        let proposal = record.data?["proposal"]
+        switch proposal?.text("type") {
+        case "thesis": return "新判断：" + (proposal?.text("statement") ?? "")
+        case "observation":
+            let metric = self.record("metric", proposal?.text("metric") ?? "")
+            return "数值：" + (metric?.text("name") ?? "指标") + "　" + InvestmentLabel.period(proposal?["period"]) + "　"
+                + InvestmentLabel.amount(proposal?.text("value") ?? "", metric)
+        default:
+            let thesis = self.record("thesis", record.data?["target"]?.text("id") ?? "")?.text("statement") ?? "判断已删除"
+            return InvestmentLabel.value("relation", proposal?.text("relation") ?? "") + "判断：" + thesis
+        }
+    }
+
+    func label(_ key: String) -> String {
+        guard let split = key.firstIndex(of: ":") else { return key }
+        let type = String(key[..<split]), id = String(key[key.index(after: split)...])
+        if type == "material" { return materials[id]?.title ?? "材料" }
+        guard let found = versions(type, id).last(where: { $0.data != nil }) else { return InvestmentLabel.type(type) }
+        return InvestmentLabel.type(type) + "「" + String(label(found).prefix(60)) + "」"
+    }
+
+    func isHidden(_ key: String, on day: String) -> Bool { mark.hidden[key].map { $0 > day } ?? false }
+
+    /// One line for the review block on the Today page, most urgent first.
+    func review(on day: String) -> InvestmentReview {
+        let signals = openSignals.filter { !isHidden("signal:" + $0.id, on: day) }
+        let due = due(on: day).filter { !isHidden($0.id, on: day) }
+        let fresh = updates.values.filter { $0.matched && $0.seq > mark.seen && tracks[$0.source]?.enabled != false }
+        return .init(signals: signals, due: due, updates: fresh.sorted { ($0.published, $0.id) > ($1.published, $1.id) })
+    }
+}
+
+struct InvestmentReview {
+    let signals: [InvestmentRecord]
+    let due: [InvestmentProject.Due]
+    let updates: [InvestmentUpdate]
+    var isEmpty: Bool { signals.isEmpty && due.isEmpty && updates.isEmpty }
+}

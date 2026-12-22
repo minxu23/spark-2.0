@@ -1,0 +1,550 @@
+{
+ "version": 1,
+ "samples": [
+  {
+   "name": "thesis 完整",
+   "type": "thesis",
+   "data": {
+    "statement": "新品放量后，毛利率稳定在 40% 以上",
+    "status": "pending",
+    "owner": "m1",
+    "nextReview": "2026-12-28"
+   },
+   "ok": true
+  },
+  {
+   "name": "condition 完整",
+   "type": "condition",
+   "data": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "ok": true
+  },
+  {
+   "name": "metric 完整",
+   "type": "metric",
+   "data": {
+    "name": "毛利率",
+    "unit": "%",
+    "scope": "consolidated",
+    "span": "single"
+   },
+   "ok": true
+  },
+  {
+   "name": "observation 完整",
+   "type": "observation",
+   "data": {
+    "metric": "gm",
+    "period": {
+     "type": "quarter",
+     "year": 2026,
+     "n": 3,
+     "end": "2026-09-30"
+    },
+    "kind": "actual",
+    "confirmed": true,
+    "value": "38"
+   },
+   "ok": true
+  },
+  {
+   "name": "evidence 完整",
+   "type": "evidence",
+   "data": {
+    "material": "a1",
+    "position": {
+     "section": "body",
+     "paragraph": 0
+    },
+    "nature": "disclosed"
+   },
+   "ok": true
+  },
+  {
+   "name": "link 完整",
+   "type": "link",
+   "data": {
+    "evidence": "e1",
+    "target": {
+     "type": "thesis",
+     "id": "t1"
+    },
+    "relation": "opposes"
+   },
+   "ok": true
+  },
+  {
+   "name": "option 完整",
+   "type": "option",
+   "data": {
+    "name": "维持现状或暂缓",
+    "baseline": true
+   },
+   "ok": true
+  },
+  {
+   "name": "task 完整",
+   "type": "task",
+   "data": {
+    "question": "客户 B 是否完成验收？",
+    "owner": "m1",
+    "blocking": true,
+    "state": "open"
+   },
+   "ok": true
+  },
+  {
+   "name": "event 完整",
+   "type": "event",
+   "data": {
+    "title": "第三季度财报",
+    "date": "2026-10-30",
+    "status": "expected"
+   },
+   "ok": true
+  },
+  {
+   "name": "decision 完整",
+   "type": "decision",
+   "data": {
+    "kind": "diary",
+    "action": "hold",
+    "reason": "等待新品爬坡数据"
+   },
+   "ok": true
+  },
+  {
+   "name": "suggestion 完整",
+   "type": "suggestion",
+   "data": {
+    "proposal": {
+     "type": "thesis",
+     "statement": "降价影响毛利率"
+    },
+    "material": "a1",
+    "position": {
+     "section": "body",
+     "paragraph": 0
+    },
+    "model": "示例模型",
+    "state": "pending"
+   },
+   "ok": true
+  },
+  {
+   "name": "report 完整",
+   "type": "report",
+   "data": {
+    "title": "首次研究",
+    "path": "报告/专题研究/首次研究.md",
+    "materials": [
+     "a1"
+    ],
+    "asOf": "2026-12-01"
+   },
+   "ok": true
+  },
+  {
+   "name": "判断不能为空",
+   "type": "thesis",
+   "data": {
+    "statement": "  \n",
+    "status": "pending",
+    "owner": "m1",
+    "nextReview": "2026-12-28"
+   },
+   "ok": false,
+   "field": "statement"
+  },
+  {
+   "name": "状态只能取约定的值",
+   "type": "thesis",
+   "data": {
+    "statement": "新品放量后，毛利率稳定在 40% 以上",
+    "status": "verified",
+    "owner": "m1",
+    "nextReview": "2026-12-28"
+   },
+   "ok": false,
+   "field": "status"
+  },
+  {
+   "name": "日期要真实存在",
+   "type": "thesis",
+   "data": {
+    "statement": "新品放量后，毛利率稳定在 40% 以上",
+    "status": "pending",
+    "owner": "m1",
+    "nextReview": "2026-02-29"
+   },
+   "ok": false,
+   "field": "nextReview"
+  },
+  {
+   "name": "不接受未知字段",
+   "type": "thesis",
+   "data": {
+    "statement": "新品放量后，毛利率稳定在 40% 以上",
+    "status": "pending",
+    "owner": "m1",
+    "nextReview": "2026-12-28",
+    "price": "1"
+   },
+   "ok": false,
+   "field": "price"
+  },
+  {
+   "name": "指标条件要写全",
+   "type": "condition",
+   "data": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt"
+    }
+   },
+   "ok": false,
+   "field": "rule"
+  },
+  {
+   "name": "人工条件没有公式",
+   "type": "condition",
+   "data": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "manual",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "ok": false,
+   "field": "rule"
+  },
+  {
+   "name": "标为已满足要写依据",
+   "type": "condition",
+   "data": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    },
+    "met": true
+   },
+   "ok": false,
+   "field": "metReason"
+  },
+  {
+   "name": "数值不能用数字类型",
+   "type": "observation",
+   "data": {
+    "metric": "gm",
+    "period": {
+     "type": "quarter",
+     "year": 2026,
+     "n": 3,
+     "end": "2026-09-30"
+    },
+    "kind": "actual",
+    "confirmed": true,
+    "value": 38
+   },
+   "ok": false,
+   "field": "value"
+  },
+  {
+   "name": "数值不接受千分位",
+   "type": "observation",
+   "data": {
+    "metric": "gm",
+    "period": {
+     "type": "quarter",
+     "year": 2026,
+     "n": 3,
+     "end": "2026-09-30"
+    },
+    "kind": "actual",
+    "confirmed": true,
+    "value": "1,000"
+   },
+   "ok": false,
+   "field": "value"
+  },
+  {
+   "name": "数值不接受科学计数",
+   "type": "observation",
+   "data": {
+    "metric": "gm",
+    "period": {
+     "type": "quarter",
+     "year": 2026,
+     "n": 3,
+     "end": "2026-09-30"
+    },
+    "kind": "actual",
+    "confirmed": true,
+    "value": "4e1"
+   },
+   "ok": false,
+   "field": "value"
+  },
+  {
+   "name": "数值不接受前导零",
+   "type": "observation",
+   "data": {
+    "metric": "gm",
+    "period": {
+     "type": "quarter",
+     "year": 2026,
+     "n": 3,
+     "end": "2026-09-30"
+    },
+    "kind": "actual",
+    "confirmed": true,
+    "value": "040"
+   },
+   "ok": false,
+   "field": "value"
+  },
+  {
+   "name": "数值和缺失只能有一个",
+   "type": "observation",
+   "data": {
+    "metric": "gm",
+    "period": {
+     "type": "quarter",
+     "year": 2026,
+     "n": 3,
+     "end": "2026-09-30"
+    },
+    "kind": "actual",
+    "confirmed": true,
+    "value": "38",
+    "missing": "absent"
+   },
+   "ok": false,
+   "field": "value"
+  },
+  {
+   "name": "没有数值也没有缺失原因",
+   "type": "observation",
+   "data": {
+    "metric": "gm",
+    "period": {
+     "type": "quarter",
+     "year": 2026,
+     "n": 3,
+     "end": "2026-09-30"
+    },
+    "kind": "actual",
+    "confirmed": true
+   },
+   "ok": false,
+   "field": "value"
+  },
+  {
+   "name": "第五季度不存在",
+   "type": "observation",
+   "data": {
+    "metric": "gm",
+    "period": {
+     "type": "quarter",
+     "year": 2026,
+     "n": 5,
+     "end": "2026-09-30"
+    },
+    "kind": "actual",
+    "confirmed": true,
+    "value": "38"
+   },
+   "ok": false,
+   "field": "period.n"
+  },
+  {
+   "name": "年度只有一期",
+   "type": "observation",
+   "data": {
+    "metric": "gm",
+    "period": {
+     "type": "year",
+     "year": 2026,
+     "n": 2,
+     "end": "2026-12-31"
+    },
+    "kind": "actual",
+    "confirmed": true,
+    "value": "38"
+   },
+   "ok": false,
+   "field": "period.n"
+  },
+  {
+   "name": "情景要有名称",
+   "type": "observation",
+   "data": {
+    "metric": "gm",
+    "period": {
+     "type": "quarter",
+     "year": 2026,
+     "n": 3,
+     "end": "2026-09-30"
+    },
+    "kind": "scenario",
+    "confirmed": true,
+    "value": "38"
+   },
+   "ok": false,
+   "field": "scenario"
+  },
+  {
+   "name": "证据要有位置",
+   "type": "evidence",
+   "data": {
+    "material": "a1",
+    "position": {},
+    "nature": "disclosed"
+   },
+   "ok": false,
+   "field": "position.section"
+  },
+  {
+   "name": "段内位置要成对",
+   "type": "evidence",
+   "data": {
+    "material": "a1",
+    "position": {
+     "section": "body",
+     "paragraph": 0,
+     "start": 1
+    },
+    "nature": "disclosed"
+   },
+   "ok": false,
+   "field": "position.end"
+  },
+  {
+   "name": "段内位置不能为空",
+   "type": "evidence",
+   "data": {
+    "material": "a1",
+    "position": {
+     "section": "body",
+     "paragraph": 0,
+     "start": 3,
+     "end": 3
+    },
+    "nature": "disclosed"
+   },
+   "ok": false,
+   "field": "position.end"
+  },
+  {
+   "name": "关联目标的类型受限",
+   "type": "link",
+   "data": {
+    "evidence": "e1",
+    "target": {
+     "type": "decision",
+     "id": "d1"
+    },
+    "relation": "opposes"
+   },
+   "ok": false,
+   "field": "target.type"
+  },
+  {
+   "name": "关闭待办要写依据",
+   "type": "task",
+   "data": {
+    "question": "客户 B 是否完成验收？",
+    "owner": "m1",
+    "blocking": true,
+    "state": "closed"
+   },
+   "ok": false,
+   "field": "closing"
+  },
+  {
+   "name": "投资日记要写动作",
+   "type": "decision",
+   "data": {
+    "kind": "diary",
+    "reason": "等待新品爬坡数据"
+   },
+   "ok": false,
+   "field": "action"
+  },
+  {
+   "name": "更正要指向原决策",
+   "type": "decision",
+   "data": {
+    "kind": "correction",
+    "reason": "等待新品爬坡数据"
+   },
+   "ok": false,
+   "field": "about"
+  },
+  {
+   "name": "补充尽调要指定待办",
+   "type": "decision",
+   "data": {
+    "kind": "resolution",
+    "reason": "等待新品爬坡数据",
+    "conclusion": "diligence"
+   },
+   "ok": false,
+   "field": "tasks"
+  },
+  {
+   "name": "快照不能由客户端提交",
+   "type": "decision",
+   "data": {
+    "kind": "diary",
+    "action": "hold",
+    "reason": "等待新品爬坡数据",
+    "snapshot": {
+     "records": [],
+     "materials": []
+    }
+   },
+   "ok": false,
+   "field": "snapshot"
+  },
+  {
+   "name": "标题不能换行",
+   "type": "event",
+   "data": {
+    "title": "第三季度\n财报",
+    "date": "2026-10-30",
+    "status": "expected"
+   },
+   "ok": false,
+   "field": "title"
+  }
+ ]
+}

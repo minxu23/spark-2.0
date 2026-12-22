@@ -30,15 +30,25 @@ struct TodayEvents: View {
     let events: [TodayEvent]
 
     var body: some View {
+        let research = workspace.research.upcoming(on: .now).prefix(3)
         VStack(alignment: .leading, spacing: 0) {
             Text("近期事件").font(.system(size: 17, weight: .bold)).accessibilityAddTraits(.isHeader)
                 .padding(.bottom, 16)
-            if events.isEmpty {
+            if events.isEmpty && research.isEmpty {
                 Text("暂无近期事件").foregroundStyle(Theme.muted).padding(.vertical, 10)
             }
             ForEach(events) { event in
                 Button { workspace.open(event.article) } label: {
                     TodayLink(title: event.date, detail: event.title)
+                }.buttonStyle(.plain)
+                Rectangle().fill(Theme.rule).frame(height: 1)
+            }
+            ForEach(research) { event in
+                Button {
+                    workspace.research.tabs[event.project] = .calendar
+                    workspace.open(project: event.project, fresh: true)
+                } label: {
+                    TodayLink(title: event.date, detail: event.name + " · " + event.title)
                 }.buttonStyle(.plain)
                 Rectangle().fill(Theme.rule).frame(height: 1)
             }
