@@ -302,6 +302,18 @@ struct PublicMarksTests {
         #expect(model.notice.contains("公共目录"))
     }
 
+    @Test func leavingWorksAfterTheArticleIsUnlisted() async throws {
+        let gone = #"{"listed":false,"counting":false,"counts":[],"notes":[]}"#
+        let stub = PublicStub(["public_marks": [.json(gone)], "public_count": [.json(gone)], "reader": [.json(text())]])
+        let link = try link(stub), item = try reader(text()), model = PublicMarksModel()
+        model.load(item, on: link)
+        await settle(model)
+        model.count(false, item, on: link)
+        await settle(model)
+        #expect(try await stub.bodies("public_count") == [["kind": "doc", "id": "d", "count": false]])
+        #expect(model.notice.contains("已退出") && model.marks?.listed == false)
+    }
+
     @Test func lateMarksAndCountsAreDiscardedAfterASwitch() async throws {
         let stub = PublicStub(["public_marks": [.held(marks())], "reader": [.json(text())]])
         let first = try link(stub), item = try reader(text()), model = PublicMarksModel()
@@ -329,6 +341,74 @@ struct PublicMarksTests {
     }
 
     // Pages
+
+    /// Counts, then opens a note from the reader and publishes it, all through the visible controls.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_SNAPSHOT_DIR"] != nil))
+    func publishesFromTheReaderThroughTheVisibleControls() async throws {
+        let access = #"{"version":1,"workspace":"w","service":"cloud","member":"m","role":"member","paired":false,"continuity":{"version":1,"personal":true}}"#
+        let stub = PublicStub(["capabilities": [.json(access)], "personal_get": [.json(#"{"version":0,"fields":{}}"#)],
+                               "reader": [.json(text())], "public_marks": [.json(marks())], "public_count": [.json(marks(counting: true))],
+                               "publication_prepare": [.json(#"{"title":"合成文章","quote":"第二段","url":"","listed":true}"#)],
+                               "publication_publish": [.json(Self.receipt)]])
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: PersonalSheet(link: try link(stub), origin: ReviewOrigin(kind: "doc", id: "d", rev: 4))
+            .environment(ReaderPreferences(defaults: nil)).environment(\.publicSnapshotIdentifiers, true))
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+
+        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        func content() -> NSView { (window.attachedSheet ?? window).contentView! }
+        func wait(_ what: String, _ ready: () async -> Bool) async throws {
+            for _ in 0..<200 {
+                if await ready() { return }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            Issue.record("等不到 \(what)")
+            throw CancellationError()
+        }
+        func press(_ marker: String) async throws {
+            func anchor() -> PublicSceneAnchorView? {
+                content().layoutSubtreeIfNeeded()
+                return views(content()).compactMap { $0 as? PublicSceneAnchorView }.first { $0.identifier?.rawValue == marker && $0.isEnabled }
+            }
+            try await wait(marker) { anchor() != nil }
+            let view = try #require(anchor())
+            view.scrollToVisible(view.bounds)
+            try await Task.sleep(for: .milliseconds(150))
+            let area = view.convert(view.bounds, to: nil), target = try #require(view.window)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                target.sendEvent(try #require(NSEvent.mouseEvent(with: type, location: CGPoint(x: min(area.midX, area.minX + 10), y: area.midY),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)))
+            }
+        }
+
+        try await press("public.marks.count")
+        try await wait("人数统计") { await stub.names().contains("public_count") }
+        try await press("public.marks.share")
+        try await wait("发布表单") { window.attachedSheet != nil }
+        func nickname() -> NSTextField? {
+            views(content()).compactMap { $0 as? NSTextField }.first { $0.placeholderString == "公开昵称" }
+        }
+        try await wait("公开昵称") { nickname() != nil }
+        let field = try #require(nickname()), sheet = try #require(window.attachedSheet)
+        sheet.makeFirstResponder(field)
+        try #require(field.currentEditor() as? NSTextView).insertText("合成读者", replacementRange: NSRange(location: 0, length: 0))
+        sheet.makeFirstResponder(nil)
+        try await press("public.history.rights")
+        try await press("public.history.preview")
+        #expect(await !stub.names().contains("publication_publish"))
+        let before = await stub.names().filter { $0 == "public_marks" }.count
+        try await press("public.history.confirmPublish")
+        try await wait("发布后重新读取") { await stub.names().filter { $0 == "public_marks" }.count == before + 1 }
+        try await wait("表单关闭") { window.attachedSheet == nil }
+        let body = try #require(try await stub.bodies("publication_publish").first)
+        #expect(body["anchor"] as? NSDictionary == ["kind": "doc", "id": "d", "rev": 4, "paragraph": 1])
+        #expect(body["text"] as? String == "> 第二段\n\n我的看法" && body["nickname"] as? String == "合成读者")
+    }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_SNAPSHOT_DIR"] != nil),
           arguments: ["reader", "loose", "note", "pictures", "square"])

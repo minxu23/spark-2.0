@@ -159,7 +159,7 @@ struct PersonalSheet: View {
         .padding().frame(width:800,height:540)
         // Attached here so that a check of the text neither disables nor closes an unfinished post.
         .sheet(isPresented:$composing,onDismiss:{
-            sharing = composer.attempted ? "上次公开的结果没有确认，请在公共订阅的「我公开的」核对。" : sharing
+            sharing = composer.attempted ? "上次公开的结果没有确认，请在公共订阅的发布记录「本人历史」里核对。" : sharing
             composer.close()
         }) {
             PublicMarkSheet(composer:composer,link:link) {

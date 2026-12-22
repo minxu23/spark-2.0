@@ -269,9 +269,10 @@ struct PublicMarksPanel: View {
             }
         } else {
             Text("这篇文章不在公共目录中，没有公开划线。").foregroundStyle(Theme.muted)
-            if marks.counting {
-                Button("退出这篇的人数统计") { model.count(false, reader, on: link) }.disabled(model.busy)
-            }
+            // The service reports no participation for an unlisted article, yet an earlier count may remain.
+            Text("如果以前参与过人数统计，可以删除留下的计数。").foregroundStyle(Theme.muted)
+            Button("退出这篇的人数统计") { model.count(false, reader, on: link) }.disabled(model.busy)
+                .publicSceneIdentifier("public.marks.leave", label: "退出人数统计")
         }
     }
 }
@@ -321,7 +322,7 @@ struct PublicMarkSheet: View {
             switch outcome {
             case .published: published(); dismiss()
             case .refused(let message): failure = message
-            case .unknown: failure = "未能确认发布结果。可按原内容再次确认，或关闭后在公共订阅的「我公开的」核对。"
+            case .unknown: failure = "未能确认发布结果。可按原内容再次确认，或关闭后在公共订阅的发布记录「本人历史」里核对。"
             case .discarded: break
             }
         }
