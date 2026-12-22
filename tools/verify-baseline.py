@@ -34,7 +34,7 @@ def packaged_files():
     for f in ("servers/service.py", "servers/transport.py", "clients/web/index.html",
               "clients/web/subscription.css", "clients/web/subscription.js"):
         files["runtime/" + f] = ROOT / f
-    files["使用说明.md"] = ROOT / "docs/基线版使用说明.md"
+    files["使用说明.md"] = ROOT / "docs/使用与迁移/基线版使用说明.md"
     return {name: digest(p) for name, p in files.items()}
 
 
