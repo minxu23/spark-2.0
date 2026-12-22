@@ -109,8 +109,8 @@ struct InvestmentTrackForm: View {
             } else if error.isEmpty { ProgressView("正在读取订阅…").controlSize(.small) }
             VStack(alignment: .leading, spacing: 5) {
                 Text("关键词").font(.system(size: 12, weight: .medium))
-                TextEditor(text: $keywords).font(.system(size: 13)).frame(minHeight: 60, maxHeight: 110).padding(4)
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("关键词")
+                TextEditor(text: $keywords).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 60, maxHeight: 110).padding(4)
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.field)).accessibilityLabel("关键词")
                 Text("每行一个，例如公司名和简称。留空则显示全部新条目。").font(.caption).foregroundStyle(Theme.muted)
             }
             Text("已有的条目作为起点，不算新变化。检查频率沿用这个来源的设置。").font(.callout)

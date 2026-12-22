@@ -6,6 +6,8 @@ enum InvestmentSheet: Identifiable {
     case history(String, String), snapshot(InvestmentRecord), info, manual, permission(InvestmentMaterial), withdraw(InvestmentMaterial)
     case members, track(InvestmentTrack?), export, suggest, questions
     case sources, importing, starters, preview, calculation(InvestmentRecord?), plan(InvestmentRecord?)
+    case round, cancelRound(InvestmentRecord), opinion(InvestmentRecord), critique(InvestmentRecord), reply(InvestmentRecord, Int)
+    case writeMemo, memo(InvestmentRecord)
 
     var id: String {
         switch self {
@@ -30,6 +32,13 @@ enum InvestmentSheet: Identifiable {
         case .preview: "preview"
         case .calculation(let item): "calculation" + (item?.id ?? "")
         case .plan(let item): "plan" + (item?.id ?? "")
+        case .round: "round"
+        case .cancelRound(let item): "cancelRound" + item.id
+        case .opinion(let item): "opinion" + item.id
+        case .critique(let item): "critique" + item.id
+        case .reply(let item, let point): "reply" + item.id + String(point)
+        case .writeMemo: "writeMemo"
+        case .memo(let item): "memo" + item.id
         }
     }
 }
@@ -79,7 +88,7 @@ struct InvestmentPage: View {
             VStack(alignment: .leading, spacing: 0) {
                 header(live)
                 notices(live, late: view?.late ?? [])
-                SectionTabs(categories: InvestmentTab.allCases.map(\.rawValue),
+                SectionTabs(categories: InvestmentTab.allCases.filter { $0 != .review || live.reviews }.map(\.rawValue),
                             choice: Binding(get: { tab.wrappedValue.rawValue }, set: { tab.wrappedValue = InvestmentTab(rawValue: $0) ?? .overview }))
                     .padding(.leading, -10)
                 Theme.rule.frame(height: 1).padding(.bottom, 24)
@@ -87,6 +96,7 @@ struct InvestmentPage: View {
                 case .overview: InvestmentOverview(context: context)
                 case .judgement: InvestmentJudgement(context: context)
                 case .metrics: InvestmentMetrics(context: context)
+                case .review: InvestmentReviews(context: context)
                 case .calendar: InvestmentCalendar(context: context)
                 case .reports: InvestmentReports(context: context)
                 }
@@ -153,7 +163,8 @@ struct InvestmentPage: View {
                 }.padding(12).background(Theme.soft, in: .rect(cornerRadius: 8)).padding(.bottom, 14)
             }
             if remote.readonly { InvestmentNotice(text: "项目的负责人已离开团队，指定新的负责人之前只能查看。", warning: true) }
-            else if remote.access == "read" { InvestmentNotice(text: "你在这个项目里只能查看。") }
+            else if remote.access == "read" { InvestmentNotice(text: "你在这个项目里只能查看。请你评审时，可以提交意见。") }
+            if entry.project.told?.fulfilled != nil { InvestmentNotice(text: InvestmentLabel.unseen + "。用到它们的数值和文字不会显示。") }
         }
         InvestmentDrafts(store: store, entry: entry)
         if entry.damaged > 0 {
@@ -260,7 +271,7 @@ struct InvestmentRecordMenu: View {
     let context: InvestmentContext
     let record: InvestmentRecord
     /// Kept as first written.
-    private var final: Bool { InvestmentSchema.finalTypes.contains(record.type) }
+    private var final: Bool { InvestmentSchema.finalTypes.contains(record.type) || ["round", "opinion"].contains(record.type) }
     /// An approved plan runs as it was approved, and what came out of it stays.
     private var settled: Bool { record.type == "investigation" && record.text("state") != "draft" }
 
@@ -301,7 +312,7 @@ private struct InvestmentOverview: View {
 
     var body: some View {
         let today = context.today
-        let review = project.review(on: today)
+        let review = project.review(on: today, viewer: context.entry.me)
         let theses = project.current("thesis")
         let latest = theses.max { ($0.at, $0.seq) < ($1.at, $1.seq) }
         let open = project.current("task").filter { $0.text("state") == "open" }
@@ -443,8 +454,8 @@ struct InvestmentSourceLink: View {
     var body: some View {
         let material = context.project.materials[evidence.text("material")]
         if let material, context.project.isReadable(material.id) {
-            Button(material.title) { context.present(.quote(evidence)) }.buttonStyle(.link).lineLimit(1).help("查看放入时的原文")
-        } else { Text("材料已撤回").foregroundStyle(Theme.muted) }
+            Button(material.title) { context.present(.quote(evidence)) }.buttonStyle(.link).foregroundStyle(Theme.accent).lineLimit(1).help("查看放入时的原文")
+        } else { Text(material == nil ? InvestmentLabel.unseen : "材料已撤回").foregroundStyle(Theme.muted) }
     }
 }
 
@@ -458,7 +469,8 @@ struct InvestmentDueRow: View {
             Text(InvestmentLabel.type(due.record.type)).foregroundStyle(Theme.muted)
             Text(context.project.label(due.record)).lineLimit(2)
             Spacer()
-            if context.editable {
+            if due.record.type == "round" { Button("写意见…") { context.present(.opinion(due.record)) } }
+            else if context.editable {
                 if due.record.type == "decision" {
                     Button("记录结果…") { context.form("decision", preset: ["kind": "outcome", "about": .text(due.record.id), "action": .null], title: "记录后来的结果") }
                 } else { Button("处理…") { context.form(due.record.type, due.record) } }
@@ -505,7 +517,7 @@ struct InvestmentBrief {
         add("数值", latest.filter { $0.type == "observation" && $0.data != nil }.map { item in
             let metric = project.record("metric", item.text("metric"))
             let before = project.versions("observation", item.id).last { $0.seq <= project.mark.confirmed }
-            let now = project.isLocked(item) ? "材料已撤回" : InvestmentLabel.figure(item, metric: metric)
+            let now = project.isLocked(item) ? project.gone : InvestmentLabel.figure(item, metric: metric)
             let head = project.label(item) + "　" + InvestmentLabel.value("kind", item.text("kind")) + "　"
             guard let before, before.data != nil, !project.isLocked(item) else { return "新增：" + head + now }
             let old = InvestmentLabel.figure(before, metric: metric)
@@ -530,6 +542,9 @@ struct InvestmentBrief {
         })
         add("估值与调查", shown.filter { ["calculation", "investigation"].contains($0.type) }.map {
             $0.type == "calculation" ? "估值：" + project.label($0) : "调查：" + project.label($0) + "（" + InvestmentLabel.value("investigation", $0.text("state")) + "）"
+        })
+        add("评审与投委会材料", shown.filter { ["round", "memo"].contains($0.type) || $0.type == "opinion" && $0.text("state") == "submitted" }.map {
+            ($0.type == "round" ? $0.data?["cancelled"] == nil ? "评审：" : "已取消的评审：" : $0.type == "memo" ? "提交了投委会材料：" : "") + project.label($0)
         })
         add("待办、事件与方案", latest.filter { ["task", "event", "option"].contains($0.type) }.map { item in
             guard item.data != nil else { return "已删除：" + project.label(item.key) }
@@ -689,7 +704,7 @@ struct InvestmentEvidenceRow: View {
                         Text(InvestmentPassage.shown(quote)).lineLimit(3).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                     }.buttonStyle(.plain).help("查看放入时的原文")
                 } else {
-                    Text(material?.available != true ? "材料已撤回" : context.entry.remote == nil ? "冻结的原文缺失或已损坏，暂时无法显示引文" : "引文尚未读取").foregroundStyle(Theme.muted)
+                    Text(material == nil ? InvestmentLabel.unseen : material?.available != true ? "材料已撤回" : context.entry.remote == nil ? "冻结的原文缺失或已损坏，暂时无法显示引文" : "引文尚未读取").foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 InvestmentRecordMenu(context: context, record: evidence)
@@ -751,7 +766,8 @@ private struct InvestmentMaterials: View {
                     Text([material.kind == "manual" ? "手工录入，尚未核对原文" : InvestmentLabel.value("kind", material.kind),
                           context.entry.shared ? "由" + context.entry.name(material.owner) + "放入" : nil,
                           "放入 " + InvestmentLabel.date(material.added, in: context.zone), material.published.isEmpty ? nil : "发布 " + material.published,
-                          "模型：" + InvestmentLabel.value("model", material.model.rawValue)].compactMap { $0 }.joined(separator: "　·　"))
+                          "模型：" + InvestmentLabel.value("model", material.model.rawValue),
+                          material.viewers.map { "只有部分参与人能看到：" + $0.map(context.entry.name).joined(separator: "、") }].compactMap { $0 }.joined(separator: "　·　"))
                         .font(.caption).foregroundStyle(Theme.muted)
                 }
                 Spacer()
@@ -759,7 +775,7 @@ private struct InvestmentMaterials: View {
                 if material.available && (context.editable || withdrawable) {
                     Menu("更多", systemImage: "ellipsis") {
                         if context.editable { Button("引用其中一段…") { context.present(.material(material)) } }
-                        if context.editable && context.entry.owns(material) { Button("模型与导出授权…") { context.present(.permission(material)) } }
+                        if context.editable && context.entry.owns(material) { Button("授权…") { context.present(.permission(material)) } }
                         if withdrawable { Button("撤回材料…", role: .destructive) { context.present(.withdraw(material)) } }
                     }.labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(nil)
                         .accessibilityLabel("更多：" + material.title)
@@ -827,7 +843,7 @@ private struct InvestmentFigureRow: View {
                      observation.data?["correction"] == nil ? nil : "已更正"].compactMap { $0 }
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(InvestmentLabel.period(observation.data?["period"])).frame(width: 130, alignment: .leading)
-            Text(locked ? "材料已撤回" : InvestmentLabel.figure(observation, metric: metric)).monospacedDigit().fontWeight(.medium)
+            Text(locked ? context.project.gone : InvestmentLabel.figure(observation, metric: metric)).monospacedDigit().fontWeight(.medium)
                 .foregroundStyle(locked ? Theme.muted : Theme.ink).frame(minWidth: 90, alignment: .leading)
             Text(notes.joined(separator: " · ")).font(.callout).foregroundStyle(Theme.muted)
             Spacer()
@@ -854,7 +870,7 @@ private struct InvestmentCalendar: View {
     var body: some View {
         let project = context.project
         let today = context.today
-        let due = project.due(on: today)
+        let due = project.due(on: today, viewer: context.entry.me)
         let next = project.upcoming(after: today)
         let past = project.current("event").filter { ["occurred", "cancelled"].contains($0.text("status")) }.sorted { $0.text("date") > $1.text("date") }
         VStack(alignment: .leading, spacing: 0) {
@@ -922,9 +938,14 @@ private struct InvestmentReports: View {
                     ForEach(["conditions", "tasks"], id: \.self) { field in
                         ForEach(decision.data?.strings(field) ?? [], id: \.self) { Text("· " + project.label(String(field.dropLast()) + ":" + $0)).font(.callout) }
                     }
+                    if let memo = decision.data?["memo"]?.string.flatMap({ project.record("memo", $0) }) {
+                        Button("依据的投委会材料：" + memo.text("title")) { context.present(.memo(memo)) }.buttonStyle(.link).foregroundStyle(Theme.accent)
+                    }
                     if let number = decision.data?["external"]?.string { Text("外部审批编号 " + number).font(.callout) }
                     ForEach(decisions.filter { $0.text("about") == decision.id }) { later in
-                        Text(InvestmentLabel.value("kind", later.text("kind")) + "（" + InvestmentClock.day(later.at, in: context.zone) + "）：" + later.text("reason"))
+                        Text(InvestmentLabel.value("kind", later.text("kind")) + "（" + InvestmentClock.day(later.at, in: context.zone) + "）：" + later.text("reason")
+                             + (later.data?["cause"]?.string.map { "\n主要原因：" + InvestmentLabel.value("cause", $0) } ?? "")
+                             + (later.data?["lesson"]?.string.map { "\n经验：" + $0 } ?? ""))
                             .padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Theme.soft, in: .rect(cornerRadius: 6)).textSelection(.enabled)
                     }
                 }.padding(.vertical, 14)
@@ -944,7 +965,8 @@ private struct InvestmentReports: View {
                         Text("截至 " + report.text("asOf") + "　·　引用 \(used.count) 份材料").font(.caption).foregroundStyle(Theme.muted)
                     }
                     Spacer()
-                    if locked { Text("引用的材料已撤回，报告已锁定").foregroundStyle(Theme.muted) }
+                    if used.contains(where: { project.materials[$0] == nil }) { Text(InvestmentLabel.unseen).foregroundStyle(Theme.muted) }
+                    else if locked { Text("引用的材料已撤回，报告已锁定").foregroundStyle(Theme.muted) }
                     else if let material { Button("查看") { context.present(.material(material)) }.accessibilityLabel("查看" + report.text("title")) }
                     InvestmentRecordMenu(context: context, record: report)
                 }.padding(.vertical, 9)

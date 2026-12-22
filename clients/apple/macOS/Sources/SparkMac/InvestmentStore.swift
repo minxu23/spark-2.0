@@ -32,6 +32,15 @@ final class InvestmentStore {
         }
         /// Whether the place it is kept in knows valuations, expectations and investigations.
         var analysis: Bool { remote.map { $0.link.info.investment?.analysis == true } ?? true }
+        /// The same for reviews, committee memos and limits on who sees a material.
+        var reviews: Bool { remote.map { $0.link.info.investment?.review == true } ?? true }
+        /// The part this person has in a round. Reading rights are enough to write an opinion.
+        func role(in round: InvestmentRecord) -> String? {
+            guard !project.info.archived, remote.map({ $0.loaded && !$0.readonly }) ?? true else { return nil }
+            return round.data?["reviewers"]?.array.first { $0.text("member") == me }?.text("role")
+        }
+        /// The person's own opinion in the first round, as a draft or submitted.
+        func opinion(in round: InvestmentRecord) -> InvestmentRecord? { project.firstOpinions(round.id).first { $0.author == me } }
         /// Others in the Team see this project as well.
         var shared: Bool { remote?.team == true && project.info.enterprise }
         var defaultModel: InvestmentMaterial.Processing? { shared ? InvestmentMaterial.Processing.none : nil }
@@ -62,6 +71,8 @@ final class InvestmentStore {
         var export = false
         /// Digest of the original file, for a PDF.
         var file: String?
+        /// Participants who may see it besides its owner and the lead. Nil means everyone.
+        var viewers: [String]?
     }
 
     struct Notice: Equatable {
@@ -79,6 +90,14 @@ final class InvestmentStore {
     var capture: InvestmentCapture?
     /// Remembered per project, so opening a source and coming back changes nothing.
     var tabs: [String: InvestmentTab] = [:]
+    /// What the person holds, from the local library.
+    private(set) var portfolio = InvestmentPortfolio()
+    private(set) var portfolioProblem = ""
+    /// False until the file was read, so that an empty page doesn't look like lost data.
+    private(set) var portfolioLoaded = false
+    /// Grows each time a library is opened or scanned.
+    private(set) var libraryTurn = 0
+    @ObservationIgnored private var savedPortfolio: InvestmentPortfolio?
     var positions: [String: String] = [:]
     var creating = false
     /// The sheet that makes several projects from a list.
@@ -108,6 +127,7 @@ final class InvestmentStore {
     var active: [Entry] { entries.filter { !$0.project.info.archived } }
     var archived: [Entry] { entries.filter { $0.project.info.archived } }
     var available: Bool { files != nil || !links.isEmpty }
+    var hasLibrary: Bool { files != nil }
     var places: [Place] {
         (files == nil ? [] : [Place(id: "", name: "本机资料库")]) + links.map { Place(id: $0.id, name: $0.label, team: $0.info.service == "team") }
     }
@@ -135,8 +155,14 @@ final class InvestmentStore {
     func entry(_ id: String?) -> Entry? { entries.first { $0.id == id } }
 
     func attach(_ library: LocalLibrary?) {
+        let before = files.map { ($0.location, $0.prefix) }
         files = library.map { InvestmentFiles($0.location, prefix: $0.prefix) }
         texts = [:]
+        // Reading the same library again keeps the holdings on the page until they are read again too.
+        if before.map({ $0.0 == library?.location && $0.1 == library?.prefix }) != true {
+            (portfolio, savedPortfolio, portfolioProblem, portfolioLoaded) = (InvestmentPortfolio(), nil, "", false)
+        }
+        libraryTurn += 1
         if library == nil { entries.removeAll { $0.remote == nil }; unreadable = [:] }
     }
 
@@ -219,7 +245,8 @@ final class InvestmentStore {
     private func refresh(_ id: String) async throws {
         guard let remote = entry(id)?.remote else { return }
         do {
-            let detail = try await remote.link.api.researchProject(remote.key, since: remote.loaded ? remote.rev : 0)
+            let detail = try await remote.link.api.researchProject(remote.key, since: remote.loaded ? remote.rev : 0,
+                                                                    view: remote.link.info.investment?.review == true ? remote.view : nil)
             edit(id) { $0.apply(detail, at: Self.now) }
         } catch {
             if Self.isLost(error) { forget(id) } else { edit(id) { $0.remote?.offline = true } }
@@ -348,7 +375,11 @@ final class InvestmentStore {
     func existing(_ id: String, _ material: NewMaterial) -> InvestmentMaterial? {
         guard let entry = entry(id) else { return nil }
         let digest = material.text.digest
-        return entry.project.availableMaterials.first { $0.digest == digest && (entry.remote != nil || $0.resource == material.resource) }
+        // For other people it is a material of its own, as the service sees it.
+        return entry.project.availableMaterials.first { item in
+            item.digest == digest && (entry.remote != nil || item.resource == material.resource)
+                && Set(material.viewers ?? []) == Set(item.viewers ?? [])
+        }
     }
 
     /// Stores the records, and the material they quote when it is new to the project, as one write.
@@ -481,7 +512,9 @@ final class InvestmentStore {
     /// Reads the texts that evidence quotes, so the page can show the passages.
     func fetchQuoted(_ id: String) async {
         guard let entry = entry(id), entry.remote != nil else { return }
-        let wanted = Set(entry.project.changes(since: 0).filter { ["evidence", "finding"].contains($0.type) }.map { $0.text("material") }).subtracting([""])
+        let records = entry.project.changes(since: 0)
+        let points = records.filter { $0.type == "opinion" }.flatMap { $0.data?["points"]?.array ?? [] }
+        let wanted = Set(records.filter { ["evidence", "finding"].contains($0.type) }.map { $0.text("material") } + points.map { $0.text("material") }).subtracting([""])
         for key in wanted.sorted() {
             guard !Task.isCancelled, let material = entry.project.materials[key] else { continue }
             do { try await fetch(id, material) } catch where Self.isOffline(error) { return } catch { continue }
@@ -493,9 +526,11 @@ final class InvestmentStore {
         return text(id, material)?.quote(evidence.data?["position"] ?? .null)
     }
 
-    func allow(_ id: String, _ material: String, model: InvestmentMaterial.Processing, export: Bool) async throws {
+    func allow(_ id: String, _ material: String, model: InvestmentMaterial.Processing, export: Bool, viewers: [String]? = nil) async throws {
         if let remote = entry(id)?.remote {
-            return try await remotely(id, remote) { try await remote.link.api.allowResearch(remote.key, material, model: model, export: export) }
+            return try await remotely(id, remote) {
+                try await remote.link.api.allowResearch(remote.key, material, model: model, export: export, viewers: viewers)
+            }
         }
         try await update(id, material) { $0.model = model; $0.export = export }
     }
@@ -577,6 +612,66 @@ final class InvestmentStore {
         return result
     }
 
+    func loadPortfolio() async {
+        guard let files else { return }
+        do {
+            let turn = libraryTurn, found = try await Task.detached { try files.portfolio() }.value
+            guard turn == libraryTurn else { return }
+            savedPortfolio = found
+            portfolio = found ?? InvestmentPortfolio()
+            portfolioProblem = ""
+        } catch { portfolioProblem = error.localizedDescription }
+        portfolioLoaded = true
+    }
+
+    /// Holdings stay in the library on this Mac. No service and no model ever gets them.
+    func save(_ next: InvestmentPortfolio) async throws {
+        guard let files, portfolioProblem.isEmpty else { throw LibraryIssue.unavailable }
+        let before = savedPortfolio, now = Self.now
+        try await Task.detached { try files.save(next, expected: before, at: now) }.value
+        savedPortfolio = next
+        portfolio = next
+    }
+
+    struct Lesson: Identifiable, Sendable {
+        let id: String
+        /// Id of the entry it came from.
+        let project: String
+        let name: String
+        let zone: TimeZone
+        /// The decision looked back on, or the metric that differed.
+        let about: String
+        let record: InvestmentRecord
+        /// What was said later to correct it. Both stay visible.
+        let corrections: [String]
+        var cause: String { record.text("cause") }
+    }
+
+    /// How decisions turned out and why results differed, newest first. Also names the services that could not say.
+    func lessons() async -> (found: [Lesson], missing: [String]) {
+        var found: [Lesson] = [], missing: [String] = []
+        for entry in entries where entry.remote == nil {
+            let project = entry.project
+            for item in project.current("decision").filter({ $0.text("kind") == "outcome" }) + project.current("variance") {
+                found.append(.init(id: entry.id + item.key, project: entry.id, name: project.info.name, zone: project.info.zone,
+                                   about: item.type == "variance" ? project.label(item) : project.answered(item)?.text("reason") ?? "", record: item,
+                                   corrections: project.corrections(of: item).map { $0.text("reason") }))
+            }
+        }
+        for link in links {
+            guard link.info.investment?.review == true, let items = try? await link.api.researchLessons() else { missing.append(link.name); continue }
+            for item in items {
+                let project = link.id + "/" + item.id
+                found += item.found.map {
+                    .init(id: project + $0.record.key, project: project, name: item.name, zone: TimeZone(identifier: item.timezone) ?? .current,
+                          about: $0.record.type == "variance" ? $0.about + "　" + InvestmentLabel.period($0.record.data?["period"]) + "的偏差" : $0.about, record: $0.record,
+                          corrections: ($0.corrections ?? []).map(\.reason))
+                }
+            }
+        }
+        return (found.sorted { ($0.record.at, $0.id) > ($1.record.at, $1.id) }, missing)
+    }
+
     func trackRemotely(_ id: String, source: String, keywords: [String], enabled: Bool) async throws {
         guard let remote = entry(id)?.remote else { return }
         try await remotely(id, remote) { try await remote.link.api.trackResearch(remote.key, source: source, keywords: keywords, enabled: enabled) }
@@ -592,6 +687,19 @@ final class InvestmentStore {
 }
 
 extension InvestmentProject {
+    /// The decision that an outcome looks back on, through corrections of it.
+    func answered(_ outcome: InvestmentRecord) -> InvestmentRecord? {
+        var item = record("decision", outcome.text("about")), seen: Set<String> = []
+        while let found = item, found.text("kind") == "correction", seen.insert(found.id).inserted { item = record("decision", found.text("about")) }
+        return item
+    }
+
+    /// Later corrections of a decision, also corrections of a correction.
+    func corrections(of decision: InvestmentRecord) -> [InvestmentRecord] {
+        var known: Set = [decision.id]
+        return current("decision").filter { $0.text("kind") == "correction" && known.contains($0.text("about")) && known.insert($0.id).inserted }
+    }
+
     /// Names what a record is about, for lists and messages.
     func label(_ record: InvestmentRecord) -> String {
         switch record.type {
@@ -611,7 +719,12 @@ extension InvestmentProject {
             return (self.record("metric", record.text("metric"))?.text("name") ?? "指标") + "　" + InvestmentLabel.period(record.data?["period"]) + "的偏差"
         case "calculation": return record.text("name")
         case "investigation": return record.text("question")
-        case "finding": return isShown(record) ? record.text("text") : "材料已撤回"
+        case "finding": return isShown(record) ? record.text("text") : gone
+        case "round": return record.text("question")
+        case "opinion":
+            if record.data?["to"] != nil { return "对「" + (self.record("opinion", record.text("to")).map(label) ?? "意见") + "」的回应" }
+            return InvestmentLabel.value("role", record.text("role")) + "意见" + (record.data?["model"] == nil ? "" : "（模型）")
+        case "memo": return record.text("title")
         case "signal": return self.record("condition", record.text("condition"))?.text("text") ?? "条件已删除"
         case "suggestion": return suggestion(record)
         default: return InvestmentLabel.type(record.type)
@@ -620,7 +733,7 @@ extension InvestmentProject {
 
     private func suggestion(_ record: InvestmentRecord) -> String {
         let proposal = record.data?["proposal"]
-        let value = isReadable(record.text("material")) ? nil : "材料已撤回"
+        let value = isReadable(record.text("material")) ? nil : gone
         switch proposal?.text("type") {
         case "thesis": return "新判断：" + (proposal?.text("statement") ?? "")
         case "promise": return "管理层承诺：" + (proposal?.text("topic") ?? "") + "，" + (proposal?.text("statement") ?? "")
@@ -637,17 +750,20 @@ extension InvestmentProject {
     func label(_ key: String) -> String {
         guard let split = key.firstIndex(of: ":") else { return key }
         let type = String(key[..<split]), id = String(key[key.index(after: split)...])
-        if type == "material" { return materials[id]?.title ?? "材料" }
+        if type == "material" { return materials[id]?.title ?? InvestmentLabel.unseen }
         guard let found = versions(type, id).last(where: { $0.data != nil }) else { return InvestmentLabel.type(type) }
         return InvestmentLabel.type(type) + "「" + String(label(found).prefix(60)) + "」"
     }
 
+    /// Said in place of what rests on a material that can't be read. Someone who doesn't see every material can't tell which it is.
+    var gone: String { told?.fulfilled == nil ? "材料已撤回" : "材料已撤回，或你无权查看" }
+
     func isHidden(_ key: String, on day: String) -> Bool { mark.hidden[key].map { $0 > day } ?? false }
 
     /// One line for the review block on the Today page, most urgent first.
-    func review(on day: String) -> InvestmentReview {
+    func review(on day: String, viewer: String = InvestmentStore.localAuthor) -> InvestmentReview {
         let signals = openSignals.filter { !isHidden("signal:" + $0.id, on: day) }
-        let due = due(on: day).filter { !isHidden($0.id, on: day) }
+        let due = due(on: day, viewer: viewer).filter { !isHidden($0.id, on: day) }
         let fresh = updates.values.filter { $0.matched && $0.seq > mark.seen && tracks[$0.source]?.enabled != false }
         return .init(signals: signals, due: due, updates: fresh.sorted { ($0.published, $0.id) > ($1.published, $1.id) })
     }

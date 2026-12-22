@@ -1429,6 +1429,329 @@
     "text": "没有披露分产品毛利率"
    },
    "ok": true
+  },
+  {
+   "name": "round 完整",
+   "type": "round",
+   "data": {
+    "question": "是否投产？",
+    "materials": [
+     "a1"
+    ],
+    "reviewers": [
+     {
+      "member": "m2",
+      "role": "risk"
+     }
+    ],
+    "due": "2026-12-28",
+    "timezone": "Asia/Shanghai"
+   },
+   "ok": true
+  },
+  {
+   "name": "评审至少要一位评审人",
+   "type": "round",
+   "data": {
+    "question": "甲",
+    "materials": [],
+    "reviewers": [],
+    "due": "2026-12-28",
+    "timezone": "Asia/Shanghai"
+   },
+   "ok": false,
+   "field": "reviewers"
+  },
+  {
+   "name": "同一位评审人只能有一个角色",
+   "type": "round",
+   "data": {
+    "question": "甲",
+    "materials": [],
+    "reviewers": [
+     {
+      "member": "m2",
+      "role": "risk"
+     },
+     {
+      "member": "m2",
+      "role": "finance"
+     }
+    ],
+    "due": "2026-12-28",
+    "timezone": "Asia/Shanghai"
+   },
+   "ok": false,
+   "field": "reviewers"
+  },
+  {
+   "name": "opinion 完整",
+   "type": "opinion",
+   "data": {
+    "round": "r1",
+    "state": "submitted",
+    "role": "risk",
+    "stance": "oppose",
+    "points": [
+     {
+      "kind": "failure",
+      "text": "客户没有正式订单",
+      "evidence": [
+       "e2"
+      ]
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "草稿可以没有结论",
+   "type": "opinion",
+   "data": {
+    "round": "r1",
+    "state": "draft",
+    "role": "risk",
+    "points": []
+   },
+   "ok": true
+  },
+  {
+   "name": "提交时要有结论",
+   "type": "opinion",
+   "data": {
+    "round": "r1",
+    "state": "submitted",
+    "role": "risk",
+    "points": [
+     {
+      "kind": "failure",
+      "text": "客户没有正式订单",
+      "evidence": [
+       "e2"
+      ]
+     }
+    ]
+   },
+   "ok": false,
+   "field": "stance"
+  },
+  {
+   "name": "提交时至少写一条",
+   "type": "opinion",
+   "data": {
+    "round": "r1",
+    "state": "submitted",
+    "role": "risk",
+    "stance": "oppose",
+    "points": []
+   },
+   "ok": false,
+   "field": "points"
+  },
+  {
+   "name": "人写的意见引用证据，不直接列材料",
+   "type": "opinion",
+   "data": {
+    "round": "r1",
+    "state": "submitted",
+    "role": "risk",
+    "stance": "oppose",
+    "points": [
+     {
+      "kind": "failure",
+      "text": "客户没有正式订单",
+      "evidence": [
+       "e2"
+      ]
+     }
+    ],
+    "materials": [
+     "a1"
+    ]
+   },
+   "ok": false,
+   "field": "materials"
+  },
+  {
+   "name": "模型写的意见要列出材料",
+   "type": "opinion",
+   "data": {
+    "round": "r1",
+    "state": "submitted",
+    "role": "risk",
+    "stance": "oppose",
+    "model": "示例模型",
+    "points": [
+     {
+      "kind": "failure",
+      "text": "意向书不能当作订单",
+      "material": "a1",
+      "position": {
+       "section": "body",
+       "paragraph": 0
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "field": "materials"
+  },
+  {
+   "name": "模型引用的材料要在列出的材料里",
+   "type": "opinion",
+   "data": {
+    "round": "r1",
+    "state": "submitted",
+    "role": "risk",
+    "stance": "oppose",
+    "model": "示例模型",
+    "materials": [
+     "a2"
+    ],
+    "points": [
+     {
+      "kind": "failure",
+      "text": "意向书不能当作订单",
+      "material": "a1",
+      "position": {
+       "section": "body",
+       "paragraph": 0
+      }
+     }
+    ]
+   },
+   "ok": false,
+   "field": "points"
+  },
+  {
+   "name": "回应 完整",
+   "type": "opinion",
+   "data": {
+    "round": "r1",
+    "state": "submitted",
+    "to": "p2",
+    "point": 0,
+    "reply": "partly",
+    "points": [
+     {
+      "kind": "reason",
+      "text": "已约客户补签",
+      "evidence": [
+       "e1"
+      ]
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "回应必须引用证据",
+   "type": "opinion",
+   "data": {
+    "round": "r1",
+    "state": "submitted",
+    "to": "p2",
+    "point": 0,
+    "reply": "partly",
+    "points": [
+     {
+      "kind": "reason",
+      "text": "甲"
+     }
+    ]
+   },
+   "ok": false,
+   "field": "points"
+  },
+  {
+   "name": "回应要指明哪一条",
+   "type": "opinion",
+   "data": {
+    "round": "r1",
+    "state": "submitted",
+    "to": "p2",
+    "reply": "partly",
+    "points": [
+     {
+      "kind": "reason",
+      "text": "已约客户补签",
+      "evidence": [
+       "e1"
+      ]
+     }
+    ]
+   },
+   "ok": false,
+   "field": "point"
+  },
+  {
+   "name": "模型不能回应",
+   "type": "opinion",
+   "data": {
+    "round": "r1",
+    "state": "submitted",
+    "to": "p2",
+    "point": 0,
+    "reply": "partly",
+    "points": [
+     {
+      "kind": "reason",
+      "text": "已约客户补签",
+      "evidence": [
+       "e1"
+      ]
+     }
+    ],
+    "model": "示例模型",
+    "materials": [
+     "a1"
+    ]
+   },
+   "ok": false,
+   "field": "model"
+  },
+  {
+   "name": "memo 完整",
+   "type": "memo",
+   "data": {
+    "title": "封装产线",
+    "request": "批准第一期投资",
+    "amount": "1.2 亿元，自有资金"
+   },
+   "ok": true
+  },
+  {
+   "name": "材料要写决策请求",
+   "type": "memo",
+   "data": {
+    "title": "甲"
+   },
+   "ok": false,
+   "field": "request"
+  },
+  {
+   "name": "只有结果能写偏差原因",
+   "type": "decision",
+   "data": {
+    "kind": "diary",
+    "action": "follow",
+    "reason": "甲",
+    "cause": "external"
+   },
+   "ok": false,
+   "field": "cause"
+  },
+  {
+   "name": "只有决议能引用投委会材料",
+   "type": "decision",
+   "data": {
+    "kind": "diary",
+    "action": "follow",
+    "reason": "甲",
+    "memo": "w1"
+   },
+   "ok": false,
+   "field": "memo"
   }
  ]
 }

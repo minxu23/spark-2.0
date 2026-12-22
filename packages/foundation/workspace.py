@@ -148,6 +148,7 @@ class Workspace:
                 public_sources.initialize(c)
                 public_marks.initialize(c)
             devices.initialize(c)
+            investment.initialize(c)
             self.record_guest_expirations(c, int(time.time()))
 
     @staticmethod
@@ -461,6 +462,9 @@ class Workspace:
                 ))
                 ORDER BY a.seq DESC LIMIT 201
             """, (upper,)))
+            from . import investment
+            closed = investment.sealed_rounds(c, now) if any(row["action"] == "investment_opinion" for row in rows) else ()
+            rows = [dict(row, actor="" if row["action"] == "investment_opinion" and row["target"] in closed else row["actor"]) for row in rows]
             # Advance from the last visible event, after legacy projection.
             return {"events": [{key: row[key] for key in row.keys()
                                 if key != "invitation_id" or row[key] is not None} for row in rows[:200]],

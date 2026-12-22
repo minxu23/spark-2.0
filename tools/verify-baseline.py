@@ -33,7 +33,7 @@ def packaged_files():
              (ROOT / "packages/foundation").glob("*.py")}
     for f in ("servers/service.py", "servers/transport.py", "clients/web/index.html",
               "clients/web/subscription.css", "clients/web/subscription.js", "clients/web/investment.css",
-              "clients/web/investment-analysis.js", "clients/web/investment.js", "contracts/schemas/investment/records.json"):
+              "clients/web/investment-analysis.js", "clients/web/investment-reviews.js", "clients/web/investment.js", "contracts/schemas/investment/records.json"):
         files["runtime/" + f] = ROOT / f
     files["使用说明.md"] = ROOT / "docs/使用与迁移/基线版使用说明.md"
     return {name: digest(p) for name, p in files.items()}

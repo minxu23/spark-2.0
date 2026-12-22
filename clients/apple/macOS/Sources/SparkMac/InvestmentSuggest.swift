@@ -217,35 +217,45 @@ extension InvestmentStore {
 
     /// Sends exactly what was shown, once. Permissions are checked again right before, by the service for its own projects.
     func suggest(_ approved: InvestmentSuggest.Request, current: () -> ModelConnection,
-                 ask: (ModelConnection, String, String) async throws -> String = { try await $0.research($1, $2) }) async throws -> (kept: Int, rejected: Int) {
+                 ask: (ModelConnection, String, String, UUID) async throws -> String = { try await $0.research($1, $2, id: $3) }) async throws -> (kept: Int, rejected: Int) {
         let id = approved.project, chosen = approved.excerpts.map(\.material)
-        if let remote = entry(id)?.remote {
-            let answer: InvestmentContextAnswer
-            do { answer = try await remote.link.api.researchContext(remote.key, chosen, external: approved.target.provider != .local) } catch {
-                if Self.isLost(error) { await load(open: id) }
-                throw error
-            }
-            if !answer.excluded.isEmpty {
-                await load(open: id)
-                let names = answer.excluded.map { entry(id)?.project.materials[$0.id]?.title ?? "材料" }
-                throw LibraryWriter.Failure("没有发送。这些材料不允许交给这个模型：" + names.joined(separator: "、"))
-            }
-            guard answer.items.count == chosen.count, zip(answer.items, approved.excerpts).allSatisfy({ $0.digest == $1.digest }) else {
-                throw LibraryWriter.Failure("没有发送。材料刚有变化，请重新确认。")
-            }
-        }
+        try await clear(id, approved.excerpts, for: approved.target)
         guard current() == approved.target, request(id, chosen, approved.target) == approved else {
             throw LibraryWriter.Failure("没有发送。材料、授权或模型刚有变化，请重新确认。")
         }
         guard let project = entry(id)?.project else { throw InvestmentProblem(404, "not_found") }
         let texts = Dictionary(uniqueKeysWithValues: chosen.compactMap { key in project.materials[key].flatMap { text(id, $0) }.map { (key, $0) } })
-        let started = Date()
-        let answer = try await ask(approved.target, approved.instruction, approved.context)
-        let name = ModelUsage.key(approved.target)
-        let spent = approved.target.provider == .local ? nil : (try? ModelUsage.store.read())?.entries.last { $0.key == name && $0.date >= started }?.amount
-        let reading = try InvestmentSuggest.read(answer, approved, texts: texts, cost: approved.target.provider == .local ? "本机，免费" : spent.map(InvestmentSuggest.money))
+        let call = UUID()
+        let answer = try await ask(approved.target, approved.instruction, approved.context, call)
+        let reading = try InvestmentSuggest.read(answer, approved, texts: texts, cost: Self.spent(approved.target, call))
         if !reading.changes.isEmpty { try await write(id, reading.changes) }
         return (reading.changes.count, reading.rejected)
+    }
+
+    /// What this call cost, in words. Another feature may use the same model meanwhile. Nil when the price is unknown.
+    static func spent(_ target: ModelConnection, _ request: UUID) -> String? {
+        guard target.provider != .local else { return "本机，免费" }
+        return (try? ModelUsage.store.read())?.entries.last { $0.id == request }?.amount.map(InvestmentSuggest.money)
+    }
+
+    /// Asks the service again whether these texts may go to this model. A project in the local library has no one else to ask.
+    func clear(_ id: String, _ excerpts: [InvestmentSuggest.Excerpt], for target: ModelConnection) async throws {
+        let chosen = excerpts.map(\.material)
+        if let remote = entry(id)?.remote {
+            let answer: InvestmentContextAnswer
+            do { answer = try await remote.link.api.researchContext(remote.key, chosen, external: target.provider != .local) } catch {
+                if Self.isLost(error) { await load(open: id) }
+                throw error
+            }
+            if !answer.excluded.isEmpty {
+                await load(open: id)
+                let names = answer.excluded.map { entry(id)?.project.materials[$0.id]?.title ?? InvestmentLabel.unseen }
+                throw LibraryWriter.Failure("没有发送。这些材料不允许交给这个模型：" + names.joined(separator: "、"))
+            }
+            guard answer.items.count == chosen.count, zip(answer.items, excerpts).allSatisfy({ $0.digest == $1.digest }) else {
+                throw LibraryWriter.Failure("没有发送。材料刚有变化，请重新确认。")
+            }
+        }
     }
 
     /// The records an accepted suggestion becomes, besides the proposal itself. The model doesn't say what kind of

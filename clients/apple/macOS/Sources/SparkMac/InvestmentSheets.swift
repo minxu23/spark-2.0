@@ -32,6 +32,13 @@ struct InvestmentSheetView: View {
             case .preview: InvestmentPreviewForm(store: store, project: project)
             case .calculation(let record): InvestmentCalculationForm(store: store, project: project, record: record)
             case .plan(let record): InvestmentPlanSheet(workspace: workspace, project: project, record: record)
+            case .round: InvestmentRoundForm(store: store, entry: entry)
+            case .cancelRound(let round): InvestmentCancelForm(store: store, project: project, round: round)
+            case .opinion(let round): InvestmentOpinionForm(workspace: workspace, project: project, round: round)
+            case .critique(let round): InvestmentCritiqueSheet(workspace: workspace, project: project, round: round)
+            case .reply(let opinion, let point): InvestmentReplyForm(store: store, project: project, opinion: opinion, point: point)
+            case .writeMemo: InvestmentMemoForm(store: store, entry: entry)
+            case .memo(let memo): InvestmentMemoSheet(entry: entry, memo: memo)
             }
         } else { InvestmentFrame("项目不可用") { Text(project.contains("/") ? "你已不在这个项目里，或者项目已被移除。" : "项目文件已被移动或删除。") } }
     }
@@ -59,7 +66,7 @@ struct InvestmentFrame<Content: View, Actions: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader).padding(.bottom, 14)
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) { content }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 12)
+                VStack(alignment: .leading, spacing: 14) { content }.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 2).padding(.trailing, 12)
             }
             if !error.isEmpty { Text(error).foregroundStyle(Theme.gold).textSelection(.enabled).padding(.top, 10) }
             HStack {
@@ -93,7 +100,7 @@ struct InvestmentLabelled<Content: View>: View {
 
 // MARK: Frozen text
 
-private struct InvestmentReader: View {
+struct InvestmentReader: View {
     let workspace: Workspace
     let entry: InvestmentStore.Entry
     let material: InvestmentMaterial?
@@ -195,7 +202,8 @@ private struct InvestmentReader: View {
                     }
                     .onAppear { if let target = blocks.first(where: isQuoted) { reader.scrollTo(target.id, anchor: .center) } }
                 }
-            } else if material?.available != true { Text("材料已撤回，引文和正文都已删除。").foregroundStyle(Theme.muted) }
+            } else if material == nil { Text(InvestmentLabel.unseen + "。").foregroundStyle(Theme.muted) }
+            else if material?.available != true { Text("材料已撤回，引文和正文都已删除。").foregroundStyle(Theme.muted) }
             else if entry.remote == nil { Text("冻结的原文缺失或已损坏。记录仍在，可从备份恢复原文文件。").foregroundStyle(Theme.muted) }
             else if failure.isEmpty { ProgressView("正在读取…").controlSize(.small) }
             else { Text(failure).foregroundStyle(Theme.gold) }
@@ -276,8 +284,8 @@ private struct InvestmentReviewSheet: View {
                 }
                 VStack(alignment: .leading, spacing: 5) {
                     Text(target == Self.met ? "确认的依据" : "理由").font(.system(size: 12, weight: .medium))
-                    TextEditor(text: $reason).font(.system(size: 13)).frame(minHeight: 70, maxHeight: 120).padding(4)
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("理由")
+                    TextEditor(text: $reason).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 70, maxHeight: 120).padding(4)
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.field)).accessibilityLabel("理由")
                     if bases[target] != nil { Text("保留原判断也要写明理由。").font(.caption).foregroundStyle(Theme.muted) }
                 }
                 if target != Self.met {
@@ -383,7 +391,7 @@ private struct InvestmentSnapshotSheet: View {
                         change(item, project)
                     }
                     ForEach(records.filter { $0.type == "observation" }) { item in
-                        Text(project.label(item) + "　" + (project.isLocked(item) ? "材料已撤回" : InvestmentLabel.figure(item, metric: project.record("metric", item.text("metric")))))
+                        Text(project.label(item) + "　" + (project.isLocked(item) ? project.gone : InvestmentLabel.figure(item, metric: project.record("metric", item.text("metric")))))
                         change(item, project)
                     }
                     if records.isEmpty { Text("当时没有其他记录").foregroundStyle(Theme.muted) }
@@ -403,7 +411,7 @@ private struct InvestmentSnapshotSheet: View {
             Text("当时项目里的材料 \(materials.count) 份").fontWeight(.medium)
             ForEach(Array(materials.enumerated()), id: \.offset) { _, item in
                 let material = project.materials[item.array.first?.string ?? ""]
-                Text((material?.title ?? "材料") + (material?.available == true ? "" : "（已撤回）")).foregroundStyle(material?.available == true ? Theme.ink : Theme.muted)
+                Text((material?.title ?? InvestmentLabel.unseen) + (material?.available == false ? "（已撤回）" : "")).foregroundStyle(material?.available == true ? Theme.ink : Theme.muted)
             }
         }
     }
@@ -482,8 +490,8 @@ struct InvestmentInfoForm: View {
             line("名称", text("name"))
             VStack(alignment: .leading, spacing: 5) {
                 Text("要回答的问题").font(.system(size: 12, weight: .medium))
-                TextEditor(text: text("question")).font(.system(size: 13)).frame(minHeight: 54, maxHeight: 100).padding(4)
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("要回答的问题")
+                TextEditor(text: text("question")).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 54, maxHeight: 100).padding(4)
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.field)).accessibilityLabel("要回答的问题")
                 if let template { Text("例如：" + template.aim).font(.caption).foregroundStyle(Theme.muted) }
             }
             if entry == nil, let template {
@@ -507,8 +515,8 @@ struct InvestmentInfoForm: View {
                 Text("目前只有 SEC。查询只含公司编号和科目名称，每次都会在计划里列出，由你批准。").font(.caption).foregroundStyle(Theme.muted)
                 VStack(alignment: .leading, spacing: 5) {
                     Text("保密词").font(.system(size: 12, weight: .medium)).accessibilityHidden(true)
-                    TextEditor(text: $secrets).font(.system(size: 13)).frame(minHeight: 44, maxHeight: 90).padding(4)
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("保密词")
+                    TextEditor(text: $secrets).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 44, maxHeight: 90).padding(4)
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.field)).accessibilityLabel("保密词")
                     Text("每行一个，例如项目代号、未公开的交易对方。外部查询里出现这些词就不会发出。").font(.caption).foregroundStyle(Theme.muted)
                 }
             }
@@ -612,12 +620,34 @@ struct InvestmentPermissions: View {
     }
 }
 
+/// Who else sees a material. The lead and the person who put it in always do.
+struct InvestmentAudience: View {
+    let entry: InvestmentStore.Entry
+    @Binding var viewers: [String]?
+
+    var body: some View {
+        if entry.shared && entry.reviews {
+            Toggle("只让部分参与人看到", isOn: Binding(get: { viewers != nil }, set: { viewers = $0 ? [entry.me] : nil }))
+            if let chosen = viewers {
+                ForEach(entry.remote?.participants.filter { $0.active && $0.member != entry.me && $0.access != "lead" } ?? []) { person in
+                    Toggle(entry.name(person.member), isOn: Binding(get: { chosen.contains(person.member) }, set: {
+                        viewers = chosen.filter { $0 != person.member } + ($0 ? [person.member] : [])
+                    })).toggleStyle(.checkbox).padding(.leading, 18)
+                }
+                Text("负责人始终能看到。其他人只会看到「" + InvestmentLabel.unseen + "」，用到它的数值和文字也不显示。已经看过或导出的内容无法收回。")
+                    .font(.caption).foregroundStyle(Theme.muted)
+            }
+        }
+    }
+}
+
 private struct InvestmentPermissionForm: View {
     let store: InvestmentStore
     let project: String
     let material: InvestmentMaterial
     @State private var model: InvestmentMaterial.Processing
     @State private var export: Bool
+    @State private var viewers: [String]?
     @State private var error = ""
     @Environment(\.dismiss) private var dismiss
 
@@ -627,16 +657,19 @@ private struct InvestmentPermissionForm: View {
         self.material = material
         _model = State(initialValue: material.model)
         _export = State(initialValue: material.export)
+        _viewers = State(initialValue: material.viewers)
     }
 
     var body: some View {
-        InvestmentFrame("模型与导出授权", error: error) {
+        InvestmentFrame("材料授权", error: error) {
             Text(material.title).font(.headline)
             InvestmentPermissions(model: $model, export: $export)
+            if let entry = store.entry(project) { InvestmentAudience(entry: entry, viewers: $viewers) }
         } actions: {
             Button("保存") {
                 Task {
-                    do { try await store.allow(project, material.id, model: model, export: export); dismiss() }
+                    let limited = store.entry(project).map { $0.shared && $0.reviews } == true
+                    do { try await store.allow(project, material.id, model: model, export: export, viewers: limited ? viewers ?? [] : nil); dismiss() }
                     catch { self.error = InvestmentMessage.text(error, store.entry(project)?.project) }
                 }
             }.keyboardShortcut(.defaultAction)
@@ -678,6 +711,7 @@ private struct InvestmentManualForm: View {
     @State private var origin = ""
     @State private var published = ""
     @State private var text = ""
+    @State private var viewers: [String]?
     @State private var error = ""
     @State private var saving = false
     @Environment(\.dismiss) private var dismiss
@@ -701,10 +735,11 @@ private struct InvestmentManualForm: View {
             }
             InvestmentLabelled("发布日期") { InvestmentDateField(label: "发布日期", value: $published) }
             InvestmentLabelled("摘录的文字") {
-                TextEditor(text: $text).font(.system(size: 13)).frame(minHeight: 160).padding(4)
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("摘录的文字")
+                TextEditor(text: $text).font(.system(size: 13)).scrollContentBackground(.hidden).frame(minHeight: 160).padding(4)
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.field)).accessibilityLabel("摘录的文字")
             }
             Text("粘贴或输入原文里的文字。材料会标明「尚未核对原文」。").font(.caption).foregroundStyle(Theme.muted)
+            if let entry = store.entry(project) { InvestmentAudience(entry: entry, viewers: $viewers) }
         } actions: {
             Button("放入项目") {
                 saving = true
@@ -713,7 +748,7 @@ private struct InvestmentManualForm: View {
                     do {
                         try await store.write(project, [], material: .init(kind: "manual", resource: "", title: title, text: InvestmentText(body: text),
                                                                           origin: link ?? "", published: published,
-                                                                          model: store.entry(project)?.defaultModel ?? store.defaultModel))
+                                                                          model: store.entry(project)?.defaultModel ?? store.defaultModel, viewers: viewers))
                         dismiss()
                     } catch { self.error = InvestmentMessage.text(error, store.entry(project)?.project) }
                 }

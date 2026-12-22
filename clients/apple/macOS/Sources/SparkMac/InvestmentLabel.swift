@@ -2,7 +2,7 @@ import Foundation
 import SparkCore
 
 enum InvestmentTab: String, CaseIterable {
-    case overview = "概览", judgement = "判断与证据", metrics = "指标", calendar = "日历", reports = "报告与决策"
+    case overview = "概览", judgement = "判断与证据", metrics = "指标", review = "评审", calendar = "日历", reports = "报告与决策"
 }
 
 /// Words shown for the values kept in research records.
@@ -11,8 +11,9 @@ enum InvestmentLabel {
         "thesis": "判断", "condition": "条件", "metric": "指标", "observation": "数值", "evidence": "证据", "link": "关联",
         "option": "方案", "task": "待办", "event": "事件", "decision": "决策", "signal": "提醒", "suggestion": "模型建议", "report": "报告",
         "preview": "财报预期", "promise": "管理层承诺", "variance": "偏差说明", "calculation": "估值计算", "investigation": "调查", "finding": "调查结果",
-        "project": "项目信息"
+        "project": "项目信息", "round": "评审轮次", "opinion": "评审意见", "memo": "投委会材料"
     ]
+    static let unseen = "存在你无权查看的材料"
     static func type(_ value: String) -> String { types[value] ?? value }
 
     /// Keyed by field, then by stored value.
@@ -41,7 +42,7 @@ enum InvestmentLabel {
         "result": ["triggered": "已触发", "unverified": "待核实", "ready": "数量已够，等待确认", "untriggered": "未触发",
                    "counting": "数量还不够", "empty": "还没有数值", "manual": "由责任人判断"],
         "cell": ["meets": "符合条件", "fails": "不符合条件", "unrecorded": "未录入", "undisclosed": "未披露", "incomparable": "不可比",
-                 "absent": "缺失", "withdrawn": "材料已撤回", "basis": "口径不同"],
+                 "absent": "缺失", "withdrawn": "材料已撤回", "restricted": "写条件的人无权查看", "basis": "口径不同"],
         "model": ["none": "不允许", "local": "仅本机模型", "external": "允许外部模型"],
         "promise": ["open": "跟踪中", "kept": "已兑现", "missed": "未兑现", "revised": "已调整", "dropped": "已放弃"],
         "cause": ["information": "信息不足", "judgement": "判断有误", "execution": "执行偏差", "external": "外部变化"],
@@ -50,7 +51,12 @@ enum InvestmentLabel {
         "basis": ["equity": "股权价值倍数", "enterprise": "企业价值倍数"],
         "investigation": ["draft": "草稿", "approved": "已批准", "running": "运行中", "paused": "已暂停", "completed": "已完成", "stopped": "已停止"],
         "step": ["pending": "等待", "running": "进行中", "done": "完成", "failed": "没有完成", "skipped": "已跳过"],
-        "finding": ["fact": "事实", "counter": "反证", "inference": "推断", "unknown": "未知项", "next": "后续行动"]
+        "finding": ["fact": "事实", "counter": "反证", "inference": "推断", "unknown": "未知项", "next": "后续行动"],
+        "role": ["industry": "行业", "technology": "技术", "customer": "客户", "finance": "财务", "strategy": "战略协同", "risk": "风险"],
+        "stance": ["support": "支持", "conditional": "附条件支持", "oppose": "反对", "undecided": "暂不能判断"],
+        "point": ["reason": "理由", "failure": "失败路径", "indicator": "预警指标", "mitigation": "缓释措施", "residual": "剩余风险", "question": "无法回答的问题"],
+        "reply": ["accept": "接受", "partly": "部分接受", "reject": "不接受"],
+        "opinion": ["draft": "草稿", "submitted": "已提交"]
     ]
 
     /// Offered when a project is made. Any other name can be typed.
@@ -65,7 +71,7 @@ enum InvestmentLabel {
 
     /// Some records use a field name of their own for other words, such as the status of a promise.
     static func value(_ field: String, _ value: String, of type: String) -> String {
-        let own = [["promise", "status"], ["investigation", "state"], ["finding", "kind"]].contains([type, field])
+        let own = [["promise", "status"], ["investigation", "state"], ["finding", "kind"], ["opinion", "state"]].contains([type, field])
         return self.value(own ? type : field, value)
     }
 

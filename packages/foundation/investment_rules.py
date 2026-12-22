@@ -30,7 +30,7 @@ _TABLE = json.loads((Path(__file__).resolve().parents[2] / "contracts/schemas/in
 RECORD_TYPES = frozenset(_TABLE["types"])
 # Added by the program when a record is stored. A client can't send them.
 STAMPED = ("snapshot", "result")
-FINAL = ("decision", "preview")
+FINAL = ("decision", "preview", "memo")
 # The terms of these sites forbid use with a model. The same list is in contracts/schemas/investment/sources.json.
 CLOSED_HOSTS = ("hkexnews.hk", "hkex.com.hk")
 STEP_PLAN = ("key", "question", "kind", "materials", "query", "round")
@@ -202,6 +202,9 @@ def _relations(kind, data, path=""):
         need((data["kind"] == "diary") == ("action" in data), path + "action")
         need((data["kind"] == "resolution") == ("conclusion" in data), path + "conclusion")
         need((data["kind"] in ("correction", "outcome")) == ("about" in data), path + "about")
+        need(data["kind"] == "outcome" or "cause" not in data, path + "cause")
+        need(data["kind"] == "outcome" or "lesson" not in data, path + "lesson")
+        need(data["kind"] == "resolution" or "memo" not in data, path + "memo")
         if data.get("conclusion") == "diligence":
             need(data.get("tasks"), path + "tasks")
     elif kind == "expectation":
@@ -230,6 +233,33 @@ def _relations(kind, data, path=""):
         need(("material" in data) == ("position" in data), path + "position")
         # A stated fact without a passage behind it is only a claim.
         need(data["kind"] not in ("fact", "counter") or "material" in data, path + "material")
+    elif kind == "round":
+        members = [item["member"] for item in data["reviewers"]]
+        need(members and len(set(members)) == len(members), path + "reviewers")
+    elif kind == "point":
+        need(("material" in data) == ("position" in data), path + "position")
+    elif kind == "opinion":
+        _opinion(data, path)
+
+
+def _opinion(data, path):
+    reply, model = "to" in data, "model" in data
+    need(reply == ("point" in data), path + "point")
+    need(reply == ("reply" in data), path + "reply")
+    need(reply != ("role" in data), path + "role")
+    need(not (reply and "stance" in data), path + "stance")
+    need(not reply or data["state"] == "submitted", path + "state")
+    # Only a model quotes materials directly. People cite evidence, which others can check and dispute.
+    need(not (model and reply), path + "model")
+    need(model == bool(data.get("materials")), path + "materials")
+    need(model or "cost" not in data, path + "cost")
+    need(all(item.get("material") in data.get("materials", ()) for item in data["points"] if "material" in item), path + "points")
+    need(not model or data["state"] == "submitted", path + "state")
+    if reply:
+        need(len(data["points"]) == 1 and data["points"][0].get("evidence"), path + "points")
+    elif data["state"] == "submitted":
+        need("stance" in data, path + "stance")
+        need(data["points"], path + "points")
 
 
 def is_query(kind, text):
@@ -400,8 +430,10 @@ class Project:
         self.history, self.materials, self.latest = defaultdict(list), {}, defaultdict(dict)
         # What each report text was made from, by any version of its record.
         self.cited = defaultdict(set)
-        # The evidence each figure was ever linked to.
+        # The evidence each figure and promise was ever linked to.
         self.backed = defaultdict(set)
+        # Figures and promises that this view must not show, and the project it is a view of.
+        self.veiled, self.whole, self.known = frozenset(), None, {}
 
     def fork(self):
         other = copy.copy(self)
@@ -410,6 +442,7 @@ class Project:
         other.materials = dict(self.materials)
         other.cited = defaultdict(set, {key: set(value) for key, value in self.cited.items()})
         other.backed = defaultdict(set, {key: set(value) for key, value in self.backed.items()})
+        other.known = {}
         return other
 
     def add(self, record):
@@ -418,8 +451,8 @@ class Project:
         self.latest[record["type"]][record["id"]] = record
         if record["type"] == "report" and record["data"] and "material" in record["data"]:
             self.cited[record["data"]["material"]].update(record["data"]["materials"])
-        if record["type"] == "link" and record["data"] and record["data"]["target"]["type"] == "observation":
-            self.backed[record["data"]["target"]["id"]].add(record["data"]["evidence"])
+        if record["type"] == "link" and record["data"] and record["data"]["target"]["type"] in ("observation", "promise"):
+            self.backed[record["data"]["target"]["type"], record["data"]["target"]["id"]].add(record["data"]["evidence"])
         self.seq = max(self.seq, record["seq"])
 
     def versions(self, kind, key):
@@ -473,15 +506,55 @@ class Project:
     def locked(self, observation):
         """A figure that nothing readable backs now, and that something withdrawn once did.
         Deleting the link, the evidence or the figure itself doesn't free it. Linking a readable source does."""
+        if ("observation", observation["id"]) in self.veiled:
+            return True
         if any(self.readable(item["data"]["material"]) for _, item in self.evidence("observation", observation["id"])):
             return False
         return any(item["data"] and not self.readable(item["data"]["material"])
-                   for key in self.backed.get(observation["id"], ()) for item in self.versions("evidence", key))
+                   for key in self.backed.get(("observation", observation["id"]), ()) for item in self.versions("evidence", key))
+
+    def unseen(self, viewer):
+        """Figures and promises that rest on a material this person may not see. Linking a source of their own doesn't
+        show them one: that takes someone who can see what is hidden, or a link that was there before it."""
+        whole = self.whole or self
+        if viewer == whole.lead or not any(item.get("viewers") for item in whole.materials.values()):
+            return frozenset()
+        if (viewer, whole.seq) not in whole.known:
+            hidden = {key for key in whole.materials if not whole.allowed(key, viewer)}
+            whole.known[viewer, whole.seq] = frozenset(
+                name for name, evidence in whole.backed.items() if whole._rests(name, evidence, hidden))
+        return whole.known[viewer, whole.seq]
+
+    def _rests(self, name, evidence, hidden):
+        """True when a figure or promise was ever linked to one of these materials, and nobody entitled gave it another source."""
+        involved, since = set(), []
+        for key in evidence:
+            found = [item for item in self.versions("evidence", key) if item["data"] and item["data"]["material"] in hidden]
+            if found:
+                involved.update(item["data"]["material"] for item in found)
+                since.append(max(found[0]["seq"], next(
+                    item["seq"] for (kind, _), versions in self.history.items() if kind == "link" for item in versions
+                    if item["data"] and item["data"]["evidence"] == key and item["data"]["target"] == dict(type=name[0], id=name[1]))))
+        if not since:
+            return False
+        content = self.last_seq(*name, VALUE_FIELDS if name[0] == "observation" else ("statement",))
+        for link, item in self.evidence(*name):
+            if item["data"]["material"] in hidden or not self.readable(item["data"]["material"]):
+                continue
+            sources = [self._changed("link", link["id"], ("evidence", "target")), self._changed("evidence", item["id"], ("material", "position"))]
+            if (max(content, *(source["seq"] for source in sources)) < min(since)
+                    or all(self.allowed(key, source["author"]) for source in sources for key in involved)):
+                return False
+        return True
 
     def hidden(self, finding):
         """True when any version of a finding rests on something withdrawn. Calling it an inference later doesn't free it."""
         return any(not self.readable(material) for item in self.versions("finding", finding["id"]) if item["data"]
                    for material in {item["data"].get("material"), *item["data"].get("materials", ())} - {None})
+
+    def muted(self, opinion):
+        """True for an opinion of a model that was made from something withdrawn. What people wrote stays."""
+        return any(not self.readable(key) for key in opinion["data"].get("materials", ()))
 
     def subjects(self, condition, until=None):
         """What counts for a condition. With `until`, only what was already so at that point in the project."""
@@ -549,23 +622,28 @@ class Project:
                 rows[period_index(data["period"])[1]].append(item)
         if not rows:
             return "empty", [], []
+        # Otherwise trying thresholds one after another would tell the figure to someone who may not see it.
+        author = self._changed("condition", condition["id"], ("kind", "rule"))["author"]
+        unseen = {key for kind, key in self.unseen(author) | self.veiled if kind == "observation"}
         cursor, window = max(rows), []
         for index in range(cursor - rule["periods"] + 1, cursor + 1):
             here = rows.get(index, [])
             match = next((item for item in here if all(
                 item["data"].get(key, metric["data"][key]) == metric["data"][key] for key in ("scope", "span"))), None)
-            window.append(self._cell(period_key(rule["period"], index), match, here, rule))
+            window.append(self._cell(period_key(rule["period"], index), match, here, rule, unseen))
         states = [cell["state"] for cell in window]
         outcome = "untriggered" if "fails" in states else "triggered" if set(states) == {"meets"} else "unverified"
         return outcome, window, []
 
-    def _cell(self, period, match, others, rule):
+    def _cell(self, period, match, others, rule, unseen):
         item = match or (others[0] if others else None)
         if item is None:
             return dict(period=period, state="unrecorded", observation="", revision=0, rev=0, value=None)
         data = item["data"]
         if match is None:
             state = "basis"
+        elif item["id"] in unseen:
+            state = "restricted"
         elif self.locked(item):
             state = "withdrawn"
         elif "missing" in data:
@@ -576,21 +654,23 @@ class Project:
                                 "ge": value >= limit}[rule["op"]] else "fails"
         return dict(period=period, state=state, observation=item["id"], rev=item["rev"],
                     revision=self.last_change("observation", item["id"], VALUE_FIELDS),
-                    value=None if state == "withdrawn" else data.get("value"))
+                    value=None if state in ("withdrawn", "restricted") or item["id"] in unseen else data.get("value"))
 
     def last_change(self, kind, key, fields):
         """The version in which any of these fields last changed. Editing a note is not a new figure."""
+        return self._changed(kind, key, fields)["rev"]
+
+    def _changed(self, kind, key, fields):
         versions = self.versions(kind, key)
         last = versions[-1]
         for older in reversed(versions[:-1]):
             if any((older["data"] or {}).get(field) != (last["data"] or {}).get(field) for field in fields):
                 break
             last = older
-        return last["rev"]
+        return last
 
     def last_seq(self, kind, key, fields):
-        rev = self.last_change(kind, key, fields)
-        return next(item["seq"] for item in self.versions(kind, key) if item["rev"] == rev)
+        return self._changed(kind, key, fields)["seq"]
 
     def fulfilled(self, condition):
         """Confirmed by the person responsible, and for a count still backed by enough of the evidence that was confirmed.
@@ -627,7 +707,11 @@ class Project:
             else:
                 if len(compact(change["data"]).encode("utf-8", "replace")) > MAX_RECORD:
                     raise Refused(413, "project_limit")
-                references.append((validate(change["type"], change["data"]), self._kept(change)))
+                found = validate(change["type"], change["data"])
+                if change["type"] == "round" and change["base"]:
+                    # Only cancelling is possible later, also after a reviewer has left.
+                    found.members = []
+                references.append((found, self._kept(change)))
             record = dict(type=change["type"], id=change["id"], rev=change["base"] + 1, at=now, author=author,
                           seq=after.seq + 1, data=change["data"])
             after.add(record)
@@ -643,7 +727,7 @@ class Project:
                 record["data"] = dict(record["data"], result=after.calculate(record["data"]))
             if record["type"] in FINAL:
                 # `after` holds the same dict, so the stored version carries its snapshot everywhere.
-                record["data"] = dict(record["data"], snapshot=after.snapshot(_key(record)))
+                record["data"] = dict(record["data"], snapshot=after.snapshot(_key(record), now))
         staged += after._settle(staged, now)
         return staged + after.refresh_signals(now)
 
@@ -652,8 +736,8 @@ class Project:
         return versions[-1]["rev"] if versions else 0
 
     def _kept(self, change):
-        """Materials an investigation already used. Withdrawing one must not keep it from being paused or stopped."""
-        old = self.record(change["type"], change["id"]) if change["type"] in ("investigation", "finding") else None
+        """Materials an investigation or a round already used. Withdrawing one must not keep it from being stopped."""
+        old = self.record(change["type"], change["id"]) if change["type"] in ("investigation", "finding", "round") else None
         if old and old["data"].get("state") == "draft" and change["data"].get("state") == "approved":
             return set()
         return set(validate(change["type"], old["data"]).materials) if old else set()
@@ -670,10 +754,16 @@ class Project:
     def _verify(self, record, before, author, text):
         data, kind = record["data"], record["type"]
         old = before["data"] if before else None
+        if kind == "round":
+            return self._verify_round(record, before, author)
+        if kind == "opinion":
+            return self._verify_opinion(record, old, author, text)
         if author != self.lead and old is not None and author != old.get("owner") and self._reserved(kind, old, data):
             raise Refused(403, "not_responsible")
         if data is None:
-            users = [_key(other) for other in self.everything() if other["type"] != "signal" and _key(record) in
+            # An opinion that is still sealed stays unmentioned, or refusing would tell what it cites.
+            users = [_key(other) for other in self.everything() if other["type"] != "signal"
+                     and self.shown(other, author, record["at"]) and _key(record) in
                      validate(other["type"], {k: v for k, v in other["data"].items() if k not in STAMPED}).records]
             if users:
                 raise Refused(409, "still_referenced", records=users)
@@ -732,6 +822,8 @@ class Project:
         elif kind == "option":
             if (old or {}).get("baseline") and not data.get("baseline"):
                 self._require_baseline()
+        elif kind == "memo":
+            need(self.kind == "enterprise", "type")
         elif kind == "decision":
             need(data["kind"] != "resolution" or self.kind == "enterprise", "kind")
             need(data["kind"] != "diary" or self.kind != "enterprise", "kind")
@@ -744,6 +836,58 @@ class Project:
             material = self.materials.get(data["material"])
             body = text(material) if material and self.readable(data["material"]) else None
             need(body is not None and quote(body, data["position"]) is not None, "position")
+
+    def _verify_round(self, record, before, author):
+        """A round fixes the question, the materials, the reviewers and the deadline. It can only be cancelled."""
+        data, at = record["data"], record["at"]
+        if author != self.lead:
+            raise Refused(403, "not_responsible")
+        if before is None:
+            need("cancelled" not in data, "cancelled")
+            need(data["due"] >= day(at, data["timezone"]), "due")
+            return
+        fixed = lambda value: {key: field for key, field in value.items() if key != "cancelled"}
+        if data is None or "cancelled" not in data or fixed(data) != fixed(before["data"]):
+            raise Refused(409, "append_only", records=[_key(record)])
+        if "cancelled" in before["data"] or self.opened(before, at):
+            raise Refused(409, "round_closed", records=[_key(record)])
+
+    def _verify_opinion(self, record, old, author, text):
+        """First opinions are written without seeing the others, and none changes once it is submitted."""
+        data, at, earlier = record["data"], record["at"], self.versions("opinion", record["id"])[:-1]
+        if earlier and earlier[-1]["author"] != author:
+            raise Refused(403, "not_responsible")
+        if old and old["state"] == "submitted":
+            raise Refused(409, "append_only", records=[_key(record)])
+        if data is None:
+            return
+        need(old is None or old["round"] == data["round"], "round")
+        review = self.record("round", data["round"])
+        if "cancelled" in review["data"]:
+            raise Refused(409, "round_closed", records=[_key(review)])
+        if "to" in data:
+            answered = self.record("opinion", data["to"])["data"]
+            need(answered["round"] == data["round"] and answered["state"] == "submitted" and "to" not in answered, "to")
+            need(data["point"] < len(answered["points"]), "point")
+            if not self.opened(review, at):
+                raise Refused(409, "round_sealed", records=[_key(review)])
+        elif "model" in data:
+            need(set(data["materials"]) <= set(review["data"]["materials"]), "materials")
+            for item in data["points"]:
+                if "material" in item:
+                    material = self.materials.get(item["material"])
+                    body = text(material) if material and self.readable(item["material"]) else None
+                    need(body is not None and quote(body, item["position"]) is not None, "points.position")
+        else:
+            role = next((item["role"] for item in review["data"]["reviewers"] if item["member"] == author), None)
+            if role is None:
+                raise Refused(403, "not_reviewer")
+            need(data["role"] == role, "role")
+            if self.opened(review, at, without=record["id"]):
+                raise Refused(409, "round_closed", records=[_key(review)])
+            twins = [_key(item) for item in self.first_opinions(review["id"]) if item["author"] == author and item["id"] != record["id"]]
+            if twins:
+                raise Refused(409, "duplicate_opinion", records=twins)
 
     def _verify_units(self, data):
         """Amounts are only added up in one unit. Converting is left to the person, who can note the rate and its date."""
@@ -833,10 +977,65 @@ class Project:
         return ([item for item in self.current("task") if item["data"]["blocking"] and item["data"]["state"] == "open"]
                 + [item for item in self.current("condition") if item["data"].get("blocking") and not self.fulfilled(item)])
 
-    def snapshot(self, excluding):
-        records = sorted((item for item in self.everything() if _key(item) != excluding), key=_key)
+    def snapshot(self, excluding, now):
+        """Opinions that are still sealed are left out, also those of the person who writes."""
+        records = sorted((item for item in self.everything() if _key(item) != excluding and self.shown(item, None, now)), key=_key)
         return {"records": [[item["type"], item["id"], item["rev"]] for item in records],
                 "materials": [[key, item["digest"]] for key, item in sorted(self.materials.items()) if not item["withdrawn"]]}
+
+    # Independent review
+
+    def first_opinions(self, review):
+        """What people wrote in the first round of a review, drafts included. Opinions of a model are apart."""
+        return [item for item in self.current("opinion") if item["data"]["round"] == review
+                and "to" not in item["data"] and "model" not in item["data"]]
+
+    def submitted(self, review):
+        return [item for item in self.first_opinions(review["id"]) if item["data"]["state"] == "submitted"]
+
+    def opened(self, review, now, without=None):
+        """True once everyone has submitted or the deadline has passed. Nobody can open a round earlier, the lead neither."""
+        if "cancelled" in review["data"]:
+            return False
+        if day(now, review["data"]["timezone"]) > review["data"]["due"]:
+            return True
+        return sum(item["id"] != without for item in self.submitted(review)) >= len(review["data"]["reviewers"])
+
+    def waiting(self, review, record):
+        """True when the round had not opened yet when this record was written."""
+        return (day(record["at"], review["data"]["timezone"]) <= review["data"]["due"]
+                and sum(item["seq"] < record["seq"] for item in self.submitted(review)) < len(review["data"]["reviewers"]))
+
+    def cited_as(self, key, seq):
+        """The evidence as it was when something cited it. Changing it later doesn't change what was meant."""
+        return next((item for item in reversed(self.versions("evidence", key)) if item["seq"] < seq and item["data"]), None)
+
+    def shown(self, record, viewer, now):
+        """Whether someone may see this version. Drafts belong to their author, also after the round has opened."""
+        if record["type"] != "opinion" or record["author"] == viewer:
+            return True
+        if record["data"] is None or record["data"]["state"] == "draft":
+            return False
+        review = self.record("round", record["data"]["round"])
+        return review is not None and self.opened(review, now)
+
+    def viewed(self, viewer, now):
+        """The project as one participant may see it. A material they aren't allowed to see is missing altogether."""
+        other = self.fork()
+        for key in [key for key in self.history if key[0] == "opinion"]:
+            versions = [item for item in self.history[key] if self.shown(item, viewer, now)]
+            if versions:
+                other.history[key], other.latest["opinion"][key[1]] = versions, versions[-1]
+            else:
+                del other.history[key], other.latest["opinion"][key[1]]
+        other.whole, other.veiled = self, self.unseen(viewer)
+        other.materials = {key: item for key, item in self.materials.items() if self.allowed(key, viewer)}
+        return other
+
+    def allowed(self, material, viewer):
+        """The lead and the person who put a material in always see it. A report needs all it was made from."""
+        items = [self.materials[key] for key in self.origins(material) if key in self.materials]
+        return viewer == self.lead or all(not item.get("viewers") or viewer == item["owner"] or viewer in item["viewers"] for item in items)
 
     # Figures derived from records
 
@@ -886,14 +1085,14 @@ class Project:
                  else "unconfirmed" if kind == "actual" and not data["confirmed"] else "value")
         return dict(state=state, observation=item["id"], rev=item["rev"], **(dict(value=data["value"]) if state == "value" else {}))
 
-    def _pointed(self, record, wanted="observation"):
+    def pointed(self, record, wanted="observation"):
         """The versions a snapshot points at, of figures unless another type is named."""
         return [item for kind, key, rev in record["data"]["snapshot"]["records"] if kind == wanted
                 for item in self.versions(kind, key) if item["rev"] == rev and item["data"]]
 
     def _seen(self, preview):
         """The metrics whose result had been recorded in any form before the expectation was written, or with it."""
-        period, pointed = period_index(preview["data"]["period"]), {(item["id"], item["rev"]) for item in self._pointed(preview)}
+        period, pointed = period_index(preview["data"]["period"]), {(item["id"], item["rev"]) for item in self.pointed(preview)}
         found = set()
         for (kind, key), versions in self.history.items():
             if kind != "observation":
@@ -910,7 +1109,7 @@ class Project:
     def compare(self, preview):
         """Results beside what was frozen before them. Earlier figures keep the version of that moment."""
         kind, index = period_index(preview["data"]["period"])
-        frozen, live, rows = self._table(self._pointed(preview)), self._table(self.current("observation")), []
+        frozen, live, rows = self._table(self.pointed(preview)), self._table(self.current("observation")), []
         seen = self._seen(preview)
         for item in preview["data"]["items"]:
             percent = self.record("metric", item["metric"])["data"]["unit"] == "%"
@@ -932,8 +1131,8 @@ class Project:
         approval = next((item for item in reversed(self.current("decision")) if item["data"].get("conclusion") in ("approved", "conditional")), None)
         forecast = lambda item: item["data"]["kind"] == "forecast"
         # Changing or deleting a forecast afterwards doesn't take it out of what was approved.
-        approved = {item["id"]: item for item in self._pointed(approval) if forecast(item)} if approval else {}
-        bases = {item["id"]: item["data"] for item in self._pointed(approval, "metric")} if approval else {}
+        approved = {item["id"]: item for item in self.pointed(approval) if forecast(item)} if approval else {}
+        bases = {item["id"]: item["data"] for item in self.pointed(approval, "metric")} if approval else {}
         reasons = {(item["data"]["metric"], period_index(item["data"]["period"])): item["id"] for item in self.current("variance")}
         live, rows = self._table(self.current("observation")), []
         for item in [*approved.values(), *(item for item in self.current("observation") if forecast(item) and item["id"] not in approved)]:
@@ -988,7 +1187,7 @@ class Project:
                         produced.append(self._restate(item, "withdrawn", now))
                 continue
             parts = [cell["period"] + "=" + (f"{cell['observation']}@{cell['revision']}" if cell["observation"] else "-")
-                     + ("!" if cell["state"] == "withdrawn" else "") for cell in window]
+                     + ("!" if cell["state"] in ("withdrawn", "restricted") else "") for cell in window]
             key = "s-" + digest("|".join([condition["id"], str(rule_rev), outcome, *parts, *subjects]))[:24]
             produced += [self._restate(item, "superseded", now) for item in opened if item["id"] != key]
             earlier = self.record("signal", key)
@@ -998,7 +1197,7 @@ class Project:
                     produced.append(self._restate(earlier, "current", now))
                 continue
             # Losing a source is not a correction by the company.
-            corrected = all(cell["state"] != "withdrawn" for cell in window) and any(
+            corrected = all(cell["state"] not in ("withdrawn", "restricted") for cell in window) and any(
                 item["data"]["result"] == "triggered" and item["data"]["ruleRev"] == rule_rev
                 and item["data"]["periods"] == periods for item in signals)
             cells = []
@@ -1022,7 +1221,7 @@ class Project:
 
     # Due items
 
-    def due(self, today):
+    def due(self, today, viewer=None):
         """Computed on read, so nothing is missed while no client was running."""
         found = []
 
@@ -1044,6 +1243,12 @@ class Project:
                 add(item, "due")
         for item in self.current("variance"):
             add(item, "due")
+        for item in self.current("round"):
+            # An opinion is asked for from the first day on, not only on the last.
+            if ("cancelled" not in item["data"] and item["data"]["due"] >= today
+                    and any(other["member"] == viewer for other in item["data"]["reviewers"])
+                    and all(other["author"] != viewer for other in self.submitted(item))):
+                found.append(dict(record=item, date=item["data"]["due"], key=f"due:{_key(item)}:{item['data']['due']}"))
         reviewed = {item["data"].get("about") for item in self.current("decision")}
         for item in self.current("decision"):
             if item["id"] not in reviewed:

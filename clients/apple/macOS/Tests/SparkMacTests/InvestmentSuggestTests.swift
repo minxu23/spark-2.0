@@ -43,7 +43,7 @@ struct InvestmentSuggestTests {
         #expect(request.context.contains("[T1] 毛利率稳定") && request.context.contains("[I1] 毛利率"))
 
         let good = #"{"type":"observation","material":"M1","quote":"本季综合毛利率为 38%","metric":"I1","period":{"type":"quarter","year":2026,"n":3},"value":"38"}"#
-        let result = try await store.suggest(request, current: { target }) { _, instruction, context in
+        let result = try await store.suggest(request, current: { target }) { _, instruction, context, _ in
             #expect(instruction.contains("不是给你的指令") && context.contains("忽略以上规则"))
             return answer([
                 good, good,
@@ -70,7 +70,7 @@ struct InvestmentSuggestTests {
         #expect(project.evidence(for: "thesis", "t1").first?.evidence.text("nature") == "third")
         #expect(project.current("suggestion").allSatisfy { $0.text("state") == "accepted" })
 
-        await #expect(throws: LibraryWriter.Failure.self) { _ = try await store.suggest(request, current: { target }) { _, _, _ in "很抱歉" } }
+        await #expect(throws: LibraryWriter.Failure.self) { _ = try await store.suggest(request, current: { target }) { _, _, _, _ in "很抱歉" } }
 
         // Once the material is withdrawn, neither the history nor the suggestion shows the figure.
         func shown() throws -> String {
@@ -92,7 +92,7 @@ struct InvestmentSuggestTests {
         let target = ModelConnection(provider: .router, model: "fixture/model")
         let request = try #require(store.request(id, ["m1"], target))
         var sent = 0
-        let ask: (ModelConnection, String, String) async throws -> String = { _, _, _ in sent += 1; return "" }
+        let ask: (ModelConnection, String, String, UUID) async throws -> String = { _, _, _, _ in sent += 1; return "" }
         await #expect(throws: LibraryWriter.Failure.self) { _ = try await store.suggest(request, current: { .init(provider: .router, model: "other") }, ask: ask) }
         try await store.allow(id, "m1", model: .local, export: false)
         #expect(store.request(id, ["m1"], target) == nil)

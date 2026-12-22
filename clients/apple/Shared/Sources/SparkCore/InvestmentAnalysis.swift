@@ -337,12 +337,15 @@ extension InvestmentProject {
 
     /// True for a version whose result came from a figure that can no longer be shown.
     public func isSealed(_ calculation: InvestmentRecord) -> Bool {
-        used(calculation).contains { versions("observation", $0.id).last.map(isLocked) ?? false }
+        // The service leaves the result out for someone who may not see a figure in it.
+        calculation.data != nil && calculation.data?["result"] == nil
+            || used(calculation).contains { versions("observation", $0.id).last.map(isLocked) ?? false }
     }
 
     /// The figures it used have changed since, or the formula has.
     public func isOutdated(_ calculation: InvestmentRecord) -> Bool {
-        calculation.data?["result"]?["formula"]?.integer != InvestmentAnalysis.formula || used(calculation).contains {
+        guard let result = calculation.data?["result"] else { return false }
+        return result["formula"]?.integer != InvestmentAnalysis.formula || used(calculation).contains {
             record("observation", $0.id) == nil || lastChange("observation", $0.id, fields: Self.valueFields) > $0.rev
         }
     }

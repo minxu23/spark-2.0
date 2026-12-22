@@ -91,6 +91,8 @@ public enum InvestmentOutcome: String, Sendable {
 public struct InvestmentCell: Equatable, Sendable {
     public enum State: String, Sendable {
         case meets, fails, unrecorded, undisclosed, incomparable, absent, withdrawn
+        /// Whoever wrote the condition may not see the figure, so the condition can't be used to find it out.
+        case restricted
         /// Recorded, but under a different scope or as a cumulative figure.
         case basis
     }
@@ -179,6 +181,7 @@ extension InvestmentProject {
     /// Confirmed by the person responsible, and for a count still backed by enough of the evidence that was confirmed.
     /// Later evidence doesn't replace what was lost. The person confirms again.
     public func isFulfilled(_ condition: InvestmentRecord) -> Bool {
+        if let fulfilled = told?.fulfilled { return fulfilled.contains(condition.id) }
         guard condition.data?["met"]?.flag == true else { return false }
         guard condition.text("kind") == "count" else { return true }
         let confirmed = lastSeq("condition", condition.id, fields: ["met", "metReason", "kind", "rule"])
@@ -188,6 +191,8 @@ extension InvestmentProject {
     /// A figure that nothing readable backs now, and that something withdrawn once did, can no longer be shown or used.
     /// Deleting the link, the evidence or the figure itself doesn't free it. Linking a readable source does.
     public func isLocked(_ observation: InvestmentRecord) -> Bool {
+        // Linking a source of one's own doesn't show a figure that rests on a restricted material. Only the service can tell.
+        if told?.locked.contains(observation.id) == true { return true }
         guard let linked = backing[observation.id] else { return false }
         if evidence(for: "observation", observation.id).contains(where: { isReadable($0.evidence.text("material")) }) { return false }
         return linked.contains { evidence in
@@ -236,7 +241,7 @@ extension InvestmentProject {
             let match = here.first { item in
                 ["scope", "span"].allSatisfy { (item.data?[$0] ?? metric[$0]) == metric[$0] }
             }
-            window.insert(cell(cursor.key, match, others: here, rule: rule, threshold: threshold), at: 0)
+            window.insert(cell(cursor.key, match, others: here, rule: rule, threshold: threshold, unseen: told?.unseen[condition.id] ?? []), at: 0)
             cursor = cursor.previous
         }
         // One period that clearly misses the threshold settles it, whatever else is unknown.
@@ -246,10 +251,11 @@ extension InvestmentProject {
     }
 
     private func cell(_ period: String, _ match: InvestmentRecord?, others: [InvestmentRecord],
-                      rule: InvestmentValue, threshold: Decimal) -> InvestmentCell {
+                      rule: InvestmentValue, threshold: Decimal, unseen: Set<String>) -> InvestmentCell {
         guard let item = match ?? others.first else { return .init(period: period, state: .unrecorded) }
         let state: InvestmentCell.State
         if match == nil { state = .basis }
+        else if unseen.contains(item.id) { state = .restricted }
         else if isLocked(item) { state = .withdrawn }
         else if let missing = item.data?["missing"]?.string { state = .init(rawValue: missing) ?? .absent }
         else if let value = InvestmentSchema.decimal(item.text("value")) {
@@ -263,7 +269,7 @@ extension InvestmentProject {
         } else { state = .absent }
         return .init(period: period, state: state, observation: item.id,
                      revision: lastChange("observation", item.id, fields: Self.valueFields), recordRev: item.rev,
-                     value: state == .withdrawn ? nil : item.data?["value"]?.string)
+                     value: [.withdrawn, .restricted].contains(state) ? nil : item.data?["value"]?.string)
     }
 
     // MARK: Independent sources
@@ -321,7 +327,8 @@ extension InvestmentProject {
     }
 
     /// Computed when the project is read, so a computer that was off misses nothing.
-    public func due(on day: String) -> [Due] {
+    /// `viewer` is the person asking, who may still owe an opinion.
+    public func due(on day: String, viewer: String) -> [Due] {
         guard !info.archived else { return [] }
         var result: [Due] = []
         func add(_ record: InvestmentRecord, _ field: String) {
@@ -332,6 +339,11 @@ extension InvestmentProject {
         for item in current("event") where ["expected", "confirmed", "postponed"].contains(item.text("status")) { add(item, "date") }
         for item in current("promise") where ["open", "revised"].contains(item.text("status")) { add(item, "due") }
         for item in current("variance") { add(item, "due") }
+        // An opinion is asked for from the first day on, not only on the last.
+        for item in current("round") where item.data?["cancelled"] == nil && item.text("due") >= day {
+            if item.data?["reviewers"]?.array.contains(where: { $0.text("member") == viewer }) == true,
+               !submitted(item.id).contains(where: { $0.author == viewer }) { result.append(Due(record: item, date: item.text("due"))) }
+        }
         let reviewed = Set(current("decision").map { $0.text("about") })
         for item in current("decision") where !reviewed.contains(item.id) { add(item, "nextReview") }
         return result.sorted { ($0.date, $0.id) < ($1.date, $1.id) }

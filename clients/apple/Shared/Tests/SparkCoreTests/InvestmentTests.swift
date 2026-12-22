@@ -104,7 +104,7 @@ struct InvestmentTests {
                     title: material.text("id"), origin: material.text("origin"), added: now, model: .local, seq: project.seq + 1))]))
             }
             for (index, step) in (scenario["steps"]?.array ?? []).enumerated() {
-                now += 1
+                now = step["now"]?.integer ?? now + 1
                 let name = Comment(rawValue: "\(scenario.text("name")) 第 \(index + 1) 步")
                 let open = project.openSignals.first?.id ?? ""
                 do {
@@ -178,6 +178,27 @@ struct InvestmentTests {
                 if let expected = step["sealed"] {
                     #expect(project.current("calculation").filter(project.isSealed).map(\.id) == expected.array.compactMap(\.string), name)
                 }
+                for (id, expected) in step["reviews"]?.fields ?? [:] {
+                    let expected: InvestmentRound = try Self.decode(expected)
+                    #expect(project.state(of: try #require(project.record("round", id)), at: now) == expected, name)
+                }
+                for (id, expected) in step["memo"]?.fields ?? [:] {
+                    let parts = project.parts(of: try #require(project.record("memo", id)))
+                    for (key, records) in ["options": parts.options, "valuations": parts.valuations, "assumptions": parts.assumptions,
+                                           "prerequisites": parts.prerequisites, "gaps": parts.gaps, "dissent": parts.dissent, "replies": parts.replies] {
+                        #expect(records.map { .list([.text($0.type), .text($0.id), .int($0.rev)]) } == expected[key]?.array, name)
+                    }
+                    #expect(parts.waiting.map(\.id) == expected.strings("waiting") && parts.cancelled.map(\.id) == expected.strings("cancelled"), name)
+                    let changes: InvestmentMemoChanges? = try expected["changes"].map(Self.decode)
+                    #expect(parts.changes == changes, name)
+                }
+                for (viewer, expected) in step["views"]?.fields ?? [:] {
+                    let seen = project.current("opinion").filter { project.isVisible($0, to: viewer, at: now) }.map { "\($0.id)@\($0.rev)" }
+                    #expect(seen == expected.array.compactMap(\.string), name)
+                }
+                if let expected = step["muted"] {
+                    #expect(project.current("opinion").filter(project.isMuted).map(\.id) == expected.array.compactMap(\.string), name)
+                }
                 if let expected = step["outdated"] {
                     #expect(project.current("calculation").filter(project.isOutdated).map(\.id) == expected.array.compactMap(\.string), name)
                 }
@@ -245,6 +266,26 @@ struct InvestmentTests {
         #expect(past.late.map(\.id) == ["backfilled"])
     }
 
+    @Test func aFigureTheServiceLocksStaysHidden() throws {
+        var project = Self.project("enterprise")
+        project.apply(InvestmentCommit(at: 1, items: [
+            .init(record: .init(type: "metric", id: "gm", rev: 1, at: 1, author: "m1", seq: 1, data: ["name": "毛利率", "unit": "%", "scope": "consolidated", "span": "single"])),
+            .init(record: .init(type: "observation", id: "o1", rev: 1, at: 1, author: "m1", seq: 2, data: [
+                "metric": "gm", "kind": "actual", "value": "38", "confirmed": true, "period": ["type": "quarter", "year": 2026, "n": 3, "end": "2026-09-30"]])),
+            .init(record: .init(type: "condition", id: "c1", rev: 1, at: 1, author: "m2", seq: 3, data: [
+                "text": "毛利率低于 40%", "kind": "metric", "rule": ["metric": "gm", "op": "lt", "threshold": "40", "period": "quarter", "periods": 1]])),
+        ]))
+        let condition = try #require(project.record("condition", "c1")), figure = try #require(project.record("observation", "o1"))
+        #expect(project.evaluate(condition).outcome == .triggered && !project.isLocked(figure))
+        project.told = InvestmentTold(rounds: [:], unseen: ["c1": ["o1"]])
+        #expect(project.evaluate(condition).window.map(\.state) == [.restricted] && project.evaluate(condition).window.first?.value == nil)
+        project.told = InvestmentTold(rounds: [:], locked: ["o1"])
+        #expect(project.isLocked(figure) && project.evaluate(condition).window.map(\.state) == [.withdrawn])
+        // A valuation arrives without its result when this person may not see a figure in it. It isn't out of date.
+        let valuation = InvestmentRecord(type: "calculation", id: "v1", rev: 1, at: 1, author: "m1", seq: 4, data: ["name": "估值", "method": "cashflow"])
+        #expect(project.isSealed(valuation) && !project.isOutdated(valuation))
+    }
+
     @Test func twoDevicesKeepBothVersions() throws {
         var project = Self.project()
         let thesis: InvestmentValue = ["statement": "甲", "status": "pending", "owner": "m1", "reason": "x"]
@@ -278,8 +319,8 @@ struct InvestmentTests {
             InvestmentChange("event", "v1", ["title": "丙", "date": "2026-12-19", "status": "cancelled"])
         ], author: "m1", members: ["m1"], now: 10) { _ in nil }
         project.apply(InvestmentCommit(at: 10, items: records.map { .init(record: $0) }))
-        #expect(project.due(on: "2026-12-19").isEmpty)
-        #expect(project.due(on: "2026-12-23").map(\.record.id) == ["t1"])
+        #expect(project.due(on: "2026-12-19", viewer: "m1").isEmpty)
+        #expect(project.due(on: "2026-12-23", viewer: "m1").map(\.record.id) == ["t1"])
         #expect(project.upcoming(after: "2026-12-23").map(\.record.id) == ["k1"])
     }
 }

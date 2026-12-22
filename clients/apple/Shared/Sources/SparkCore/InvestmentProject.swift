@@ -45,6 +45,8 @@ public struct InvestmentMaterial: Codable, Equatable, Identifiable, Sendable {
     public var withdrawn: Int
     public var seq: Int
     public var file: String?
+    /// Participants who may see it besides its owner and the lead. Nil means everyone.
+    public var viewers: [String]?
 
     public init(id: String, owner: String, kind: String, resource: String, sourceRev: Int = 0, digest: String,
                 title: String, origin: String = "", published: String = "", added: Int, model: Processing,
@@ -236,6 +238,8 @@ public struct InvestmentProject: Sendable {
     /// The evidence each figure was ever linked to.
     private(set) var backing: [String: Set<String>] = [:]
     private var clashes: [String: [InvestmentRecord]] = [:]
+    /// Only for a project on a service.
+    public var told: InvestmentTold?
     private var seenCommits: Set<String> = []
     /// Time of the latest commit. The next one must not be earlier, whatever the clock says.
     public private(set) var latest = 0
@@ -276,6 +280,9 @@ public struct InvestmentProject: Sendable {
             }
         }
     }
+
+    /// Materials that a service no longer lists are ones this person may not see any more.
+    public mutating func keep(materials ids: Set<String>) { materials = materials.filter { ids.contains($0.key) } }
 
     private mutating func add(_ record: InvestmentRecord) {
         var versions = history[record.key] ?? []
@@ -344,6 +351,7 @@ public struct InvestmentProject: Sendable {
             return kept.isEmpty ? nil : kept
         }
         result.clashes = [:]
+        result.told = nil
         result.materials = materials.filter { $0.value.added <= moment }
         result.updates = updates.filter { $0.value.found <= moment }
         result.seq = (result.history.values.flatMap { $0 }.map(\.seq) + result.materials.values.map(\.seq)).max() ?? 0
@@ -380,7 +388,10 @@ public struct InvestmentProject: Sendable {
             if let data = change.data {
                 let bytes = (try? JSONEncoder().encode(data).count) ?? .max
                 guard bytes <= InvestmentLimits.recordBytes else { throw InvestmentProblem(413, "project_limit") }
-                references.append((try InvestmentSchema.validate(change.type, data), keptMaterials(change)))
+                var found = try InvestmentSchema.validate(change.type, data)
+                // Only cancelling is possible later, also after a reviewer has left.
+                if change.type == "round", change.base > 0 { found.members = [] }
+                references.append((found, keptMaterials(change)))
             } else {
                 guard record(change.type, change.id) != nil else { throw InvestmentSchema.bad("data") }
             }
@@ -397,7 +408,7 @@ public struct InvestmentProject: Sendable {
             let old = staged[index]
             var data = old.data
             if old.type == "calculation" { data = data?.setting("result", data.map(next.calculate)) }
-            if InvestmentSchema.finalTypes.contains(old.type) { data = data?.setting("snapshot", next.snapshot(excluding: old.key)) }
+            if InvestmentSchema.finalTypes.contains(old.type) { data = data?.setting("snapshot", next.snapshot(excluding: old.key, at: now)) }
             guard data != old.data else { continue }
             let record = InvestmentRecord(type: old.type, id: old.id, rev: old.rev, at: old.at, author: old.author, seq: old.seq, data: data)
             next.history[record.key]?.removeLast()
@@ -409,9 +420,9 @@ public struct InvestmentProject: Sendable {
         return staged
     }
 
-    /// Materials an investigation already used. Withdrawing one must not keep it from being paused or stopped.
+    /// Materials an investigation or a round already used. Withdrawing one must not keep it from being stopped.
     private func keptMaterials(_ change: InvestmentChange) -> Set<String> {
-        guard ["investigation", "finding"].contains(change.type), let old = record(change.type, change.id)?.data else { return [] }
+        guard ["investigation", "finding", "round"].contains(change.type), let old = record(change.type, change.id)?.data else { return [] }
         guard old.text("state") != "draft" || change.data?.text("state") != "approved" else { return [] }
         return Set((try? InvestmentSchema.validate(change.type, old))?.materials ?? [])
     }
@@ -431,12 +442,15 @@ public struct InvestmentProject: Sendable {
 
     private func verify(_ record: InvestmentRecord, before: InvestmentRecord?, author: String,
                         text: (InvestmentMaterial) -> String?) throws {
+        if record.type == "round" { return try verifyRound(record, before: before, author: author) }
+        if record.type == "opinion" { return try verifyOpinion(record, old: before?.data, author: author, text: text) }
         if author != info.lead, let old = before?.data, author != old.text("owner"), Self.isReserved(record.type, old, record.data) {
             throw InvestmentProblem(403, "not_responsible")
         }
         guard let data = record.data else {
             let users = currentRecords.filter { other in
-                guard let value = other.data, other.type != "signal",
+                // An opinion that is still sealed stays unmentioned, or refusing would tell what it cites.
+                guard let value = other.data, other.type != "signal", isVisible(other, to: author, at: record.at),
                       let found = try? InvestmentSchema.validate(other.type, InvestmentSchema.sent(value)) else { return false }
                 return found.records.contains(record.key)
             }
@@ -497,6 +511,8 @@ public struct InvestmentProject: Sendable {
             guard twins.isEmpty else { throw InvestmentProblem(409, "duplicate_link", records: twins.map(\.key)) }
         case "option":
             if before?.data?["baseline"]?.flag == true, data["baseline"]?.flag != true { try requireBaseline() }
+        case "memo":
+            guard info.enterprise else { throw InvestmentSchema.bad("type") }
         case "decision":
             let kind = data.text("kind")
             guard kind != "resolution" || info.enterprise, kind != "diary" || !info.enterprise else {
@@ -567,8 +583,9 @@ public struct InvestmentProject: Sendable {
     }
 
     /// Pointers are enough: a stored version is never rewritten.
-    private func snapshot(excluding key: String) -> InvestmentValue {
-        let records = currentRecords.filter { $0.key != key }.map {
+    /// Opinions that are still sealed are left out, also those of the person who writes.
+    private func snapshot(excluding key: String, at now: Int) -> InvestmentValue {
+        let records = currentRecords.filter { $0.key != key && isVisible($0, to: nil, at: now) }.map {
             InvestmentValue.list([.text($0.type), .text($0.id), .int($0.rev)])
         }
         let kept = materials.values.filter(\.available).sorted { $0.id < $1.id }.map {

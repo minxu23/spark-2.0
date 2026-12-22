@@ -6,6 +6,8 @@ struct InvestmentCapability: Decodable, Sendable {
     let projects, participants, tracking: Bool
     /// Valuations, expectations, plans, promises and investigations. An older service leaves it out.
     var analysis: Bool?
+    /// Reviews, committee memos, who may see a material, and lessons across projects.
+    var review: Bool?
 }
 
 struct InvestmentParticipant: Decodable, Equatable, Identifiable, Sendable {
@@ -59,6 +61,31 @@ struct InvestmentDetail: Decodable, Sendable {
     let mark: InvestmentMark?
     let tracks: [InvestmentTrack]?
     let updates: [InvestmentUpdate]?
+    /// Changes when something older looks different to this person, for example after a round opened.
+    let view: String?
+    /// True when the records start from the beginning, whatever was asked for.
+    let reset: Bool?
+    let restricted: Bool?
+    let reviews: [String: InvestmentRound]?
+    let conditions: [String: Condition]?
+    let locked: [String]?
+
+    struct Condition: Decodable, Sendable {
+        let fulfilled: Bool
+        let window: [InvestmentValue]?
+
+        var unseen: Set<String> { Set((window ?? []).filter { $0.text("state") == "restricted" }.map { $0.text("observation") }) }
+    }
+}
+
+struct InvestmentLessons: Decodable, Sendable {
+    struct Found: Decodable, Sendable {
+        let record: InvestmentRecord, about: String
+        let corrections: [Correction]?
+    }
+    struct Correction: Decodable, Sendable { let reason: String }
+    let id, name, kind, state, timezone: String
+    let found: [Found]
 }
 
 struct InvestmentOrphan: Decodable, Identifiable, Sendable {
@@ -107,14 +134,34 @@ extension ServiceConnection {
         return result
     }
 
-    func researchProject(_ id: String, since: Int) async throws -> InvestmentDetail {
-        var after = 0
-        var records: [InvestmentRecord] = []
+    /// `view` is what the last answer said. An older service has no such field and refuses it, so then it is nil.
+    func researchProject(_ id: String, since: Int, view: String?) async throws -> InvestmentDetail {
+        for _ in 0..<3 {
+            var after = 0
+            var records: [InvestmentRecord] = []
+            var first: InvestmentDetail?
+            while true {
+                let payload: InvestmentValue = ["id": .text(id), "since": .int(since), "after": .int(after)]
+                var page: InvestmentDetail = try await research("get", payload.setting("view", view.map { .text($0) }))
+                // A round opened between two pages. Only a fresh start gives one consistent answer.
+                if let first, first.view != page.view { break }
+                first = first ?? page
+                records += page.records
+                guard let next = page.next else { page.records = records; return page }
+                guard next > after else { throw Failure(code: 400) }
+                after = next
+            }
+        }
+        throw Failure(code: 503)
+    }
+
+    func researchLessons() async throws -> [InvestmentLessons] {
+        var result: [InvestmentLessons] = []
+        var after = ""
         while true {
-            var page: InvestmentDetail = try await research("get", ["id": .text(id), "since": .int(since), "after": .int(after)])
-            records += page.records
-            guard let next = page.next else { page.records = records; return page }
-            guard next > after else { throw Failure(code: 400) }
+            let page: ListPage<InvestmentLessons> = try await research("lessons", ["after": .text(after)])
+            result += page.items
+            guard let next = page.next, next > after else { return result }
             after = next
         }
     }
@@ -134,11 +181,12 @@ extension ServiceConnection {
             }))
         }
         if let material, let materialID {
-            payload = payload.setting("material", [
+            let sent: InvestmentValue = [
                 "id": .text(materialID), "kind": .text(material.kind), "title": .text(material.title), "text": .text(material.text.body),
                 "summary": .text(material.text.summary), "origin": .text(material.origin), "published": .text(String(material.published.prefix(10))),
                 "file": .text(material.file ?? ""), "model": .text(material.model.rawValue), "export": .bool(material.export)
-            ])
+            ]
+            payload = payload.setting("material", sent.setting("viewers", material.viewers.map { .list($0.map { .text($0) }) }))
         }
         let written: Written = try await research("write", payload)
         return written.material
@@ -156,13 +204,22 @@ extension ServiceConnection {
         return frozen
     }
 
-    func allowResearch(_ id: String, _ material: String, model: InvestmentMaterial.Processing, export: Bool) async throws {
-        let _: Done = try await research("material_save", ["id": .text(id), "material": .text(material), "request": .text(UUID().uuidString),
-                                                         "model": .text(model.rawValue), "export": .bool(export)])
+    /// `viewers` stays as it is when nil. An empty list means everyone.
+    func allowResearch(_ id: String, _ material: String, model: InvestmentMaterial.Processing, export: Bool, viewers: [String]?) async throws {
+        let payload: InvestmentValue = ["id": .text(id), "material": .text(material), "request": .text(UUID().uuidString),
+                                        "model": .text(model.rawValue), "export": .bool(export)]
+        let _: Done = try await research("material_save", payload.setting("viewers", viewers.map { .list($0.map { .text($0) }) }))
     }
 
     func withdrawResearch(_ id: String, _ request: String, _ material: String) async throws {
         let _: Done = try await research("material_withdraw", ["id": .text(id), "material": .text(material), "request": .text(request), "confirm": true])
+    }
+
+    /// Checks access once more and leaves a trace. Returns the opinions whose materials may not leave the project.
+    func exportMemo(_ id: String, _ memo: String) async throws -> [String] {
+        struct Answer: Decodable, Sendable { let hidden: [String] }
+        let answer: Answer = try await research("memo_export", ["id": .text(id), "memo": .text(memo)])
+        return answer.hidden
     }
 
     func markResearch(_ id: String, _ field: String, _ value: InvestmentValue) async throws {
@@ -215,6 +272,7 @@ struct InvestmentRemote: Sendable {
     var access: String
     var readonly: Bool
     var rev = 0
+    var view = ""
     /// False while only the name is known.
     var loaded = false
     /// The last attempt to read failed. What was read before is still shown.
@@ -268,6 +326,7 @@ extension InvestmentStore.Entry {
     mutating func apply(_ detail: InvestmentDetail, at now: Int) {
         guard var remote else { return }
         let summary = detail.project
+        if detail.reset == true { project = InvestmentProject(id: summary.id, info: summary.info) }
         var items: [InvestmentCommit.Item] = [.init(project: summary.info)]
         items += detail.records.map { .init(record: $0) }
         items += (detail.materials ?? []).map { .init(material: $0.material) }
@@ -280,6 +339,13 @@ extension InvestmentStore.Entry {
         items += (detail.updates ?? []).map { .init(update: $0) }
         if let mark = detail.mark { items.append(.init(mark: mark)) }
         project.apply(InvestmentCommit(at: now, items: items))
+        project.keep(materials: Set((detail.materials ?? []).map(\.material.id)))
+        project.told = detail.reviews.map { rounds in
+            InvestmentTold(rounds: rounds, fulfilled: detail.restricted == true
+                ? Set((detail.conditions ?? [:]).filter(\.value.fulfilled).keys) : nil,
+                locked: detail.restricted == true ? Set(detail.locked ?? []) : [],
+                unseen: (detail.conditions ?? [:]).mapValues(\.unseen).filter { !$0.value.isEmpty })
+        }
 
         let people = detail.members ?? []
         members = [:]
@@ -293,6 +359,7 @@ extension InvestmentStore.Entry {
         remote.access = summary.access
         remote.readonly = summary.readonly
         remote.rev = summary.rev
+        remote.view = detail.view ?? ""
         remote.loaded = true
         remote.offline = false
         self.remote = remote
