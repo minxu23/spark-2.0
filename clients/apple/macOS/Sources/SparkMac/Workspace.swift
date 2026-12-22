@@ -23,6 +23,8 @@ struct Destination: Equatable {
     var articleID: String?
     var paragraph: Int?
     var inspector: Inspector?
+    /// Research project shown in the library.
+    var project: String?
 }
 
 enum ServiceConnectionStatus: Equatable {
@@ -45,6 +47,7 @@ final class Workspace {
             publicDrafts.retain(sessions)
             connectionStatuses = connectionStatuses.filter { sessions.contains($0.key) }
             connectionChecks = connectionChecks.filter { sessions.contains($0.key) }
+            research.connect(services)
         }
     }
     private var connectionStatuses = [UUID: ServiceConnectionStatus]()
@@ -127,11 +130,12 @@ final class Workspace {
     let receipts: SyncReceipts
     var route = Destination(space: .today)
     private var history: [Destination] = []
-    var inShelfDetail: Bool { route.space == .library && route.articleID == nil && category && catalog.parent != nil }
+    var inShelfDetail: Bool { route.space == .library && route.articleID == nil && route.project == nil && category && catalog.parent != nil }
     var canGoBack: Bool { inShelfDetail || !history.isEmpty }
     var shelfOrder = "最新在前"
     var meetingName:String?
     let catalog = ShelfCatalog()
+    let research = InvestmentStore()
     var libraryScope = "全部" {
         didSet {
             if oldValue != libraryScope { meetingName = nil; catalog.reset(); shelfQuery = "" }
@@ -192,6 +196,7 @@ final class Workspace {
         if let value = (defaults ?? .standard).string(forKey: "spark2.reader.language"),
            ["zh","en","both"].contains(value) { readingLanguage = value }
         self.quietDay = quietDay
+        if let defaults { research.defaults = defaults }
         if let local {
             let local = local.bound(defaults)
             self.local = local
@@ -200,6 +205,8 @@ final class Workspace {
             catalog.configure(local,defaults:defaults)
             jobs = LibraryJobs(local.location,defaults:defaults)
             restoreReading()
+            research.attach(local)
+            research.subscriptions = { [weak self] in self?.jobs }
             go(.library)
         } else { catalog.refresh(articles) }
     }
@@ -256,6 +263,7 @@ final class Workspace {
         guard local?.location == refreshed.location else { return }
         let refreshed=refreshed.bound(journal?.preferences,editedPath:editedPath)
         local = refreshed
+        research.attach(refreshed)
         journal?.syncAliases()
         let current=Dictionary(uniqueKeysWithValues:refreshed.articles.map{($0.id,$0)})
         jobs?.sources = (jobs?.sources ?? []).compactMap{current[$0.id]}
@@ -393,6 +401,19 @@ final class Workspace {
         history.append(previous)
         route = Destination(space: route.space, articleID: article.id, paragraph: paragraph)
         location = paragraph
+        focus = false
+    }
+
+    /// From the sidebar a project starts a new trail. From anywhere else it can be left with Back.
+    func open(project id: String, fresh: Bool = false) {
+        if fresh { history = [] } else if route.project != id {
+            var previous = route
+            previous.paragraph = location
+            history.append(previous)
+        }
+        route = Destination(space: .library, project: id)
+        if research.notice?.project == id, research.notice?.text.hasPrefix("已加入") == true { research.notice = nil }
+        location = nil
         focus = false
     }
 

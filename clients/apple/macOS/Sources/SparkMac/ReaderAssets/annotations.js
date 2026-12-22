@@ -150,10 +150,15 @@ function selectionTools(e,keyboard=false) {
   prefix.selectNodeContents(node)
   prefix.setEnd(range.startContainer,range.startOffset)
   const start=prefix.toString().length
-  if(text.slice(start,start+quote.length)!==quote || !textRanges(node,start,quote.length).length) return
-  const mark={id:'',quote,block,start,total:occurrenceCount(text,quote),comment:'',
-    before:text.slice(Math.max(0,start-24),start),after:text.slice(start+quote.length,start+quote.length+24)}
+  const before=text.slice(Math.max(0,start-24),start), after=text.slice(start+quote.length,start+quote.length+24)
+  const research=()=>{
+    action('加入研究项目…',()=>{ closeTools(); bridge({type:'research',part,quote,before,after}) })
+    placeTools(rect)
+  }
+  if(text.slice(start,start+quote.length)!==quote) return
+  if(!textRanges(node,start,quote.length).length) { research(); return }
+  const mark={id:'',quote,block,start,total:occurrenceCount(text,quote),comment:'',before,after}
   action('划线',()=>saveMark(mark,part)).title='仅保存在本机'
   action('写批注',()=>editNote(mark,part,rect))
-  placeTools(rect)
+  research()
 }

@@ -116,6 +116,7 @@ struct ShelfFlags: View {
     var body: some View {
         Button(ws.stars.contains(x.id) ? "取消星标" : "加星标") { ws.toggleFlag(x, star: true) }
         Button(ws.later.contains(x.id) ? "移出稍后再读" : "稍后再读") { ws.toggleFlag(x, star: false) }
+        if ws.isLocal { Button("加入研究项目…") { ws.research.capture = .init(articles: [x]) } }
         ShareArticleButton(ws: ws, x: x)
     }
 }

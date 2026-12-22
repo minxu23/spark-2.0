@@ -1,0 +1,921 @@
+{
+ "version": 1,
+ "cases": [
+  {
+   "name": "两期都低于阈值",
+   "metric": {
+    "name": "毛利率",
+    "unit": "%",
+    "scope": "consolidated",
+    "span": "single"
+   },
+   "condition": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "observations": [
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 2,
+      "end": "2026-06-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "39"
+    },
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 3,
+      "end": "2026-09-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "38"
+    }
+   ],
+   "outcome": "triggered",
+   "window": {
+    "2026Q2": "meets",
+    "2026Q3": "meets"
+   }
+  },
+  {
+   "name": "前一期是累计口径",
+   "metric": {
+    "name": "毛利率",
+    "unit": "%",
+    "scope": "consolidated",
+    "span": "single"
+   },
+   "condition": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "observations": [
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 2,
+      "end": "2026-06-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "span": "cumulative",
+     "value": "39"
+    },
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 3,
+      "end": "2026-09-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "38"
+    }
+   ],
+   "outcome": "unverified",
+   "window": {
+    "2026Q2": "basis",
+    "2026Q3": "meets"
+   }
+  },
+  {
+   "name": "前一期没有录入",
+   "metric": {
+    "name": "毛利率",
+    "unit": "%",
+    "scope": "consolidated",
+    "span": "single"
+   },
+   "condition": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "observations": [
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 3,
+      "end": "2026-09-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "38"
+    }
+   ],
+   "outcome": "unverified",
+   "window": {
+    "2026Q2": "unrecorded",
+    "2026Q3": "meets"
+   }
+  },
+  {
+   "name": "前一期高于阈值",
+   "metric": {
+    "name": "毛利率",
+    "unit": "%",
+    "scope": "consolidated",
+    "span": "single"
+   },
+   "condition": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "observations": [
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 2,
+      "end": "2026-06-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "40.2"
+    },
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 3,
+      "end": "2026-09-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "38"
+    }
+   ],
+   "outcome": "untriggered",
+   "window": {
+    "2026Q2": "fails",
+    "2026Q3": "meets"
+   }
+  },
+  {
+   "name": "等于阈值不算低于",
+   "metric": {
+    "name": "毛利率",
+    "unit": "%",
+    "scope": "consolidated",
+    "span": "single"
+   },
+   "condition": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "observations": [
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 2,
+      "end": "2026-06-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "39"
+    },
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 3,
+      "end": "2026-09-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "40.0"
+    }
+   ],
+   "outcome": "untriggered",
+   "window": {
+    "2026Q2": "meets",
+    "2026Q3": "fails"
+   }
+  },
+  {
+   "name": "不高于包含等于",
+   "metric": {
+    "name": "毛利率",
+    "unit": "%",
+    "scope": "consolidated",
+    "span": "single"
+   },
+   "condition": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "le",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "observations": [
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 2,
+      "end": "2026-06-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "39"
+    },
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 3,
+      "end": "2026-09-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "40.0"
+    }
+   ],
+   "outcome": "triggered",
+   "window": {
+    "2026Q2": "meets",
+    "2026Q3": "meets"
+   }
+  },
+  {
+   "name": "有一期明确不满足时缺期不影响结论",
+   "metric": {
+    "name": "毛利率",
+    "unit": "%",
+    "scope": "consolidated",
+    "span": "single"
+   },
+   "condition": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "observations": [
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 3,
+      "end": "2026-09-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "41"
+    }
+   ],
+   "outcome": "untriggered",
+   "window": {
+    "2026Q2": "unrecorded",
+    "2026Q3": "fails"
+   }
+  },
+  {
+   "name": "未披露不按零计算",
+   "metric": {
+    "name": "毛利率",
+    "unit": "%",
+    "scope": "consolidated",
+    "span": "single"
+   },
+   "condition": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "observations": [
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 2,
+      "end": "2026-06-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "missing": "undisclosed"
+    },
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 3,
+      "end": "2026-09-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "38"
+    }
+   ],
+   "outcome": "unverified",
+   "window": {
+    "2026Q2": "undisclosed",
+    "2026Q3": "meets"
+   }
+  },
+  {
+   "name": "不可比",
+   "metric": {
+    "name": "毛利率",
+    "unit": "%",
+    "scope": "consolidated",
+    "span": "single"
+   },
+   "condition": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "observations": [
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 2,
+      "end": "2026-06-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "missing": "incomparable"
+    },
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 3,
+      "end": "2026-09-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "38"
+    }
+   ],
+   "outcome": "unverified",
+   "window": {
+    "2026Q2": "incomparable",
+    "2026Q3": "meets"
+   }
+  },
+  {
+   "name": "缺失",
+   "metric": {
+    "name": "毛利率",
+    "unit": "%",
+    "scope": "consolidated",
+    "span": "single"
+   },
+   "condition": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "observations": [
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 2,
+      "end": "2026-06-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "missing": "absent"
+    },
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 3,
+      "end": "2026-09-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "38"
+    }
+   ],
+   "outcome": "unverified",
+   "window": {
+    "2026Q2": "absent",
+    "2026Q3": "meets"
+   }
+  },
+  {
+   "name": "零是数值",
+   "metric": {
+    "name": "毛利率",
+    "unit": "%",
+    "scope": "consolidated",
+    "span": "single"
+   },
+   "condition": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "observations": [
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 2,
+      "end": "2026-06-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "0"
+    },
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 3,
+      "end": "2026-09-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "-1.5"
+    }
+   ],
+   "outcome": "triggered",
+   "window": {
+    "2026Q2": "meets",
+    "2026Q3": "meets"
+   }
+  },
+  {
+   "name": "跨财年首尾相接",
+   "metric": {
+    "name": "毛利率",
+    "unit": "%",
+    "scope": "consolidated",
+    "span": "single"
+   },
+   "condition": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "observations": [
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2025,
+      "n": 4,
+      "end": "2025-12-31"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "39"
+    },
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 1,
+      "end": "2026-03-31"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "38"
+    }
+   ],
+   "outcome": "triggered",
+   "window": {
+    "2025Q4": "meets",
+    "2026Q1": "meets"
+   }
+  },
+  {
+   "name": "中间缺一期不能跳过",
+   "metric": {
+    "name": "毛利率",
+    "unit": "%",
+    "scope": "consolidated",
+    "span": "single"
+   },
+   "condition": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "observations": [
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 1,
+      "end": "2026-03-31"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "39"
+    },
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 3,
+      "end": "2026-09-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "38"
+    }
+   ],
+   "outcome": "unverified",
+   "window": {
+    "2026Q2": "unrecorded",
+    "2026Q3": "meets"
+   }
+  },
+  {
+   "name": "未确认的数值不参与",
+   "metric": {
+    "name": "毛利率",
+    "unit": "%",
+    "scope": "consolidated",
+    "span": "single"
+   },
+   "condition": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "observations": [
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 2,
+      "end": "2026-06-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "39"
+    },
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 3,
+      "end": "2026-09-30"
+     },
+     "kind": "actual",
+     "confirmed": false,
+     "value": "38"
+    }
+   ],
+   "outcome": "unverified",
+   "window": {
+    "2026Q1": "unrecorded",
+    "2026Q2": "meets"
+   }
+  },
+  {
+   "name": "预测值不参与",
+   "metric": {
+    "name": "毛利率",
+    "unit": "%",
+    "scope": "consolidated",
+    "span": "single"
+   },
+   "condition": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "observations": [
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 2,
+      "end": "2026-06-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "39"
+    },
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 3,
+      "end": "2026-09-30"
+     },
+     "kind": "forecast",
+     "confirmed": true,
+     "value": "38"
+    }
+   ],
+   "outcome": "unverified",
+   "window": {
+    "2026Q1": "unrecorded",
+    "2026Q2": "meets"
+   }
+  },
+  {
+   "name": "没有数值",
+   "metric": {
+    "name": "毛利率",
+    "unit": "%",
+    "scope": "consolidated",
+    "span": "single"
+   },
+   "condition": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "observations": [],
+   "outcome": "empty",
+   "window": {}
+  },
+  {
+   "name": "同期有累计口径时用口径一致的那条",
+   "metric": {
+    "name": "毛利率",
+    "unit": "%",
+    "scope": "consolidated",
+    "span": "single"
+   },
+   "condition": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "40",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "observations": [
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 2,
+      "end": "2026-06-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "span": "cumulative",
+     "value": "41"
+    },
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 2,
+      "end": "2026-06-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "39"
+    },
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 3,
+      "end": "2026-09-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "38"
+    }
+   ],
+   "outcome": "triggered",
+   "window": {
+    "2026Q2": "meets",
+    "2026Q3": "meets"
+   }
+  },
+  {
+   "name": "十进制比较没有浮点误差",
+   "metric": {
+    "name": "毛利率",
+    "unit": "%",
+    "scope": "consolidated",
+    "span": "single"
+   },
+   "condition": {
+    "text": "单季毛利率连续两个季度低于 40%",
+    "kind": "metric",
+    "purpose": "refute",
+    "owner": "m1",
+    "rule": {
+     "metric": "gm",
+     "op": "lt",
+     "threshold": "0.3",
+     "periods": 2,
+     "period": "quarter"
+    }
+   },
+   "observations": [
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 2,
+      "end": "2026-06-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "0.3"
+    },
+    {
+     "metric": "gm",
+     "period": {
+      "type": "quarter",
+      "year": 2026,
+      "n": 3,
+      "end": "2026-09-30"
+     },
+     "kind": "actual",
+     "confirmed": true,
+     "value": "0.30"
+    }
+   ],
+   "outcome": "untriggered",
+   "window": {
+    "2026Q2": "fails",
+    "2026Q3": "fails"
+   }
+  }
+ ]
+}

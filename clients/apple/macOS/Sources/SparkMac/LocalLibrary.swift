@@ -67,6 +67,8 @@ struct LibraryPreview: Sendable {
     var files: [Entry] = []
     var attachments = 0
     var assets: [String: UInt64] = [:]
+    /// Files of the research projects. They are backed up and exported but never shown as articles.
+    var projects: [String: UInt64] = [:]
     var skipped = 0
 }
 
@@ -151,8 +153,15 @@ struct LocalLibrary: Sendable {
             }
             guard info.isRegularFile == true else { continue }
             guard ["md", "markdown"].contains(file.pathExtension.lowercased()) else {
-                result.attachments += 1
                 var fileStat = stat()
+                let path = relative.joined(separator: "/")
+                if InvestmentFiles.owns(path, prefix: result.sparkPrefix ?? "") {
+                    if lstat(file.path, &fileStat) == 0, fileStat.st_mode & S_IFMT == S_IFREG {
+                        result.projects[path] = UInt64(fileStat.st_ino)
+                    } else { result.skipped += 1 }
+                    continue
+                }
+                result.attachments += 1
                 if LibraryAsset.types[file.pathExtension.lowercased()] != nil,
                    TranscriptEvidence.permitted(relative.joined(separator: "/")),
                    !relative.contains(where: excluded), lstat(file.path, &fileStat) == 0,

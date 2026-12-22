@@ -188,6 +188,8 @@ struct LibraryCommands: Commands {
         CommandGroup(after: .newItem) {
             Button("新建随手记"){session?.workspace.tools("收录")}
                 .keyboardShortcut("n",modifiers:[.command,.shift]).disabled(session?.workspace.local==nil)
+            Button("新建研究项目…") { session?.workspace.research.creating = true }
+                .disabled(session?.workspace.local == nil || session?.welcome != false)
             Button("管理订阅"){session?.workspace.tools("订阅")}
                 .keyboardShortcut("u",modifiers:[.command,.shift]).disabled(session?.workspace.local==nil)
             Button("资料库起始页") { session?.returnToStart() }.disabled(session?.busy != false)

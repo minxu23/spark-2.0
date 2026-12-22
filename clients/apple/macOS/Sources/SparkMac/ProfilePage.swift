@@ -6,12 +6,12 @@ enum ProfileDestination: Hashable {
     case cloudDesk(String)
     case account(String)
 
-    case localLibrary, backup, contentUpdates, chapterBackfill, recent, gettingStarted
+    case localLibrary, backup, contentUpdates, chapterBackfill, recent, gettingStarted, research
 
     var connectionID: String? {
         switch self {
         case .team(let id), .cloudDesk(let id), .account(let id): id
-        case .localLibrary, .backup, .contentUpdates, .chapterBackfill, .recent, .gettingStarted: nil
+        case .localLibrary, .backup, .contentUpdates, .chapterBackfill, .recent, .gettingStarted, .research: nil
         }
     }
 
@@ -212,6 +212,10 @@ struct ProfilePage: View {
                     }
                 }
             }
+            if workspace.research.available && (!workspace.research.entries.isEmpty || ownsResearchTeam) {
+                ProfileRow(title: "研究项目", subtitle: "来源跟踪状态与模型授权默认值", symbol: "scope",
+                           id: "profile.research") { path.append(.research) }
+            }
             ProfileRow(title: "任务中心", subtitle: "选择执行位置、查看进度与成果", symbol: "checklist",
                        id: "profile.jobs") { navigate(.jobs) }
             if !workspace.services.isEmpty {
@@ -219,6 +223,11 @@ struct ProfilePage: View {
                            id: "profile.remoteTasks") { present(.tasks) }
             }
         }.accessibilityElement(children: .contain)
+    }
+
+    /// The owner may have to name a new lead even without taking part in any project.
+    private var ownsResearchTeam: Bool {
+        workspace.services.contains { $0.info.canResearch && $0.info.role == "owner" && $0.info.investment?.participants == true }
     }
 
     private var preferences: some View {
@@ -285,6 +294,7 @@ struct ProfilePage: View {
         case .chapterBackfill: "补齐章节短标题"
         case .recent: "最近操作"
         case .gettingStarted: "首次使用"
+        case .research: "研究项目"
         }
     }
 

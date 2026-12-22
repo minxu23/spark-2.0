@@ -49,6 +49,7 @@ struct TodayView: View {
                 }.frame(minHeight: 45)
                 HStack(alignment: .top, spacing: 0) {
                     VStack(alignment: .leading, spacing: 0) {
+                        InvestmentToday(workspace: workspace)
                         if workspace.isLocal {
                             LocalBrief(workspace: workspace, edition: edition)
                         } else if workspace.quietDay {
