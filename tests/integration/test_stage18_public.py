@@ -1,12 +1,18 @@
 """Stage 18: following, publishing, withdrawing and the isolation of private content."""
+import base64
+import hashlib
 import json
 import secrets
+import sqlite3
+import struct
 import tempfile
 import unittest
+import zlib
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from packages.foundation import public_sources, public_text, publications, subscription_fetch
+from packages.foundation import public_pictures, public_sources, public_text, publications, subscription_fetch
 from packages.foundation.workspace import Problem, Workspace
 
 FEED = "https://example.com/feed"
@@ -15,6 +21,22 @@ FEED = "https://example.com/feed"
 def entries(*names, host="example.com", day=1):
     return [dict(title="标题 " + name, url=f"https://{host}/{name}", guid=name, summary="",
                  published=f"2026-01-{day+i:02d}T08:00:00+00:00") for i, name in enumerate(names)]
+
+
+def jpeg(turned=1):
+    def part(marker, body):
+        return bytes((0xff, marker)) + struct.pack(">H", len(body) + 2) + body
+    exif = b"Exif\0\0II*\0\x08\0\0\0" + struct.pack("<HHHII", 1, 0x112, 3, 1, turned) + b"\0\0\0\0GPS"
+    return (b"\xff\xd8" + part(0xe0, b"JFIF\0" + b"\0"*9) + part(0xe1, exif) + part(0xe1, b"xmp") + part(0xfe, b"comment")
+            + part(0xdb, b"\0"*65) + part(0xda, b"\0"*10) + b"\x12\xff\x00\x34\xff\xd0\x56" + b"\xff\xd9trailing")
+
+
+def png(text=True):
+    def part(name, body):
+        return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+    return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0))
+            + (part(b"tEXt", b"Comment\0secret") + part(b"eXIf", b"secret") if text else b"")
+            + part(b"IDAT", zlib.compress(b"\0\0")) + part(b"IEND", b""))
 
 
 class Stage18(unittest.TestCase):
@@ -202,7 +224,7 @@ class Stage18(unittest.TestCase):
                       "[^note-1]: 私人批注\n\n## 读后感\n\n私人感想\n")
         draft = self.call("publication_prepare", id="doc")
         self.assertEqual(draft, dict(title="文章", text="正文重点", url="https://example.com/a",
-                                     notes=3, images=1, localPaths=False, rev=1))
+                                     notes=3, images=1, localPaths=False, rev=1, pictures=[]))
         self.reject(404, "not_found", "publication_prepare", self.bob, id="doc")
         source = dict(id="doc", rev=1)
         self.reject(404, "not_found", "publication_publish", self.bob, request="r", kind="clip", title="t",
@@ -274,6 +296,193 @@ class Stage18(unittest.TestCase):
             self.assertEqual(exc.exception.reason, reason)
 
     # Permissions
+
+    # Pictures
+
+    def attach(self, files, base=0, token=None, key="doc"):
+        attachments = [dict(name=name, data=base64.b64encode(raw).decode(), sha256=hashlib.sha256(raw).hexdigest())
+                       for name, raw in files.items()]
+        body = "\n\n".join(["正文", *(f"![图](attachments/{name})" for name in files)])
+        return self.call("put", token, id=key, base=base, title="文章", body=body, request=secrets.token_hex(8),
+                         attachments=attachments)
+
+    def test_chosen_pictures_are_published_without_metadata(self):
+        photo = jpeg(turned=6)
+        self.attach({"家门口.jpg": photo, "b.png": png(), "c.pdf": b"%PDF-1.4 private"})
+        listed = self.call("publication_prepare", id="doc")["pictures"]
+        self.assertEqual({row["name"]: row["type"] for row in listed},
+                         {"b.png": "image/png", "家门口.jpg": "image/jpeg"})
+        source = dict(id="doc", rev=1)
+        plain = self.post(request="plain", source=source)
+        self.assertNotIn("pictures", plain)
+        post = self.post(source=source, pictures=["家门口.jpg"])
+        self.assertEqual(post["pictures"], 1)
+        self.assertNotIn("家门口", json.dumps(self.call("publication_list", self.bob), ensure_ascii=False))
+        shown = self.call("publication_picture", self.bob, id=post["id"], position=0)
+        preview = self.call("publication_picture", document="doc", rev=1, name="家门口.jpg")
+        self.assertEqual(shown, preview)
+        raw = base64.b64decode(shown["data"])
+        for secret in (b"GPS", b"xmp", b"comment", b"trailing"):
+            self.assertIn(secret, photo)
+            self.assertNotIn(secret, raw)
+        self.assertEqual(public_pictures.orientation(raw[12:]), 6)
+        self.assertIn(b"\x12\xff\x00\x34\xff\xd0\x56", raw)
+        self.reject(404, "picture_not_found", "publication_picture", self.bob, id=post["id"], position=1)
+        self.reject(404, "not_found", "publication_picture", self.bob, document="doc", rev=1, name="b.png")
+        # A retry must name the same pictures, and still works after the document changes.
+        self.document("改过", base=1)
+        self.assertEqual(self.post(source=source, pictures=["家门口.jpg"]), post)
+        self.reject(409, "request_conflict", "publication_publish", request="r", kind="clip", title="标题",
+                    text="正文", nickname="昵称", confirm=True, source=source, pictures=["b.png"])
+        self.call("publication_hide", self.owner, id=post["id"], hidden=True, confirm=True)
+        self.reject(404, "picture_not_found", "publication_picture", self.bob, id=post["id"], position=0)
+        self.call("publication_picture", self.owner, id=post["id"], position=0)
+        self.call("publication_hide", self.owner, id=post["id"], hidden=False, confirm=True)
+        self.call("publication_withdraw", id=post["id"], confirm=True)
+        for token in (self.bob, self.owner):
+            self.reject(404, "picture_not_found", "publication_picture", token, id=post["id"], position=0)
+        self.assertEqual(self.call("publication_picture", id=post["id"], position=0), shown)
+
+    def test_picture_requests_are_checked(self):
+        self.attach({"a.png": png(), "c.pdf": b"%PDF-1.4", "broken.jpg": jpeg()[:40]})
+        source, base = dict(id="doc", rev=1), dict(kind="clip", title="t", text="x", nickname="n", confirm=True)
+        for names, code, reason in ((["missing.png"], 404, "picture_not_found"),
+                                    (["c.pdf"], 415, "unsupported_picture"),
+                                    (["broken.jpg"], 415, "unsupported_picture"),
+                                    (["a.png", "a.png"], 400, "invalid_request"),
+                                    ("a.png", 400, "invalid_request"),
+                                    ([str(n) for n in range(10)], 400, "invalid_request")):
+            with self.subTest(names=names):
+                self.reject(code, reason, "publication_publish", request="q", source=source, pictures=names, **base)
+        self.reject(400, "invalid_request", "publication_publish", request="q", pictures=["a.png"], **base)
+        self.assertEqual(self.call("publication_history")["items"], [])
+
+    def test_picture_formats(self):
+        cleaned = public_pictures.clean(png())[1]
+        self.assertNotIn(b"secret", cleaned)
+        self.assertEqual(cleaned, png(text=False))
+        def riff(*chunks):
+            body = b"WEBP" + b"".join(struct.pack("<4sI", name, len(raw)) + raw + b"\0" * (len(raw) % 2)
+                                      for name, raw in chunks)
+            return b"RIFF" + struct.pack("<I", len(body)) + body
+        source = riff((b"VP8X", b"\x1c" + b"\0"*9), (b"VP8L", b"abc"), (b"EXIF", b"secret"), (b"XMP ", b"secret"))
+        self.assertEqual(public_pictures.clean(source + b"secret"),
+                         ("image/webp", riff((b"VP8X", b"\x10" + b"\0"*9), (b"VP8L", b"abc"))))
+        for raw in (b"", b"GIF89a", b"<svg/>", png()[:-6], b"\xff\xd8\xff", jpeg()[:-20], source[:-4]):
+            with self.subTest(raw=raw[:8]), self.assertRaises(Problem):
+                public_pictures.clean(raw)
+
+    # Notes beside the article and anonymous counts
+
+    def article(self, token=None, key="doc", body="第一段\n\n第二段\n\n第三段", url="https://example.com/a"):
+        self.document(f"链接: {url}\n\n{body}", token=token, key=key)
+        return dict(kind="doc", id=key)
+
+    def highlight(self, where, *indexes, token=None):
+        now = self.call("reader", token, **where)
+        self.call("reading_save", token, rev=now["rev"], version=now["version"], section="body", paragraph=0,
+                  marks=[dict(section="body", paragraph=index, note="私人") for index in indexes], **where)
+
+    def counts(self, where, token=None):
+        return {row["paragraph"]: row["count"] for row in self.call("public_marks", token, **where)["counts"]}
+
+    def test_counts_need_consent_and_follow_the_highlights(self):
+        self.source()
+        mine, theirs = self.article(), self.article(self.bob, "bob", body="第二段\n\n只有这里有")
+        self.highlight(mine, 1, 2)
+        self.assertEqual(self.call("public_marks", self.bob, **theirs),
+                         dict(listed=True, counting=False, counts=[], notes=[]))
+        self.assertTrue(self.call("public_count", count=True, **mine)["counting"])
+        # The other copy only reports paragraphs that it has itself.
+        self.assertEqual(self.counts(theirs, self.bob), {1: 1})
+        self.call("public_count", self.bob, count=True, **theirs)
+        self.highlight(theirs, 1, 2, token=self.bob)
+        self.assertEqual(self.counts(mine), {1: 1, 2: 2})
+        self.highlight(mine, 1)
+        self.assertEqual(self.counts(theirs, self.bob), {1: 1, 2: 1})
+        for table in ("public_counting", "public_highlights"):
+            text = json.dumps([list(row) for row in self.rows(f"SELECT * FROM {table}")], ensure_ascii=False)
+            self.assertNotIn("第", text)
+            self.assertNotIn("私人", text)
+        self.assertNotIn("public_count", json.dumps(self.call("audit", self.owner)))
+        off = self.call("public_count", self.bob, count=False, **theirs)
+        self.assertEqual((off["counting"], off["counts"]), (False, []))
+        self.highlight(theirs, 1, token=self.bob)
+        self.assertEqual(self.counts(mine), {1: 1})
+
+    def rows(self, sql):
+        with closing(sqlite3.connect(self.root/"db")) as c:
+            return c.execute(sql).fetchall()
+
+    def test_counts_leave_with_the_copy_or_the_member(self):
+        self.source()
+        mine, theirs = self.article(), self.article(self.bob, "bob")
+        for where, token in ((mine, None), (theirs, self.bob)):
+            self.call("public_count", token, count=True, **where)
+            self.highlight(where, 1, token=token)
+        self.assertEqual(self.counts(mine), {1: 2})
+        self.call("archive", self.bob, id="bob", rev=1)
+        self.assertEqual(self.counts(mine), {1: 1})
+        self.call("restore", self.bob, id="bob", rev=2)
+        self.assertEqual(self.counts(mine), {1: 2})
+        # New text detaches the private highlights, so they no longer count either.
+        self.document("链接: https://example.com/a\n\n第一段\n\n新文", base=3, token=self.bob, key="bob")
+        self.assertEqual(self.counts(mine), {1: 1})
+        # A second copy takes over instead of counting twice.
+        copy = self.article(key="copy")
+        self.highlight(copy, 1)
+        self.call("public_count", count=True, **copy)
+        self.assertEqual(self.counts(mine), {1: 1})
+        self.assertFalse(self.call("public_marks", **mine)["counting"])
+        member = self.call("capabilities")["member"]
+        self.call("revoke", self.owner, id=member)
+        fresh = self.article(self.bob, "fresh")
+        self.assertEqual(self.counts(fresh, self.bob), {})
+
+    def test_only_listed_articles_and_own_copies(self):
+        key = self.source()
+        private = self.article(key="private", url="https://example.com/not-listed")
+        self.assertEqual(self.call("public_marks", **private), dict(listed=False, counting=False, counts=[], notes=[]))
+        self.reject(409, "not_public", "public_count", count=True, **private)
+        mine = self.article()
+        self.call("share", id="doc", rev=1, scope="member",
+                  member=self.call("capabilities", self.bob)["member"])
+        self.assertEqual(self.call("reader", self.bob, **mine)["title"], "文章")
+        self.reject(404, "not_found", "public_marks", self.bob, **mine)
+        self.reject(404, "not_found", "public_count", self.bob, count=True, **mine)
+        self.reject(400, "invalid_request", "public_count", count=1, **mine)
+        self.call("public_count", count=True, **mine)
+        self.highlight(mine, 1)
+        source = self.call("public_sources", self.owner)["sources"][0]
+        self.call("public_source_remove", self.owner, id=key, revision=source["revision"])
+        self.assertFalse(self.call("public_marks", **mine)["listed"])
+        # Consent can always be withdrawn.
+        self.call("public_count", count=False, **mine)
+        self.assertEqual(self.rows("SELECT * FROM public_highlights"), [])
+
+    def test_public_note_beside_the_article(self):
+        self.source()
+        mine, theirs = self.article(body="第一段==重点==\n\n第二段"), self.article(self.bob, "bob", body="新增\n\n第一段重点")
+        anchor = dict(mine, rev=1, paragraph=1)
+        self.assertEqual(self.call("publication_prepare", anchor=anchor),
+                         dict(title="文章", quote="第一段重点", url="https://example.com/a", listed=True))
+        note = dict(request="n", kind="annotation", title="文章", text="我的看法", nickname="昵称", confirm=True)
+        self.reject(409, "revision_conflict", "publication_publish", anchor=dict(anchor, rev=2), **note)
+        self.reject(400, "invalid_request", "publication_publish", anchor=dict(anchor, paragraph=9), **note)
+        self.reject(400, "invalid_request", "publication_publish", anchor=anchor, **dict(note, kind="clip"))
+        self.reject(404, "not_found", "publication_publish", self.bob, anchor=anchor, **note)
+        post = self.call("publication_publish", anchor=anchor, **note)
+        self.assertEqual(self.call("publication_publish", anchor=anchor, **note), post)
+        self.assertFalse({"item", "anchor", "picked", "author"} & post.keys())
+        self.assertEqual(self.call("public_marks", self.bob, **theirs)["notes"], [dict(post, paragraph=2, mine=False)])
+        self.assertEqual(self.call("public_marks", **mine)["notes"], [dict(post, paragraph=1, mine=True)])
+        self.document("链接: https://example.com/a\n\n改写", base=1, token=self.bob, key="bob")
+        self.assertIsNone(self.call("public_marks", self.bob, **theirs)["notes"][0]["paragraph"])
+        self.call("publication_hide", self.owner, id=post["id"], hidden=True, confirm=True)
+        self.assertEqual(self.call("public_marks", self.bob, **theirs)["notes"], [])
+        self.call("publication_hide", self.owner, id=post["id"], hidden=False, confirm=True)
+        self.call("publication_withdraw", id=post["id"], confirm=True)
+        self.assertEqual(self.call("public_marks", self.bob, **theirs)["notes"], [])
 
     def test_only_active_cloud_members_with_a_primary_session(self):
         pair = self.call("pair")["pairing"]

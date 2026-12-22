@@ -40,6 +40,8 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
   window.HTMLElement.prototype.getBoundingClientRect = function () { return { top: 0, bottom: 0 }; };
   const timers = new Map();
   let timerId = 0;
+  const blobs = new Set();
+  let blobId = 0;
   class FormData {
     constructor(form) { this.form = form; }
     get(name) { return this.form.querySelector(`[name="${name}"]`).value; }
@@ -63,7 +65,11 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
   vm.runInNewContext(code, {
     window, navigator: { clipboard: { writeText: async text => { copied.push(text); } } }, Date:clock, crypto: require("node:crypto").webcrypto, setInterval: () => 0, setTimeout: callback => { timers.set(++timerId, callback); return timerId; },
     clearTimeout: id => timers.delete(id), document, fetch, TextEncoder, TextDecoder, AbortSignal, AbortController, FormData,
-    matchMedia: () => ({ matches: narrow })
+    matchMedia: () => ({ matches: narrow }), atob, Blob,
+    URL: Object.assign(function () {}, {
+      createObjectURL: () => { const url = `blob:test/${++blobId}`; blobs.add(url); return url; },
+      revokeObjectURL: url => blobs.delete(url)
+    })
   });
   const settle = async () => { for (let i = 0; i < 3; i++) await new Promise(setImmediate); };
   const fire = async (el, type) => {
@@ -72,7 +78,7 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
     await settle();
   };
   return {
-    $, document, calls, copied, fire, settle,
+    $, document, calls, copied, blobs, fire, settle,
     confirmWith: callback => { confirm = callback; },
     flushTimers: async () => {
       for (const [id, callback] of [...timers]) if (timers.delete(id)) callback();
@@ -2838,7 +2844,7 @@ test("推荐剪藏先预览再公开，回执丢失后沿用同一请求，可�
   assert.equal(app.$("dialog").querySelectorAll('[data-action="compose-choose"]').length, 1);
   await app.click("compose-choose", "d1");
   const form = () => app.$("compose-form");
-  assert.match(app.$("dialog").textContent, /已去掉 2 处私人批注[\s\S]*1 张图片不随正文公开/);
+  assert.match(app.$("dialog").textContent, /已去掉 2 处私人批注[\s\S]*1 处图片引用也已去掉/);
   form().querySelector('[name="nickname"]').value = "昵称";
   await app.fire(form(), "submit");
   assert.match(app.$("dialog").textContent, /先确认有权/);
@@ -2943,4 +2949,92 @@ test("管理员处理目录和下架，普通成员看不到管理操作", async
   assert.deepEqual(sent(app, "publication_hide"), [{ id: "post", hidden: true, confirm: true }]);
   await app.click("square-hidden");
   assert.deepEqual(sent(app, "publication_list").at(-1), { hidden: true });
+});
+
+test("图片默认不公开，逐张勾选并预览处理后的版本", async () => {
+  const state = publicFixture({ publicationPictures: true }), { app } = state;
+  state.fail = (op, body) => {
+    if (op === "publication_prepare") return { title: "剪藏", text: "正文", url: "", notes: 0, images: 2, localPaths: false, rev: 4,
+      pictures: [{ name: "<b>a.png", type: "image/png", bytes: 3 }, { name: "bad.jpg", type: "image/jpeg", bytes: 3 }] };
+    if (op === "publication_picture") return body.name === "bad.jpg" ? { status: 415, body: { error: "unsupported_picture" } } :
+      { type: "image/png", data: "YWJj" };
+    return null;
+  };
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("view", "square");
+  await app.click("compose-clip");
+  await app.click("compose-choose", "d1");
+  const form = app.$("compose-form");
+  const boxes = [...form.querySelectorAll('[name="picture"]')];
+  assert.deepEqual(boxes.map(box => [Boolean(box.checked), box.disabled]), [[false, false], [false, true]]);
+  assert.equal(form.querySelector("b"), null);
+  boxes[0].checked = true;
+  await app.fire(boxes[0], "change");
+  form.querySelector('[name="nickname"]').value = "昵称";
+  form.querySelector('[name="rights"]').checked = true;
+  await app.fire(form, "submit");
+  assert.match(app.$("dialog").textContent, /含下面 1 张图片/);
+  assert.equal(app.$("dialog").querySelectorAll(".public-pictures img").length, 1);
+  await app.click("compose-publish");
+  const [body] = sent(app, "publication_publish");
+  assert.deepEqual([body.pictures, body.source], [["<b>a.png"], { id: "d1", rev: 4 }]);
+  assert.equal(app.blobs.size, 0);
+
+  state.posts[0].pictures = 1;
+  await app.click("view", "square");
+  assert.equal(app.$("main-list").querySelector(".public-pictures"), null);
+  await app.click("square-pictures", "post0");
+  assert.deepEqual(sent(app, "publication_picture").at(-1), { id: "post0", position: 0 });
+  assert.equal(app.$("main-list").querySelectorAll(".public-pictures img").length, 1);
+  await app.fire(app.$("disconnect"), "click");
+  assert.equal(app.blobs.size, 0);
+});
+
+test("公开划线：人数默认不参与，批注显示在对应段落，公开时带上位置", async () => {
+  const state = publicFixture({ publicMarks: true }), { app } = state;
+  let counting = false;
+  state.fail = (op, body) => {
+    if (op === "reader") return { kind: "doc", id: "d1", rev: 3, version: 1, owner: "me", title: "标题", section: "body", paragraph: 0,
+      body: "链接: https://fixture.invalid/a\n\n第一段[^note-1]\n\n第二段", summary: "", marks: [{ section: "body", paragraph: 1, note: "" }] };
+    if (op === "public_count") counting = body.count;
+    if (["public_marks", "public_count"].includes(op)) return { listed: true, counting, counts: [{ paragraph: 1, count: 3 }], notes: [
+      { id: "n1", text: "> 第一段\n\n<img src=x>看法", nickname: "甲", created: 1760000000, paragraph: 1, mine: false },
+      { id: "n2", text: "> 旧段落\n\n旧看法", nickname: "乙", created: 1760000000, paragraph: null, mine: false }] };
+    if (op === "publication_prepare") return { title: "标题", quote: "第一段", url: "https://fixture.invalid/a", listed: true };
+    return null;
+  };
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", "d1");
+  const beside = app.$("dialog").querySelector('[data-beside="1"]');
+  assert.match(beside.textContent, /3 人划过[\s\S]*看法[\s\S]*甲/);
+  assert.doesNotMatch(beside.textContent, /> 第一段/);
+  assert.equal(beside.querySelector("img"), null);
+  assert.match(app.$("reader-public").textContent, /我未参与人数统计[\s\S]*未能对应到段落的公开批注 · 1[\s\S]*旧段落/);
+  assert.equal(sent(app, "public_count").length, 0);
+  await app.click("reader-public-count");
+  assert.deepEqual(sent(app, "public_count"), [{ kind: "doc", id: "d1", count: true }]);
+  assert.match(app.$("reader-public").textContent, /我已参与人数统计/);
+
+  await app.click("compose-note", "1");
+  const form = app.$("compose-form");
+  assert.equal(form.querySelector('[name="text"]').value, "> 第一段");
+  assert.match(form.textContent, /这一段旁边/);
+  form.querySelector('[name="nickname"]').value = "昵称";
+  form.querySelector('[name="rights"]').checked = true;
+  await app.fire(form, "submit");
+  await app.click("compose-publish");
+  assert.deepEqual(sent(app, "publication_publish")[0].anchor, { kind: "doc", id: "d1", rev: 3, paragraph: 1 });
+});
+
+test("别人分享的文章不读取公开划线", async () => {
+  const state = publicFixture({ publicMarks: true }), { app } = state;
+  state.fail = op => op === "reader" ? { kind: "doc", id: "d1", rev: 1, version: 1, owner: "other", title: "标题", section: "body",
+    paragraph: 0, body: "第一段", summary: "", marks: [] } : null;
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("document", "d1");
+  assert.equal(sent(app, "public_marks").length, 0);
+  assert.equal(app.$("reader-public").innerHTML, "");
 });
