@@ -414,7 +414,7 @@ struct InvestmentForm: View {
             } catch let problem as InvestmentProblem {
                 error = InvestmentMessage.text(problem, store.entry(project)?.project)
                 if problem.reason == "revision_conflict" {
-                    await store.load()
+                    await store.load(open: project)
                     if let current = store.entry(project)?.project.versions(request.type, id).last, current.rev != base {
                         other = current
                         base = current.rev

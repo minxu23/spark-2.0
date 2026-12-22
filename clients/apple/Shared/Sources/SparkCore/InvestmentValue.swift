@@ -101,6 +101,13 @@ public struct InvestmentProblem: Error, Equatable, LocalizedError, Sendable {
         case "project_readonly": "项目的负责人已离开团队，指定新的负责人之前只能查看。"
         case "archived": "项目已归档。恢复后才能修改。"
         case "material_withdrawn": "材料已撤回。"
+        case "read_only": "你在这个项目里没有这项权限。"
+        case "not_recorder": "只有指定的决议记录人能录入或更正决议。"
+        case "not_owner": "只有放入这份资料的人能做这个修改。"
+        case "not_found": "项目或资料已不可用，或者你已不在这个项目里。"
+        case "source_not_found": "没有找到这个订阅来源。"
+        case "unknown_member": "这位参与人已不在团队里，请重新选择。"
+        case "export_too_large": "导出内容超过 8 MB，无法打包。"
         default: "无法完成这次操作（\(reason)）。"
         }
     }

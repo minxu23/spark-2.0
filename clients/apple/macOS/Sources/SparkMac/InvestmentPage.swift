@@ -4,6 +4,7 @@ import SwiftUI
 enum InvestmentSheet: Identifiable {
     case form(InvestmentForm.Request), quote(InvestmentRecord), material(InvestmentMaterial), review(InvestmentRecord)
     case history(String, String), snapshot(InvestmentRecord), info, manual, permission(InvestmentMaterial), withdraw(InvestmentMaterial)
+    case members, track(InvestmentTrack?), export
 
     var id: String {
         switch self {
@@ -17,6 +18,9 @@ enum InvestmentSheet: Identifiable {
         case .manual: "manual"
         case .permission(let item): "permission" + item.id
         case .withdraw(let item): "withdraw" + item.id
+        case .members: "members"
+        case .track(let item): "track" + (item?.source ?? "")
+        case .export: "export"
         }
     }
 }
@@ -33,14 +37,22 @@ struct InvestmentPage: View {
 
     var body: some View {
         Group {
-            if let entry = store.entry(id) { content(entry) }
-            else if !store.loaded { ProgressView("正在读取项目…").frame(maxWidth: .infinity, maxHeight: .infinity) }
+            if let entry = store.entry(id), entry.loaded { content(entry) }
+            else if let remote = store.entry(id)?.remote, remote.offline {
+                ContentUnavailableView {
+                    Label("暂时连不上服务", systemImage: "wifi.slash")
+                } description: { Text("这个项目保存在 \(remote.place)，还没有读取过。") } actions: {
+                    Button("重试") { Task { await store.load(open: id) } }
+                }
+            } else if !store.loaded || store.entry(id) != nil { ProgressView("正在读取项目…").frame(maxWidth: .infinity, maxHeight: .infinity) }
             else {
                 ContentUnavailableView("项目不可用", systemImage: "folder.badge.questionmark",
-                                       description: Text(store.unreadable[id] ?? "项目文件已被移动或删除。原文件没有改动。"))
+                                       description: Text(store.unreadable[id] ?? (id.contains("/")
+                                           ? "项目已被移除，或者你已不在这个项目里。这台 Mac 上的缓存和草稿已清除。" : "项目文件已被移动或删除。原文件没有改动。")))
             }
         }
-        .task(id: id) { await store.load() }
+        .task(id: id) { await store.load(open: id) }
+        .task(id: "\(id) \(store.entry(id)?.project.seq ?? 0)") { await store.fetchQuoted(id) }
         .sheet(item: $sheet) { sheet in InvestmentSheetView(workspace: workspace, project: id, sheet: sheet) { self.sheet = $0 } }
     }
 
@@ -48,7 +60,7 @@ struct InvestmentPage: View {
         let view = past.map { live.project.past(at: Self.endOfDay($0, live.project.info.zone)) }
         var entry = live
         if let view { entry.project = view.project }
-        let context = InvestmentContext(workspace: workspace, entry: entry, editable: live.editable && past == nil,
+        let context = InvestmentContext(workspace: workspace, entry: entry, editable: live.editable && past == nil, current: past == nil,
                                         present: { sheet = $0 }, run: run)
         let tab = Binding(get: { store.tabs[id] ?? .overview }, set: { store.tabs[id] = $0; store.positions[id] = nil })
         return ScrollView {
@@ -96,19 +108,23 @@ struct InvestmentPage: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Menu("项目操作") {
-                    if entry.editable { Button("编辑项目信息…") { sheet = .info } }
+                    if entry.editable && entry.lead { Button("编辑项目信息…") { sheet = .info } }
+                    if entry.shared && entry.editable && entry.lead { Button("参与人…") { sheet = .members } }
                     Button("修改历史…") { sheet = .history("", "") }
                     Button("查看过去某天…") { past = past ?? .now; choosingPast = true }
                     Button("带入复盘") { bringToReview(entry) }.disabled(entry.project.availableMaterials.isEmpty)
-                    Divider()
-                    Button(info.archived ? "恢复项目" : "归档项目") {
-                        run { try await store.save(id, base: info.seq, state: info.archived ? "active" : "archived") }
+                    if entry.remote != nil { Button("导出项目…") { sheet = .export } }
+                    if entry.lead {
+                        Divider()
+                        Button(info.archived ? "恢复项目" : "归档项目") {
+                            run { try await store.save(id, base: info.seq, state: info.archived ? "active" : "archived") }
+                        }
                     }
                 }.menuStyle(.borderlessButton).fixedSize().tint(nil)
             }
             Text(([InvestmentLabel.value("kind", info.kind)] + (info.data["subjects"]?.array ?? []).map {
                 [$0.text("name"), $0.text("code")].filter { !$0.isEmpty }.joined(separator: " ")
-            }).joined(separator: " · ")).foregroundStyle(Theme.muted)
+            } + [entry.remote?.place].compactMap { $0 }).joined(separator: " · ")).foregroundStyle(Theme.muted)
             if let question = info.data["question"]?.string { Text(question).lineSpacing(4).textSelection(.enabled) }
         }.padding(.bottom, 18)
     }
@@ -116,6 +132,18 @@ struct InvestmentPage: View {
     @ViewBuilder private func notices(_ entry: InvestmentStore.Entry, late: [InvestmentMaterial]) -> some View {
         if !message.isEmpty { InvestmentNotice(text: message, warning: true) }
         if entry.project.info.archived { InvestmentNotice(text: "项目已归档，内容只读。恢复后可以继续修改。") }
+        if let remote = entry.remote {
+            if remote.offline {
+                HStack {
+                    Text("暂时连不上服务，显示的是上次读到的内容。现在保存的修改会留作草稿。").foregroundStyle(Theme.gold)
+                    Spacer()
+                    Button("重试") { Task { await store.load(open: id) } }
+                }.padding(12).background(Theme.soft, in: .rect(cornerRadius: 8)).padding(.bottom, 14)
+            }
+            if remote.readonly { InvestmentNotice(text: "项目的负责人已离开团队，指定新的负责人之前只能查看。", warning: true) }
+            else if remote.access == "read" { InvestmentNotice(text: "你在这个项目里只能查看。") }
+        }
+        InvestmentDrafts(store: store, entry: entry)
         if entry.damaged > 0 {
             InvestmentNotice(text: "项目文件里有 \(entry.damaged) 行无法读取，已跳过，原文件没有改动。其余记录照常显示。", warning: true)
         }
@@ -156,7 +184,7 @@ struct InvestmentPage: View {
         Task {
             var chosen = Set<String>()
             for material in entry.project.availableMaterials {
-                switch await store.original(of: material, in: workspace) {
+                switch await store.original(of: material, project: entry.id, in: workspace) {
                 case .same(let article, _), .changed(let article, _): chosen.insert(article)
                 default: break
                 }
@@ -173,6 +201,8 @@ struct InvestmentContext {
     let workspace: Workspace
     let entry: InvestmentStore.Entry
     let editable: Bool
+    /// False while an earlier day is shown.
+    var current = true
     let present: (InvestmentSheet) -> Void
     let run: (@escaping @MainActor () async throws -> Void) -> Void
     var project: InvestmentProject { entry.project }
@@ -255,7 +285,8 @@ private struct InvestmentOverview: View {
         let latest = theses.max { ($0.at, $0.seq) < ($1.at, $1.seq) }
         let open = project.current("task").filter { $0.text("state") == "open" }
         let next = project.upcoming(after: today).first
-        let brief = InvestmentBrief(project, on: today)
+        let tracking = context.current ? context.store.tracking(context.entry) : []
+        let brief = InvestmentBrief(project, on: today, gaps: tracking.filter { !$0.gap.isEmpty }.map { $0.name + "：" + $0.gapText })
         VStack(alignment: .leading, spacing: 0) {
             row("最近确认的判断") {
                 if let latest {
@@ -290,7 +321,8 @@ private struct InvestmentOverview: View {
                 ForEach(review.due) { InvestmentDueRow(context: context, due: $0, today: today) }
             }
             InvestmentHeading("变化简报") {
-                if context.editable {
+                // Reading marks are personal, so a read-only participant has them too.
+                if context.current && !project.info.archived {
                     if project.mark.seen < project.seq {
                         Button("标为已阅") { context.run { try await context.store.mark(context.entry.id, seen: project.seq) } }
                     }
@@ -299,13 +331,20 @@ private struct InvestmentOverview: View {
                         .help("从现在起重新计算变化。标为已阅不会改变起点。")
                 }
             }
-            if brief.isEmpty { Text("上次确认之后没有变化。").foregroundStyle(Theme.muted) }
+            if brief.isEmpty {
+                Text(tracking.contains { !$0.gap.isEmpty } ? "记录没有改动，但有来源检查不完整，不能确定没有新消息。" : "上次确认之后没有变化。").foregroundStyle(Theme.muted)
+            }
             ForEach(brief.sections, id: \.title) { section in
                 Text(section.title).font(.system(size: 13, weight: .semibold)).padding(.top, 8).padding(.bottom, 4)
                 ForEach(Array(section.lines.enumerated()), id: \.offset) { _, line in
                     Text(line).lineSpacing(3).fixedSize(horizontal: false, vertical: true).padding(.vertical, 2).textSelection(.enabled)
                 }
+                ForEach(section.links) { item in
+                    if let url = Workspace.webURL(item.url) { Link(item.title, destination: url).padding(.vertical, 2) }
+                    else { Text(item.title).padding(.vertical, 2).textSelection(.enabled) }
+                }
             }
+            if context.current { InvestmentTracks(context: context, tracking: tracking) }
         }
     }
 
@@ -413,12 +452,17 @@ struct InvestmentDueRow: View {
 
 /// What changed since the person last confirmed a period. Put together without a model.
 struct InvestmentBrief {
-    struct Section { let title: String; let lines: [String] }
+    struct Section {
+        let title: String
+        let lines: [String]
+        var links: [InvestmentUpdate] = []
+        var count: Int { lines.count + links.count }
+    }
     private(set) var sections: [Section] = []
     var isEmpty: Bool { sections.isEmpty }
-    var summary: String { sections.map { $0.title + " \($0.lines.count)" }.joined(separator: "　·　") }
+    var summary: String { sections.map { $0.title + " \($0.count)" }.joined(separator: "　·　") }
 
-    init(_ project: InvestmentProject, on today: String) {
+    init(_ project: InvestmentProject, on today: String, gaps missing: [String] = []) {
         let changes = project.changes(since: project.mark.confirmed)
         let latest = Dictionary(grouping: changes, by: \.key).compactMapValues(\.last).values.sorted { $0.seq < $1.seq }
         func add(_ title: String, _ lines: [String]) { if !lines.isEmpty { sections.append(.init(title: title, lines: lines)) } }
@@ -450,7 +494,10 @@ struct InvestmentBrief {
             ($0.available ? "" : "已撤回：") + $0.title
         })
         let fresh = project.updates.values.filter { $0.seq > project.mark.confirmed }.sorted { $0.seq < $1.seq }
-        add("来源的新条目", fresh.map { $0.title })
+        let other = fresh.filter { !$0.matched }.count
+        if !fresh.isEmpty {
+            sections.append(.init(title: "来源的新条目", lines: other == 0 ? [] : ["另有 \(other) 条未包含关键词"], links: fresh.filter(\.matched)))
+        }
         add("待办、事件与方案", latest.filter { ["task", "event", "option"].contains($0.type) }.map { item in
             guard item.data != nil else { return "已删除：" + project.label(item.key) }
             let state = item.type == "event" ? InvestmentLabel.value("status", item.text("status")) : InvestmentLabel.value("state", item.text("state"))
@@ -463,7 +510,7 @@ struct InvestmentBrief {
                 condition.text("text") + "：" + InvestmentPeriod.label($0.period) + InvestmentLabel.value("cell", $0.state.rawValue)
             }
         }
-        add("缺口", gaps)
+        add("缺口", gaps + missing)
         add("下一事件", project.upcoming(after: today).prefix(1).map { $0.date + "　" + project.label($0.record) })
     }
 }
@@ -604,7 +651,7 @@ struct InvestmentEvidenceRow: View {
                         Text(quote).lineLimit(3).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                     }.buttonStyle(.plain).help("查看放入时的原文")
                 } else {
-                    Text(material?.available == true ? "冻结的原文缺失或已损坏，暂时无法显示引文" : "材料已撤回").foregroundStyle(Theme.muted)
+                    Text(material?.available != true ? "材料已撤回" : context.entry.remote == nil ? "冻结的原文缺失或已损坏，暂时无法显示引文" : "引文尚未读取").foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 InvestmentRecordMenu(context: context, record: evidence)
@@ -664,16 +711,18 @@ private struct InvestmentMaterials: View {
                         Button(material.title) { context.present(.material(material)) }.buttonStyle(.plain).multilineTextAlignment(.leading)
                     } else { Text(material.title + "（已撤回）").foregroundStyle(Theme.muted) }
                     Text([material.kind == "manual" ? "手工录入，尚未核对原文" : InvestmentLabel.value("kind", material.kind),
+                          context.entry.shared ? "由" + context.entry.name(material.owner) + "放入" : nil,
                           "放入 " + InvestmentLabel.date(material.added, in: context.zone), material.published.isEmpty ? nil : "发布 " + material.published,
                           "模型：" + InvestmentLabel.value("model", material.model.rawValue)].compactMap { $0 }.joined(separator: "　·　"))
                         .font(.caption).foregroundStyle(Theme.muted)
                 }
                 Spacer()
-                if context.editable && material.available {
+                let withdrawable = context.current && context.entry.canWithdraw(material)
+                if material.available && (context.editable || withdrawable) {
                     Menu("更多", systemImage: "ellipsis") {
-                        Button("引用其中一段…") { context.present(.material(material)) }
-                        Button("模型与导出授权…") { context.present(.permission(material)) }
-                        Button("撤回材料…", role: .destructive) { context.present(.withdraw(material)) }
+                        if context.editable { Button("引用其中一段…") { context.present(.material(material)) } }
+                        if context.editable && context.entry.owns(material) { Button("模型与导出授权…") { context.present(.permission(material)) } }
+                        if withdrawable { Button("撤回材料…", role: .destructive) { context.present(.withdraw(material)) } }
                     }.labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(nil)
                         .accessibilityLabel("更多：" + material.title)
                 }

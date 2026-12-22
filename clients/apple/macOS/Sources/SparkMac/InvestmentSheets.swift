@@ -21,8 +21,11 @@ struct InvestmentSheetView: View {
             case .manual: InvestmentManualForm(store: store, project: project)
             case .permission(let material): InvestmentPermissionForm(store: store, project: project, material: material)
             case .withdraw(let material): InvestmentWithdrawForm(store: store, entry: entry, material: material)
+            case .members: InvestmentMembersForm(store: store, entry: entry)
+            case .track(let track): InvestmentTrackForm(store: store, entry: entry, track: track)
+            case .export: InvestmentExportSheet(store: store, entry: entry)
             }
-        } else { InvestmentFrame("项目不可用") { Text("项目文件已被移动或删除。") } }
+        } else { InvestmentFrame("项目不可用") { Text(project.contains("/") ? "你已不在这个项目里，或者项目已被移除。" : "项目文件已被移动或删除。") } }
     }
 }
 
@@ -70,6 +73,7 @@ private struct InvestmentReader: View {
     let material: InvestmentMaterial?
     let evidence: InvestmentRecord?
     @State private var original: InvestmentStore.Original?
+    @State private var failure = ""
     @State private var quoting: InvestmentForm.Request?
     @Environment(\.dismiss) private var dismiss
 
@@ -141,11 +145,16 @@ private struct InvestmentReader: View {
                     }
                     .onAppear { if let target = blocks.first(where: isQuoted) { reader.scrollTo(target.id, anchor: .center) } }
                 }
-            } else {
-                Text(material?.available == true ? "冻结的原文缺失或已损坏。记录仍在，可从备份恢复原文文件。" : "材料已撤回，引文和正文都已删除。").foregroundStyle(Theme.muted)
-            }
+            } else if material?.available != true { Text("材料已撤回，引文和正文都已删除。").foregroundStyle(Theme.muted) }
+            else if entry.remote == nil { Text("冻结的原文缺失或已损坏。记录仍在，可从备份恢复原文文件。").foregroundStyle(Theme.muted) }
+            else if failure.isEmpty { ProgressView("正在读取…").controlSize(.small) }
+            else { Text(failure).foregroundStyle(Theme.gold) }
         }
-        .task { if let material { original = await workspace.research.original(of: material, in: workspace) } }
+        .task {
+            guard let material else { return }
+            do { try await workspace.research.fetch(entry.id, material) } catch { failure = InvestmentMessage.text(error, entry.project) }
+            original = await workspace.research.original(of: material, project: entry.id, in: workspace)
+        }
         .sheet(item: $quoting) { InvestmentForm(store: workspace.research, project: entry.id, request: $0) }
     }
 
@@ -160,7 +169,7 @@ private struct InvestmentReader: View {
 }
 
 extension InvestmentStore.Original {
-    var isSame: Bool { if case .same = self { true } else { false } }
+    var isSame: Bool { if case .same = self { true } else { self == .service("same") } }
 }
 
 // MARK: Reviewing a signal
@@ -262,7 +271,7 @@ private struct InvestmentReviewSheet: View {
             do { try await workspace.research.write(project, [change]); dismiss() } catch {
                 self.error = InvestmentMessage.text(error, entry.project)
                 if (error as? InvestmentProblem)?.reason == "revision_conflict" {
-                    await workspace.research.load()
+                    await workspace.research.load(open: project)
                     if let current = workspace.research.entry(project)?.project.record("thesis", target) {
                         self.error = "这条判断刚在别处改过，现在是「" + InvestmentLabel.value("status", current.text("status")) + "」"
                             + (current.text("reason").isEmpty ? "" : "，理由：" + current.text("reason")) + "。再次保存会在它之后写入你的版本，两版都留在历史里。"
@@ -362,6 +371,9 @@ struct InvestmentInfoForm: View {
     let entry: InvestmentStore.Entry?
     let done: (String) -> Void
     @State private var kind = "security"
+    @State private var place = ""
+    /// Kept while the form is open, so pressing the button again after a lost answer creates one project.
+    @State private var request = UUID().uuidString
     @State private var data: InvestmentValue = .null
     @State private var subject: InvestmentValue = .object([:])
     @State private var base = 0
@@ -383,6 +395,11 @@ struct InvestmentInfoForm: View {
                 Picker("类型", selection: $kind) {
                     ForEach(["security", "enterprise"], id: \.self) { Text(InvestmentLabel.value("kind", $0)).tag($0) }
                 }.secondaryPicker().pickerStyle(.segmented)
+                let places = store.places
+                if places.count > 1 {
+                    Picker("保存在", selection: $place) { ForEach(places) { Text($0.name).tag($0.id) } }.secondaryPicker()
+                } else if let only = places.first, !only.id.isEmpty { Text("保存在 " + only.name).foregroundStyle(Theme.muted) }
+                Text(note(places.first { $0.id == place })).font(.caption).foregroundStyle(Theme.muted)
                 if kind == "enterprise" { Text("会自动加入一条「维持现状或暂缓」的方案，用来和其他方案对照。").font(.caption).foregroundStyle(Theme.muted) }
             }
             line("名称", text("name"))
@@ -411,8 +428,16 @@ struct InvestmentInfoForm: View {
             data = entry?.project.info.data ?? ["name": "", "timezone": .text(zone.contains("/") ? zone : "UTC")]
             kind = entry?.project.info.kind ?? kind
             base = entry?.project.info.seq ?? 0
+            if entry == nil, !store.places.contains(where: { $0.id == place }) { place = store.places.first?.id ?? "" }
             subject = data["subjects"]?.array.first ?? .object([:])
         }
+    }
+
+    private func note(_ place: InvestmentStore.Place?) -> String {
+        guard let place, !place.id.isEmpty else { return "项目建好后不能换地方。只有这台 Mac 上的资料库里有这份项目。" }
+        guard place.team else { return "项目建好后不能换地方。只有你能看到。" }
+        return (kind == "enterprise" ? "项目建好后不能换地方。建好后可以加入参与人，其他成员看不到。" : "项目建好后不能换地方。只有你能看到，也不能加入别人。")
+            + "Team 所有者在界面里看不到，但能接触服务器的磁盘。"
     }
 
     private func line(_ label: String, _ value: Binding<String>) -> some View {
@@ -435,7 +460,7 @@ struct InvestmentInfoForm: View {
             defer { saving = false }
             do {
                 if let entry { try await store.save(entry.id, base: base, data: value); done(entry.id) }
-                else { done(try await store.create(kind: kind, data: value)) }
+                else { done(try await store.create(kind: kind, data: value, in: place, request: request)) }
                 dismiss()
             } catch { self.error = InvestmentMessage.text(error, entry?.project) }
         }
@@ -479,7 +504,7 @@ private struct InvestmentPermissionForm: View {
             Button("保存") {
                 Task {
                     do { try await store.allow(project, material.id, model: model, export: export); dismiss() }
-                    catch { self.error = error.localizedDescription }
+                    catch { self.error = InvestmentMessage.text(error, store.entry(project)?.project) }
                 }
             }.keyboardShortcut(.defaultAction)
         }
@@ -500,7 +525,7 @@ private struct InvestmentWithdrawForm: View {
         InvestmentFrame("撤回材料？", error: error) {
             Text(material.title).font(.headline)
             Text("会删除项目里冻结的正文，并锁定 \(evidence) 条证据和 \(reports) 份引用它的报告。只以它为依据的数值不再参与计算。")
-            Text("判断、理由和决策会保留。资料库里的原文不受影响。").foregroundStyle(Theme.muted)
+            Text("判断、理由和决策会保留。原文不受影响。").foregroundStyle(Theme.muted)
             Text("已经导出的文件和以前的备份无法收回。撤回后不能恢复，需要时可以重新放入。").foregroundStyle(Theme.gold)
         } actions: {
             Button("撤回", role: .destructive) {
@@ -539,7 +564,8 @@ private struct InvestmentManualForm: View {
                     defer { saving = false }
                     do {
                         try await store.write(project, [], material: .init(kind: "manual", resource: "", title: title, text: InvestmentText(body: text),
-                                                                          origin: Workspace.webURL(origin) == nil ? "" : origin, published: published))
+                                                                          origin: Workspace.webURL(origin) == nil ? "" : origin, published: published,
+                                                                          model: store.entry(project)?.defaultModel ?? store.defaultModel))
                         dismiss()
                     } catch { self.error = InvestmentMessage.text(error, store.entry(project)?.project) }
                 }

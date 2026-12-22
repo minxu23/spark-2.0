@@ -37,6 +37,11 @@ struct ServiceConnection: Sendable {
             service == "cloud" && !paired && role == "member" && accountSelfService == true
         }
         var continuity: ReviewCapabilities? = nil
+        var investment: InvestmentCapability? = nil
+        /// Services without research projects omit the field, so nothing about them is shown.
+        var canResearch: Bool {
+            investment?.version == 1 && investment?.projects == true && !paired && ["owner", "member"].contains(role)
+        }
         var taskExecution: Bool? = nil
         var canReadJobs: Bool {
             version == 1 && ["team", "cloud"].contains(service) && ["owner", "member"].contains(role)
@@ -182,6 +187,8 @@ struct ServiceConnection: Sendable {
         let code: Int
         /// The service's machine-readable reason. Compare it with known values only, and never display it.
         var reason: String? = nil
+        var field = ""
+        var records: [String] = []
         var errorDescription: String? {
             switch code {
             case 401,403: "凭据已失效或权限不足，请重新连接。"
@@ -193,6 +200,12 @@ struct ServiceConnection: Sendable {
             default: "无法完成请求，请检查地址、协议版本和服务状态。"
             }
         }
+    }
+
+    private struct Refusal: Decodable {
+        let error: String?
+        let field: String?
+        let records: [String]?
     }
 
     let endpoint: URL
@@ -235,8 +248,9 @@ struct ServiceConnection: Sendable {
         let (bytes,response) = try await transport(request)
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            let reason = bytes.count <= 4096 ? try? JSONDecoder().decode([String:String].self,from:bytes)["error"] : nil
-            throw Failure(code:(response as? HTTPURLResponse)?.statusCode ?? 0,reason:reason)
+            let refusal = bytes.count <= 4096 ? try? JSONDecoder().decode(Refusal.self,from:bytes) : nil
+            throw Failure(code:(response as? HTTPURLResponse)?.statusCode ?? 0,reason:refusal?.error,
+                          field:refusal?.field ?? "",records:refusal?.records ?? [])
         }
         guard bytes.count < 64 * 1024 * 1024 else { throw Failure(code:413) }
         return try JSONDecoder().decode(T.self,from:bytes)

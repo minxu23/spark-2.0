@@ -29,6 +29,8 @@ struct ProfileLocalDetail: View {
                 ProfileRecentOperations(workspace: workspace)
             case .gettingStarted:
                 gettingStarted
+            case .research:
+                InvestmentProfile(workspace: workspace)
             case .team, .cloudDesk, .account:
                 EmptyView()
             }

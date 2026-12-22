@@ -107,6 +107,10 @@ extension InvestmentStore {
         case changed(String, Int)
         case missing
         case manual
+        /// Kept on a service, which reports whether it changed.
+        case service(String)
+        /// Someone else put it in, or it is not in this library.
+        case unknown
 
         var note: String {
             switch self {
@@ -114,13 +118,27 @@ extension InvestmentStore {
             case .changed: "原文已更新。这里显示放入时的版本。"
             case .missing: "原文已移动或删除。这里显示放入时的版本。"
             case .manual: "手工摘录，尚未核对原文"
+            case .service("same"): "原文与放入时一致"
+            case .service("changed"): "原文已更新。这里显示放入时的版本。"
+            case .service: "原文已移动或删除。这里显示放入时的版本。"
+            case .unknown: "这里显示放入时的版本。这台 Mac 的资料库里没有同一版原文，无法核对。"
             }
         }
     }
 
     /// Compares by content, so a moved original is reported instead of guessed.
-    func original(of material: InvestmentMaterial, in workspace: Workspace) async -> Original {
+    func original(of material: InvestmentMaterial, project: String, in workspace: Workspace) async -> Original {
         guard material.kind != "manual" else { return .manual }
+        if let remote = entry(project)?.remote {
+            if let state = remote.originals[material.id] { return .service(state) }
+            // A text sent from this Mac keeps its title. The content decides whether it is the same.
+            for article in workspace.articles where article.title == material.title && material.kind != "pdf" {
+                for (index, document) in article.documents.enumerated() where InvestmentText(body: document.markdown).digest == material.digest {
+                    return .same(article.id, index)
+                }
+            }
+            return .unknown
+        }
         for article in workspace.articles {
             for (index, document) in article.documents.enumerated() {
                 if material.kind == "pdf" {

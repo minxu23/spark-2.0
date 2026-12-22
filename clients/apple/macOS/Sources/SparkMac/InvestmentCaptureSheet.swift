@@ -35,19 +35,17 @@ struct InvestmentCaptureSheet: View {
     private var entry: InvestmentStore.Entry? { store.entry(project) }
 
     private var existing: InvestmentMaterial? {
-        guard let material else { return nil }
-        let digest = material.text.digest
-        return entry?.project.availableMaterials.first { $0.digest == digest && $0.resource == material.resource }
+        material.flatMap { store.existing(project, $0) }
     }
 
     var body: some View {
         InvestmentFrame("加入研究项目", width: 600, error: error) {
-            if store.active.isEmpty {
-                Text("还没有研究项目。").foregroundStyle(Theme.muted)
+            if targets.isEmpty {
+                Text("还没有可以写入的研究项目。").foregroundStyle(Theme.muted)
                 Button("新建研究项目…") { creating = true }
             } else {
                 HStack {
-                    Picker("项目", selection: $project) { ForEach(store.active) { Text($0.project.info.name).tag($0.id) } }.secondaryPicker()
+                    Picker("项目", selection: $project) { ForEach(targets) { Text(label($0)).tag($0.id) } }.secondaryPicker()
                     Button("新建…") { creating = true }
                 }
             }
@@ -62,16 +60,33 @@ struct InvestmentCaptureSheet: View {
         }
         .task {
             await store.load()
-            if project.isEmpty { project = [store.reviewing, store.lastUsed].compactMap { $0 }.first { id in store.active.contains { $0.id == id } } ?? store.active.first?.id ?? "" }
+            if project.isEmpty { project = [store.reviewing, store.lastUsed].compactMap { $0 }.first { id in targets.contains { $0.id == id } } ?? targets.first?.id ?? "" }
+            model = entry?.defaultModel ?? store.defaultModel
             guard source == nil, let article else { return }
             let sources = InvestmentSource.all(article)
             source = sources.first { $0.part == capture.part && !$0.pdf } ?? sources.first
             if !capture.quote.isEmpty { purpose = .supports } else if article.kind == "报告" { purpose = .report }
         }
         .task(id: source) { await freeze() }
-        .onChange(of: project) { target = "" }
+        .onChange(of: project) {
+            target = ""
+            cited = []
+            model = entry?.defaultModel ?? store.defaultModel
+        }
         .onChange(of: purpose) { target = "" }
         .sheet(isPresented: $creating) { InvestmentInfoForm(store: store, entry: nil) { project = $0 } }
+    }
+
+    private var targets: [InvestmentStore.Entry] { store.active.filter(\.editable) }
+
+    private func label(_ entry: InvestmentStore.Entry) -> String {
+        entry.project.info.name + (entry.remote.map { "（" + $0.link.name + "）" } ?? "")
+    }
+
+    private var audience: String {
+        guard let entry, let remote = entry.remote else { return "只有你能看到这个本机项目。" }
+        let sent = "正文会从这台 Mac 发送到 " + remote.place + "。"
+        return sent + (entry.shared ? "项目的参与人都能看到，包括以后加入的人。你离开 Team 后，它仍会留在项目里，由负责人撤回。" : "只有你能看到这个项目。")
     }
 
     private var ready: Bool {
@@ -124,7 +139,7 @@ struct InvestmentCaptureSheet: View {
     private var permissions: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("第一次放入时，会在项目里保存一份当前版本的正文。以后原文改动或删除，引用仍显示这一版。").font(.callout)
-            Text("只有你能看到这个本机项目。私人批注和阅读记录不会带入。").font(.caption).foregroundStyle(Theme.muted)
+            Text(audience + "私人批注和阅读记录不会带入。").font(.caption).foregroundStyle(entry?.remote == nil ? Theme.muted : Theme.gold)
             InvestmentPermissions(model: $model, export: $export)
         }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.soft, in: .rect(cornerRadius: 8))
     }
@@ -326,7 +341,8 @@ struct InvestmentCaptureSheet: View {
                     }
                 }
                 store.lastUsed = entry.id
-                store.notice = .init(project: entry.id, text: "已加入「\(entry.project.info.name)」")
+                let waiting = !store.drafts(entry.id).isEmpty
+                store.notice = .init(project: entry.id, text: waiting ? "暂时连不上服务，已在「\(entry.project.info.name)」里留作草稿" : "已加入「\(entry.project.info.name)」")
                 dismiss()
             } catch { self.error = InvestmentMessage.text(error, store.entry(entry.id)?.project) }
         }
@@ -361,12 +377,13 @@ struct InvestmentToday: View {
     @Environment(ReaderPreferences.self) private var prefs
 
     var body: some View {
-        let rows = workspace.research.active.compactMap { entry -> (entry: InvestmentStore.Entry, review: InvestmentReview, day: String)? in
+        let rows = workspace.research.active.compactMap { entry -> (entry: InvestmentStore.Entry, review: InvestmentReview, gaps: [InvestmentTracking])? in
             let day = InvestmentClock.day(InvestmentStore.today, in: entry.project.info.zone)
             let review = entry.project.review(on: day)
-            return review.isEmpty ? nil : (entry, review, day)
-        }.sorted { rank($0.review) < rank($1.review) }
-        if !rows.isEmpty {
+            let gaps = workspace.research.tracking(entry).filter { !$0.gap.isEmpty }
+            return review.isEmpty && gaps.isEmpty ? nil : (entry, review, gaps)
+        }.sorted { rank($0.review, $0.gaps) < rank($1.review, $1.gaps) }
+        if rows.isEmpty { Color.clear.frame(height: 0).task { await workspace.research.reloadIfOld() } } else {
             VStack(alignment: .leading, spacing: 0) {
                 Text("研究复核").font(.system(size: 18, weight: .bold)).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
                 ForEach(rows, id: \.entry.id) { row in
@@ -374,25 +391,28 @@ struct InvestmentToday: View {
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
                             Circle().fill(row.review.signals.isEmpty ? Theme.rule : prefs.signal).frame(width: 7, height: 7).accessibilityHidden(true)
                             Text(row.entry.project.info.name).fontWeight(.semibold).lineLimit(1)
-                            Text(summary(row.review, row.entry.project)).foregroundStyle(Theme.muted).lineLimit(2).multilineTextAlignment(.leading)
+                            Text(summary(row.review, row.gaps, row.entry.project)).foregroundStyle(Theme.muted).lineLimit(2).multilineTextAlignment(.leading)
                             Spacer(minLength: 0)
                         }.padding(.vertical, 10).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("today.investment." + row.entry.id)
                     Theme.rule.frame(height: 1)
                 }
-            }.padding(.bottom, 26)
+            }.padding(.bottom, 26).task { await workspace.research.reloadIfOld() }
         }
     }
 
-    private func rank(_ review: InvestmentReview) -> Int { !review.signals.isEmpty ? 0 : !review.due.isEmpty ? 1 : 2 }
+    private func rank(_ review: InvestmentReview, _ gaps: [InvestmentTracking]) -> Int {
+        !review.signals.isEmpty ? 0 : !review.due.isEmpty ? 1 : !gaps.isEmpty ? 2 : 3
+    }
 
-    private func summary(_ review: InvestmentReview, _ project: InvestmentProject) -> String {
+    private func summary(_ review: InvestmentReview, _ gaps: [InvestmentTracking], _ project: InvestmentProject) -> String {
         var parts: [String] = []
         if let first = review.signals.first {
             parts.append(InvestmentLabel.value("result", first.text("result")) + "：" + project.label(first))
             if review.signals.count > 1 { parts.append("另有 \(review.signals.count - 1) 条提醒") }
         }
         if !review.due.isEmpty { parts.append(review.due.count == 1 ? "到期：" + project.label(review.due[0].record) : "\(review.due.count) 项到期") }
+        if let gap = gaps.first { parts.append(gap.name + gap.gapText) }
         if !review.updates.isEmpty { parts.append("来源有 \(review.updates.count) 条新内容") }
         return parts.joined(separator: "　·　")
     }

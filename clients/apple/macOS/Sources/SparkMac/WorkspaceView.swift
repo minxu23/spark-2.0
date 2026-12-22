@@ -168,7 +168,7 @@ struct WorkspaceView: View {
         .sheet(isPresented: Binding(get: { workspace.research.creating }, set: { workspace.research.creating = $0 })) {
             InvestmentInfoForm(store: workspace.research, entry: nil) { workspace.open(project: $0) }
         }
-        .task(id: workspace.local?.generation) { await workspace.research.load() }
+        .task(id: [workspace.local?.generation] + workspace.services.map(\.connectionSession)) { await workspace.research.load() }
         .sheet(isPresented: $showCapture) { captureSheet }
         .onDisappear { workspace.catalog.audio.close() }
         .task(id:ObjectIdentifier(workspace)) {

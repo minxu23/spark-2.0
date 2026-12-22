@@ -47,6 +47,7 @@ final class Workspace {
             publicDrafts.retain(sessions)
             connectionStatuses = connectionStatuses.filter { sessions.contains($0.key) }
             connectionChecks = connectionChecks.filter { sessions.contains($0.key) }
+            research.connect(services)
         }
     }
     private var connectionStatuses = [UUID: ServiceConnectionStatus]()
@@ -187,6 +188,7 @@ final class Workspace {
         if let value = (defaults ?? .standard).string(forKey: "spark2.reader.language"),
            ["zh","en","both"].contains(value) { readingLanguage = value }
         self.quietDay = quietDay
+        if let defaults { research.defaults = defaults }
         if let local {
             let local = local.bound(defaults)
             self.local = local
@@ -196,6 +198,7 @@ final class Workspace {
             jobs = LibraryJobs(local.location,defaults:defaults)
             restoreReading()
             research.attach(local)
+            research.subscriptions = { [weak self] in self?.jobs }
             go(.library)
         } else { catalog.refresh(articles) }
     }

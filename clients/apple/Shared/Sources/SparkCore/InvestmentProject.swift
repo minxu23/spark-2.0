@@ -110,14 +110,27 @@ public struct InvestmentTrack: Codable, Equatable, Identifiable, Sendable {
     public var keywords: [String]
     public var since: Int
     public var enabled: Bool
+    /// Local projects only: digests of the items that existed when tracking began. Nil until the first check.
+    public var known: [String]?
+    /// Sent by a service, which checks the source itself.
+    public var member: String?
+    public var checked: Int?
+    public var interval: Int?
+    public var gap: String?
     public var id: String { source }
 
-    public init(source: String, name: String, keywords: [String], since: Int, enabled: Bool = true) {
+    public init(source: String, name: String, keywords: [String], since: Int, enabled: Bool = true, known: [String]? = nil) {
         self.source = source
         self.name = name
         self.keywords = keywords
         self.since = since
         self.enabled = enabled
+        self.known = known
+    }
+
+    /// Without keywords every new item counts.
+    public func matches(_ title: String) -> Bool {
+        keywords.isEmpty || keywords.contains { title.range(of: $0, options: .caseInsensitive) != nil }
     }
 }
 
@@ -129,9 +142,14 @@ public struct InvestmentUpdate: Codable, Equatable, Identifiable, Sendable {
     public let published: String
     public let found: Int
     public var seq: Int
+    /// "match", or "other" when the title holds none of the keywords.
+    public var state: String?
     public var id: String { item }
+    public var matched: Bool { state != "other" }
 
-    public init(item: String, source: String, title: String, url: String, published: String, found: Int, seq: Int) {
+    public init(item: String, source: String, title: String, url: String, published: String, found: Int, seq: Int,
+                state: String = "match") {
+        self.state = state
         self.item = item
         self.source = source
         self.title = title
