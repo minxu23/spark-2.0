@@ -2,6 +2,12 @@ import CryptoKit
 import Foundation
 
 public enum InvestmentClock {
+    static let utc: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return calendar
+    }()
+
     public static func day(_ moment: Int, in zone: TimeZone) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
