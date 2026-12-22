@@ -71,23 +71,61 @@ class Session:
 
 
 @contextmanager
-def service(root, mode, *, initialize=False, execute=None, quota=DEFAULT_QUOTA):
+def private_state(root):
+    """Hold the state directory exclusively."""
     root = Path(root)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     require(not root.is_symlink() and root.stat().st_uid == os.getuid()
             and not root.stat().st_mode & 0o077, 403, "private_directory_required")
     with (root / "service.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield root
+
+
+def write_token(path, secret):
+    with open(path, "x", opener=lambda p, flags: os.open(p, flags, 0o600)) as out:
+        out.write(secret)
+        out.flush()
+        os.fsync(out.fileno())
+
+
+def settle_rotation(space, root):
+    """Finish or drop a rotation that stopped between the database and the credential file."""
+    pending = root / "owner.token.next"
+    if pending.is_file():
+        if space.owner_uses(pending.read_text()):
+            pending.replace(root / "owner.token")
+        else:
+            pending.unlink()
+
+
+def rotate_owner(root, mode):
+    """Replace the owner credential of a stopped service."""
+    with private_state(root) as root:
+        db = root / "service.sqlite"
+        require(db.is_file(), 403, "missing_or_unsafe_state")
+        space = Workspace(db, mode)
+        settle_rotation(space, root)
+        secret = secrets.token_urlsafe(32)
+        # Save the replacement first, so that a crash can never lose the only valid credential.
+        write_token(root / "owner.token.next", secret)
+        space.rotate_owner(secret)
+        settle_rotation(space, root)
+
+
+@contextmanager
+def service(root, mode, *, initialize=False, execute=None, quota=DEFAULT_QUOTA):
+    with private_state(root) as root:
         db = root / "service.sqlite"
         key = root / "owner.token"
         if initialize:
             require(not db.exists() and not key.exists(), 409, "already_initialized")
-            with open(key, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as out:
-                out.write(secrets.token_urlsafe(32))
+            write_token(key, secrets.token_urlsafe(32))
         require(key.is_file() and not key.is_symlink() and not key.stat().st_mode & 0o077
                 and (initialize or db.is_file()), 403, "missing_or_unsafe_state")
+        space = Workspace(db, mode, key.read_text() if initialize else None, enabled=bool(execute), quota=quota)
+        settle_rotation(space, root)
         secret = key.read_text()
-        space = Workspace(db, mode, secret if initialize else None, enabled=bool(execute), quota=quota)
         identity = space.call("capabilities", secret, {})
         require(identity["role"] == "owner" and not identity["paired"], 403, "owner_primary_required")
         space.recover()
@@ -198,6 +236,8 @@ def main(mode):
     parser = argparse.ArgumentParser()
     parser.add_argument("--state", required=True)
     parser.add_argument("--init", action="store_true")
+    parser.add_argument("--rotate-owner", action="store_true",
+                        help="replace the credential in owner.token while the service is stopped, then exit")
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--cert")
@@ -205,6 +245,8 @@ def main(mode):
     parser.add_argument("--quota", type=int, default=DEFAULT_QUOTA)
     parser.add_argument("--worker")
     args = parser.parse_args()
+    if args.rotate_owner:
+        return rotate_owner(args.state, mode)
     execute = worker(args.worker) if args.worker else None
     with service(args.state, mode, initialize=args.init, execute=execute, quota=args.quota) as session:
         with listener(session.workspace, args.port, host=args.host, cert=args.cert, key=args.key) as server:
