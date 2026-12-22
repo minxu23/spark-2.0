@@ -141,6 +141,18 @@ class SubscriptionSourcesCases:
         alternative = dict(self.source, url="https://FEEDS.example.invalid.:443/show.xml")
         self.assert_problem(409, self.member, "subscription_save", **alternative)
 
+    def test_sources_that_cannot_be_read(self):
+        for url in ("https://skyfall.dev/rss.xml", "https://www.chadnauseam.com/feed", "https://DANIELWIRTZ.com./rss",
+                    "https://venturebeat.com/feed/"):
+            with self.subTest(url=url), self.assertRaises(Problem) as refused:
+                self.member("subscription_save", **dict(self.source, url=url))
+            self.assertEqual((refused.exception.code, refused.exception.reason), (409, "source_unreadable"))
+        for url in ("https://www.fastcompany.com/rss", "https://pub.towardsai.net/feed", "https://notskyfall.dev/rss"):
+            self.member("subscription_save", **dict(self.source, url=url))
+        listed = {row["url"]: row["limited"] for row in self.member("subscription_inbox")["sources"]}
+        self.assertEqual(listed, {"https://www.fastcompany.com/rss": True, "https://pub.towardsai.net/feed": True,
+                                  "https://notskyfall.dev/rss": False})
+
     def test_duplicate_url_is_scoped_by_kind(self):
         podcast = self.owner("subscription_save", **dict(self.source, group="每周"))
         self.assertEqual(podcast["group"], "每周")

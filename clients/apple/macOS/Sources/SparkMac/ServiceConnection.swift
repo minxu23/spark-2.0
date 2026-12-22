@@ -193,6 +193,7 @@ struct ServiceConnection: Sendable {
             switch code {
             case 401,403: "凭据已失效或权限不足，请重新连接。"
             case 404: "内容已移除或不再共享。"
+            case 409 where reason == "source_unreadable": SourceReach.refusal
             case 409: "版本已变化，请保留草稿并重新读取。"
             case 413: "资料超过服务允许的大小。"
             case 429: "已达到本账号的任务限额。"

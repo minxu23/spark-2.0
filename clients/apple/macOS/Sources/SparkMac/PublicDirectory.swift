@@ -345,6 +345,8 @@ final class PublicDirectoryModel {
             notice = "身份或权限已变化，请在「连接与同步」中核对连接。"
         case (409, "duplicate_source"):
             report("目录里已有这个来源。", submitting)
+        case (409, "source_unreadable"):
+            report(SourceReach.refusal, submitting)
         case (429, _):
             report(failure?.reason == "suggestion_limit" ? "待处理的建议已达 20 条，请等管理员处理后再提交。"
                                                          : "请求过于频繁，请稍后再试。", submitting)

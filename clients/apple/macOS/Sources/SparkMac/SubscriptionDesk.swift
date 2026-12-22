@@ -176,7 +176,7 @@ struct SubscriptionDesk:View {
         }
         .confirmationDialog("将 \(pendingImport.count) 个 Spark 1.0 订阅加入本资料库？导入后默认手动刷新。",isPresented:$showImport) {
             Button("导入"){jobs.mergeFeeds(pendingImport);jobs.acknowledgeLegacy();jobs.subscriptionWarning="";query="";kind="全部"}
-        }
+        } message:{Text(SourceReach.importNote)}
         .alert("信息分组",isPresented:Binding(get:{editing != nil},set:{if !$0 {editing=nil}}),presenting:editing) { feed in
             TextField("填写分组名称，留空为未分组",text:$groupDraft)
             Button("取消",role:.cancel){}
@@ -257,6 +257,7 @@ private struct SubscriptionLine:View {
                 Text(feed.url.host ?? "")
                     .font(.system(size:12)).foregroundStyle(Theme.muted).lineLimit(1)
                 }.font(.system(size:12)).lineLimit(1)
+                if let note=SourceReach.note(feed.url) {Text(note).font(.system(size:12)).foregroundStyle(Theme.muted)}
             }.frame(maxWidth:.infinity,alignment:.leading)
             if let results=jobs.results[feed.id],!results.isEmpty {
                 let n=results.pendingIDs.count
@@ -360,6 +361,7 @@ private struct AddSubscription:View {
                     let title=name.trimmingCharacters(in:.whitespacesAndNewlines)
                     guard !title.isEmpty, let url=URL(string:address.trimmingCharacters(in:.whitespacesAndNewlines)), LocalTasks.valid(url) else {message="请填写名称和有效的 HTTPS 地址。";return}
                     guard !jobs.subscriptions.contains(where:{$0.url==url}) else {message="已订阅此地址。";return}
+                    guard !SourceReach.isUnreadable(url) else {message=SourceReach.refusal;return}
                     let domain=(kind=="信息" || format != "rss") ? "" : host.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
                     if !domain.isEmpty && domain.wholeMatch(of:/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,63}/)==nil {message="请检查托管域名。";return}
                     jobs.subscriptions.insert(.init(title:title,kind:kind,url:url,mediaHost:domain,format:format,legacyGroup:kind=="信息" ? SubscriptionDesk.normalizedGroup(group):nil),at:0)
