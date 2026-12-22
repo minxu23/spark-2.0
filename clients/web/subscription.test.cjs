@@ -66,7 +66,7 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
     window, navigator: { clipboard: { writeText: async text => { copied.push(text); } } }, Date:clock, crypto: require("node:crypto").webcrypto, setInterval: () => 0, setTimeout: callback => { timers.set(++timerId, callback); return timerId; },
     clearTimeout: id => timers.delete(id), document, fetch, TextEncoder, TextDecoder, AbortSignal, AbortController, FormData,
     matchMedia: () => ({ matches: narrow }), atob, Blob,
-    URL: Object.assign(function () {}, {
+    URL: Object.assign(function (value) { return new URL(value); }, {
       createObjectURL: () => { const url = `blob:test/${++blobId}`; blobs.add(url); return url; },
       revokeObjectURL: url => blobs.delete(url)
     })

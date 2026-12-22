@@ -2736,7 +2736,7 @@ function importForm() {
           refused.push(entry.name);
         }
         remaining.shift();
-        form.elements.urls.value = remaining.map(item => item.url).join("\n");
+        form.querySelector('[name="urls"]').value = remaining.map(item => item.url).join("\n");
       }
       $("dialog").close();
       await load();
