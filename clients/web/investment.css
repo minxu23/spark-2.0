@@ -59,3 +59,7 @@ dialog:has(#inv-conflict table) { width: min(46rem, calc(100% - 2rem)); }
 .inv-alert { color: var(--danger); }
 .inv-scroll td small { color: var(--muted); }
 .inv-item > details > summary { cursor: pointer; }
+.inv-scroll td.inv-note { min-width: 14rem; }
+.inv-scroll .inv-menu { flex-wrap: nowrap; }
+.inv-scroll .inv-menu button, .inv-scroll .inv-small { white-space: nowrap; }
+#inv-inputs { display: grid; gap: .5rem; }

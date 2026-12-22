@@ -140,7 +140,7 @@ struct InvestmentInvestigationTests {
         }
         await f.run(f.tools(model))
         let data = try f.plan(), steps = try #require(data["steps"]?.array)
-        #expect(data.text("state") == "paused" && data.text("reason") == "你暂停了调查。")
+        #expect(data.text("state") == "paused" && data.text("reason") == "手动暂停。")
         #expect(steps.map { $0.text("state") } == ["done", "pending"] && steps[1].text("note").contains("可能已经计费"))
         #expect(!f.store.isInvestigating(f.id, "i1"))
         model.before = nil

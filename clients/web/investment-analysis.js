@@ -192,7 +192,7 @@ globalThis.createInvestmentAnalysis = page => {
         const reason = page.record("variance", row.variance);
         return `<tr><th scope="row">${esc(metricName(row.metric))}</th><td>${esc(page.periodName(row.period))}</td><td>${row.approved ? "批准时 " : ""}${esc(known(row.plan, row.metric))}</td>
           <td>${esc(known(row.actual, row.metric))}</td><td>${esc(change(row.difference, row.metric))}</td>
-          <td>${reason ? esc(`${word("cause", reason.data.cause)}：${reason.data.reason}${reason.data.action ? "　措施：" + reason.data.action : ""}${reason.data.due ? "　期限 " + reason.data.due : ""}`) + menu(reason)
+          <td class="inv-note">${reason ? esc(`${word("cause", reason.data.cause)}：${reason.data.reason}${reason.data.action ? "　措施：" + reason.data.action : ""}${reason.data.due ? "　期限 " + reason.data.due : ""}`) + menu(reason)
             : page.editable() && row.difference && row.difference.change !== "0" ? button("说明偏差", "inv-variance", String(index), "inv-small") : ""}</td></tr>`;
       }).join("")}</tbody></table></div>`);
   }

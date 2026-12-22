@@ -227,8 +227,8 @@ extension InvestmentStore {
             }
             while try await step(project, id, current: current, tools: tools) { try Task.checkCancellation() }
         } catch let halt as Halt { stop = halt.reason }
-        catch is CancellationError { stop = "你暂停了调查。" }
-        catch let error as URLError where error.code == .cancelled { stop = "你暂停了调查。" }
+        catch is CancellationError { stop = "手动暂停。" }
+        catch let error as URLError where error.code == .cancelled { stop = "手动暂停。" }
         catch { stop = InvestmentMessage.text(error, entry(project)?.project) }
         guard !stop.isEmpty, let data = entry(project)?.project.record("investigation", id)?.data, data.text("state") == "running" else { return }
         // A step that was cut short goes back to the line. It may have been charged, and the note says so.
