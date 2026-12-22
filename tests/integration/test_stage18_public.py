@@ -346,8 +346,8 @@ class Stage18(unittest.TestCase):
     def test_heic_attachments_are_counted(self):
         heic = lambda brand: b"\0\0\0\x24ftyp" + brand + b"\0\0\0\0mif1heic"
         cases = [("无引用", "正文", {"a.heic": heic(b"heic")}, 1, 0),
-                 ("混合", "![](a.heic)", {"a.heic": heic(b"heix"), "b.jpg": b"\xff\xd8\xff\xe0"}, 1, 1),
-                 ("只有远程图片", "![](https://example.com/a.jpg)", {}, 0, 0),
+                 ("混合", "正文\n\n![](a.heic)", {"a.heic": heic(b"heix"), "b.jpg": b"\xff\xd8\xff\xe0"}, 1, 1),
+                 ("只有远程图片", "正文\n\n![](https://example.com/a.jpg)", {}, 0, 0),
                  ("其他文件", "正文", {"a.pdf": b"%PDF-1.7", "b.mp4": b"\0\0\0\x20ftypisom", "c.txt": b"x"}, 0, 0)]
         for index, (name, body, files, expected, offered) in enumerate(cases):
             with self.subTest(name):
