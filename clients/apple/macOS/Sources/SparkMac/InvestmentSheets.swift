@@ -66,6 +66,24 @@ struct InvestmentFrame<Content: View, Actions: View>: View {
     }
 }
 
+/// The label stands above the control, as in the record forms.
+struct InvestmentLabelled<Content: View>: View {
+    let title: String
+    let content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.system(size: 12, weight: .medium)).accessibilityHidden(true)
+            content
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 // MARK: Frozen text
 
 private struct InvestmentReader: View {
@@ -145,9 +163,9 @@ private struct InvestmentReader: View {
                     Text([material.published.isEmpty ? "发布日期未记录" : "发布 " + material.published,
                           "放入 " + InvestmentLabel.date(material.added, in: entry.project.info.zone)].joined(separator: "　·　")).foregroundStyle(Theme.muted)
                     if let original { Text(original.note).foregroundStyle(original.isSame ? Theme.muted : Theme.gold) }
-                    if let url = Workspace.webURL(material.origin) { Link("打开来源网页", destination: url) }
+                    if let url = Workspace.webURL(material.origin) { Link("打开来源网页", destination: url).foregroundStyle(Theme.accent) }
                     if case .same(let article, let part) = original {
-                        Button("在资料库中打开原文") { open(article, part, text) }.buttonStyle(.link)
+                        Button("在资料库中打开原文") { open(article, part, text) }.buttonStyle(.link).foregroundStyle(Theme.accent)
                     }
                 }.font(.callout)
                 let blocks = blocks(text, pdf: material.kind == "pdf")
@@ -250,7 +268,7 @@ private struct InvestmentReviewSheet: View {
                     if bases[target] != nil { Text("保留原判断也要写明理由。").font(.caption).foregroundStyle(Theme.muted) }
                 }
                 if target != Self.met {
-                    HStack { Text("下次复核日"); InvestmentDateField(label: "下次复核日", value: $next) }
+                    InvestmentLabelled("下次复核日") { InvestmentDateField(label: "下次复核日", value: $next) }
                 }
             } actions: {
                 Button("保存", action: save).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(prefs.control)
@@ -422,7 +440,9 @@ struct InvestmentInfoForm: View {
                 }.secondaryPicker().pickerStyle(.segmented)
                 let places = store.places
                 if places.count > 1 {
-                    Picker("保存在", selection: $place) { ForEach(places) { Text($0.name).tag($0.id) } }.secondaryPicker()
+                    InvestmentLabelled("保存在") {
+                        Picker("保存在", selection: $place) { ForEach(places) { Text($0.name).tag($0.id) } }.secondaryPicker().labelsHidden().fixedSize()
+                    }
                 } else if let only = places.first, !only.id.isEmpty { Text("保存在 " + only.name).foregroundStyle(Theme.muted) }
                 Text(note(places.first { $0.id == place })).font(.caption).foregroundStyle(Theme.muted)
                 if kind == "enterprise" { Text("会自动加入一条「维持现状或暂缓」的方案，用来和其他方案对照。").font(.caption).foregroundStyle(Theme.muted) }
@@ -437,10 +457,12 @@ struct InvestmentInfoForm: View {
             if kind == "security" {
                 HStack { line("市场", detail("market")); line("代码", detail("code")); line("币种", detail("currency")) }
             }
-            Picker("复核周期", selection: Binding(get: { data.text("cycle") }, set: { data = data.setting("cycle", .text($0)) })) {
-                Text("不设定").tag("")
-                ForEach(["weekly", "monthly", "quarterly", "semiannual", "yearly"], id: \.self) { Text(InvestmentLabel.value("cycle", $0)).tag($0) }
-            }.secondaryPicker().fixedSize()
+            InvestmentLabelled("复核周期") {
+                Picker("复核周期", selection: Binding(get: { data.text("cycle") }, set: { data = data.setting("cycle", .text($0)) })) {
+                    Text("不设定").tag("")
+                    ForEach(["weekly", "monthly", "quarterly", "semiannual", "yearly"], id: \.self) { Text(InvestmentLabel.value("cycle", $0)).tag($0) }
+                }.secondaryPicker().labelsHidden().fixedSize()
+            }
             line("时区", text("timezone"))
             Text("到期日按这个时区计算，例如 Asia/Shanghai。").font(.caption).foregroundStyle(Theme.muted)
         } actions: {
@@ -496,8 +518,7 @@ struct InvestmentPermissions: View {
     @Binding var model: InvestmentMaterial.Processing
     @Binding var export: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("交给模型处理").font(.system(size: 12, weight: .medium)).accessibilityHidden(true)
+        InvestmentLabelled("交给模型处理") {
             Picker("交给模型处理", selection: $model) {
                 ForEach(InvestmentMaterial.Processing.allCases, id: \.self) { Text(InvestmentLabel.value("model", $0.rawValue)).tag($0) }
             }.secondaryPicker().labelsHidden().fixedSize()
@@ -579,11 +600,17 @@ private struct InvestmentManualForm: View {
 
     var body: some View {
         InvestmentFrame("手工录入材料", error: error) {
-            TextField("标题，例如：第三季度业绩公告", text: $title).textFieldStyle(.roundedBorder)
-            TextField("来源网址（可不填）", text: $origin).textFieldStyle(.roundedBorder)
-            HStack { Text("发布日期"); InvestmentDateField(label: "发布日期", value: $published) }
-            TextEditor(text: $text).font(.system(size: 13)).frame(minHeight: 160).padding(4)
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("摘录的文字")
+            InvestmentLabelled("标题") {
+                TextField("标题", text: $title, prompt: Text("例如：第三季度业绩公告")).textFieldStyle(.roundedBorder).labelsHidden()
+            }
+            InvestmentLabelled("来源网址") {
+                TextField("来源网址", text: $origin, prompt: Text("可不填")).textFieldStyle(.roundedBorder).labelsHidden()
+            }
+            InvestmentLabelled("发布日期") { InvestmentDateField(label: "发布日期", value: $published) }
+            InvestmentLabelled("摘录的文字") {
+                TextEditor(text: $text).font(.system(size: 13)).frame(minHeight: 160).padding(4)
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rule)).accessibilityLabel("摘录的文字")
+            }
             Text("粘贴或输入原文里的文字。材料会标明「尚未核对原文」。").font(.caption).foregroundStyle(Theme.muted)
         } actions: {
             Button("放入项目") {
