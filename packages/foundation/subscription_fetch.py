@@ -2,6 +2,7 @@
 from codecs import getincrementaldecoder
 from concurrent.futures import Future
 from contextlib import ExitStack
+from .article_text import article_text
 from .youtube_gate import channel_gate, is_youtube, RateLimited
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -215,64 +216,6 @@ def _plain(source):
     return "\n".join(" ".join(line.split()) for line in "".join(parser.parts).splitlines() if line.strip())
 
 
-class _Article(HTMLParser):
-    """Text with a blank line between paragraphs. Readers and highlights use it to tell paragraphs apart."""
-    blocks = {"p", "div", "section", "article", "main", "header", "aside", "blockquote", "pre", "figure", "figcaption",
-              "ul", "ol", "dl", "table", "hr", "h1", "h2", "h3", "h4", "h5", "h6"}
-    lines = {"br", "li", "tr", "dt", "dd"}
-
-    def __init__(self):
-        super().__init__()
-        self.parts = []
-        self.skip = []
-        self.pre = 0
-
-    def space(self, tag):
-        if tag in self.blocks:
-            self.parts.append("\n\n")
-        elif tag in self.lines:
-            self.parts.append("\n")
-        elif tag in ("td", "th"):
-            self.parts.append(" ")
-
-    def handle_starttag(self, tag, attrs):
-        if tag in _Text.hidden:
-            self.skip.append(tag)
-        elif not self.skip:
-            self.space(tag)
-            self.pre += tag == "pre"
-
-    def handle_endtag(self, tag):
-        if self.skip:
-            if self.skip[-1] == tag:
-                self.skip.pop()
-        elif tag != "br":
-            if tag == "pre":
-                self.pre = max(0, self.pre - 1)
-            if tag not in self.lines:
-                self.space(tag)
-
-    def handle_data(self, data):
-        if not self.skip:
-            # A line break in the source is only a space, except in preformatted text.
-            self.parts.append(data if self.pre else re.sub(r"\s+", " ", data))
-
-    def text(self):
-        paragraphs = []
-        for part in re.split(r"\n[^\S\n]*\n\s*", "".join(self.parts)):
-            lines = [" ".join(line.split()) for line in part.splitlines() if line.strip()]
-            if lines:
-                paragraphs.append("\n".join(lines))
-        return "\n\n".join(paragraphs)
-
-
-def _paragraphs(source):
-    parser = _Article()
-    parser.feed(source)
-    parser.close()
-    return parser.text()
-
-
 def _decode(body, charset):
     try:
         return body.decode(charset or "utf-8-sig", errors="replace")
@@ -281,13 +224,20 @@ def _decode(body, charset):
         return body.decode("utf-8-sig")
 
 
+# Sites answer some requests with a check instead of the article.
+_CHECK = re.compile(r"完成验证后即可继续访问|请完成.{0,8}验证|verify (?:that )?you are (?:a )?human|checking your browser before"
+                    r"|enable javascript and cookies to continue", re.I)
+
+
 def article(url):
     _, headers, body = _fetch(url)
     mime = headers.get_content_type()
     if mime not in ("text/html", "application/xhtml+xml", "text/plain"):
         raise ValueError("Expected HTML or text")
     source = _decode(body, headers.get_content_charset())
-    return source.strip() if mime == "text/plain" and "Content-Type" in headers else _paragraphs(source)
+    text = source.strip() if mime == "text/plain" and "Content-Type" in headers else article_text(source)
+    # An empty text marks the item as failed, so it can be collected again.
+    return "" if len(text) < 400 and _CHECK.search(text) else text
 
 
 class _Channel(HTMLParser):

@@ -104,6 +104,7 @@ import WebKit
         "<main><article><h1>文章标题</h1><p>这是公开导语。</p><div>登录后阅读</div></article></main>",
         "<main><article><h1>文章标题</h1><p>这是公开导语。</p></article><div><span>登录后</span> <span>阅读</span></div></main>",
         "<main><h1>欢迎</h1><form><p>账户</p><input type='password'></form></main>",
+        "<div><h2>环境异常</h2><p>当前环境异常，完成验证后即可继续访问。</p><a href='#'>去验证</a></div>",
         "<main><h1>404 Not Found</h1><p>The requested page has moved.</p></main>"
     ])
     func rejectsNonArticles(_ html:String) async throws {
@@ -114,6 +115,33 @@ import WebKit
         } catch let failure as LibraryWriter.Failure {
             #expect(failure.localizedDescription.contains("正文") || failure.localizedDescription.contains("登录"))
         }
+    }
+
+    @Test func keepsArticleWithoutAdvertisingOrComments() async throws {
+        _ = NSApplication.shared
+        let html = """
+        <div class="top-menu"><a href="/">首页</a><a href="/news">新闻</a></div>
+        <div class="wrap"><div class="col"><h1>新的并网规则</h1>
+          <p>电网公司在十一月公布了新的并网规则，要求所有新建的数据中心提前两年提交负载预测。</p>
+          <div class="ad-slot"><p>限时优惠，立即购买。</p></div><p>广告</p>
+          <p>研究人员比较了三个地区的记录，发现实际用电量比最初的估计低了大约百分之十五。</p>
+          <img src="/figures/load.png" alt="负载曲线">
+          <section id="related-work"><h2>相关工作</h2><p>另一组研究采用同样的方法，在两年之后得到了接近的结果。</p></section>
+          <h2>参考资料</h2><ul><li><a href="/a">论文甲</a></li><li><a href="/b">论文乙</a></li></ul>
+          <div><h3>相关阅读</h3><ul><li><a href="/1">另一篇文章的标题</a></li></ul></div>
+        </div><div id="comments"><p>读者留言写得很长，也有完整的句子，不过它并不属于这篇文章。</p></div></div>
+        """
+        let page = try await WebCapture().capture(feedURL,requiresBody:true,fixture:html)
+        #expect(page.title == "新的并网规则")
+        for kept in ["提前两年提交负载预测","低了大约百分之十五","figures/load.png","接近的结果","论文甲"] {
+            #expect(page.markdown.contains(kept),"缺少 \(kept)")
+        }
+        for clutter in ["首页","立即购买","广告","相关阅读","另一篇文章","读者留言"] {
+            #expect(!page.markdown.contains(clutter),"多出 \(clutter)")
+        }
+        // A section page is read for its links, so nothing is taken out of it.
+        let section = try await WebCapture().capture(feedURL,fixture:html)
+        #expect(section.markdown.contains("另一篇文章"))
     }
 
     @Test func webCaptureBlocksImageRequestsBeforeLoading() async throws {
