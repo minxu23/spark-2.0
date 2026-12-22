@@ -6,6 +6,11 @@ from urllib.parse import urlsplit, urlunsplit
 from .workspace import Problem, require, string, uid
 
 OPERATIONS = ("subscription_sources", "subscription_save", "subscription_unsubscribe")
+# A dead feed, two sites that show their text only after running scripts, and one that answers feeds with
+# a verification page. Checked in Spark 1.0 and on 2026-12-22.
+UNREADABLE = ("skyfall.dev", "chadnauseam.com", "danielwirtz.com", "venturebeat.com")
+# These feeds open, but the sites often refuse to serve the articles.
+LIMITED = ("fastcompany.com", "towardsai.net")
 FIELDS = 'id, revision, name, kind, url, group_name AS "group"'
 
 
@@ -40,6 +45,21 @@ def address(data):
     return urlunsplit(("https", host, parts.path or "/", parts.query, ""))
 
 
+def _belongs(url, sites):
+    host = (urlsplit(url).hostname or "").removesuffix(".")
+    return any(host == site or host.endswith("." + site) for site in sites)
+
+
+def readable(url):
+    """Refuse a new subscription whose articles cannot be collected. Existing ones stay."""
+    require(not _belongs(url, UNREADABLE), 409, "source_unreadable")
+    return url
+
+
+def limited(url):
+    return _belongs(url, LIMITED)
+
+
 def manage(c, op, owner, data):
     if op == "subscription_sources":
         require(not data)
@@ -72,7 +92,7 @@ def manage(c, op, owner, data):
         require(data.keys() <= {"name", "kind", "url", "group"})
         kind = data.get("kind")
         require(kind in ("podcast", "info"))
-        url = address(data)
+        url = readable(address(data))
         key = uid()
         saved = c.execute("INSERT INTO subscription_sources(id,owner,name,kind,url,group_name) "
                           "VALUES(?,?,?,?,?,?) ON CONFLICT(owner,kind,url) WHERE active DO NOTHING",

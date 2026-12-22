@@ -7,7 +7,7 @@ import json
 import time
 
 from . import subscription_history as history
-from .subscription_sources import address
+from .subscription_sources import address, limited, readable
 from .workspace import emit, require, string, uid
 
 MANAGE = {"public_source_save", "public_source_remove", "public_source_check", "public_review"}
@@ -69,7 +69,8 @@ def add(c, name, kind, url, about, now):
 
 
 def directory(c, me, manage):
-    sources = [dict(row, followed=bool(row["followed"]), active=bool(row["active"])) for row in c.execute("""
+    sources = [dict(row, followed=bool(row["followed"]), active=bool(row["active"]),
+                    limited=limited(row["url"])) for row in c.execute("""
         SELECT s.id,s.name,s.kind,s.url,s.about,s.revision,s.active,f.member IS NOT NULL AS followed,
                coalesce(k.checked,0) AS checked, coalesce(k.error,'') AS error
         FROM public_sources s LEFT JOIN public_follows f ON f.source=s.id AND f.member=?
@@ -162,7 +163,7 @@ def collect(c, me, data):
 
 def suggest(c, me, data, now):
     require(set(data) == {"name", "kind", "url", "note", "confirm"} and data["confirm"] is True)
-    name, kind, url = line(data, "name", 128), kind_of(data), address(data)
+    name, kind, url = line(data, "name", 128), kind_of(data), readable(address(data))
     note = line(data, "note", 500, optional=True)
     source = listed(c, kind, url)
     if source:
@@ -189,6 +190,7 @@ def review(c, data, now):
     if not data["accept"]:
         c.execute("UPDATE public_suggestions SET state='declined' WHERE id=?", (row["id"],))
         return dict(id=row["id"], state="declined")
+    readable(row["url"])
     source = listed(c, row["kind"], row["url"]) or add(c, row["name"], row["kind"], row["url"], "", now)
     c.execute("UPDATE public_suggestions SET state='accepted' WHERE kind=? AND url=? AND state='pending'",
               (row["kind"], row["url"]))
@@ -200,7 +202,7 @@ def save(c, data, now):
     about = line(data, "about", 300, optional=True)
     if "id" not in data:
         require(set(data) == {"name", "kind", "url", "about"})
-        kind, url = kind_of(data), address(data)
+        kind, url = kind_of(data), readable(address(data))
         require(not listed(c, kind, url), 409, "duplicate_source")
         return dict(id=add(c, name, kind, url, about, now), revision=1)
     require(set(data) == {"id", "revision", "name", "about"})

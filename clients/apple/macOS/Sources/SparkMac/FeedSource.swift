@@ -33,7 +33,7 @@ enum FeedSource {
                 }
             }
             if components.scheme=="http" {components.scheme="https"}
-            guard let url=components.url,LocalTasks.valid(url) else {continue}
+            guard let url=components.url,LocalTasks.valid(url),!SourceReach.isUnreadable(url) else {continue}
             let format=x["source_type"] as? String ?? "rss"
             let checked=x["last_checked_at"] as? String ?? ""
             let folder=legacyFolder(x,output:output,root:root,meetingBase:meetingBase)

@@ -236,7 +236,8 @@ final class RemoteSubscriptionModel {
             suspend(error)
             return
           }
-          notice = "来源可能重复、版本变化或请求超时。请核对最新清单再操作。"
+          notice = (error as? ServiceConnection.Failure)?.reason == "source_unreadable"
+            ? SourceReach.refusal : "来源可能重复、版本变化或请求超时。请核对最新清单再操作。"
         } else {
           notice = code == 400 ? "请检查输入。" : "请求失败，请刷新清单核对结果。"
         }

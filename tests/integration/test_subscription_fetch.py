@@ -124,7 +124,7 @@ class SubscriptionFetchTests(unittest.TestCase):
         self.stream.makefile.side_effect = [
             BytesIO(b"HTTP/1.1 302 Found\r\nLocation: https://other.example/a\r\n\r\n"),
             ok(b"<script>bad</script><p>First</p><p>Second</p>", b"Content-Type: text/html\r\n")]
-        self.assertEqual(fetch.article(URL), "First\n\nSecond")
+        self.assertEqual(fetch.article(URL)[1], "First\n\nSecond")
         self.assertEqual(self.wrap.call_args.kwargs["server_hostname"], "other.example")
 
     def test_article_keeps_paragraphs(self):
@@ -134,21 +134,21 @@ class SubscriptionFetchTests(unittest.TestCase):
           <p></p>Loose<br><br>text<ul><li>a</li> <li><p>b</p></li></ul>
           <table><tr><td>1</td><td>2</td></tr><tr><td>3</td></tr></table><pre>x = 1
 y = 2</pre><script>bad</script></div></body></html>""".encode(), b"Content-Type: text/html\r\n")
-        self.assertEqual(fetch.article(URL).split("\n\n"), [
+        self.assertEqual(fetch.article(URL)[1].split("\n\n"), [
             "Title", "One line wrapped in source.", "First\nsecond", "Loose", "text", "a", "b", "1 2\n3", "x = 1\ny = 2"])
 
     def test_verification_page_is_not_an_article(self):
         for text in ("环境异常</p><p>当前环境异常，完成验证后即可继续访问。</p><p>去验证", "Verify you are human by completing the action below."):
             self.stream.makefile.return_value = ok(f"<p>{text}</p>".encode(), b"Content-Type: text/html; charset=utf-8\r\n")
-            self.assertEqual(fetch.article(URL), "")
+            self.assertEqual(fetch.article(URL)[1], "")
         story = "<p>" + "网站提示用户完成验证后即可继续访问，这是一篇讨论验证页的文章。" * 20 + "</p>"
         self.stream.makefile.return_value = ok(story.encode(), b"Content-Type: text/html; charset=utf-8\r\n")
-        self.assertIn("讨论验证页", fetch.article(URL))
+        self.assertIn("讨论验证页", fetch.article(URL)[1])
 
     def test_unknown_charset_affects_only_garbled_articles(self):
         headers = b"Content-Type: text/html; charset=utf8mb4\r\n"
         self.stream.makefile.return_value = ok("<p>正文</p>".encode(), headers)
-        self.assertEqual(fetch.article(URL), "正文")
+        self.assertEqual(fetch.article(URL)[1], "正文")
         self.stream.makefile.return_value = ok("<p>正文</p>".encode("gbk"), headers)
         with self.assertRaises(ValueError):
             fetch.article(URL)

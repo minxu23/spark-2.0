@@ -2,7 +2,8 @@
 import time
 import unittest
 
-from packages.foundation.article_text import article_text
+from article_pages import PAGES, document, fill
+from packages.foundation.article_text import article, article_text
 
 ONE = "电网公司在十一月公布了新的并网规则，要求所有新建的数据中心提前两年提交负载预测。"
 TWO = "研究人员比较了三个地区的记录，发现实际用电量比最初的估计低了大约百分之十五。"
@@ -63,6 +64,25 @@ class ArticleTextTests(unittest.TestCase):
         <div id="ad-300x250">立即购买</div><form class="rate"><p>给文章评分</p></form>
         <article class="card"><h3><a href="/2">别的文章</a></h3><p>摘要。</p></article></article>"""
         self.assertEqual(paragraphs(page), ["版本 0.5 发布"] + BODY + ["图注一", "图注二"])
+
+    def test_structures_of_real_pages(self):
+        for name, (_, title, kept, left) in PAGES.items():
+            with self.subTest(name):
+                found, text = article(document(name))
+                self.assertEqual(found, title)
+                self.assertEqual([part for part in kept if part not in text], [])
+                self.assertEqual([part for part in left if part in text], [])
+        self.assertEqual(article_text(document("same text twice")).count("Part0"), 1)
+
+    def test_a_note_about_subscriptions_is_not_a_paywall(self):
+        offer = '<div class="paywall-promo"><p>Subscribe to keep reading more like this.</p></div>'
+        text = "<p>[[420]]</p><p>[[450]]</p>"
+        for page in (f"<article>{text}{offer}{text}</article>", f'<article>{text}</article><div hidden>{offer}</div>'):
+            self.assertNotIn("需要订阅", article_text(fill(page)))
+
+    def test_title_from_metadata(self):
+        page = f'<head><meta property="og:title" content=" Exact  title "><title>Exact title | Site</title></head><article>{tags(BODY)}</article>'
+        self.assertEqual(article(page)[0], "Exact title")
 
     def test_pages_without_running_text_stay_whole(self):
         self.assertEqual(paragraphs("<nav>菜单</nav><div><p>短句</p></div><div><p>又一句</p></div>"), ["短句", "又一句"])

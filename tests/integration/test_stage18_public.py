@@ -106,7 +106,7 @@ class Stage18(unittest.TestCase):
         plan = self.call("subscription_plan", version=inbox["version"], selected=[queued], ignore=[],
                          restore=[], allowAudio=False)["plan"]
         self.call("subscription_confirm", plan=plan)
-        with patch.object(subscription_fetch, "article", return_value="正文"):
+        with patch.object(subscription_fetch, "article", return_value=("", "正文")):
             document = self.call("subscription_start", plan=plan)["documents"][0]
         self.assertEqual(self.call("public_latest")["items"][0]["document"], document)
 
@@ -205,6 +205,13 @@ class Stage18(unittest.TestCase):
         for i in range(public_sources.MAX_PENDING):
             self.call("public_suggest", name="n", kind="info", url=f"https://example.com/{i}", note="", confirm=True)
         self.reject(429, "suggestion_limit", "public_suggest", name="n", kind="info", url=FEED, note="", confirm=True)
+
+    def test_sources_that_cannot_be_read(self):
+        dead = dict(name="n", kind="info", url="https://skyfall.dev/rss.xml")
+        self.reject(409, "source_unreadable", "public_source_save", self.owner, about="", **dead)
+        self.reject(409, "source_unreadable", "public_suggest", note="", confirm=True, **dead)
+        self.call("public_source_save", self.owner, name="n", kind="info", url="https://www.fastcompany.com/rss", about="")
+        self.assertTrue(self.call("public_sources")["sources"][0]["limited"])
 
     def test_directory_revisions(self):
         key = self.source()
