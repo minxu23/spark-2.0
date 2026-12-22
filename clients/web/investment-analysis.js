@@ -23,7 +23,8 @@ globalThis.createInvestmentAnalysis = page => {
   });
   Object.assign(page.reasons, {
     external_off: "项目设置里没有允许外部查询。", secret_in_query: "查询内容含有项目的保密词，没有保存。", plan_locked: "计划批准后不能修改，请另建一次调查。",
-    investigation_state: "调查的状态刚有变化，请重新打开项目。"
+    investigation_state: "调查的状态刚有变化，请重新打开项目。", investigation_running: "这次调查正在一台 Mac 上运行，请等它结束，或在那台 Mac 上暂停。",
+    source_closed: "这个来源的条款不允许把内容交给模型。"
   });
   Object.assign(page.forms, {
     promise: [["topic", "主题", "line", "例如：毛利率"], ["statement", "承诺的内容", "text", "写明做到什么、到什么时候"], ["speaker", "谁说的", "line", "例如：首席财务官，第二季度业绩会"],
@@ -50,19 +51,33 @@ globalThis.createInvestmentAnalysis = page => {
     });
   }
 
+  /** The cells of one line. A line from a spreadsheet is split at its tabs only, and quotes keep commas together. */
+  function split(line) {
+    const marks = line.includes("\t") ? "\t" : ",，;；", cells = [""];
+    let quoted = false;
+    for (const letter of line) {
+      if (letter === '"') quoted = !quoted;
+      else if (marks.includes(letter) && !quoted) cells.push("");
+      else if (letter !== "\uFEFF") cells[cells.length - 1] += letter;
+    }
+    return cells.map(cell => cell.trim());
+  }
+
   /** Lines of「名称，代码，市场，币种」. Lines that can't be used are named, not dropped in silence. */
   function companies(text) {
     const found = [], problems = [], seen = new Set();
     for (const [index, raw] of text.split(/\r\n|\r|\n/).entries()) {
-      const cells = raw.split(/[\t,，;；]/).map(cell => cell.replace(/^[\s"\uFEFF]+|[\s"\uFEFF]+$/g, ""));
+      const cells = split(raw);
       if (!cells.some(Boolean)) continue;
       if (!found.length && !problems.length && ["名称", "公司", "公司名称", "name"].includes(cells[0].toLowerCase())) continue;
       const [name, code = "", place = "", unit = ""] = cells, market = place.replaceAll(" ", ""), currency = unit ? unit.toUpperCase() : markets[market] ?? "";
-      if (!name || name.length > 120 || code.length > 40 || market.length > 40 || currency.length > 3) { problems.push(`第 ${index + 1} 行没有名称，或内容太长。`); continue; }
+      if (!name || name.length > 120 || code.length > 40 || market.length > 40) { problems.push(`第 ${index + 1} 行没有名称，或内容太长。`); continue; }
+      if (currency && !/^[A-Z]{3}$/.test(currency)) { problems.push(`第 ${index + 1} 行的币种不是三个字母的代码。名称里有逗号时，请给名称加上引号。`); continue; }
       if (cells.slice(4).some(Boolean)) { problems.push(`第 ${index + 1} 行超过四列。`); continue; }
-      if (found.length === 50) { problems.push(`一次最多 50 家，第 ${index + 1} 行以后没有读取。`); break; }
       const key = [name, code, market].join("|");
-      if (!seen.has(key)) found.push(Object.fromEntries(Object.entries({ name, code, market, currency }).filter(([, value]) => value)));
+      if (seen.has(key)) continue;
+      if (found.length === 50) { problems.push(`一次最多 50 家，第 ${index + 1} 行以后没有读取。`); break; }
+      found.push(Object.fromEntries(Object.entries({ name, code, market, currency }).filter(([, value]) => value)));
       seen.add(key);
     }
     return { found, problems };
@@ -81,16 +96,24 @@ globalThis.createInvestmentAnalysis = page => {
     return value.startsWith("-") && text !== "0" ? "-" + text : text;
   };
   const metric = id => page.record("metric", id);
-  const metricName = id => metric(id)?.data.name ?? "指标";
+  /** A deleted metric keeps its name. */
+  const metricName = id => page.label("metric:" + id) || "指标";
+  /** The metric as an approved plan was measured, or as it last was. */
+  function planMetric(row) {
+    const approval = row.approved && page.current("decision").findLast(entry => ["approved", "conditional"].includes(entry.data.conclusion));
+    const kept = approval && approval.data.snapshot?.records.find(([type, id]) => type === "metric" && id === row.metric);
+    const all = page.versions("metric", row.metric);
+    return (kept && all.find(entry => entry.rev === kept[2])) ?? all.findLast(entry => entry.data) ?? null;
+  }
 
-  function change(difference, id) {
+  function change(difference, id, own = metric(id)) {
     if (!difference?.change) return "";
     const signed = text => text.startsWith("-") ? "−" + text.slice(1) : text === "0" ? "0" : "+" + text;
-    return metric(id)?.data.unit === "%" ? `${signed(short(difference.change))} 个百分点`
+    return own?.data.unit === "%" ? `${signed(short(difference.change))} 个百分点`
       : signed(short(difference.change)) + (difference.ratio === undefined ? "" : `（${signed(short(difference.ratio))}%）`);
   }
 
-  const known = (cell, id) => cell.value !== undefined ? page.amount(cell.value, metric(id))
+  const known = (cell, id, own = metric(id)) => cell.value !== undefined ? page.amount(cell.value, own)
     : cell.state === "unconfirmed" ? "未确认" : word("cell", cell.state);
 
   const results = {
@@ -166,7 +189,10 @@ globalThis.createInvestmentAnalysis = page => {
       const rows = data.previews[entry.id] ?? [], { period, note, title } = entry.data;
       const cell = (value, id) => esc(known(value, id)) + (value.change ? `<br><small>实际 ${esc(change(value, id))}</small>` : "")
         + (value.revised ? `<br><small class="inv-alert">公司后来更新为 ${esc(page.amount(value.revised, metric(id)))}</small>` : "");
-      const guide = value => value.low && value.high ? (value.low === value.high ? value.low : `${value.low} 到 ${value.high}`) : value.low ? "不低于 " + value.low : value.high ? "不高于 " + value.high : "—";
+      const guide = ({ low, high, metric: id }) => {
+        const amount = value => page.amount(value, metric(id));
+        return low && high ? (low === high ? amount(low) : `${low} 到 ${amount(high)}`) : low ? "不低于 " + amount(low) : high ? "不高于 " + amount(high) : "—";
+      };
       return `<article class="inv-item"><div class="inv-line"><strong>${esc(title)}</strong><span class="muted">${esc(`${page.periodName(period)}　保存于 ${page.moment(entry.at)}`)}</span>${menu(entry)}</div>
         ${note ? `<p class="inv-prose">${esc(note)}</p>` : ""}
         ${rows.some(row => row.late) ? '<p class="inv-alert">这份预期是在录入实际数值之后写的，不能当作事前的判断。</p>' : ""}
@@ -193,9 +219,9 @@ globalThis.createInvestmentAnalysis = page => {
     return heading("计划与实际") + (!plan.length ? nothing("录入类别为「预测」的数值后，这里会和实际数值对照。") : `
       ${enterprise ? nothing(plan.some(row => row.approved) ? "标有「批准时」的计划取自最近一次通过的决议，之后改动预测不影响对照。" : "还没有通过的决议，暂时和当前的预测对照。") : ""}
       <div class="inv-scroll"><table><thead><tr><th>指标</th><th>期间</th><th>计划</th><th>实际</th><th>差异</th><th>说明</th></tr></thead><tbody>${plan.map((row, index) => {
-        const reason = page.record("variance", row.variance);
-        return `<tr><th scope="row">${esc(metricName(row.metric))}</th><td>${esc(page.periodName(row.period))}</td><td>${row.approved ? "批准时 " : ""}${esc(known(row.plan, row.metric))}</td>
-          <td>${esc(known(row.actual, row.metric))}</td><td>${esc(change(row.difference, row.metric))}</td>
+        const reason = page.record("variance", row.variance), own = planMetric(row);
+        return `<tr><th scope="row">${esc(own?.data.name ?? "指标")}</th><td>${esc(page.periodName(row.period))}</td><td>${row.approved ? "批准时 " : ""}${esc(known(row.plan, row.metric, own))}</td>
+          <td>${esc(known(row.actual, row.metric, own))}</td><td>${esc(change(row.difference, row.metric, own))}</td>
           <td class="inv-note">${reason ? esc(`${word("cause", reason.data.cause)}：${reason.data.reason}${reason.data.action ? "　措施：" + reason.data.action : ""}${reason.data.due ? "　期限 " + reason.data.due : ""}`) + menu(reason)
             : page.editable() && row.difference && row.difference.change !== "0" ? button("说明偏差", "inv-variance", String(index), "inv-small") : ""}</td></tr>`;
       }).join("")}</tbody></table></div>`);
@@ -244,12 +270,12 @@ globalThis.createInvestmentAnalysis = page => {
         : "材料：" + (step.materials ?? []).map(id => page.label("material:" + id)).join("、");
       return `<article class="inv-item"><div class="inv-line"><strong>${esc(question)}</strong>${chip(word("investigation", state), state === "paused")}${button("历史", "inv-history", page.key(entry), "inv-small")}</div>
         <p class="muted">${esc(`完成 ${done} / ${steps.length} 步 · 用时 ${Math.floor(elapsed / 60)} 分钟，最多 ${limits.minutes} 分钟 · 费用 $${cost}，最多 $${limits.cost} · ${model}`)}</p>
-        ${reason ? `<p class="inv-alert">已暂停：${esc(reason)}</p>` : ""}
+        ${reason ? `<p class="inv-alert">${state === "stopped" ? "已停止" : "已暂停"}：${esc(reason)}</p>` : ""}
         <details><summary>步骤</summary><ol class="inv-brief">${steps.map(step => `<li>${esc(step.question)}　<span class="muted">${esc([word("step", step.state), source(step), step.note].filter(Boolean).join(" · "))}</span></li>`).join("")}</ol></details>
         ${Object.entries(words.finding).map(([kind, name]) => {
           const group = found.filter(finding => finding.data.kind === kind);
           return group.length ? `<h3>${name}</h3><ul class="inv-brief">${group.map(finding => {
-            const { material, position, text, used } = finding.data, open = !material || page.readable(material);
+            const { material, position, text, used } = finding.data, open = !page.sealed(finding);
             return `<li>${open ? esc(text) : '<span class="muted">材料已撤回</span>'}${open && material ? ` ${button(page.label("material:" + material), "inv-finding", finding.id, "inv-link")}<span class="muted">${esc(page.positionText(position))}</span>` : ""}${used ? ' <span class="muted">已采用</span>' : ""}</li>`;
           }).join("")}</ul>` : "";
         }).join("")}
@@ -268,11 +294,16 @@ globalThis.createInvestmentAnalysis = page => {
   // Forms
 
   /** Saves one record. The id stays the same while the form is open, so a retry never makes a second one. */
-  function save(change) {
+  function save(change, conflict) {
     page.perform(async () => {
       await page.send("write", { id: page.project().id, changes: [change] });
       page.done("已保存。");
       await page.refresh();
+    }, async problem => {
+      if (problem.message !== "revision_conflict" || !conflict) return "";
+      await page.refresh();
+      const latest = page.versions(change.type, change.id).at(-1);
+      return latest ? conflict(latest) : "";
     });
   }
 
@@ -304,6 +335,7 @@ globalThis.createInvestmentAnalysis = page => {
     const id = entry?.id ?? page.newID("v"), { result: _, ...old } = entry?.data ?? { name: "", unit: "亿元", inputs: [], currency: page.project().info.data.subjects?.[0]?.currency };
     const enterprise = page.project().info.kind === "enterprise", options = page.current("option"), given = new Map(old.inputs.map(value => [value.key, value]));
     // Scenarios that point at recorded figures can't be written as text, so they stay as they are.
+    let base = entry?.rev ?? 0;
     const fixed = old.scenarios?.some(scenario => scenario.changes.some(value => value.observation));
     const start = { method: old.method ?? (enterprise ? "cashflow" : "dcf"), terminal: entry ? old.terminal ?? "" : "growth", years: Math.max(...old.inputs.map(value => Number(flow(value.key) ?? 0)), entry ? 1 : 5) };
     page.dialog(entry ? "修改估值" : "新建估值", `<div class="inv-inline"><label>方法${select("method", Object.entries(words.method), start.method)}</label>${line("name", "名称", old.name, "例如：封装产线", ' required maxlength="120"')}
@@ -349,7 +381,10 @@ globalThis.createInvestmentAnalysis = page => {
       }
       const numbers = name => input(name).split(/[\s,，、]+/).filter(Boolean);
       if (method !== "multiple" && (numbers("rows").length || numbers("columns").length)) data.sensitivity = { row: input("row"), rows: numbers("rows"), column: input("column"), columns: numbers("columns") };
-      save({ type: "calculation", id, base: entry?.rev ?? 0, data });
+      save({ type: "calculation", id, base, data }, latest => {
+        base = latest.rev;
+        return `${page.person(latest.author)} 在 ${page.moment(latest.at)} ${latest.data ? "保存了另一版" : "删除了它"}。再次保存会以你的内容为准，对方那一版仍留在历史里。`;
+      });
     });
     const layout = () => {
       const method = input("method"), years = Math.min(30, Math.max(0, Number(input("years")) || 0)), first = method === "dcf" ? 1 : 0;
@@ -407,7 +442,7 @@ globalThis.createInvestmentAnalysis = page => {
 
   /** Makes one project for each company of a pasted list, after showing what will be made. */
   function listForm() {
-    const made = new Map(), requests = new Map(), forced = new Set(), key = item => [item.name, item.code, item.market].join("|");
+    const made = new Map(), requests = new Map(), forced = new Set(), key = item => [item.name, item.code, item.market, item.currency].join("|");
     const same = item => (page.list() ?? []).find(known => known.state === "active" && (known.data.subjects ?? []).some(subject => item.code && subject.code
       ? subject.code.toUpperCase() === item.code.toUpperCase() && (!subject.market || !item.market || subject.market === item.market) : subject.name === item.name));
     const open = () => companies(field("companies").value).found.filter(item => !made.has(key(item)) && (!same(item) || forced.has(key(item))));

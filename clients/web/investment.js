@@ -298,6 +298,8 @@ globalThis.createInvestment = host => {
   const first = item => (project.history.get(key(item)) ?? [item])[0].seq;
   const material = id => source().materials.find(item => item.id === id);
   const readable = id => material(id) && !material(id).withdrawn && project.materials.find(item => item.id === id)?.readable !== false;
+  /** True when any version of a finding rests on something withdrawn. */
+  const sealed = finding => versions("finding", finding.id).some(item => item.data && [item.data.material, ...(item.data.materials ?? [])].some(id => id && !readable(id)));
   const evidenceFor = (type, id) => current("link").filter(link => link.data.target.type === type && link.data.target.id === id)
     .map(link => ({ link, evidence: record("evidence", link.data.evidence) })).filter(item => item.evidence);
   const editable = () => !past && project.info.access !== "read" && !project.info.readonly && project.info.state === "active";
@@ -321,7 +323,7 @@ globalThis.createInvestment = host => {
     if (type === "observation") return `${label("metric:" + data.metric)} ${periodName(data.period)}`;
     if (type === "evidence") return material(data.material)?.title ?? "证据";
     if (type === "variance") return `${label("metric:" + data.metric)} ${periodName(data.period)}的偏差`;
-    if (type === "finding" && data.material && !readable(data.material)) return "材料已撤回";
+    if (type === "finding" && sealed({ id })) return "材料已撤回";
     if (type === "link") return `${label("evidence:" + data.evidence)} → ${label(`${data.target.type}:${data.target.id}`)}`;
     return data.statement ?? data.text ?? data.name ?? data.question ?? data.title ?? data.reason ?? types[type];
   }
@@ -731,6 +733,9 @@ globalThis.createInvestment = host => {
     resume(message, id);
   }
 
+  /** The same fields in the same order, for comparing. */
+  const sorted = value => value && typeof value === "object" ? Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1) : value;
+
   function edit(type, item = null, preset = {}, title = "") {
     const start = item ? item.data : { ...starting(type), ...preset }, fields = forms[type], id = item?.id ?? newID(type[0]);
     let base = item?.rev ?? 0;
@@ -740,6 +745,8 @@ globalThis.createInvestment = host => {
     if (item && hides(item, "value")) delete kept.value;
     dialog(title || `${item ? "修改" : "新增"}${types[type]}`, `<div id="inv-conflict"></div>${fields.map(entry => control(entry, kept)).join("")}`, "保存", () => {
       const data = collect(type, kept, fields, item);
+      // A figure changed by hand no longer comes from the SEC.
+      if (type === "observation" && item && ["metric", "period", "value", "missing"].some(name => JSON.stringify(sorted(data[name])) !== JSON.stringify(sorted(item.data[name])))) delete data.feed;
       perform(async () => {
         await send("write", { id: project.id, changes: [{ type, id, base, data }] });
         done("已保存。");
@@ -790,7 +797,7 @@ globalThis.createInvestment = host => {
 
   // A figure that rests only on withdrawn materials stays hidden in every version.
   const hides = (item, name) => item.type === "observation" && name === "value" && locked(item)
-    || item.type === "finding" && name === "text" && item.data?.material && !readable(item.data.material);
+    || item.type === "finding" && name === "text" && sealed(item);
 
   function describe(type, name, value, data) {
     const special = value === undefined || value === null ? null : analysis.describe(type, name, value, data);
@@ -962,8 +969,9 @@ globalThis.createInvestment = host => {
       for (const name of ["topic", "question", "cycle"]) if (input(name)) next[name] = input(name); else delete next[name];
       const target = Object.fromEntries([["name", "subject"], ["market", "market"], ["code", "code"], ["class", "class"], ["currency", "currency"]]
         .map(([name, control]) => [name, input(control)]).filter(([, value]) => value));
-      // The number of the company at the SEC is chosen on the Mac and stays as long as the company does.
-      if (subject.cik && target.name) target.cik = subject.cik;
+      // The number of the company at the SEC is chosen on the Mac and stays as long as the company does. Without a code the name says which one that is.
+      const same = subject.code || target.code ? (subject.code ?? "").toUpperCase() === (target.code ?? "").toUpperCase() : subject.name === target.name;
+      if (subject.cik && target.name && same) target.cik = subject.cik;
       if (settings) {
         const secrets = [...new Set(input("secrets").split("\n").map(item => item.trim()).filter(Boolean))];
         if (field("external").checked) next.external = true; else delete next.external;
@@ -1266,7 +1274,7 @@ globalThis.createInvestment = host => {
     const items = name ? versions(...split(name)) : [...project.history.values()].flat().filter(item => item.type !== "link").sort((a, b) => a.seq - b.seq).slice(-200);
     modal(name ? "修改历史" : "项目修改历史", `<p class="muted">${name ? esc(label(name)) : `最近 ${items.length} 次修改。`}每一版都保留，不会被覆盖。</p>${items.toReversed().map(item => {
       const before = versions(item.type, item.id).findLast(old => old.rev < item.rev);
-      const names = [...new Set([...Object.keys(before?.data ?? {}), ...Object.keys(item.data ?? {})])].filter(field => !["snapshot", "result"].includes(field) && JSON.stringify(before?.data?.[field]) !== JSON.stringify(item.data?.[field]));
+      const names = [...new Set([...Object.keys(before?.data ?? {}), ...Object.keys(item.data ?? {})])].filter(field => !["snapshot", "result", "device", "lease"].includes(field) && JSON.stringify(before?.data?.[field]) !== JSON.stringify(item.data?.[field]));
       const lines = !item.data ? ["已删除"] : item.type === "signal" ? [word("standing", item.data.standing)] : names.map(field => {
         const title = forms[item.type]?.find(entry => entry[0] === field)?.[1] || fieldNames[field] || field;
         if (hides(item, field)) return `${title}：材料已撤回`;
@@ -1481,7 +1489,7 @@ globalThis.createInvestment = host => {
 
   const analysis = globalThis.createInvestmentAnalysis({
     $, esc, button, select, control, field, input, heading, nothing, chip, menu, add, word, words, types, fieldNames, reasons, forms, requiredChoices,
-    newID, record, current, amount, figure, label, key, editable, periodName, positionText, moment, evidenceList, readable, locked, perform, send, post, done,
+    newID, record, current, versions, sealed, person, amount, figure, label, key, editable, periodName, positionText, moment, evidenceList, readable, locked, perform, send, post, done,
     refresh, dialog, notify, collect, edit, showMaterial, coreQuestions, loadList, link: host.link, offline: host.offline, project: () => project, past: () => past, list: () => list
   });
 

@@ -3197,7 +3197,9 @@ const analysisRecords = [
   entry("investigation", "i1", { question: "毛利率能回升吗？", state: "paused", reason: "已达到时间上限。", model: "模型", round: 1, elapsed: 130, cost: "0.02", limits: { rounds: 2, minutes: 20, cost: "0.5" },
     steps: [{ key: "s1", question: "看原文", kind: "filing", query: "https://data.sec.gov/submissions/CIK0000320193.json#10-K", round: 1, state: "done" }] }),
   entry("finding", "n1", { investigation: "i1", step: "s1", kind: "fact", text: "毛利率 38.66%", material: "m1", position: { section: "body", paragraph: 0 } }),
-  entry("finding", "n2", { investigation: "i1", step: "s1", kind: "unknown", text: "降价幅度未披露" })
+  entry("finding", "n2", { investigation: "i1", step: "s1", kind: "unknown", text: "降价幅度未披露" }),
+  // Rests on the withdrawn material without quoting it.
+  entry("finding", "n3", { investigation: "i1", step: "s1", kind: "inference", text: "推断 38.66 会回升", materials: ["m1"] })
 ];
 const analysisProject = (more = {}) => ({ ...sampleProject(analysisRecords),
   materials: [{ id: "m1", owner: "m1", title: "年报", kind: "document", withdrawn: 1, readable: false, added: 1797926400, model: "none", export: false, published: "", origin: "" }],
@@ -3219,7 +3221,7 @@ test("研究分析：对照、计划、估值和调查按服务的结果显示�
   await app.click("inv-tab", "metrics");
   const text = content(app);
   assert.match(text, /第三季度<b>财报<\/b>/);
-  assert.match(text, /39 到 41 ?实际低于指引/);
+  assert.match(text, /39 到 41% ?实际低于指引/);
   assert.match(text, /公司后来更新为 41\.5%/);
   assert.match(text, /−2 个百分点/);
   assert.match(text, /批准时 40%/);
@@ -3271,6 +3273,17 @@ test("研究分析：估值只发送填写的内容，情景写错时指出是�
     inputs: [{ key: "flow-1", value: "10" }, { key: "rate", value: "10" }, { key: "growth", value: "2" }],
     scenarios: [{ name: "审慎", changes: [{ key: "scale", value: "85" }, { key: "rate", value: "12" }] }],
     sensitivity: { row: "rate", rows: ["8", "10"], column: "scale", columns: ["80", "100"] } });
+  // Someone else saved another version. It is named, and the next attempt builds on it.
+  let taken = true;
+  const other = await analysisPage(op => op === "investment_write" ? taken ? (taken = false, { status: 409, body: { error: "revision_conflict", records: ["calculation:v1"] } }) : { id: "p1", rev: 4, records: [], signals: [] }
+    : op === "investment_get" && !taken ? analysisProject({ records: [...analysisRecords, { ...analysisRecords.find(item => item.id === "v1"), rev: 2, seq: 6 }] }) : null);
+  await other.click("inv-open", "p1");
+  await other.click("inv-tab", "metrics");
+  await other.click("inv-edit", "calculation:v1");
+  await other.fire(other.$("inv-form"), "submit");
+  assert.match(other.$("dialog").textContent, /保存了另一版/);
+  await other.fire(other.$("inv-form"), "submit");
+  assert.deepEqual(other.calls.filter(call => call.operation === "investment_write").map(call => call.body.changes[0].base), [1, 2]);
   await app.click("inv-recalculate", "v2");
   assert.equal(app.calls.filter(call => call.operation === "investment_write").at(-1).body.changes[0].data.result, undefined);
 });
@@ -3293,6 +3306,15 @@ test("研究分析：财报预期、偏差说明和承诺的表单", async () =>
   box("reason").value = "产能爬坡慢";
   await app.fire(app.$("inv-form"), "submit");
   assert.deepEqual(last().data, { cause: "execution", owner: "m1", metric: "gm", period: quarter, reason: "产能爬坡慢" });
+  // A figure from the SEC that is changed by hand is no longer the SEC's. A note changes nothing about that.
+  await app.click("inv-edit", "observation:o1");
+  box("note").value = "已核对";
+  await app.fire(app.$("inv-form"), "submit");
+  assert.equal(last().data.feed.form, "10-Q");
+  await app.click("inv-edit", "observation:o1");
+  box("value").value = "39"; box("correction").value = "录错";
+  await app.fire(app.$("inv-form"), "submit");
+  assert.equal(last().data.feed, undefined);
   await app.click("inv-new", "promise|");
   box("topic").value = "产能"; box("statement").value = "明年二月投产";
   await app.fire(app.$("inv-form"), "submit");
@@ -3312,10 +3334,11 @@ test("研究分析：批量建项目跳过已有的，中断后不重复建立",
   await app.click("inv-batch");
   const list = app.document.querySelector('#inv-form [name="companies"]');
   for (const name of ["metrics", "questions"]) app.document.querySelector(`#inv-form [name="${name}"]`).checked = true;
-  list.value = "名称,代码,市场\n云川，688000，A股\nAlpha\tALP\t美股\n海成,00001,港股";
+  list.value = "名称,代码,市场\n云川，688000，A股\nAlpha\tALP\t美股\n海成,00001,港股\nMeta, Inc.,META,美股\n云川，688000，A股";
   await app.fire(list, "input");
   assert.match(app.$("inv-preview").textContent, /将建立 2 个项目/);
   assert.match(app.$("inv-preview").textContent, /已有项目「海成」/);
+  assert.match(app.$("inv-preview").textContent, /第 5 行的币种不是三个字母/);
   await app.fire(app.$("inv-form"), "submit");
   assert.match(app.$("dialog").textContent, /已建立 1 个/);
   await app.fire(app.$("inv-form"), "submit");
@@ -3339,6 +3362,11 @@ test("研究分析：编辑项目信息时保留 SEC 公司编号，常用指标
   await app.fire(app.$("inv-form"), "submit");
   const { data } = app.calls.find(call => call.operation === "investment_project_save").body;
   assert.deepEqual(data, { name: "封装产线", timezone: "Asia/Shanghai", subjects: [{ name: "Example", cik: "0000320193" }], external: true, secrets: ["星云计划"] });
+  // Another company has another number.
+  await app.click("inv-info");
+  app.document.querySelector('#inv-form [name="subject"]').value = "Another";
+  await app.fire(app.$("inv-form"), "submit");
+  assert.deepEqual(app.calls.filter(call => call.operation === "investment_project_save").at(-1).body.data.subjects, [{ name: "Another" }]);
   const contract = JSON.parse(fs.readFileSync(path.join(__dirname, "../../contracts/schemas/investment/starters.json"), "utf8"));
   const source = /const starters = (\[[\s\S]*?\]);/.exec(research)[1];
   assert.deepEqual(JSON.parse(JSON.stringify(vm.runInNewContext(source))), contract.metrics);
