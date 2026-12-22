@@ -357,6 +357,10 @@ struct InvestmentStoreTests {
             .init("finding", "n3", ["investigation": "i1", "step": "s1", "kind": "unknown", "text": "公告没有说明降价幅度。"]),
             .init("finding", "n4", ["investigation": "i1", "step": "s1", "kind": "next", "text": "向公司询问新合同的价格。"])
         ])
+        // A synthetic answer stands for today's check, so opening the pages never reaches the SEC.
+        let answer = #"{"filings":{"recent":{"accessionNumber":["0000320193-26-000002"],"filingDate":["2026-10-30"],"reportDate":["2026-09-26"],"form":["10-K"],"primaryDocument":["a.htm"]}}}"#
+        await f.store.checkFilings(id, sec: InvestmentSEC { _ in (Data(answer.utf8), 200) })
+        #expect(try f.store.newFiling(#require(f.store.entry(id))) == "公司在 2026-10-30 向 SEC 申报了新的 10-K。")
         for choice in AppPalette.allCases {
             PaletteSelection.app.value = choice
             for dark in [false, true] {
