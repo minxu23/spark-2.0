@@ -66,22 +66,27 @@ def timestamp(value):
         return None
 
 
+def header_item(header):
+    """Identify an article from its explicit source line. A mention in a paragraph isn't evidence."""
+    if header.startswith("---\n"):
+        header = header[4:].partition("\n---")[0]
+    else:
+        header = header.split("\n", 1)[0]
+    match = re.search(r'''(?im)^(?:链接|原文链接|url|source_url|link)[:：]\s*["']?(https?://[^\s"'<>]+)''', header)
+    if match:
+        try:
+            return identity(address({"url": match[1].split("#")[0]}))[0]
+        except Problem:
+            pass
+    return ""
+
+
 def library(c, owner):
-    # Only explicit source metadata is evidence. A mention in a paragraph isn't.
     found = {}
     for row in c.execute("SELECT id,substr(body,1,4096) AS header FROM docs WHERE owner=?", (owner,)):
-        header = row["header"]
-        if header.startswith("---\n"):
-            header = header[4:].partition("\n---")[0]
-        else:
-            header = header.split("\n", 1)[0]
-        match = re.search(r'''(?im)^(?:链接|原文链接|url|source_url|link)[:：]\s*["']?(https?://[^\s"'<>]+)''', header)
-        if match:
-            try:
-                url = address({"url": match[1].split("#")[0]})
-                found[identity(url)[0]] = row["id"]
-            except Problem:
-                continue
+        key = header_item(row["header"])
+        if key:
+            found[key] = row["id"]
     return found
 
 

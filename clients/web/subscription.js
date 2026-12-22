@@ -1473,6 +1473,7 @@ async function loadReader(reader) {
     reader.marks = response.marks;
     renderReader(reader);
     loadPersonal(reader);
+    loadPublicMarks(reader);
   } catch (error) {
     if (reading === reader && $("dialog").open) failReader(reader, error);
   }
@@ -1521,13 +1522,15 @@ function renderReader(reader, focusAction) {
     return `<div class="reader-paragraph" id="reader-p-${index}" data-paragraph="${index}">
       <p class="reader-text${mark ? " underlined" : ""}">${esc(text)}</p>
       ${mark?.note && !editingHere ? `<p class="reader-note">${esc(mark.note)}</p>` : ""}
+      <div class="public-beside" data-beside="${index}"></div>
       <details class="paragraph-menu" name="paragraph-actions"${editingHere || draft || focusAction?.[1] === index ? " open" : ""}>
       <summary aria-label="第 ${index + 1} 段操作" title="划线、批注或设为进度">···</summary>
       <div class="actions reader-tools" role="group" aria-label="第 ${index + 1} 段">
         <button type="button" data-action="reader-pick" data-value="${index}" aria-pressed="${pickIndex(reader,index) >= 0}">${pickIndex(reader,index) >= 0 ? "移出复盘" : "加入复盘"}</button>
         ${button("设为进度", "reader-position", index)}
         ${button(mark?.note ? "移除标记" : mark ? "移除划线" : "划线", "reader-mark", index)}
-        ${mark?.note && !editingHere && !draft && canPublic() && data.owner === capabilities.member ? button("公开这条批注", "compose-note", index) : ""}
+        ${mark && !editingHere && !draft && canPublic() && data.owner === capabilities.member &&
+          (mark.note || (capabilities.publicMarks === true && section === "body")) ? button(mark.note ? "公开这条批注" : "公开这条划线", "compose-note", index) : ""}
         ${!editingHere ? button(draft ? "继续批注" : mark?.note ? "编辑批注" : "批注", "reader-note", index) : ""}
       </div></details>
       ${editingHere ? `<form id="reader-note-form">
@@ -1539,11 +1542,13 @@ function renderReader(reader, focusAction) {
   modal(data.title || readingKind(kind), `<div class="reader-shell">
     ${original}${tabs}<p id="reader-progress" class="muted"></p>
     <div id="reader-personal"></div>
+    <div id="reader-public"></div>
     ${reader.draft.copies.length ? draftCopies(reader) : ""}
     <div id="reader-scroll" tabindex="0" role="region" aria-label="${sectionName(kind, section)}">
       ${content || '<p class="empty muted">暂无可阅读内容。</p>'}
     </div></div>`, button("返回列表", "close"));
   renderPersonal(reader);
+  renderPublicMarks(reader);
   if (reader.draft.copies.length) fillDraftCopies(reader);
   if (editing !== null) {
     $("reader-note").value = reader.draft.edits.get(markKey(section, editing))?.note ?? marked.get(editing)?.note ?? "";
@@ -1602,7 +1607,9 @@ async function saveReading(reader) {
     if (reading !== reader) return;
     if (!hasVersion(version)) throw new APIError(502, "阅读状态格式不匹配");
     advanceDraftVersion(reader, payload, version);
+    const marked = marks !== data.marks;
     Object.assign(data, { version, marks });
+    if (marked && reader.public?.counting && !reader.returning) loadPublicMarks(reader);
     reader.savedSection = section;
     reader.savedParagraph = paragraph;
   } catch (error) {
@@ -1765,9 +1772,29 @@ let square = null;
 // An unpublished draft outlives its dialog. It is cleared with the session.
 let composer = null;
 let nickname = "";
+// Pictures opened in the square, by publication. The browser frees them only when the address is revoked.
+const pictures = new Map();
+
+function clearPictures() {
+  for (const url of [...pictures.values()].flat()) URL.revokeObjectURL(url);
+  pictures.clear();
+}
+
+function dropComposer() {
+  for (const url of composer?.previews?.values() ?? []) if (url) URL.revokeObjectURL(url);
+  composer = null;
+}
+
+async function readPicture(request) {
+  const { type, data } = await post("publication_picture", request);
+  if (!["image/jpeg", "image/png", "image/webp"].includes(type) || typeof data !== "string") throw new APIError(502, "图片格式不匹配");
+  return URL.createObjectURL(new Blob([Uint8Array.from(atob(data), char => char.charCodeAt(0))], { type }));
+}
 
 function clearPublic() {
-  directory = square = composer = null;
+  directory = square = null;
+  dropComposer();
+  clearPictures();
   nickname = "";
   if (publicViews.has(view)) view = "inbox";
   if ($("dialog").querySelector("[data-public]")) $("dialog").close();
@@ -1804,6 +1831,7 @@ async function readPublications(more = false) {
 }
 
 function loadPublicView() {
+  clearPictures();
   if (view !== "public" && square?.view !== view) square = null;
   const work = run(() => view === "public" ? readDirectory() : readPublications());
   render();
@@ -1866,6 +1894,9 @@ function renderPublications() {
       <p class="muted">${esc(label)} · ${esc(item.nickname)} · ${esc(date(item.created))}${item.withdrawn ? ` · 已撤回 ${esc(date(item.withdrawn))}` : ""}${
         item.hidden ? " · 已被管理员下架" : ""}${legacy ? " · Spark 1.0 历史快照，仅本人可见" : ""}</p>
       ${externalLink(item.url, "查看原文（新标签页）")}
+      ${pictures.has(item.id) ? `<div class="public-pictures">${pictures.get(item.id).map((url, index) =>
+        `<img src="${esc(url)}" alt="公开图片 ${index + 1}">`).join("")}</div>` :
+        item.pictures > 0 ? `<div class="actions">${button(`查看 ${Number(item.pictures)} 张图片`, "square-pictures", item.id)}</div>` : ""}
       ${item.text.length > 400 ? `<details><summary>${esc(item.text.slice(0, 160))}…</summary>${text}</details>` : text}
       <div class="actions">${mine && !legacy && !item.withdrawn ? button("撤回", "square-withdraw", item.id) : ""}
       ${!mine && canAdminister() ? button(page.hidden ? "恢复显示" : "下架", "square-hide", item.id) : ""}</div></article>`;
@@ -1969,16 +2000,87 @@ function prepareClip(id) {
       return notify(prepareErrors[error.message], true);
     }
     compose({ kind: "clip", title: draft.title, text: draft.text, url: draft.url, source: { id, rev: draft.rev },
-      notes: draft.notes, images: draft.images, localPaths: draft.localPaths });
+      notes: draft.notes, images: draft.images, localPaths: draft.localPaths,
+      available: capabilities.publicationPictures === true && Array.isArray(draft.pictures) ? draft.pictures : [] });
   });
+}
+
+const canSeePublicMarks = reader => canPublic() && capabilities.publicMarks === true && reader.data?.owner === capabilities.member;
+
+async function loadPublicMarks(reader) {
+  if (!canSeePublicMarks(reader)) return;
+  const ticket = reader.publicTicket = {};
+  let marks = null;
+  try {
+    marks = await post("public_marks", { kind: reader.kind, id: reader.id });
+    if (typeof marks.listed !== "boolean" || !Array.isArray(marks.counts) || !Array.isArray(marks.notes)) throw new APIError(502, "公开划线格式不匹配");
+  } catch (error) {
+    marks = { failed: true };
+  }
+  if (reading !== reader || reader.publicTicket !== ticket || !reader.data) return;
+  reader.public = marks;
+  renderPublicMarks(reader);
+}
+
+function publicNote(note) {
+  // The quoted paragraph is already on screen.
+  const text = note.paragraph === null ? note.text : note.text.replace(/^(?:> ?.*(?:\n|$))+/, "").trim();
+  return `<div class="public-note"><p>${esc(text || "划线")}</p><small>${esc(note.nickname)}${note.mine ? "（我）" : ""} · ${esc(date(note.created))}</small></div>`;
+}
+
+function renderPublicMarks(reader) {
+  const box = $("reader-public");
+  const state = reader.public;
+  if (!box || !state || !canSeePublicMarks(reader)) return;
+  if (state.failed) {
+    box.innerHTML = `<p class="muted">公开划线暂时读取失败。${button("重试", "reader-public-reload")}</p>`;
+    return;
+  }
+  if (!state.listed) { box.innerHTML = ""; return; }
+  const open = box.querySelector("details")?.open;
+  const loose = state.notes.filter(note => note.paragraph === null);
+  box.innerHTML = `<details class="public-counting"${open ? " open" : ""}><summary>公开划线 · ${state.counting ? "我已参与人数统计" : "我未参与人数统计"}</summary>
+    <p>${state.counting ? "这篇文章里我划线或批注的段落会计入「几人划过」。退出后立即删除我的计数，私人划线保留。" :
+      "参与后，我在这篇文章正文里划线或批注的段落会计入「几人划过」，以后的修改也会同步。其他成员只看到人数，看不到是谁，也看不到批注内容。成员很少时，别人可能猜到是谁。"}</p>
+    <div class="actions">${button(state.counting ? "退出这篇的人数统计" : "参与这篇的人数统计", "reader-public-count", state.counting ? "off" : "on")}</div></details>
+    ${loose.length ? `<details><summary>未能对应到段落的公开批注 · ${loose.length}</summary>${loose.map(publicNote).join("")}</details>` : ""}`;
+  const counts = new Map(state.counts.map(row => [row.paragraph, row.count]));
+  for (const slot of $("dialog").querySelectorAll("[data-beside]")) {
+    const index = Number(slot.dataset.beside);
+    const notes = reader.section === "body" ? state.notes.filter(note => note.paragraph === index) : [];
+    const count = reader.section === "body" ? counts.get(index) : 0;
+    slot.innerHTML = (count ? `<p class="public-count">${Number(count)} 人划过</p>` : "") +
+      (notes.length ? `<details><summary>公开批注 · ${notes.length}</summary>${notes.map(publicNote).join("")}</details>` : "");
+  }
+}
+
+async function changeCounting(reader, count) {
+  if (!canSeePublicMarks(reader) || reader.countingBusy) return;
+  reader.countingBusy = true;
+  const ticket = reader.publicTicket = {};
+  try {
+    const marks = await post("public_count", { kind: reader.kind, id: reader.id, count });
+    if (reading !== reader || reader.publicTicket !== ticket || !reader.data) return;
+    reader.public = marks;
+    renderPublicMarks(reader);
+    notify(count ? "已参与这篇的人数统计。" : "已退出，我的计数已删除。");
+  } catch (error) {
+    if (reading !== reader) return;
+    notify(`人数统计设置没有确认：${errorText(error)}`, true);
+    loadPublicMarks(reader);
+  } finally {
+    reader.countingBusy = false;
+  }
 }
 
 function publishNote(reader, index) {
   const mark = reader.marks.find(entry => entry.section === reader.section && entry.paragraph === index);
-  if (!mark?.note || !canPublic() || reader.data.owner !== capabilities.member) return;
+  if (!mark || !canPublic() || reader.data.owner !== capabilities.member) return;
   if (reader.saving || reader.marks !== reader.data.marks || reader.draft.edits.size) {
-    return notify("批注还没有保存，请稍后再公开。", true);
+    return notify("划线或批注还没有保存，请稍后再公开。", true);
   }
+  if (capabilities.publicMarks === true && reader.section === "body") return publishBeside(reader, index, mark.note);
+  if (!mark.note) return;
   const quote = reader.sections[reader.section][index].split("\n").map(row => "> " + row).join("\n");
   const url = /^(?:链接|原文链接)[:：]\s*(https:\/\/[^\s#]+)/.exec(reader.data.body ?? "")?.[1] ?? "";
   const { title } = reader.data;
@@ -1987,23 +2089,94 @@ function publishNote(reader, index) {
   compose({ kind: "annotation", title: [...title].slice(0, 256).join(""), text: quote + "\n\n" + mark.note, url });
 }
 
+// The service returns the paragraph without inline private notes and says whether others read the same article.
+function publishBeside(reader, index, note) {
+  return run(async () => {
+    const anchor = { kind: reader.kind, id: reader.id, rev: reader.data.rev, paragraph: index };
+    let draft;
+    try {
+      draft = await post("publication_prepare", { anchor });
+    } catch (error) {
+      if (error.message === "private_notes_unresolved") return notify("这一段里有无法可靠分离的私人批注，没有生成公开内容。", true);
+      if (error.message === "revision_conflict") return notify("原文已更新，请重新打开后再公开。", true);
+      throw error;
+    }
+    if (reading !== reader || !$("dialog").open) return;
+    stopReading();
+    const quote = draft.quote.split("\n").map(row => "> " + row).join("\n");
+    compose({ kind: "annotation", title: draft.title, text: note ? quote + "\n\n" + note : quote, url: draft.url,
+      ...(draft.listed ? { anchor } : {}) });
+  });
+}
+
+async function loadPreviews(draft) {
+  for (const { name } of draft.available) {
+    if (draft.previews.has(name)) continue;
+    draft.previews.set(name, "");
+    let url = "";
+    try {
+      url = await readPicture({ document: draft.source.id, rev: draft.source.rev, name });
+    } catch {
+      // Without a preview the picture cannot be chosen.
+    }
+    if (composer !== draft) return url && URL.revokeObjectURL(url);
+    draft.previews.set(name, url || null);
+    showPreviews();
+  }
+}
+
+function showPreviews() {
+  for (const label of $("dialog").querySelectorAll("[data-picture]")) {
+    const { name } = composer.available[label.dataset.picture];
+    const url = composer.previews.get(name);
+    label.querySelector("input").disabled = !url;
+    label.querySelector("span").textContent = url === null ? `${name}（无法处理，不能公开）` : url ? name : `${name}（正在处理）`;
+    if (url) {
+      const image = label.querySelector("img");
+      if (image.getAttribute("src") !== url) image.src = url;
+      image.hidden = false;
+    }
+  }
+}
+
+const picked = () => composer.available.map(({ name }) => name).filter(name => composer.picked.has(name));
+
 function compose(fields) {
   if (composer && fields && !window.confirm("已有一条未发布的草稿，要用新内容替换吗？")) fields = null;
-  if (fields || !composer) composer = { kind: "annotation", title: "", text: "", url: "", nickname, request: crypto.randomUUID(),
+  if (fields) dropComposer();
+  if (!composer) composer = { available: [], picked: new Set(), previews: new Map(), kind: "annotation", title: "", text: "", url: "", nickname, request: crypto.randomUUID(),
     attempted: false, ...fields };
   if (composer.attempted) return previewPublication();
-  const { kind, source, notes, images, localPaths } = composer;
+  const { kind, source, notes, images, localPaths, available, anchor } = composer;
   publicForm(kind === "clip" ? "推荐剪藏到广场" : "公开一条内容", "compose-form", `
-    ${source ? `<p>已去掉 ${notes} 处私人批注或划线标记，${images} 张图片不随正文公开。请通读正文，确认没有其他私人内容。</p>` : ""}
+    ${source ? `<p>已去掉 ${notes} 处私人批注或划线标记，正文里的 ${images} 处图片引用也已去掉。请通读正文，确认没有其他私人内容。</p>` : ""}
     ${localPaths ? '<p class="error">正文里有像本机文件路径的文字，请检查后再公开。</p>' : ""}
     <label>标题<input name="title" maxlength="256" required></label>
     <label>公开昵称<input name="nickname" maxlength="64" required></label>
     <label>原文链接（可不填）<input name="url" type="url" placeholder="https://" maxlength="2048"></label>
     <label>正文<textarea name="text" rows="10" required></textarea></label>
+    ${anchor ? "<p>其他成员读到同一篇文章时，这条内容也会显示在这一段旁边。</p>" : ""}
+    ${available.length ? `<fieldset class="public-pick"><legend>随正文公开的图片（默认不公开，最多 9 张）</legend>
+      <p class="muted">拍摄地点、设备等附带信息会去掉。画面里的人脸、文字和地点不会处理，请逐张确认。</p>
+      ${available.map(({ name }, index) => `<label data-picture="${index}"><input type="checkbox" name="picture" value="${index}" disabled${
+        composer.picked.has(name) ? " checked" : ""}><img alt="" hidden><span></span></label>`).join("")}</fieldset>` : ""}
     <label class="automation-choice"><input type="checkbox" name="rights" required> 我有权公开这些内容</label>`, "预览");
   const form = $("compose-form");
   const keys = ["title", "nickname", "url", "text"];
   for (const key of keys) form.querySelector(`[name="${key}"]`).value = composer[key];
+  if (available.length) {
+    showPreviews();
+    loadPreviews(composer);
+    form.addEventListener("change", event => {
+      if (!composer || event.target.name !== "picture") return;
+      const { name } = composer.available[event.target.value];
+      if (event.target.checked && composer.picked.size >= 9) {
+        event.target.checked = false;
+        return notify("最多公开 9 张图片。", true);
+      }
+      composer.picked[event.target.checked ? "add" : "delete"](name);
+    });
+  }
   form.addEventListener("input", event => { if (composer && keys.includes(event.target.name)) composer[event.target.name] = event.target.value; });
   form.addEventListener("submit", event => {
     event.preventDefault();
@@ -2018,12 +2191,16 @@ function compose(fields) {
 }
 
 function previewPublication() {
-  const { kind, title, text, url, attempted } = composer;
+  const { kind, title, text, url, attempted, anchor, previews } = composer;
+  const names = picked();
   modal("确认公开内容", `<div data-public><dl class="execution-facts">
     <div><dt>受众</dt><dd>这台 Cloud 的所有成员</dd></div><div><dt>署名</dt><dd>${esc(composer.nickname)}</dd></div>
-    <div><dt>类型</dt><dd>${kind === "clip" ? "剪藏" : "批注"}，不含图片和附件</dd></div>
+    <div><dt>类型</dt><dd>${kind === "clip" ? "剪藏" : "批注"}，${names.length ? `含下面 ${names.length} 张图片，不含其他附件` : "不含图片和附件"}</dd></div>
+    ${anchor ? "<div><dt>位置</dt><dd>广场，以及同一篇文章的这一段旁边</dd></div>" : ""}
     ${url.trim() ? `<div><dt>原文</dt><dd>${esc(url.trim())}</dd></div>` : ""}</dl>
     <h3>${esc(title)}</h3><pre tabindex="0">${esc(text)}</pre>
+    ${names.length ? `<div class="public-pictures">${names.map((name, index) =>
+      `<img src="${esc(previews.get(name))}" alt="将公开的图片 ${index + 1}">`).join("")}</div>` : ""}
     ${attempted ? '<p class="error">上次发布没有收到结果。再次确认会按原内容核对，不会重复发布。</p>' : ""}</div>`,
     button("稍后处理", "close") + (attempted ? "" : button("返回编辑", "compose-edit")) + button("确认公开", "compose-publish", "", "primary"));
 }
@@ -2031,12 +2208,14 @@ function previewPublication() {
 function publish() {
   if (!composer) return;
   const draft = composer;
-  const { request, kind, title, text, source } = draft;
+  const { request, kind, title, text, source, anchor } = draft;
+  const names = picked();
   const url = draft.url.trim();
   return run(async () => {
     try {
       const receipt = await post("publication_publish", { request, kind, title: title.trim(), text, nickname: draft.nickname.trim(),
-        confirm: true, ...(url ? { url } : {}), ...(source ? { source } : {}) });
+        confirm: true, ...(url ? { url } : {}), ...(source ? { source } : {}),
+        ...(names.length ? { pictures: names } : {}), ...(anchor ? { anchor } : {}) });
       if (typeof receipt.id !== "string") throw new APIError(502, "发布回执格式不匹配");
     } catch (error) {
       if (connectionFailure(error)) {
@@ -2046,13 +2225,17 @@ function publish() {
       if (["revision_conflict", "not_found"].includes(error.message)) {
         // The confirmed preview no longer matches the private document.
         delete draft.source;
+        delete draft.anchor;
+        draft.available = [];
+        draft.picked.clear();
         previewPublication();
-        return notify("原文在预览后有修改或已归档，没有发布。请核对正文，再次确认会按上面的内容公开。", true);
+        return notify(`原文在预览后有修改或已归档，没有发布。${names.length ? "图片已移除。" : ""}${
+          anchor ? "这条内容只会显示在广场。" : ""}请核对正文，再次确认会按上面的内容公开。`, true);
       }
       throw error;
     }
     nickname = draft.nickname.trim();
-    composer = null;
+    dropComposer();
     $("dialog").close();
     setView("published");
     square = null;
@@ -2106,6 +2289,22 @@ function publicAction(action, value) {
       break;
     case "square-more": run(() => readPublications(true)); break;
     case "square-hidden": square = { view, hidden: !square?.hidden, items: [], next: null }; loadPublicView(); break;
+    case "square-pictures": {
+      const page = square, count = square?.items.find(item => item.id === value)?.pictures;
+      if (!Number.isSafeInteger(count) || count > 100) break;
+      run(async () => {
+        const urls = [];
+        try {
+          for (let position = 0; position < count; position++) urls.push(await readPicture({ id: value, position }));
+        } catch (error) {
+          urls.forEach(url => URL.revokeObjectURL(url));
+          throw error;
+        }
+        if (square !== page || pictures.has(value)) return urls.forEach(url => URL.revokeObjectURL(url));
+        pictures.set(value, urls);
+      });
+      break;
+    }
     case "square-withdraw":
       confirmPublic("撤回这条公开内容？", "广场将不再显示。别人已保存的副本无法收回。原文不受影响。", "确认撤回", "square-withdraw-confirm", value); break;
     case "square-withdraw-confirm": changePublication("publication_withdraw", { id: value }, "已撤回。"); break;
@@ -2119,7 +2318,7 @@ function publicAction(action, value) {
     case "compose-new": compose({}); break;
     case "compose-resume": case "compose-edit": compose(); break;
     case "compose-discard":
-      if (window.confirm(composer?.attempted ? "上次发布可能已成功，请先在「我公开的」核对。仍要放弃草稿？" : "放弃这条草稿？")) { composer = null; render(); }
+      if (window.confirm(composer?.attempted ? "上次发布可能已成功，请先在「我公开的」核对。仍要放弃草稿？" : "放弃这条草稿？")) { dropComposer(); render(); }
       break;
     case "compose-publish": publish(); break;
     case "compose-note": if (reading?.data && !reading.returning) publishNote(reading, Number(value)); break;
@@ -3317,6 +3516,8 @@ document.addEventListener("click", event => {
     }
     case "reader-personal-reload": if (reading && !reading.personal?.busy) loadPersonal(reading); return;
     case "reader-reload": if (reading) loadReader(reading); return;
+    case "reader-public-reload": if (reading) loadPublicMarks(reading); return;
+    case "reader-public-count": if (reading) changeCounting(reading, value === "on"); return;
     case "reader-retry-save": retryReadingSave(reading); return;
     case "reader-clear-copies":
       if (reading?.data && window.confirm("清除保留的未发送记录？")) {

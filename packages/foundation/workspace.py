@@ -131,9 +131,10 @@ class Workspace:
                 c.execute("INSERT INTO members VALUES('owner','owner',?,0,1)",(fingerprint(owner),))
             require(c.execute("SELECT 1 FROM space WHERE mode=?",(mode,)).fetchone(),409,"workspace_mismatch")
             if self.mode == "cloud":
-                from . import public_sources, publications
+                from . import public_marks, public_sources, publications
                 publications.initialize(c)
                 public_sources.initialize(c)
+                public_marks.initialize(c)
             devices.initialize(c)
             self.record_guest_expirations(c, int(time.time()))
 
@@ -298,7 +299,7 @@ class Workspace:
         if state != "active":
             require(eligible and (op == "capabilities" or
                     (state == "pending" and op == "account_delete_cancel")), 403, "account_" + state)
-        from . import public_sources, publications
+        from . import public_marks, public_sources, publications
         can_publish = state == "active" and self.mode == "cloud" and role in ("owner", "member") and not paired
         if op in publications.OPERATIONS:
             require(can_publish, 403, "access_denied")
@@ -306,6 +307,9 @@ class Workspace:
         if op in public_sources.OPERATIONS:
             require(can_publish, 403, "access_denied")
             return public_sources.call(c, op, user, data, now)
+        if op in public_marks.OPERATIONS:
+            require(can_publish, 403, "access_denied")
+            return public_marks.call(c, op, user, data, now)
         if op in account.OPERATIONS:
             require(eligible, 403, "access_denied")
             return account.call(c, op, user, data, now, state)
@@ -313,7 +317,10 @@ class Workspace:
             event["target"] = me
         from . import continuity, reading
         if op in reading.OPERATIONS:
-            return reading.call(c, op, user, data, now, device_label=device_label)
+            result = reading.call(c, op, user, data, now, device_label=device_label)
+            if op == "reading_save" and self.mode == "cloud":
+                public_marks.sync(c, user, data, now)
+            return result
         if op in continuity.OPERATIONS:
             require(self.mode in ("team", "cloud"), 403, "local_only")
             require(role != "guest", 403, "read_only")
@@ -345,6 +352,7 @@ class Workspace:
             from . import tasks
             available = state == "active"
             return dict(version=1, publicationHistory=can_publish, publicSources=can_publish,
+                        publicMarks=can_publish, publicationPictures=can_publish,
                         publicManage=can_publish and role == "owner", accountSelfService=eligible, **info,
                         continuity=continuity.capabilities(available, self.mode, role),
                         documentImport=available and not paired and role in ("owner", "member"),
@@ -364,7 +372,10 @@ class Workspace:
             require(self.enabled or op in ("jobs", "status", "cancel"), 503, "worker_disabled")
             return self.job(c, op, me, data, now, device_label=device_label)
         if op in ("search", "versions", "pull", "read", "put", "share", "archive", "restore"):
-            return self.documents(c, op, user, data, now)
+            result = self.documents(c, op, user, data, now)
+            if op == "put" and self.mode == "cloud":
+                public_marks.sync(c, user, dict(kind="doc", id=data["id"]), now)
+            return result
         raise Problem(404, "unknown_operation")
 
     def join(self, c, digest, now, event):

@@ -382,5 +382,15 @@ dialog .reader-tabs, dialog .reader-tools { justify-content: flex-start; margin-
 .public-card > * + * { margin-top: .5rem; }
 .public-card summary { cursor: pointer; overflow-wrap: anywhere; }
 .public-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.public-pictures { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: .5rem; }
+.public-pictures img { width: 100%; max-height: 24rem; object-fit: contain; background: var(--selection); }
+.public-pick { max-height: 45dvh; overflow: auto; }
+dialog .public-pick label { display: flex; align-items: center; gap: .6rem; margin-top: .5rem; overflow-wrap: anywhere; }
+dialog .public-pick input { flex-shrink: 0; width: auto; }
+.public-pick img { width: 6rem; height: 4.5rem; object-fit: contain; }
+.public-count { color: var(--muted); font-size: .85rem; }
+.public-note { margin-top: .5rem; padding-inline-start: .65rem; border-inline-start: 2px dashed var(--muted); overflow-wrap: anywhere; }
+.public-note p { white-space: pre-wrap; }
+#reader-public summary, .public-beside summary { cursor: pointer; color: var(--muted); }
 .public-choices { max-height: 45dvh; overflow: auto; }
 #compose-form textarea { width: 100%; resize: vertical; }
