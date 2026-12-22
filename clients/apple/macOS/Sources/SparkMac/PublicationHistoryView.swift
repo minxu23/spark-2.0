@@ -256,7 +256,7 @@ private struct PublicationServiceHistory: View {
                             Label(message, systemImage: "exclamationmark.circle")
                                 .accessibilityIdentifier("public.history.failure")
                         }
-                        if !editing, composer.hasDraft { PublicationDraftNotice(composer: composer, resume: resume) }
+                        if !editing, composer.hasDraft { PublicationDraftNotice(composer: composer, resume: resume).disabled(busy) }
                         if editing, composer.step == .choosing {
                             chooser
                         } else if editing {
