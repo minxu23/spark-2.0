@@ -27,6 +27,7 @@ const button = (label, action, value = "", className = "", disabled = false) =>
 const option = (value, name) => `<option value="${esc(value)}">${esc(name)}</option>`;
 
 let capabilities = null;
+let research = null;
 const readingViews = new Set(["today", "shelf", "review"]);
 const localTerms = terms => terms?.paidModel === false && terms.modelCost === 0 &&
   terms.audioUploadBytes === 0 && terms.result === "private";
@@ -127,6 +128,7 @@ function renderProfile(caps) {
           <ul class="profile-links">${[...publicViews].map(([key, name]) => `<li>${button(name, "view", key)}</li>`).join("")}</ul>
         </section>` : ""}
         ${hasMainMemberIdentity(caps) ? renderDevicesSection() : ""}
+        ${research?.renderOrphans() ?? ""}
       </div>
       <div class="profile-column">
         <section class="profile-section" aria-labelledby="profile-permissions">
@@ -192,9 +194,11 @@ const readingKey = (kind, id) => JSON.stringify([kind, id]);
 let reviewUnsupported = false;
 
 class APIError extends Error {
-  constructor(status, message) {
+  constructor(status, message, { field, records } = {}) {
     super(message);
     this.status = status;
+    this.field = field;
+    this.records = Array.isArray(records) ? records.filter(item => typeof item === "string") : [];
   }
 }
 
@@ -225,7 +229,7 @@ async function post(operation, data = {}) {
     if (response.status === 403 && ["account_pending", "account_frozen"].includes(payload?.error)) {
       disconnect("Cloud 账号处于非活动状态，请重新连接。", true);
     }
-    throw new APIError(response.status, message);
+    throw new APIError(response.status, message, payload ?? {});
   }
   return payload;
 }
@@ -265,6 +269,7 @@ function disconnect(message = "", error = false) {
   pairingTicket = null;
   recentReading = { items: [], loading: false, error: "" };
   jobSelection.clear();
+  research?.reset();
   clearPublic();
   view = "inbox";
   focused = "";
@@ -419,7 +424,8 @@ function render() {
   for (const link of $("navigation").querySelectorAll("button")) {
     link.setAttribute("aria-current", link.dataset.value === (publicViews.has(view) ? "shelf" : view) ? "page" : "false");
     link.hidden = (link.dataset.value === "sources" && !canManage) ||
-      (readingViews.has(link.dataset.value) && capabilities?.reading !== true);
+      (readingViews.has(link.dataset.value) && capabilities?.reading !== true) ||
+      (link.dataset.value === "research" && !research?.available());
   }
   const isInbox = view === "inbox";
   const isJobs = view === "jobs";
@@ -434,7 +440,7 @@ function render() {
   const groups = new Map(inbox.sources.map(source => [groupKey(source), source.group || "未分组"]));
   fillSelect($("group"), option("", "全部分组") + [...groups].sort((a, b) => a[1].localeCompare(b[1], "zh-CN")).map(([key, name]) => option(key, name)).join(""));
   fillSelect($("source"), option("", "全部来源") + filteredSources().map(source => option(source.id, source.name)).join(""));
-  $("check-actions").innerHTML = isShelf() || publicViews.has(view) || view === "profile" || view === "review" ? "" : isJobs ? button("刷新任务", "reload-jobs") : button(view === "overview" ? "刷新概览" : "刷新清单", "reload") +
+  $("check-actions").innerHTML = isShelf() || publicViews.has(view) || ["profile", "review", "research"].includes(view) ? "" : isJobs ? button("刷新任务", "reload-jobs") : button(view === "overview" ? "刷新概览" : "刷新清单", "reload") +
     button("单次收录", "clip") + (inbox.sources.length ? button("检查更新", "check", "", "primary") : "");
   const failures = inbox.sources.filter(source => source.error);
   $("failures").innerHTML = (isInbox || view === "sources") && failures.length ? `<section class="warning" aria-label="检查未成功的来源">
@@ -449,6 +455,7 @@ function render() {
   if (isShelf()) renderShelf();
   else if (view === "profile") $("main-list").innerHTML = renderProfile(capabilities);
   else if (view === "review") drawReview();
+  else if (view === "research") research.render();
   else if (publicViews.has(view)) $("main-list").innerHTML = view === "public" ? renderDirectory() : renderPublications();
   else $("main-list").innerHTML = isInbox ? renderInbox(items) : isJobs ? renderJobs() : view === "sources" ? renderSources() : view === "overview" ? renderOverview() : renderResults();
   const previewItem = focused && getItem(focused);
@@ -611,7 +618,8 @@ function renderShelf() {
       ${button("下一页", "shelf-next", "", "", !page.next)}</nav>` : "";
   const publicHTML = view === "shelf" && canPublic() ? `<div class="actions public-entry" role="group" aria-label="公共内容">
     ${button("公共订阅", "view", "public")}${button("广场", "view", "square")}</div>` : "";
-  $("main-list").innerHTML = `${recentHTML}${publicHTML}<section class="bucket reading-list" aria-labelledby="workspace-title">${content}${pagination}</section>`;
+  const researchHTML = view === "today" && !page?.query ? research?.renderToday() ?? "" : "";
+  $("main-list").innerHTML = `${researchHTML}${recentHTML}${publicHTML}<section class="bucket reading-list" aria-labelledby="workspace-title">${content}${pagination}</section>`;
 }
 
 async function loadRecentReading() {
@@ -661,6 +669,7 @@ async function loadShelf(cursors = [""], query = $("shelf-query").value.trim(), 
   } else if (view === "today") {
     recentReading = { items: [], loading: false, error: "" };
   }
+  if (view === "today" && !query) research?.loadToday();
   try {
     const response = await post("shelf", { query, after: cursors.at(-1), today });
     if (shelfPage !== page) return;
@@ -1467,11 +1476,18 @@ async function loadReader(reader) {
       reader.section = reader.citation.section;
       reader.paragraph = reader.citation.index;
     }
+    if (reader.resume && reader.sections[reader.resume.section]?.length > reader.resume.paragraph) {
+      ({ section: reader.section, paragraph: reader.paragraph } = reader.resume);
+    }
     reader.positions = { body: 0, summary: 0, [reader.section]: reader.paragraph };
     reader.savedSection = reader.section;
     reader.savedParagraph = reader.paragraph;
     reader.marks = response.marks;
     renderReader(reader);
+    if (reader.resume?.message) {
+      notify(reader.resume.message);
+      $("dialog").querySelector("[data-dialog-feedback]").innerHTML += ` ${button("查看", "inv-open", reader.resume.project)}`;
+    }
     loadPersonal(reader);
     loadPublicMarks(reader);
   } catch (error) {
@@ -1493,13 +1509,13 @@ function failReader(reader, error) {
   readerMessage(errorText(error), button("重新打开", "reader-reload"));
 }
 
-function openReader(kind, control, citation = null) {
+function openReader(kind, control, citation = null, resume = null) {
   if (capabilities?.reading !== true) return;
   stopReading();
   const id = citation?.id ?? control.dataset.value;
   const key = readingKey(kind, id);
   const draft = readingDrafts.get(key) ?? { edits: new Map(), pending: null, copies: [] };
-  const reader = { kind, id, key, draft, opener: $("dialog").contains(control) ? null : control, citation };
+  const reader = { kind, id, key, draft, opener: resume ? resume.opener : $("dialog").contains(control) ? null : control, citation, resume };
   reading = reader;
   loadReader(reader);
 }
@@ -1527,6 +1543,7 @@ function renderReader(reader, focusAction) {
       <summary aria-label="第 ${index + 1} 段操作" title="划线、批注或设为进度">···</summary>
       <div class="actions reader-tools" role="group" aria-label="第 ${index + 1} 段">
         <button type="button" data-action="reader-pick" data-value="${index}" aria-pressed="${pickIndex(reader,index) >= 0}">${pickIndex(reader,index) >= 0 ? "移出复盘" : "加入复盘"}</button>
+        ${research?.available() && data.owner === capabilities.member ? button("加入研究项目", "reader-project", index) : ""}
         ${button("设为进度", "reader-position", index)}
         ${button(mark?.note ? "移除标记" : mark ? "移除划线" : "划线", "reader-mark", index)}
         ${mark && !editingHere && !draft && canPublic() && data.owner === capabilities.member &&
@@ -2533,6 +2550,7 @@ async function refreshProfile(manual) {
     await load();
     if (active === session && hasMainMemberIdentity(capabilities)) {
       await loadDevices();
+      await research?.loadOrphans();
     }
   }, error => {
     if (!connectionFailure(error)) disconnect("无法核实账号状态，请重新连接。", true);
@@ -2544,8 +2562,9 @@ async function refreshProfile(manual) {
 }
 
 function setView(next) {
-  if ((next === "sources" && !canManage) || (publicViews.has(next) && !canPublic())) return;
+  if ((next === "sources" && !canManage) || (next === "research" && !research?.available()) || (publicViews.has(next) && !canPublic())) return;
   if (view !== next) {
+    if (view === "research") notify();
     recentGeneration++;
     recentReviews = [];
     relay = "";
@@ -3037,6 +3056,27 @@ function adoptCapabilities(caps) {
   return true;
 }
 
+function download(bytes, name) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+
+// investment.js is optional: without it the page works as before.
+research = globalThis.createInvestment?.({
+  $, esc, button, option, modal, notify, post, errorText, disconnect, paragraphs, download,
+  offline: connectionFailure, link: (url, label) => externalLink(url, label) || esc(label),
+  capabilities: () => capabilities, sources: () => inbox?.sources.filter(source => !source.id.startsWith("single-")) ?? [],
+  rerender: render, showing: () => view === "research",
+  show: () => {
+    if ($("dialog").open) $("dialog").close();
+    stopReading();
+    setView("research");
+  }
+}) ?? null;
+
 $("connect").addEventListener("submit", event => {
   event.preventDefault();
   if (busy) return;
@@ -3050,7 +3090,7 @@ $("connect").addEventListener("submit", event => {
   }, () => { token = ""; canManage = canPause = canRetry = canBatch = canSchedule = canProcessEpisodes = false; });
 });
 
-const hasUnsaved = () => composer !== null || reviewDirty() || personalDrafts.size > 0 || readingDrafts.size > 0;
+const hasUnsaved = () => composer !== null || research?.dirty() || reviewDirty() || personalDrafts.size > 0 || readingDrafts.size > 0;
 function leaveSession() {
   if (hasUnsaved() && !window.confirm("有未保存的批注、个人状态、复盘草稿或未发布的内容，断开后会清空。仍要断开？")) return;
   disconnect();
@@ -3143,6 +3183,7 @@ async function verifyAccess() {
         batch !== canBatch || schedule !== canSchedule || worker !== canProcessEpisodes ||
         (view === "profile" && ["quota","remaining","jobPause"].some(k => prior?.[k] !== caps[k]))) render();
     await verifyDocumentAccess();
+    if (active === session) await research?.poll(view === "research");
     if (active === session && view === "review") {
       const generation = recentGeneration;
       if (picks.length) await verifyReview(false, true);
@@ -3266,12 +3307,17 @@ $("main-list").addEventListener("toggle", event => {
 
 $("dialog").addEventListener("cancel", event => {
   if (busy || staged?.phase === "saved" || reading) event.preventDefault();
+  if (research?.dirty()) {
+    event.preventDefault();
+    research.act("inv-cancel", "");
+  }
   if (reading && !busy) returnFromReader();
 });
 $("dialog").addEventListener("close", () => {
   if ($("dialog").open) return;
   const reader = reading;
   stopReading();
+  research?.closed();
   activeJob = null;
   pendingBatch = pendingSchedule = null;
   $("dialog").replaceChildren();
@@ -3352,7 +3398,7 @@ document.addEventListener("click", event => {
   const { action, value } = control.dataset;
   const item = getItem(value);
   const source = getSource(value);
-  if (publicAction(action, value)) return;
+  if (publicAction(action, value) || research?.act(action, value)) return;
   switch (action) {
     case "profile-disconnect": leaveSession(); return;
     case "profile-refresh":
@@ -3384,6 +3430,7 @@ document.addEventListener("click", event => {
       if (publicViews.has(value)) { loadPublicView(); return; }
       if (value === "profile") { refreshProfile(false); return; }
       if (view === "review") { listReviews(); verifyReview(); return; }
+      if (view === "research") { research.enter(); return; }
       if (isShelf()) { loadShelf(); return; }
       if (["jobs", "overview", "results"].includes(value)) { run(loadJobs); return; }
       break;
@@ -3495,6 +3542,15 @@ document.addEventListener("click", event => {
     case "job-reader":
       if (activeJob?.id === value && canJobAction("reader", activeJob)) openReader("job", control);
       return;
+    case "reader-project": {
+      if (!reading?.data || reading.returning) return;
+      const { kind, id, section, opener, data: { rev, title } } = reading, paragraph = Number(value);
+      const text = reading.sections[section][paragraph];
+      stopReading();
+      research.capture({ kind, id, rev, title, section, paragraph, text }, (message, project) =>
+        openReader(kind, { dataset: { value: id } }, null, { opener, section, paragraph, message, project }));
+      return;
+    }
     case "reader-pick":
       if (reading?.data && !reading.returning) togglePick(reading,Number(value),control);
       return;

@@ -8,6 +8,7 @@ const { parseHTML } = require("linkedom");
 
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 const code = fs.readFileSync(path.join(__dirname, "subscription.js"), "utf8");
+const research = fs.readFileSync(path.join(__dirname, "investment.js"), "utf8");
 
 const execution = actions => ({ location: "team", waitReason: "", actions: ["status", ...actions] });
 const freeTerms = { result: "private", paidModel: false, modelCost: 0, audioUploadBytes: 0 };
@@ -62,7 +63,7 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
     const status = reply.status ?? 200;
     return { ok: status === 200, status, json: async () => structuredClone(reply.status ? reply.body : reply) };
   };
-  vm.runInNewContext(code, {
+  vm.runInNewContext(research + ";\n" + code, {
     window, navigator: { clipboard: { writeText: async text => { copied.push(text); } } }, Date:clock, crypto: require("node:crypto").webcrypto, setInterval: () => 0, setTimeout: callback => { timers.set(++timerId, callback); return timerId; },
     clearTimeout: id => timers.delete(id), document, fetch, TextEncoder, TextDecoder, AbortSignal, AbortController, FormData,
     matchMedia: () => ({ matches: narrow }), atob, Blob,
@@ -3054,4 +3055,66 @@ test("文章移出公共目录后仍可退出人数统计", async () => {
   await app.click("reader-public-count", "off");
   assert.deepEqual(sent(app, "public_count"), [{ kind: "doc", id: "d1", count: false }]);
   assert.equal(app.$("reader-public").innerHTML, "");
+});
+
+const researcher = { subscriptionSources: true, service: "team", member: "m1", role: "member", paired: false, version: 1,
+  investment: { version: 1, projects: true, participants: true, tracking: true } };
+const sampleThesis = { type: "thesis", id: "t1", rev: 1, at: 1797926400, author: "m2", seq: 2, data: { statement: "<b>毛利率</b>稳定", status: "pending", owner: "m1" } };
+const sampleProject = (records = [sampleThesis]) => ({
+  project: { id: "p1", kind: "enterprise", state: "active", lead: "m1", rev: 2, seq: 1, created: 1, updated: 1, access: "lead", readonly: false,
+    data: { name: "封装产线", timezone: "Asia/Shanghai" } },
+  records, next: null, members: [{ member: "m1", name: "", access: "lead", duties: [], active: true }], materials: [], tracks: [], updates: [],
+  mark: { seen: 0, confirmed: 0, hidden: {} }, conditions: {}, sources: {}, today: "2026-12-22", due: [], blocking: [], locked: []
+});
+const researchPage = (answer = () => null) => page(fixture(), (op, body) => op === "capabilities" ? researcher : answer(op, body) ??
+  (op === "investment_list" ? { items: body.state === "archived" ? [] : [sampleProject().project], next: null }
+    : op === "investment_get" ? sampleProject(body.since ? [] : undefined) : null));
+
+test("服务没有研究项目能力时不显示入口", async () => {
+  for (const investment of [undefined, { version: 2, projects: true }, { version: 1, projects: false }]) {
+    const app = page(fixture(), op => op === "capabilities" ? { ...researcher, investment } : null);
+    await app.connect();
+    assert.equal(app.document.querySelector('[data-value="research"]').hidden, true);
+    assert.ok(!app.calls.some(call => call.operation.startsWith("investment_")));
+  }
+});
+
+test("研究项目：内容转义，保存被拒绝时保留表单和会话，重试沿用请求号", async () => {
+  let replies = [{ status: 403, body: { error: "not_responsible" } }, { status: 503, body: { error: "busy" } }];
+  const app = researchPage(op => op === "investment_write" ? replies.shift() ?? { id: "p1", rev: 3, records: [], signals: [] } : null);
+  await app.connect();
+  await app.click("view", "research");
+  await app.click("inv-open", "p1");
+  assert.equal(app.$("workspace-title").textContent, "封装产线");
+  await app.click("inv-tab", "judgement");
+  assert.equal(app.$("main-list").querySelector("b"), null);
+  assert.match(app.$("main-list").textContent, /<b>毛利率<\/b>稳定/);
+  await app.click("inv-edit", "thesis:t1");
+  app.document.querySelector('#inv-form [name="reason"]').value = "数据改善";
+  await app.fire(app.$("inv-form"), "submit");
+  assert.match(app.$("dialog").textContent, /责任人能做这个修改/);
+  assert.equal(app.$("workspace").hidden, false);
+  await app.fire(app.$("inv-form"), "submit");
+  assert.match(app.$("dialog").textContent, /内容还在/);
+  await app.fire(app.$("inv-form"), "submit");
+  const writes = app.calls.filter(call => call.operation === "investment_write").map(call => call.body);
+  assert.equal(writes.length, 3);
+  assert.equal(new Set(writes.map(body => body.request)).size, 1);
+  assert.equal(writes[0].changes[0].data.reason, "数据改善");
+  assert.equal(app.$("dialog").open, false);
+});
+
+test("研究项目：失去参与资格后清除内容", async () => {
+  let removed = false;
+  const app = researchPage(op => removed && op.startsWith("investment_") ? op === "investment_list" ? { items: [], next: null } : { status: 404, body: { error: "not_found" } } : null);
+  await app.connect();
+  await app.click("view", "research");
+  await app.click("inv-open", "p1");
+  await app.click("inv-tab", "judgement");
+  removed = true;
+  await app.click("inv-edit", "thesis:t1");
+  await app.fire(app.$("inv-form"), "submit");
+  assert.equal(app.$("dialog").open, false);
+  assert.doesNotMatch(app.document.querySelector("main").textContent, /封装产线|毛利率/);
+  assert.match(app.$("feedback").textContent, /不在这个项目里/);
 });

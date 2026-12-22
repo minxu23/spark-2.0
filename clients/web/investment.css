@@ -1,0 +1,58 @@
+.inv-page { padding-block: .85rem 2.5rem; }
+.inv-top, .inv-line, .inv-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: .45rem .7rem; }
+.inv-top { justify-content: space-between; }
+.inv-top .actions button, .inv-menu button, .inv-small, .inv-heading button { font-size: .875rem; }
+.inv-question { margin-top: .6rem; max-width: 46rem; }
+.inv-create { padding-block: 1rem; }
+.inv-tabs { margin-top: 1rem; padding-bottom: 0; gap: .25rem; }
+.inv-tabs button { border-radius: 8px 8px 0 0; }
+.inv-tabs button[aria-current="page"] { color: var(--accent); box-shadow: inset 0 -2px var(--accent); }
+.inv-heading { justify-content: space-between; margin-top: 1.9rem; padding-bottom: .45rem; border-bottom: 1px solid var(--rule); }
+.inv-heading + .muted { margin-top: .7rem; }
+.inv-page h3 { margin-top: .9rem; }
+.inv-item { padding-block: .8rem; border-bottom: 1px solid var(--rule); }
+.inv-item > * + * { margin-top: .4rem; }
+.inv-line > .actions { margin-inline-start: auto; }
+.inv-line > strong, .inv-line > span { min-width: 0; overflow-wrap: anywhere; }
+.inv-menu { gap: .1rem; }
+.inv-menu button, .inv-small, .inv-link { border-color: transparent; background: transparent; color: var(--muted); min-height: 32px; padding: .2rem .45rem; }
+.inv-link { color: var(--accent); text-align: start; text-decoration: underline; text-underline-offset: .2em; }
+.inv-menu button:hover, .inv-small:hover, .inv-link:hover { background: var(--selection); }
+.inv-chip { display: inline-block; padding: .05rem .55rem; border: 1px solid var(--rule); border-radius: 99px; background: var(--soft); color: var(--accent); font-size: .82rem; white-space: nowrap; }
+.inv-chip.strong { color: var(--danger); background: var(--warning); }
+.inv-facts { margin: .5rem 0 0; }
+.inv-facts > div { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: 1rem; padding-block: .75rem; border-bottom: 1px solid var(--rule); }
+.inv-facts dt { color: var(--muted); }
+.inv-facts dd { margin: 0; overflow-wrap: anywhere; }
+.inv-window, .inv-evidence { list-style: none; margin-block: .4rem 0; padding: 0; }
+.inv-window li, .inv-evidence li { display: flex; align-items: baseline; flex-wrap: wrap; gap: .2rem .7rem; padding-block: .15rem; }
+.inv-window strong, .inv-number { font-variant-numeric: tabular-nums; }
+.inv-brief { margin-block: .35rem; padding-inline-start: 1.2rem; }
+.inv-brief li { padding-block: .12rem; overflow-wrap: anywhere; }
+.inv-prose { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 46rem; }
+.inv-later { padding: .6rem .8rem; background: var(--selection); border-radius: 8px; white-space: pre-wrap; }
+.inv-scroll { overflow-x: auto; }
+.inv-scroll table { width: 100%; border-collapse: collapse; }
+.inv-scroll :is(th, td) { padding: .5rem .6rem; text-align: start; vertical-align: top; border-bottom: 1px solid var(--rule); min-width: 5.5rem; }
+.inv-scroll thead th { color: var(--muted); font-weight: 500; font-size: .875rem; white-space: nowrap; }
+.inv-scroll tbody th { font-weight: 550; }
+.inv-scroll caption { text-align: start; color: var(--muted); padding-bottom: .3rem; }
+.inv-passage { padding: .5rem .35rem; }
+#inv-form :is(input:not([type="checkbox"]), select, textarea) { width: 100%; }
+#inv-form textarea { resize: vertical; }
+#inv-form small { color: var(--muted); }
+#inv-form fieldset { border: 1px solid var(--rule); border-radius: 8px; margin: 0; padding: .6rem .8rem .75rem; min-width: 0; display: grid; gap: .5rem; }
+#inv-form legend { padding-inline: .3rem; color: var(--muted); }
+.inv-inline { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .5rem .7rem; }
+dialog label.inv-flag { display: flex; align-items: baseline; gap: .55rem; }
+.inv-flag input { flex-shrink: 0; }
+.inv-flag small { display: block; }
+.inv-duties { display: flex; flex-wrap: wrap; gap: .3rem 1rem; }
+dialog:has(#inv-conflict table) { width: min(46rem, calc(100% - 2rem)); }
+@media (max-width: 530px) {
+  .inv-facts > div { grid-template-columns: 1fr; gap: .2rem; }
+  .inv-tabs { flex-wrap: nowrap; overflow-x: auto; }
+  .inv-tabs button { flex-shrink: 0; }
+  .inv-line > .actions { margin-inline-start: 0; }
+}
+.reading-list > h2 { padding: .8rem .9rem .5rem; }

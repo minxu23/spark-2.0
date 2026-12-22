@@ -22,10 +22,11 @@ app="$out/Spark 2.0.app"
 cmp "$source_app/Contents/MacOS/SparkMac" "$app/Contents/MacOS/SparkMac"
 codesign --verify --strict "$app"
 runtime="$out/runtime"
-mkdir -p "$runtime"/{servers,packages/foundation,clients/web}
+mkdir -p "$runtime"/{servers,packages/foundation,clients/web,contracts/schemas/investment}
 cp packages/foundation/*.py "$runtime/packages/foundation/"
 cp servers/{service,transport}.py "$runtime/servers/"
-cp clients/web/{index.html,subscription.css,subscription.js} "$runtime/clients/web/"
+cp clients/web/{index.html,subscription.css,subscription.js,investment.css,investment.js} "$runtime/clients/web/"
+cp contracts/schemas/investment/records.json "$runtime/contracts/schemas/investment/"
 cp docs/使用与迁移/基线版使用说明.md "$out/使用说明.md"
 python3 tools/verify-baseline.py launchers "$out"
 python3 tools/verify-baseline.py verify "$source_app" "$out"
