@@ -218,7 +218,7 @@ struct InvestmentPlanSheet: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(String(step.query.prefix { $0 != "#" }))
                             if step.kind == "filing", let cik = entry.project.cik, let form = step.query.split(separator: "#").last {
-                                Text("https://www.sec.gov/Archives/edgar/data/\(Int(cik) ?? 0)/… （上面列出的最近一份 \(form) 原文）")
+                                Text(verbatim: "https://www.sec.gov/Archives/edgar/data/\(Int(cik) ?? 0)/… （上面列出的最近一份 \(form) 原文）")
                             }
                         }.font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
                     }
