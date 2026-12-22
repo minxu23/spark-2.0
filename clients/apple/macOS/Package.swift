@@ -16,7 +16,7 @@ let package = Package(
                 .product(name: "SparkIngestion", package: "ingestion"),
                 .product(name: "SparkCore", package: "Shared")
             ],
-            resources: [.copy("海边书房.png"), .copy("Fonts"), .copy("SparkGlyphs.json"), .copy("ReaderAssets"), .copy("ThemeArt")]
+            resources: [.copy("海边书房.png"), .copy("Fonts"), .copy("SparkGlyphs.json"), .copy("ReaderAssets"), .copy("ThemeArt"), .copy("AppIcons")]
         ),
         .testTarget(name: "SparkMacTests", dependencies: ["SparkMac"])
     ]
