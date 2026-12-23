@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 import json
 import re
+import sqlite3
 from urllib.parse import parse_qs, urlsplit
 
 from .subscription_sources import address, limited, manage
@@ -215,11 +216,20 @@ def record_check(c, target, rows, now):
     if rows is not None:
         from . import investment
         known = investment.known_items(c, target["id"])
+        c.execute("SAVEPOINT feed_check")
         try:
             ingest(c, target, rows, now)
             investment.discovered(c, target, known, now)
-        except Problem:
+        except sqlite3.OperationalError:
+            # The database is locked or the disk is full. That says nothing about the feed.
+            raise
+        except Exception as problem:
+            # One malformed feed must not hold up the other sources. Keep nothing of a half-read one.
+            c.execute("ROLLBACK TO feed_check")
+            if not isinstance(problem, Problem):
+                print("订阅记录异常", type(problem).__name__, flush=True)
             error = "invalid_feed"
+        c.execute("RELEASE feed_check")
     else:
         error = "check_failed"
     checked = target["checked"] if error else now

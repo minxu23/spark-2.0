@@ -21,6 +21,9 @@ MAX_RECORD = 64 * 1024
 MAX_MATERIALS = 200
 MAX_RECORDS = 5000
 MAX_TEXT = 2 * 1024 * 1024
+# What stays readable of a withdrawn text: one passage, and all of them together.
+MAX_PASSAGE = 2000
+MAX_PASSAGES = 20_000
 MAX_TEXTS = 64 * 1024 * 1024
 SEPARATOR = "\x1e"
 PERIODS = {"year": 1, "half": 2, "quarter": 4, "month": 12}
@@ -369,6 +372,19 @@ def quote(frozen, position):
     return text
 
 
+def passage(frozen, position):
+    """The whole paragraph or page around a quote, for reading once the text is gone. A long one is cut around the quote.
+    A place in a recording has no such passage."""
+    if "page" not in position and "paragraph" not in position:
+        return None
+    text = quote(frozen, {key: value for key, value in position.items() if key not in ("start", "end")})
+    if text is None or len(text) <= MAX_PASSAGE:
+        return text
+    start, end = position.get("start", 0), position.get("end", 0)
+    first = max(0, min(start - max(0, MAX_PASSAGE - (end - start)) // 2, len(text) - MAX_PASSAGE))
+    return ("…" if first else "") + text[first:first + MAX_PASSAGE] + ("…" if first + MAX_PASSAGE < len(text) else "")
+
+
 def day(moment, zone):
     return datetime.fromtimestamp(moment, ZoneInfo(zone)).strftime("%Y-%m-%d")
 
@@ -504,14 +520,32 @@ class Project:
         return all(map(self.available, self.origins(material)))
 
     def locked(self, observation):
-        """A figure that nothing readable backs now, and that something withdrawn once did.
-        Deleting the link, the evidence or the figure itself doesn't free it. Linking a readable source does."""
-        if ("observation", observation["id"]) in self.veiled:
-            return True
-        if any(self.readable(item["data"]["material"]) for _, item in self.evidence("observation", observation["id"])):
-            return False
-        return any(item["data"] and not self.readable(item["data"]["material"])
-                   for key in self.backed.get(("observation", observation["id"]), ()) for item in self.versions("evidence", key))
+        """A figure that rests on a material this viewer may not see. Withdrawing a material leaves its figures:
+        only its text goes, and the source stays named."""
+        return ("observation", observation["id"]) in self.veiled
+
+    def excerpts(self, material, frozen):
+        """What current evidence quotes from a material, by evidence. The rest of the text is not kept.
+        Nothing of a report that can no longer be opened because of what it was made from."""
+        found, room = {}, MAX_PASSAGES
+        if not self.readable(material):
+            return found
+        for item in self.current("evidence"):
+            if item["data"]["material"] == material:
+                text = passage(frozen, item["data"]["position"])
+                if text and len(text) <= room:
+                    found[item["id"]] = text
+                    room -= len(text)
+        return found
+
+    def unsourced(self):
+        """Current figures that have evidence, none of which can be opened any more."""
+        found = set()
+        for item in self.current("observation"):
+            evidence = self.evidence("observation", item["id"])
+            if evidence and not any(self.readable(proof["data"]["material"]) for _, proof in evidence):
+                found.add(item["id"])
+        return found
 
     def unseen(self, viewer):
         """Figures and promises that rest on a material this person may not see. Linking a source of their own doesn't
@@ -570,7 +604,7 @@ class Project:
         return sorted(found - {""})
 
     def sources(self, evidence):
-        """Groups evidence that goes back to the same publication. A group chosen by hand wins."""
+        """Groups evidence that goes back to the same publication. A group chosen by hand adds to the automatic ones."""
         parent = list(range(len(evidence)))
 
         def root(index):
@@ -591,12 +625,11 @@ class Project:
         return list(groups.values())
 
     def _source_keys(self, item):
-        if "origin" in item["data"]:
-            return ["origin:" + item["data"]["origin"]]
+        keys = ["origin:" + item["data"]["origin"]] if "origin" in item["data"] else []
         material = self.materials.get(item["data"]["material"])
         if not material:
-            return ["evidence:" + item["id"]]
-        keys = ["digest:" + material["digest"]]
+            return keys or ["evidence:" + item["id"]]
+        keys.append("digest:" + material["digest"])
         if material["resource"]:
             keys.append("resource:" + material["resource"])
         link = canonical_link(material["origin"])
@@ -1196,7 +1229,7 @@ class Project:
                 if earlier["data"]["standing"] in ("superseded", "withdrawn"):
                     produced.append(self._restate(earlier, "current", now))
                 continue
-            # Losing a source is not a correction by the company.
+            # Losing sight of a figure is not a correction by the company.
             corrected = all(cell["state"] not in ("withdrawn", "restricted") for cell in window) and any(
                 item["data"]["result"] == "triggered" and item["data"]["ruleRev"] == rule_rev
                 and item["data"]["periods"] == periods for item in signals)

@@ -59,7 +59,7 @@ extension InvestmentLabel {
         case "missing": "缺少\(name)，没有当作零。"
         case "undisclosed", "incomparable", "absent": "\(name)引用的数值" + value("missing", parts[0]) + "。"
         case "unconfirmed": "\(name)引用的数值还没有确认。"
-        case "withdrawn": "\(name)引用的材料已撤回。"
+        case "withdrawn": "\(name)依据的材料已撤回，或你无权查看。"
         case "irr_none": "现金流没有由负转正或由正转负，算不出内部收益率。"
         case "irr_range": "内部收益率不在 −90% 到 1000% 之间，没有给出。"
         case "irr_multiple": "现金流不止一次变号，有多个内部收益率，不能只看其中一个。"

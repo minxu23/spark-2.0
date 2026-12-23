@@ -42,7 +42,7 @@ enum InvestmentLabel {
         "result": ["triggered": "已触发", "unverified": "待核实", "ready": "数量已够，等待确认", "untriggered": "未触发",
                    "counting": "数量还不够", "empty": "还没有数值", "manual": "由责任人判断"],
         "cell": ["meets": "符合条件", "fails": "不符合条件", "unrecorded": "未录入", "undisclosed": "未披露", "incomparable": "不可比",
-                 "absent": "缺失", "withdrawn": "材料已撤回", "restricted": "写条件的人无权查看", "basis": "口径不同"],
+                 "absent": "缺失", "withdrawn": "材料已撤回，或你无权查看", "restricted": "写条件的人无权查看", "basis": "口径不同"],
         "model": ["none": "不允许", "local": "仅本机模型", "external": "允许外部模型"],
         "promise": ["open": "跟踪中", "kept": "已兑现", "missed": "未兑现", "revised": "已调整", "dropped": "已放弃"],
         "cause": ["information": "信息不足", "judgement": "判断有误", "execution": "执行偏差", "external": "外部变化"],

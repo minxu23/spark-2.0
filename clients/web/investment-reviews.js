@@ -31,6 +31,8 @@ globalThis.createInvestmentReviews = page => {
   const capable = () => page.capabilities()?.investment?.review === true;
   const project = () => page.project();
   /** Said in place of what rests on a material that can't be read. Someone who doesn't see every material can't tell which it is. */
+  /** Said in place of a figure that rests on a material this person may not see. */
+  const withheld = "依据的材料你无权查看";
   const gone = () => project().restricted ? "材料已撤回，或你无权查看" : "材料已撤回";
   const title = id => project().materials.find(item => item.id === id)?.title ?? unseen;
   const state = round => project().reviews?.[round.id] ?? { state: "sealed", submitted: 0, total: round.data.reviewers.length };
@@ -364,5 +366,5 @@ globalThis.createInvestmentReviews = page => {
     },
     "inv-memo-write": memoForm, "inv-memo": showMemo, "inv-memo-save": saveMemo, "inv-lessons": showLessons
   };
-  return { actions, audience, audienceText, brief, capable, describe, gone, opinionName, renderReviews, unseen, viewers };
+  return { actions, audience, audienceText, brief, capable, describe, gone, opinionName, renderReviews, unseen, viewers, withheld };
 };

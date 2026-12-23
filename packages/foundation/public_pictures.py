@@ -6,6 +6,7 @@ draw the picture are copied. Unknown or damaged files are refused.
 import base64
 import hashlib
 import struct
+import zlib
 
 from .workspace import Problem, require
 
@@ -40,6 +41,11 @@ def orientation(exif):
     except (KeyError, struct.error):
         pass
     return 0
+
+
+def upright(turned):
+    """An EXIF block that holds the orientation and nothing else."""
+    return b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01" + struct.pack(">HHI", turned, 0, 0)
 
 
 def jpeg(raw):
@@ -78,37 +84,53 @@ def jpeg(raw):
     require(any(part[1] == 0xda for part in out if part[:1] == b"\xff"))
     head = b"\xff\xd8"
     if turned:
-        tiff = b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01" + struct.pack(">HHI", turned, 0, 0)
+        tiff = b"Exif\0\0" + upright(turned)
         head += b"\xff\xe1" + struct.pack(">H", len(tiff) + 2) + tiff
     return head + b"".join(out) + b"\xff\xd9"
 
 
 def png(raw):
-    out, at = [PNG], 8
+    out, at, turned, picture = [PNG], 8, 0, 0
     while True:
         size, name = struct.unpack_from(">I4s", raw, at)
         end = at + 12 + size
         require(end <= len(raw))
+        if name == b"eXIf":
+            turned = turned or orientation(raw[at+8:end-4])
+        if name == b"IDAT":
+            picture = picture or len(out)
         if name in PNG_CHUNKS:
             out.append(raw[at:end])
         at = end
         if name == b"IEND":
+            if turned and picture:
+                body = b"eXIf" + upright(turned)
+                out.insert(picture, struct.pack(">I", len(body) - 4) + body + struct.pack(">I", zlib.crc32(body)))
             return b"".join(out)
 
 
 def webp(raw):
     end = 8 + struct.unpack_from("<I", raw, 4)[0]
     require(end <= len(raw))
-    content = b"WEBP" + webp_chunks(raw, 12, end, WEBP_CHUNKS)
+    found = []
+    content = b"WEBP" + webp_chunks(raw, 12, end, WEBP_CHUNKS, found)
+    turned = next(filter(None, map(orientation, found)), 0)
+    # Only the extended format, which starts with VP8X, can carry the block.
+    if turned and content[4:8] == b"VP8X":
+        body = upright(turned)
+        content = (content[:12] + bytes((content[12] | 0x08,)) + content[13:]
+                   + struct.pack("<4sI", b"EXIF", len(body)) + body)
     return b"RIFF" + struct.pack("<I", len(content)) + content
 
 
-def webp_chunks(raw, at, end, kept):
+def webp_chunks(raw, at, end, kept, exif=None):
     out = []
     while at < end:
         name, size = struct.unpack_from("<4sI", raw, at)
         body = raw[at+8:at+8+size]
         require(len(body) == size)
+        if name == b"EXIF" and exif is not None:
+            exif.append(body.removeprefix(b"Exif\0\0"))
         if name == b"VP8X":
             # Clear the flags that announce the removed EXIF and XMP blocks.
             body = bytes((body[0] & ~0x0c,)) + body[1:]

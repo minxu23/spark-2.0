@@ -72,14 +72,14 @@ struct InvestmentSuggestTests {
 
         await #expect(throws: LibraryWriter.Failure.self) { _ = try await store.suggest(request, current: { target }) { _, _, _, _ in "很抱歉" } }
 
-        // Once the material is withdrawn, neither the history nor the suggestion shows the figure.
+        // Once the material is withdrawn, the accepted figure stays and the suggestion no longer shows it.
         func shown() throws -> String {
             let entry = try #require(store.entry(id))
             return (InvestmentHistory.differences(observation, nil, in: entry) + [entry.project.label(figure)]).joined(separator: "\n")
         }
         #expect(try shown().components(separatedBy: "38").count == 3)
         try await store.withdraw(id, "m1")
-        #expect(try !shown().contains("38") && shown().contains("材料已撤回"))
+        #expect(try shown().components(separatedBy: "38").count == 2 && shown().contains("材料已撤回"))
     }
 
     @Test func aChangeAfterConfirmingStopsTheRequest() async throws {

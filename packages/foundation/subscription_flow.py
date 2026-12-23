@@ -38,6 +38,10 @@ def _fetch(pair):
     except (ValueError, OSError, HTTPException, ParseError, OverflowError):
         # A source failure must not discard checks for the other sources or expose URLs.
         return None
+    except Exception as error:
+        # An unforeseen page or feed must not stop the scheduler either. Name the type, never the address.
+        print("订阅抓取异常", type(error).__name__, flush=True)
+        return None
 
 
 def _discover_all(targets, discover):

@@ -323,7 +323,8 @@ struct InvestmentInvestigationTests {
         while try f.project.current("finding").isEmpty { try await Task.sleep(for: .milliseconds(2)); if !f.store.isInvestigating(f.id, "i1") { break } }
         await f.store.runs[f.id + "|i1"]?.value
         // Withdrawn afterwards: the statement and the quote go together.
-        try await f.store.withdraw(f.id, "m1")
+        try await f.store.withdraw(f.id, "m1", excerpts: false)
+        #expect(f.store.entry(f.id)?.project.materials["m1"]?.excerpts == nil)
         let finding = try #require(f.project.current("finding").first), entry = try #require(f.store.entry(f.id))
         #expect(entry.project.label(finding) == "材料已撤回" && f.store.quote(f.id, finding) == nil)
         #expect(!InvestmentHistory.differences(finding, nil, in: entry).joined().contains("38"))

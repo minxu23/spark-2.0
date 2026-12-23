@@ -306,7 +306,7 @@ public enum InvestmentFilings {
                 continue
             }
             guard old.data?["feed"] != nil else {
-                let own = project.isLocked(old) ? "材料已撤回" : old.data?["value"]?.string ?? "没有数值"
+                let own = project.isLocked(old) ? "依据的材料你无权查看" : old.data?["value"]?.string ?? "没有数值"
                 result.differing.append((figure.period, own, figure.value))
                 continue
             }

@@ -334,6 +334,7 @@ struct InvestmentRemoteTests {
         let evidence = try #require(a.store.entry(id)?.project.record("evidence", "e1"))
         #expect(a.store.quote(id, evidence) != nil)
         try await a.store.withdraw(id, "m1")
+        #expect(a.store.entry(id)?.project.excerpt(evidence)?.isEmpty == false)
         #expect(a.store.quote(id, evidence) == nil && a.store.entry(id)?.project.availableMaterials.isEmpty == true)
     }
 

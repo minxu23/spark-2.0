@@ -3189,7 +3189,7 @@ test("研究项目：失去参与资格后清除内容", async () => {
   assert.match(app.$("feedback").textContent, /不在这个项目里/);
 });
 
-test("研究项目：材料撤回后，历史和表单都不再显示数值，确认失效的条件有提示", async () => {
+test("研究项目：材料撤回后数值保留并注明出处，无权查看的数值不显示，确认失效的条件有提示", async () => {
   const at = 1797926400, item = (type, id, rev, seq, data) => ({ type, id, rev, at, author: "m1", seq, data });
   const figure = value => ({ metric: "gm", kind: "actual", value, confirmed: true, period: { type: "quarter", year: 2026, n: 3, end: "2026-09-30" } });
   const position = { section: "body", paragraph: 0 };
@@ -3201,29 +3201,63 @@ test("研究项目：材料撤回后，历史和表单都不再显示数值，�
     item("suggestion", "g1", 1, 7, { material: "m1", position, state: "pending", model: "fixture", proposal: { type: "observation", ...figure("38.55"), confirmed: undefined, kind: undefined } }),
     item("condition", "c1", 1, 8, { text: "两家客户完成验收", kind: "count", purpose: "prerequisite", owner: "m1", blocking: true, met: true, metReason: "已核对", rule: { needed: 2 } })
   ];
-  let withdrawn = 0;
+  let withdrawn = 0, restricted = false;
   const app = researchPage(op => op === "investment_get" ? { ...sampleProject(records),
-    materials: [{ id: "m1", owner: "m1", title: "公告", kind: "manual", withdrawn, readable: !withdrawn, added: at, model: "none", export: false, published: "", origin: "" }],
-    locked: withdrawn ? ["o1"] : [],
+    materials: [{ id: "m1", owner: "m1", title: "公告", kind: "manual", withdrawn, readable: !withdrawn, ...(withdrawn ? { excerpts: { e1: "假设降价持续，<b>毛利率</b>为 38.66%。" } } : {}), added: at, model: "none", export: false, published: "", origin: "" }],
+    locked: restricted ? ["o1"] : [], restricted,
     conditions: { c1: { outcome: "ready", fulfilled: !withdrawn, window: [], subjects: [] } } } : null);
   await app.connect();
   const history = async () => { await app.click("inv-history", ""); return app.$("dialog").textContent; };
   await app.click("view", "research");
   await app.click("inv-open", "p1");
   assert.match(await history(), /38\.77.*38\.66|38\.66.*38\.77/s);
+  const reopen = async () => {
+    app.$("dialog").close();
+    await app.click("inv-list");
+    await app.click("inv-open", "p1");
+    return history();
+  };
   withdrawn = at;
+  let text = await reopen();
+  assert.match(text, /38\.77.*38\.66|38\.66.*38\.77/s);
+  // A figure that a model only proposed was never taken over.
+  assert.doesNotMatch(text, /38\.55/);
   app.$("dialog").close();
-  await app.click("inv-list");
-  await app.click("inv-open", "p1");
-  const text = await history();
+  await app.click("inv-tab", "metrics");
+  assert.match(app.$("main-list").textContent, /38\.66%[^]*公告（原文已撤回）/);
+  assert.equal(app.document.querySelector('[data-action="inv-quote"]'), null);
+  await app.click("inv-excerpt", "e1");
+  assert.match(app.$("dialog").textContent, /公告[^]*撤回，只保留这一段[^]*假设降价持续，<b>毛利率<\/b>为/);
+  app.$("dialog").close();
+  await app.click("inv-edit", "observation:o1");
+  assert.equal(app.document.querySelector('#inv-form [name="value"]').value, "38.66");
+  restricted = true;
+  text = await reopen();
   assert.doesNotMatch(text, /38\.\d/);
-  assert.match(text, /材料已撤回/);
+  assert.match(text, /依据的材料你无权查看/);
   app.$("dialog").close();
   await app.click("inv-tab", "judgement");
   assert.match(app.$("main-list").textContent, /需重新确认/);
   await app.click("inv-tab", "metrics");
   await app.click("inv-edit", "observation:o1");
   assert.equal(app.document.querySelector('#inv-form [name="value"]').value, "");
+});
+
+test("研究项目：撤回前列出保留的段落，可以选择不保留", async () => {
+  const app = researchPage((op, body) => op === "investment_material_withdraw"
+    ? body.confirm ? { confirmed: true } : { confirmed: false, evidence: 2, observations: 1, reports: 0, excerpts: { e1: "假设降价持续。" } }
+    : op === "investment_get" ? { ...sampleProject([]), materials: [{ id: "m1", owner: "m1", title: "公告", kind: "manual", withdrawn: 0, readable: true, added: 1797926400, model: "none", export: false, published: "", origin: "" }] } : null);
+  await app.connect();
+  await app.click("view", "research");
+  await app.click("inv-open", "p1");
+  for (const keep of [true, false]) {
+    await app.click("inv-tab", "judgement");
+    await app.click("inv-withdraw", "m1");
+    assert.match(app.$("dialog").textContent, /假设降价持续。[^]*有 1 条证据没有可以保留的段落/);
+    app.document.querySelector('#inv-form [name="excerpts"]').checked = keep;
+    await app.fire(app.$("inv-form"), "submit");
+    assert.equal(app.calls.filter(call => call.operation === "investment_material_withdraw").at(-1).body.excerpts, keep);
+  }
 });
 
 // Reviews and committee memos

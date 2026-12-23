@@ -1375,7 +1375,191 @@
    ]
   },
   {
-   "name": "撤回材料后，只以它为依据的数值不再参与计算",
+   "name": "手工归为同源时，原来自动归并的证据一起算",
+   "kind": "security",
+   "materials": [
+    {
+     "id": "a1",
+     "text": "公告正文。",
+     "origin": "https://example.com/notice"
+    },
+    {
+     "id": "a2",
+     "text": "公告转载。",
+     "origin": "https://example.com/notice?utm_source=s1"
+    },
+    {
+     "id": "a3",
+     "text": "公告摘要。",
+     "origin": "https://example.org/summary"
+    }
+   ],
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "thesis",
+       "id": "t1",
+       "base": 0,
+       "data": {
+        "statement": "新产线按期投产",
+        "status": "pending",
+        "owner": "m1",
+        "nextReview": "2026-12-28"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "e1",
+       "base": 0,
+       "data": {
+        "material": "a1",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "disclosed"
+       }
+      },
+      {
+       "type": "link",
+       "id": "le1",
+       "base": 0,
+       "data": {
+        "evidence": "e1",
+        "target": {
+         "type": "thesis",
+         "id": "t1"
+        },
+        "relation": "supports"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "e2",
+       "base": 0,
+       "data": {
+        "material": "a2",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "disclosed"
+       }
+      },
+      {
+       "type": "link",
+       "id": "le2",
+       "base": 0,
+       "data": {
+        "evidence": "e2",
+        "target": {
+         "type": "thesis",
+         "id": "t1"
+        },
+        "relation": "supports"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "e3",
+       "base": 0,
+       "data": {
+        "material": "a3",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "disclosed"
+       }
+      },
+      {
+       "type": "link",
+       "id": "le3",
+       "base": 0,
+       "data": {
+        "evidence": "e3",
+        "target": {
+         "type": "thesis",
+         "id": "t1"
+        },
+        "relation": "supports"
+       }
+      }
+     ],
+     "sources": {
+      "thesis:t1": [
+       3,
+       2
+      ]
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "evidence",
+       "id": "e2",
+       "base": 1,
+       "data": {
+        "material": "a2",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "disclosed",
+        "origin": "投产公告"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "e3",
+       "base": 1,
+       "data": {
+        "material": "a3",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "disclosed",
+        "origin": "投产公告"
+       }
+      }
+     ],
+     "sources": {
+      "thesis:t1": [
+       3,
+       1
+      ]
+     }
+    },
+    {
+     "note": "归并可以撤销",
+     "changes": [
+      {
+       "type": "evidence",
+       "id": "e2",
+       "base": 2,
+       "data": {
+        "material": "a2",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "disclosed"
+       }
+      }
+     ],
+     "sources": {
+      "thesis:t1": [
+       3,
+       2
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "撤回材料后，以它为依据的数值保留并照常参与计算",
    "kind": "security",
    "materials": [
     {
@@ -1507,16 +1691,13 @@
     },
     {
      "withdraw": "a1",
+     "excerpts": {
+      "e2": "合并单季毛利率为 39%。"
+     },
      "signals": [
       {
        "condition": "c1",
        "result": "triggered",
-       "standing": "superseded",
-       "corrected": false
-      },
-      {
-       "condition": "c1",
-       "result": "unverified",
        "standing": "current",
        "corrected": false
       }
@@ -2366,7 +2547,7 @@
    ]
   },
   {
-   "name": "材料撤回后，删掉关联、证据或数值也不能解锁数值",
+   "name": "材料撤回后，数值不锁定，删掉关联、证据或数值也一样",
    "kind": "security",
    "materials": [
     {
@@ -2580,9 +2761,9 @@
     {
      "withdraw": "a1",
      "locked": {
-      "o1": true,
-      "o2": true,
-      "o3": true,
+      "o1": false,
+      "o2": false,
+      "o3": false,
       "o4": false,
       "o5": false
      }
@@ -2627,9 +2808,9 @@
       }
      ],
      "locked": {
-      "o1": true,
-      "o2": true,
-      "o3": true,
+      "o1": false,
+      "o2": false,
+      "o3": false,
       "o4": false,
       "o5": false
      }
@@ -2652,7 +2833,7 @@
      ],
      "locked": {
       "o1": false,
-      "o2": true
+      "o2": false
      }
     }
    ]
@@ -3223,7 +3404,7 @@
    ]
   },
   {
-   "name": "财报对照：口径不同、撤回材料",
+   "name": "财报对照：口径不同，撤回材料后仍可对照",
    "kind": "security",
    "materials": [
     {
@@ -3381,12 +3562,13 @@
        {
         "metric": "gm",
         "actual": {
-         "state": "withdrawn",
+         "state": "value",
          "observation": "g3",
-         "rev": 1
+         "rev": 1,
+         "value": "41"
         },
         "expected": null,
-        "guidance": null,
+        "guidance": "above",
         "previous": {
          "state": "basis"
         },
@@ -3401,7 +3583,7 @@
    ]
   },
   {
-   "name": "估值引用数值：单位、未核对、更正后过期、撤回后封存",
+   "name": "估值引用数值：单位、未核对、更正后过期、撤回后保留",
    "kind": "security",
    "materials": [
     {
@@ -3772,9 +3954,7 @@
     },
     {
      "withdraw": "a1",
-     "sealed": [
-      "v1"
-     ]
+     "sealed": []
     },
     {
      "changes": [
@@ -3807,13 +3987,19 @@
      "results": {
       "v1": {
        "formula": 1,
+       "measure": "npv",
        "cases": [
         {
          "name": "基准",
-         "values": {},
-         "problems": [
-          "withdrawn:flow-1"
-         ]
+         "values": {
+          "npv": "10",
+          "irr": [
+           "21"
+          ],
+          "payback": "0.826446",
+          "discountedPayback": "0.909091"
+         },
+         "problems": []
         }
        ],
        "used": [
@@ -3828,9 +4014,7 @@
        ]
       }
      },
-     "sealed": [
-      "v1"
-     ]
+     "sealed": []
     },
     {
      "changes": [
@@ -8584,6 +8768,188 @@
      ]
     }
    ]
+  }
+ ],
+ "passages": [
+  {
+   "name": "引文所在的整段",
+   "text": [
+    {
+     "text": "首段\n\n假设销量增长 10%，毛利率为 38%。"
+    }
+   ],
+   "position": {
+    "section": "body",
+    "paragraph": 1,
+    "start": 12,
+    "end": 18
+   },
+   "passage": [
+    20,
+    "假设销量",
+    "38%。"
+   ]
+  },
+  {
+   "name": "长段落取引文前后",
+   "text": [
+    {
+     "text": "首段\n\n"
+    },
+    {
+     "text": "甲乙丙丁戊己庚辛壬癸",
+     "times": 300
+    },
+    {
+     "text": "\n\n末段"
+    }
+   ],
+   "position": {
+    "section": "body",
+    "paragraph": 1,
+    "start": 1500,
+    "end": 1510
+   },
+   "passage": [
+    2002,
+    "…己庚辛",
+    "丙丁戊…"
+   ]
+  },
+  {
+   "name": "长段落的开头",
+   "text": [
+    {
+     "text": "首段\n\n"
+    },
+    {
+     "text": "甲乙丙丁戊己庚辛壬癸",
+     "times": 300
+    },
+    {
+     "text": "\n\n末段"
+    }
+   ],
+   "position": {
+    "section": "body",
+    "paragraph": 1,
+    "start": 0,
+    "end": 10
+   },
+   "passage": [
+    2001,
+    "甲乙丙丁",
+    "辛壬癸…"
+   ]
+  },
+  {
+   "name": "长段落的结尾",
+   "text": [
+    {
+     "text": "首段\n\n"
+    },
+    {
+     "text": "甲乙丙丁戊己庚辛壬癸",
+     "times": 300
+    },
+    {
+     "text": "\n\n末段"
+    }
+   ],
+   "position": {
+    "section": "body",
+    "paragraph": 1,
+    "start": 2990,
+    "end": 3000
+   },
+   "passage": [
+    2001,
+    "…甲乙丙",
+    "庚辛壬癸"
+   ]
+  },
+  {
+   "name": "没有选中文字的长段落",
+   "text": [
+    {
+     "text": "首段\n\n"
+    },
+    {
+     "text": "甲乙丙丁戊己庚辛壬癸",
+     "times": 300
+    },
+    {
+     "text": "\n\n末段"
+    }
+   ],
+   "position": {
+    "section": "body",
+    "paragraph": 1
+   },
+   "passage": [
+    2001,
+    "甲乙丙丁",
+    "辛壬癸…"
+   ]
+  },
+  {
+   "name": "连续几段",
+   "text": [
+    {
+     "text": "甲\n\n乙\n\n丙"
+    }
+   ],
+   "position": {
+    "section": "body",
+    "paragraph": 0,
+    "through": 1
+   },
+   "passage": [
+    4,
+    "甲\n\n乙",
+    "甲\n\n乙"
+   ]
+  },
+  {
+   "name": "整页",
+   "text": [
+    {
+     "text": "第一页\f第二页内容"
+    }
+   ],
+   "position": {
+    "page": 2
+   },
+   "passage": [
+    5,
+    "第二页内",
+    "二页内容"
+   ]
+  },
+  {
+   "name": "录音里的位置",
+   "text": [
+    {
+     "text": "甲"
+    }
+   ],
+   "position": {
+    "ms": 1000
+   },
+   "passage": null
+  },
+  {
+   "name": "超出正文",
+   "text": [
+    {
+     "text": "甲"
+    }
+   ],
+   "position": {
+    "section": "body",
+    "paragraph": 3
+   },
+   "passage": null
   }
  ]
 }

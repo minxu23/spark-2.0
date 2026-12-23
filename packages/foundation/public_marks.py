@@ -8,6 +8,7 @@ import unicodedata
 
 from . import reading
 from . import subscription_history as history
+from .public_sources import listed_item
 from .public_text import prepare
 from .workspace import Problem, fingerprint, require, string
 
@@ -69,9 +70,7 @@ def article(c, me, material):
     else:
         row = c.execute("SELECT id FROM feed_history WHERE owner=? AND document=?", (me, material["id"])).fetchone()
         key = row["id"] if row else history.header_item(material["body"][:4096])
-    listed = key and c.execute("""SELECT 1 FROM feed_items i JOIN public_sources s ON s.id=i.source AND s.active
-                                  WHERE i.id=? LIMIT 1""", (key,)).fetchone()
-    return key if listed else ""
+    return listed_item(c, key) if key else ""
 
 
 def sync(c, user, data, now):
