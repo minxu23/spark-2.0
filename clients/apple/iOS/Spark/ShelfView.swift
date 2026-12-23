@@ -7,11 +7,13 @@ struct ShelfView: View {
     let connection: Connection
     @Environment(Place.self) private var place
     @Environment(\.horizontalSizeClass) private var width
+    @State private var columns = NavigationSplitViewVisibility.automatic
+    @State private var upright = false
 
     var body: some View {
         @Bindable var place = place
         let base = place.base ?? ShelfFilter(), list = connection.list(base)
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             overview
                 .paperBehindTabs()
                 .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
@@ -28,7 +30,12 @@ struct ShelfView: View {
         // A phone keeps the list ready behind the overview. It reads only what was opened.
         .reads(place.base == nil && width == .compact ? nil : list)
         .task { if connection.facets.value == nil { await connection.facets.load() } }
-        .onChange(of: place.base) { (place.shelf, place.search) = (nil, "") }
+        .onGeometryChange(for: Bool.self) { $0.size.height > $0.size.width } action: { upright = $0 }
+        .onChange(of: place.base) {
+            (place.shelf, place.search) = (nil, "")
+            // An upright iPad lays the overview over the list, so it leaves once something is chosen.
+            if upright, width != .compact { withAnimation { columns = .doubleColumn } }
+        }
     }
 
     private var overview: some View {
@@ -129,15 +136,26 @@ struct ShelfChoices: View {
                 Task { await list.choose(filter) }
             }
             if let sources = connection.facets.value?.sources, !sources.isEmpty, chosen != .others {
-                Picker("来源", selection: Binding(get: { list.filter.source }, set: { source in
+                let choice = Binding(get: { list.filter.source }, set: { source in
                     var filter = list.filter
                     filter.source = source
                     Task { await list.choose(filter) }
-                })) {
-                    Text("全部来源").tag("")
-                    ForEach(sources, id: \.name) { Text(verbatim: $0.name).tag($0.name) }
+                })
+                // The whole line opens the menu, not only the name at its end.
+                Menu {
+                    Picker("来源", selection: choice) {
+                        Text("全部来源").tag("")
+                        ForEach(sources, id: \.name) { Text(verbatim: $0.name).tag($0.name) }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("来源").foregroundStyle(Color(.muted))
+                        Text(verbatim: list.filter.source.isEmpty ? "全部来源" : list.filter.source).lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true)
+                        Spacer(minLength: 0)
+                    }
+                    .font(.meta).foregroundStyle(Color(.accent)).frame(minHeight: 44).contentShape(.rect)
                 }
-                .pickerStyle(.menu).font(.meta).frame(minHeight: 44)
             }
         }
     }

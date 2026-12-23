@@ -5,6 +5,7 @@ import SwiftUI
 /// Tasks as the service reports them. This version starts, stops and repeats nothing.
 struct TasksView: View {
     let connection: Connection
+    @Environment(\.horizontalSizeClass) private var width
     @State private var group = Group.all
     @State private var opened: ReaderPage?
 
@@ -50,7 +51,7 @@ struct TasksView: View {
         .task { await tasks.load() }
         .navigationTitle("任务中心")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(item: $opened) { ReaderView(page: $0) }
+        .navigationDestination(item: $opened) { ReaderView(page: $0).toolbar(width == .compact ? .hidden : .automatic, for: .tabBar) }
     }
 
     private func row(_ task: TaskItem) -> some View {

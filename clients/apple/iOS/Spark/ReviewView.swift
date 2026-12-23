@@ -127,7 +127,7 @@ private struct SessionView: View {
                         Button { open(source) } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
                                 Text("\(index + 1)").monospacedDigit().foregroundStyle(Color(.muted))
-                                Text(verbatim: source.quote).lineLimit(4).multilineTextAlignment(.leading)
+                                Text(ArticleText.inline(source.quote.replacing(/^[ \t]*(?:>[ \t]?|#{1,6}[ \t]+|[-*+][ \t]+)+/.anchorsMatchLineEndings(), with: ""))).lineLimit(4).multilineTextAlignment(.leading)
                                     .foregroundStyle(Color(.ink))
                             }
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

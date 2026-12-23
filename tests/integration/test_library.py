@@ -87,6 +87,11 @@ class LibraryCases:
             self.reject(400, "invalid_request", self.member, "put", id="b", title="b", body="b", base=0, request="b", **bad)
         self.assertEqual(self.ids(), ["a"])
 
+    def test_excerpt_leaves_out_markup(self):
+        for text, words in (("![[图.png|300]]\n\n正文~~旧~~", "正文旧"), ("```py\na\n\nb\n```\n\n后", "后"), ("见[[库/篇|名]]和[[乙]]", "见名和乙"),
+                            ("~~~\na", ""), ("甲\n```\nx", "甲"), ("用 `a` 和 ~~b~~", "用 a 和 b")):
+            self.assertEqual(library._excerpt(text), words, text)
+
     def test_label_changes_nothing_but_the_label(self):
         self.put("a")
         self.note("a")

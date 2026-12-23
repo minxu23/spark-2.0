@@ -128,14 +128,16 @@ def _excerpt(text):
     """The first words a reader would see: no front matter, headings, pictures, quote marks or link addresses."""
     text = reading.normalized(text)
     text = re.sub(r"\A\ufeff?---\n.*?\n---\n", "", text, flags=re.S)
-    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
+    text = re.sub(r"^ {0,3}(```|~~~).*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", "", text, flags=re.S | re.M)
+    text = re.sub(r"!\[\[[^\]\n]{0,300}\]\]|!\[[^\]]{0,300}\]\([^)]*\)", "", text)
+    text = re.sub(r"\[\[(?:[^\]|\n]{0,300}\|)?([^\]|\n]{0,300})\]\]", r"\1", text)
     text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
     lines = []
     for line in text.split("\n"):
         line = re.sub(r"^\s*(?:>\s*|[-*+]\s+|\d+\.\s+)*", "", line)
-        if re.match(r"#{1,6}\s|```|~~~|\|", line) or re.fullmatch(r"(?:链接|来源|url|URL)[:：]\s*\S+\s*|[-*_\s]*", line):
+        if re.match(r"#{1,6}\s|\|", line) or re.fullmatch(r"(?:链接|来源|url|URL)[:：]\s*\S+\s*|[-*_\s]*", line):
             continue
-        lines.append(re.sub(r"[*`]+|==", "", line))
+        lines.append(re.sub(r"[*`]+|==|~~", "", line))
         if sum(map(len, lines)) > EXCERPT:
             break
     words = " ".join(" ".join(lines).split())
