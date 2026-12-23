@@ -4,8 +4,8 @@ set -euo pipefail
 umask 077
 root="$(cd "$(dirname "$0")" && pwd)"
 case "$(basename "$0")" in
-    '启动 Spark Team.command') mode=team; port=18761 ;;
-    '启动 Spark Cloud.command') mode=cloud; port=18762 ;;
+    'Spark Team.command') mode=team; port=18761 ;;
+    'Spark Cloud.command') mode=cloud; port=18762 ;;
     *) echo '请从基线版文件夹运行对应的启动文件。'; exit 1 ;;
 esac
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -20,8 +20,8 @@ import hashlib, sys
 root = Path(sys.argv[1]).resolve(strict=True)
 expected = __SPARK_RUNTIME_HASHES__
 def check():
-    team = root / "启动 Spark Team.command"
-    cloud = root / "启动 Spark Cloud.command"
+    team = root / "Spark Team.command"
+    cloud = root / "Spark Cloud.command"
     if any(p.is_symlink() or not p.is_file() for p in (team, cloud)):
         return False
     if team.read_bytes() != cloud.read_bytes():

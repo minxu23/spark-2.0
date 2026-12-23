@@ -53,7 +53,7 @@ def launcher(files, binary):
     return template.replace(marker, json.dumps(hashes, sort_keys=True).encode())
 
 
-LAUNCHERS = ("启动 Spark Team.command", "启动 Spark Cloud.command")
+LAUNCHERS = ("Spark Team.command", "Spark Cloud.command")
 
 
 def runtime(binary):
