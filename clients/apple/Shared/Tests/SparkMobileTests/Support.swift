@@ -14,6 +14,11 @@ actor FakeService {
     var wait = 300
     var down = false, loseRedeem = false, slowRedeem = false, revoked = Set<String>(), known = Set<String>()
     var kind = "team"
+    /// Documents that the service refuses without ending the device.
+    var refused = Set<String>()
+    /// This credential still waits, whatever the others may do.
+    var waitingOnly = ""
+    var closed: String?
     var statusError: (Int, String)?
     var shelfPages = [String: [String: Any]]()
     var documents = [String: [String: Any]]()
@@ -48,6 +53,8 @@ actor FakeService {
             return try reply(200, ["id": "phone", "token": token, "expires": soon, "state": "waiting", "digits": "4821", "service": kind])
         }
         guard known.contains(bearer), !revoked.contains(bearer) else { return try reply(403, ["error": "access_denied"]) }
+        if let closed { return try reply(403, ["error": operation == "pair_status" ? "access_denied" : closed]) }
+        let state = bearer == waitingOnly ? "waiting" : state
         switch operation {
         case "pair_status":
             var value: [String: Any] = ["id": "phone", "state": state, "expires": state == "allowed" ? Self.later : soon, "service": kind]
@@ -63,6 +70,7 @@ actor FakeService {
             let key = (input["query"] as! String) + "|" + (input["after"] as! String)
             guard let page = shelfPages[key] else { return try reply(500, ["error": "internal"]) }
             return try reply(200, page)
+        case "reader" where refused.contains(input["id"] as! String), "read" where refused.contains(input["id"] as! String): return try reply(403, ["error": "read_only"])
         case "reader":
             guard let document = documents[input["id"] as! String] else { return try reply(404, ["error": "not_found"]) }
             return try reply(200, document)

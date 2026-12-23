@@ -84,7 +84,7 @@ import SparkCore
     }
 
     private func failed(_ error: Error, _ connection: Connection) async {
-        if case ReadingProblem.refused(404, _) = error {
+        if (error as? ReadingProblem)?.hidesContent == true {
             // Nothing of it may stay readable.
             (document, blocks, files, pictures, places) = (nil, [:], [:], .none, [:])
             connection.forget(item.key)
@@ -111,7 +111,7 @@ import SparkCore
             guard !(error is CancellationError), !Task.isCancelled else { return }
             switch error {
             case ReadingProblem.refused(409, _): await open()
-            case ReadingProblem.refused(404, _): await failed(error, connection)
+            case ReadingProblem.refused(403, _), ReadingProblem.refused(404, _): await failed(error, connection)
             default: await connection.session?.check(error, from: connection)
             }
         }

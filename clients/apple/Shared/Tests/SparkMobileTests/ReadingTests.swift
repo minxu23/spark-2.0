@@ -69,7 +69,7 @@ import Testing
         #expect(starts[1] == ShelfList.midnight(now.addingTimeInterval(86_400)) && starts[1] > starts[0])
     }
 
-    @Test(arguments: [false, true]) func withdrawnArticleDisappears(whilePicturesLoad: Bool) async throws {
+    @Test(arguments: [false, true], [403, 404]) func withdrawnArticleDisappears(whilePicturesLoad: Bool, status: Int) async throws {
         let service = FakeService()
         await service.set {
             $0.shelfPages["|"] = ["items": [Self.row("a"), Self.row("b")], "next": NSNull()]
@@ -80,9 +80,9 @@ import Testing
         let page = connection.page(connection.shelf.items[0])
         await page.open()
         #expect(page.document != nil)
-        await service.set { $0.documents = [:] }
+        await service.set { if status == 403 { $0.refused = ["a"] } else { $0.documents = [:] } }
         if whilePicturesLoad { await page.loadPictures() } else { await page.open() }
-        #expect(page.document == nil && page.blocks.isEmpty && page.problem?.contains("找不到") == true)
+        #expect(page.document == nil && page.blocks.isEmpty && page.problem?.contains(status == 403 ? "没有权限" : "找不到") == true)
         #expect(connection.shelf.items.map(\.id) == ["b"] && !connection.ended)
     }
 

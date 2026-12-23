@@ -196,6 +196,13 @@ class Pairing(unittest.TestCase):
 class CloudPairing(Pairing):
     mode = "cloud"
 
+    def test_an_account_waiting_for_deletion_closes_its_phone(self):
+        phone = self.scan(self.ticket())
+        self.call("pair_allow", self.primary, id=phone["id"])
+        self.call("account_delete_request", self.primary, primaryToken=self.primary, confirm=True)
+        self.reject(403, "account_pending", "shelf", phone["token"])
+        self.reject(403, "access_denied", "pair_status", phone["token"])
+
 
 class PhoneEntry(unittest.TestCase):
     def post(self, address, context, operation, token, **data):

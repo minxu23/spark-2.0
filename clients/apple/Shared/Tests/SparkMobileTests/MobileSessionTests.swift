@@ -148,6 +148,33 @@ import Testing
         #expect(again.load() == saved && session.connection?.token == saved.token)
     }
 
+    @Test func aRefusalAfterARestartRestoresTheEarlierDevice() async {
+        let service = FakeService(), store = MemoryStore()
+        _ = await connect(service, store: store, remember: true)
+        let saved = store.load()!
+        let next = String(repeating: "n", count: 43)
+        await service.set { $0.known.insert(next); $0.waitingOnly = next }
+        store.save(SavedDevice(service: saved.service, route: saved.route, token: next, earlier: saved))
+        let session = makeSession(service, store: store)
+        session.restore()
+        #expect(await until { if case .waiting = session.pairing { true } else { false } })
+        await service.set { $0.revoked = [next]; $0.down = true }
+        try? await Task.sleep(for: .milliseconds(30))
+        await service.set { $0.down = false }
+        #expect(await until { session.connection?.token == saved.token })
+        #expect(store.load() == saved)
+    }
+
+    @Test(arguments: ["account_pending", "account_frozen"]) func aClosedAccountEndsTheSession(reason: String) async {
+        let service = FakeService()
+        await service.set { $0.shelfPages["|"] = ["items": [], "next": NSNull()] }
+        let session = await connect(service)
+        // As the service does it: reading names the reason, and the credential itself is refused.
+        await service.set { $0.closed = reason }
+        await session.connection?.shelf.reload()
+        #expect(session.connection == nil && session.notice != nil)
+    }
+
     @Test func aNewPairingReplacesTheOldOneOnlyWhenAllowed() async {
         let service = FakeService(), store = MemoryStore()
         let session = await connect(service, store: store, remember: true)

@@ -13,6 +13,14 @@ public enum ReadingProblem: Error, Equatable, Sendable {
     /// The answering service is not the kind the QR code named.
     case wrongService
 
+    /// What was read before must leave the screen, whether the device or only the item lost its access.
+    public var hidesContent: Bool {
+        switch self {
+        case .refused(403, _), .refused(404, _): true
+        default: false
+        }
+    }
+
     /// The credential itself no longer works, as opposed to one document or one operation.
     public var endsSession: Bool {
         switch self {

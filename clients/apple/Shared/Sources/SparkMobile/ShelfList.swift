@@ -72,6 +72,7 @@ import SparkCore
             guard round == self.round else { return }
             loading = false
             guard !(error is CancellationError), !Task.isCancelled else { return }
+            if (error as? ReadingProblem)?.hidesContent == true { (items, next, loaded) = ([], nil, false) }
             problem = MobileSession.message(error)
             await connection.session?.check(error, from: connection)
         }

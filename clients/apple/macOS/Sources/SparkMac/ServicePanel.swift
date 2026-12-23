@@ -701,7 +701,7 @@ struct ServicePanel: View {
             let key = try await api.acceptInvitation(next:chosen, again:again)
             joining = nil
             return key
-        } catch let failure as ServiceConnection.Failure where (400..<500).contains(failure.code) && failure.code != 408 {
+        } catch let failure as ServiceConnection.Failure where (400..<500).contains(failure.code) && ![408, 429].contains(failure.code) {
             joining = nil
             throw failure
         } catch {
@@ -713,10 +713,11 @@ struct ServicePanel: View {
 
     /// Waits until the page that issued the code allows this Mac. Older codes need no answer.
     private func allowed(_ api: ServiceConnection, _ device: ServiceConnection.PairedDevice) async throws -> Bool {
-        guard device.state == "waiting", let digits = device.digits, let expires = device.expires else { return true }
+        guard device.state == "waiting", let digits = device.digits, device.expires != nil else { return true }
         pairingDigits = digits
         defer { pairingDigits = "" }
-        while Date().timeIntervalSince1970 < Double(expires) {
+        // Only the service knows when the request ends. This Mac may have slept, or its clock may be wrong.
+        while true {
             do {
                 try await Task.sleep(for:.seconds(2))
                 let now: PairingStatus = try await api.call("pair_status")
@@ -728,13 +729,12 @@ struct ServicePanel: View {
                 message = "已取消配对。"
                 return false
             } catch let failure as ServiceConnection.Failure where failure.code == 403 {
-                break
+                message = "配对请求已失效。请重新生成配对码。"
+                return false
             } catch is URLError {
                 // The network may come back before the request expires.
             }
         }
-        message = "配对请求已失效。请重新生成配对码。"
-        return false
     }
 
     private func recoverConnection(_ previous: ServiceConnection, code: String) async throws {

@@ -302,6 +302,8 @@ public extension ShelfItem {
                 } else {
                     restoring = false
                     await wait(client, token: saved.token, service: saved.service, status: status, remember: true)
+                    // A refusal may have started the check of the earlier device, which is the current work now.
+                    return
                 }
             } catch {
                 guard !Task.isCancelled else { return }
