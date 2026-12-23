@@ -78,7 +78,7 @@ struct LibraryEntryTests {
     }
 
     @Test func emptyStartAppearsOnlyForTheUnfilteredLocalShelf() async throws {
-        let defaults = try #require(UserDefaults(suiteName: "SparkEntryTests-\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkEntryTests-\(UUID())")))
         let example = Workspace(defaults: defaults)
         example.go(.library)
         #expect(!example.showsEmptyLibrary)

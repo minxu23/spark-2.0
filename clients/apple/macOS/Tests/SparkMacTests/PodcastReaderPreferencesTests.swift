@@ -5,7 +5,7 @@ import Testing
 @MainActor
 struct PodcastReaderPreferencesTests {
     @Test func wenKaiDefaultDoesNotOverrideSavedBody() throws {
-        let defaults = try #require(UserDefaults(suiteName: "SparkMacTests." + UUID().uuidString))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkMacTests." + UUID().uuidString)))
         let fresh = ReaderPreferences(defaults: defaults)
         #expect(fresh.readingLayout(podcast: true).body == "LXGWWenKai-Regular")
         #expect(fresh.readingLayout(podcast: false).body == "STSongti-SC-Regular")
@@ -17,7 +17,7 @@ struct PodcastReaderPreferencesTests {
     }
 
     @Test func explicitLegacyDefaultValuesSurviveReloadAndResetRestoresPodcastDefaults() throws {
-        let defaults = try #require(UserDefaults(suiteName: "SparkMacTests." + UUID().uuidString))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkMacTests." + UUID().uuidString)))
         let preferences = ReaderPreferences(defaults: defaults)
         #expect(preferences.readingLayout(podcast: true).size == 18)
         #expect(preferences.readingLayout(podcast: true).width == 754)
@@ -39,7 +39,7 @@ struct PodcastReaderPreferencesTests {
     }
 
     @Test func keepsLegacyCustomValuesAndUsesNewDefaultForUnmarkedWidth() throws {
-        let defaults = try #require(UserDefaults(suiteName: "SparkMacTests." + UUID().uuidString))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkMacTests." + UUID().uuidString)))
         let legacy = ReaderPreferences.Layout(body: "system", size: 23, line: 1.7)
         defaults.set(try JSONEncoder().encode(legacy), forKey: "demo.reader.layout.v1")
         let prefs = ReaderPreferences(defaults: defaults)
@@ -51,7 +51,7 @@ struct PodcastReaderPreferencesTests {
     }
 
     @Test func keepsExplicitSizeFromLegacyStandaloneSetting() throws {
-        let defaults = try #require(UserDefaults(suiteName: "SparkMacTests." + UUID().uuidString))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkMacTests." + UUID().uuidString)))
         defaults.set(19.0, forKey: "demo.readingFontSize")
         #expect(ReaderPreferences(defaults: defaults).readingLayout(podcast: true).size == 19)
     }

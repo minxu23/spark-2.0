@@ -66,7 +66,7 @@ struct PublicSubscriptionSnapshotTests {
         }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let destination = folder.appendingPathComponent(id + ".png")
-        let defaults = try #require(UserDefaults(suiteName: "SparkPublicSnapshot-\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkPublicSnapshot-\(UUID())")))
         _ = NSApplication.shared
 
         let png = if id == "missing" {

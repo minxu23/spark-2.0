@@ -5,7 +5,7 @@ import Testing
 
 final class ModelKeyStoreTests {
     private let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    private let prefs = UserDefaults(suiteName: UUID().uuidString)!
+    private let prefs = UserDefaults(suiteName: testSuite(UUID().uuidString))!
     private var directory: URL { home.appendingPathComponent(".spark/keys") }
     private var file: URL { directory.appendingPathComponent("openrouter.key") }
 

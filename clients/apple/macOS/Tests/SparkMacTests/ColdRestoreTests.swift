@@ -22,9 +22,9 @@ struct ColdRestoreTests {
         let aSuite = "SparkColdRestore.A.\(UUID())"
         let bSuite = "SparkColdRestore.B.\(UUID())"
         let restoreSuite = "SparkColdRestore.Restore.\(UUID())"
-        let aPrefs = try #require(UserDefaults(suiteName: aSuite))
-        let bPrefs = try #require(UserDefaults(suiteName: bSuite))
-        let restorePrefs = try #require(UserDefaults(suiteName: restoreSuite))
+        let aPrefs = try #require(UserDefaults(suiteName: testSuite(aSuite)))
+        let bPrefs = try #require(UserDefaults(suiteName: testSuite(bSuite)))
+        let restorePrefs = try #require(UserDefaults(suiteName: testSuite(restoreSuite)))
         let aLocation = try LibraryLocation(a)
         let bLocation = try LibraryLocation(b)
 
@@ -189,7 +189,7 @@ struct ColdRestoreTests {
 
     private func checkReopened(_ library: LocalLibrary, suite: String, original: String, final: String, id: String,
                                spot: ReadingSpot, marks: [LocalMark], body: String, replacement: String) async throws {
-        let prefs = try #require(UserDefaults(suiteName: suite))
+        let prefs = try #require(UserDefaults(suiteName: testSuite(suite)))
         let journal = ReadingJournal(library.location, defaults: prefs)
         let renamed = try article(library, at: final)
         let decoy = try article(library, at: original)
@@ -223,7 +223,7 @@ struct ColdRestoreTests {
     }
 
     private func reopen(_ root: URL, cache: URL, suite: String) async throws -> LocalLibrary {
-        let prefs = try #require(UserDefaults(suiteName: suite))
+        let prefs = try #require(UserDefaults(suiteName: testSuite(suite)))
         let preview = try await LocalLibrary.scan(LibraryLocation(root))
         return try await LocalLibrary.load(preview, cacheDirectory: cache).bound(prefs)
     }

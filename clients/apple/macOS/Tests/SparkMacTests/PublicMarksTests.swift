@@ -421,7 +421,7 @@ struct PublicMarksTests {
             view = AnyView(PublicationEditor(composer: loaded, link: link, busy: false, publish: {}).padding().frame(width: 500))
         case "square":
             let workspace = Workspace(local: LocalLibrary(location: try LibraryLocation(WorkflowTests().root()), articles: [], skipped: 0),
-                                      defaults: try #require(UserDefaults(suiteName: "SparkPublicMarks-\(UUID())")))
+                                      defaults: try #require(UserDefaults(suiteName: testSuite("SparkPublicMarks-\(UUID())"))))
             workspace.services = [link]
             view = AnyView(PublicationHistoryView(workspace: workspace, title: "公共广场", initialService: link.connectionSession, start: .plaza)
                 .frame(width: 500, height: 510))

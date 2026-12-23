@@ -28,7 +28,7 @@ struct InvestmentInvestigationTests {
         let folder: URL
         let suite: String
         func close() {
-            UserDefaults.standard.removePersistentDomain(forName: suite)
+            UserDefaults.standard.removePersistentDomain(forName: testSuite(suite))
             try? FileManager.default.removeItem(at: folder)
         }
         @MainActor var project: InvestmentProject { get throws { try #require(store.entry(id)?.project) } }
@@ -54,7 +54,7 @@ struct InvestmentInvestigationTests {
                          info: [String: InvestmentValue] = [:]) async throws -> Fixture {
         let root = try InvestmentFilesTests.library(), store = InvestmentStore()
         let suite = "spark.tests.investigation." + UUID().uuidString
-        store.defaults = try #require(UserDefaults(suiteName: suite))
+        store.defaults = try #require(UserDefaults(suiteName: testSuite(suite)))
         store.contact = "research@example.com"
         store.attach(try await LocalLibrary.load(LocalLibrary.scan(root)))
         let id = try await store.create(kind: "security", data: .object(["name": "云川半导体", "timezone": "Asia/Shanghai"].merging(info) { $1 }))

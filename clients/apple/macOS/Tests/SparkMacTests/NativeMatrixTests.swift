@@ -19,7 +19,7 @@ import Vision
         try #require(env["SPARK_NO_BROWSER"] == "1", "请设置 SPARK_NO_BROWSER=1")
         let folder = try outputFolder(try #require(env["SPARK_NATIVE_MATRIX"]))
         print("第五轮原生截图目录 \(folder.lastPathComponent)")
-        let defaults = try #require(UserDefaults(suiteName: "SparkNativeMatrix-\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkNativeMatrix-\(UUID())")))
         _ = NSApplication.shared
 
         let capture = ShelfTests()
@@ -62,7 +62,7 @@ import Vision
         try #require(env["SPARK_NO_BROWSER"] == "1", "请设置 SPARK_NO_BROWSER=1")
         let folder = try outputFolder(try #require(env["SPARK_NATIVE_MATRIX"]))
         print("第五轮\(scene.rawValue)截图目录 \(folder.lastPathComponent)")
-        let defaults = try #require(UserDefaults(suiteName: "SparkNativeLocal-\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkNativeLocal-\(UUID())")))
         let library = try await makeLocalLibrary()
         let workspace = Workspace(local: library, defaults: defaults)
         let window = narrowWindow(content(workspace, defaults, green: false))
