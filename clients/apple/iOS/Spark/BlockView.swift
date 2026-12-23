@@ -47,7 +47,7 @@ struct BlockView: View {
             if let name = ArticleBlock.attachment(source), !["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "bmp", "tif", "tiff", "svg", ""].contains(URL(filePath: name).pathExtension.lowercased()) {
                 Button { marking.file = .init(name: name) } label: {
                     Label { Text(verbatim: alt.isEmpty ? name : alt).multilineTextAlignment(.leading) } icon: { Image(.report) }
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
                 }
                 .foregroundStyle(Color.tone(.accent)).padding(.bottom, gap)
             } else {

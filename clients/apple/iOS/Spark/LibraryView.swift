@@ -8,6 +8,7 @@ struct LibraryView: View {
     let list: ShelfList
     @Binding var selection: ShelfItem.Key?
     @State private var columns = NavigationSplitViewVisibility.all
+    @Environment(Place.self) private var place
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.scenePhase) private var phase
 
@@ -20,7 +21,7 @@ struct LibraryView: View {
             ReadingColumn(connection: connection, selection: selection)
         }
         .navigationSplitViewStyle(.balanced)
-        .leavesForNotes($columns)
+        .columns($columns, fitting: place.leavesList(on: list.onlyToday ? .today : .shelf) ? .detailOnly : .all)
         .task { if list.onlyToday, !list.loaded { await connection.refreshToday() } }
         .reads(list.onlyToday ? nil : list, of: connection)
         // Back from an article on a phone, or on to another one.
@@ -35,16 +36,33 @@ struct LibraryView: View {
     }
 }
 
-/// The list gives its room to the notes where the text would get too narrow, and comes back after them.
-private struct ListLeaving: ViewModifier {
+/// Shows the columns that fit. What the person hides or shows by hand stays until something else fits.
+private struct FittingColumns: ViewModifier {
     @Binding var columns: NavigationSplitViewVisibility
-    @State private var before: NavigationSplitViewVisibility?
+    let fitting: NavigationSplitViewVisibility
+    @State private var shown: Fit?
     @Environment(Place.self) private var place
     @Environment(\.accessibilityReduceMotion) private var still
 
+    private struct Fit: Equatable {
+        let columns: NavigationSplitViewVisibility
+        let wide: Bool
+    }
+
     func body(content: Content) -> some View {
-        content.onChange(of: place.notesBeside && !place.wide) {
-            if $1 { (before, columns) = (columns, .detailOnly) } else if let kept = before { withAnimation(still ? nil : .default) { (columns, before) = (kept, nil) } }
+        let fit = Fit(columns: fitting, wide: place.wide)
+        // A task also starts again when its tab comes back, where nothing has changed.
+        content.task(id: fit) {
+            // The list would stand beside the notes again, though.
+            guard shown != fit || fitting == .detailOnly else { return }
+            withAnimation(still ? nil : .default) { columns = fitting }
+            // The system drops what is set while the window turns or a tab appears, and hides or shows columns by itself.
+            // The same value again would change nothing, so another one comes first.
+            guard (try? await Task.sleep(for: .milliseconds(500))) != nil else { return }
+            columns = fitting == .doubleColumn ? .automatic : .doubleColumn
+            guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
+            columns = fitting
+            shown = fit
         }
     }
 }
@@ -187,6 +205,11 @@ struct ShelfListing: View {
         // The keyboard has round corners, so the page colour reaches behind it.
         .background(Color.tone(.paper).ignoresSafeArea())
         .overlay { if list.loading, !list.loaded { ProgressView("正在读取…") } }
+        .onChange(of: selection) {
+            // Beside the article the search keeps the keyboard, which would cover the text.
+            guard $1 != nil, marks else { return }
+            for case let scene as UIWindowScene in UIApplication.shared.connectedScenes { scene.keyWindow?.endEditing(true) }
+        }
         .refreshable { if list.onlyToday { await connection.refreshToday() } else { await refresh() } }
     }
 
@@ -214,7 +237,7 @@ struct ShelfListing: View {
             if list.onlyToday {
                 Text(Date(), format: .dateTime.month().day().weekday(.wide))
             } else if !list.query.isEmpty {
-                Text("「\(list.query)」的结果").lineLimit(1)
+                Text("「\(list.query)」的结果")
             }
         }
         .font(.meta)
@@ -255,7 +278,9 @@ struct ShelfListing: View {
 }
 
 extension View {
-    func leavesForNotes(_ columns: Binding<NavigationSplitViewVisibility>) -> some View { modifier(ListLeaving(columns: columns)) }
+    func columns(_ columns: Binding<NavigationSplitViewVisibility>, fitting: NavigationSplitViewVisibility) -> some View {
+        modifier(FittingColumns(columns: columns, fitting: fitting))
+    }
 
     func reads(_ list: ShelfList?, of connection: Connection) -> some View { modifier(ListReading(connection: connection, list: list)) }
 

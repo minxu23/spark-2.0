@@ -110,7 +110,7 @@ import Testing
         let connection = try await self.connection(service), inbox = Inbox(folder: folder)
         inbox.add(title: "访谈", address: "https://youtu.be/abcdefghijk?t=3")
         let id = inbox.items[0].id
-        #expect(inbox.items[0].video == "abcdefghijk" && inbox.items[0].kindTitle == "节目")
+        #expect(inbox.items[0].video == "abcdefghijk" && inbox.items[0].kindTitle == "YouTube 链接")
         await service.set {
             $0.answers["preview"] = ["video": "abcdefghijk", "allowAudio": false, "result": "private", "paidModel": false, "modelCost": 0,
                                      "audioUploadBytes": 0, "remaining": 3, "policy": "captions_only", "service": "team"]

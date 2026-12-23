@@ -14,6 +14,9 @@ struct ReaderView: View {
     @State private var offset: CGFloat?
     @State private var marking = Marking()
     @State private var panel = false
+    @State private var own = UUID()
+    /// The tab this article was opened on.
+    @State private var home: Place.Tab?
     @State private var styling = false
     @State private var listing = false
     @Environment(Place.self) private var place
@@ -24,7 +27,7 @@ struct ReaderView: View {
     @Environment(\.legibilityWeight) private var weight
 
     /// Whether the notes stand beside the text.
-    private var wide: Bool { place.roomy }
+    private var roomy: Bool { place.roomy }
 
     private var look: Look {
         let style = appearance.style
@@ -46,7 +49,7 @@ struct ReaderView: View {
             .toolbar { tools }
             .background { paper.ignoresSafeArea() }
             .paperBehindTabs(paper)
-            .sheet(isPresented: Binding(get: { panel && !wide }, set: { if !wide { panel = $0 } })) {
+            .sheet(isPresented: Binding(get: { panel && !roomy }, set: { if !roomy { panel = $0 } })) {
                 NavigationStack {
                     NotesPanel(page: page) { panel = false }.environment(marking)
                         // Beside the text it would name the article's own bar.
@@ -54,17 +57,21 @@ struct ReaderView: View {
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { panel = false } } }
                 }
                 .presentationDetents([.medium, .large])
-                .sheet(item: Binding(get: { wide ? nil : marking.note }, set: { marking.note = $0 })) { NoteEditor(page: page, id: $0.id) }
+                .sheet(item: Binding(get: { roomy ? nil : marking.note }, set: { marking.note = $0 })) { NoteEditor(page: page, id: $0.id) }
             }
-            .sheet(item: Binding(get: { panel && !wide ? nil : marking.note }, set: { marking.note = $0 })) { NoteEditor(page: page, id: $0.id) }
+            .sheet(item: Binding(get: { panel && !roomy ? nil : marking.note }, set: { marking.note = $0 })) { NoteEditor(page: page, id: $0.id) }
             .sheet(isPresented: $styling) {
                 NavigationStack {
                     StyleView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { styling = false } } }
                 }
                 .presentationDetents([.medium, .large]).presentationBackgroundInteraction(.enabled(upThrough: .medium))
             }
-            .onChange(of: panel && wide) { place.notesBeside = $1 }
-            .onDisappear { if panel { place.notesBeside = false } }
+            .onChange(of: panel && roomy) { takeRoom($1) }
+            .onAppear {
+                if home == nil { home = place.tab }
+                takeRoom(panel && roomy)
+            }
+            .onDisappear { takeRoom(false) }
             .sheet(isPresented: $listing) { FilesView(page: page) }
             .sheet(item: $marking.footnote) { footnote in
                 FootnoteView(label: footnote.id, text: page.footnote(footnote.id))
@@ -80,13 +87,18 @@ struct ReaderView: View {
             }
     }
 
+    private func takeRoom(_ take: Bool) {
+        guard let home else { return }
+        if take { place.notesOwners[home] = own } else if place.notesOwners[home] == own { place.notesOwners[home] = nil }
+    }
+
     /// Not the system's inspector, which stays on the screen when the window turns under it.
     private var textAndNotes: some View {
         HStack(spacing: 0) {
             content.frame(maxWidth: .infinity)
                 // Beside the notes the bar would show the text below it as a pale strip.
-                .mask { Rectangle().ignoresSafeArea(edges: panel && wide ? [.bottom, .horizontal] : .all) }
-            if panel, wide {
+                .mask { Rectangle().ignoresSafeArea(edges: panel && roomy ? [.bottom, .horizontal] : .all) }
+            if panel, roomy {
                 Color.tone(.rule).frame(width: 1).ignoresSafeArea()
                 NotesPanel(page: page) {}.frame(width: 340)
             }

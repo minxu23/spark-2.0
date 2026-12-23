@@ -100,7 +100,7 @@ struct TasksView: View {
             Text(verbatim: task.name).font(.rowTitle).foregroundStyle(Color.tone(.ink))
             Text(task.status(on: connection.service.title)).font(.meta).foregroundStyle(Color.tone(task.state == "failed" ? .warm : .muted))
         }
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
 }

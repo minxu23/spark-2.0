@@ -320,6 +320,11 @@ import Testing
         #expect(try original("备注\n\n原网页：https://a.example/3\n\n这里只存了链接，没有抓取正文。") == "https://a.example/3")
         #expect(try original("正文里提到链接：https://a.example/4 而已") == nil)
         #expect(try original("url: file:///etc") == nil)
+        #expect(try original("第一段\n\nlink: https://a.example/5\n\n第二段") == nil)
+        #expect(try original("# 旧文\n\n- 原文链接：<https://a.example/7>\n\n正文") == "https://a.example/7")
+        #expect(try original("正文\n\n[阅读原文](https://a.example/8)") == "https://a.example/8")
+        #expect(try original("正文见[阅读原文](https://a.example/9)。") == nil)
+        #expect(try original("---\ntitle: 甲\n---\n链接：https://a.example/6\n正文") == "https://a.example/6")
         #expect(try original("正文", video: "abcdefghijk") == "https://www.youtube.com/watch?v=abcdefghijk")
         #expect(try original("正文", video: "../x") == nil)
     }

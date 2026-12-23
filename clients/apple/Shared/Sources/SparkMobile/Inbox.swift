@@ -75,7 +75,7 @@ public struct InboxItem: Codable, Sendable, Equatable, Identifiable {
         case .episode: return "节目"
         // The same address may have been sent as a plain link.
         case .document where address != nil: return "网页"
-        default: if video != nil { return "节目" }
+        default: if video != nil { return "YouTube 链接" }
         }
         if address != nil { return "网页" }
         return files.isEmpty ? "文字" : files.count == 1 ? "文件" : "\(files.count) 个文件"

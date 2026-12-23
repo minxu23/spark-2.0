@@ -180,9 +180,9 @@ private struct SubmitView: View {
                 } footer: {
                     if asEpisode {
                         if let offer, offer.isFreeAndPrivate {
-                            Text("在 \(service) 上整理成小结和文稿，结果只有你能看，不产生模型费用。标题和备注只留在这台设备上。24 小时内还能提交 \(offer.remaining) 次。")
+                            FormWords("在 \(service) 上整理成小结和文稿，结果只有你能看，不产生模型费用。标题和备注只留在这台设备上。24 小时内还能提交 \(offer.remaining) 次。")
                         } else if offer == nil, problem == nil {
-                            Text("正在向 \(service) 核对处理条件…")
+                            FormWords("正在向 \(service) 核对处理条件…")
                         }
                     }
                 }

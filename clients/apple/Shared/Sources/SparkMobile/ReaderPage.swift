@@ -153,13 +153,20 @@ import SparkCore
     /// The page or the video this text was made from, if it says so.
     public private(set) var original: URL?
 
-    /// The address in the first lines, as the service reads it, or in the line that a phone writes below a clip.
+    /// The address in the header or in the first line, as the service reads it, or in the line that a phone writes
+    /// below a clip, or in the forms that the Mac gives a captured page. Any other line may name a page that the text only talks about.
     nonisolated static func original(of document: ReaderDocument) -> URL? {
         if let video = document.video, video.wholeMatch(of: /[A-Za-z0-9_-]{11}/) != nil { return URL(string: "https://www.youtube.com/watch?v=" + video) }
-        let label = /(?i)(?:链接|原文链接|url|source_url|link)\s*[:：]\s*["']?(https?:\/\/[^\s"'<>]+)["']?\s*/, own = /原网页：(https?:\/\/\S+)/
-        let lines = document.body.split(whereSeparator: \.isNewline)
-        let found = lines.prefix(30).lazy.compactMap { $0.wholeMatch(of: label)?.1 }.first
-            ?? lines.last { $0.wholeMatch(of: own) != nil }?.wholeMatch(of: own)?.1
+        let label = /(?i)(?:链接|原文链接|url|source_url|link)[:：]\s*["']?(https?:\/\/[^\s"'<>]+)["']?\s*/
+        var lines = document.body.split(whereSeparator: \.isNewline), first = [Substring]()
+        if lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") {
+            first = Array(lines[1..<end])
+            lines.removeFirst(end + 1)
+        }
+        let own = "原网页：", mac = /(?:- 原文链接[：:]\s*<?|\[(?:原文|阅读原文)\]\(<?)(https:\/\/[^\s>)]+)>?\)?\s*/
+        let found = (first + lines.prefix(1)).lazy.compactMap { $0.wholeMatch(of: label)?.1 }.first
+            ?? lines.last { $0.hasPrefix(own) }?.dropFirst(own.count)
+            ?? lines.lazy.filter { $0.hasPrefix("- 原文链接") || $0.hasPrefix("[") }.compactMap { $0.wholeMatch(of: mac)?.1 }.first
         return found.flatMap { ArticleBlock.webAddress(String($0)) }
     }
 

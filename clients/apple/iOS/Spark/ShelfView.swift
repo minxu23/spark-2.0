@@ -31,17 +31,7 @@ struct ShelfView: View {
         .reads(place.base == nil && width == .compact ? nil : list, of: connection)
         .task { if connection.facets.value == nil { await connection.facets.load() } }
         // The system's own choice hides the overview where all three fit, and the list as well where they do not.
-        .task(id: place.wide) {
-            columns = fitting
-            // The system drops what is set while the window turns, and hides the list by itself.
-            if (try? await Task.sleep(for: .milliseconds(600))) != nil { columns = fitting }
-        }
-        .onChange(of: place.notesBeside) { if place.tab == .shelf { withAnimation(still ? nil : .default) { columns = fitting } } }
-        .onChange(of: place.shelf) {
-            // Beside the list the search keeps the keyboard, which would cover the article.
-            guard $1 != nil, width != .compact else { return }
-            for case let scene as UIWindowScene in UIApplication.shared.connectedScenes { scene.keyWindow?.endEditing(true) }
-        }
+        .columns($columns, fitting: fitting)
         .onChange(of: place.base) {
             // Every part of the shelf keeps its own search words.
             (place.shelf, place.search) = (nil, connection.list(place.base ?? ShelfFilter()).query)
@@ -51,7 +41,7 @@ struct ShelfView: View {
     }
 
     private var fitting: NavigationSplitViewVisibility {
-        place.wide ? (place.notesBeside ? .doubleColumn : .all) : place.notesBeside ? .detailOnly : .doubleColumn
+        place.wide && place.notesOwners[.shelf] == nil ? .all : place.leavesList(on: .shelf) ? .detailOnly : .doubleColumn
     }
 
     private var overview: some View {
@@ -173,7 +163,7 @@ struct ShelfChoices: View {
                 } label: {
                     HStack(spacing: 6) {
                         Text("来源").foregroundStyle(Color.tone(.muted))
-                        Text(verbatim: list.filter.source.isEmpty ? "全部来源" : list.filter.source).lineLimit(1)
+                        Text(verbatim: list.filter.source.isEmpty ? "全部来源" : list.filter.source).multilineTextAlignment(.leading)
                         Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true)
                         Spacer(minLength: 0)
                     }

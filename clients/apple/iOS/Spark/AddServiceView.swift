@@ -22,7 +22,7 @@ struct AddServiceView: View {
                         PasteButton(payloadType: String.self) { texts in
                             Task { @MainActor in if let text = texts.first { read(text) } }
                         }
-                        .frame(minHeight: 44)
+                        .controlSize(.large)
                     }
                     Button("手动填写地址和配对码") { manual = true }.buttonStyle(RoomyButton())
                 }

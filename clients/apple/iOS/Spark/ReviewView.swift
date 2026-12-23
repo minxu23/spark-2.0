@@ -32,7 +32,7 @@ struct ReviewView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
-        .leavesForNotes($columns)
+        .columns($columns, fitting: place.leavesList(on: .review) ? .detailOnly : .all)
         .task { if !connection.reports.loaded, connection.sessions.value == nil { await load() } }
     }
 

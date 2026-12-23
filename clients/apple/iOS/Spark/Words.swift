@@ -65,9 +65,10 @@ struct Words: View {
 
     private var scale: Double { Drawing.scale(role, look) }
 
-    private func mark(_ range: Range<Int>, _ note: Bool) {
-        guard let id = page.highlight(range, at: path) else { return }
+    private func mark(_ range: Range<Int>, _ note: Bool) -> Bool {
+        guard let id = page.highlight(range, at: path) else { return false }
         if note { marking.note = .init(id: id) }
+        return true
     }
 
     private func open(_ target: Drawing.Target) {
@@ -213,14 +214,14 @@ private nonisolated final class LineBackgrounds: NSLayoutManager {
 /// The system text view, because SwiftUI does not tell which words are selected.
 private struct MarkableText: UIViewRepresentable {
     let drawing: Drawing
-    let mark: (Range<Int>, _ note: Bool) -> Void
+    let mark: (Range<Int>, _ note: Bool) -> Bool
     let open: (Drawing.Target) -> Void
 
     final class Coordinator: NSObject, UITextViewDelegate {
         let storage = NSTextStorage(), layout = LineBackgrounds()
         var drawing: Drawing?
         var map = TextMap()
-        var mark: (Range<Int>, Bool) -> Void = { _, _ in }
+        var mark: (Range<Int>, Bool) -> Bool = { _, _ in false }
         var open: (Drawing.Target) -> Void = { _ in }
 
         func textView(_ view: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
@@ -228,7 +229,7 @@ private struct MarkableText: UIViewRepresentable {
             func action(_ title: String, note: Bool) -> UIAction {
                 UIAction(title: title) { [weak self, weak view] _ in
                     view?.selectedTextRange = nil
-                    self?.mark(words, note)
+                    _ = self?.mark(words, note)
                 }
             }
             return UIMenu(children: [action("划线", note: false), action("写笔记", note: true)] + suggestedActions)
@@ -283,8 +284,7 @@ private struct MarkableText: UIViewRepresentable {
         let whole = map.all
         view.accessibilityCustomActions = whole.isEmpty ? nil : [("划线整段", false), ("给整段写笔记", true)].map { title, note in
             UIAccessibilityCustomAction(name: title) { [weak coordinator] _ in
-                coordinator?.mark(whole, note)
-                return true
+                coordinator?.mark(whole, note) ?? false
             }
         }
         view.accessibilityHint = drawing.marks.isEmpty ? nil : drawing.marks.contains(where: \.noted) ? "有笔记" : "有划线"
