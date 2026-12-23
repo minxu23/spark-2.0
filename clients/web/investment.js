@@ -14,7 +14,7 @@ globalThis.createInvestment = host => {
     project: { security: "个人研究", enterprise: "投资建议" },
     condition: { metric: "指标条件", count: "计数条件", manual: "人工条件" },
     observation: { actual: "实际", forecast: "预测", scenario: "情景" },
-    decision: { diary: "投资日记", resolution: "决议", correction: "更正", outcome: "后来的结果" },
+    decision: { diary: "研究日记", resolution: "决议", correction: "更正", outcome: "后来的结果" },
     purpose: { refute: "推翻判断", review: "提醒复核", prerequisite: "前提条件" },
     scope: { consolidated: "合并", parent: "母公司", segment: "分部", entity: "单体" },
     span: { single: "单期", cumulative: "累计", instant: "时点" },
@@ -604,7 +604,7 @@ globalThis.createInvestment = host => {
   function renderReports() {
     const decisions = current("decision"), enterprise = project.info.kind === "enterprise", blocking = past ? [] : project.blocking;
     const actions = enterprise ? (records() ? add("decision", "录入决议", "resolution") : "") : add("decision", "写日记", "diary");
-    return `${heading(enterprise ? "决议" : "投资日记", actions)}
+    return `${heading(enterprise ? "决议" : "研究日记", actions)}
       ${enterprise && blocking.length ? `<p class="warning">还有 ${blocking.length} 项阻断没有关闭，暂时不能录入「通过」：${esc(blocking.slice(0, 4).map(label).join("、"))}</p>` : ""}
       ${decisions.filter(item => ["diary", "resolution"].includes(item.data.kind)).reverse().map(item => `<article class="inv-item"><div class="inv-line">
         <span>${esc(item.data.date ?? day(item.at, zone()))}</span>${chip(item.data.action ? word("action", item.data.action) : word("conclusion", item.data.conclusion))}
@@ -840,7 +840,7 @@ globalThis.createInvestment = host => {
 
   // Questions to start a project with. The same text as contracts/schemas/investment/questions.json. A test compares the two.
   const templates = [
-    { name: "公司研究", aim: "这家公司值得长期持有吗？什么证据会改变结论？", questions: [
+    { name: "公司研究", aim: "这家公司靠什么取胜？什么证据会改变结论？", questions: [
       { question: "公司靠什么赚钱？各项业务占收入和利润多少？", evidence: "年报的分部数据和业务说明", core: true },
       { question: "收入增长来自销量、价格还是份额？能持续多久？", evidence: "近三到五年的量价数据，与同行对比", core: true },
       { question: "比对手强在哪里？从哪些数字能看出来？", evidence: "份额、毛利率和客户留存，与两三家同行对比", core: true },
@@ -970,7 +970,7 @@ globalThis.createInvestment = host => {
       <label>研究类型<input name="topic" list="inv-topics" value="${esc(data.topic)}" maxlength="40" autocomplete="off" placeholder="从列表选择，或自己填写"></label>
       <datalist id="inv-topics">${topics.map(name => `<option value="${name}"></option>`).join("")}</datalist>
       ${existing ? "" : `<label>用途${select("kind", Object.entries(words.project), "security")}</label>
-        <small>个人研究写投资日记。投资建议比较几个方案，最后录入决议。${cloud ? "项目只有你能看到。" : "个人研究只有你能看到。投资建议可以再邀请参与人。团队所有者在界面里看不到你的项目，但能接触服务器磁盘。"}</small>`}
+        <small>个人研究写研究日记。投资建议比较几个方案，最后录入决议。${cloud ? "项目只有你能看到。" : "个人研究只有你能看到。投资建议可以再邀请参与人。团队所有者在界面里看不到你的项目，但能接触服务器磁盘。"}</small>`}
       <label>名称<input name="name" value="${esc(data.name)}" required maxlength="120" autocomplete="off"></label>
       <label>研究问题<textarea name="question" rows="2" maxlength="1000">${esc(data.question)}</textarea></label>
       ${existing ? "" : '<div id="inv-picks"></div>'}
@@ -1219,7 +1219,7 @@ globalThis.createInvestment = host => {
     const diary = newID("d");
     const chosen = item.data.result === "ready" ? "met" : theses.find(thesis => thesis.data.conditions?.includes(condition.id))?.id ?? theses[0]?.id ?? "diary";
     const options = [...(item.data.result === "ready" ? [["met", "确认条件已满足"]] : []), ...theses.map(thesis => [thesis.id, "复核判断：" + thesis.data.statement]),
-      ...(project.info.kind === "security" ? [["diary", "只写一条投资日记"]] : [])];
+      ...(project.info.kind === "security" ? [["diary", "只写一条研究日记"]] : [])];
     if (!options.length) return notify("项目里还没有判断。请先新增一条判断，再处理提醒。", true);
     dialog("处理提醒", `<h3>${esc(condition.data.text)}</h3><p class="muted">${esc(ruleText(condition))}</p>${windowRows(item)}
       ${item.data.result === "unverified" ? '<p class="warning">有一期数据还没有确认。可以先到「指标」里补录，数据齐全后会自动重新计算。</p>' : ""}
@@ -1406,7 +1406,7 @@ globalThis.createInvestment = host => {
       "inv-tab": () => { tab = value; rerender(); [...$("main-list").querySelectorAll('[data-action="inv-tab"]')].find(item => item.dataset.value === value)?.focus(); },
       "inv-new": () => {
         const [kind, about] = tail.split(":");
-        const titles = { diary: "写投资日记", resolution: "录入决议", correction: "更正决策", outcome: "记录后来的结果" };
+        const titles = { diary: "写研究日记", resolution: "录入决议", correction: "更正决策", outcome: "记录后来的结果" };
         edit(head, null, kind ? { kind, ...(about ? { about } : {}), ...(kind === "diary" ? { action: "follow" } : kind === "resolution" ? { conclusion: "deferred" } : {}) } : {}, titles[kind] ?? "");
       },
       "inv-edit": () => { const [type, id] = split(value); if (type === "report") return notify("报告在 Mac 上修改。", true); type === "calculation" ? analysis.calculationForm(record(type, id)) : edit(type, record(type, id)); },
