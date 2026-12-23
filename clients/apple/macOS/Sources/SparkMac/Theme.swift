@@ -19,7 +19,7 @@ enum Theme {
     @MainActor static var sidebar: Color { adaptive(PaletteSelection.app.value.sidebar, 0x191B20) }
     @MainActor static var ink: Color { adaptive(PaletteSelection.app.value.ink, 0xEBEBEE) }
     @MainActor static var muted: Color { adaptive(PaletteSelection.app.value.muted, 0xB6BAC2) }
-    @MainActor static var accent: Color { adaptive(PaletteSelection.app.value.accent, 0x8DAEF0) }
+    @MainActor static var accent: Color { PaletteSelection.app.value.accentColor }
     static let signalBlue = adaptive(0x155BD7, 0x779CE0)
     static let controlBlue = adaptive(0x076AEB, 0x86B6FF)
     static let onControl = adaptive(0xFFFFFF, 0x202227)

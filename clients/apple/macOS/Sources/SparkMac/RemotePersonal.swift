@@ -163,6 +163,8 @@ struct PersonalSheet: View {
             if !notice.isEmpty { Text(notice).foregroundStyle(.secondary) }
         }
         .padding().frame(width:800,height:540)
+        .background(Theme.paper).foregroundStyle(Theme.ink)
+        .tint(PaletteSelection.app.value.controlColor)
         // Attached here so that a check of the text neither disables nor closes an unfinished post.
         .sheet(isPresented:$composing,onDismiss:{ composer.leave() }) {
             PublicMarkSheet(composer:composer,link:link) {

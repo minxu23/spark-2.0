@@ -178,7 +178,10 @@ struct InvestmentPortfolioPage: View {
                 + entry.project.upcoming(after: day).map { (entry.id + $0.id, entry, $0, false) }
         }.sorted { ($0.due.date, $0.id) < ($1.due.date, $1.id) }
         InvestmentHeading("所有项目的日程")
-        if items.isEmpty { Text("没有到期或即将发生的事项。").foregroundStyle(Theme.muted) }
+        if store.entries.isEmpty {
+            Text("还没有研究项目。新建后，各个项目的日程和复盘会汇总在这里。").foregroundStyle(Theme.muted)
+            if store.hasLibrary { Button("新建研究项目…") { store.creating = true }.padding(.top, 8) }
+        } else if items.isEmpty { Text("没有到期或即将发生的事项。").foregroundStyle(Theme.muted) }
         ForEach(items.prefix(20), id: \.id) { item in
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(item.due.date).monospacedDigit().foregroundStyle(item.late ? Theme.gold : Theme.ink)

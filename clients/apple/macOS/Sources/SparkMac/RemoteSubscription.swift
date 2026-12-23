@@ -28,6 +28,10 @@ struct RemoteSubscription: Decodable, Sendable {
   let items: [Item]
   let version, service: String
   var episode: Bool
+  /// Sources that the service still checks after its reply. Missing on older services.
+  var checking: [String]?
+
+  func isChecking(_ source: Source) -> Bool { checking?.contains(source.id) == true }
 
   struct Section: Identifiable {
     let source: Source
@@ -262,6 +266,20 @@ final class RemoteSubscriptionModel {
       box = try await link.api.call("subscription_inbox")
     }
     try apply(box, from: link)
+    if check?.isEmpty == false {
+      let waiting = box.checking?.count ?? 0
+      notice = waiting > 0 ? "\(waiting) 个来源仍在后台检查，完成后会自动更新清单。" : "检查完成。"
+    }
+  }
+
+  /// Rereads the list while the service still checks. Leaves the page usable, and never drops a plan under review.
+  func followChecks(_ link: ServiceLink) async {
+    guard !busy, preview == nil, saved == nil, let before = inbox?.checking, !before.isEmpty else { return }
+    let stamp = generation
+    guard let box: Box = try? await link.api.call("subscription_inbox"),
+      stamp == generation, !busy, preview == nil, saved == nil else { return }
+    guard (try? apply(box, from: link)) != nil else { return }
+    if box.checking?.isEmpty != false { notice = "后台检查已完成，清单已更新。" }
   }
 
   func schedule(_ draft: RemoteScheduleDraft, on link: ServiceLink, confirmed: Bool) async throws {

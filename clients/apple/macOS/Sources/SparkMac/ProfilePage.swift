@@ -126,7 +126,7 @@ struct ProfilePage: View {
                 } label: {
                     Label(backTitle, systemImage: "chevron.left")
                 }
-                .buttonStyle(.link)
+                .buttonStyle(.link).foregroundStyle(prefs.accent)
                 .keyboardShortcut(.cancelAction)
                 .accessibilityLabel("返回" + backTitle)
                 .accessibilityIdentifier("profile.back")

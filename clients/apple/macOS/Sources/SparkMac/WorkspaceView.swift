@@ -884,7 +884,10 @@ struct WorkspaceView: View {
                 }
                 Text(article.title).font(.subheadline).foregroundStyle(Theme.muted)
                 if inspector == .assistant {
-                    AssistantBox(workspace: workspace, displayName: displayName)
+                    AssistantBox(workspace: workspace, displayName: displayName) { question, article in
+                        reviewPage = "问答"
+                        workspace.askInReview(question, about: article)
+                    }
                 } else if workspace.isLocal {
                     if workspace.readerNotes.isEmpty { Text("这篇资料还没有笔记。").foregroundStyle(Theme.muted) }
                     ForEach(workspace.readerNotes) { note in

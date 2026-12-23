@@ -61,6 +61,7 @@ struct LibraryTools:View {
     @State private var kind = "随手记"
     @State private var error = ""
     @State private var savedCopy = ""
+    @State private var savedForLater = ""
     @State private var saving = false
     @State private var editTarget:Article?
     @State private var conflictFile: String?
@@ -203,7 +204,7 @@ struct LibraryTools:View {
                             Spacer()
                             if let url=articleBody.url, articleBody.canFetch(into:draft) {
                                 Button("补取网页正文…"){fetchBody(articleBody,from:url)}
-                                    .disabled(saving || jobs.busy)
+                                    .disabled(saving)
                             }
                         }
                     }
@@ -260,10 +261,17 @@ struct LibraryTools:View {
                     .background(.background,in:RoundedRectangle(cornerRadius:8))
                 HStack {
                     Text("\(draft.count) 字").foregroundStyle(.secondary)
+                    if jobs.holdsLibrary {
+                        Text(tab == "编辑" ? "正在处理其他任务，结束后才能写回。草稿保留在这里。"
+                             : "正在处理其他任务。可以先保存，任务结束后出现在书架。")
+                            .font(.callout).foregroundStyle(Theme.muted)
+                            .accessibilityIdentifier("library.tools.waiting")
+                        Button("查看任务") { previousTab = tab; tab = "订阅" }.buttonStyle(.link)
+                    }
                     Spacer()
                     Button(tab == "编辑" ? "写回原文…" : "保存到资料库") {
                         if tab == "编辑" { confirming = true } else { save() }
-                    }.buttonStyle(.borderedProminent).disabled(saving || jobs.busy ||
+                    }.buttonStyle(.borderedProminent).disabled(saving || (tab == "编辑" && jobs.holdsLibrary) ||
                         draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ||
                         (tab != "编辑" && drafts.capture.title.isEmpty))
                 }
@@ -274,6 +282,10 @@ struct LibraryTools:View {
                     Text(verbatim: savedCopy).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     Button("完成") { savedCopy = "" }
                 }.foregroundStyle(Theme.muted).help("关闭后刷新书架，原文件保持不变。")
+            }
+            if !savedForLater.isEmpty {
+                Label("已保存到「" + savedForLater + "」，任务结束后出现在书架。", systemImage: "checkmark.circle")
+                    .foregroundStyle(Theme.muted).textSelection(.enabled)
             }
             if !error.isEmpty { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             if conflictFile == file && tab == "编辑" {
@@ -304,7 +316,7 @@ struct LibraryTools:View {
                     kind = "报告"; draft = jobs.report; jobs.report = ""
                 }
             }
-            .onChange(of:tab) { error = ""; savedCopy = "" }
+            .onChange(of:tab) { error = ""; savedCopy = ""; savedForLater = "" }
             .onChange(of:file) { savedCopy = "" }
             .confirmationDialog("写回 \(file)？",isPresented:$confirming) {
                 Button("备份并写回") { save() }
@@ -399,10 +411,11 @@ struct LibraryTools:View {
             text="---\nstatus: \(reportState)\nreport_type: \(reportType)\n"+text.dropFirst(4)
         }
         saving = true
+        savedForLater = ""
         Task {
             defer { saving = false }
             do {
-                guard canWrite else { throw LibraryIssue.changed }
+                guard canWrite, !edit || !jobs.holdsLibrary else { throw LibraryIssue.changed }
                 if !edit,let video=capture.video {
                     let link = try OfflineCapture.storeAttachment(video, title:capture.title, at:path, library:library)
                     text="---\nspark_youtube: true\nvideo_file: \(link)\n"+text.dropFirst(4)+"\n\n[播放视频](<\(link)>)\n"
@@ -415,7 +428,7 @@ struct LibraryTools:View {
                     text=try await OfflineCapture.images(in:text,origin:url,path:path,library:library)
                 }
                 try Task.checkCancellation()
-                guard canWrite else { throw LibraryIssue.changed }
+                guard canWrite, !edit || !jobs.holdsLibrary else { throw LibraryIssue.changed }
                 let savedPath: String
                 if let expected {
                     try LibraryWriter.write(library.location,path:path,text:text,expected:expected)
@@ -424,6 +437,12 @@ struct LibraryTools:View {
                     savedPath = path
                 } else {
                     savedPath = try destination.create(text)
+                }
+                if !edit, jobs.holdsLibrary {
+                    drafts.capture = .init()
+                    savedForLater = savedPath
+                    workspace.rescanWhenIdle()
+                    return
                 }
                 let refreshed = try await LocalLibrary.load(LocalLibrary.scan(library.location),replacing:library)
                 if !edit {

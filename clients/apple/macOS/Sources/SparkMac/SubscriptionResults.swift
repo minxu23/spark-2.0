@@ -298,7 +298,7 @@ struct SubscriptionResults:View {
                 Button("对照翻译"){translateRow=row}.buttonStyle(.link).disabled(jobs.busy)
             }
             if row.video != nil && row.selectable && !workspace.services.isEmpty {
-                Button("交给服务…"){remoteRow=row}.buttonStyle(.link).disabled(jobs.busy)
+                Button("交给服务…"){remoteRow=row}.buttonStyle(.link)
             }
             if row.needsSummary==true && !row.isAwaiting {
                 Button("继续整理"){
@@ -314,7 +314,7 @@ struct SubscriptionResults:View {
             if row.isRecorded && workspace.local?.records[row.path] != nil {
                 let openLabel = articleBody?.status == .linkOnly ? "打开链接记录" :
                     (information && articleBody?.status != .reviewed ? "打开已存内容" : "打开")
-                Button(openLabel){open(row)}.buttonStyle(.link).disabled(jobs.busy)
+                Button(openLabel){open(row)}.buttonStyle(.link)
                     .help(articleBody?.url != nil && articleBody?.status != .reviewed
                         ? "打开后点「编辑」，可补取网页正文" : openLabel)
             }

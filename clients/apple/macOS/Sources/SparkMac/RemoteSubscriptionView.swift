@@ -70,6 +70,7 @@ struct RemoteSubscriptionView: View {
     .task {
       scope = initialScope
       refresh()
+      var turn = 0
       while !Task.isCancelled {
         do { try await Task.sleep(for: .seconds(5)) } catch { return }
         guard model.inbox != nil else { continue }
@@ -78,6 +79,8 @@ struct RemoteSubscriptionView: View {
             model.suspend(error)
           }
         }
+        turn += 1
+        if turn.isMultiple(of: 2) { await model.followChecks(link) }
       }
     }
     .onDisappear { model.reset() }
@@ -426,7 +429,9 @@ struct RemoteSubscriptionView: View {
             .accessibilityAddTraits(.isHeader)
           Text("\(source.group.isEmpty ? "未分组" : source.group) · 新增 \(count) · 待选 \(pending)")
             .font(.caption).foregroundStyle(count > 0 ? Theme.accent : Theme.muted)
-          if source.checked > 0 {
+          if box.isChecking(source) {
+            Text("仍在后台检查").font(.caption).foregroundStyle(Theme.accent)
+          } else if source.checked > 0 {
             Text(Date(timeIntervalSince1970: Double(source.checked)), format: .dateTime)
               .font(.caption).foregroundStyle(Theme.muted)
           } else if !source.id.hasPrefix("single-") {

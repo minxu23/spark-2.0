@@ -400,7 +400,7 @@ enum LocalTasks {
         return count
     }
 
-    static func evidence(_ question:String, items:[Article]) async -> [Article] {
+    static func terms(_ question:String) -> Set<String> {
         let tokenizer = NLTokenizer(unit:.word)
         tokenizer.string = question
         var terms = Set<String>()
@@ -409,6 +409,11 @@ enum LocalTasks {
             if value.count > 1 { terms.insert(value) }
             return terms.count < 24
         }
+        return terms
+    }
+
+    static func evidence(_ question:String, items:[Article]) async -> [Article] {
+        var terms = Self.terms(question)
         if terms.isEmpty { terms.insert(question) }
         return items.map { article in
             (article,terms.reduce(0) { $0 + (article.title.localizedCaseInsensitiveContains($1) ? 4 : article.matches($1) ? 1 : 0) })
@@ -514,6 +519,8 @@ enum LocalTasks {
         }
     }
     var busy = false
+    /// The running task only looks for new entries. It writes no files and rereads the sources as it goes.
+    var checksOnly = false
     var currentFeed: UUID?
     var completed = 0
     var total = 0

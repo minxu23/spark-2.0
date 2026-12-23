@@ -108,7 +108,7 @@ struct LocalBrief: View {
                         Spacer()
                         Text("选择节目 →").foregroundStyle(prefs.accent)
                     }.padding(.horizontal, 18).frame(minHeight: 54).background(Theme.soft, in: .rect(cornerRadius: 9))
-                }.buttonStyle(.plain).disabled(jobs.busy)
+                }.buttonStyle(.plain)
             }
         }
     }

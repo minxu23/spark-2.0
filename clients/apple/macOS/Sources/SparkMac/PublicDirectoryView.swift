@@ -54,8 +54,7 @@ struct PublicDirectoryView: View {
             PublicSourceFormSheet(model: model, link: link).id(form.id)
         }
         .sheet(item: Binding(get: { model.opened }, set: { if $0 == nil { model.closeDocument() } })) { document in
-            PublicSubscriptionSheet(title: document.title, status: "已收录 · 仅自己可见",
-                                    content: Text(verbatim: document.body ?? "").textSelection(.enabled))
+            PublicArticleSheet(document: document, link: link)
         }
         .sheet(item: $panel, onDismiss: { model.reload(link) }) { panel in
             ServicePanel(workspace: workspace, initialTab: panel.tab, initialService: link.connectionSession)

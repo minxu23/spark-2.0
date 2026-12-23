@@ -63,7 +63,7 @@ struct SubscriptionDesk:View {
                 Text("订阅").font(.system(size:26,weight:.bold))
                 Text("\(jobs.subscriptions.count) 个来源").foregroundStyle(Theme.muted)
                 Spacer()
-                Button {panel = .add} label:{Label("添加订阅",systemImage:"plus")}.disabled(jobs.busy)
+                Button {panel = .add} label:{Label("添加订阅",systemImage:"plus")}
                 if jobs.busy {
                     BatchControls(jobs:jobs).foregroundStyle(prefs.accent)
                 } else {
@@ -202,10 +202,10 @@ struct SubscriptionDesk:View {
     private func overviewLinks(_ pending:[Subscription],_ saved:[Subscription],_ failed:[Subscription],compact:Bool)->some View {
         HStack(spacing:compact ? 10:18) {
                 if !compact { Text("工作概览").foregroundStyle(Theme.muted) }
-                Button("需处理 \(pending.count)"){show(pending,scope:"待选")}.disabled(pending.isEmpty || jobs.busy)
+                Button("需处理 \(pending.count)"){show(pending,scope:"待选")}.disabled(pending.isEmpty)
                 Button("失败 \(failed.count)"){query="";kind="失败";collapsed=[]}
                 Button("任务"){panel = .tasks}
-                Button("成果 \(saved.count)"){show(saved,scope:"已收录")}.disabled(saved.isEmpty || jobs.busy)
+                Button("成果 \(saved.count)"){show(saved,scope:"已收录")}.disabled(saved.isEmpty)
             }.buttonStyle(.plain).foregroundStyle(prefs.accent).padding(.horizontal,14).padding(.vertical,8)
                 .background(Theme.sidebar,in:.rect(cornerRadius:9))
     }
@@ -231,7 +231,7 @@ private struct SubscriptionLine:View {
     let editGroup:()->Void
     @State private var confirmCaptions=false
     private func schedule(_ minutes:Int,captions:Bool) {
-        guard jobs.accepts(jobs.service.location),let i=jobs.subscriptions.firstIndex(of:feed) else {return}
+        guard jobs.canEditSources,jobs.service.permits(jobs.service.location),let i=jobs.subscriptions.firstIndex(of:feed) else {return}
         var next=feed
         next.automatic=minutes>0
         next.interval=minutes
@@ -263,7 +263,7 @@ private struct SubscriptionLine:View {
                 let n=results.pendingIDs.count
                 let label=feed.isYouTube ? "查看节目":(feed.showsNewResults(results) ? "查看新增":"最近收录")
                 Button(n>0 ? "待选 \(n) 期":label,action:show)
-                    .buttonStyle(.link).foregroundStyle(prefs.accent).disabled(jobs.busy)
+                    .buttonStyle(.link).foregroundStyle(prefs.accent)
             }
 
             VStack(alignment:.trailing,spacing:3){
@@ -290,13 +290,14 @@ private struct SubscriptionLine:View {
                             Button("自动收录新视频字幕…"){confirmCaptions=true}
                         } else {Button("改为仅发现"){schedule(feed.minutes,captions:false)}}
                     }
-                }.disabled(!jobs.accepts(jobs.service.location))
+                }
                 if feed.kind=="信息" {Button("设置分组…",action:editGroup)}
                 if feed.supportsMedia { Button(feed.download==true ? "关闭音频下载":"更新时下载音频"){toggle(\.download)} }
                 Divider()
                 Button("退订…",role:.destructive,action:remove)
             } label:{Image(systemName:"ellipsis").frame(width:26,height:28)}
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(jobs.busy).accessibilityLabel(feed.title+" 更多操作")
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(!jobs.canEditSources)
+            .help(jobs.canEditSources ? "更多操作":"正在收录或整理，结束后可以更改来源").accessibilityLabel(feed.title+" 更多操作")
         }.padding(.vertical,10).frame(minHeight:67).padding(.horizontal,12).background(hover ? Theme.soft:Color.clear,in:.rect(cornerRadius:6)).padding(.horizontal,-12)
         .confirmationDialog("允许「"+feed.title+"」自动收录此后发布的新视频字幕？",isPresented:$confirmCaptions,titleVisibility:.visible) {
             Button("允许自动收录字幕"){schedule(feed.minutes,captions:true)}
