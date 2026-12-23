@@ -27,8 +27,13 @@ struct ServiceConnection: Sendable {
         var canUsePublicSources: Bool { canShare && publicSources == true }
         var publicationPictures: Bool? = nil
         var publicMarks: Bool? = nil
+        /// Pictures keep their place in public text, and as many as an article can carry may be published.
+        var publicationLayout: Bool? = nil
+        var attachmentBytes: Int? = nil
+        var attachmentLimit: Int { min(max(attachmentBytes ?? ServiceAttachments.formerBytes, 0), ServiceAttachments.maximumBytes) }
         private var canShare: Bool { canPublish && (deletionState == nil || deletionState == "active") }
         var canPublishPictures: Bool { canUsePublicSources && publicationPictures == true }
+        var canPlacePictures: Bool { canPublishPictures && publicationLayout == true }
         var canUsePublicMarks: Bool { canShare && publicMarks == true }
         var canManagePublicSources: Bool { canUsePublicSources && publicManage == true && role == "owner" }
         var deletionState: String? = nil
@@ -231,7 +236,8 @@ struct ServiceConnection: Sendable {
         config.urlCache = nil
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
-        config.timeoutIntervalForResource = 30
+        // Pictures and files can take a while on a slow line.
+        config.timeoutIntervalForResource = 30 + Double(request.httpBody?.count ?? 0) / 100_000
         let session = URLSession(configuration:config,delegate:NoRedirect(),delegateQueue:nil)
         defer { session.invalidateAndCancel() }
         return try await session.data(for:request)

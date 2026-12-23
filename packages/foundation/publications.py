@@ -80,10 +80,17 @@ def prepare(c, user, data, now):
         video = material.get("video")
         url = "https://www.youtube.com/watch?v=" + video if video else origin(material["body"][:4096].split("\n\n")[0])
         return dict(title=" ".join(material["title"].split())[:256], quote=quote, url=url, listed=bool(item))
-    require(set(data) == {"id"})
+    require(set(data) == {"id"} or set(data) == {"id", "placed"} and data["placed"] is True)
     row = own_document(c, user["id"], string(data, "id"))
-    return dict(public_copy(row["title"], row["body"]), rev=row["rev"],
-                pictures=public_pictures.available(c, row["id"]),
+    pictures = public_pictures.available(c, row["id"])
+    if "placed" in data:
+        # Number 1 in the text is the first picture in the list. Pictures without a place come last.
+        copy = public_copy(row["title"], row["body"], [picture["name"] for picture in pictures])
+        order = copy.pop("order")
+        pictures = [pictures[index] for index in [*order, *(i for i in range(len(pictures)) if i not in order)]]
+    else:
+        copy = public_copy(row["title"], row["body"])
+    return dict(copy, rev=row["rev"], pictures=pictures,
                 heic=public_pictures.heic_count(c, row["id"]))
 
 

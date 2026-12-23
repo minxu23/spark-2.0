@@ -11,6 +11,8 @@ struct ServicePhotos: Sendable {
     let attachments: ServiceAttachments
     /// Selected files that are sent as a new JPEG instead of their own bytes.
     let converted: Int
+    /// The attachment names in the order of the files.
+    var names: [String] = []
 
     static func isHEIC(_ url: URL) -> Bool { ["heic", "heif"].contains(url.pathExtension.lowercased()) }
     private static func isJPEG(_ url: URL) -> Bool { ["jpg", "jpeg"].contains(url.pathExtension.lowercased()) }
@@ -31,11 +33,11 @@ struct ServicePhotos: Sendable {
         try prepare(urls.map { Source(url: $0, name: $0.lastPathComponent) })
     }
 
-    static func prepare(_ files: [Source]) throws -> ServicePhotos {
+    static func prepare(_ files: [Source], limit: Int = ServiceAttachments.maximumBytes) throws -> ServicePhotos {
         guard files.count <= ServiceAttachments.maximumCount else { throw ServiceAttachments.Rejection.capacity }
         var kept = [(name: String, bytes: Data)]()
         var photos = [(file: Source, bytes: Data, redraw: Bool)]()
-        var remaining = ServiceAttachments.maximumBytes
+        var remaining = limit
         for file in files where !isHEIC(file.url) && !isJPEG(file.url) && !isPicture(file.url) {
             let bytes = try ServiceAttachments.readSelection(file.url, limit: remaining)
             kept.append((file.name, bytes))
@@ -48,7 +50,8 @@ struct ServicePhotos: Sendable {
         }
         // Files that already fit keep their own bytes.
         if !photos.contains(where: \.redraw), photos.reduce(0, { $0 + $1.bytes.count }) <= remaining {
-            return .init(attachments: try .init(prepared: kept + photos.map { ($0.file.name, $0.bytes) }), converted: 0)
+            return .init(attachments: try .init(prepared: kept + photos.map { ($0.file.name, $0.bytes) }), converted: 0,
+                         names: files.map(\.name))
         }
         let given = Set(files.filter { !isHEIC($0.url) }.map { $0.name.lowercased() })
         // Many photos can never fit at full size, so the largest sizes are not tried.
@@ -75,7 +78,9 @@ struct ServicePhotos: Sendable {
                 result.append((name, bytes))
             }
             guard result.count == photos.count else { continue }
-            return .init(attachments: try .init(prepared: kept + result), converted: converted)
+            let sent = Dictionary(zip(photos.map(\.file.url), result.map(\.name)), uniquingKeysWith: { first, _ in first })
+            return .init(attachments: try .init(prepared: kept + result), converted: converted,
+                         names: files.map { sent[$0.url] ?? $0.name })
         }
         throw ServiceAttachments.Rejection.capacity
     }
@@ -142,7 +147,7 @@ struct ServicePhotos: Sendable {
             return CGImageSourceCreateThumbnailAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 192,
+                kCGImageSourceThumbnailMaxPixelSize: 900,
             ] as CFDictionary)
         }
     }

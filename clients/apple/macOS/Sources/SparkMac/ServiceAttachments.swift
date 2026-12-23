@@ -5,7 +5,9 @@ import Foundation
 /// v1 sends an entire attachment list when the field is present. Names are labels.
 struct ServiceAttachments: Sendable {
     static let maximumCount = 32
-    static let maximumBytes = 4 * 1024 * 1024
+    static let maximumBytes = 10 * 1024 * 1024
+    /// The limit of services that do not state one.
+    static let formerBytes = 4 * 1024 * 1024
     static let empty = ServiceAttachments(items:[],isLocalSelection:true)
 
     struct Wire: Decodable, Sendable {
@@ -31,7 +33,7 @@ struct ServiceAttachments: Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .capacity: "每篇最多 32 件附件，合计最多 4 MiB。"
+            case .capacity: "图片和附件最多 32 件，合计不能超过这个服务的上限。请去掉一些。"
             case .name: "附件名称无效或重复。请核对文件名。"
             case .invalidData: "服务返回了无效附件，或所选附件为空。"
             case .checksum: "附件 SHA-256 校验失败。请重新预览。"
@@ -220,6 +222,15 @@ struct ServiceAttachments: Sendable {
             return Bundle.File(name:"\(index + 1)-\(stem).\(suffix)", size:item.bytes.count, sha256:item.sha256)
         }
         return Bundle(folder:folder,files:files)
+    }
+
+    /// Points the pictures of a downloaded text to the files stored beside it.
+    func placing(_ body: String, in bundle: Bundle?) -> String {
+        guard let bundle else { return body }
+        let files = Dictionary(zip(items.map(\.name),bundle.files.map(\.name)),uniquingKeysWith:{ first,_ in first })
+        return ArticlePicture.rewriting(body) { reference in
+            AttachmentText.name(reference.link).flatMap { files[$0] }.map { "![\(reference.label)](<\(bundle.folder)/\($0)>)" }
+        }
     }
 
     func markdown(for bundle: Bundle) -> String {

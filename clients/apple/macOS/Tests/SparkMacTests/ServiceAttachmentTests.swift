@@ -341,6 +341,9 @@ struct ServiceAttachmentTests {
         let prefix = sync.library.prefix + "笔记/服务同步/"
         let path = prefix + digest([account,plan.id]) + ".md"
         let bundle = try #require(plan.attachments.bundle(beside:path))
+        let first = try #require(plan.attachments.items.first)
+        #expect(plan.attachments.placing("![图](<\(AttachmentText.address(first.name))>)",in:bundle)
+                == "![图](<\(bundle.folder)/\(bundle.files[0].name)>)")
         let oldText = """
         ---
         title: "旧标题"

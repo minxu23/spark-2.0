@@ -382,6 +382,7 @@ dialog .reader-tabs, dialog .reader-tools { justify-content: flex-start; margin-
 .public-card > * + * { margin-top: .5rem; }
 .public-card summary { cursor: pointer; overflow-wrap: anywhere; }
 .public-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.public-text img, .reader-text img { display: block; max-width: min(100%, 40rem); max-height: 32rem; object-fit: contain; margin-block: .6rem; }
 .public-pictures { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: .5rem; }
 .public-pictures img { width: 100%; max-height: 24rem; object-fit: contain; background: var(--selection); }
 .public-pick { max-height: 45dvh; overflow: auto; }

@@ -147,8 +147,8 @@ extension ServiceConnection {
         guard response.id == id, response.hidden == hidden else { throw Failure(code: 0) }
     }
 
-    func preparePublication(id: String) async throws -> PublicationCopy {
-        let copy: PublicationCopy = try await call("publication_prepare", ["id": id])
+    func preparePublication(id: String, placed: Bool = false) async throws -> PublicationCopy {
+        let copy: PublicationCopy = try await call("publication_prepare", placed ? ["id": id, "placed": true] : ["id": id])
         guard copy.rev > 0, copy.notes >= 0, copy.images >= 0 else { throw Failure(code: 0) }
         return copy
     }

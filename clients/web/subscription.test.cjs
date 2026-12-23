@@ -2969,7 +2969,7 @@ test("管理员处理目录和下架，普通成员看不到管理操作", async
   assert.deepEqual(sent(app, "publication_list").at(-1), { hidden: true });
 });
 
-test("图片默认不公开，逐张勾选并预览处理后的版本", async () => {
+test("图片默认随正文公开，可以取消勾选，并预览处理后的版本", async () => {
   const state = publicFixture({ publicationPictures: true }), { app } = state;
   state.fail = (op, body) => {
     if (op === "publication_prepare") return { title: "剪藏", text: "正文", url: "", notes: 0, images: 2, localPaths: false, rev: 4,
@@ -2985,10 +2985,8 @@ test("图片默认不公开，逐张勾选并预览处理后的版本", async ()
   await app.click("compose-choose", "d1");
   const form = app.$("compose-form");
   const boxes = [...form.querySelectorAll('[name="picture"]')];
-  assert.deepEqual(boxes.map(box => [Boolean(box.checked), box.disabled]), [[false, false], [false, true]]);
+  assert.deepEqual(boxes.map(box => [Boolean(box.checked), box.disabled]), [[true, false], [false, true]]);
   assert.equal(form.querySelector("b"), null);
-  boxes[0].checked = true;
-  await app.fire(boxes[0], "change");
   form.querySelector('[name="nickname"]').value = "昵称";
   form.querySelector('[name="rights"]').checked = true;
   await app.fire(form, "submit");
@@ -3005,6 +3003,53 @@ test("图片默认不公开，逐张勾选并预览处理后的版本", async ()
   await app.click("square-pictures", "post0");
   assert.deepEqual(sent(app, "publication_picture").at(-1), { id: "post0", position: 0 });
   assert.equal(app.$("main-list").querySelectorAll(".public-pictures img").length, 1);
+  await app.fire(app.$("disconnect"), "click");
+  assert.equal(app.blobs.size, 0);
+});
+
+test("公开的图片留在正文原位，取消的图片连同位置一起去掉", async () => {
+  const state = publicFixture({ publicationPictures: true, publicationLayout: true }), { app } = state;
+  const names = ["a.png", "b.png", "c.png"];
+  state.fail = op => op === "publication_prepare" ? { title: "剪藏", text: "一\n\n［图片 1］\n\n二\n\n［图片 2］\n\n三", url: "", notes: 0,
+    images: 2, localPaths: false, rev: 4, pictures: names.map(name => ({ name, type: "image/png", bytes: 3 })) } :
+    op === "publication_picture" ? { type: "image/png", data: "YWJj" } : null;
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("view", "square");
+  await app.click("compose-clip");
+  await app.click("compose-choose", "d1");
+  assert.deepEqual(sent(app, "publication_prepare"), [{ id: "d1", placed: true }]);
+  const form = app.$("compose-form");
+  const boxes = [...form.querySelectorAll('[name="picture"]')];
+  assert.ok(boxes.every(box => box.checked));
+  boxes[0].checked = false;
+  await app.fire(boxes[0], "change");
+  form.querySelector('[name="nickname"]').value = "昵称";
+  form.querySelector('[name="rights"]').checked = true;
+  await app.fire(form, "submit");
+  assert.equal(app.$("dialog").querySelectorAll(".public-text img").length, 1);
+  assert.equal(app.$("dialog").querySelectorAll(".public-pictures img").length, 1);
+  await app.click("compose-publish");
+  const [body] = sent(app, "publication_publish");
+  assert.deepEqual([body.pictures, body.text], [["b.png", "c.png"], "一\n\n二\n\n［图片 1］\n\n三"]);
+  state.posts[0].pictures = 2;
+  await app.click("view", "square");
+  await app.click("square-pictures", "post0");
+  assert.equal(app.$("main-list").querySelectorAll(".public-text img").length, 1);
+});
+
+test("私人阅读里，图片显示在正文原位，关闭后释放", async () => {
+  const state = publicFixture({ reading: true }), { app } = state;
+  const text = "看 ![图](<attachments/a%25.png>) 和 ![](<attachments/没有.png>)";
+  state.fail = op => op === "reader" ? { kind: "doc", id: "d1", rev: 3, version: 1, owner: "me", title: "标题", section: "body", paragraph: 0,
+    body: text, summary: "", marks: [] } : op === "read" ? { id: "d1", rev: 3, body: text, attachments: [{ name: "a%.png", data: "YWJj", sha256: "x" }] } : null;
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click(app.document.querySelector(`[data-value="d1"]`).dataset.action, "d1");
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(app.$("reader-scroll").querySelectorAll(".reader-text img").length, 1);
+  assert.match(app.$("reader-scroll").textContent, /［图片：没有.png］/);
+  assert.equal(app.blobs.size, 1);
   await app.fire(app.$("disconnect"), "click");
   assert.equal(app.blobs.size, 0);
 });

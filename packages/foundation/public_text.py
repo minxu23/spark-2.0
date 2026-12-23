@@ -1,5 +1,7 @@
 """Prepare a private document for a public snapshot. Refuse text whose private notes cannot be separated."""
 import re
+import unicodedata
+from urllib.parse import unquote
 
 from .subscription_sources import address
 from .workspace import Problem, require
@@ -65,13 +67,43 @@ def drop_between(text, start, end):
     return "".join(parts) + text[position:], count
 
 
-def drop_references(text):
+MARKER = re.compile(r"［图片 (\d+)］")
+ADDRESS = re.compile(r"""\((<[^<>\n]*>|.*?)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?[ \t]*\)\Z""")
+IMG_SOURCE = re.compile(r"""(?i)\ssrc[ \t]*=[ \t]*(?:"([^"]*)"|'([^']*)')""")
+
+
+class Places:
+    """Finds the attachment behind each removed picture, so that readers can see it where the author put it."""
+
+    def __init__(self, names):
+        self.names = {unicodedata.normalize("NFC", name): index for index, name in enumerate(names)}
+
+    def token(self, address):
+        name = unicodedata.normalize("NFC", unquote(address.strip().strip("<>")).split("?")[0].rsplit("/", 1)[-1])
+        return f"\0p{self.names[name]}\0" if name in self.names else ""
+
+    def picture(self, written):
+        """The place for one picture as written in Markdown, as a wiki embed or as HTML."""
+        if written.startswith("![["):
+            return self.token(written[3:-2].split("|")[0])
+        match = (ADDRESS if written.startswith("!") else IMG_SOURCE).search(written)
+        return self.token(match[1] or match.group(match.lastindex)) if match else ""
+
+    @staticmethod
+    def number(text):
+        """Counts the pictures in reading order. Returns the text and the attachment index of each number."""
+        order = {}
+        text = re.sub(r"\0p(\d+)\0", lambda match: f"［图片 {order.setdefault(int(match[1]), len(order) + 1)}］", text)
+        return text, list(order)
+
+
+def drop_references(text, places=None):
     """Resolves [text][name] and ![text][name] whose address stands elsewhere. Returns the text and the pictures removed."""
-    known, private, images = set(), set(), 0
+    known, private, images = {}, set(), 0
     name = lambda value: " ".join(value.split()).casefold()
 
     def define(match):
-        known.add(name(match[1]))
+        known.setdefault(name(match[1]), match[2])
         if re.match(r"<?https?://", match[2], re.I):
             return match[0]
         private.add(name(match[1]))
@@ -82,7 +114,8 @@ def drop_references(text):
         if match[2] is None and name(match[1]) not in known:
             return match[0]
         images += 1
-        return ""
+        address = known.get(name(match[2] or match[1]), "")
+        return places.token(address) if places and address else ""
 
     text = DEFINITION.sub(define, text)
     text = re.sub(rf"!\[({LABEL})\](?!\()(?:\[([^\[\]\n]{{0,500}})\])?", picture, text)
@@ -92,7 +125,9 @@ def drop_references(text):
     return text, images
 
 
-def prepare(title, body):
+def prepare(title, body, names=None):
+    """The public copy. With attachment names, a numbered marker stands where each of those pictures was."""
+    places = None if names is None else Places(names)
     # Anything this long cannot fit after cleaning in practice. Skip the pattern work inside the transaction.
     require(len(body) <= LIMIT * 2, 413, "text_too_long")
     text = body.replace("\0", "").replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff\n")
@@ -106,6 +141,9 @@ def prepare(title, body):
     if SOURCE.fullmatch(first):
         url, text = url or origin(first), rest
 
+    if places:
+        # Such text written by the author must not be mistaken for a place.
+        text = MARKER.sub(r"〔图片 \1〕", text)
     text, codes = hide_code(text)
     text = re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", text)
     notes = images = 0
@@ -124,19 +162,24 @@ def prepare(title, body):
     strip(r"\[\^note-[^\[\]\n]{0,200}\]")
     notes += strip(r"(?<!=)==([^=\n](?:=?[^=\n])*)==(?!=)", r"\1")
     # Pictures live in the private library. Their paths must not reach the public copy.
-    images += strip(r"!\[\[[^\[\]\n]{0,500}\]\]")
-    images += strip(rf"!\[{LABEL}\]" r"\((?:<[^<>\n]{0,2000}>|[^()\n]{0,2000}(?:\([^()\n]{0,500}\)[^()\n]{0,500}){0,4})\)")
-    images += strip(r"(?i)<img\b[^<>]{0,4000}>")
+    drawn = (lambda match: places.picture(match[0])) if places else ""
+    images += strip(r"!\[\[[^\[\]\n]{0,500}\]\]", drawn)
+    images += strip(rf"!\[{LABEL}\]" r"\((?:<[^<>\n]{0,2000}>|[^()\n]{0,2000}(?:\([^()\n]{0,500}\)[^()\n]{0,500}){0,4})\)", drawn)
+    images += strip(r"(?i)<img\b[^<>]{0,4000}>", drawn)
     strip(r"\[\[(?:[^\[\]|\n]{0,500}\|)?([^\[\]|\n]{0,500})\]\]", r"\1")
     strip(rf"\[({LABEL})\]" r"\((?!<?https?://)(?:<[^<>\n]{0,2000}>|[^()\n]{0,2000})\)", r"\1")
-    text, count = drop_references(text)
+    text, count = drop_references(text, places)
     images += count
     require(not UNRESOLVED.search(text), 409, "private_notes_unresolved")
     text = re.sub(r"\0(\d+)\0", lambda match: codes[int(match[1])], text)
     text = re.sub(r"[\x01-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    order = []
+    if places:
+        text, order = places.number(text)
     require(text, 409, "nothing_to_publish")
     require(len(text) <= LIMIT, 413, "text_too_long")
     heading = " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", " ", title).split())[:256]
-    return dict(title=heading, text=text, url=url, notes=notes, images=images,
+    copy = dict(title=heading, text=text, url=url, notes=notes, images=images,
                 localPaths=bool(LOCAL_PATH.search(text)))
+    return copy if places is None else dict(copy, order=order)
