@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import Security
+import SparkCore
 
 extension ServiceConnection {
     struct RecoveredMember: Decodable, Sendable {
@@ -47,6 +48,31 @@ extension ServiceConnection {
               memberID.map({ $0 == info.member }) ?? true else { return nil }
         return info
     }
+
+    /// Accepts an invitation with a credential chosen beforehand, so that a lost reply does not waste the invitation.
+    /// Pass `again` when the same invitation and credential were already sent once.
+    func acceptInvitation(next: String, again: Bool) async throws -> String {
+        do {
+            // An older service ignores the chosen credential and names its own.
+            let key: Credential = try await call("join", ["next":next])
+            return key.token
+        } catch {
+            try Task.checkCancellation()
+            let code = (error as? Failure)?.code
+            // A plain refusal of a first attempt means that nobody joined.
+            if let code, (400..<500).contains(code), code != 408, !(again && [403, 409].contains(code)) { throw error }
+            let chosen = try ServiceConnection(address:endpoint.absoluteString, token:next, transport:transport)
+            guard (try? await chosen.capabilities()) != nil else { throw error }
+            return next
+        }
+    }
+
+    struct PairedDevice: Decodable, Sendable {
+        let token: String
+        // Only a code that needs confirmation answers with these.
+        let state, digits: String?
+        let expires: Int?
+    }
 }
 
 @MainActor @Observable
@@ -92,6 +118,17 @@ final class ServiceMembership {
         let expires: Int?
     }
 
+    /// A phone that scanned the code and waits for this account's answer.
+    struct PairRequest: Decodable, Identifiable, Equatable, Sendable {
+        let id, label, digits: String
+        let expires: Int
+    }
+
+    private struct DevicePage: Decodable, Sendable {
+        let items: [Device]
+        let requests: [PairRequest]?
+    }
+
     struct Invitation: Decodable, Identifiable, Equatable, Sendable {
         let id: String
         let role: Role
@@ -110,6 +147,10 @@ final class ServiceMembership {
         let id: String
         let pairing, invitation: String?
         let expires: Int?
+        // Services released before phone pairing omit these.
+        var confirm: Bool? = nil
+        var at: [String]? = nil
+        var cert: String? = nil
     }
 
     struct Receipt: Decodable, Sendable {
@@ -181,6 +222,10 @@ final class ServiceMembership {
             case "pair": "创建配对码"
             case "pair_superseded": "旧配对码作废"
             case "redeem", "paired": "兑换配对码"
+            case "pair_request": "手机请求配对"
+            case "pair_allow": "允许配对"
+            case "pair_deny": "拒绝配对"
+            case "pair_leave": "设备自行断开"
             case "unpair": "解除配对"
             case "guest_expired": "访客到期"
             case "audit": "查看审计"
@@ -199,12 +244,14 @@ final class ServiceMembership {
         private static let membershipActions: Set<String> = [
             "invite", "invitations", "withdraw", "join", "recover_member", "recover_join",
             "revoke", "rotate", "pair", "pair_superseded", "redeem", "paired", "unpair", "guest_expired",
+            "pair_request", "pair_allow", "pair_deny", "pair_leave",
             "audit", "members", "devices", "guest_access"
         ]
     }
 
     enum Action: Equatable {
         case invite(Role), pair, withdraw(Invitation), unpair(Device), cancelPair(String)
+        case allow(PairRequest), deny(PairRequest)
         case revoke(Member), recover(Member)
     }
 
@@ -214,6 +261,8 @@ final class ServiceMembership {
         var expires: Int
         let title: String
         let pairing: Bool
+        /// The text of the QR code. Services without phone pairing only give the code.
+        var link: PairingLink? = nil
     }
 
     let link: ServiceLink
@@ -229,6 +278,7 @@ final class ServiceMembership {
     private var guestAccessID: String?
     private(set) var issued: Issued?
     private(set) var pendingPair: (id: String, expires: Int)?
+    private(set) var requests = [PairRequest]()
     private(set) var now = Date()
     private(set) var loaded = false
     private(set) var busy = false
@@ -248,6 +298,13 @@ final class ServiceMembership {
     var currentDevices: [Device] {
         devices.filter { $0.expires.map { Double($0) > now.timeIntervalSince1970 } ?? true }
     }
+
+    var currentRequests: [PairRequest] {
+        requests.filter { Double($0.expires) > now.timeIntervalSince1970 }
+    }
+
+    /// Someone may be holding a phone, so look for changes more often.
+    var expectsPhone: Bool { pendingPair != nil || !currentRequests.isEmpty }
 
     var currentInvitations: [Invitation] {
         invitations.filter { Double($0.expires) > now.timeIntervalSince1970 }
@@ -272,7 +329,7 @@ final class ServiceMembership {
 
     private func reset() {
         loaded = false
-        devices = []; members = []; invitations = []
+        devices = []; requests = []; members = []; invitations = []
         closeAudit()
         closeGuestAccess()
         hasInvitationList = false; issued = nil; pendingPair = nil
@@ -286,6 +343,7 @@ final class ServiceMembership {
         case .withdraw(let invitation): return isOwner && currentInvitations.contains(invitation)
         case .cancelPair(let id): return pendingPair?.id == id
         case .unpair(let device): return currentDevices.contains(device)
+        case .allow(let request), .deny(let request): return currentRequests.contains(request)
         case .revoke(let member):
             return isOwner && members.contains(member) && member.id != link.info.member
                 && member.role != .owner && member.available(at:now)
@@ -374,7 +432,27 @@ final class ServiceMembership {
             let api = link.api
             switch action {
             case .pair:
-                try acceptGrant(await api.call("pair"), action:action, fallbackSeconds:300, generation:generation)
+                let grant: Grant = try await api.call("pair", ["confirm":true])
+                if grant.confirm == true && phoneRoute(grant) == nil {
+                    // No phone could use this code, so take it back at once.
+                    try await remove("unpair", id:grant.id, generation:generation)
+                    hideCode(); pendingPair = nil
+                    message = link.info.service == "team"
+                        ? "手机还连不上这个服务。请退出并重新打开「Spark Team」，在询问是否允许手机连接时输入 y，再回来配对。"
+                        : "手机连不上当前地址。请用服务的 HTTPS 地址重新连接，再回来配对。"
+                } else {
+                    try acceptGrant(grant, action:action, fallbackSeconds:300, generation:generation)
+                }
+            case .allow(let request), .deny(let request):
+                let allow = action == .allow(request)
+                do {
+                    let _: Answer = try await api.call(allow ? "pair_allow" : "pair_deny", ["id":request.id])
+                    message = allow ? "已允许，手机现在可以阅读。"
+                        : "已拒绝，那台手机读不到任何资料。如果你的手机提示配对码已被使用，请重新生成。"
+                } catch let failure as ServiceConnection.Failure where [404, 409].contains(failure.code) {
+                    message = "这个请求已经过期或已有答复，请核对设备列表。"
+                }
+                try check(generation)
             case .invite(let role):
                 try acceptGrant(await api.call("invite", ["role":role.rawValue]), action:action,
                                 fallbackSeconds:86_400, generation:generation)
@@ -448,7 +526,7 @@ final class ServiceMembership {
 
     private func reload(_ generation: UUID, includeAudit: Bool) async throws {
         let api = link.api
-        let devices: ServiceConnection.ListPage<Device> = try await api.call("devices")
+        let devices: DevicePage = try await api.call("devices")
         var people = [Member]()
         var pending = [Invitation]()
         var hasList = false
@@ -478,6 +556,12 @@ final class ServiceMembership {
         try check(generation)
         updateTime()
         self.devices = devices.items
+        requests = (devices.requests ?? []).filter { $0.digits.wholeMatch(of: /[0-9]{4}/) != nil }
+        // The first phone to answer uses the code up, so the picture goes away with it.
+        if let pendingPair, requests.contains(where: { $0.id == pendingPair.id }) || self.devices.contains(where: { $0.id == pendingPair.id }) {
+            if issued?.id == pendingPair.id { hideCode() }
+            self.pendingPair = nil
+        }
         self.members = people
         invitations = pending
         hasInvitationList = hasList
@@ -496,12 +580,30 @@ final class ServiceMembership {
         loaded = true
     }
 
+    private struct Answer: Decodable, Sendable { let state: String }
+
+    /// Addresses a phone can use: those the service names, or the public address this Mac uses itself.
+    private func phoneRoute(_ grant: Grant) -> ServiceRoute? {
+        guard grant.confirm == true else { return nil }
+        if let at = grant.at, let cert = grant.cert {
+            return try? ServiceRoute(addresses:at.compactMap(URL.init(string:)), certificate:cert)
+        }
+        let endpoint = link.api.endpoint
+        guard endpoint.host != "localhost", endpoint.host != "127.0.0.1" else { return nil }
+        return try? ServiceRoute(addresses:[endpoint])
+    }
+
     private func acceptGrant(_ grant: Grant, action: Action, fallbackSeconds: Int, generation: UUID) throws {
         try check(generation)
         let expires = grant.expires ?? (Int(now.timeIntervalSince1970) + fallbackSeconds)
         if action == .pair {
             guard let code = grant.pairing, !code.isEmpty else { throw ServiceConnection.Failure(code:400) }
-            issued = Issued(id:grant.id, code:code, expires:expires, title:"设备配对码", pairing:true)
+            issued = Issued(id:grant.id, code:code, expires:expires, title:"设备配对码", pairing:true,
+                            link:try phoneRoute(grant).flatMap { route in
+                                try ServiceMode(rawValue:link.info.service).map {
+                                    try PairingLink(service:$0, route:route, code:code)
+                                }
+                            })
             pendingPair = (grant.id, expires)
             return
         }

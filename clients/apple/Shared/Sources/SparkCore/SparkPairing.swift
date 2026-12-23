@@ -76,7 +76,8 @@ public struct PairingLink: Sendable, Equatable {
     /// The text to encode in a QR code or to copy to another device.
     public func text() throws -> String {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = .withoutEscapingSlashes
+        // A stable order keeps the QR code from changing between redraws.
+        encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
         let data = try encoder.encode(Content(service: service.rawValue, at: route.addresses.map(\.absoluteString),
                                               cert: route.certificate, code: code))
         return "spark2://pair?d=" + data.base64URL

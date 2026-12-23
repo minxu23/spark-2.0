@@ -1,4 +1,5 @@
 import AppKit
+import SparkCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -27,6 +28,9 @@ struct ServicePanel: View {
     @State private var revealRecoveryCredential = false
     @State private var recoveryUnconfirmed = false
     @State private var issued = ""
+    /// The invitation being accepted and the credential chosen for it, kept until the outcome is known.
+    @State private var joining: (invitation: String, credential: String)?
+    @State private var pairingDigits = ""
     @State private var method = "访问令牌"
     @State private var selected = ""
     @State private var message = ""
@@ -627,6 +631,19 @@ struct ServicePanel: View {
                 .frame(maxWidth:.infinity, alignment:.leading)
                 .padding(12).background(Theme.sidebar, in:RoundedRectangle(cornerRadius:8))
             }
+            if !pairingDigits.isEmpty {
+                VStack(alignment:.leading, spacing:8) {
+                    HStack(alignment:.firstTextBaseline, spacing:8) {
+                        Text("核对数字")
+                        Text(verbatim:pairingDigits).font(.system(.title, design:.monospaced).bold())
+                        ProgressView().controlSize(.small)
+                    }
+                    Text("请回到显示配对码的页面，核对数字一致后点「允许」。五分钟内有效。").foregroundStyle(Theme.muted)
+                    Button("取消") { task?.cancel() }
+                }
+                .frame(maxWidth:.infinity, alignment:.leading)
+                .padding(12).background(Theme.sidebar, in:RoundedRectangle(cornerRadius:8))
+            }
             Text("连接 Spark Team 或 Spark Cloud").font(.headline).accessibilityAddTraits(.isHeader)
             VStack(alignment:.leading, spacing:5) {
                 Text("服务地址").font(.subheadline.weight(.semibold))
@@ -651,14 +668,16 @@ struct ServicePanel: View {
             Button(method == "恢复成员" ? "恢复并连接" : "连接") {
                 run {
                     var api = try ServiceConnection(address:address,token:token)
+                    let entered = token
                     token = ""
                     if method == "邀请凭据" {
-                        let key:ServiceConnection.Credential = try await api.call("join")
-                        api = try ServiceConnection(address:address,token:key.token)
-                        issued = key.token
+                        guard let key = try await join(api, invitation:entered) else { return }
+                        api = try ServiceConnection(address:address,token:key)
+                        issued = key
                     } else if method == "设备配对码" {
-                        let key:ServiceConnection.Credential = try await api.call("redeem",["label":"Mac"])
+                        let key:ServiceConnection.PairedDevice = try await api.call("redeem",["label":"Mac"])
                         api = try ServiceConnection(address:address,token:key.token)
+                        guard try await allowed(api, key) else { return }
                     } else if method == "恢复成员" {
                         let code = recoveryCode
                         recoveryCode = ""
@@ -671,6 +690,50 @@ struct ServicePanel: View {
             }.buttonStyle(.borderedProminent).disabled(address.isEmpty || token.isEmpty ||
                        (method == "恢复成员" && (recoveryCode.isEmpty || !recoveryCredential.isEmpty)))
         }.textFieldStyle(.roundedBorder)
+    }
+
+    /// Nil when the outcome is unknown. The same invitation can then be tried again.
+    private func join(_ api: ServiceConnection, invitation: String) async throws -> String? {
+        let again = joining?.invitation == invitation
+        let chosen = try again ? joining?.credential ?? "" : ServiceConnection.makeRecoveryCredential()
+        joining = (invitation, chosen)
+        do {
+            let key = try await api.acceptInvitation(next:chosen, again:again)
+            joining = nil
+            return key
+        } catch let failure as ServiceConnection.Failure where (400..<500).contains(failure.code) && failure.code != 408 {
+            joining = nil
+            throw failure
+        } catch {
+            try Task.checkCancellation()
+            message = "没有收到服务的答复。请不要离开本页，连接恢复后用同一个邀请凭据再连接一次。"
+            return nil
+        }
+    }
+
+    /// Waits until the page that issued the code allows this Mac. Older codes need no answer.
+    private func allowed(_ api: ServiceConnection, _ device: ServiceConnection.PairedDevice) async throws -> Bool {
+        guard device.state == "waiting", let digits = device.digits, let expires = device.expires else { return true }
+        pairingDigits = digits
+        defer { pairingDigits = "" }
+        while Date().timeIntervalSince1970 < Double(expires) {
+            do {
+                try await Task.sleep(for:.seconds(2))
+                let now: PairingStatus = try await api.call("pair_status")
+                if now.state == .allowed { return true }
+                if now.state == .denied { message = "配对被拒绝。请核对数字，重新生成配对码再试。"; return false }
+            } catch let failure as ServiceConnection.Failure where failure.code == 403 {
+                break
+            } catch is URLError {
+                try Task.checkCancellation()
+            } catch is CancellationError {
+                let _: ServiceMembership.Receipt? = await Task { try? await api.call("pair_leave") }.value
+                message = "已取消配对。"
+                return false
+            }
+        }
+        message = "配对请求已失效。请重新生成配对码。"
+        return false
     }
 
     private func recoverConnection(_ previous: ServiceConnection, code: String) async throws {
