@@ -312,7 +312,7 @@ class MembershipService(unittest.TestCase):
             self.assertEqual((recovered["owner"], recovered["body"], recovered["attachments"]),
                              (member["id"], draft["body"], [attachment]))
             self.assertEqual(post("versions", replacement, ids=["owner-grant"]), (200, {}))
-            self.assertEqual(post("devices", replacement), (200, {"items": []}))
+            self.assertEqual(post("devices", replacement), (200, {"items": [], "requests": []}))
             self.assertEqual(post("read", id=draft["id"]), (404, {"error": "not_found"}))
             self.assertEqual(post("audit", replacement), (403, {"error": "owner_only"}))
             status, audit = post("audit")
