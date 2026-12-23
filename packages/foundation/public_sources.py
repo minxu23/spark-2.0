@@ -23,6 +23,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS active_public_source ON public_sources(kind,ur
 CREATE TABLE IF NOT EXISTS public_follows(
     member TEXT NOT NULL REFERENCES members(id), source TEXT NOT NULL REFERENCES public_sources(id),
     PRIMARY KEY(member,source));
+CREATE TABLE IF NOT EXISTS public_addresses(
+    source TEXT NOT NULL REFERENCES public_sources(id), key TEXT NOT NULL, item TEXT NOT NULL,
+    PRIMARY KEY(source,key));
+CREATE INDEX IF NOT EXISTS public_address_item ON public_addresses(item);
 CREATE TABLE IF NOT EXISTS public_suggestions(
     seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
     member TEXT NOT NULL REFERENCES members(id), name TEXT NOT NULL, kind TEXT NOT NULL, url TEXT NOT NULL,
@@ -97,6 +101,23 @@ def follow(c, me, data):
     return dict(id=key, followed=data["follow"])
 
 
+def remember_addresses(c, source):
+    """An item keeps its first identity when the publisher moves it, but new copies carry the new address."""
+    for row in c.execute("SELECT id,url FROM feed_items WHERE source=? AND video=''", (source,)).fetchall():
+        key = history.identity(row["url"])[0]
+        if key != row["id"]:
+            c.execute("INSERT OR REPLACE INTO public_addresses VALUES(?,?,?)", (source, key, row["id"]))
+
+
+def listed_item(c, key):
+    """The item that active sources list under this identity or an address it had. Empty if there is none."""
+    row = c.execute("""SELECT i.id FROM feed_items i JOIN public_sources s ON s.id=i.source AND s.active
+                       WHERE i.id=? LIMIT 1""", (key,)).fetchone()
+    row = row or c.execute("""SELECT min(a.item) AS id FROM public_addresses a JOIN public_sources s ON s.id=a.source
+                              AND s.active WHERE a.key=?""", (key,)).fetchone()
+    return row["id"] or ""
+
+
 def private_states(c, me):
     """What this member already did with an item. Never derived from another member's records."""
     documents = history.library(c, me)
@@ -111,9 +132,10 @@ def private_states(c, me):
             UNION ALL SELECT source FROM feed_single WHERE owner=?)""", (me, me))}
 
     def state(key):
-        document = documents.get(key, "")
-        return dict(document=document if document in readable else "",
-                    job=jobs[key][1] if key in jobs else "", waiting=key in waiting)
+        keys = [key, *(row["key"] for row in c.execute(
+            "SELECT DISTINCT key FROM public_addresses WHERE item=? ORDER BY key", (key,)))]
+        return dict(document=next((documents[k] for k in keys if documents.get(k) in readable), ""),
+                    job=jobs[key][1] if key in jobs else "", waiting=any(k in waiting for k in keys))
     return state
 
 
@@ -277,6 +299,7 @@ def tick(space, clock=time.time, stop=None):
         if not latest_row:
             return True
         history.record_check(c, source, rows, started)
+        remember_addresses(c, source["id"])
         # A check requested during this one keeps its earlier time.
         if latest_row["due"] == source["due"]:
             c.execute("UPDATE public_sources SET due=? WHERE id=?", (int(clock())+INTERVAL, source["id"]))
