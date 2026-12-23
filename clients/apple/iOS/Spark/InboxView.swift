@@ -59,7 +59,7 @@ struct InboxView: View {
                     }
                     .buttonStyle(.plain)
                     .itemRow(item.id, selected: false)
-                    .swipeActions { Button("删除", role: .destructive) { removing = item } }
+                    .swipeActions { Button("删除", role: .destructive) { removing = item }.tint(.red) }
                     .contextMenu { Button("删除", role: .destructive) { removing = item } }
                 }
             } header: {
@@ -108,8 +108,13 @@ private struct SubmitView: View {
             .navigationTitle(item?.kindTitle ?? "待提交").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { keep(); dismiss() } } }
         }
-        .onAppear { (title, remark, text) = (item?.title ?? "", item?.remark ?? "", item?.text ?? "") }
-        .onDisappear(perform: keep)
+        .onAppear {
+            inbox.forgetProblem()
+            (title, remark, text) = (item?.title ?? "", item?.remark ?? "", item?.text ?? "")
+        }
+        // Saved as it is typed, so nothing is lost when the app is ended.
+        .onChange(of: [title, remark, text]) { keep() }
+        .onDisappear { inbox.forgetProblem(); keep() }
         .task(id: [episode, allowAudio]) { await ask() }
     }
 
@@ -147,22 +152,22 @@ private struct SubmitView: View {
             Section {
                 Button("核对") { send() }.disabled(busy || !inbox.belongs(item, to: connection))
             } footer: {
-                Text(inbox.belongs(item, to: connection) ? "上次没有收到 \(service) 的答复。核对会重发同一个请求，已经提交过的不会再提交一次。"
+                Text(busy ? "" : inbox.belongs(item, to: connection) ? "上次没有收到 \(service) 的答复。核对会重发同一个请求，已经提交过的不会再提交一次。"
                      : "这一项是用另一个账号提交的，请连接原来的账号后再核对。")
             }
         } else {
             if item.video != nil, connection.canSubmitEpisodes {
                 Section {
                     Picker("提交为", selection: $asEpisode) {
-                        Text("节目，整理成小结和文稿").tag(true)
-                        Text("链接，只存网址").tag(false)
+                        Text("节目").tag(true)
+                        Text("只存链接").tag(false)
                     }
                     if asEpisode { Toggle("没有字幕时，用音轨转写", isOn: $allowAudio).tint(Color.tone(.control)) }
                 } footer: {
                     if asEpisode {
-                        if let offer {
-                            Text("在 \(service) 上处理，结果只有你能看，不产生模型费用。24 小时内还能提交 \(offer.remaining) 次。")
-                        } else if problem == nil {
+                        if let offer, offer.isFreeAndPrivate {
+                            Text("在 \(service) 上整理成小结和文稿，结果只有你能看，不产生模型费用。标题和备注只留在这台设备上。24 小时内还能提交 \(offer.remaining) 次。")
+                        } else if offer == nil, problem == nil {
                             Text("正在向 \(service) 核对处理条件…")
                         }
                     }
@@ -201,7 +206,7 @@ private struct SubmitView: View {
 
     private func send() {
         keep()
-        Task { if await inbox.submit(id, to: connection, asEpisode: episode, allowAudio: allowAudio) { dismiss() } }
+        Task { if await inbox.submit(id, to: connection, asEpisode: episode, allowAudio: allowAudio) { dismiss() } else { await ask() } }
     }
 }
 
@@ -229,7 +234,7 @@ struct AddView: View {
                     ForEach(files, id: \.self) { Text(verbatim: $0.lastPathComponent) }.onDelete { files.remove(atOffsets: $0) }
                     Button("选择文件") { picking = true }
                 } footer: {
-                    Text("文件合计不超过 10 MB。")
+                    Text("文件合计不超过 10 MB，点「存下」后才会留在这里。")
                 }
                 .listRowBackground(Color.tone(.soft))
                 if let problem = problem ?? inbox.problem { Section { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }.listRowBackground(Color.tone(.soft)) }
@@ -243,6 +248,8 @@ struct AddView: View {
             .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
                 if case .success(let urls) = result { files += urls.filter { !files.contains($0) } }
             }
+            .onAppear { inbox.forgetProblem() }
+            .onChange(of: files) { problem = nil }
         }
     }
 

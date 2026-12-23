@@ -2,10 +2,13 @@
 
 It writes link, wrong (a false fingerprint), owner and page to the given file, then serves until stopped.
 Commands on standard input: `allow` and `deny` answer the waiting phone, `link` writes a fresh link,
-`state` prints a digest of everything a phone could have changed.
+`state` prints a digest of everything a phone could have changed, `docs` and `jobs` what is there.
+`lose`, `cut` and `away` act on the next writes until `normal`: the reply is dropped, the request is dropped, or nobody
+answers at all. `terms` offers episodes that cost money. `other` makes a link for another member. No episode is ever processed.
 """
 import base64
 import hashlib
+import io
 import json
 import struct
 import sys
@@ -16,6 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from packages.foundation import assets, tasks  # noqa: E402
 from servers import service  # noqa: E402
 
 
@@ -143,7 +147,7 @@ def seed(session, count):
     guest = service.Session(session.workspace, session.workspace.call("join", session("invite", role="member")["invitation"], {})["token"])
     theirs = guest("put", id="theirs", title="别人的合成文章", body="别人写的第一段，只该在屏幕上出现。\n\n" + long_text(30),
                    base=0, request="theirs", category="信息")
-    guest("share", id="theirs", rev=theirs["rev"], scope="member", members=[session("capabilities")["member"]])
+    guest("share", id="theirs", rev=theirs["rev"], scope="member", seconds=604800, members=[session("capabilities")["member"]])
     session("put", id="article", title="合成文章：手机怎样认出自己的电脑", body=ARTICLE, base=0, request="article",
             category="剪藏", source="合成周刊",
             attachments=[attached("图.png", data)])
@@ -174,6 +178,11 @@ def seed(session, count):
                   (json.dumps(dict(video="dQw4w9WgXcQ", allowAudio=False)), transcript,
                    "## 三个要点\n\n1. 小结第一点\n2. 小结第二点\n3. 小结第三点", 1_790_000_000))
         c.execute("INSERT INTO job_titles VALUES('episode','合成节目：小结和整理稿')")
+        for key, state, error in (("waits", "queued", None), ("runs", "running", None), ("rests", "paused", None), ("fails", "failed", "no_captions")):
+            c.execute("INSERT INTO jobs(id,owner,request,payload,state,error,created) VALUES(?,'owner',?,?,?,?,?)",
+                      (key, key, json.dumps(dict(video="dQw4w9WgXcQ", allowAudio=False)), state, error, 1_790_000_100))
+            c.execute("INSERT INTO job_titles VALUES(?,?)", (key, "合成任务：" + key))
+    return guest
 
 
 def fingerprint(session):
@@ -189,17 +198,37 @@ def fingerprint(session):
     return digest.hexdigest()
 
 
+class Phones(service.Handler):
+    """Answers like the service, except where a test asks for trouble."""
+    trouble = ""
+
+    def do_POST(self):
+        operation = self.path.rpartition("/")[2]
+        if self.trouble == "away" or self.trouble == "cut" and operation in ("put", "submit"):
+            self.close_connection = True
+            return self.connection.close()
+        if self.trouble == "lose" and operation in ("put", "submit", "pause", "resume", "cancel", "retry"):
+            answer, self.wfile = self.wfile, io.BytesIO()
+            super().do_POST()
+            self.wfile, self.close_connection = answer, True
+            return self.connection.close()
+        super().do_POST()
+
+
 def main():
     output, port = Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 0
     with tempfile.TemporaryDirectory(prefix="spark-pairing-live-") as root:
         with service.service(Path(root) / "state", "team", initialize=True) as session, \
                 service.listener(session.workspace, 0) as local, \
                 service.phone_listener(session.workspace, Path(root) / "state", port, local) as phones:
-            seed(session, 120)
+            guest = seed(session, 120)
+            # Tasks can be started and stopped, but nothing here takes them on.
+            session.workspace.enabled = True
+            phones.RequestHandlerClass, usual = Phones, tasks.episode_terms
             threading.Thread(target=local.serve_forever, daemon=True).start()
 
-            def link(certificate=None):
-                ticket = session("pair", confirm=True)
+            def link(certificate=None, member=session):
+                ticket = member("pair", confirm=True)
                 entry = local.phone_entry()
                 content = dict(spark=1, service="team", at=entry["at"], cert=certificate or entry["cert"], code=ticket["pairing"])
                 text = base64.urlsafe_b64encode(json.dumps(content).encode()).decode().rstrip("=")
@@ -207,7 +236,7 @@ def main():
 
             def write():
                 wrong = link("0" * 64)
-                output.write_text(json.dumps(dict(wrong=wrong, link=link(), owner=session.token,
+                output.write_text(json.dumps(dict(wrong=wrong, link=link(), other=link(member=guest), owner=session.token,
                                                   page=f"http://127.0.0.1:{local.server_address[1]}")))
 
             write()
@@ -215,9 +244,11 @@ def main():
             for line in sys.stdin:
                 command = line.strip()
                 if command in ("allow", "deny"):
-                    waiting = session("devices")["requests"]
-                    for request in waiting:
-                        session("pair_" + command, id=request["id"])
+                    waiting = []
+                    for member in (session, guest):
+                        for request in member("devices")["requests"]:
+                            waiting.append(request)
+                            member("pair_" + command, id=request["id"])
                     print(command, [r["digits"] for r in waiting], flush=True)
                 elif command == "link":
                     write()
@@ -230,6 +261,25 @@ def main():
                     print("revoke", flush=True)
                 elif command == "state":
                     print("state", fingerprint(session), flush=True)
+                elif command in ("lose", "cut", "away", "normal"):
+                    Phones.trouble = "" if command == "normal" else command
+                    if command == "normal":
+                        tasks.episode_terms = usual
+                    print(command, flush=True)
+                elif command == "terms":
+                    tasks.episode_terms = lambda: dict(usual(), paidModel=True, modelCost=5)
+                    print("terms", flush=True)
+                elif command in ("docs", "jobs"):
+                    with session.workspace.transaction() as c:
+                        if command == "jobs":
+                            found = [dict(r) for r in c.execute("SELECT id,owner,request,state,payload FROM jobs ORDER BY rowid")]
+                        else:
+                            found = [dict(r) for r in c.execute("SELECT id,owner,title,body,rev,team FROM docs WHERE id LIKE '%-%-%-%-%' ORDER BY rowid")]
+                            for item in found:
+                                item["files"] = [(a["name"], len(a["data"])) for a in assets.read(c, item["id"])]
+                                label = c.execute("SELECT category,source FROM material_labels WHERE kind='doc' AND id=?", (item["id"],)).fetchone()
+                                item["label"] = tuple(label) if label else None
+                    print(json.dumps(found, ensure_ascii=False), flush=True)
                 elif command == "stop":
                     break
             local.shutdown()

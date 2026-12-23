@@ -250,6 +250,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				ASSETCATALOG_COMPILER_APPICON_NAME = "";
 				INFOPLIST_FILE = Config/Share.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "收录到 Spark";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = com.minxu.spark2.beta.share;
 				PRODUCT_NAME = SparkShare;
@@ -263,6 +264,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				ASSETCATALOG_COMPILER_APPICON_NAME = "";
 				INFOPLIST_FILE = Config/Share.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "收录到 Spark";
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
 				PRODUCT_BUNDLE_IDENTIFIER = com.minxu.spark2.beta.share;
 				PRODUCT_NAME = SparkShare;

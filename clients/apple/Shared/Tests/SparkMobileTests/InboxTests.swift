@@ -48,6 +48,8 @@ import Testing
         #expect(await inbox.submit(id, to: connection) == false)
         #expect(inbox.items[0].submission?.state == .asked && inbox.problem?.contains("不会重复提交") == true)
         #expect(!inbox.edit(id) { $0.title = "改掉" })
+        inbox.forgetProblem()
+        #expect(inbox.problem == nil && inbox.items[0].submission?.state == .asked)
         // The app was closed in between.
         let again = Inbox(folder: folder)
         #expect(again.items[0].submission?.state == .asked)
@@ -110,6 +112,12 @@ import Testing
         #expect(inbox.items[0].submission?.task == "job1")
         #expect(await sent(service, "submit").map { $0["video"] as? String } == ["abcdefghijk"])
         #expect(await sent(service, "put").isEmpty)
+        // The same kind of address sent as a link is a page from then on.
+        inbox.add(title: "链接", address: "https://youtu.be/abcdefghijk")
+        let link = inbox.items[0].id
+        await service.set { $0.answers["put"] = ["id": link.uuidString.lowercased(), "rev": 1] }
+        #expect(await inbox.submit(link, to: connection))
+        #expect(inbox.items.first { $0.id == link }?.kindTitle == "网页" && inbox.items.first { $0.id == id }?.kindTitle == "节目")
     }
 
     @Test func onlyRealVideoAddressesCount() {

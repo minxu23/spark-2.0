@@ -9,7 +9,7 @@ struct TasksView: View {
     @State private var group = Group.all
     @State private var opened: ReaderPage?
     @State private var acting: String?
-    @State private var failure: String?
+    @State private var failure: (task: String, text: String)?
     @State private var cancelling: TaskItem?
 
     private enum Group: String, CaseIterable {
@@ -33,19 +33,20 @@ struct TasksView: View {
                 Note(text: problem, action: ("重试", { Task { await tasks.load() } })).plainRow()
             }
             if tasks.value != nil, shown.isEmpty { Note(text: group == .all ? "还没有任务。" : "没有\(group.rawValue)的任务。").plainRow() }
-            if let failure { Note(text: failure).plainRow() }
+            // The task may have left this list because of what happened to it.
+            if let failure, !shown.contains(where: { $0.id == failure.task }) { Note(text: failure.text).plainRow() }
             ForEach(shown) { task in
-                if task.canRead {
-                    Button { opened = connection.page(kind: .job, id: task.id, title: task.name, updated: task.updated ?? task.created) } label: { row(task) }
-                        .buttonStyle(.plain)
-                        .itemRow(task.id, selected: false)
-                } else {
-                    VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    if task.canRead {
+                        Button { opened = connection.page(kind: .job, id: task.id, title: task.name, updated: task.updated ?? task.created) } label: { row(task) }
+                            .buttonStyle(.plain)
+                    } else {
                         row(task)
-                        actions(task)
                     }
-                    .itemRow(task.id, selected: false)
+                    actions(task)
+                    if let failure, failure.task == task.id { Note(text: failure.text).padding(.top, 6) }
                 }
+                .itemRow(task.id, selected: false)
             }
             if connection.info.episode {
                 Text("连接时，24 小时内还能提交 \(connection.info.remaining) 次。重试也算一次。")
@@ -89,7 +90,7 @@ struct TasksView: View {
         guard acting == nil else { return }
         (acting, failure) = (task.id, nil)
         Task {
-            failure = await connection.act(action, on: task)
+            failure = await connection.act(action, on: task).map { (task.id, $0) }
             acting = nil
         }
     }

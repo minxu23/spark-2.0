@@ -1,3 +1,4 @@
+import SparkCore
 import SparkMobile
 import SwiftUI
 import UniformTypeIdentifiers
@@ -28,6 +29,10 @@ private struct Shared {
     var text = ""
     var files = [(name: String, data: Data)]()
     var missed = 0
+    /// Files left out because of the limits of the service.
+    var tooLarge = 0, tooMany = 0
+
+    var isEmpty: Bool { address == nil && files.isEmpty && !SparkText.hasVisibleText(text) }
 }
 
 private struct ShareView: View {
@@ -48,10 +53,12 @@ private struct ShareView: View {
                         TextField("标题", text: $title, axis: .vertical).lineLimit(1...4)
                         if let address = shared.address { Text(verbatim: address).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
                         if !shared.text.isEmpty { Text(verbatim: shared.text).font(.callout).lineLimit(5) }
+                        if shared.tooLarge > 0 { Text("有 \(shared.tooLarge) 个文件放不下，不会收录。一次合计不超过 10 MB，大文件请在 Mac 上收录。").foregroundStyle(.red) }
+                        if shared.tooMany > 0 { Text("有 \(shared.tooMany) 个文件不会收录。一次最多 32 个。").foregroundStyle(.red) }
+                        if shared.missed > 0 { Text("有 \(shared.missed) 项没有读到，不会收录。").foregroundStyle(.red) }
                         ForEach(Array(shared.files.enumerated()), id: \.offset) { _, file in
                             LabeledContent(file.name) { Text(Int64(file.data.count), format: .byteCount(style: .file)) }
                         }
-                        if shared.missed > 0 { Text("有 \(shared.missed) 项没有读到，不会收录。").foregroundStyle(.red) }
                     }
                     Section("想放到哪里") {
                         Picker("想放到哪里", selection: $staysHere) {
@@ -73,7 +80,7 @@ private struct ShareView: View {
             .navigationTitle("收录到 Spark").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { done(false) } }
-                ToolbarItem(placement: .confirmationAction) { Button("存下", action: save).disabled(shared == nil || saving) }
+                ToolbarItem(placement: .confirmationAction) { Button("存下", action: save).disabled(shared?.isEmpty != false || saving) }
             }
         }
         .typesettingLanguage(.init(languageCode: .chinese, script: .hanSimplified))
@@ -111,15 +118,17 @@ private struct ShareView: View {
             if let type = provider.registeredContentTypes.first(where: { $0.conforms(to: .image) || $0.conforms(to: .pdf) })
                 ?? (provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
                     ? provider.registeredContentTypes.first { $0.conforms(to: .data) && !$0.conforms(to: .url) } : nil) {
-                if let file = await file(provider, type), size + file.data.count <= InboxFolder.maxBytes, result.files.count < InboxFolder.maxFiles {
+                guard result.files.count < InboxFolder.maxFiles else { result.tooMany += 1; continue }
+                switch await file(provider, type, room: InboxFolder.maxBytes - size) {
+                case .success(let file):
                     size += file.data.count
                     result.files.append(file)
-                } else {
-                    result.missed += 1
+                case .failure(.tooLarge): result.tooLarge += 1
+                case .failure: result.missed += 1
                 }
             } else if provider.canLoadObject(ofClass: URL.self), let url = await object(provider, URL.self), ["http", "https"].contains(url.scheme?.lowercased()) {
                 result.address = url.absoluteString
-            } else if provider.canLoadObject(ofClass: String.self), let text = await object(provider, String.self) {
+            } else if let text = await words(provider) {
                 let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if result.address == nil, let url = URL(string: words), ["http", "https"].contains(url.scheme?.lowercased()), url.host() != nil {
                     result.address = words
@@ -137,20 +146,38 @@ private struct ShareView: View {
             result.title = String(result.title.split(separator: "\n").first?.prefix(60) ?? "")
         }
         if result.title.isEmpty { result.title = first ?? result.files.first?.name ?? result.address.flatMap { URL(string: $0)?.host() } ?? "未命名" }
-        if result.address == nil, result.files.isEmpty, result.text.isEmpty { result.text = result.title }
+        if result.address == nil, result.files.isEmpty, result.text.isEmpty, result.missed + result.tooLarge == 0 { result.text = result.title }
         return result
     }
 
-    private static func file(_ provider: NSItemProvider, _ type: UTType) async -> (name: String, data: Data)? {
+    private static func file(_ provider: NSItemProvider, _ type: UTType, room: Int) async -> Result<(name: String, data: Data), InboxFolder.Problem> {
         let suggested = provider.suggestedName
         return await withCheckedContinuation { done in
             _ = provider.loadFileRepresentation(for: type) { url, _, _ in
                 // The file is gone when this closure ends. A large one would end the extension, so its size is asked first.
-                guard let url, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= InboxFolder.maxBytes,
-                      let data = try? Data(contentsOf: url) else { return done.resume(returning: nil) }
+                guard let url, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return done.resume(returning: .failure(.disk)) }
+                guard size <= room else { return done.resume(returning: .failure(.tooLarge)) }
+                guard let data = try? Data(contentsOf: url) else { return done.resume(returning: .failure(.disk)) }
                 var name = suggested ?? url.lastPathComponent
                 if URL(filePath: name).pathExtension.isEmpty, !url.pathExtension.isEmpty { name += "." + url.pathExtension }
-                done.resume(returning: (name, data))
+                done.resume(returning: .success((name, data)))
+            }
+        }
+    }
+
+    /// Safari names selected words only plain text, without an encoding, and then the system reads no string from them.
+    private static func words(_ provider: NSItemProvider) async -> String? {
+        if provider.canLoadObject(ofClass: String.self), let text = await object(provider, String.self) { return text }
+        guard provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) else { return nil }
+        return await withCheckedContinuation { done in
+            provider.loadItem(forTypeIdentifier: UTType.plainText.identifier) { value, _ in
+                let text: String? = switch value {
+                case let text as String: text
+                case let text as NSAttributedString: text.string
+                case let data as Data: String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16)
+                default: nil
+                }
+                done.resume(returning: text)
             }
         }
     }

@@ -66,7 +66,12 @@ public struct InboxItem: Codable, Sendable, Equatable, Identifiable {
     }
 
     public var kindTitle: String {
-        if video != nil { return "节目" }
+        switch submission?.content {
+        case .episode: return "节目"
+        // The same address may have been sent as a plain link.
+        case .document where address != nil: return "网页"
+        default: if video != nil { return "节目" }
+        }
         if address != nil { return "网页" }
         return files.isEmpty ? "文字" : files.count == 1 ? "文件" : "\(files.count) 个文件"
     }
@@ -222,6 +227,9 @@ public struct InboxFolder: Sendable {
         guard let folder else { return problem = "这个安装包不能与系统分享共用存储，收录暂时不可用。" }
         (items, damaged) = folder.load()
     }
+
+    /// A message belongs to the step that caused it, not to the next item that is opened.
+    public func forgetProblem() { if folder != nil { problem = nil } }
 
     @discardableResult public func add(title: String, address: String? = nil, text: String = "", remark: String = "",
                                        files: [(name: String, data: Data)] = []) -> Bool {
