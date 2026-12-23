@@ -86,7 +86,9 @@ final class ArticlePDF: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWi
             style.textContent = 'html,body{background:#fff}main{width:100%!important;max-width:none!important;padding:0!important}' +
               'aside,nav,button,#reader-brief-end,#reader-related{display:none!important}' +
               'img{max-height:680px;break-inside:avoid}pre{overflow:visible;white-space:pre-wrap}h1,h2,h3,h4{break-after:avoid}' +
-              'table{display:table;overflow:visible;font-family:var(--body);overflow-wrap:anywhere}thead{display:table-header-group}tr{break-inside:avoid}'
+              'table{display:table;overflow:visible;font-family:var(--body);overflow-wrap:anywhere}thead{display:table-header-group}tr{break-inside:avoid}' +
+              'header,nav,.meta,.source,.message,.attachment,.part,.footnotes,sup a{font-family:var(--body)}' +
+              'pre,code{font-family:Menlo,"Hiragino Sans GB",monospace}'
             document.head.append(style)
             await new Promise(done => setTimeout(done, 50))
             return true
