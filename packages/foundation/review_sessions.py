@@ -1,7 +1,5 @@
 """Member-only review snapshots. All checks and receipts share the workspace transaction."""
 import json
-import re
-import unicodedata
 
 from . import reading
 from .workspace import fingerprint, require, string
@@ -24,19 +22,12 @@ def target(raw):
     return raw
 
 
-def _canonical(text):
-    return unicodedata.normalize("NFC", reading.normalized(text).strip(reading._EDGE))
+def check_sources(db, member, sources, now, *, saving=False, spent=None, least=1, most=20):
+    """Return the sources with their present revisions. A lost source is 404, a changed text is 409.
 
-
-def _paragraphs(text):
-    return [part for part in re.split(r"\n[ \t]*\n+", text) if reading.has_text(part)]
-
-
-def _check_sources(db, member, sources, now, *, saving=False, spent=None):
-    """Spent collects how many characters had to be read, so that a list can limit its work."""
-    require(type(sources) is list and 1 <= len(sources) <= 20)
+    Spent collects how many characters had to be read, so that a list can limit its work."""
+    require(type(sources) is list and least <= len(sources) <= most)
     args = dict(me=member, guest=False, now=now)
-    stale = (409, "revision_conflict") if saving else (404, "not_found")
     sections = {}
     for source in sources:
         require(type(source) is dict and set(source) == {"kind", "id", "rev", "section", "paragraph", "quote"})
@@ -44,16 +35,25 @@ def _check_sources(db, member, sources, now, *, saving=False, spent=None):
         require(section in ("body", "summary") and type(index) is int and index >= 0)
         require(type(source["rev"]) is int and source["rev"] >= 0)
         require(source["kind"] in ("doc", "job"))
-        quote = string(source, "quote", 65536)
+        string(source, "quote", 65536)
         key = (source["kind"], string(source, "id"), section)
         if key not in sections:
             item = reading.material(db, args, source, now=now)
-            sections[key] = item["rev"], _paragraphs(item[section])
+            sections[key] = item, reading.paragraphs(item[section])
             if spent is not None:
                 spent.append(len(item["body"]) + len(item["summary"]))
-        rev, parts = sections[key]
-        require(rev == source["rev"] and index < len(parts), *stale)
-        require(_canonical(quote) == _canonical(parts[index]), *stale)
+    # Compare only once every source is known to be open. Otherwise a change could hide a lost permission.
+    current = []
+    for source in sources:
+        item, parts = sections[source["kind"], source["id"], source["section"]]
+        index = source["paragraph"]
+        # Sharing changes the revision, not the text. In an own article other paragraphs may change too.
+        known = source["rev"] == item["rev"] or not saving and (
+            item["owner"] == member or reading.same_text(db, item, source["rev"]))
+        require(known and index < len(parts), 409, "revision_conflict")
+        require(reading.canonical(source["quote"]) == reading.canonical(parts[index]), 409, "revision_conflict")
+        current.append(dict(source, rev=item["rev"]))
+    return current
 
 
 def _check_previous(previous, proposed):
@@ -62,7 +62,7 @@ def _check_previous(previous, proposed):
     require(len(proposed) >= len(previous), 409, "revision_conflict")
     for old, new in zip(previous, proposed):
         require(all(old[k] == new[k] for k in ("kind", "id", "section"))
-                and _canonical(old["quote"]) == _canonical(new["quote"])
+                and reading.canonical(old["quote"]) == reading.canonical(new["quote"])
                 and (old["rev"] != new["rev"] or old["paragraph"] == new["paragraph"]),
                 409, "revision_conflict")
 
@@ -95,7 +95,7 @@ def load(db, member, key, now, spent=None):
     row = _row(db, member, key)
     require(row and row["snapshot"], 404, "not_found")
     snapshot = json.loads(row["snapshot"])
-    _check_sources(db, member, snapshot["sources"], now, spent=spent)
+    snapshot["sources"] = check_sources(db, member, snapshot["sources"], now, spent=spent)
     return dict(snapshot, version=row["version"], confirmedAt=row["confirmed_at"])
 
 
@@ -129,7 +129,7 @@ def call(db, op, member, data, now):
         db.execute("DELETE FROM continuity_activities WHERE member=? AND type='review' AND target_id=?",
                    (member, key))
     else:
-        _check_sources(db, member, data["sources"], now, saving=True)
+        check_sources(db, member, data["sources"], now, saving=True)
         if row:
             _check_previous(json.loads(row["snapshot"])["sources"], data["sources"])
         _check_content(data["content"], len(data["sources"]))

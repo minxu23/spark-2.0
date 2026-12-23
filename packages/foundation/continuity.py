@@ -220,7 +220,7 @@ def _continuity_list(db, user, data, now):
                 try:
                     snapshot = review_sessions.load(db, me, row["target_id"], now, spent)
                 except Problem as exc:
-                    if exc.code == 404:
+                    if exc.code in (404, 409):
                         continue
                     raise
                 entry = dict(activityID=row["activity_id"], type="review",
@@ -298,10 +298,10 @@ def _personal_get(db, user, data, now):
     ).fetchone()
     fields = json.loads(row["fields"]) if row else {}
     # The row revision can advance on a star edit. Only offsets carrying their
-    # own matching revision are safe to resume. Keep older data at rest.
+    # own revision of the same text are safe to resume. Keep older data at rest.
     if "positions" in fields:
-        current = {name: pos for name, pos in fields.pop("positions").items()
-                   if pos.get("rev") == item["rev"]}
+        current = {name: dict(pos, rev=item["rev"]) for name, pos in fields.pop("positions").items()
+                   if "rev" in pos and reading.same_text(db, item, pos["rev"])}
         if current:
             fields["positions"] = current
     return {
@@ -497,7 +497,10 @@ def _handoff_resolve(db, user, data, now):
         reading.material(db, args, {"kind": row["kind"], "id": row["target_id"]}, now=now)
     elif row["type"] == "review":
         _register_reading_functions(db)
-        snapshot = review_sessions.load(db, me, row["target_id"], now)
+        try:
+            snapshot = review_sessions.load(db, me, row["target_id"], now)
+        except Problem as exc:
+            raise Problem(404, "not_found") if exc.code == 409 else exc
         require(snapshot["version"] == row["state_version"], 404, "not_found")
     elif row["type"] == "task":
         job = db.execute("SELECT 1 FROM jobs WHERE id=? AND owner=?", (row["target_id"], me)).fetchone()
