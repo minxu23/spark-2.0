@@ -43,6 +43,11 @@ public struct InboxItem: Codable, Sendable, Equatable, Identifiable {
     public var staysHere: Bool
     public internal(set) var submission: Submission?
 
+    public enum Place: Sendable { case waiting, here, sent }
+
+    /// The one list that shows this item. What was asked waits for its answer, wherever it was kept before.
+    public var place: Place { submission.map { $0.state == .sent ? .sent : .waiting } ?? (staysHere ? .here : .waiting) }
+
     public init(title: String, address: String? = nil, text: String = "", remark: String = "", files: [File] = [], staysHere: Bool = false) {
         (id, created) = (UUID(), Date())
         (self.title, self.address, self.text, self.remark, self.files, self.staysHere) = (title, address, text, remark, files, staysHere)
@@ -122,7 +127,7 @@ public struct InboxFolder: Sendable {
         var used = Set<String>()
         return wanted.map { name in
             let allowed = String(String.UnicodeScalarView(name.precomposedStringWithCanonicalMapping.unicodeScalars.filter {
-                !"/\\:[]|".unicodeScalars.contains($0) && ![.control, .format, .surrogate].contains($0.properties.generalCategory)
+                !"/\\:[]|%".unicodeScalars.contains($0) && ![.control, .format, .surrogate].contains($0.properties.generalCategory)
             }))
             let clean = String(allowed.drop { $0 == "." || $0 == " " })
             let dot = clean.lastIndex(of: ".") ?? clean.endIndex
@@ -220,7 +225,7 @@ public struct InboxFolder: Sendable {
         reload()
     }
 
-    public var waiting: Int { items.filter { !$0.staysHere && $0.submission?.state != .sent }.count }
+    public var waiting: Int { items.filter { $0.place == .waiting }.count }
 
     /// The extension may have added something.
     public func reload() {
@@ -303,6 +308,7 @@ public struct InboxFolder: Sendable {
                 content = .document(id: item.id.uuidString.lowercased(), title: String(item.title.prefix(300)), body: item.body,
                                     category: labels ? (item.address == nil ? "随手记" : "剪藏") : nil, source: labels ? String(source.prefix(200)) : nil)
             }
+            item.staysHere = false
             item.submission = .init(identity: connection.identity, request: "phone-" + item.id.uuidString.lowercased(), content: content, state: .asked, at: Date())
         }
         guard let submission = item.submission else { return false }
@@ -339,7 +345,11 @@ public struct InboxFolder: Sendable {
                 save(item)
                 problem = Self.refusal(error)
             } else {
-                problem = "没有收到答复，可能已经提交成功。请点「核对」，不会重复提交。"
+                problem = if case .refused = error as? ReadingProblem {
+                    "服务拒绝了这次核对，不能确定上次有没有存下。内容仍在这台设备上，可以稍后再核对。"
+                } else {
+                    "没有收到答复，可能已经提交成功。请点「核对」，不会重复提交。"
+                }
             }
             await connection.session?.check(error, from: connection)
             return false
@@ -347,16 +357,18 @@ public struct InboxFolder: Sendable {
     }
 
     /// A repeated request may be refused although the first one arrived, unless the service looked for the first one before it refused.
+    /// A slow upload is answered with 400 before that, so 400 says nothing.
     private static func wasNotStored(_ error: Error, first: Bool) -> Bool {
         switch error as? ReadingProblem {
         case .unreachable, .certificate: first
-        case .refused(let status, _): first ? status < 500 || status == 503 : [400, 413, 429].contains(status)
+        case .refused(let status, _): first ? status < 500 || status == 503 : [413, 429].contains(status)
         default: false
         }
     }
 
     static func refusal(_ error: Error) -> String {
         switch error as? ReadingProblem {
+        case .refused(403, _): "当前身份不能提交资料，没有提交。"
         case .refused(413, _): "超过服务允许的大小，没有提交。"
         case .refused(429, _): "提交次数或空间已用完，没有提交。"
         case .refused(409, "episode_terms_changed"): "处理条件变了，没有提交。请重新核对。"

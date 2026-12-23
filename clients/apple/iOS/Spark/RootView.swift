@@ -49,7 +49,9 @@ struct RootView: View {
 
 struct WelcomeView: View {
     @Environment(MobileSession.self) private var session
+    @Environment(Inbox.self) private var inbox
     @State private var adding = false
+    @State private var showingInbox = false
 
     var body: some View {
         ScrollView {
@@ -71,6 +73,9 @@ struct WelcomeView: View {
                         .foregroundStyle(Color.tone(.warm)).frame(minHeight: 44)
                 }
                 Button("扫码连接") { adding = true }.buttonStyle(PrimaryButton())
+                if !inbox.items.isEmpty {
+                    Button("查看这台设备上的待提交内容") { showingInbox = true }.foregroundStyle(Color.tone(.accent)).frame(minHeight: 44)
+                }
                 VStack(alignment: .leading, spacing: 10) {
                     step(1, "在 Mac 版打开「成员与设备」，或在网页版打开「我的」里的「配对移动设备」，生成配对码。")
                     step(2, "用这里的「扫码连接」或系统相机扫描二维码。")
@@ -85,6 +90,12 @@ struct WelcomeView: View {
         .foregroundStyle(Color.tone(.ink))
         .background(Color.tone(.paper))
         .sheet(isPresented: $adding) { AddServiceView().environment(session) }
+        .sheet(isPresented: $showingInbox) {
+            NavigationStack {
+                InboxView(connection: nil).toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { showingInbox = false } } }
+            }
+            .environment(inbox)
+        }
     }
 
     private func step(_ number: Int, _ text: String) -> some View {

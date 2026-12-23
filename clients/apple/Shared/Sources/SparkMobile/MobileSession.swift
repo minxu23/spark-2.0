@@ -250,11 +250,16 @@ import SparkCore
             case .refused(409, _): "任务的状态刚刚变了，请看最新状态。"
             case .refused(429, _): "今天的提交次数已用完。"
             case .refused(503, _): "服务没有开启节目处理。"
+            case .refused(403, _): "当前身份不能操作这个任务。"
             default: MobileSession.message(error)
             }
             await session?.check(error, from: self)
         }
         await tasks.load()
+        // The service accepts this for a task that has ended, and then changes nothing.
+        if problem == nil, action == .cancel, let state = tasks.value?.first(where: { $0.id == task.id })?.state, ["done", "failed"].contains(state) {
+            return "任务刚刚已经结束，没有取消。"
+        }
         return problem
     }
 

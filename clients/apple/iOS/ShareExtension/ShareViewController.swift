@@ -3,7 +3,7 @@ import SparkMobile
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 「收录到 Spark」 in the system's share sheet. It stores on this phone and has no code that reaches a network.
+/// 「收录到 Spark」 in the system's share sheet. It stores on this phone and never uses the network.
 final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -94,8 +94,6 @@ private struct ShareView: View {
 
     private func save() {
         guard let shared, !saving else { return }
-        saving = true
-        defer { saving = false }
         guard let group = Bundle.main.object(forInfoDictionaryKey: "SparkAppGroup") as? String, let inbox = InboxFolder.shared(group: group) else {
             problem = "这个安装包不能与 Spark 共用存储，没有存下。"
             return
@@ -104,6 +102,8 @@ private struct ShareView: View {
         do {
             _ = try inbox.add(title: title.isEmpty ? shared.title : title, address: shared.address, text: shared.text,
                               remark: remark.trimmingCharacters(in: .whitespacesAndNewlines), files: shared.files, staysHere: staysHere)
+            // Stays set while the sheet closes, so a second tap cannot store it twice.
+            saving = true
             done(true)
         } catch {
             problem = Inbox.message(error)

@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
 
 /// 「待提交」: what was collected on this phone. Every item shows one state.
 struct InboxView: View {
-    let connection: Connection
+    /// Without one the items can still be read, exported and deleted.
+    let connection: Connection?
     @Environment(Inbox.self) private var inbox
     @State private var checking: Checked?
     @State private var removing: InboxItem?
@@ -13,8 +14,8 @@ struct InboxView: View {
     private struct Checked: Identifiable { let id: UUID }
 
     var body: some View {
-        let waiting = inbox.items.filter { !$0.staysHere && $0.submission?.state != .sent }
-        let here = inbox.items.filter { $0.staysHere && $0.submission == nil }, sent = inbox.items.filter { $0.submission?.state == .sent }
+        let waiting = inbox.items.filter { $0.place == .waiting }
+        let here = inbox.items.filter { $0.place == .here }, sent = inbox.items.filter { $0.place == .sent }
         List {
             if let problem = inbox.problem { Note(text: problem).plainRow() }
             if inbox.damaged > 0 { Note(text: "有 \(inbox.damaged) 项暂时读不出来，内容仍在这台设备上。").plainRow() }
@@ -78,29 +79,40 @@ struct InboxView: View {
     }
 }
 
-/// Shows one item and where it goes, before anything leaves the phone.
+/// Shows one item and where it goes. Only for an episode the service is asked before, about its conditions.
 private struct SubmitView: View {
-    let connection: Connection
+    let connection: Connection?
     let id: UUID
     @Environment(Inbox.self) private var inbox
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var remark = ""
     @State private var text = ""
+    @State private var hadText = false
     @State private var asEpisode = true
     @State private var allowAudio = false
     @State private var offer: WritingClient.EpisodeOffer?
     @State private var problem: String?
 
     private var item: InboxItem? { inbox.items.first { $0.id == id } }
-    private var episode: Bool { item?.video != nil && asEpisode && connection.canSubmitEpisodes }
+    private var episode: Bool { item?.video != nil && asEpisode && connection?.canSubmitEpisodes == true }
+    /// What was cleared is not sent as it was before.
+    private var blank: Bool {
+        !SparkText.hasVisibleText(title) || hadText && item?.address == nil && item?.files.isEmpty == true && !SparkText.hasVisibleText(text)
+    }
 
     var body: some View {
         NavigationStack {
             Form {
                 if let item {
                     content(item).listRowBackground(Color.tone(.soft))
-                    if item.submission?.state != .sent { target(item).listRowBackground(Color.tone(.soft)) }
+                    if item.submission?.state != .sent {
+                        if let connection {
+                            target(item, connection).listRowBackground(Color.tone(.soft))
+                        } else {
+                            Section { Text("连接服务后才能提交。").foregroundStyle(Color.tone(.muted)) }.listRowBackground(Color.tone(.soft))
+                        }
+                    }
                     if let problem = problem ?? inbox.problem { Section { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }.listRowBackground(Color.tone(.soft)) }
                 }
             }
@@ -111,6 +123,7 @@ private struct SubmitView: View {
         .onAppear {
             inbox.forgetProblem()
             (title, remark, text) = (item?.title ?? "", item?.remark ?? "", item?.text ?? "")
+            hadText = !text.isEmpty
         }
         // Saved as it is typed, so nothing is lost when the app is ended.
         .onChange(of: [title, remark, text]) { keep() }
@@ -132,7 +145,7 @@ private struct SubmitView: View {
         Section {
             TextField("标题", text: $title, axis: .vertical).disabled(fixed)
             if let address = item.address { Text(verbatim: address).font(.meta).foregroundStyle(Color.tone(.muted)).textSelection(.enabled) }
-            if !item.text.isEmpty { TextField("内容", text: $text, axis: .vertical).lineLimit(1...14).disabled(fixed) }
+            if hadText { TextField("内容", text: $text, axis: .vertical).lineLimit(1...14).disabled(fixed) }
             ForEach(item.files, id: \.name) { file in
                 LabeledContent(file.name) { Text(Int64(file.size), format: .byteCount(style: .file)) }
             }
@@ -146,7 +159,7 @@ private struct SubmitView: View {
         }
     }
 
-    @ViewBuilder private func target(_ item: InboxItem) -> some View {
+    @ViewBuilder private func target(_ item: InboxItem, _ connection: Connection) -> some View {
         let service = connection.service.title
         if item.submission != nil {
             Section {
@@ -175,7 +188,7 @@ private struct SubmitView: View {
             }
             Section {
                 Button("提交到 \(service)") { send() }.fontWeight(.semibold)
-                    .disabled(busy || !connection.canWrite || episode && (offer.map { !$0.isFreeAndPrivate || $0.remaining < 1 } ?? true))
+                    .disabled(busy || blank || !connection.canWrite || episode && (offer.map { !$0.isFreeAndPrivate || $0.remaining < 1 } ?? true))
                 if item.staysHere {
                     Button("移到「等你核对」") { inbox.edit(id) { $0.staysHere = false } }
                 } else {
@@ -193,7 +206,7 @@ private struct SubmitView: View {
 
     private func ask() async {
         (offer, problem) = (nil, nil)
-        guard episode, item?.submission == nil, let video = item?.video else { return }
+        guard episode, let connection, item?.submission == nil, let video = item?.video else { return }
         do {
             let new = try await connection.offer(video, allowAudio: allowAudio)
             guard !Task.isCancelled else { return }
@@ -205,6 +218,7 @@ private struct SubmitView: View {
     }
 
     private func send() {
+        guard let connection else { return }
         keep()
         Task { if await inbox.submit(id, to: connection, asEpisode: episode, allowAudio: allowAudio) { dismiss() } else { await ask() } }
     }
@@ -220,6 +234,7 @@ struct AddView: View {
     @State private var picking = false
     @State private var files = [URL]()
     @State private var problem: String?
+    @State private var saved = false
 
     var body: some View {
         NavigationStack {
@@ -243,7 +258,7 @@ struct AddView: View {
             .navigationTitle("收录").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("存下", action: save).disabled(trimmed.isEmpty && files.isEmpty) }
+                ToolbarItem(placement: .confirmationAction) { Button("存下", action: save).disabled(saved || trimmed.isEmpty && files.isEmpty) }
             }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
                 if case .success(let urls) = result { files += urls.filter { !files.contains($0) } }
@@ -261,6 +276,7 @@ struct AddView: View {
     }
 
     private func save() {
+        guard !saved else { return }
         problem = nil
         var read = [(name: String, data: Data)](), size = 0
         for url in files {
@@ -275,7 +291,7 @@ struct AddView: View {
         let title = address.flatMap { URL(string: $0)?.host() } ?? trimmed.split(separator: "\n").first.map { String($0.prefix(60)) }
             ?? read.first?.name ?? "未命名"
         if inbox.add(title: title, address: address, text: address == nil ? trimmed : "", files: read) {
-            words = ""
+            (words, saved) = ("", true)
             dismiss()
         }
     }

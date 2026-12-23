@@ -13,7 +13,7 @@ public actor WritingClient {
 
     /// The conditions the service names before an episode is processed.
     public struct EpisodeOffer: Decodable, Sendable, Equatable {
-        public let video, result, policy: String
+        public let video, result: String
         public let allowAudio, paidModel: Bool
         public let modelCost, audioUploadBytes, remaining: Int
 

@@ -23,7 +23,7 @@ import Testing
     }
 
     @Test func collectingWritesAWholeItemOrNothing() throws {
-        let item = try folder.add(title: "图", text: "", files: [("a/b.png", Data("一".utf8)), ("A b.png", Data("二".utf8)), ("ab.png", Data("三".utf8))])
+        let item = try folder.add(title: "图", text: "", files: [("a/%b.png", Data("一".utf8)), ("A b.png", Data("二".utf8)), ("ab.png", Data("三".utf8))])
         #expect(item.files.map(\.name) == ["ab.png", "A b.png", "ab 2.png"])
         let inbox = Inbox(folder: folder)
         #expect(inbox.items == [item] && inbox.waiting == 1 && inbox.damaged == 0)
@@ -44,9 +44,11 @@ import Testing
         let connection = try await self.connection(service), inbox = Inbox(folder: folder)
         #expect(inbox.add(title: "一座城市", address: "https://citynotes.example/a", text: "摘下的一句", remark: "备注", files: [("图.png", Data("图".utf8))]))
         let id = inbox.items[0].id
+        inbox.edit(id) { $0.staysHere = true }
+        #expect(inbox.items[0].place == .here && inbox.waiting == 0)
         await service.set { $0.lost = ["put"] }
         #expect(await inbox.submit(id, to: connection) == false)
-        #expect(inbox.items[0].submission?.state == .asked && inbox.problem?.contains("不会重复提交") == true)
+        #expect(inbox.items[0].place == .waiting && inbox.waiting == 1 && inbox.problem?.contains("不会重复提交") == true)
         #expect(!inbox.edit(id) { $0.title = "改掉" })
         inbox.forgetProblem()
         #expect(inbox.problem == nil && inbox.items[0].submission?.state == .asked)
@@ -55,13 +57,17 @@ import Testing
         #expect(again.items[0].submission?.state == .asked)
         await service.set { $0.lost = []; $0.refusals["put"] = (403, "read_only") }
         #expect(await again.submit(id, to: connection) == false)
+        #expect(again.items[0].submission?.state == .asked && again.problem?.contains("拒绝了这次核对") == true)
+        // A slow upload is refused like this before the service looks for the first one.
+        await service.set { $0.refusals["put"] = (400, "invalid_request") }
+        #expect(await again.submit(id, to: connection) == false)
         #expect(again.items[0].submission?.state == .asked)
         await service.set { $0.refusals = [:]; $0.answers["put"] = ["id": id.uuidString.lowercased(), "rev": 1] }
         #expect(await again.submit(id, to: connection))
         #expect(again.items[0].submission?.state == .sent && again.waiting == 0)
         #expect(await again.submit(id, to: connection) == false)
         let puts = await sent(service, "put")
-        #expect(puts.count == 3 && puts[0] == puts[1] && puts[1] == puts[2])
+        #expect(puts.count == 4 && Set(puts).count == 1)
         #expect(puts[0]["base"] as? Int == 0 && puts[0]["category"] as? String == "剪藏" && puts[0]["source"] as? String == "citynotes.example")
         #expect(puts[0]["body"] as? String == "备注\n\n> 摘下的一句\n\n原网页：https://citynotes.example/a\n\n![[图.png]]")
         #expect(folder.data(again.items[0].files[0], of: id) == nil)
@@ -144,5 +150,12 @@ import Testing
         await service.set { $0.lost = ["cancel"] }
         #expect(await connection.act(.cancel, on: task)?.contains("没有收到答复") == true)
         #expect(await service.operations.filter { $0 == "cancel" }.count == 1)
+        // It ended just before.
+        await service.set {
+            $0.lost = []
+            $0.answers["cancel"] = ["id": "j", "state": "done"]
+            $0.answers["jobs"] = ["items": [["id": "j", "state": "done", "stage": "summarize", "created": 1]]]
+        }
+        #expect(await connection.act(.cancel, on: task)?.contains("没有取消") == true)
     }
 }
