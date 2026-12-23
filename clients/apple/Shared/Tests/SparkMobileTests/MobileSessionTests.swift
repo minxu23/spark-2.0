@@ -163,6 +163,18 @@ import Testing
         #expect(session.connection == nil)
     }
 
+    @Test func comingBackAfterRevocationEndsTheConnection() async {
+        let service = FakeService()
+        let session = await connect(service)
+        await session.recheck()
+        await service.set { $0.down = true }
+        await session.recheck()
+        #expect(session.connection != nil)
+        await service.set { $0.down = false; $0.revoked = $0.known }
+        await session.recheck()
+        #expect(session.connection == nil && session.notice != nil)
+    }
+
     @Test func oneMissingItemDoesNotEndTheConnection() async throws {
         let service = FakeService()
         let session = await connect(service)

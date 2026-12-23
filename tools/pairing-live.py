@@ -7,16 +7,29 @@ Commands on standard input: `allow` and `deny` answer the waiting phone, `link` 
 import base64
 import hashlib
 import json
+import struct
 import sys
 import tempfile
 import threading
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from servers import service  # noqa: E402
 
-PICTURE = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
+
+def picture(width=600, height=300):
+    """A blue and paper-coloured PNG, large enough to see."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = b"".join(b"\0" + b"".join(bytes((21, 91, 215)) if x * height < y * width else bytes((230, 228, 222))
+                                     for x in range(width)) for y in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
 ARTICLE = """## 为什么要核对指纹
 
 手机第一次连接时，只认二维码里写明的**那一张证书**。换了证书就要重新配对。
@@ -48,9 +61,9 @@ def pair(code):
 
 
 def seed(session, count):
-    data = base64.b64decode(PICTURE)
+    data = picture()
     session("put", id="article", title="合成文章：手机怎样认出自己的电脑", body=ARTICLE, base=0, request="article",
-            attachments=[dict(name="图.png", data=PICTURE, sha256=hashlib.sha256(data).hexdigest())])
+            attachments=[dict(name="图.png", data=base64.b64encode(data).decode(), sha256=hashlib.sha256(data).hexdigest())])
     for i in range(count):
         session("put", id=f"doc-{i:03d}", title=f"合成资料 {i:03d}", body=f"第 {i} 篇的正文。\n\n关键词 能源{i % 7}。",
                 base=0, request=f"doc-{i}")

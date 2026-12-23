@@ -37,6 +37,15 @@ import SparkCore
         set { if let newValue { places[section] = newValue } }
     }
 
+    /// The same place for a scroll view whose title comes before the first block.
+    public var placeID: Int? {
+        get { place.flatMap { current.indices.contains($0) ? current[$0].id : nil } }
+        set {
+            guard let newValue else { return }
+            place = current.firstIndex { $0.id == newValue } ?? 0
+        }
+    }
+
     public func show(_ section: ReadingSection) {
         guard sections.contains(section) else { return }
         self.section = section

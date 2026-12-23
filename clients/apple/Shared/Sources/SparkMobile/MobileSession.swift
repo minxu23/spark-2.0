@@ -13,7 +13,8 @@ import SparkCore
     public let today: ShelfList
     public let shelf: ShelfList
     let token: String
-    var pages = [ShelfItem.Key: ReaderPage]()
+    // A page is made while a screen draws itself, which must not count as a change.
+    @ObservationIgnored var pages = [ShelfItem.Key: ReaderPage]()
     var ended = false
     @ObservationIgnored weak var session: MobileSession?
 
@@ -36,6 +37,12 @@ import SparkCore
         let page = ReaderPage(item: item, connection: self)
         pages[item.key] = page
         return page
+    }
+
+    /// The page of an item that a list showed or that is already open.
+    public func page(_ key: ShelfItem.Key) -> ReaderPage? {
+        if let page = pages[key] { return page }
+        return (today.items + shelf.items).first { $0.key == key }.map(page)
     }
 
     public func expiresSoon(at now: Date = Date()) -> Bool {
@@ -346,6 +353,16 @@ public extension ShelfItem {
     }
 
     public func clearNotice() { notice = nil }
+
+    /// Asks whether this device may still read, without reading anything.
+    public func recheck() async {
+        guard let connection else { return }
+        do {
+            _ = try await connection.client.status()
+        } catch {
+            await check(error, from: connection)
+        }
+    }
 
     /// A refused reading call may concern one item only, so ask about the credential itself before clearing.
     func check(_ problem: Error, from failed: Connection) async {
