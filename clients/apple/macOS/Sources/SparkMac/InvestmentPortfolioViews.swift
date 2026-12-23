@@ -19,7 +19,7 @@ struct InvestmentPortfolioPage: View {
         let portfolio = store.portfolio, exposure = portfolio.exposure()
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("项目总览").font(.system(size: 30, weight: .bold)).accessibilityAddTraits(.isHeader).padding(.bottom, 14)
+                Text("组合与复盘").font(.system(size: 30, weight: .bold)).accessibilityAddTraits(.isHeader).padding(.bottom, 14)
                 if !error.isEmpty { InvestmentNotice(text: error, warning: true) }
                 events(portfolio)
                 review

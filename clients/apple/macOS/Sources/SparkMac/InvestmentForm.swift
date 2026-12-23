@@ -84,7 +84,7 @@ struct InvestmentField {
             .init("external", "外部审批编号", .line, shown: { $0.text("kind") == "resolution" }),
             .init("memo", "依据的投委会材料", .one("memo"), shown: { $0.text("kind") == "resolution" }),
             .init("cause", "和预想不同的主要原因", .choice, "结果符合预想时不填", shown: { $0.text("kind") == "outcome" }),
-            .init("lesson", "以后可以沿用的经验", .text, "会出现在「项目总览」里", shown: { $0.text("kind") == "outcome" })
+            .init("lesson", "以后可以沿用的经验", .text, "会出现在「组合与复盘」里", shown: { $0.text("kind") == "outcome" })
         ]
         case "promise": [
             .init("topic", "主题", .line, "例如：毛利率"), .init("statement", "承诺的内容", .text, "写明做到什么、到什么时候"),
