@@ -229,11 +229,11 @@ struct InvestmentFiles: Sendable {
         struct Version: Decodable { let version: Int }
         for line in lines.reversed() {
             if let version = try? JSONDecoder().decode(Version.self, from: line), version.version != 1 {
-                throw LibraryWriter.Failure("持仓由更新版本的 Spark 写入，请更新后再打开。")
+                throw LibraryWriter.Failure("资产记录由更新版本的 Spark 写入，请更新后再打开。")
             }
             if let found = try? JSONDecoder().decode(InvestmentPortfolioLine.self, from: line) { return (found.portfolio, data.last != 0x0A) }
         }
-        throw LibraryWriter.Failure("持仓文件无法读取。原文件没有改动。")
+        throw LibraryWriter.Failure("资产记录文件无法读取。原文件没有改动。")
     }
 
     /// Saves only when nothing else was saved since `expected` was read.
@@ -245,7 +245,7 @@ struct InvestmentFiles: Sendable {
         try lock(file)
         guard LibraryWriter.ownsStage(directory.fileDescriptor, Self.holdings, file: file.fileDescriptor) else { throw LibraryIssue.changed }
         let current = try holdings(in: directory)
-        guard current.portfolio == expected else { throw LibraryWriter.Failure("持仓刚在别处改过。请重新打开这一页再修改。") }
+        guard current.portfolio == expected else { throw LibraryWriter.Failure("资产记录刚在别处改过。请重新打开这一页再修改。") }
         try append(InvestmentPortfolioLine(at: now, portfolio: portfolio), to: file, torn: current.torn)
     }
 

@@ -53,7 +53,7 @@ struct ManagementTeam: View {
         } rail: {
             VStack(alignment: .leading, spacing: 8) {
                 ManagementHeading("连接与权限")
-                note("项目职责不会扩大资料权限。私人批注、聊天和个人持仓不随正文共享。")
+                note("项目职责不会扩大资料权限。私人批注、聊天和个人资产记录不随正文共享。")
                 if let sharing = access.sharing { note(sharing) }
             }
             VStack(alignment: .leading, spacing: 8) {

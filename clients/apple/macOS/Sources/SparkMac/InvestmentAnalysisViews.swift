@@ -3,11 +3,11 @@ import SwiftUI
 
 extension InvestmentLabel {
     private static let results = [
-        "npv": "净现值", "irr": "内部收益率", "payback": "回收期", "discountedPayback": "折现回收期", "flows": "预测期现值", "terminal": "终值现值",
-        "enterprise": "企业价值", "terminalShare": "终值占企业价值", "equity": "股权价值", "perShare": "每股价值",
+        "npv": "净现值", "irr": "内部回报率", "payback": "回收期", "discountedPayback": "折现回收期", "flows": "预测期现值", "terminal": "终值现值",
+        "enterprise": "企业价值", "terminalShare": "终值占企业价值", "equity": "扣除净负债后的价值", "perShare": "每份价值",
         "multipleLow": "可比倍数（最低）", "multipleMedian": "可比倍数（中位）", "multipleHigh": "可比倍数（最高）",
-        "equityLow": "股权价值（按最低）", "equityMedian": "股权价值（按中位）", "equityHigh": "股权价值（按最高）",
-        "perShareLow": "每股价值（按最低）", "perShareMedian": "每股价值（按中位）", "perShareHigh": "每股价值（按最高）"
+        "equityLow": "扣除净负债后的价值（按最低）", "equityMedian": "扣除净负债后的价值（按中位）", "equityHigh": "扣除净负债后的价值（按最高）",
+        "perShareLow": "每份价值（按最低）", "perShareMedian": "每份价值（按中位）", "perShareHigh": "每份价值（按最高）"
     ]
     /// The order results are read in.
     static let resultKeys = ["npv", "irr", "payback", "discountedPayback", "flows", "terminal", "enterprise", "terminalShare", "equity", "perShare",
@@ -23,7 +23,7 @@ extension InvestmentLabel {
         case "base": method == "dcf" ? "末年基数" : "公司自己的基数"
         case "multiple": "退出倍数"
         case "debt": "净负债"
-        case "shares": "股数"
+        case "shares": "份数"
         default: key
         }
     }
@@ -60,14 +60,14 @@ extension InvestmentLabel {
         case "undisclosed", "incomparable", "absent": "\(name)引用的数值" + value("missing", parts[0]) + "。"
         case "unconfirmed": "\(name)引用的数值还没有确认。"
         case "withdrawn": "\(name)依据的材料已撤回，或你无权查看。"
-        case "irr_none": "现金流没有由负转正或由正转负，算不出内部收益率。"
-        case "irr_range": "内部收益率不在 −90% 到 1000% 之间，没有给出。"
-        case "irr_multiple": "现金流不止一次变号，有多个内部收益率，不能只看其中一个。"
+        case "irr_none": "现金流没有由负转正或由正转负，算不出内部回报率。"
+        case "irr_range": "内部回报率不在 −90% 到 1000% 之间，没有给出。"
+        case "irr_multiple": "现金流不止一次变号，有多个内部回报率，不能只看其中一个。"
         case "not_recovered": (parts.last == "payback" ? "" : "折现后") + "在预测期内没有收回投入。"
         case "growth_too_high": "永续增长率不低于折现率，终值没有意义。"
         case "terminal_not_positive": "末年数值不是正数，不能用来推算终值。"
         case "base_not_positive": "基数不是正数，这种倍数不适用。"
-        case "shares_not_positive": "股数不是正数，没有计算每股价值。"
+        case "shares_not_positive": "份数不是正数，没有计算每份价值。"
         case "too_large": "\(result(parts.last ?? ""))超出可以显示的范围。"
         default: text
         }
@@ -97,7 +97,7 @@ struct InvestmentDataSources: View {
     let context: InvestmentContext
     var body: some View {
         HStack(spacing: 10) {
-            Text("美股可从 SEC 导入，A 股和港股请手工录入。").foregroundStyle(Theme.muted)
+            Text("美国公司可从 SEC 导入，内地和香港的公司请手工录入。").foregroundStyle(Theme.muted)
             Button("各市场的数据…") { context.present(.sources) }.buttonStyle(.link).foregroundStyle(Theme.accent)
             Spacer()
             if context.editable { Button("从 SEC 导入…") { context.present(.importing) } }
@@ -119,7 +119,7 @@ struct InvestmentPreviews: View {
     var body: some View {
         let project = context.project
         let previews = project.current("preview").sorted { ($0.data?["period"]?.text("end") ?? "", $0.seq) > ($1.data?["period"]?.text("end") ?? "", $1.seq) }
-        InvestmentHeading("财报对照") {
+        InvestmentHeading("预期对照") {
             if context.editable { Button("写下预期…") { context.present(.preview) }.disabled(project.current("metric").isEmpty) }
         }
         if previews.isEmpty {
@@ -219,7 +219,7 @@ struct InvestmentPreviewForm: View {
 
     var body: some View {
         if let entry = store.entry(project) {
-            InvestmentFrame("写下财报预期", width: 640, error: error) {
+            InvestmentFrame("写下预期", width: 640, error: error) {
                 Text("保存后不能修改，并记下当时项目里的全部数值。写错时可以另存一份，两份都会留下。").foregroundStyle(Theme.muted)
                 InvestmentLabelled("标题") { TextField("标题", text: $title, prompt: Text("例如：第三季度财报")).textFieldStyle(.roundedBorder).labelsHidden() }
                 InvestmentLabelled("期间") { InvestmentPeriodField(value: $period) }
@@ -348,9 +348,9 @@ struct InvestmentCalculations: View {
     let context: InvestmentContext
     var body: some View {
         let project = context.project
-        InvestmentHeading("估值计算") { if context.editable { Button("新建估值…") { context.present(.calculation(nil)) } } }
+        InvestmentHeading("测算") { if context.editable { Button("新建测算…") { context.present(.calculation(nil)) } } }
         let items = project.current("calculation").reversed()
-        if items.isEmpty { Text("可以算净现值、内部收益率、现金流折现和可比倍数。只用填写或引用的数值，缺一项就说明缺什么，不当作零。").foregroundStyle(Theme.muted) }
+        if items.isEmpty { Text("可以算净现值、内部回报率、现金流折现和可比倍数。只用填写或引用的数值，缺一项就说明缺什么，不当作零。").foregroundStyle(Theme.muted) }
         ForEach(Array(items)) { item in
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
@@ -498,7 +498,7 @@ struct InvestmentCalculationForm: View {
 
     var body: some View {
         if let entry = store.entry(project) {
-            InvestmentFrame(record == nil ? "新建估值" : "修改估值", width: 700, error: error) {
+            InvestmentFrame(record == nil ? "新建测算" : "修改测算", width: 700, error: error) {
                 if data != .null { form(entry) }
             } actions: {
                 Button("保存", action: save).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(prefs.control)
@@ -545,7 +545,7 @@ struct InvestmentCalculationForm: View {
         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
             ForEach(flows + parameters.filter { $0 != "scale" }, id: \.self) { key in input(key, entry) }
         }
-        if parameters.contains("shares") { Text("股数的单位要和金额对应，例如金额用亿元，股数就用亿股。").font(.caption).foregroundStyle(Theme.muted) }
+        if parameters.contains("shares") { Text("份数的单位要和金额对应，例如金额用亿元，份数就用亿份。").font(.caption).foregroundStyle(Theme.muted) }
         if method != "multiple" { variations(entry) } else { scenarioList(entry) }
         InvestmentLabelled("备注") { line("备注", "note", "假设的依据、汇率和日期") }
         Theme.rule.frame(height: 1)
@@ -597,7 +597,7 @@ struct InvestmentCalculationForm: View {
     @ViewBuilder private func comparable(_ entry: InvestmentStore.Entry) -> some View {
         InvestmentLabelled("倍数的口径") {
             Picker("倍数的口径", selection: Binding(get: { data.text("basis") }, set: { data = data.setting("basis", .text($0)); dropUnused() })) {
-                Text("股权价值倍数，例如市盈率、市净率").tag("equity")
+                Text("扣除净负债后价值的倍数，例如价格与净利润、净资产之比").tag("equity")
                 Text("企业价值倍数，例如 EV/EBITDA").tag("enterprise")
             }.secondaryPicker().labelsHidden().fixedSize()
         }
@@ -737,7 +737,7 @@ struct InvestmentCalculationForm: View {
                 await store.load(open: project)
                 guard let entry = store.entry(project), let other = entry.project.versions("calculation", record?.id ?? key).last, other.rev != base else { return }
                 base = other.rev
-                self.error = "这份估值已在别处改过（" + entry.name(other.author) + "，" + InvestmentLabel.date(other.at, in: entry.project.info.zone) + "）：\n"
+                self.error = "这份测算已在别处改过（" + entry.name(other.author) + "，" + InvestmentLabel.date(other.at, in: entry.project.info.zone) + "）：\n"
                     + InvestmentHistory.differences(other, record, in: entry).joined(separator: "\n") + "\n再次保存会以你的内容为准，对方那一版仍留在历史里。"
             }
         }

@@ -10,8 +10,8 @@ enum InvestmentLabel {
     private static let types = [
         "thesis": "判断", "condition": "条件", "metric": "指标", "observation": "数值", "evidence": "证据", "link": "关联",
         "option": "方案", "task": "待办", "event": "事件", "decision": "决策", "signal": "提醒", "suggestion": "模型建议", "report": "报告",
-        "preview": "财报预期", "promise": "管理层承诺", "variance": "偏差说明", "calculation": "估值计算", "investigation": "调查", "finding": "调查结果",
-        "project": "项目信息", "round": "评审轮次", "opinion": "评审意见", "memo": "投委会材料"
+        "preview": "发布前预期", "promise": "管理层承诺", "variance": "偏差说明", "calculation": "测算", "investigation": "调查", "finding": "调查结果",
+        "project": "项目信息", "round": "评审轮次", "opinion": "评审意见", "memo": "决策材料"
     ]
     static let unseen = "存在你无权查看的材料"
     static func type(_ value: String) -> String { types[value] ?? value }
@@ -22,7 +22,7 @@ enum InvestmentLabel {
                    "retired": "不再适用", "expected": "预计", "confirmed": "已确认", "postponed": "已推迟", "cancelled": "已取消", "occurred": "已发生"],
         "kind": ["metric": "指标条件", "count": "计数条件", "manual": "人工条件", "actual": "实际", "forecast": "预测", "scenario": "情景",
                  "diary": "研究日记", "resolution": "决议", "correction": "更正", "outcome": "后来的结果",
-                 "security": "个人研究", "competition": "竞争与行业分析", "enterprise": "投资建议",
+                 "security": "个人研究", "competition": "竞争与行业分析", "enterprise": "方案建议",
                  "document": "文稿", "transcript": "文字记录", "pdf": "PDF"],
         "purpose": ["refute": "推翻判断", "review": "提醒复核", "prerequisite": "前提条件"],
         "scope": ["consolidated": "合并", "parent": "母公司", "segment": "分部", "entity": "单体"],
@@ -32,9 +32,9 @@ enum InvestmentLabel {
         "verdict": ["valid": "有效", "insufficient": "不足"],
         "relation": ["supports": "支持", "opposes": "反驳", "context": "背景"],
         "state": ["open": "未关闭", "closed": "已关闭", "pending": "待处理", "accepted": "已接受", "modified": "修改后接受", "dismissed": "已驳回"],
-        "action": ["follow": "关注", "buy": "买入", "add": "加仓", "reduce": "减仓", "sell": "卖出", "hold": "持有不动",
+        "action": ["follow": "关注", "buy": "投入", "add": "追加投入", "reduce": "减少投入", "sell": "退出", "hold": "维持不变",
                    "track": "继续跟踪", "adjust": "调整判断", "respond": "建议应对"],
-        "conclusion": ["approved": "通过", "conditional": "附条件通过", "diligence": "补充尽调", "deferred": "暂缓", "rejected": "否决"],
+        "conclusion": ["approved": "通过", "conditional": "附条件通过", "diligence": "补充调查", "deferred": "暂缓", "rejected": "否决"],
         "op": ["lt": "低于", "le": "不高于", "gt": "高于", "ge": "不低于"],
         "type": ["year": "年度", "half": "半年", "quarter": "季度", "month": "月度"],
         "period": ["year": "年", "half": "半年", "quarter": "季度", "month": "个月"],
@@ -47,9 +47,9 @@ enum InvestmentLabel {
         "model": ["none": "不允许", "local": "仅本机模型", "external": "允许外部模型"],
         "promise": ["open": "跟踪中", "kept": "已兑现", "missed": "未兑现", "revised": "已调整", "dropped": "已放弃"],
         "cause": ["information": "信息不足", "judgement": "判断有误", "execution": "执行偏差", "external": "外部变化"],
-        "method": ["cashflow": "投资现金流", "dcf": "现金流折现", "multiple": "可比倍数"],
+        "method": ["cashflow": "项目现金流", "dcf": "现金流折现", "multiple": "可比倍数"],
         "terminal": ["growth": "永续增长", "multiple": "退出倍数"],
-        "basis": ["equity": "股权价值倍数", "enterprise": "企业价值倍数"],
+        "basis": ["equity": "扣除净负债后价值的倍数", "enterprise": "企业价值倍数"],
         "investigation": ["draft": "草稿", "approved": "已批准", "running": "运行中", "paused": "已暂停", "completed": "已完成", "stopped": "已停止"],
         "step": ["pending": "等待", "running": "进行中", "done": "完成", "failed": "没有完成", "skipped": "已跳过"],
         "finding": ["fact": "事实", "counter": "反证", "inference": "推断", "unknown": "未知项", "next": "后续行动"],

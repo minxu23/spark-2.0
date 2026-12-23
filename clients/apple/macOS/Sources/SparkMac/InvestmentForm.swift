@@ -62,7 +62,7 @@ struct InvestmentField {
         case "option": [
             .init("name", "方案", .line), .init("baseline", "这是「维持现状或暂缓」方案", .flag),
             .init("investment", "投入", .text), .init("funding", "资金来源", .text), .init("timing", "时间", .text),
-            .init("benefits", "预期收益", .text), .init("risks", "风险", .text), .init("exit", "退出方式", .text)
+            .init("benefits", "预期效益", .text), .init("risks", "风险", .text), .init("exit", "退出方式", .text)
         ]
         case "task": [
             .init("question", "待核实的问题", .text), .init("evidence", "需要什么证据", .text), .init("owner", "负责人", .member),
@@ -82,19 +82,19 @@ struct InvestmentField {
             .init("date", "决定日期", .date),
             .init("nextReview", "下次复核日", .date, shown: { ["diary", "resolution"].contains($0.text("kind")) }),
             .init("external", "外部审批编号", .line, shown: { $0.text("kind") == "resolution" }),
-            .init("memo", "依据的投委会材料", .one("memo"), shown: { $0.text("kind") == "resolution" }),
+            .init("memo", "依据的决策材料", .one("memo"), shown: { $0.text("kind") == "resolution" }),
             .init("cause", "和预想不同的主要原因", .choice, "结果符合预想时不填", shown: { $0.text("kind") == "outcome" }),
             .init("lesson", "以后可以沿用的经验", .text, "会出现在「组合与复盘」里", shown: { $0.text("kind") == "outcome" })
         ]
         case "promise": [
             .init("topic", "主题", .line, "例如：毛利率"), .init("statement", "承诺的内容", .text, "写明做到什么、到什么时候"),
-            .init("speaker", "谁说的", .line, "例如：首席财务官，第二季度业绩会"), .init("due", "兑现期限", .date, "到期后会出现在日历里"),
+            .init("speaker", "谁说的", .line, "例如：首席财务官，第二季度说明会"), .init("due", "兑现期限", .date, "到期后会出现在日历里"),
             .init("status", "状态", .choice), .init("reason", "这样判断的依据", .text, shown: { $0.text("status") != "open" })
         ]
         case "memo": [
-            .init("title", "标题", .line, "例如：第二版，补充了客户访谈"), .init("request", "决策请求", .text, "请投委会决定什么"),
+            .init("title", "标题", .line, "例如：第二版，补充了客户访谈"), .init("request", "决策请求", .text, "请决策人决定什么"),
             .init("amount", "金额及用途", .text), .init("option", "建议的方案", .one("option")), .init("strategy", "战略依据", .text),
-            .init("worst", "最坏情景", .text, "会损失多少，能不能承受"), .init("plan", "投后计划", .text),
+            .init("worst", "最坏情景", .text, "会损失多少，能不能承受"), .init("plan", "执行计划", .text),
             .init("summary", "摘要", .text, "反对意见会另外逐字列出，不需要在这里概括")
         ]
         case "variance": [
@@ -500,7 +500,7 @@ enum InvestmentHistory {
         "steps": "步骤", "limits": "上限", "entity": "对象", "round": "轮次", "elapsed": "用时（秒）", "reason": "说明", "text": "内容", "step": "步骤",
         "investigation": "调查", "used": "已采用", "materials": "引用的材料", "asOf": "资料截至", "period": "期间", "timezone": "时区",
         "reviewers": "评审人", "due": "截止日期", "cancelled": "取消原因", "points": "意见", "stance": "结论", "role": "角色", "to": "针对的意见", "point": "第几条", "reply": "回应",
-        "memo": "投委会材料", "cause": "主要原因", "lesson": "经验", "request": "决策请求", "amount": "金额及用途", "strategy": "战略依据", "worst": "最坏情景", "plan": "投后计划", "summary": "摘要"
+        "memo": "决策材料", "cause": "主要原因", "lesson": "经验", "request": "决策请求", "amount": "金额及用途", "strategy": "战略依据", "worst": "最坏情景", "plan": "执行计划", "summary": "摘要"
     ]
 
     /// Describes what one version says differently from an earlier one.
