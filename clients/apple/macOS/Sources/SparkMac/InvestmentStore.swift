@@ -32,9 +32,9 @@ final class InvestmentStore {
         }
         /// Whether the place it is kept in knows valuations, expectations and investigations.
         var analysis: Bool { remote.map { $0.link.info.investment?.analysis == true } ?? true }
-        /// The same for reviews, committee memos and limits on who sees a material.
         /// Older services keep no passages of a withdrawn material.
         var excerpts: Bool { remote.map { $0.link.info.investment?.excerpts == true } ?? true }
+        /// The same for reviews, committee memos and limits on who sees a material.
         var reviews: Bool { remote.map { $0.link.info.investment?.review == true } ?? true }
         /// The part this person has in a round. Reading rights are enough to write an opinion.
         func role(in round: InvestmentRecord) -> String? {

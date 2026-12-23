@@ -212,6 +212,54 @@ struct InvestmentStoreTests {
         #expect(project.record("thesis", "t1") != nil)
     }
 
+    /// Every file below a folder that holds these words, hidden ones included.
+    private func files(in folder: URL, with words: String) throws -> [String] {
+        try FileManager.default.subpathsOfDirectory(atPath: folder.path).filter {
+            var directory: ObjCBool = false
+            let path = folder.appendingPathComponent($0).path
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &directory), !directory.boolValue else { return false }
+            return try Data(contentsOf: URL(fileURLWithPath: path)).range(of: Data(words.utf8)) != nil
+        }
+    }
+
+    @Test(arguments: [false, true]) func withdrawingKeepsOnlyThePassagesAskedFor(keep: Bool) async throws {
+        let f = try await fixture()
+        defer { f.close() }
+        let id = try await project(f.store)
+        let quoted = "访谈称第三季度毛利率 38%", rest = "访谈的其余内容", derived = "据访谈写成的报告正文"
+        let text = InvestmentText(body: rest + "。\n\n" + quoted + "，假设销量增长 10%。")
+        try await f.store.write(id, Self.basics)
+        try await f.store.write(id, [
+            figure(3, "38"),
+            .init("evidence", "e1", ["material": "m1", "position": #require(InvestmentPassage.locate("毛利率 38%", in: text)), "nature": "disclosed"]),
+            .init("link", "l1", ["evidence": "e1", "target": ["type": "observation", "id": "q3"], "relation": "supports"])
+        ], material: .init(kind: "manual", resource: "", title: "渠道访谈", text: text), materialID: "m1")
+        try await f.store.write(id, [
+            .init("report", "r1", ["title": "季度报告", "material": "m2", "materials": ["m1"], "asOf": "2026-11-01"])
+        ], material: .init(kind: "manual", resource: "", title: "季度报告", text: InvestmentText(body: derived)), materialID: "m2")
+        let before = try #require(f.store.entry(id)?.project)
+        #expect(try before.isReadable("m2") && f.store.text(id, #require(before.materials["m2"])) != nil)
+        #expect(try !files(in: f.root.folder, with: quoted).isEmpty && !files(in: f.root.folder, with: rest).isEmpty)
+
+        try await f.store.withdraw(id, "m1", excerpts: keep)
+        #expect(try files(in: f.root.folder, with: rest).isEmpty)
+        #expect(try files(in: f.root.folder, with: quoted).isEmpty == !keep)
+
+        // The same when the library is read again.
+        let other = InvestmentStore()
+        other.attach(f.workspace.local)
+        await other.load()
+        for store in [f.store, other] {
+            let project = try #require(store.entry(id)?.project)
+            let figure = try #require(project.record("observation", "q3")), evidence = try #require(project.record("evidence", "e1"))
+            #expect(!project.isLocked(figure) && figure.text("value") == "38")
+            #expect(project.materials["m1"]?.title == "渠道访谈" && store.quote(id, evidence) == nil)
+            #expect(project.excerpt(evidence) == (keep ? quoted + "，假设销量增长 10%。" : nil))
+            // A report made from it can't be opened either.
+            #expect(try !project.isReadable("m2") && store.text(id, #require(project.materials["m2"])) == nil)
+        }
+    }
+
     @Test func enterpriseProjectsKeepABaselineAndArchiveReadOnly() async throws {
         let f = try await fixture()
         defer { f.close() }
@@ -418,6 +466,57 @@ struct InvestmentStoreTests {
         try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 860, height: 2600), folder, "分析-窄窗-指标")
     }
 
+    /// Withdrawing a material, and what the pages show of it afterwards.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_INVESTMENT_SNAPSHOT"] != nil))
+    func capturesAWithdrawnMaterial() async throws {
+        _ = NSApplication.shared
+        let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["SPARK_INVESTMENT_SNAPSHOT"]), isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let f = try await fixture()
+        defer { f.close() }
+        let prefs = ReaderPreferences(defaults: nil, selection: .app), id = try await project(f.store)
+        let context = "本季综合毛利率为 38%，上年同期为 41%。公司假设下半年销量增长 10%，原材料价格保持在九月底的水平，新产线在十一月投产。如果客户推迟验收，或价格继续下降超过 5%，这一预测不再成立。口径为合并报表，不含政府补助，也不含一次性的存货跌价准备。"
+        let text = InvestmentText(body: "云川半导体公布第三季度业绩。\n\n" + context + "\n\n存货周转 96 天，比上季度增加 8 天。")
+        func quote(_ words: String, _ material: String, _ text: InvestmentText) throws -> InvestmentValue {
+            ["material": .text(material), "position": try #require(InvestmentPassage.locate(words, in: text)), "nature": "disclosed"]
+        }
+        let note = InvestmentText(body: "渠道访谈：上季度毛利率约为 39%。")
+        try await f.store.write(id, Self.basics)
+        try await f.store.write(id, [
+            figure(3, "38"), .init("evidence", "e1", quote("综合毛利率为 38%", "m1", text)), .init("evidence", "e2", quote("存货周转 96 天", "m1", text)),
+            .init("link", "l1", ["evidence": "e1", "target": ["type": "observation", "id": "q3"], "relation": "supports"]),
+            .init("link", "l2", ["evidence": "e1", "target": ["type": "thesis", "id": "t1"], "relation": "opposes"]),
+            .init("link", "l3", ["evidence": "e2", "target": ["type": "thesis", "id": "t1"], "relation": "opposes"])
+        ], material: .init(resource: "a", title: "云川半导体 2026 年第三季度业绩深度报告：毛利率、存货与新产线投产进度", text: text, published: "2026-10-28"), materialID: "m1")
+        try await f.store.write(id, [
+            figure(2, "39"), .init("evidence", "e3", quote("上季度毛利率约为 39%", "m2", note)),
+            .init("link", "l4", ["evidence": "e3", "target": ["type": "observation", "id": "q2"], "relation": "supports"]),
+            .init("link", "l5", ["evidence": "e3", "target": ["type": "thesis", "id": "t1"], "relation": "opposes"])
+        ], material: .init(kind: "manual", resource: "", title: "渠道访谈", text: note), materialID: "m2")
+        let material = try #require(f.store.entry(id)?.project.materials["m1"])
+        for dark in [false, true] {
+            let sheet = SheetWindow(InvestmentSheetView(workspace: f.workspace, project: id, sheet: .withdraw(material)) { _ in }.environment(prefs), dark: dark)
+            defer { sheet.window.close() }
+            try await sheet.capture(folder, "撤回-保留段落")
+            try await sheet.click("保留引用过", until: "保留引用过")
+            try await sheet.capture(folder, "撤回-不保留段落")
+        }
+        try await f.store.withdraw(id, "m1")
+        try await f.store.withdraw(id, "m2", excerpts: false)
+        let evidence = try #require(f.store.entry(id)?.project.record("evidence", "e1"))
+        for dark in [false, true] {
+            let suffix = dark ? "-深色" : ""
+            for tab in [InvestmentTab.metrics, .judgement] {
+                f.store.tabs[id] = tab
+                f.workspace.open(project: id, fresh: true)
+                try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 1260, height: 1000), folder, "撤回后-\(tab.rawValue)" + suffix, dark: dark)
+            }
+            let sheet = SheetWindow(InvestmentSheetView(workspace: f.workspace, project: id, sheet: .excerpt(evidence)) { _ in }.environment(prefs), dark: dark)
+            defer { sheet.window.close() }
+            try await sheet.capture(folder, "撤回后-摘录")
+        }
+    }
+
     /// What the import shows after reading, with made-up answers. The product code is untouched and nothing reaches the SEC.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_INVESTMENT_SNAPSHOT"] != nil))
     func capturesWhatTheImportFound() async throws {
@@ -525,7 +624,9 @@ struct InvestmentStoreTests {
         request.usesLanguageCorrection = false
         request.customWords = [label]
         try VNImageRequestHandler(cgImage: try #require(picture().cgImage)).perform([request])
-        guard let box = (request.results ?? []).first(where: { $0.topCandidates(3).contains { $0.string.filter { !$0.isWhitespace } == label } })?.boundingBox else { return nil }
+        let lines = (request.results ?? []).map { line in (line.boundingBox, line.topCandidates(3).map { $0.string.filter { !$0.isWhitespace } }) }
+        // The mark of a checkbox may be read as part of its label, so part of a line will do.
+        guard let box = (lines.first { $0.1.contains(label) } ?? lines.first { $0.1.contains { $0.contains(label) } })?.0 else { return nil }
         return CGPoint(x: box.midX * view.bounds.width, y: box.midY * view.bounds.height)
     }
 
