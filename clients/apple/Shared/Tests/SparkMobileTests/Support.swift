@@ -1,0 +1,109 @@
+import Foundation
+import SparkCore
+@testable import SparkMobile
+
+/// A service that answers from memory. `pause` steps end when the test says so.
+actor FakeService {
+    struct Call: Sendable { let operation, bearer: String; let body: Data }
+
+    static let code = String(repeating: "c", count: 43)
+    static let certificate = String(repeating: "0f", count: 32)
+
+    var state = "waiting"
+    var down = false, loseRedeem = false, revoked = Set<String>(), known = Set<String>()
+    var kind = "team"
+    var statusError: (Int, String)?
+    var shelfPages = [String: [String: Any]]()
+    var documents = [String: [String: Any]]()
+    var contents = [String: [String: Any]]()
+    private(set) var calls = [Call]()
+    var operations: [String] { calls.map(\.operation) }
+
+    func set(_ change: @Sendable (isolated FakeService) -> Void) { change(self) }
+
+    nonisolated var send: SparkTransport.Send {
+        { request, _, _ in try await self.answer(request) }
+    }
+
+    private func answer(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
+        guard !down else { throw ReadingProblem.unreachable }
+        let operation = request.url!.lastPathComponent
+        let bearer = String(request.value(forHTTPHeaderField: "Authorization")!.dropFirst("Bearer ".count))
+        let body = request.httpBody ?? Data()
+        calls.append(Call(operation: operation, bearer: bearer, body: body))
+        let input = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
+        func reply(_ status: Int, _ value: [String: Any]) throws -> (Data, HTTPURLResponse) {
+            (try JSONSerialization.data(withJSONObject: value),
+             HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        if operation == "redeem" {
+            let token = input["next"] as! String
+            if let statusError { return try reply(statusError.0, ["error": statusError.1]) }
+            known.insert(token)
+            if loseRedeem { loseRedeem = false; down = true; throw ReadingProblem.lost }
+            return try reply(200, ["id": "phone", "token": token, "expires": Self.soon, "state": "waiting", "digits": "4821", "service": kind])
+        }
+        guard known.contains(bearer), !revoked.contains(bearer) else { return try reply(403, ["error": "access_denied"]) }
+        switch operation {
+        case "pair_status":
+            var value: [String: Any] = ["id": "phone", "state": state, "expires": state == "allowed" ? Self.later : Self.soon, "service": kind]
+            if state == "waiting" { value["digits"] = "4821" }
+            return try reply(200, value)
+        case "pair_leave":
+            revoked.insert(bearer)
+            return try reply(200, ["revoked": true])
+        case "capabilities":
+            return try reply(200, ["version": 1, "workspace": "synthetic", "service": kind, "member": "owner", "role": "owner",
+                                   "paired": true, "episode": true, "remaining": 1, "reading": true])
+        case "shelf":
+            let key = (input["query"] as! String) + "|" + (input["after"] as! String)
+            guard let page = shelfPages[key] else { return try reply(500, ["error": "internal"]) }
+            return try reply(200, page)
+        case "reader":
+            guard let document = documents[input["id"] as! String] else { return try reply(404, ["error": "not_found"]) }
+            return try reply(200, document)
+        case "read":
+            return try reply(200, contents[input["id"] as! String]!)
+        default: return try reply(500, ["error": "unexpected"])
+        }
+    }
+
+    static var soon: Int { Int(Date().timeIntervalSince1970) + 300 }
+    static var later: Int { Int(Date().timeIntervalSince1970) + 30 * 86_400 }
+
+    static func link(service: ServiceMode = .team, host: String = "synthetic.local") -> String {
+        let route = try! ServiceRoute(addresses: [URL(string: "https://\(host):18763")!], certificate: certificate)
+        return try! PairingLink(service: service, route: route, code: code).text()
+    }
+}
+
+final class MemoryStore: DeviceStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var device: SavedDevice?
+    let works: Bool
+    init(_ device: SavedDevice? = nil, works: Bool = true) { self.device = device; self.works = works }
+    func load() -> SavedDevice? { lock.withLock { device } }
+    func save(_ device: SavedDevice) -> Bool { lock.withLock { if works { self.device = device }; return works } }
+    func clear() -> Bool { lock.withLock { device = nil; return true } }
+}
+
+@MainActor func until(_ condition: () async -> Bool) async -> Bool {
+    for _ in 0..<400 {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    return false
+}
+
+@MainActor func makeSession(_ service: FakeService, store: any DeviceStore = MemoryStore()) -> MobileSession {
+    MobileSession(store: store, send: service.send, pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
+}
+
+@MainActor func connect(_ service: FakeService, store: any DeviceStore = MemoryStore(), remember: Bool = false) async -> MobileSession {
+    let session = makeSession(service, store: store)
+    await service.set { $0.state = "allowed" }
+    session.open(FakeService.link())
+    session.confirmPairing(label: "合成手机", remember: remember)
+    _ = await until { session.connection != nil }
+    return session
+}

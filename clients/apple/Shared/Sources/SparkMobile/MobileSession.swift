@@ -1,0 +1,392 @@
+import Foundation
+import Observation
+import SparkCore
+
+/// One authorized service. Everything read through it lives here and disappears with it.
+@MainActor @Observable public final class Connection: Identifiable {
+    public nonisolated let id = SessionGeneration()
+    public let client: ReadingClient
+    public let info: Capabilities
+    public let service: ServiceMode
+    public let route: ServiceRoute
+    public let expires: Int
+    public let today: ShelfList
+    public let shelf: ShelfList
+    let token: String
+    var pages = [ShelfItem.Key: ReaderPage]()
+    var ended = false
+    @ObservationIgnored weak var session: MobileSession?
+
+    init(client: ReadingClient, token: String, info: Capabilities, service: ServiceMode, expires: Int) {
+        self.client = client
+        self.token = token
+        self.info = info
+        self.service = service
+        self.expires = expires
+        route = client.route
+        today = ShelfList(onlyToday: true)
+        shelf = ShelfList(onlyToday: false)
+        today.connection = self
+        shelf.connection = self
+    }
+
+    /// The reading page of one item, with the place kept while this connection lasts.
+    public func page(_ item: ShelfItem) -> ReaderPage {
+        if let page = pages[item.key] { return page }
+        let page = ReaderPage(item: item, connection: self)
+        pages[item.key] = page
+        return page
+    }
+
+    public func expiresSoon(at now: Date = Date()) -> Bool {
+        Double(expires) - now.timeIntervalSince1970 < 7 * 86_400
+    }
+}
+
+public extension ShelfItem {
+    /// An article and an episode may carry the same id.
+    struct Key: Hashable, Sendable {
+        public let kind: ResourceKind
+        public let id: String
+    }
+
+    var key: Key { Key(kind: kind, id: id) }
+}
+
+@MainActor @Observable public final class MobileSession {
+    public enum Pairing: Equatable {
+        /// The person still has to agree. Nothing was sent.
+        case confirm(PairingLink)
+        case sending(PairingLink)
+        /// The request may have arrived. Trying again uses the same credential.
+        case uncertain(PairingLink, String)
+        case waiting(PairingStatus)
+        case failed(String)
+
+        public var isBusy: Bool {
+            switch self {
+            case .sending, .waiting, .uncertain: true
+            default: false
+            }
+        }
+    }
+
+    public private(set) var connection: Connection?
+    public private(set) var pairing: Pairing?
+    /// True until a saved credential has been checked.
+    public private(set) var restoring = false
+    public private(set) var restoreProblem: String?
+    public private(set) var notice: String?
+    /// Whether this device keeps the credential after the app ends.
+    public private(set) var remembers = false
+
+    private let store: any DeviceStore
+    private let send: SparkTransport.Send
+    private let pause: @Sendable (Duration) async throws -> Void
+    private var work: Task<Void, Never>?
+    private var waiting: (client: ReadingClient, token: String, service: ServiceMode)?
+    private var credential = ""
+    /// The saved device that a pairing in progress would replace.
+    private var replaced: SavedDevice?
+
+    public init(store: any DeviceStore, send: @escaping SparkTransport.Send = SparkTransport.send,
+                pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+        self.store = store
+        self.send = send
+        self.pause = pause
+    }
+
+    // MARK: Opening a link
+
+    /// Shows what the link asks for. Opening a link never contacts anyone.
+    public func open(_ text: String) {
+        // A link that arrives during a pairing must not throw away its one-time code.
+        guard !(pairing?.isBusy ?? false) else { return }
+        do {
+            pairing = .confirm(try PairingLink(text))
+        } catch {
+            pairing = .failed((error as? PairingLink.Problem)?.errorDescription ?? "无法读取配对信息。")
+        }
+    }
+
+    /// Only for a service with a public certificate, because nobody can compare a fingerprint by hand.
+    public func open(service: ServiceMode, address: String, code: String) {
+        guard !(pairing?.isBusy ?? false) else { return }
+        do {
+            let url = try SparkV1Client.validateEndpoint(address.trimmingCharacters(in: .whitespacesAndNewlines))
+            let route = try ServiceRoute(addresses: [url])
+            pairing = .confirm(try PairingLink(service: service, route: route,
+                                               code: code.trimmingCharacters(in: .whitespacesAndNewlines)))
+        } catch {
+            pairing = .failed("请核对服务地址和配对码。地址以 https:// 开头，配对码共 43 个字符。")
+        }
+    }
+
+    // MARK: Pairing
+
+    public func confirmPairing(label: String, remember: Bool) {
+        let link: PairingLink
+        switch pairing {
+        case .confirm(let new):
+            guard let fresh = try? DeviceCredential.make() else {
+                pairing = .failed("这台设备暂时无法生成安全凭据，请稍后再试。")
+                return
+            }
+            (link, credential) = (new, fresh)
+        case .uncertain(let same, _): link = same
+        default: return
+        }
+        pairing = .sending(link)
+        let name = String(label.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+        work?.cancel()
+        work = Task { [credential, send] in
+            do {
+                let paired = try await ReadingClient.pair(link, label: name.isEmpty ? "手机" : name, credential: credential, send: send)
+                guard !Task.isCancelled else {
+                    try? await paired.client.leave()
+                    return
+                }
+                await wait(paired.client, token: paired.token, service: link.service, status: paired.status, remember: remember)
+            } catch ReadingProblem.lost {
+                guard !Task.isCancelled else { return }
+                pairing = .uncertain(link, "没有收到服务的答复，配对可能已经送达。请重试，不用重新扫码。")
+            } catch {
+                guard !Task.isCancelled else { return }
+                pairing = .failed(Self.pairingMessage(error, link))
+            }
+        }
+    }
+
+    private func wait(_ client: ReadingClient, token: String, service: ServiceMode, status first: PairingStatus,
+                      remember: Bool) async {
+        waiting = (client, token, service)
+        replaced = store.load().flatMap { $0.token == token ? nil : $0 }
+        // Keep it now, so that an answer given while the app is closed is not lost.
+        if remember { remembers = store.save(.init(service: service, route: client.route, token: token)) }
+        var status = first
+        while !Task.isCancelled {
+            switch status.state {
+            case .allowed:
+                do {
+                    try await finish(client, token: token, service: service, status: status, remember: remember)
+                    return
+                } catch ReadingProblem.unreachable, ReadingProblem.lost {
+                    // Allowed, but the first reading call did not get through. Keep trying.
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    try? await client.leave()
+                    endPairing(Self.message(error))
+                    return
+                }
+            case .denied:
+                endPairing("配对被拒绝。请核对数字，重新生成二维码再试。")
+                return
+            case .waiting:
+                guard status.digits != nil else { return endPairing(Self.message(ReadingProblem.unreadable)) }
+                pairing = .waiting(status)
+            }
+            guard (try? await pause(.seconds(2))) != nil, !Task.isCancelled else { return }
+            if status.state == .waiting, Double(status.expires) < Date().timeIntervalSince1970 {
+                // The service forgets the request by itself.
+                endPairing("等待确认已超过五分钟。请重新生成二维码。")
+                return
+            }
+            do {
+                status = try await client.status()
+            } catch let problem as ReadingProblem where problem.endsSession {
+                guard !Task.isCancelled else { return }
+                endPairing("配对请求已失效。请重新生成二维码。")
+                return
+            } catch {
+                // The network may come back before the request expires.
+            }
+        }
+    }
+
+    private func finish(_ client: ReadingClient, token: String, service: ServiceMode, status: PairingStatus,
+                        remember: Bool) async throws {
+        let info = try await client.capabilities()
+        try Task.checkCancellation()
+        guard info.parsedService == service, info.paired else { throw ReadingProblem.wrongService }
+        let old = connection
+        let new = Connection(client: client, token: token, info: info, service: service, expires: status.expires)
+        new.session = self
+        if remember {
+            remembers = store.save(.init(service: service, route: client.route, token: token))
+        } else {
+            store.clear()
+            remembers = false
+        }
+        // This phone reads one space at a time, so it gives the earlier one back.
+        let earlier = old?.client ?? replaced.map { ReadingClient(route: $0.route, token: $0.token, send: send) }
+        if let earlier { Task { try? await earlier.leave() } }
+        old?.ended = true
+        connection = new
+        waiting = nil
+        replaced = nil
+        // A link opened while a saved connection was being checked still waits for its answer.
+        if pairing?.isBusy ?? false { pairing = nil }
+        credential = ""
+        restoreProblem = nil
+        notice = remember && !remembers ? "无法把凭据存入钥匙串，退出 App 后需要重新配对。" : nil
+    }
+
+    private func endPairing(_ message: String) {
+        credential = ""
+        keepEarlierDevice()
+        pairing = .failed(message)
+    }
+
+    /// A pairing that did not work out leaves the earlier device as it was.
+    private func keepEarlierDevice() {
+        if let waiting, store.load()?.token == waiting.token { store.clear() }
+        if let replaced { store.save(replaced) }
+        waiting = nil
+        replaced = nil
+        remembers = store.load() != nil
+        work = nil
+        // The check of a saved device gave way to this pairing.
+        if connection == nil { restore() }
+    }
+
+    /// Closes the pairing page. A request that is waiting is withdrawn.
+    public func cancelPairing() {
+        // Closing a page that has sent nothing leaves the check of a saved device alone.
+        guard pairing?.isBusy ?? false else {
+            pairing = nil
+            return
+        }
+        work?.cancel()
+        work = nil
+        if let waiting {
+            Task { try? await waiting.client.leave() }
+        } else if case .uncertain(let link, _) = pairing {
+            // It may have been registered, so withdraw it with the credential it would have.
+            let client = ReadingClient(route: link.route, token: credential, send: send)
+            Task { try? await client.leave() }
+        }
+        credential = ""
+        pairing = nil
+        keepEarlierDevice()
+    }
+
+    // MARK: Restarting, leaving and losing access
+
+    public func restore() {
+        guard connection == nil, work == nil, let saved = store.load() else { return }
+        restoring = true
+        restoreProblem = nil
+        remembers = true
+        let client = ReadingClient(route: saved.route, token: saved.token, send: send)
+        work = Task {
+            do {
+                let status = try await client.status()
+                guard !Task.isCancelled else { return }
+                if status.state == .allowed {
+                    try await finish(client, token: saved.token, service: saved.service, status: status, remember: true)
+                    restoring = false
+                } else {
+                    restoring = false
+                    await wait(client, token: saved.token, service: saved.service, status: status, remember: true)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                restoring = false
+                if (error as? ReadingProblem)?.endsSession == true {
+                    store.clear()
+                    remembers = false
+                    notice = "这台设备的授权已结束，可能已过期或被解除。请重新配对。"
+                } else {
+                    restoreProblem = Self.message(error)
+                }
+            }
+            work = nil
+        }
+    }
+
+    public func setRemember(_ on: Bool) {
+        guard let connection else { return }
+        if on {
+            remembers = store.save(.init(service: connection.service, route: connection.route, token: connection.token))
+            notice = remembers ? nil : "无法把凭据存入钥匙串，退出 App 后需要重新配对。"
+        } else {
+            remembers = !store.clear()
+        }
+    }
+
+    /// Removes this device from the service and forgets everything it showed.
+    public func disconnect() async {
+        let saved = store.load()
+        let client = connection?.client ?? saved.map { ReadingClient(route: $0.route, token: $0.token, send: send) }
+        forget(connection?.token ?? saved?.token, nil)
+        guard let client else { return }
+        do {
+            try await client.leave()
+        } catch let problem as ReadingProblem where problem.endsSession {
+        } catch {
+            notice = "已在这台设备上断开，但服务没有答复。请到电脑的「成员与设备」里解除这台设备。"
+        }
+    }
+
+    private func forget(_ token: String?, _ message: String?) {
+        // A new pairing in progress does not depend on the connection that ended.
+        if !(pairing?.isBusy ?? false) {
+            work?.cancel()
+            work = nil
+        }
+        connection?.ended = true
+        connection?.pages = [:]
+        connection = nil
+        restoring = false
+        restoreProblem = nil
+        if replaced?.token == token { replaced = nil }
+        if store.load()?.token == token { store.clear() }
+        remembers = false
+        notice = message
+    }
+
+    public func clearNotice() { notice = nil }
+
+    /// A refused reading call may concern one item only, so ask about the credential itself before clearing.
+    func check(_ problem: Error, from failed: Connection) async {
+        guard (problem as? ReadingProblem)?.endsSession == true, connection === failed else { return }
+        do {
+            if try await failed.client.status().state == .allowed { return }
+        } catch let problem as ReadingProblem where problem.endsSession {
+        } catch { return }
+        guard connection === failed else { return }
+        forget(failed.token, "这台设备的授权已结束，可能已过期或被解除。请重新配对。")
+    }
+
+    // MARK: Messages
+
+    static func pairingMessage(_ error: Error, _ link: PairingLink) -> String {
+        switch error as? ReadingProblem {
+        case .refused(_, "pairing_used"): "配对码已被使用。如果不是你操作的，请在电脑上拒绝那个请求，再重新生成二维码。"
+        case .refused(_, "invalid_pairing"), .refused(_, "invalid_credential"): "配对码已过期或已作废。请重新生成二维码。"
+        case .refused(_, "access_denied"): "这个账号不能配对设备，或已经失去访问权限。"
+        case .certificate: link.route.certificate == nil
+            ? "服务的证书不受信任，已停止连接。"
+            : "服务的证书与二维码不一致，已停止连接，没有发出配对码。请回到电脑上重新生成二维码。"
+        case .wrongService: "连到的服务与二维码写明的不一致，已撤销这次配对。"
+        case .unreachable where link.route.certificate != nil:
+            "连不上电脑上的 Spark Team。请确认手机和电脑在同一个局域网、Spark Team 正在运行，并在系统「设置 → 隐私与安全性 → 本地网络」里允许 Spark。"
+        default: message(error)
+        }
+    }
+
+    static func message(_ error: Error) -> String {
+        switch error as? ReadingProblem {
+        case .unreachable: "连不上服务，请检查网络后重试。"
+        case .lost: "没有收到完整答复，请重试。"
+        case .certificate: "服务的证书与配对时不一致，已停止连接。如果电脑更换过证书，请重新配对。"
+        case .wrongService: "服务的类型与配对时不一致。"
+        case .refused(404, _): "找不到这份资料，它可能已被移除，或不再与你共享。"
+        case .refused(409, _): "资料刚刚更新过，请重新打开。"
+        case .refused(429, _): "请求太频繁，请稍后再试。"
+        case .refused(403, _), .refused(401, _): "没有权限读取。"
+        case .refused(let status, _) where status >= 500: "服务暂时出错，请稍后重试。"
+        default: "服务的答复无法读取，请更新 Spark 后重试。"
+        }
+    }
+}

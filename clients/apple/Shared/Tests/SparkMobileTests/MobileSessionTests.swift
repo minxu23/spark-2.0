@@ -1,0 +1,202 @@
+import Foundation
+import SparkCore
+import Testing
+@testable import SparkMobile
+
+@MainActor @Suite struct MobileSessionTests {
+    @Test func openingALinkContactsNobodyUntilConfirmed() async {
+        let service = FakeService()
+        let session = makeSession(service)
+        session.open(FakeService.link())
+        guard case .confirm(let link) = session.pairing else { Issue.record("no confirmation"); return }
+        #expect(link.service == .team)
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(await service.operations.isEmpty)
+        session.cancelPairing()
+        #expect(session.pairing == nil)
+        #expect(await service.operations.isEmpty)
+    }
+
+    @Test func nothingIsReadableBeforeThePageAllowsIt() async {
+        let service = FakeService(), store = MemoryStore()
+        let session = makeSession(service, store: store)
+        session.open(FakeService.link())
+        session.confirmPairing(label: "  ", remember: true)
+        #expect(await until { if case .waiting(let status) = session.pairing { status.digits == "4821" } else { false } })
+        #expect(session.connection == nil && store.load() != nil)
+        // Another link must not throw the waiting one away.
+        session.open(FakeService.link(host: "other.local"))
+        guard case .waiting = session.pairing else { Issue.record("lost the waiting request"); return }
+        #expect(await !service.operations.contains("capabilities"))
+        await service.set { $0.state = "allowed" }
+        #expect(await until { session.connection != nil })
+        #expect(session.pairing == nil && session.remembers && session.notice == nil)
+        let label = await service.calls.first.flatMap { try? JSONSerialization.jsonObject(with: $0.body) as? [String: Any] }
+        #expect(label?["label"] as? String == "手机")
+    }
+
+    @Test(arguments: ["denied", "revoked", "expired"])
+    func refusalsLeaveNothingBehind(kind: String) async {
+        let service = FakeService(), store = MemoryStore()
+        let session = makeSession(service, store: store)
+        session.open(FakeService.link())
+        session.confirmPairing(label: "合成手机", remember: true)
+        _ = await until { if case .waiting = session.pairing { true } else { false } }
+        await service.set {
+            if kind == "denied" { $0.state = "denied" } else { $0.revoked = $0.known }
+        }
+        #expect(await until { if case .failed = session.pairing { true } else { false } })
+        guard case .failed(let message) = session.pairing else { return }
+        #expect(message.contains(kind == "denied" ? "被拒绝" : "已失效"))
+        #expect(store.load() == nil && session.connection == nil && !session.remembers)
+    }
+
+    @Test(arguments: [("pairing_used", "已被使用"), ("invalid_pairing", "已过期")])
+    func usedAndExpiredCodesReadDifferently(reason: String, words: String) async {
+        let service = FakeService()
+        await service.set { $0.statusError = (403, reason) }
+        let session = makeSession(service)
+        session.open(FakeService.link())
+        session.confirmPairing(label: "合成手机", remember: false)
+        #expect(await until { if case .failed(let text) = session.pairing { text.contains(words) } else { false } })
+    }
+
+    @Test func lostReplyIsRetriedWithTheSameCredential() async {
+        let service = FakeService()
+        await service.set { $0.loseRedeem = true }
+        let session = makeSession(service)
+        session.open(FakeService.link())
+        session.confirmPairing(label: "合成手机", remember: false)
+        #expect(await until { if case .uncertain = session.pairing { true } else { false } })
+        await service.set { $0.down = false }
+        session.confirmPairing(label: "合成手机", remember: false)
+        #expect(await until { if case .waiting = session.pairing { true } else { false } })
+        #expect(await service.known.count == 1)
+    }
+
+    @Test func cancellingWithdrawsTheRequest() async {
+        let service = FakeService(), store = MemoryStore()
+        let session = makeSession(service, store: store)
+        session.open(FakeService.link())
+        session.confirmPairing(label: "合成手机", remember: true)
+        _ = await until { if case .waiting = session.pairing { true } else { false } }
+        session.cancelPairing()
+        #expect(session.pairing == nil && store.load() == nil)
+        #expect(await until { await service.revoked == service.known })
+    }
+
+    @Test func aNewPairingReplacesTheOldOneOnlyWhenAllowed() async {
+        let service = FakeService(), store = MemoryStore()
+        let session = await connect(service, store: store, remember: true)
+        let first = session.connection, saved = store.load()
+        await service.set { $0.state = "waiting" }
+        session.open(FakeService.link())
+        session.confirmPairing(label: "合成手机", remember: true)
+        _ = await until { if case .waiting = session.pairing { true } else { false } }
+        session.cancelPairing()
+        #expect(session.connection === first && store.load() == saved && session.remembers)
+
+        await service.set { $0.state = "allowed" }
+        session.open(FakeService.link())
+        session.confirmPairing(label: "合成手机", remember: true)
+        #expect(await until { session.connection !== first })
+        #expect(await until { await service.revoked.contains(saved!.token) })
+        #expect(store.load()?.token != saved?.token && session.connection != nil)
+    }
+
+    @Test func restartRestoresOnlyWhatWasKept() async {
+        let service = FakeService(), store = MemoryStore()
+        _ = await connect(service, store: store, remember: false)
+        #expect(store.load() == nil)
+        _ = await connect(service, store: store, remember: true)
+        #expect(store.load() != nil)
+
+        await service.set { $0.down = true }
+        let session = makeSession(service, store: store)
+        session.restore()
+        #expect(await until { session.restoreProblem != nil })
+        #expect(store.load() != nil)
+        await service.set { $0.down = false }
+        session.restore()
+        #expect(await until { session.connection != nil && !session.restoring })
+
+        await service.set { $0.revoked = $0.known }
+        let last = makeSession(service, store: store)
+        last.restore()
+        #expect(await until { last.notice != nil })
+        #expect(last.connection == nil && store.load() == nil)
+    }
+
+    @Test func aLinkOpenedDuringTheRestoreStaysOpen() async {
+        let service = FakeService(), store = MemoryStore()
+        _ = await connect(service, store: store, remember: true)
+        let session = makeSession(service, store: store)
+        session.restore()
+        session.open(FakeService.link())
+        #expect(await until { session.connection != nil })
+        guard case .confirm = session.pairing else { Issue.record("lost the link"); return }
+        session.cancelPairing()
+        #expect(session.connection != nil && store.load() != nil)
+    }
+
+    @Test func keychainFailureKeepsTheSession() async {
+        let service = FakeService()
+        let session = await connect(service, store: MemoryStore(works: false), remember: true)
+        #expect(session.connection != nil && !session.remembers && session.notice != nil)
+        session.setRemember(true)
+        #expect(!session.remembers)
+    }
+
+    @Test func revokedDeviceLosesEverythingItShowed() async throws {
+        let service = FakeService(), store = MemoryStore()
+        await service.set { $0.shelfPages["|"] = ["items": [["kind": "doc", "id": "a", "title": "甲", "rev": 1, "updated": 9]], "next": NSNull()] }
+        let session = await connect(service, store: store, remember: true)
+        let connection = try #require(session.connection)
+        await connection.shelf.reload()
+        let page = connection.page(connection.shelf.items[0])
+        await service.set { $0.revoked = $0.known }
+        await page.open()
+        #expect(session.connection == nil && store.load() == nil && session.notice != nil)
+        #expect(connection.pages.isEmpty)
+        // A late answer has nowhere to go.
+        await connection.shelf.reload()
+        #expect(session.connection == nil)
+    }
+
+    @Test func oneMissingItemDoesNotEndTheConnection() async throws {
+        let service = FakeService()
+        let session = await connect(service)
+        let connection = try #require(session.connection)
+        let page = connection.page(ShelfItem.sample("gone"))
+        await page.open()
+        #expect(page.problem?.contains("找不到") == true && session.connection === connection)
+    }
+
+    @Test func disconnectingTellsTheService() async {
+        let service = FakeService(), store = MemoryStore()
+        let session = await connect(service, store: store, remember: true)
+        await session.disconnect()
+        #expect(session.connection == nil && store.load() == nil && session.notice == nil)
+        #expect(await service.revoked == service.known)
+        let offline = await connect(service, store: store, remember: true)
+        await service.set { $0.down = true }
+        await offline.disconnect()
+        #expect(offline.connection == nil && store.load() == nil && offline.notice?.contains("成员与设备") == true)
+    }
+
+    @Test func manualEntryNeedsHTTPSAndAWholeCode() {
+        let session = makeSession(FakeService())
+        session.open(service: .cloud, address: "http://cloud.example.com", code: FakeService.code)
+        guard case .failed = session.pairing else { Issue.record("accepted http"); return }
+        session.open(service: .cloud, address: " https://cloud.example.com ", code: FakeService.code + "\n")
+        guard case .confirm(let link) = session.pairing else { Issue.record("refused a good address"); return }
+        #expect(link.route.certificate == nil)
+    }
+}
+
+extension ShelfItem {
+    static func sample(_ id: String, kind: String = "doc") -> ShelfItem {
+        let json = ["kind": kind, "id": id, "title": id, "rev": 1, "updated": 1] as [String: Any]
+        return try! JSONDecoder().decode(ShelfItem.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+}

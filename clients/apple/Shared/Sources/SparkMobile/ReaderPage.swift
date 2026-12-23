@@ -1,0 +1,99 @@
+import Foundation
+import Observation
+import SparkCore
+
+/// One open article or episode draft.
+@MainActor @Observable public final class ReaderPage {
+    public enum Pictures: Equatable { case none, loading, failed, ready }
+
+    public let item: ShelfItem
+    public private(set) var document: ReaderDocument?
+    public private(set) var loading = false
+    public private(set) var problem: String?
+    public private(set) var section = ReadingSection.body
+    public private(set) var blocks = [ReadingSection: [ArticleBlock]]()
+    public private(set) var pictures = Pictures.none
+    /// The person asks for them, or the text shows them.
+    public private(set) var files = [String: Data]()
+
+    @ObservationIgnored private weak var connection: Connection?
+    /// The first visible block of each draft.
+    @ObservationIgnored private var places = [ReadingSection: Int]()
+
+    init(item: ShelfItem, connection: Connection) {
+        self.item = item
+        self.connection = connection
+    }
+
+    /// The drafts that have text, in reading order.
+    public var sections: [ReadingSection] {
+        [.summary, .body].filter { !(blocks[$0]?.isEmpty ?? true) }
+    }
+
+    public var current: [ArticleBlock] { blocks[section] ?? [] }
+
+    public var place: Int? {
+        get { places[section] }
+        set { if let newValue { places[section] = newValue } }
+    }
+
+    public func show(_ section: ReadingSection) {
+        guard sections.contains(section) else { return }
+        self.section = section
+    }
+
+    public func open(again: Bool = false) async {
+        guard let connection, !connection.ended, !loading, document == nil || again else { return }
+        loading = true
+        problem = nil
+        defer { loading = false }
+        do {
+            let new = try await connection.client.reader(kind: item.kind, id: item.id)
+            let texts = [ReadingSection.summary: new.summary, .body: new.body]
+            let parsed = await Task.detached { texts.mapValues { ArticleBlock.parse($0, title: new.title) } }.value
+            guard !connection.ended else { return }
+            let first = document == nil
+            let changed = document.map { $0.rev != new.rev } ?? false
+            document = new
+            blocks = parsed
+            if changed { files = [:]; pictures = .none; places = [:] }
+            if first {
+                // Start where another device stopped. This device does not report its own place yet.
+                section = sections.contains(new.section) ? new.section : sections.first ?? .body
+                if new.paragraph > 0, let block = current.firstIndex(where: { $0.paragraph >= new.paragraph }) {
+                    places[section] = block
+                }
+            } else if !sections.contains(section) {
+                section = sections.first ?? .body
+            }
+        } catch {
+            guard !(error is CancellationError), !Task.isCancelled else { return }
+            problem = MobileSession.message(error)
+            await connection.session?.check(error, from: connection)
+        }
+    }
+
+    public var showsPictures: Bool {
+        item.kind == .doc && blocks.values.joined().contains { if case .image(_, let source) = $0.kind { ArticleBlock.attachment(source) != nil } else { false } }
+    }
+
+    /// Attachments come with the whole document, up to about 14 MB, so only an article with pictures asks for them.
+    public func loadPictures() async {
+        guard let connection, !connection.ended, let document, showsPictures, [.none, .failed].contains(pictures) else { return }
+        pictures = .loading
+        do {
+            let (found, _) = try await connection.client.attachments(of: document.id, revision: document.rev)
+            guard !connection.ended, self.document?.rev == document.rev else { return }
+            files = found
+            pictures = .ready
+        } catch {
+            pictures = .failed
+            guard !(error is CancellationError), !Task.isCancelled else { return }
+            if case ReadingProblem.refused(409, _) = error {
+                await open(again: true)
+            } else {
+                await connection.session?.check(error, from: connection)
+            }
+        }
+    }
+}
