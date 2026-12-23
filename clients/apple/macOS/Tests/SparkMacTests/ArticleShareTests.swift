@@ -188,6 +188,12 @@ struct ArticleShareTests {
         #expect(ArticlePDF.name("../a/b: c") == "a b c" && ArticlePDF.name("") == "文章")
     }
 
+    @Test func missingShareExtensionFallsBackAndCancellingDoesNot() {
+        #expect(DirectShare("invalid.fixture.share", items: [URL(fileURLWithPath: "/tmp/a.pdf")], window: nil, failed: {}) == nil)
+        #expect(DirectShare.isCancellation(CocoaError(.userCancelled)))
+        #expect(!DirectShare.isCancellation(CocoaError(.fileNoSuchFile)))
+    }
+
     /// PDFKit gives some characters back as radicals that look the same, such as ⼈ for 人.
     private static func plain(_ document: PDFDocument) -> String {
         (document.string ?? "").precomposedStringWithCompatibilityMapping.replacingOccurrences(of: "\u{2ED3}", with: "长")
