@@ -104,6 +104,35 @@ class CloudPackage(unittest.TestCase):
                 with service(state, "cloud") as owner:
                     self.assertEqual(owner("capabilities")["role"], "owner")
 
+    def test_restore_applies_later_withdrawals_through_the_packaged_service(self):
+        data = self.root / "data"
+        data.mkdir()
+        state = data / "state"
+
+        def as_service(*args, cwd, **options):
+            return subprocess.run(args, cwd=cwd, check=True, timeout=30, **options)
+        with (patch.multiple(self.manage, DATA=data, STATE=state, CURRENT=self.unpacked), patch.object(self.manage, "own"),
+              patch.object(self.manage, "as_service", as_service)):
+            with service(state, "cloud", initialize=True) as owner:
+                member = owner.workspace.call("join", owner("invite", role="member")["invitation"], {})
+                saved = self.manage.backup(self.root / "backups")
+                owner("revoke", id=member["id"])
+            previous = self.manage.swap_state(saved)
+            self.assertEqual(self.manage.settle_restore(previous), {"same": True, "removed": 1})
+            with service(state, "cloud") as owner, self.assertRaises(Exception):
+                owner.workspace.call("capabilities", member["token"], {})
+            (previous / "service.sqlite").write_bytes(b"damaged")
+            with patch.object(self.manage.subprocess, "DEVNULL", None):
+                self.assertIsNone(self.manage.settle_restore(previous))
+
+    def test_backup_never_uses_the_last_space(self):
+        state, backups = self.root / "state", self.root / "backups"
+        with patch.object(self.manage, "STATE", state), service(state, "cloud", initialize=True), \
+                patch.object(self.manage.shutil, "disk_usage", return_value=SimpleNamespace(free=self.manage.DISK_RESERVE)):
+            with self.assertRaisesRegex(self.manage.Failure, "空间不足"):
+                self.manage.backup(backups)
+        self.assertEqual(list(backups.iterdir()), [])
+
     def test_data_from_a_newer_version_is_recognised(self):
         _, known = self.manage.check(self.unpacked)
         state = self.root / "state"

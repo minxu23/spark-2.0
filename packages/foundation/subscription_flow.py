@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from functools import partial
 from http.client import HTTPException
 from queue import Empty, SimpleQueue
-from threading import Thread
+from threading import BoundedSemaphore, Lock, Thread
 from xml.etree.ElementTree import ParseError
 import json
 import time
@@ -20,11 +20,22 @@ OPERATIONS = {"subscription_" + op for op in ("inbox","schedule","clip","check",
 ACTIONABLE = {"new", "backlog", "unknown", "failed"}
 # Both clients give up after 30 seconds. YouTube requests are spaced 5 seconds apart.
 CHECK_WAIT = 20
+# One member's requests may use this many connections, so that the others always find a free one.
+MEMBER_CHECKS = 6
+START_WAIT = 150
+_LANES = {}
+_LANES_LOCK = Lock()
+
+
+def lanes(owner):
+    """The member's limits: connections for checks, and one collection at a time."""
+    with _LANES_LOCK:
+        return _LANES.setdefault(owner, (BoundedSemaphore(MEMBER_CHECKS), Lock()))
 
 
 @contextmanager
 def authorized(space, token):
-    with space.transaction() as c:
+    with space.transaction(token) as c:
         now = int(time.time())
         space.freeze_due(c, now)
         info = space.dispatch(c, "capabilities", token, {}, now, {})
@@ -95,7 +106,8 @@ def check(space, token, data):
             require(current == owner, 403, "access_denied")
             require(db.execute("SELECT 1 FROM subscription_sources WHERE owner=? AND id=? AND active AND revision=?",
                                (owner, target["id"], target["revision"])).fetchone(), 409, "sources_changed")
-        return _fetch((fetch.discover, target["url"]))
+        with lanes(owner)[0]:
+            return _fetch((fetch.discover, target["url"]))
 
     futures = _discover_all(targets, discover)
     finished = wait(futures, CHECK_WAIT).done
@@ -239,6 +251,21 @@ def call(space, op, token, data):
         if op == "subscription_confirm":
             return confirm(space, c, owner, row)
         require(row["confirmed"], 409, "confirmation_required")
+        if row["receipt"]:
+            return json.loads(row["receipt"])
+    # A client that gave up waiting asks again. Wait for the first request instead of fetching everything twice.
+    running = lanes(owner)[1]
+    require(running.acquire(timeout=START_WAIT), 500, "busy")
+    try:
+        return start(space, token, data, owner)
+    finally:
+        running.release()
+
+
+def start(space, token, data, owner):
+    with authorized(space, token) as (c, current, now):
+        require(current == owner, 403, "access_denied")
+        row = load(c, owner, data, now)
         if row["receipt"]:
             return json.loads(row["receipt"])
         items = unchanged(space, c, owner, row)
