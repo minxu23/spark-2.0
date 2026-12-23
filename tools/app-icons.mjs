@@ -11,8 +11,7 @@ mkdirSync(output, {recursive: true})
 const browser = await chromium.launch()
 const page = await browser.newPage()
 for (const file of readdirSync(source).filter(name => name.endsWith('.svg'))) {
-  // 双星同时用于安装包图标，需要 1024。其余只在程序坞和设置中显示。
-  const size = file.endsWith('-小.svg') ? 64 : file === '双星.svg' ? 1024 : 512
+  const size = file.endsWith('-小.svg') ? 64 : 1024
   await page.setViewportSize({width: size, height: size})
   const data = readFileSync(source + file).toString('base64')
   await page.setContent(`<style>body{margin:0;background:transparent}img{display:block;width:${size}px}</style><img src="data:image/svg+xml;base64,${data}">`)
