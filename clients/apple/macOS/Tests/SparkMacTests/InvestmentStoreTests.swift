@@ -493,8 +493,22 @@ struct InvestmentStoreTests {
             .init("link", "l4", ["evidence": "e3", "target": ["type": "observation", "id": "q2"], "relation": "supports"]),
             .init("link", "l5", ["evidence": "e3", "target": ["type": "thesis", "id": "t1"], "relation": "opposes"])
         ], material: .init(kind: "manual", resource: "", title: "渠道访谈", text: note), materialID: "m2")
+        // A report made from the first one, and a source that stays, with a title as long.
+        let derived = InvestmentText(body: "据业绩报告，毛利率连续两季低于 40%。")
+        try await f.store.write(id, [
+            .init("report", "r1", ["title": "毛利率复核", "material": "m3", "materials": ["m1"], "asOf": "2026-11-01"]), .init("evidence", "e4", quote("连续两季低于 40%", "m3", derived)),
+            .init("link", "l6", ["evidence": "e4", "target": ["type": "thesis", "id": "t1"], "relation": "opposes"])
+        ], material: .init(kind: "manual", resource: "", title: "毛利率复核", text: derived), materialID: "m3")
+        let kept = InvestmentText(body: "第一季度毛利率为 41%。")
+        try await f.store.write(id, [
+            figure(1, "41"), .init("evidence", "e5", quote("第一季度毛利率为 41%", "m4", kept)),
+            .init("link", "l7", ["evidence": "e5", "target": ["type": "observation", "id": "q1"], "relation": "supports"])
+        ], material: .init(kind: "manual", resource: "", title: "云川半导体 2026 年第一季度业绩深度报告：毛利率、存货与新产线投产进度", text: kept), materialID: "m4")
         let material = try #require(f.store.entry(id)?.project.materials["m1"])
         for dark in [false, true] {
+            let plain = SheetWindow(InvestmentSheetView(workspace: f.workspace, project: id, sheet: .withdraw(try #require(f.store.entry(id)?.project.materials["m2"]))) { _ in }.environment(prefs), dark: dark)
+            defer { plain.window.close() }
+            try await plain.capture(folder, "撤回-没有报告")
             let sheet = SheetWindow(InvestmentSheetView(workspace: f.workspace, project: id, sheet: .withdraw(material)) { _ in }.environment(prefs), dark: dark)
             defer { sheet.window.close() }
             try await sheet.capture(folder, "撤回-保留段落")

@@ -455,7 +455,8 @@ struct InvestmentSourceLink: View {
     var body: some View {
         let material = context.project.materials[evidence.text("material")]
         if let material, context.project.isReadable(material.id) {
-            Button(material.title) { context.present(.quote(evidence)) }.buttonStyle(.link).foregroundStyle(Theme.accent).lineLimit(1).help("查看放入时的原文")
+            Button { context.present(.quote(evidence)) } label: { Text(material.title).lineLimit(1).truncationMode(.middle) }
+                .buttonStyle(.plain).foregroundStyle(Theme.accent).help("查看放入时的原文")
         } else if let material {
             // A figure keeps its source, also when the text is gone.
             let name = material.title + "（原文已撤回）"
