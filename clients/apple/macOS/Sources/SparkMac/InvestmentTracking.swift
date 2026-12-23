@@ -40,31 +40,36 @@ extension InvestmentFiles {
         func followed(_ project: InvestmentProject) -> [InvestmentTrack] {
             project.info.archived ? [] : project.tracks.values.filter { $0.enabled && feeds[$0.source] != nil }.sorted { $0.source < $1.source }
         }
+        var problem: Error?
         for folder in try list().folders where !followed(folder.project).isEmpty {
-            _ = try change(folder.id, at: now) { project, _ in
-                var items: [InvestmentCommit.Item] = []
-                var seq = project.seq
-                var listed = Set(project.updates.keys)
-                // An item another tracked source already had is not news.
-                let known = Set(project.tracks.values.filter(\.enabled).flatMap { $0.known ?? [] })
-                for var track in followed(project) {
-                    guard let feed = feeds[track.source] else { continue }
-                    guard track.known != nil else {
-                        // The first check only sets the starting point.
-                        track.known = feed.items.map(\.digest)
-                        items.append(.init(track: track))
-                        continue
+            // One project that can't be written must not keep the news from the others.
+            do {
+                _ = try change(folder.id, at: now) { project, _ in
+                    var items: [InvestmentCommit.Item] = []
+                    var seq = project.seq
+                    var listed = Set(project.updates.keys)
+                    // An item another tracked source already had is not news.
+                    let known = Set(project.tracks.values.filter(\.enabled).flatMap { $0.known ?? [] })
+                    for var track in followed(project) {
+                        guard let feed = feeds[track.source] else { continue }
+                        guard track.known != nil else {
+                            // The first check only sets the starting point.
+                            track.known = feed.items.map(\.digest)
+                            items.append(.init(track: track))
+                            continue
+                        }
+                        for item in feed.items.reversed() where !known.contains(item.digest) && listed.insert(item.key).inserted {
+                            seq += 1
+                            items.append(.init(update: .init(
+                                item: item.key, source: track.source, title: item.title, url: item.url, published: item.published,
+                                found: now, seq: seq, state: track.matches(item.title) ? "match" : "other")))
+                        }
                     }
-                    for item in feed.items.reversed() where !known.contains(item.digest) && listed.insert(item.key).inserted {
-                        seq += 1
-                        items.append(.init(update: .init(
-                            item: item.key, source: track.source, title: item.title, url: item.url, published: item.published,
-                            found: now, seq: seq, state: track.matches(item.title) ? "match" : "other")))
-                    }
+                    return .init(items: items)
                 }
-                return .init(items: items)
-            }
+            } catch { problem = problem ?? error }
         }
+        if let problem { throw problem }
     }
 }
 

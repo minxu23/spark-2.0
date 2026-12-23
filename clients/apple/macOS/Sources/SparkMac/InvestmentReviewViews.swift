@@ -587,6 +587,7 @@ struct InvestmentMemoForm: View {
     let store: InvestmentStore
     let entry: InvestmentStore.Entry
     @State private var draft: InvestmentValue
+    @State private var opened: InvestmentValue
     @State private var error = ""
     @State private var saving = false
     @State private var key = InvestmentStore.newID("b")
@@ -600,6 +601,7 @@ struct InvestmentMemoForm: View {
         var data = entry.project.current("memo").last?.data.map(InvestmentSchema.sent) ?? ["title": "", "request": ""]
         if let option = data["option"]?.string, entry.project.record("option", option) == nil { data = data.setting("option", nil) }
         _draft = State(initialValue: data)
+        _opened = State(initialValue: data)
     }
 
     var body: some View {
@@ -620,7 +622,7 @@ struct InvestmentMemoForm: View {
                 }
             }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(prefs.control)
                 .disabled(saving || !SparkText.hasVisibleText(draft.text("title")) || !SparkText.hasVisibleText(draft.text("request")))
-        }.interactiveDismissDisabled()
+        }.interactiveDismissDisabled().keepsUnsaved("没有提交的决策材料", when: draft != opened)
     }
 }
 

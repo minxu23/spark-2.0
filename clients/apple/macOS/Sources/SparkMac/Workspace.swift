@@ -96,7 +96,8 @@ final class Workspace {
     func unsent(with link: ServiceLink? = nil) -> [String] {
         [(publicDrafts.unpublished(link?.connectionSession), "条未发布的公开内容"),
          (interruptedDrafts.count(link?.searchSource), "份没有写回服务的文稿修改"),
-         (research.unsent(link), "条没有送达服务的研究项目修改")]
+         (research.unsent(link), "条没有送达服务的研究项目修改"),
+         (link == nil ? jobs?.review.drafts.count ?? 0 : 0, "份没有打开的报告草稿")]
             .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
     }
 

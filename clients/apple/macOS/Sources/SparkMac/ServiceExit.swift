@@ -79,6 +79,21 @@ import SwiftUI
     }
 }
 
+/// Closing a window drops its workspace. Quitting and switching the library ask on their own.
+private struct AsksBeforeClosing: ViewModifier {
+    let workspace: Workspace
+
+    func body(content: Content) -> some View {
+        let unsent = workspace.unsent()
+        content.dismissalConfirmationDialog("有内容还没有保存或送出", shouldPresent: !unsent.isEmpty) {
+            Button("放弃并关闭", role: .destructive) {}
+            Button("返回处理", role: .cancel) {}
+        } message: {
+            Text(unsent.joined(separator: "\n") + "\n\n这些内容只在内存里，关闭窗口后会丢失。")
+        }
+    }
+}
+
 private struct KeepsUnsaved: ViewModifier {
     let name: String
     let edited: Bool
@@ -92,6 +107,8 @@ private struct KeepsUnsaved: ViewModifier {
 }
 
 extension View {
+    func asksBeforeClosing(_ workspace: Workspace) -> some View { modifier(AsksBeforeClosing(workspace: workspace)) }
+
     /// Quitting asks first while this page holds something that was not saved.
     func keepsUnsaved(_ name: String, when edited: Bool) -> some View {
         modifier(KeepsUnsaved(name: name, edited: edited))

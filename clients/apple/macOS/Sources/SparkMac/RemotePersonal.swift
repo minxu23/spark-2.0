@@ -351,7 +351,7 @@ struct PersonalSheet: View {
     /// Without an answer nothing is known about access, so the page and the text stay for another try.
     private func fail(_ error: Error, verifying: Bool = false) {
         guard ReviewFailure(error) != .retry else {
-            if !verifying { notice = "暂时连不上服务。内容还在，请稍后重试。" }
+            if !verifying { notice = saved == nil ? "暂时连不上服务，请稍后重新读取。" : "暂时连不上服务。内容还在，请稍后重试。" }
             return
         }
         operation?.cancel()

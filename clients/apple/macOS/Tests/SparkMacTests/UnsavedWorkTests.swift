@@ -57,18 +57,38 @@ import Testing
         old.services = [cloud]
         let composer = old.publicDrafts.composer(for: cloud)
         composer.annotate(PublicationDraft(kind: .annotation, title: "标题", text: "想法", url: "", anchor: nil))
-        var answer = false, asked = 0
-        session.confirmLoss = { _ in asked += 1; return answer }
+        @MainActor final class Asking { var answer = false, asked = 0 }
+        let asking = Asking()
+        session.confirmLoss = { _ in asking.asked += 1; return asking.answer }
         session.inspect(b.folder)
         try await wait { if case .confirm = session.phase { true } else { false } }
         session.confirm()
-        #expect(asked == 1 && session.workspace === old && composer.hasDraft)
+        #expect(asking.asked == 1 && session.workspace === old && composer.hasDraft)
         session.showDemo()
-        #expect(asked == 2 && session.workspace === old && composer.hasDraft)
-        answer = true
+        #expect(asking.asked == 2 && session.workspace === old && composer.hasDraft)
+        asking.answer = true
         session.confirm()
         try await wait { session.workspace.local?.location == b }
-        #expect(asked == 3 && !composer.hasDraft && old.unsent().isEmpty)
+        #expect(asking.asked == 3 && !composer.hasDraft && old.unsent().isEmpty)
+    }
+
+    /// The question before a window closes is drawn ahead of time, so it has to hear of every new draft.
+    @Test func aNewDraftIsNoticedByThePageThatCounts() async throws {
+        let workspace = Workspace(), cloud = try link()
+        workspace.services = [cloud]
+        @MainActor final class Seen { var changes = 0 }
+        let seen = Seen()
+        @MainActor func watch() {
+            withObservationTracking { _ = workspace.unsent() } onChange: {
+                MainActor.assumeIsolated { seen.changes += 1 }
+            }
+        }
+        watch()
+        let composer = workspace.publicDrafts.composer(for: cloud)
+        try await wait { seen.changes == 1 }
+        watch()
+        composer.annotate(PublicationDraft(kind: .annotation, title: "标题", text: "想法", url: "", anchor: nil))
+        #expect(seen.changes == 2 && workspace.unsent().count == 1)
     }
 
     @Test func theNextEditExpectsWhatTheFileHolds() throws {
