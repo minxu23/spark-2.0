@@ -55,8 +55,9 @@ struct Words: View {
                 .map { Drawing.Formula(tex: tex, image: $0.image, depth: $0.depth) }
         }
         let drawing = Drawing(text: text, role: role, tone: tone, look: look, marks: marks, formulas: formulas)
+        let ascender = drawing.font.ascender
         MarkableText(drawing: drawing, mark: mark, open: open)
-            .alignmentGuide(.firstTextBaseline) { _ in drawing.font.ascender }
+            .alignmentGuide(.firstTextBaseline) { _ in ascender }
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -115,18 +116,22 @@ struct Drawing: Equatable {
         URL(string: "\(scheme)://\(host)/" + (id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""))
     }
 
+    /// The Mac counts whole lines. A system line is about 1.28 times the type size high.
+    var spacing: Double { isHeading ? font.pointSize * 0.25 : max(0, font.pointSize * (look.style.line - 1.28)) }
+
     func draw() -> (text: NSAttributedString, map: TextMap) {
         let result = NSMutableAttributedString(), base = font
         var map = TextMap()
         let paragraph = NSMutableParagraphStyle()
-        // The Mac counts whole lines. A system line is about 1.28 times the type size high.
-        paragraph.lineSpacing = isHeading ? base.pointSize * 0.25 : max(0, base.pointSize * (look.style.line - 1.28))
+        paragraph.lineSpacing = spacing
         paragraph.alignment = look.style.justified && !isHeading ? .justified : .natural
         paragraph.lineBreakStrategy = isHeading ? .pushOut : .standard
         let color = look.color(isHeading && look.style.tinted ? .accent : tone)
         for run in text.runs {
             let words = String(text[run.range].characters), intent = run.inlinePresentationIntent ?? []
-            var style: [NSAttributedString.Key: Any] = [.font: base, .foregroundColor: color, .paragraphStyle: paragraph]
+            var style: [NSAttributedString.Key: Any] = [.font: base, .foregroundColor: color, .paragraphStyle: paragraph,
+                                                      // The text view does not take the language from SwiftUI.
+                                                      .languageIdentifier: "zh-Hans"]
             if run[FormulaAttribute.self] != nil, let formula = formulas.first(where: { $0.tex == words }) {
                 let picture = NSTextAttachment(image: formula.image)
                 picture.bounds = CGRect(origin: CGPoint(x: 0, y: -formula.depth), size: formula.image.size)
@@ -175,6 +180,24 @@ struct Drawing: Equatable {
     }
 }
 
+/// Keeps the colour behind words off the space between the lines, which TextKit counts to the line above it.
+private nonisolated final class LineBackgrounds: NSLayoutManager {
+    var spacing = 0.0
+
+    override func fillBackgroundRectArray(_ rectArray: UnsafePointer<CGRect>, count rectCount: Int, forCharacterRange charRange: NSRange, color: UIColor) {
+        guard let container = textContainers.first else { return }
+        color.setFill()
+        let glyphs = glyphRange(forCharacterRange: charRange, actualCharacterRange: nil), end = numberOfGlyphs
+        enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, line, _ in
+            guard let part = line.intersection(glyphs) else { return }
+            var area = self.boundingRect(forGlyphRange: part, in: container)
+            // The last line has no space below it.
+            if NSMaxRange(line) < end { area.size.height -= self.spacing }
+            UIRectFillUsingBlendMode(area, .normal)
+        }
+    }
+}
+
 /// The system text view, because SwiftUI does not tell which words are selected.
 private struct MarkableText: UIViewRepresentable {
     let drawing: Drawing
@@ -182,6 +205,7 @@ private struct MarkableText: UIViewRepresentable {
     let open: (Drawing.Target) -> Void
 
     final class Coordinator: NSObject, UITextViewDelegate {
+        let storage = NSTextStorage(), layout = LineBackgrounds()
         var drawing: Drawing?
         var map = TextMap()
         var mark: (Range<Int>, Bool) -> Void = { _, _ in }
@@ -214,7 +238,11 @@ private struct MarkableText: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView(usingTextLayoutManager: false)
+        let container = NSTextContainer(size: CGSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        context.coordinator.layout.addTextContainer(container)
+        context.coordinator.storage.addLayoutManager(context.coordinator.layout)
+        let view = UITextView(frame: .zero, textContainer: container)
         view.isEditable = false
         view.isScrollEnabled = false
         view.backgroundColor = .clear
@@ -235,6 +263,7 @@ private struct MarkableText: UIViewRepresentable {
         coordinator.drawing = drawing
         let (text, map) = drawing.draw()
         coordinator.map = map
+        coordinator.layout.spacing = drawing.spacing
         view.attributedText = text
         view.tintColor = drawing.look.color(.accent)
         if case .heading = drawing.role { view.accessibilityTraits.insert(.header) }

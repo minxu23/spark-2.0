@@ -30,12 +30,12 @@ struct ShelfView: View {
         // A phone keeps the list ready behind the overview. It reads only what was opened.
         .reads(place.base == nil && width == .compact ? nil : list, of: connection)
         .task { if connection.facets.value == nil { await connection.facets.load() } }
-        // Measured behind the keyboard, which would otherwise make an upright iPad look wide.
         .background {
-            Color.clear.ignoresSafeArea().onGeometryChange(for: Bool.self) { $0.size.height > $0.size.width } action: {
-                upright = $0
+            WindowShape { tall in
+                guard upright != tall || columns == .automatic else { return }
+                upright = tall
                 // The system's own choice hides the overview on its side, and the list as well when upright.
-                columns = upright ? .doubleColumn : .all
+                columns = tall ? .doubleColumn : .all
             }
         }
         .onChange(of: place.base) {
@@ -172,6 +172,37 @@ struct ShelfChoices: View {
                     .font(.meta).foregroundStyle(Color.tone(.accent)).frame(minHeight: 44).contentShape(.rect)
                 }
             }
+        }
+    }
+}
+
+/// Tells whether the window is taller than wide. The keyboard takes room from the views, not from the window,
+/// so an upright iPad does not look wide while something is typed.
+private struct WindowShape: UIViewRepresentable {
+    let changed: (_ tall: Bool) -> Void
+
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.isUserInteractionEnabled = false
+        probe.changed = changed
+        return probe
+    }
+
+    func updateUIView(_ probe: Probe, context: Context) { probe.changed = changed }
+
+    final class Probe: UIView {
+        var changed: ((Bool) -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            setNeedsLayout()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard let size = window?.bounds.size else { return }
+            // SwiftUI may not change its state while it lays out.
+            DispatchQueue.main.async { [weak self] in self?.changed?(size.height > size.width) }
         }
     }
 }

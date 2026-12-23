@@ -5,6 +5,10 @@ import SwiftUI
 struct ReaderView: View {
     let page: ReaderPage
     @State private var top: Int?
+    /// Until the page stands at its place, where it scrolls says nothing about what was read.
+    @State private var placed = false
+    /// How far below the top edge the block stands that the page is going to.
+    @State private var offset: CGFloat?
     @State private var marking = Marking()
     @State private var panel = false
     @State private var styling = false
@@ -38,9 +42,14 @@ struct ReaderView: View {
             .inspector(isPresented: Binding(get: { panel && wide }, set: { if wide { panel = $0 } })) {
                 NotesPanel(page: page) {}.environment(marking).inspectorColumnWidth(min: 300, ideal: 340, max: 390)
             }
+            // The inspector stands in a container of its own.
+            .background(paper)
+            .paperBehindTabs(paper)
             .sheet(isPresented: Binding(get: { panel && !wide }, set: { if !wide { panel = $0 } })) {
                 NavigationStack {
                     NotesPanel(page: page) { panel = false }.environment(marking)
+                        // Beside the text it would name the article's own bar.
+                        .navigationTitle("笔记").navigationBarTitleDisplayMode(.inline)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { panel = false } } }
                 }
                 .presentationDetents([.medium, .large])
@@ -92,6 +101,8 @@ struct ReaderView: View {
                 Button("阅读与外观", systemImage: "textformat.size") { styling = true }
                 Button("笔记", image: .notes) { panel.toggle() }
                 Menu("更多", systemImage: "ellipsis.circle") {
+                    // The one under the title is out of reach in the middle of a text.
+                    if page.sections.count > 1 { drafts.pickerStyle(.inline) }
                     if outline.count > 1 {
                         Menu("目录") {
                             ForEach(outline, id: \.id) { heading in
@@ -118,6 +129,12 @@ struct ReaderView: View {
                 }
                 ForEach(page.current) { block in
                     BlockView(block: block, page: page)
+                        .background {
+                            if !placed, block.id == page.placeID {
+                                Color.clear.onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).minY } action: { offset = $0 }
+                                    .onDisappear { offset = nil }
+                            }
+                        }
                 }
                 Color.clear.frame(height: 1).id(-2).onAppear { page.reachedEnd() }.accessibilityHidden(true)
             }
@@ -129,12 +146,40 @@ struct ReaderView: View {
         .scrollPosition(id: $top, anchor: .top)
         // Each draft is its own scroll view, so changing to the other one keeps both places.
         .id(page.section)
-        .onAppear { top = page.placeID }
-        // A newer text arrived while the older one was open, and a quote points into it.
-        .onChange(of: page.document?.rev) { if let place = page.placeID { top = place } }
-        .onChange(of: page.jumps) { top = page.placeID }
-        .onChange(of: top) { if top != -2 { page.placeID = top } }
+        .opacity(placed ? 1 : 0)
+        .task(id: Landing(section: page.section, jumps: page.jumps, rev: page.document?.rev)) { await land() }
+        .onChange(of: top) { if placed, top != -2 { page.placeID = top } }
         .task(id: page.document?.rev) { await page.loadPictures() }
+    }
+
+    private var drafts: some View {
+        Picker("稿件", selection: Binding(get: { page.section }, set: page.show)) {
+            ForEach(page.sections, id: \.self) { Text($0.title(page.item.kind)).tag($0) }
+        }
+    }
+
+    /// What makes the page go somewhere, as opposed to its own scrolling.
+    private struct Landing: Equatable {
+        let section: ReadingSection
+        let jumps: Int
+        let rev: Int?
+    }
+
+    /// Goes to the place of the page. A long text has only guessed heights where it was not shown yet, so one
+    /// jump can miss by many screens. Each one measures more of the text; it is there once two agree.
+    private func land() async {
+        guard let place = page.placeID else { placed = true; return }
+        (placed, offset) = (false, nil)
+        var last: CGFloat?
+        for _ in 0..<12 {
+            top = nil
+            guard (try? await Task.sleep(for: .milliseconds(30))) != nil else { return }
+            top = place
+            guard (try? await Task.sleep(for: .milliseconds(60))) != nil else { return }
+            if let offset, let last, abs(offset - last) < 1 { break }
+            last = offset
+        }
+        placed = true
     }
 
     private var heading: some View {
@@ -151,10 +196,7 @@ struct ReaderView: View {
                 .filter { !$0.isEmpty }.joined(separator: " · "))
                 .font(.meta).foregroundStyle(Color.tone(.muted))
             if page.sections.count > 1 {
-                Picker("稿件", selection: Binding(get: { page.section }, set: page.show)) {
-                    ForEach(page.sections, id: \.self) { Text($0.title(page.item.kind)).tag($0) }
-                }
-                .pickerStyle(.segmented).fixedSize()
+                drafts.pickerStyle(.segmented).fixedSize()
             }
             if page.lostQuote { Note(text: "原文已经改动，没有找到引用的那一段。") }
             if let problem = page.problem { Note(text: problem, action: ("重试", { Task { await page.open() } })) }
@@ -170,10 +212,16 @@ private struct FootnoteView: View {
     let text: String?
     @Environment(\.dismiss) private var dismiss
 
+    private var words: AttributedString {
+        var words = text.map(ArticleText.inline) ?? "没有找到这条脚注。"
+        words.languageIdentifier = "zh-Hans"
+        return words
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
-                Text(text.map(ArticleText.inline) ?? "没有找到这条脚注。").textSelection(.enabled)
+                Text(words).textSelection(.enabled)
                     .foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading).padding(21)
             }
             .background(Color.tone(.paper))

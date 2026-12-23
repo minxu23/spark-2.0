@@ -31,7 +31,7 @@ struct NotesPanel: View {
                         if let spot { page.go(to: highlight.section, block: spot.path[0]); follow() } else { marking.note = .init(id: highlight.id) }
                     }
                     .swipeActions {
-                        Button("删除", role: .destructive) { page.removeHighlight(highlight.id) }
+                        Button("删除", role: .destructive) { page.removeHighlight(highlight.id) }.tint(Color.tone(.warm))
                         Button("编辑") { marking.note = .init(id: highlight.id) }.tint(Color.tone(.control))
                     }
                     .contextMenu {
@@ -55,8 +55,6 @@ struct NotesPanel: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Color.tone(.paper))
-        .navigationTitle("笔记")
-        .navigationBarTitleDisplayMode(.inline)
         .onAppear { reflection = page.record.reflection }
     }
 

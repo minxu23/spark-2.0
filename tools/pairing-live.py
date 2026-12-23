@@ -30,6 +30,24 @@ def picture(width=600, height=300):
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
+def pages(count=6):
+    """A PDF whose pages show their number."""
+    kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(count))
+    parts = ["<</Type/Catalog/Pages 2 0 R>>", f"<</Type/Pages/Count {count}/Kids[{kids}]>>",
+             "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    for i in range(count):
+        text = f"BT /F1 60 Tf 180 420 Td (Page {i + 1}) Tj ET"
+        parts += [f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 3 0 R>>>>/Contents {5 + 2 * i} 0 R>>",
+                  f"<</Length {len(text)}>>stream\n{text}\nendstream"]
+    out, places = "%PDF-1.4\n", []
+    for number, part in enumerate(parts, 1):
+        places.append(len(out))
+        out += f"{number} 0 obj{part}endobj\n"
+    table = "".join(f"{place:010d} 00000 n \n" for place in places)
+    return (f"{out}xref\n0 {len(parts) + 1}\n0000000000 65535 f \n{table}"
+            f"trailer<</Size {len(parts) + 1}/Root 1 0 R>>\nstartxref\n{len(out)}\n%%EOF").encode()
+
+
 ARTICLE = """## 为什么要核对指纹
 
 手机第一次连接时，只认二维码里写明的**那一张证书**。换了证书就要重新配对。
@@ -60,11 +78,75 @@ def pair(code):
 """
 
 
+TYPESETTING = r"""## 公式
+
+行内公式 $E=mc^2$ 与文字同一条基线，分式 $\frac{a}{b}$、求和 $\sum_{i=1}^{n} x_i$ 和下标 $x_1$ 也一样。花了 $5 和 $6 不是公式。
+
+$$
+\begin{align}
+a &= b + c \\
+d &= \int_0^1 f(x)\,dx
+\end{align}
+$$
+
+$$\undefinedmacro{x}$$
+
+## 脚注与强调
+
+这句话有脚注[^1]，另一句也有[^注]。还有**加粗**、==标记==和 `行内代码`。
+
+## 表格与引用
+
+| 平台 | 说明 |
+|---|---|
+| 手机 | 单元格里的字也能划线 |
+| 平板 | 能量是 $E=mc^2$ |
+
+> 引用里的第一段，用来划线。
+>
+> 引用里的第二段。
+
+- 列表第一项
+- 列表第二项
+
+## 图片和附件
+
+![[图.png]]
+
+![合成的 PDF](附件.pdf)
+
+## 长文
+"""
+
+
+def long_text(count, every=20):
+    """Numbered paragraphs of different lengths, with a heading now and then."""
+    parts = []
+    for i in range(1, count + 1):
+        if i % every == 1:
+            parts.append(f"### 第 {i // every + 1} 节")
+        parts.append(f"【{i}】" + "这一段是合成的，长短不一，用来检查换版式以后是否还停在原处。" * (1 + i * 7 % 5))
+    return "\n\n".join(parts)
+
+
+def attached(name, data):
+    return dict(name=name, data=base64.b64encode(data).decode(), sha256=hashlib.sha256(data).hexdigest())
+
+
 def seed(session, count):
     data = picture()
+    session("put", id="typesetting", title="合成排版：公式、脚注和长文",
+            body=TYPESETTING + "\n" + long_text(240) + "\n\n[^1]: 第一条脚注的内容。\n[^注]: 第二条脚注。",
+            base=0, request="typesetting", category="论文", source="合成周刊",
+            attachments=[attached("图.png", data), attached("附件.pdf", pages())])
+    session("put", id="huge", title="合成长文：四千段", body=long_text(4000, 100), base=0, request="huge", category="信息")
+    guest = service.Session(session.workspace, session.workspace.call("join", session("invite", role="member")["invitation"], {})["token"])
+    theirs = guest("put", id="theirs", title="别人的合成文章", body="别人写的第一段，只该在屏幕上出现。\n\n" + long_text(30),
+                   base=0, request="theirs", category="信息")
+    guest("share", id="theirs", rev=theirs["rev"], scope="member", members=[session("capabilities")["member"]])
     session("put", id="article", title="合成文章：手机怎样认出自己的电脑", body=ARTICLE, base=0, request="article",
             category="剪藏", source="合成周刊",
-            attachments=[dict(name="图.png", data=base64.b64encode(data).decode(), sha256=hashlib.sha256(data).hexdigest())])
+            attachments=[attached("图.png", data)])
     for i in range(count):
         category = ("信息", "论文", "会议", "随手记", "")[i % 5]
         session("put", id=f"doc-{i:03d}", title=f"合成资料 {i:03d}", body=f"第 {i} 篇的正文。\n\n关键词 能源{i % 7}。",
