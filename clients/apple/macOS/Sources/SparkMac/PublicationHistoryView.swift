@@ -656,22 +656,35 @@ private struct PublicationServiceHistory: View {
 }
 
 /// A long post starts folded, so that one article does not push every other post off the page.
-private struct PostText: View {
+struct PostText: View {
     let text: String
     let pictures: [PublicPicture]
     let opened: () -> Void
-    @State private var open = false
+    /// Nil until the person folds or opens the post.
+    @State private var choice: Bool?
     private static let limit = 600
 
+    private var isLong: Bool { text.utf8.count > Self.limit && text.count > Self.limit }
+    private var placesPictures: Bool { !PublicPlaces.numbers(in: text).isEmpty }
+
     var body: some View {
-        // Asking for the pictures opens the article, because they stand between its paragraphs.
-        if text.utf8.count <= Self.limit || text.count <= Self.limit || open || !pictures.isEmpty && !PublicPlaces.numbers(in: text).isEmpty {
-            PublicPostBody(text: text, pictures: pictures, label: "公开图片")
-            if open { Button("收起") { open = false }.buttonStyle(.link) }
-        } else {
-            Text(verbatim: String(text.prefix(Self.limit / 2)) + "…").textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            ForEach(pictures.indices, id: \.self) { PublicPictureView(picture: pictures[$0], label: "公开图片 \($0 + 1)") }
-            Button("展开全文") { open = true; opened() }.buttonStyle(.link)
+        Group {
+            // Asking for the pictures opens the article, because they stand between its paragraphs.
+            if !isLong || choice ?? (!pictures.isEmpty && placesPictures) {
+                PublicPostBody(text: text, pictures: pictures, label: "公开图片")
+                if isLong {
+                    Button("收起") { choice = false }.buttonStyle(.link).publicSceneIdentifier("public.post.fold", label: "收起")
+                }
+            } else {
+                Text(verbatim: String(text.prefix(Self.limit / 2)) + "…").textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                if !placesPictures {
+                    ForEach(pictures.indices, id: \.self) { PublicPictureView(picture: pictures[$0], label: "公开图片 \($0 + 1)") }
+                }
+                Button("展开全文") { choice = true; opened() }.buttonStyle(.link)
+                    .publicSceneIdentifier("public.post.unfold", label: "展开全文")
+            }
         }
+        // Pictures that arrive after folding would otherwise stay out of sight.
+        .onChange(of: pictures.isEmpty) { if choice == false { choice = nil } }
     }
 }

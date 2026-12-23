@@ -9,7 +9,8 @@ import Testing
 @MainActor
 struct PublicMarksTests {
     private static let extra = #","publicSources":true,"publicationPictures":true,"publicMarks":true"#
-    private static let pixel = #"{"type":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAADwAAAAoCAIAAAAt2Q6oAAAAQklEQVR4nO3OAQkAIBAAMaMZxUhGNob3MFiArX3POOv7QDpMWlo6QFpaOkBaWjpAWlo6QFpaOkBaWjpAWlo6YGT6AfIUIqaa/UCfAAAAAElFTkSuQmCC"}"#
+    private static let pixel = #"{"type":"image/png","data":"\#(pixelData)"}"#
+    private static let pixelData = "iVBORw0KGgoAAAANSUhEUgAAADwAAAAoCAIAAAAt2Q6oAAAAQklEQVR4nO3OAQkAIBAAMaMZxUhGNob3MFiArX3POOv7QDpMWlo6QFpaOkBaWjpAWlo6QFpaOkBaWjpAWlo6YGT6AfIUIqaa/UCfAAAAAElFTkSuQmCC"
     private static let receipt = #"{"id":"p","kind":"clip","title":"t","text":"x","nickname":"n","created":1767600000,"withdrawn":0,"seq":1}"#
 
     private func link(_ stub: PublicStub, member: String = "m", extra: String = PublicMarksTests.extra) throws -> ServiceLink {
@@ -179,6 +180,18 @@ struct PublicMarksTests {
         composer.pick(0, true)
         composer.showPreview()
         #expect(composer.step == .preview && composer.message == nil)
+    }
+
+    @Test func longPostWithPicturesCanBeFolded() async throws {
+        let data = try #require(Data(base64Encoded: Self.pixelData))
+        let picture = try #require(PublicPicture(type: "image/png", data: data))
+        let text = "［图片 1］\n\n" + String(repeating: "长", count: 700)
+        let scene = PublicSceneWindow(ScrollView { VStack(alignment: .leading) { PostText(text: text, pictures: [picture]) {} } },
+                                      size: CGSize(width: 500, height: 500))
+        defer { scene.close() }
+        try await scene.press("public.post.fold") { scene.anchor("public.post.unfold") != nil }
+        #expect(scene.anchor("public.post.fold") == nil)
+        try await scene.press("public.post.unfold") { scene.anchor("public.post.fold") != nil }
     }
 
     @Test func lostPreviewCanBeLoadedAgain() async throws {
