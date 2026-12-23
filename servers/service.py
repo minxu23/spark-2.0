@@ -178,7 +178,9 @@ class Handler(BaseHTTPRequestHandler):
                   "/investment-analysis.js": ("investment-analysis.js", "text/javascript"),
                   "/investment-reviews.js": ("investment-reviews.js", "text/javascript"),
                   "/investment.js": ("investment.js", "text/javascript"),
-                  "/investment.css": ("investment.css", "text/css")}
+                  "/investment.css": ("investment.css", "text/css"),
+                  # The tab icon tells the two services apart.
+                  "/icon.png": ("icon-cloud.png" if self.server.space.mode == "cloud" else "icon-team.png", "image/png")}
         asset = assets.get(self.path.partition("?")[0])
         if not asset:
             self.send_error(404)
@@ -193,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(503)
             return
         self.send_response(200)
-        self.send_header("Content-Type", asset[1] + "; charset=utf-8")
+        self.send_header("Content-Type", asset[1] + ("; charset=utf-8" if asset[1].startswith("text/") else ""))
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
