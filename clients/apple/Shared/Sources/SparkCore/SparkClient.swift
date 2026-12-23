@@ -57,7 +57,8 @@ public struct SparkV1Client: Sendable {
         config.urlCache = nil
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
-        config.timeoutIntervalForResource = 30
+        // `read` carries every attachment as base64, about 14 MB, which takes a while on a slow line.
+        config.timeoutIntervalForResource = request.url?.lastPathComponent == "read" ? 180 : 30
         let session = URLSession(configuration: config, delegate: NoRedirectDelegate(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         return try await session.data(for: request)

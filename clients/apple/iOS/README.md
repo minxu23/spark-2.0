@@ -1,0 +1,17 @@
+# Spark 2.0 iPhone 与 iPad 版
+
+只读试用版，需要 iOS 17 或更新版本，与 Spark 1.0 并存。界面在 `Spark/`，配对和阅读的逻辑在 [`../Shared`](../Shared) 的 `SparkMobile`，可以直接在 Mac 上测试：
+
+```bash
+swift test --package-path clients/apple/Shared
+```
+
+## 装到自己的设备
+
+1. 新建 `Config/Local.xcconfig`，写一行 `DEVELOPMENT_TEAM = <你的 Team ID>`。Git 会忽略这个文件。
+2. 用 Xcode 打开 `Spark.xcodeproj`，接上设备，选中它后运行。
+3. 首次打开前，在设备的「设置 → 通用 → VPN 与设备管理」里信任自己的开发者账号。
+
+免费账号安装的版本 7 天后失效，重新运行一次即可。最多 3 台设备，每台最多 3 个这样安装的 App，Spark 1.0 也占一个。
+
+怎样连接 Team 见[使用说明](../../../docs/使用与迁移/基线版使用说明.md#用手机连接-team)。没有真机时，`tools/pairing-live.py` 可以启动一个只含合成资料的临时 Team，用来在模拟器里走完整个流程。

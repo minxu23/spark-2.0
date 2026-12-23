@@ -25,7 +25,7 @@ runtime="$out/runtime"
 mkdir -p "$runtime"/{servers,packages/foundation,clients/web,contracts/schemas/investment}
 cp packages/foundation/*.py "$runtime/packages/foundation/"
 cp servers/{service,transport}.py "$runtime/servers/"
-cp clients/web/{index.html,subscription.css,subscription.js,markdown.js,reader-text.js,investment.css,investment-analysis.js,investment-reviews.js,investment.js,icon-team.png,icon-cloud.png} "$runtime/clients/web/"
+cp clients/web/{index.html,subscription.css,subscription.js,markdown.js,reader-text.js,pairing.js,investment.css,investment-analysis.js,investment-reviews.js,investment.js,icon-team.png,icon-cloud.png} "$runtime/clients/web/"
 cp contracts/schemas/investment/records.json "$runtime/contracts/schemas/investment/"
 cp docs/使用与迁移/基线版使用说明.md "$out/使用说明.md"
 python3 tools/verify-baseline.py launchers "$out"

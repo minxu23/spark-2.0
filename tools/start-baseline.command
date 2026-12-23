@@ -54,6 +54,14 @@ if [[ -z "${SPARK_EPISODE_MODEL:-}" ]]; then
     read -r SPARK_EPISODE_MODEL || exit 1
     export SPARK_EPISODE_MODEL
 fi
+# 手机只能经这个入口连接 Team。默认不开，每次启动时选择，或用 SPARK_PHONE=1 直接打开。
+if [[ "$mode" == team ]]; then
+    if [[ -z "${SPARK_PHONE:-}" ]]; then
+        echo '允许同一局域网里的手机连接吗？输入 y 打开，直接回车不打开。'
+        read -r SPARK_PHONE || SPARK_PHONE=
+    fi
+    case "$SPARK_PHONE" in y|Y|yes|1) args+=(--phone-port 18763) ;; esac
+fi
 cd "$root/runtime"
 exec python3 -I -B -c '
 import os, sys

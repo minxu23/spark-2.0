@@ -276,7 +276,7 @@ class Membership(unittest.TestCase):
         restored = next(outcome for outcome in outcomes if outcome is not None)
         self.assertEqual(restored["id"], member_id)
         self.assertEqual(self.space.call("capabilities", restored["token"], {})["role"], "member")
-        self.assertEqual(self.space.call("devices", restored["token"], {}), {"items": []})
+        self.assertEqual(self.space.call("devices", restored["token"], {}), {"items": [], "requests": []})
         self.assertEqual(self.space.call("status", restored["token"], {"id": job["id"]})["state"], "cancelled")
         self.assertEqual(
             {item["id"] for item in self.space.call("pull", restored["token"], {})["items"]},
@@ -311,7 +311,7 @@ class Membership(unittest.TestCase):
         with self.assertRaisesRegex(Problem, "invalid_request"):
             self.space.call("redeem", pair["pairing"], {"label": []})
         self.event("redeem", "failed", "owner", pair["id"])
-        self.assertEqual(self.admin("devices"), {"items": []})
+        self.assertEqual(self.admin("devices"), {"items": [], "requests": []})
         device = self.space.call("redeem", pair["pairing"], {"label": "synthetic-label"})
         self.event("paired", "success", "owner", device["id"])
         with self.assertRaisesRegex(Problem, "invalid_pairing"):
@@ -351,7 +351,7 @@ class Membership(unittest.TestCase):
                     self.space.call("recover_join", token, {"invitation": ticket["invitation"], "next": old})
         recovered = self.space.call("recover_join", token, {"invitation": ticket["invitation"]})
         self.assertEqual(recovered["id"], member["id"])
-        self.assertEqual(self.space.call("devices", recovered["token"], {}), {"items": []})
+        self.assertEqual(self.space.call("devices", recovered["token"], {}), {"items": [], "requests": []})
         self.assertEqual(self.space.call("capabilities", peer["token"], {})["member"], peer["id"])
 
     def test_new_pairing_retires_pending_codes_for_only_that_account(self):

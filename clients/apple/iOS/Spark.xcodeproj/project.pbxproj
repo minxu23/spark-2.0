@@ -1,0 +1,178 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+		5A20A0000000000000000001 /* SparkMobile in Frameworks */ = {isa = PBXBuildFile; productRef = 5A20A0000000000000000002 /* SparkMobile */; };
+		5A20A0000000000000000003 /* Spark.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Spark.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5A20A0000000000000000004 /* Spark */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Spark; sourceTree = "<group>"; };
+		5A20A0000000000000000005 /* Config */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Config; sourceTree = "<group>"; };
+		5A20A0000000000000000006 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5A20A0000000000000000001 /* SparkMobile in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5A20A0000000000000000007 = {
+			isa = PBXGroup;
+			children = (
+				5A20A0000000000000000005 /* Config */,
+				5A20A0000000000000000004 /* Spark */,
+				5A20A0000000000000000008 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		5A20A0000000000000000008 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				5A20A0000000000000000003 /* Spark.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		5A20A0000000000000000009 /* Spark */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5A20A000000000000000000A;
+			buildPhases = (
+				5A20A000000000000000000B /* Sources */,
+				5A20A0000000000000000006 /* Frameworks */,
+				5A20A000000000000000000C /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				5A20A0000000000000000004 /* Spark */,
+			);
+			name = Spark;
+			packageProductDependencies = (
+				5A20A0000000000000000002 /* SparkMobile */,
+			);
+			productName = Spark;
+			productReference = 5A20A0000000000000000003 /* Spark.app */;
+			productType = "com.apple.product-type.application";
+		};
+		5A20A000000000000000000D /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 2730;
+			};
+			buildConfigurationList = 5A20A000000000000000000E;
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				"zh-Hans",
+				Base,
+			);
+			mainGroup = 5A20A0000000000000000007;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				5A20A000000000000000000F /* XCLocalSwiftPackageReference "../Shared" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 5A20A0000000000000000008 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				5A20A0000000000000000009 /* Spark */,
+			);
+		};
+		5A20A000000000000000000C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5A20A000000000000000000B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5A20A0000000000000000010 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReferenceAnchor = 5A20A0000000000000000005 /* Config */;
+			baseConfigurationReferenceRelativePath = Spark.xcconfig;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		5A20A0000000000000000011 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReferenceAnchor = 5A20A0000000000000000005 /* Config */;
+			baseConfigurationReferenceRelativePath = Spark.xcconfig;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		5A20A0000000000000000012 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		5A20A0000000000000000013 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		5A20A000000000000000000E = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5A20A0000000000000000010 /* Debug */,
+				5A20A0000000000000000011 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5A20A000000000000000000A = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5A20A0000000000000000012 /* Debug */,
+				5A20A0000000000000000013 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5A20A000000000000000000F /* XCLocalSwiftPackageReference "../Shared" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../Shared;
+		};
+		5A20A0000000000000000002 /* SparkMobile */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SparkMobile;
+		};
+	};
+	rootObject = 5A20A000000000000000000D /* Project object */;
+}

@@ -10,7 +10,7 @@ import signal
 import time
 import subprocess
 import threading
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler
 from . import transport
 
@@ -183,6 +183,7 @@ class Handler(BaseHTTPRequestHandler):
                   "/subscription.css": ("subscription.css", "text/css"),
                   "/markdown.js": ("markdown.js", "text/javascript"),
                   "/reader-text.js": ("reader-text.js", "text/javascript"),
+                  "/pairing.js": ("pairing.js", "text/javascript"),
                   "/investment-analysis.js": ("investment-analysis.js", "text/javascript"),
                   "/investment-reviews.js": ("investment-reviews.js", "text/javascript"),
                   "/investment.js": ("investment.js", "text/javascript"),
@@ -227,6 +228,9 @@ class Handler(BaseHTTPRequestHandler):
             # Reject escaped unpaired surrogates before binding values to SQLite.
             json.dumps(body, ensure_ascii=False, allow_nan=False).encode()
             status, result = 200, self.server.space.call(self.path[4:], auth[7:], body)
+            # A page reached over loopback cannot know the address a phone should use.
+            if self.path == "/v1/pair" and result.get("confirm") and self.server.phone_entry:
+                result.update(self.server.phone_entry())
         except Problem as exc:
             status, result = exc.code, {"error": exc.reason}
             # Research projects name the field or the records behind a refusal.
@@ -250,6 +254,24 @@ def listener(space, port, **options):
     return transport.create(space, Handler, port, **options)
 
 
+@contextmanager
+def phone_listener(space, root, port, local):
+    """Serve the same workspace to phones on the local network, beside the loopback listener."""
+    require(space.mode == "team", 400, "team_only")
+    cert, key, digest = transport.phone_certificate(root)
+    with listener(space, port, host="0.0.0.0", cert=cert, key=key) as server:
+        actual = server.server_address[1]
+        local.phone_entry = server.phone_entry = lambda: dict(at=transport.local_addresses(actual), cert=digest)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield server
+        finally:
+            local.phone_entry = None
+            server.shutdown()
+            thread.join()
+
+
 def main(mode):
     parser = argparse.ArgumentParser()
     parser.add_argument("--state", required=True)
@@ -260,6 +282,8 @@ def main(mode):
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--cert")
     parser.add_argument("--key")
+    parser.add_argument("--phone-port", type=int,
+                        help="Team only: also accept phones on the local network, over HTTPS on this port")
     parser.add_argument("--quota", type=int, default=DEFAULT_QUOTA)
     parser.add_argument("--worker")
     args = parser.parse_args()
@@ -269,7 +293,15 @@ def main(mode):
     with service(args.state, mode, initialize=args.init, execute=execute, quota=args.quota) as session:
         with listener(session.workspace, args.port, host=args.host, cert=args.cert, key=args.key) as server:
             print(mode, server.server_address, flush=True)
-            try:
-                server.serve_forever()
-            except KeyboardInterrupt:
-                pass
+            with ExitStack() as stack:
+                if args.phone_port is not None:
+                    try:
+                        stack.enter_context(phone_listener(session.workspace, args.state, args.phone_port, server))
+                        print("手机入口已打开：", *transport.local_addresses(args.phone_port), flush=True)
+                    except (OSError, Problem, subprocess.SubprocessError) as exc:
+                        # The computer itself can still be used without the phone entry.
+                        print("手机入口没有打开：", getattr(exc, "reason", None) or type(exc).__name__, flush=True)
+                try:
+                    server.serve_forever()
+                except KeyboardInterrupt:
+                    pass

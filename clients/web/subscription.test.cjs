@@ -8,12 +8,15 @@ const { parseHTML } = require("linkedom");
 
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 const code = fs.readFileSync(path.join(__dirname, "subscription.js"), "utf8");
-const research = ["markdown.js", "reader-text.js", "investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
+const research = ["markdown.js", "reader-text.js", "pairing.js", "investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
 
 const execution = actions => ({ location: "team", waitReason: "", actions: ["status", ...actions] });
 const freeTerms = { result: "private", paidModel: false, modelCost: 0, audioUploadBytes: 0 };
 
-function page(snapshot, respond, narrow = false, credential = () => "fixture-only", clock = Date) {
+const ANY_CREDENTIAL = Symbol("any credential");
+
+function page(snapshot, respond, narrow = false, credential = () => "fixture-only", clock = Date, address = "http://127.0.0.1:18761") {
+  const intervals = [];
   const { window, document } = parseHTML(html);
   const $ = id => document.getElementById(id);
   const calls = [], copied = [];
@@ -49,13 +52,14 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
   }
   const fetch = async (url, options) => {
     assert.match(url, /^\/v1\/[a-z_]+$/);
-    assert.equal(options.headers.Authorization, "Bearer " + credential());
+    if (credential() !== ANY_CREDENTIAL) assert.equal(options.headers.Authorization, "Bearer " + credential());
     assert.equal(options.redirect, "error");
     assert.equal(options.credentials, "omit");
     const operation = url.split("/").at(-1);
     const body = JSON.parse(options.body);
     calls.push({ operation, body });
-    let reply = await respond?.(operation, body) ??
+    if (body.next) assert.match(body.next, /^[A-Za-z0-9_-]{43}$/);
+    let reply = await respond?.(operation, body, options) ??
       (operation === "capabilities" ? { subscriptionSources: true } :
         operation === "investment_today" ? { items: [], next: null } : snapshot);
     if (operation === "capabilities" && !reply.status) reply = {
@@ -65,7 +69,7 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
     return { ok: status === 200, status, json: async () => structuredClone(reply.status ? reply.body : reply) };
   };
   vm.runInNewContext(research + ";\n" + code, {
-    window, navigator: { clipboard: { writeText: async text => { copied.push(text); } } }, Date:clock, crypto: require("node:crypto").webcrypto, setInterval: () => 0, setTimeout: callback => { timers.set(++timerId, callback); return timerId; },
+    window, navigator: { clipboard: { writeText: async text => { copied.push(text); } } }, Date:clock, crypto: require("node:crypto").webcrypto, setInterval: (callback, every) => intervals.push({ callback, every }), location: new URL(address), btoa, setTimeout: callback => { timers.set(++timerId, callback); return timerId; },
     clearTimeout: id => timers.delete(id), document, fetch, TextEncoder, TextDecoder, AbortSignal, AbortController, FormData,
     matchMedia: () => ({ matches: narrow }), atob, Blob,
     URL: Object.assign(function (value) { return new URL(value); }, {
@@ -84,6 +88,10 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
     confirmWith: callback => { confirm = callback; },
     flushTimers: async () => {
       for (const [id, callback] of [...timers]) if (timers.delete(id)) callback();
+      await settle();
+    },
+    tick: async every => {
+      for (const timer of intervals) if (timer.every === every) timer.callback();
       await settle();
     },
     focus: () => focus,
@@ -1923,7 +1931,8 @@ test("我的 · 配对码生成、已配对设备解绑与断开清空", async (
   assert.match(app.$("main-list").textContent, /iPhone 17/);
 
   await app.click("device-pair");
-  assert.deepEqual(callsFor(app, "pair"), [{}]);
+  assert.deepEqual(callsFor(app, "pair"), [{ confirm: true }]);
+  assert.equal(app.document.querySelector(".pairing-qr"), null);
   assert.equal(app.$("pairing-code").textContent, "ONE_TIME_PAIR_CODE_12345678901234567890");
 
   await app.click("device-unpair", "dev-1");
@@ -1934,6 +1943,104 @@ test("我的 · 配对码生成、已配对设备解绑与断开清空", async (
   await app.click("profile-disconnect");
   assert.equal(app.$("pairing-code"), null);
   assert.equal(app.$("main-list").textContent, "");
+});
+
+const pairingCaps = {
+  member: "member-123456", role: "member", workspace: "ws-1", service: "team",
+  version: 1, paired: false, subscriptionSources: true, quota: 12, remaining: 10
+};
+const decodeLink = link => JSON.parse(Buffer.from(link.split("?d=")[1], "base64url").toString());
+
+function pairingPage(receipt, caps = pairingCaps, address) {
+  const state = { items: [], requests: [], answer: null };
+  const code = "ONE_TIME_PAIR_CODE_12345678901234567890";
+  const app = page({ ...fixture(), service: caps.service }, (op, body) => {
+    if (op === "capabilities") return caps;
+    if (op === "devices") return { items: state.items, requests: state.requests };
+    if (op === "pair") return { id: "pair-1", pairing: code, expires: 9000000300, confirm: true, ...receipt };
+    if (op === "unpair") return { revoked: true };
+    if (op === "pair_allow" || op === "pair_deny") {
+      if (state.answer) return state.answer;
+      const [request] = state.requests.splice(0);
+      if (op === "pair_allow") state.items.push({ id: request.id, label: request.label, expires: 9002592000 });
+      return { state: op === "pair_allow" ? "allowed" : "denied" };
+    }
+  }, false, undefined, undefined, address);
+  return { app, state, code, open: async () => {
+    await app.connect();
+    await app.click("view", "profile");
+    await app.click("device-pair");
+  } };
+}
+
+test("我的 · 二维码带地址和指纹，手机扫码后核对数字再允许", async () => {
+  const cert = "ab".repeat(32), at = ["https://spark-mac.local:18763", "https://192.168.1.20:18763"];
+  const { app, state, code, open } = pairingPage({ at, cert });
+  await open();
+  assert.ok(app.document.querySelector(".pairing-qr path").getAttribute("d").length > 1000);
+  assert.equal(app.document.querySelector(".pairing-qr").getAttribute("style"), null);
+  // The fingerprint cannot be typed, so neither address nor code is offered for typing.
+  assert.equal(app.$("pairing-code"), null);
+  assert.doesNotMatch(app.$("main-list").textContent, new RegExp(code));
+  await app.click("copy-pairing");
+  assert.deepEqual(decodeLink(app.copied[0]), { spark: 1, service: "team", at, cert, code });
+
+  const seen = callsFor(app, "devices").length;
+  await app.tick(2000);
+  assert.equal(callsFor(app, "devices").length, seen + 1);
+  assert.ok(app.document.querySelector(".pairing-qr"));
+  state.requests = [{ id: "pair-1", label: "<b>我的</b> iPhone", digits: "0421", expires: 9000000300 }];
+  await app.tick(2000);
+  assert.equal(app.document.querySelector(".pairing-qr"), null);
+  assert.equal(app.document.querySelector(".pairing-digits").textContent, "0421");
+  assert.match(app.$("main-list").textContent, /「<b>我的<\/b> iPhone」请求配对/);
+  await app.click("pair-allow", "pair-1");
+  assert.deepEqual(callsFor(app, "pair_allow"), [{ id: "pair-1" }]);
+  assert.match(app.$("feedback").textContent, /已允许/);
+  assert.equal(app.document.querySelector(".pairing-digits"), null);
+  assert.equal(app.document.querySelectorAll(".device-list li").length, 1);
+  // Nothing is waiting any more, so the page stops asking.
+  const settled = callsFor(app, "devices").length;
+  await app.tick(2000);
+  assert.equal(callsFor(app, "devices").length, settled);
+});
+
+test("我的 · 拒绝陌生手机，过期的请求如实提示", async () => {
+  const { app, state, open } = pairingPage({ at: ["https://192.168.1.20:18763"], cert: "ab".repeat(32) });
+  await open();
+  state.requests = [{ id: "pair-1", label: "陌生手机", digits: "7777", expires: 9000000300 }, { id: "x", label: "坏", digits: "<i>", expires: 1 }];
+  await app.tick(2000);
+  assert.equal(app.document.querySelectorAll(".pairing-digits").length, 1);
+  await app.click("pair-deny", "pair-1");
+  assert.deepEqual(callsFor(app, "pair_deny"), [{ id: "pair-1" }]);
+  assert.match(app.$("feedback").textContent, /已拒绝/);
+  assert.equal(app.document.querySelector(".pairing-digits"), null);
+  state.requests = [{ id: "late", label: "手机", digits: "1234", expires: 9000000300 }];
+  await app.click("devices-refresh");
+  state.answer = { status: 404, body: { error: "unknown_device" } };
+  state.requests = [];
+  await app.click("pair-allow", "late");
+  assert.match(app.$("feedback").textContent, /已经过期或已有答复/);
+  assert.equal(app.$("workspace").hidden, false);
+});
+
+test("我的 · Cloud 用本页的 HTTPS 地址，可以手动填写，离开页面移除二维码", async () => {
+  const { app, code, open } = pairingPage({}, { ...pairingCaps, service: "cloud", reading: true }, "https://spark.example.com/");
+  await open();
+  assert.equal(app.$("pairing-code").textContent, code);
+  await app.click("copy-pairing");
+  assert.deepEqual(decodeLink(app.copied[0]), { spark: 1, service: "cloud", at: ["https://spark.example.com"], code });
+  await app.click("view", "shelf");
+  await app.click("view", "profile");
+  assert.equal(app.document.querySelector(".pairing-qr"), null);
+});
+
+test("我的 · 手机连不上时不显示二维码，并撤销刚生成的配对码", async () => {
+  const { app, open } = pairingPage({});
+  await open();
+  assert.equal(app.document.querySelector(".pairing-ticket"), null);
+  assert.deepEqual(callsFor(app, "unpair"), [{ id: "pair-1" }]);
+  assert.match(app.$("feedback").textContent, /手机还连不上这个服务/);
 });
 
 test("今天 · continuity.recent 开启时显示继续阅读并可直接打开，旧服务不请求", async () => {
@@ -3932,6 +4039,40 @@ test("受邀成员在网页兑换邀请，先保存令牌再进入", async () =>
   assert.equal(app.$("workspace").hidden, false);
   assert.equal(app.$("issued-token").textContent, "");
   assert.equal(callsFor(app, "join").length, 2);
+});
+
+test("加入时回复丢失，用预先选好的令牌核对，不浪费邀请码", async () => {
+  let joined = "", offline = true;
+  const app = page(fixture(), (op, body, options) => {
+    const bearer = options.headers.Authorization.slice(7);
+    if (op === "join") {
+      if (joined) return { status: 403, body: { error: "invalid_invitation" } };
+      joined = body.next;
+      return { status: 502, body: {} };
+    }
+    if (op === "capabilities") {
+      if (offline) return { status: 503, body: {} };
+      return bearer === joined ? { service: "team", role: "member", member: "m9", subscriptionSources: true } :
+        { status: 403, body: { error: "access_denied" } };
+    }
+  }, false, () => ANY_CREDENTIAL);
+  const join = async code => { app.$("invitation").value = code; await app.fire(app.$("join"), "submit"); };
+  await join("invite-code");
+  assert.match(app.$("feedback").textContent, /用同一个邀请码再点一次/);
+  assert.equal(app.$("issued").hidden, true);
+  // Refused now, but nobody can say whether the chosen token works, so the page keeps it.
+  await join("invite-code");
+  assert.match(app.$("feedback").textContent, /用同一个邀请码再点一次/);
+  offline = false;
+  await join("invite-code");
+  assert.equal(app.$("issued-token").textContent, joined);
+  assert.equal(new Set(callsFor(app, "join").map(body => body.next)).size, 1);
+  // Someone else's used invitation is still refused.
+  const other = page(fixture(), op => ({ status: 403, body: { error: op === "join" ? "invalid_invitation" : "access_denied" } }),
+    false, () => ANY_CREDENTIAL);
+  other.$("invitation").value = "used-code";
+  await other.fire(other.$("join"), "submit");
+  assert.match(other.$("feedback").textContent, /邀请码无效、已使用或已过期/);
 });
 
 test("访客兑换邀请后也能看到令牌，并说明网页版不支持", async () => {

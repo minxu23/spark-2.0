@@ -1,0 +1,118 @@
+import SparkCore
+import SparkMobile
+import SwiftUI
+
+/// The steps after a code was read: agree, compare the digits, wait for the computer.
+struct PairingView: View {
+    @Environment(MobileSession.self) private var session
+    @State private var label = UIDevice.current.name
+    @State private var remember = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) { content }
+                    .frame(maxWidth: 520, alignment: .leading)
+                    .padding(21)
+                    .frame(maxWidth: .infinity)
+            }
+            .foregroundStyle(Color(.ink))
+            .background(Color(.paper))
+            .navigationTitle("配对")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(closes ? "关闭" : "取消") { session.cancelPairing() }
+                }
+            }
+        }
+        // A swipe must not withdraw a request by accident.
+        .interactiveDismissDisabled(!closes)
+    }
+
+    private var closes: Bool {
+        if case .failed = session.pairing { true } else { false }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch session.pairing {
+        case .confirm(let link):
+            confirmation(link)
+            Button("配对") { session.confirmPairing(label: label, remember: remember) }.buttonStyle(PrimaryButton())
+        case .sending:
+            HStack(spacing: 10) { ProgressView(); Text("正在联系服务…") }
+        case .uncertain(_, let message):
+            Note(text: message)
+            Button("重试") { session.confirmPairing(label: label, remember: remember) }.buttonStyle(PrimaryButton())
+        case .waiting(let status):
+            waiting(status)
+        case .failed(let message):
+            Text("没有完成配对").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text(simplified: message)
+            Button("知道了") { session.cancelPairing() }.buttonStyle(PrimaryButton())
+        case nil:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder private func confirmation(_ link: PairingLink) -> some View {
+        Text("连接 \(link.service.title)？").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 12) {
+            row("地址", link.route.addresses.map { $0.host() ?? "" }.joined(separator: "\n"))
+            row("证书", link.route.certificate == nil ? "由系统核对的公开证书" : "只接受二维码写明的那一张")
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.soft), in: RoundedRectangle(cornerRadius: 8))
+        VStack(alignment: .leading, spacing: 6) {
+            Text("设备名").font(.meta).foregroundStyle(Color(.muted))
+            TextField("设备名", text: $label)
+                .padding(.horizontal, 12).frame(minHeight: 44)
+                .background(Color(.soft), in: RoundedRectangle(cornerRadius: 14))
+            Text("电脑上会显示这个名字。").font(.meta).foregroundStyle(Color(.muted))
+        }
+        Toggle(isOn: $remember) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("在这台设备上保持连接")
+                Text("凭据存入这台设备的钥匙串，30 天内有效。不打开时，退出 App 后需要重新配对。")
+                    .font(.meta).foregroundStyle(Color(.muted))
+            }
+        }
+        .tint(Color(.control))
+        if let current = session.connection {
+            Note(text: "配对成功后，会断开现在的 \(current.service.title)。")
+        }
+    }
+
+    private func row(_ name: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name).font(.meta).foregroundStyle(Color(.muted))
+            Text(value)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private func waiting(_ status: PairingStatus) -> some View {
+        Text("核对数字").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+        Text(verbatim: status.digits ?? "")
+            .font(.system(size: 56, weight: .bold, design: .monospaced))
+            .frame(maxWidth: .infinity).padding(.vertical, 12)
+            .background(Color(.soft), in: RoundedRectangle(cornerRadius: 14))
+            .accessibilityLabel((status.digits ?? "").map(String.init).joined(separator: " "))
+        Text("到电脑上确认显示的数字和这里一致，再点「允许」。数字不同就点「拒绝」。")
+        HStack(spacing: 10) {
+            ProgressView()
+            Text("\(Date(timeIntervalSince1970: Double(status.expires)).formatted(date: .omitted, time: .shortened)) 前有效")
+                .foregroundStyle(Color(.muted))
+        }
+    }
+}
+
+extension ServiceMode {
+    var title: String {
+        switch self {
+        case .team: "Spark Team"
+        case .cloud: "Spark Cloud"
+        }
+    }
+}

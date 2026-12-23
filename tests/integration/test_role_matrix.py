@@ -170,7 +170,7 @@ class RoleMatrix:
         for primary, device, key in ((self.owner, self.owner_device, self.owner_device_id),
                                      (self.member, self.member_device, self.member_device_id)):
             self.assertEqual(primary("unpair", id=key), {"revoked": True})
-            self.assertEqual(primary("devices"), {"items": []})
+            self.assertEqual(primary("devices"), {"items": [], "requests": []})
             self.reject(device, "capabilities", 403, "access_denied")
             self.reject(device, "jobs", 403, "access_denied")
 
