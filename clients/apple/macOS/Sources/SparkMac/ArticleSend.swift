@@ -39,6 +39,8 @@ struct ArticleSendBar: View {
     let files: [ArticleFile]
     @State private var anchor = PickerAnchor()
     @State private var direct: DirectShare?
+    /// Offered after an app reported a problem. The clipboard changes only when the person asks for it.
+    @State private var offer: (() -> Void)?
     @State private var working = false
     @State private var message = ""
 
@@ -62,6 +64,7 @@ struct ArticleSendBar: View {
             Text(message.isEmpty ? "以 PDF 发送，含图片，不含划线和批注。" + (files.isEmpty ? "" : "另带 \(files.count) 个文件。") : message)
                 .font(.callout).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("article.send.message")
+            if let offer { Button("改为拷贝", action: offer).publicSceneIdentifier("article.send.paste", label: "改为拷贝") }
         }
     }
 
@@ -78,8 +81,13 @@ struct ArticleSendBar: View {
         ForEach(installed, id: \.name) { app in
             Button(app.name) {
                 run { items in
-                    if let share = app.share, let service = DirectShare(share, items: items, window: anchor.view.window, failed: {
-                        paste(items, into: app.name, at: app.url, lead: "\(app.name)的分享窗口没有打开。")
+                    if let share = app.share, let service = DirectShare(share, items: items, window: anchor.view.window, ended: { ended, failed in
+                        // A later attempt may have replaced this one.
+                        guard direct === ended else { return }
+                        direct = nil
+                        guard failed else { return }
+                        message = "\(app.name)没有完成分享。如果不是你取消的，可以改为拷贝后粘贴。"
+                        offer = { paste(items, into: app.name, at: app.url) }
                     }) {
                         direct = service
                         service.perform()
@@ -113,23 +121,27 @@ struct ArticleSendBar: View {
     }
 
     /// Used when an app offers no window of its own for choosing a contact.
-    private func paste(_ items: [URL], into name: String, at app: URL, lead: String = "") {
+    private func paste(_ items: [URL], into name: String, at app: URL) {
+        offer = nil
         NSPasteboard.general.clearContents()
         guard NSPasteboard.general.writeObjects(items.map { $0 as NSURL }) else {
-            message = lead + "没有拷贝成功，请重试。"
+            message = "没有拷贝成功，请重试。"
             return
         }
-        message = lead + "已拷贝。在\(name)里打开聊天，按 ⌘V 粘贴，再由你发送。"
+        message = "已拷贝。在\(name)里打开聊天，按 ⌘V 粘贴，再由你发送。"
         NSWorkspace.shared.openApplication(at: app, configuration: .init()) { _, _ in }
     }
 
     private func run(_ action: @escaping @MainActor ([URL]) async -> Void) {
         working = true
         message = ""
+        offer = nil
         Task {
             defer { working = false }
             do {
                 let pdf = try await ArticlePDF.make(article, library: library)
+                // The page may have been closed in the meantime.
+                guard anchor.view.window != nil else { return }
                 await action([pdf] + files.map(\.url))
             } catch { message = "没有生成 PDF，请重试。" }
         }
@@ -142,15 +154,15 @@ final class DirectShare: NSObject, NSSharingServiceDelegate {
     private let service: NSSharingService
     private let items: [URL]
     private weak var window: NSWindow?
-    private let failed: () -> Void
+    private let ended: (_ share: DirectShare, _ failed: Bool) -> Void
 
     /// Nil when the extension is missing, switched off in System Settings or does not take these files.
-    init?(_ name: String, items: [URL], window: NSWindow?, failed: @escaping () -> Void) {
+    init?(_ name: String, items: [URL], window: NSWindow?, ended: @escaping (_ share: DirectShare, _ failed: Bool) -> Void) {
         guard let service = NSSharingService(named: .init(name)), service.canPerform(withItems: items) else { return nil }
         self.service = service
         self.items = items
         self.window = window
-        self.failed = failed
+        self.ended = ended
         super.init()
         service.delegate = self
     }
@@ -161,13 +173,14 @@ final class DirectShare: NSObject, NSSharingServiceDelegate {
                         sharingContentScope: UnsafeMutablePointer<NSSharingService.SharingContentScope>) -> NSWindow? { window }
 
     func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: any Error) {
-        guard !Self.isCancellation(error) else { return }
-        failed()
+        ended(self, !Self.isCancellation(error))
     }
+
+    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) { ended(self, false) }
 
     /// Closing the window is a choice, not a failure.
     nonisolated static func isCancellation(_ error: any Error) -> Bool {
-        (error as? CocoaError)?.code == .userCancelled
+        (error as? CocoaError)?.code == .userCancelled || (error as NSError).domain == NSOSStatusErrorDomain && (error as NSError).code == userCanceledErr
     }
 }
 

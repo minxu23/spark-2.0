@@ -189,7 +189,8 @@ struct ArticleShareTests {
     }
 
     @Test func missingShareExtensionFallsBackAndCancellingDoesNot() {
-        #expect(DirectShare("invalid.fixture.share", items: [URL(fileURLWithPath: "/tmp/a.pdf")], window: nil, failed: {}) == nil)
+        #expect(DirectShare("invalid.fixture.share", items: [URL(fileURLWithPath: "/tmp/a.pdf")], window: nil, ended: { _, _ in }) == nil)
+        #expect(DirectShare.isCancellation(NSError(domain: NSOSStatusErrorDomain, code: -128)))
         #expect(DirectShare.isCancellation(CocoaError(.userCancelled)))
         #expect(!DirectShare.isCancellation(CocoaError(.fileNoSuchFile)))
     }
