@@ -926,10 +926,10 @@ private struct InvestmentReports: View {
         let main = decisions.filter { ["diary", "resolution"].contains($0.text("kind")) }.reversed()
         let blockers = project.blocking
         VStack(alignment: .leading, spacing: 0) {
-            InvestmentHeading(project.info.enterprise ? "决议" : "投资日记") {
+            InvestmentHeading(project.info.enterprise ? "决议" : "研究日记") {
                 if context.editable {
                     if project.info.enterprise { Button("录入决议…") { context.form("decision", preset: ["kind": "resolution", "action": .null, "conclusion": "deferred"], title: "录入决议") } }
-                    else { Button("写日记…") { context.form("decision", title: "写投资日记") } }
+                    else { Button("写日记…") { context.form("decision", title: "写研究日记") } }
                 }
             }
             if project.info.enterprise && !blockers.isEmpty {

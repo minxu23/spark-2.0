@@ -324,7 +324,7 @@ globalThis.createInvestmentReviews = page => {
       } while (after);
       found.sort((a, b) => b.record.at - a.record.at);
       const day = item => new Intl.DateTimeFormat("en-CA", { timeZone: item.project.timezone }).format(new Date(item.record.at * 1000));
-      page.modal("跨项目复盘", `<p class="muted">决策后来的结果，以及预算和实际的偏差，按原因归在一起。持仓和组合风险只在 Mac 上提供，数据不离开那台电脑。</p>
+      page.modal("跨项目复盘", `<p class="muted">决策后来的结果，以及预算和实际的偏差，按原因归在一起。证券持仓只在 Mac 上填写和查看，数据不离开那台电脑。</p>
         ${[...Object.keys(words.cause), undefined].map(cause => {
           const items = found.filter(item => item.record.data.cause === cause);
           return items.length ? `<h3>${esc(cause ? word("cause", cause) : "没有写明原因")}　${items.length}</h3>${items.map(item => `<article class="inv-item">

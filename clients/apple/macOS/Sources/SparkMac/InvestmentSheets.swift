@@ -271,7 +271,7 @@ private struct InvestmentReviewSheet: View {
                     Picker("处理方式", selection: $target) {
                         if signal.text("result") == "ready" { Text("确认条件已满足").tag(Self.met) }
                         ForEach(theses) { Text("复核判断：" + $0.text("statement")).tag($0.id) }
-                        if !entry.project.info.enterprise { Text("只写一条投资日记").tag(Self.diary) }
+                        if !entry.project.info.enterprise { Text("只写一条研究日记").tag(Self.diary) }
                     }.secondaryPicker().labelsHidden()
                 }
                 if let thesis = bases[target] {
@@ -484,7 +484,7 @@ struct InvestmentInfoForm: View {
                         Picker("保存在", selection: $place) { ForEach(places) { Text($0.name).tag($0.id) } }.secondaryPicker().labelsHidden().fixedSize()
                     }
                 } else if let only = places.first, !only.id.isEmpty { Text("保存在 " + only.name).foregroundStyle(Theme.muted) }
-                Text(kind == "enterprise" ? "比较几个方案，最后录入决议。" : "只供自己研究，写投资日记。").font(.caption).foregroundStyle(Theme.muted)
+                Text(kind == "enterprise" ? "比较几个方案，最后录入决议。" : "只供自己研究，写研究日记。").font(.caption).foregroundStyle(Theme.muted)
                 Text(note(places.first { $0.id == place })).font(.caption).foregroundStyle(Theme.muted)
                 if kind == "enterprise" { Text("会自动加入一条「维持现状或暂缓」的方案，用来和其他方案对照。").font(.caption).foregroundStyle(Theme.muted) }
             }

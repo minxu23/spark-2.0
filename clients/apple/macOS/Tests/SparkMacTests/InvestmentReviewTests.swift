@@ -255,13 +255,17 @@ struct InvestmentReviewTests {
         await workspace.research.load()
         await workspace.research.loadPortfolio()
         let prefs = ReaderPreferences(defaults: nil, selection: .app)
+        try await workspace.research.save(.init())
+        workspace.open(project: InvestmentPortfolioPage.route, fresh: true)
+        try await ShelfTests().capture(WorkspaceView(workspace: workspace).environment(prefs), CGSize(width: 1260, height: 900), folder, "项目总览-没有持仓", dark: false)
+        try await workspace.research.save(portfolio)
         for dark in [false, true] {
             let tail = dark ? "-深色" : ""
             workspace.research.tabs[f.id] = .review
             workspace.open(project: f.id, fresh: true)
             try await ShelfTests().capture(WorkspaceView(workspace: workspace).environment(prefs), CGSize(width: 1260, height: 1300), folder, "评审" + tail, dark: dark)
             workspace.open(project: InvestmentPortfolioPage.route, fresh: true)
-            try await ShelfTests().capture(WorkspaceView(workspace: workspace).environment(prefs), CGSize(width: 1260, height: 1300), folder, "组合与复盘" + tail, dark: dark)
+            try await ShelfTests().capture(WorkspaceView(workspace: workspace).environment(prefs), CGSize(width: 1260, height: 1300), folder, "项目总览" + tail, dark: dark)
             let entry = try #require(workspace.research.entry(f.id)), project = entry.project, round = try #require(project.record("round", "r2"))
             try await ShelfTests().capture(InvestmentMemoBody(entry: entry, memo: #require(project.record("memo", "b1"))).padding(24).background(Theme.paper).environment(prefs),
                                            CGSize(width: 800, height: 1700), folder, "投委会材料-全文" + tail, dark: dark)

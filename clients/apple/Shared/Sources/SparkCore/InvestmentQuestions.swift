@@ -30,7 +30,7 @@ public enum InvestmentQuestions {
     {
       "version": 1,
       "topics": [
-        {"name": "公司研究", "aim": "这家公司值得长期持有吗？什么证据会改变结论？", "questions": [
+        {"name": "公司研究", "aim": "这家公司靠什么取胜？什么证据会改变结论？", "questions": [
           {"question": "公司靠什么赚钱？各项业务占收入和利润多少？", "evidence": "年报的分部数据和业务说明", "core": true},
           {"question": "收入增长来自销量、价格还是份额？能持续多久？", "evidence": "近三到五年的量价数据，与同行对比", "core": true},
           {"question": "比对手强在哪里？从哪些数字能看出来？", "evidence": "份额、毛利率和客户留存，与两三家同行对比", "core": true},

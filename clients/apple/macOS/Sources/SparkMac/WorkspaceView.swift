@@ -548,7 +548,7 @@ struct WorkspaceView: View {
 
                     InvestmentSidebar(workspace: workspace, heading: {
                         sidebarHeading("研究项目")
-                        navigation("组合与复盘", systemImage: "chart.pie", selected: workspace.route.project == InvestmentPortfolioPage.route) {
+                        navigation("项目总览", systemImage: "rectangle.stack", selected: workspace.route.project == InvestmentPortfolioPage.route) {
                             workspace.open(project: InvestmentPortfolioPage.route, fresh: true)
                         }
                     }) { entry in
