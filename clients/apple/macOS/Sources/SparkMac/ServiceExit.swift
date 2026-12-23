@@ -79,18 +79,63 @@ import SwiftUI
     }
 }
 
-/// Closing a window drops its workspace. Quitting and switching the library ask on their own.
-private struct AsksBeforeClosing: ViewModifier {
+/// Closing a window drops its workspace, so this asks first. SwiftUI's own dismissal dialog would also take over
+/// quitting and skip `applicationShouldTerminate`, therefore the window's delegate is wrapped instead.
+@MainActor final class WindowCloseGuard: NSObject, NSWindowDelegate {
+    /// Everything but the question goes on to the delegate SwiftUI had set.
+    nonisolated(unsafe) private weak var original: NSWindowDelegate?
+    var unsent: () -> [String] = { [] }
+    var confirmLoss: ([String]) -> Bool = ServiceExit.confirmLoss
+
+    func install(on window: NSWindow) {
+        guard window.delegate !== self else { return }
+        original = window.delegate
+        window.delegate = self
+    }
+
+    func remove(from window: NSWindow) {
+        if window.delegate === self { window.delegate = original }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        let losing = unsent()
+        guard losing.isEmpty || confirmLoss(losing) else { return false }
+        return original?.windowShouldClose?(sender) ?? true
+    }
+
+    nonisolated override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || original?.responds(to: selector) == true
+    }
+
+    nonisolated override func forwardingTarget(for selector: Selector!) -> Any? { original }
+}
+
+private struct AsksBeforeClosing: NSViewRepresentable {
     let workspace: Workspace
 
-    func body(content: Content) -> some View {
-        let unsent = workspace.unsent()
-        content.dismissalConfirmationDialog("有内容还没有保存或送出", shouldPresent: !unsent.isEmpty) {
-            Button("放弃并关闭", role: .destructive) {}
-            Button("返回处理", role: .cancel) {}
-        } message: {
-            Text(unsent.joined(separator: "\n") + "\n\n这些内容只在内存里，关闭窗口后会丢失。")
+    final class Anchor: NSView {
+        let closing = WindowCloseGuard()
+
+        override func viewWillMove(toWindow next: NSWindow?) {
+            if let window, window !== next { closing.remove(from: window) }
         }
+
+        override func viewDidMoveToWindow() {
+            guard let window else { return }
+            closing.install(on: window)
+            // SwiftUI may set its own delegate right after the content was placed.
+            Task { [weak self] in
+                guard let self, let window = self.window else { return }
+                closing.install(on: window)
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+
+    func updateNSView(_ view: Anchor, context: Context) {
+        view.closing.unsent = { [workspace] in workspace.unsent() }
+        if let window = view.window { view.closing.install(on: window) }
     }
 }
 
@@ -107,7 +152,10 @@ private struct KeepsUnsaved: ViewModifier {
 }
 
 extension View {
-    func asksBeforeClosing(_ workspace: Workspace) -> some View { modifier(AsksBeforeClosing(workspace: workspace)) }
+    /// Closing the window asks first while its workspace holds something that was not saved.
+    func asksBeforeClosing(_ workspace: Workspace) -> some View {
+        background(AsksBeforeClosing(workspace: workspace).accessibilityHidden(true))
+    }
 
     /// Quitting asks first while this page holds something that was not saved.
     func keepsUnsaved(_ name: String, when edited: Bool) -> some View {

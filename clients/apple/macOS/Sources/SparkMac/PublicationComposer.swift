@@ -269,22 +269,17 @@ final class PublicationComposer {
 }
 
 /// One unpublished post for each connection, kept until it is published, discarded or disconnected.
-@MainActor @Observable
+@MainActor
 final class PublicationDrafts {
-    @ObservationIgnored private var composers: [UUID: PublicationComposer] = [:]
-    /// Tells a page that counts the drafts about a new composer. Views ask for one while they are drawn, so this comes later.
-    private var turn = 0
-
+    private var composers: [UUID: PublicationComposer] = [:]
     func unpublished(_ session: UUID?) -> Int {
-        _ = turn
-        return composers.filter { (session == nil || $0.key == session) && $0.value.hasDraft }.count
+        composers.filter { (session == nil || $0.key == session) && $0.value.hasDraft }.count
     }
 
     func composer(for link: ServiceLink) -> PublicationComposer {
         if let composer = composers[link.connectionSession] { return composer }
         let composer = PublicationComposer()
         composers[link.connectionSession] = composer
-        Task { turn += 1 }
         return composer
     }
 

@@ -72,23 +72,29 @@ import Testing
         #expect(asking.asked == 3 && !composer.hasDraft && old.unsent().isEmpty)
     }
 
-    /// The question before a window closes is drawn ahead of time, so it has to hear of every new draft.
-    @Test func aNewDraftIsNoticedByThePageThatCounts() async throws {
-        let workspace = Workspace(), cloud = try link()
-        workspace.services = [cloud]
-        @MainActor final class Seen { var changes = 0 }
-        let seen = Seen()
-        @MainActor func watch() {
-            withObservationTracking { _ = workspace.unsent() } onChange: {
-                MainActor.assumeIsolated { seen.changes += 1 }
-            }
+    @Test func closingAWindowAsksAndKeepsItsDelegate() {
+        final class Original: NSObject, NSWindowDelegate {
+            var resized = 0
+            func windowDidResize(_ notification: Notification) { resized += 1 }
         }
-        watch()
-        let composer = workspace.publicDrafts.composer(for: cloud)
-        try await wait { seen.changes == 1 }
-        watch()
-        composer.annotate(PublicationDraft(kind: .annotation, title: "标题", text: "想法", url: "", anchor: nil))
-        #expect(seen.changes == 2 && workspace.unsent().count == 1)
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled, .closable], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let original = Original(), closing = WindowCloseGuard()
+        window.delegate = original
+        closing.install(on: window)
+        closing.install(on: window)
+        var unsent = [String](), asked = 0, answer = false
+        closing.unsent = { unsent }
+        closing.confirmLoss = { _ in asked += 1; return answer }
+        #expect(window.delegate === closing && closing.windowShouldClose(window) && asked == 0)
+        unsent = ["1 条草稿"]
+        #expect(!closing.windowShouldClose(window) && asked == 1)
+        answer = true
+        #expect(closing.windowShouldClose(window) && asked == 2)
+        window.delegate?.windowDidResize?(Notification(name: NSWindow.didResizeNotification, object: window))
+        #expect(original.resized == 1)
+        closing.remove(from: window)
+        #expect(window.delegate === original)
     }
 
     @Test func theNextEditExpectsWhatTheFileHolds() throws {
