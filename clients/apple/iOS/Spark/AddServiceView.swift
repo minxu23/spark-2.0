@@ -97,6 +97,8 @@ private struct ManualEntryView: View {
                     .keyboardType(.URL).textContentType(.URL)
                     .accessibilityLabel("服务地址")
                 TextField("配对码", text: $code).font(.body.monospaced())
+                    // A Chinese keyboard would take the letters for pinyin.
+                    .keyboardType(.asciiCapable)
             } footer: {
                 Text("只适用于有公开证书的服务。电脑上的 Spark Team 使用自己的证书，手动填写时无法核对，请扫码或粘贴配对信息。")
             }
