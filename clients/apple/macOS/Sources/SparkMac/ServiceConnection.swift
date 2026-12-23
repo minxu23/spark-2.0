@@ -221,7 +221,7 @@ struct ServiceConnection: Sendable {
     let endpoint: URL
     private let token: String
     typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
-    private let transport: Transport
+    let transport: Transport
 
     init(address: String, token: String, transport: @escaping Transport = ServiceConnection.transmit) throws {
         guard let parts = URLComponents(string:address), let host = parts.host, !host.isEmpty,

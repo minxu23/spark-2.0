@@ -40,7 +40,8 @@ const localTerms = terms => terms?.paidModel === false && terms.modelCost === 0 
 
 const formalSourceCount = () => inbox.sources.filter(source => !source.id.startsWith("single-")).length;
 
-let pairedDevices = { items: [], loading: false, error: "" };
+const noDevices = { items: [], requests: [], loading: false, error: "" };
+let pairedDevices = noDevices;
 let pairingTicket = null;
 let recentReading = { items: [], loading: false, error: "" };
 const hasMainMemberIdentity = caps => caps?.version === 1 && caps.paired === false &&
@@ -50,19 +51,47 @@ const hasContinuity = feature => capabilities?.reading === true && hasMainMember
   capabilities.continuity?.version === 1 && capabilities.continuity[feature] === true;
 const canUseRecentContinuity = () => hasContinuity("recent");
 
-function renderDevicesSection() {
-  let ticketHTML = "";
-  if (pairingTicket) {
-    ticketHTML = `<div class="pairing-ticket" role="status">
-      <p><strong>一次性配对码</strong>（有效期至 ${esc(date(pairingTicket.expires))}）</p>
-      <p><code id="pairing-code">${esc(pairingTicket.pairing)}</code></p>
+// A ticket either carries a link to scan, or, from a service that predates it, only the code.
+function renderPairingTicket(ticket) {
+  const until = `有效期至 ${esc(date(ticket.expires))}`;
+  if (!ticket.link) return `<div class="pairing-ticket" role="status">
+      <p><strong>一次性配对码</strong>（${until}）</p>
+      <p><code id="pairing-code">${esc(ticket.pairing)}</code></p>
       <p class="muted">5 分钟内一次有效，关闭或断开后清空，请勿转发或截图留存。</p>
       <div class="actions">
         ${button("复制配对码", "copy-pairing")}
         ${button("隐藏配对码", "clear-pairing")}
       </div>
     </div>`;
-  }
+  // The fingerprint cannot be checked by hand, so typing is offered only for a public certificate.
+  const manual = ticket.cert ? "" : `<details><summary>手动填写</summary>
+        <p>服务地址 <code>${esc(ticket.at[0])}</code></p>
+        <p>配对码 <code id="pairing-code">${esc(ticket.pairing)}</code></p>
+      </details>`;
+  return `<div class="pairing-ticket" role="status">
+      <p><strong>用手机扫码配对</strong>（${until}）</p>
+      ${globalThis.sparkPairing.svg(ticket.link, "配对二维码")}
+      <p>先在手机上安装 Spark，再用 Spark 里的扫码或系统相机扫描。${ticket.cert ? "手机要和这台电脑在同一个局域网。" : ""}</p>
+      <p class="muted">只能用一次。手机扫码后，要回到这里核对数字并允许。请勿转发或截图留存。</p>
+      <div class="actions">
+        ${button("复制配对信息", "copy-pairing")}
+        ${button("隐藏二维码", "clear-pairing")}
+      </div>
+      ${manual}
+    </div>`;
+}
+
+function renderDevicesSection() {
+  const ticketHTML = pairingTicket ? renderPairingTicket(pairingTicket) : "";
+  const requestHTML = pairedDevices.requests.map(request => `<div class="pairing-ticket" role="status">
+      <p><strong>「${esc(request.label)}」请求配对</strong></p>
+      <p>核对数字 <strong class="pairing-digits">${esc(request.digits)}</strong></p>
+      <p class="muted">和手机上显示的数字一致才点「允许」。数字不同，或不是你的手机，请点「拒绝」。${esc(date(request.expires))} 前有效。</p>
+      <div class="actions">
+        ${button("允许", "pair-allow", request.id, "primary")}
+        ${button("拒绝", "pair-deny", request.id)}
+      </div>
+    </div>`).join("");
   let listHTML = '<p class="muted">尚未配对移动设备。</p>';
   if (pairedDevices.loading) {
     listHTML = '<p class="muted" role="status">正在读取已配对设备…</p>';
@@ -80,6 +109,7 @@ function renderDevicesSection() {
       ${button("生成配对码", "device-pair")}
       ${button("刷新设备", "devices-refresh")}
     </div>
+    ${requestHTML}
     ${ticketHTML}
     ${listHTML}
   </section>`;
@@ -270,8 +300,9 @@ function disconnect(message = "", error = false) {
   jobs = null;
   canBatch = canSchedule = canProcessEpisodes = false;
   pendingBatch = pendingSchedule = null;
-  pairedDevices = { items: [], loading: false, error: "" };
+  pairedDevices = noDevices;
   pairingTicket = null;
+  joining = null;
   recentReading = { items: [], loading: false, error: "" };
   jobSelection.clear();
   research?.reset();
@@ -2726,48 +2757,112 @@ function modal(title, body, actions = button("关闭", "close")) {
   else dialog.querySelector("button, input, select")?.focus();
 }
 
+function deviceList(response) {
+  const usable = item => item && typeof item.id === "string" && item.id &&
+    typeof item.label === "string" && item.label && Number.isInteger(item.expires);
+  const list = name => Array.isArray(response?.[name]) ? response[name].filter(usable) : [];
+  return {
+    items: list("items"),
+    requests: list("requests").filter(item => /^[0-9]{4}$/.test(item.digits)),
+    loading: false,
+    error: ""
+  };
+}
+
 async function loadDevices() {
   if (!hasMainMemberIdentity(capabilities)) {
-    pairedDevices = { items: [], loading: false, error: "" };
+    pairedDevices = noDevices;
     pairingTicket = null;
     return;
   }
   const active = session;
-  pairedDevices = { items: [], loading: true, error: "" };
+  pairedDevices = { ...noDevices, loading: true };
   try {
     const response = await post("devices");
     if (active !== session) return;
-    const raw = Array.isArray(response?.items) ? response.items : [];
-    pairedDevices = {
-      items: raw.filter(item =>
-        item && typeof item.id === "string" && item.id &&
-        typeof item.label === "string" && item.label &&
-        Number.isInteger(item.expires)
-      ),
-      loading: false,
-      error: ""
-    };
+    pairedDevices = deviceList(response);
+    settleTicket();
   } catch (error) {
     if (active !== session) return;
     if (error.status === 401) return disconnect("会话已失效，请重新连接。", true);
-    pairedDevices = { items: [], loading: false, error: errorText(error) };
+    pairedDevices = { ...noDevices, error: errorText(error) };
   }
 }
+
+// A code is used up as soon as a phone answers it, so the picture goes away with it.
+function settleTicket() {
+  if (!pairingTicket) return;
+  const answered = [...pairedDevices.requests, ...pairedDevices.items].some(item => item.id === pairingTicket.id);
+  if (answered || pairingTicket.expires * 1000 <= Date.now()) pairingTicket = null;
+}
+
+// While a code or a request is on screen, look for the phone's answer. Draw again only when something changed.
+let pairingWatch = false;
+async function watchPairing() {
+  if (pairingWatch || busy || view !== "profile" || (!pairingTicket && !pairedDevices.requests.length)) return;
+  const active = session, before = JSON.stringify([pairedDevices, pairingTicket?.id]);
+  pairingWatch = true;
+  try {
+    const response = await post("devices");
+    if (active !== session || busy || view !== "profile") return;
+    pairedDevices = deviceList(response);
+    settleTicket();
+    if (JSON.stringify([pairedDevices, pairingTicket?.id]) !== before) render();
+  } catch (error) {
+    // The regular access check decides whether the session ended.
+    if (active === session && pairingTicket && pairingTicket.expires * 1000 <= Date.now()) {
+      pairingTicket = null;
+      if (view === "profile") render();
+    }
+  } finally {
+    pairingWatch = false;
+  }
+}
+setInterval(watchPairing, 2000);
 
 async function issuePairing() {
   if (!hasMainMemberIdentity(capabilities)) return;
   const active = session;
   await run(async () => {
     if (!adoptCapabilities(await post("capabilities")) || !hasMainMemberIdentity(capabilities)) return;
-    const receipt = await post("pair");
+    const receipt = await post("pair", { confirm: true });
     if (active !== session) return;
-    if (typeof receipt?.id === "string" && typeof receipt?.pairing === "string" && Number.isInteger(receipt?.expires)) {
-      pairingTicket = { id: receipt.id, pairing: receipt.pairing, expires: receipt.expires };
-      notify("已生成一次性配对码，5 分钟内有效。");
-    } else {
-      notify("配对码响应格式不完整。", true);
+    pairingTicket = null;
+    if (typeof receipt?.id !== "string" || typeof receipt?.pairing !== "string" || !Number.isInteger(receipt?.expires)) {
+      return notify("配对码响应格式不完整。", true);
     }
-    if (view === "profile") render();
+    const ticket = { id: receipt.id, pairing: receipt.pairing, expires: receipt.expires };
+    if (receipt.confirm === true) {
+      const maker = globalThis.sparkPairing;
+      ticket.at = maker?.addresses(receipt, location) ?? [];
+      if (!ticket.at.length) {
+        await post("unpair", { id: receipt.id });
+        return notify(capabilities.service === "team" ? "手机还连不上这个服务。请退出并重新打开「Spark Team」，在询问是否允许手机连接时输入 y，再回来配对。" :
+          "手机连不上当前地址。请用服务的 HTTPS 地址打开本页，再回来配对。", true);
+      }
+      ticket.cert = typeof receipt.cert === "string" ? receipt.cert : "";
+      ticket.link = maker.link(ticket, capabilities.service, ticket.at);
+    }
+    pairingTicket = ticket;
+    notify(ticket.link ? "已生成二维码，5 分钟内有效。" : "已生成一次性配对码，5 分钟内有效。");
+  });
+}
+
+async function answerPairing(id, allow) {
+  if (!hasMainMemberIdentity(capabilities)) return;
+  const active = session;
+  await run(async () => {
+    if (!adoptCapabilities(await post("capabilities")) || !hasMainMemberIdentity(capabilities)) return;
+    let message = allow ? "已允许，手机现在可以阅读。" : "已拒绝，那台手机读不到任何资料。如果你的手机提示配对码已被使用，请重新生成。";
+    try {
+      await post(allow ? "pair_allow" : "pair_deny", { id });
+    } catch (error) {
+      if (![404, 409].includes(error.status)) throw error;
+      message = "这个请求已经过期或已有答复，请核对设备列表。";
+    }
+    if (active !== session) return;
+    await loadDevices();
+    notify(message);
   });
 }
 
@@ -2814,6 +2909,7 @@ function setView(next) {
     reviewTicket++;
     resetFilters();
     shelfPage = null;
+    pairingTicket = null;
     $("shelf-query").value = "";
   }
   view = next;
@@ -3254,7 +3350,7 @@ function adoptCapabilities(caps) {
   const hadRecent = canUseRecentContinuity();
   capabilities = caps;
   if (!hasMainMemberIdentity(caps)) {
-    pairedDevices = { items: [], loading: false, error: "" };
+    pairedDevices = noDevices;
     pairingTicket = null;
   }
   if (reading?.personal && !canSyncPersonal()) {
@@ -3359,6 +3455,12 @@ function showIssued(value, guest = false) {
   if (value) $("issued-title").focus();
 }
 
+let joining = null;
+function newCredential() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
 $("join").addEventListener("submit", async event => {
   event.preventDefault();
   const invitation = $("invitation").value.trim();
@@ -3367,11 +3469,25 @@ $("join").addEventListener("submit", async event => {
   busy = true;
   lock(true);
   notify();
+  // Trying the same invitation again reuses the token, in case the first try did get through.
+  const again = joining?.invitation === invitation;
+  if (!again) joining = { invitation, token: newCredential() };
+  const chosen = joining.token;
   try {
     token = invitation;
-    const receipt = await post("join");
+    const receipt = await post("join", { next: chosen }).catch(async error => {
+      if (active !== session || !(connectionFailure(error) || (again && [403, 409].includes(error.status)))) throw error;
+      // A reply was lost. If the service had already let this person in, the chosen token works.
+      token = chosen;
+      // Without an answer to this question either, the outcome stays unknown and the token is kept.
+      const known = await post("capabilities").catch(failure => { throw connectionFailure(failure) ? failure : error; });
+      if (typeof known?.member !== "string") throw error;
+      return { token: chosen };
+    });
+    // An older service ignores the chosen token and names its own.
     if (typeof receipt.token !== "string" || !receipt.token) throw new APIError(502, "加入回执格式不匹配");
     $("invitation").value = "";
+    joining = null;
     token = receipt.token;
     showIssued(receipt.token);
     // The invitation does not tell the role. The new token works even if this question fails.
@@ -3380,7 +3496,7 @@ $("join").addEventListener("submit", async event => {
   } catch (error) {
     if (active !== session) return;
     notify(error.status === 403 ? "邀请码无效、已使用或已过期，请让所有者重新邀请。用于恢复原账号的恢复码请在 Mac 客户端使用。" :
-      connectionFailure(error) ? "没有收到服务的答复，邀请码可能已经用掉。请重试一次，若提示无效，请让所有者重新邀请。" : errorText(error), true);
+      connectionFailure(error) ? "没有收到服务的答复。请不要关闭或刷新本页，连接恢复后用同一个邀请码再点一次「加入」。" : errorText(error), true);
   } finally {
     if (active === session) {
       token = "";
@@ -3729,6 +3845,9 @@ document.addEventListener("click", event => {
       issuePairing(); return;
     case "devices-refresh":
       run(async () => { await loadDevices(); if (view === "profile") render(); }); return;
+    case "pair-allow":
+    case "pair-deny":
+      if (value) answerPairing(value, action === "pair-allow"); return;
     case "device-unpair":
       if (value) revokeDevice(value); return;
     case "clear-pairing":
@@ -3737,11 +3856,12 @@ document.addEventListener("click", event => {
       if (pairingTicket?.pairing) {
         const clipboard = globalThis.navigator?.clipboard;
         if (clipboard?.writeText) {
-          clipboard.writeText(pairingTicket.pairing)
-            .then(() => notify("已复制一次性配对码。"))
-            .catch(() => notify("无法自动复制，请手动选择配对码。", true));
+          const link = pairingTicket.link;
+          clipboard.writeText(link || pairingTicket.pairing)
+            .then(() => notify(link ? "已复制配对信息，请在手机的 Spark 里粘贴。" : "已复制一次性配对码。"))
+            .catch(() => notify(link ? "无法自动复制，请用手机扫码。" : "无法自动复制，请手动选择配对码。", true));
         } else {
-          notify("当前环境不支持自动复制，请手动选择配对码。");
+          notify(pairingTicket.link ? "当前环境不支持自动复制，请用手机扫码。" : "当前环境不支持自动复制，请手动选择配对码。");
         }
       }
       return;

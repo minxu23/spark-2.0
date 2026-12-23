@@ -16,6 +16,7 @@ AUDITED_MEMBERSHIP = frozenset({
     "account_export", "account_delete_request", "account_delete_cancel",
     "invite", "invitations", "withdraw", "join", "revoke", "recover_member",
     "recover_join", "pair", "redeem", "unpair", "rotate", "members", "devices", "audit", "guest_access",
+    "pair_allow", "pair_deny", "pair_leave",
 })
 
 
@@ -38,7 +39,8 @@ def new_credential(c, key):
     require(re.fullmatch(r"[a-zA-Z0-9_-]{43,128}", key))
     digest = fingerprint(key)
     for table, column in (("members", "token"), ("devices", "secret"), ("invites", "secret"),
-                          ("pairing", "secret"), ("retired_tokens", "token")):
+                          ("pairing", "secret"), ("pair_requests", "code"), ("pair_requests", "secret"),
+                          ("retired_tokens", "token")):
         require(not c.execute(f"SELECT 1 FROM {table} WHERE {column}=?", (digest,)).fetchone(),
                 409, "invalid_credential")
     return digest
@@ -228,16 +230,17 @@ class Workspace:
         return invite
 
     def managed_target(self, c, op, key):
-        if op not in ("withdraw", "revoke", "recover_member", "unpair", "guest_access"):
+        if op not in ("withdraw", "revoke", "recover_member", "unpair", "guest_access", "pair_allow", "pair_deny"):
             return ""
         if not isinstance(key, str) or not 0 < len(key) <= 128 or re.search(r"[\ud800-\udfff]", key):
             return ""
         if op == "withdraw":
             row = self.withdrawal_invite(c, key)
-        elif op == "unpair":
+        elif op in ("unpair", "pair_allow", "pair_deny"):
             row = c.execute("""
                 SELECT id FROM devices WHERE id=? UNION ALL SELECT id FROM pairing WHERE id=?
-            """, (key, key)).fetchone()
+                UNION ALL SELECT id FROM pair_requests WHERE id=?
+            """, (key, key, key)).fetchone()
         else:
             row = c.execute("SELECT id FROM members WHERE id=?", (key,)).fetchone()
         return row["id"] if row else ""
@@ -252,7 +255,7 @@ class Workspace:
             c.execute("BEGIN IMMEDIATE")
 
     def call(self, op, token, data):
-        from . import publications, subscription_flow
+        from . import devices, publications, subscription_flow
         if op in subscription_flow.OPERATIONS:
             return subscription_flow.call(self, op, token, data)
         event = {"actor": "", "target": "", "action": op if op in AUDITED_MEMBERSHIP or op in publications.OPERATIONS else None}
@@ -261,6 +264,7 @@ class Workspace:
             now = int(time.time())
             self.freeze_due(c, now)
             self.record_guest_expirations(c, now)
+            devices.expire(c, now)
             # Roll back a failed request while retaining any expiry events.
             c.execute("SAVEPOINT request")
             try:
@@ -283,15 +287,20 @@ class Workspace:
         from . import devices
         if self.mode == "local":
             require(op not in ("invite", "invitations", "recover_member", "join", "recover_join", "share", "revoke",
-                               "pair", "redeem", "devices", "unpair", "guest_access"), 403, "local_only")
+                               "pair", "redeem", "devices", "unpair", "guest_access",
+                               "pair_status", "pair_leave", "pair_allow", "pair_deny"), 403, "local_only")
         digest = fingerprint(token)
         if op == "redeem":
-            pair = c.execute("SELECT id,member FROM pairing WHERE secret=?", (digest,)).fetchone()
+            pair = c.execute("""
+                SELECT id,member FROM pairing WHERE secret=? UNION ALL SELECT id,member FROM pair_requests WHERE code=?
+            """, (digest, digest)).fetchone()
             if pair:
                 event.update(actor=pair["member"], target=pair["id"])
-            return devices.redeem(c, digest, data, now, self.member)
+            return devices.redeem(c, digest, data, now, self.member, self.mode)
+        if op in ("pair_status", "pair_leave"):
+            return devices.own(c, op, digest, now, self.member, self.mode, event)
         if op == "join":
-            return self.join(c, digest, now, event)
+            return self.join(c, digest, data, now, event)
         if op == "recover_join":
             return self.recover_join(c, digest, data, now, event)
         row = c.execute("SELECT * FROM members WHERE token=?", (digest,)).fetchone()
@@ -304,6 +313,7 @@ class Workspace:
         user = self.identity_member(c, row[0], now) if row else None
         if not user and not paired and row["role"] == "guest" and row["active"] and 0 < row["expires"] <= now:
             event["actor"] = row["id"]
+        require(user or not devices.waiting(c, digest, now), 403, "pairing_pending")
         require(user, 403, "access_denied")
         me, role = user["id"], user["role"]
         event["actor"] = me
@@ -346,7 +356,7 @@ class Workspace:
         if paired:
             require(op in ("capabilities", "read", "search", "versions", "pull", "put", "archive", "restore",
                            "preview", "submit", "jobs", "status", "cancel", "retry", "pause", "resume", "job_batch"), 403, "primary_only")
-        if op in ("pair", "devices", "unpair"):
+        if op in ("pair", "devices", "unpair", "pair_allow", "pair_deny"):
             require(role != "guest", 403, "read_only")
             return devices.manage(c, op, me, data, now)
         if op == "rotate":
@@ -402,13 +412,14 @@ class Workspace:
             return result
         raise Problem(404, "unknown_operation")
 
-    def join(self, c, digest, now, event):
+    def join(self, c, digest, data, now, event):
         invite = c.execute("SELECT * FROM invites WHERE secret=?", (digest,)).fetchone()
         if invite:
             event["target"] = invite["id"]
         require(invite and not invite["recovery_member"] and not invite["closed"] and invite["expires"] > now,
                 403, "invalid_invitation")
-        member_id, key = uid(), secrets.token_urlsafe(32)
+        # A client that chose the credential itself can check it after a lost reply.
+        member_id, key = uid(), string(data, "next") if "next" in data else secrets.token_urlsafe(32)
         expires = invite["expires"] if invite["role"] == "guest" else 0
         c.execute("INSERT INTO members VALUES(?,?,?,?,1)",
                   (member_id, invite["role"], new_credential(c, key), expires))
@@ -570,8 +581,8 @@ class Workspace:
 
     @staticmethod
     def clear_devices(c, target):
-        c.execute("DELETE FROM devices WHERE member=?", (target,))
-        c.execute("DELETE FROM pairing WHERE member=?", (target,))
+        from . import devices
+        devices.clear(c, target)
 
     def clear_access(self, c, target):
         self.clear_devices(c, target)

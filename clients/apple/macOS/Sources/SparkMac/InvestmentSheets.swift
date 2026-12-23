@@ -484,7 +484,7 @@ struct InvestmentInfoForm: View {
                         Picker("保存在", selection: $place) { ForEach(places) { Text($0.name).tag($0.id) } }.secondaryPicker().labelsHidden().fixedSize()
                     }
                 } else if let only = places.first, !only.id.isEmpty { Text("保存在 " + only.name).foregroundStyle(Theme.muted) }
-                Text(["enterprise": "比较几个方案，最后录入决议。", "competition": "日记写结论、依据和下一步，没有买入、卖出等动作。"][kind] ?? "只供自己研究，写研究日记。").font(.caption).foregroundStyle(Theme.muted)
+                Text(["enterprise": "比较几个方案，最后录入决议。", "competition": "日记写结论、依据和下一步。"][kind] ?? "只供自己研究，写研究日记。").font(.caption).foregroundStyle(Theme.muted)
                 Text(note(places.first { $0.id == place })).font(.caption).foregroundStyle(Theme.muted)
                 if kind == "enterprise" { Text("会自动加入一条「维持现状或暂缓」的方案，用来和其他方案对照。").font(.caption).foregroundStyle(Theme.muted) }
             }
@@ -498,7 +498,7 @@ struct InvestmentInfoForm: View {
             if entry == nil, let template {
                 InvestmentLabelled("先查清哪些问题") { InvestmentQuestionList(topic: template, existing: [], chosen: $asked) }
             }
-            line(kind == "enterprise" ? "投资对象" : "研究对象", detail("name"))
+            line(kind == "enterprise" ? "评估对象" : "研究对象", detail("name"))
             if listed {
                 HStack { line("市场", detail("market")); line("代码", detail("code")); line("币种", detail("currency")) }
             }
@@ -530,6 +530,7 @@ struct InvestmentInfoForm: View {
             guard data == .null else { return }
             let zone = TimeZone.current.identifier
             data = entry?.project.info.data ?? ["name": "", "timezone": .text(zone.contains("/") ? zone : "UTC")]
+            if let topic = data["topic"]?.string { data = data.setting("topic", .text(InvestmentQuestions.current(topic))) }
             kind = entry?.project.info.kind ?? kind
             base = entry?.project.info.seq ?? 0
             if entry == nil, !store.places.contains(where: { $0.id == place }) { place = store.places.first?.id ?? "" }
@@ -779,7 +780,7 @@ private struct InvestmentManualForm: View {
     var body: some View {
         InvestmentFrame("手工录入材料", error: error) {
             InvestmentLabelled("标题") {
-                TextField("标题", text: $title, prompt: Text("例如：第三季度业绩公告")).textFieldStyle(.roundedBorder).labelsHidden()
+                TextField("标题", text: $title, prompt: Text("例如：第三季度公告")).textFieldStyle(.roundedBorder).labelsHidden()
             }
             InvestmentLabelled("来源网址") {
                 TextField("来源网址", text: $origin, prompt: Text("可不填")).textFieldStyle(.roundedBorder).labelsHidden()

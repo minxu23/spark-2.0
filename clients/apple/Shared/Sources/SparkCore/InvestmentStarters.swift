@@ -22,7 +22,11 @@ public enum InvestmentStarters {
     public static func decode(_ data: Data) throws -> [Metric] { try JSONDecoder().decode(Table.self, from: data).metrics }
 
     static let currencies = ["CNY": "元", "HKD": "港元", "USD": "美元"]
-    private static let markets = ["A股": "CNY", "港股": "HKD", "美股": "USD"]
+    private static let markets = ["内地": "CNY", "香港": "HKD", "美国": "USD"]
+    private static let regions = ["A股": "内地", "港股": "香港", "美股": "美国"]
+
+    /// A market can be named by its place or by its shares, so both names count as the same one.
+    public static func region(_ market: String) -> String { regions[market] ?? market }
 
     public struct Company: Equatable, Sendable {
         public let line: Int
@@ -43,7 +47,7 @@ public enum InvestmentStarters {
             guard cells.contains(where: { !$0.isEmpty }) else { continue }
             func cell(_ n: Int) -> String { cells.indices.contains(n) ? cells[n] : "" }
             if found.isEmpty, problems.isEmpty, ["名称", "公司", "公司名称", "name"].contains(cell(0).lowercased()) { continue }
-            let market = cell(2).replacingOccurrences(of: " ", with: ""), currency = cell(3).isEmpty ? markets[market] ?? "" : cell(3).uppercased()
+            let market = cell(2).replacingOccurrences(of: " ", with: ""), currency = cell(3).isEmpty ? markets[region(market)] ?? "" : cell(3).uppercased()
             let company = Company(line: index + 1, name: cell(0), code: cell(1), market: market, currency: currency)
             guard (try? InvestmentSchema.validProject(["name": .text(company.name), "timezone": "UTC", "subjects": [company.subject]])) != nil else {
                 problems.append("第 \(index + 1) 行没有名称，或内容太长。")

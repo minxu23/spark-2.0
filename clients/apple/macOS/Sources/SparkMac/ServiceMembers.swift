@@ -1,3 +1,6 @@
+import AppKit
+import CoreImage.CIFilterBuiltins
+import SparkCore
 import SwiftUI
 
 @MainActor
@@ -78,7 +81,7 @@ private struct ServiceMembershipPage: View {
                 do { try await Task.sleep(for:.seconds(1)) } catch { return }
                 model.updateTime()
                 seconds += 1
-                if seconds.isMultiple(of:5), actionTask == nil {
+                if seconds.isMultiple(of:model.expectsPhone ? 2 : 5), actionTask == nil {
                     await model.refresh(silent:true)
                 }
             }
@@ -119,7 +122,12 @@ private struct ServiceMembershipPage: View {
     private var roster: some View {
         ScrollView {
             VStack(alignment:.leading, spacing:14) {
-                if let grant = model.issued { issued(grant) }
+                ForEach(model.currentRequests) { request in
+                    PairRequestCard(request:request, busy:model.busy) { action in run { await model.perform(action) } }
+                }
+                if let grant = model.issued {
+                    if let link = grant.link { PairingCard(link:link, expires:grant.expires, close:dismissCredential) } else { issued(grant) }
+                }
                 if model.isOwner {
                     if !model.isSolo {
                         ViewThatFits(in:.horizontal) {
@@ -427,7 +435,7 @@ private struct ServiceMembershipPage: View {
             detailBox("签发新配对码后，此账号原有尚未兑换的配对码会立即失效。")
             Text("已配对的设备可继续使用。新配对码五分钟内有效，仅可兑换一次。")
                 .foregroundStyle(Theme.muted)
-        case .invite:
+        case .invite, .allow, .deny:
             EmptyView()
         }
     }
@@ -533,5 +541,95 @@ private struct ServiceMembershipPage: View {
             await operation()
             if !Task.isCancelled { actionTask = nil }
         }
+    }
+}
+
+/// Always black on white with the quiet zone included, because cameras need the contrast in every theme.
+enum PairingPicture {
+    static func make(_ text: String) -> NSImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(text.utf8)
+        filter.correctionLevel = "L"
+        guard let code = filter.outputImage else { return nil }
+        let frame = code.extent.insetBy(dx:-4, dy:-4)
+        let image = code.composited(over:CIImage(color:.white).cropped(to:frame))
+        guard let picture = CIContext().createCGImage(image, from:frame) else { return nil }
+        return NSImage(cgImage:picture, size:NSSize(width:frame.width, height:frame.height))
+    }
+}
+
+private func pairingTime(_ seconds: Int) -> String {
+    Date(timeIntervalSince1970:Double(seconds)).formatted(date:.omitted, time:.shortened)
+}
+
+/// Asks whether the phone that scanned the code is the user's own.
+struct PairRequestCard: View {
+    let request: ServiceMembership.PairRequest
+    let busy: Bool
+    let answer: (ServiceMembership.Action) -> Void
+
+    var body: some View {
+        VStack(alignment:.leading, spacing:8) {
+            Text("「\(request.label)」请求配对").font(.headline)
+            HStack(alignment:.firstTextBaseline, spacing:8) {
+                Text("核对数字")
+                Text(verbatim:request.digits).font(.system(.title, design:.monospaced).bold())
+                    .accessibilityLabel(request.digits.map(String.init).joined(separator:" "))
+            }
+            Text("和手机上显示的数字一致才点「允许」。数字不同，或不是你的手机，请点「拒绝」。\(pairingTime(request.expires)) 前有效。")
+                .foregroundStyle(Theme.muted).fixedSize(horizontal:false, vertical:true)
+            HStack {
+                Button("允许") { answer(.allow(request)) }.buttonStyle(.borderedProminent)
+                Button("拒绝") { answer(.deny(request)) }
+            }.disabled(busy)
+        }
+        .frame(maxWidth:.infinity, alignment:.leading)
+        .padding(12)
+        .background(Theme.soft, in:RoundedRectangle(cornerRadius:8))
+    }
+}
+
+struct PairingCard: View {
+    let link: PairingLink
+    let expires: Int
+    let close: () -> Void
+
+    var body: some View {
+        HStack(alignment:.top, spacing:16) {
+            if let text = try? link.text(), let picture = PairingPicture.make(text) {
+                Image(nsImage:picture).interpolation(.none).resizable()
+                    .frame(width:216, height:216)
+                    .accessibilityLabel("配对二维码")
+            }
+            VStack(alignment:.leading, spacing:8) {
+                Text("用手机扫码配对").font(.headline)
+                Text("先在手机上安装 Spark，再用 Spark 里的扫码或系统相机扫描。" +
+                     (link.route.certificate == nil ? "" : "手机要和这台电脑在同一个局域网。"))
+                Text("限使用一次，有效至 \(pairingTime(expires))。手机扫码后，要回到这里核对数字并允许。请勿转发或截图留存。")
+                    .foregroundStyle(Theme.muted)
+                // The fingerprint cannot be checked by hand, so typing is offered only for a public certificate.
+                if link.route.certificate == nil, let address = link.route.addresses.first {
+                    DisclosureGroup("手动填写") {
+                        Text(verbatim:address.absoluteString + "\n" + link.code)
+                            .font(.system(.callout, design:.monospaced)).textSelection(.enabled)
+                            .frame(maxWidth:.infinity, alignment:.leading)
+                    }
+                }
+                HStack {
+                    Button("复制配对信息") {
+                        guard let text = try? link.text() else { return }
+                        NSPasteboard.general.clearContents()
+                        // Clipboard managers leave out items marked as concealed.
+                        NSPasteboard.general.setString("", forType:.init("org.nspasteboard.ConcealedType"))
+                        NSPasteboard.general.setString(text, forType:.string)
+                    }
+                    Button("关闭", action:close)
+                }
+            }
+            .fixedSize(horizontal:false, vertical:true)
+            .frame(maxWidth:.infinity, alignment:.leading)
+        }
+        .padding(12)
+        .background(Theme.soft, in:RoundedRectangle(cornerRadius:8))
     }
 }

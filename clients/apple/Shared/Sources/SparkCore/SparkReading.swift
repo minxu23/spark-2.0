@@ -1,0 +1,297 @@
+import CryptoKit
+import Foundation
+
+public enum ReadingProblem: Error, Equatable, Sendable {
+    /// No address answered, so the request never left this device.
+    case unreachable
+    /// The request was sent but no complete reply arrived. The service may have acted on it.
+    case lost
+    /// The certificate is not the one from the QR code, or the system does not trust it.
+    case certificate
+    case refused(status: Int, reason: String?)
+    case unreadable
+    /// The answering service is not the kind the QR code named.
+    case wrongService
+
+    /// What was read before must leave the screen, whether the device or only the item lost its access.
+    public var hidesContent: Bool {
+        switch self {
+        case .refused(403, _), .refused(404, _): true
+        default: false
+        }
+    }
+
+    /// The credential itself no longer works, as opposed to one document or one operation.
+    public var endsSession: Bool {
+        switch self {
+        case .refused(401, _), .refused(403, "access_denied"), .refused(403, "pairing_pending"), .wrongService,
+             // The account waits for deletion. No device of it may read any more.
+             .refused(403, "account_pending"), .refused(403, "account_frozen"): true
+        default: false
+        }
+    }
+}
+
+/// One HTTPS exchange. The certificate rule belongs to the request, never to the whole app.
+public enum SparkTransport {
+    public struct Limits: Sendable, Equatable {
+        /// Seconds without any data, including the time to connect.
+        public let idle: TimeInterval
+        public let total: TimeInterval
+
+        public init(idle: TimeInterval, total: TimeInterval) {
+            self.idle = idle
+            self.total = total
+        }
+    }
+
+    public typealias Send = @Sendable (URLRequest, _ certificate: String?, Limits) async throws -> (Data, HTTPURLResponse)
+
+    public static func fingerprint(_ der: Data) -> String {
+        SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static let send: Send = { request, certificate, limits in
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpShouldSetCookies = false
+        config.urlCredentialStorage = nil
+        config.timeoutIntervalForRequest = limits.idle
+        config.timeoutIntervalForResource = limits.total
+        config.waitsForConnectivity = false
+        let guardian = Guardian(certificate: certificate)
+        let session = URLSession(configuration: config, delegate: guardian, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw ReadingProblem.unreadable }
+            return (data, http)
+        } catch let problem as ReadingProblem {
+            throw problem
+        } catch {
+            try Task.checkCancellation()
+            if guardian.refused { throw ReadingProblem.certificate }
+            switch (error as? URLError)?.code {
+            case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid,
+                 .serverCertificateHasUnknownRoot: throw ReadingProblem.certificate
+            default: throw guardian.sent ? ReadingProblem.lost : ReadingProblem.unreachable
+            }
+        }
+    }
+
+    private final class Guardian: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private let certificate: String?
+        private let lock = NSLock()
+        private var state = (refused: false, sent: false)
+
+        init(certificate: String?) { self.certificate = certificate }
+
+        var refused: Bool { lock.withLock { state.refused } }
+        var sent: Bool { lock.withLock { state.sent } }
+
+        func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+            guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust else {
+                return completionHandler(.performDefaultHandling, nil)
+            }
+            guard let certificate else { return completionHandler(.performDefaultHandling, nil) }
+            guard let trust = challenge.protectionSpace.serverTrust,
+                  let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first,
+                  SparkTransport.fingerprint(SecCertificateCopyData(leaf) as Data) == certificate
+            else {
+                lock.withLock { state.refused = true }
+                return completionHandler(.cancelAuthenticationChallenge, nil)
+            }
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+            let sent = metrics.transactionMetrics.contains { $0.requestStartDate != nil }
+            lock.withLock { state.sent = state.sent || sent }
+        }
+    }
+}
+
+/// Everything a phone may ask in the read-only release. No operation here writes documents, reading state or tasks,
+/// and there is no way to name another one.
+public actor ReadingClient {
+    enum Operation: String, CaseIterable {
+        case capabilities, shelf, reader, read
+        case status = "pair_status"
+        case leave = "pair_leave"
+    }
+
+    private static let maxResponseBytes = 64 * 1024 * 1024
+
+    public nonisolated let route: ServiceRoute
+    private let token: String
+    private let send: SparkTransport.Send
+    private var preferred = 0
+
+    public init(route: ServiceRoute, token: String, send: @escaping SparkTransport.Send = SparkTransport.send) {
+        self.route = route
+        self.token = token
+        self.send = send
+    }
+
+    static func limits(_ operation: String, tried: Bool) -> SparkTransport.Limits {
+        // `read` carries every attachment as base64, about 14 MB. Mac and Web wait about as long.
+        let total: TimeInterval = operation == "read" ? 180 : operation == "reader" ? 90 : 30
+        return .init(idle: tried ? 30 : 8, total: total)
+    }
+
+    private static func request(_ operation: String, at address: URL, bearer: String, payload: [String: Any]) throws -> URLRequest {
+        var request = URLRequest(url: address.appending(path: "v1").appending(path: operation))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization")
+        request.setValue("Spark/2.0", forHTTPHeaderField: "User-Agent")
+        request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: .withoutEscapingSlashes)
+        return request
+    }
+
+    private struct Refusal: Decodable { let error: String? }
+
+    private static func decode<T: Decodable>(_ data: Data, _ response: HTTPURLResponse) throws -> T {
+        guard response.statusCode == 200 else {
+            let reason = data.count <= 4096 ? (try? JSONDecoder().decode(Refusal.self, from: data))?.error : nil
+            throw ReadingProblem.refused(status: response.statusCode, reason: reason)
+        }
+        guard data.count < maxResponseBytes, let value = try? JSONDecoder().decode(T.self, from: data) else {
+            throw ReadingProblem.unreadable
+        }
+        return value
+    }
+
+    private func call<T: Decodable>(_ operation: Operation, _ payload: [String: Any] = [:]) async throws -> T {
+        // Start with the address that answered last. All of these only read, so asking again is safe.
+        let count = route.addresses.count
+        var problem = ReadingProblem.unreachable
+        for index in (0..<count).map({ (preferred + $0) % count }) {
+            do {
+                let request = try Self.request(operation.rawValue, at: route.addresses[index], bearer: token, payload: payload)
+                let (data, response) = try await send(request, route.certificate,
+                                                      Self.limits(operation.rawValue, tried: count == 1 || index == answered))
+                try Task.checkCancellation()
+                (preferred, answered) = (index, index)
+                return try Self.decode(data, response)
+            } catch let failure as ReadingProblem {
+                switch failure {
+                case .unreachable: if index == answered { answered = nil }
+                case .lost, .certificate: problem = failure
+                default: throw failure
+                }
+            }
+        }
+        throw problem
+    }
+
+    private var answered: Int?
+
+    // MARK: Pairing
+
+    public struct Paired: Sendable {
+        public let client: ReadingClient
+        public let token: String
+        public let status: PairingStatus
+    }
+
+    /// Exchanges the one-time code. Pass the same `credential` when the person tries again after `lost`.
+    public static func pair(_ link: PairingLink, label: String, credential: String,
+                            send: @escaping SparkTransport.Send = SparkTransport.send) async throws -> Paired {
+        var problem = ReadingProblem.unreachable
+        for address in link.route.addresses {
+            let client = ReadingClient(route: link.route, token: credential, send: send)
+            await client.start(at: address)
+            do {
+                let request = try Self.request("redeem", at: address, bearer: link.code,
+                                               payload: ["label": label, "next": credential])
+                let (data, response) = try await send(request, link.route.certificate, limits("redeem", tried: false))
+                let receipt: Receipt = try decode(data, response)
+                // A service that ignores the chosen credential names its own. Follow the service.
+                let owner = receipt.token == credential ? client :
+                    ReadingClient(route: link.route, token: receipt.token, send: send)
+                await owner.start(at: address)
+                return try await owner.confirmed(token: receipt.token, service: link.service)
+            } catch let failure as ReadingProblem {
+                switch failure {
+                case .unreachable: continue
+                case .certificate: problem = failure
+                case .lost, .refused(_, "pairing_used"), .refused(_, "invalid_credential"):
+                    // This phone may already hold the code: ask with the credential it chose.
+                    do {
+                        return try await client.confirmed(token: credential, service: link.service)
+                    } catch ReadingProblem.refused(_, "access_denied") {
+                        throw failure
+                    } catch ReadingProblem.unreachable {
+                        throw failure
+                    }
+                default: throw failure
+                }
+            }
+        }
+        throw problem
+    }
+
+    private struct Receipt: Decodable { let token: String }
+
+    private func start(at address: URL) {
+        preferred = route.addresses.firstIndex(of: address) ?? 0
+    }
+
+    private func confirmed(token: String, service: ServiceMode) async throws -> Paired {
+        let status = try await self.status()
+        guard status.service == service.rawValue else {
+            try? await leave()
+            throw ReadingProblem.wrongService
+        }
+        return Paired(client: self, token: token, status: status)
+    }
+
+    public func status() async throws -> PairingStatus { try await call(.status) }
+
+    private struct Left: Decodable { let revoked: Bool }
+
+    /// Gives up this device's own credential, before or after it was allowed.
+    public func leave() async throws { let _: Left = try await call(.leave) }
+
+    // MARK: Reading
+
+    public func capabilities() async throws -> Capabilities {
+        let info: Capabilities = try await call(.capabilities)
+        guard info.version == 1, info.parsedService != nil else { throw ReadingProblem.unreadable }
+        return info
+    }
+
+    public func shelf(query: String = "", today: Int = 0, after: String = "") async throws -> ShelfPage {
+        try await call(.shelf, ["query": query, "today": today, "after": after])
+    }
+
+    public func reader(kind: ResourceKind, id: String) async throws -> ReaderDocument {
+        let document: ReaderDocument = try await call(.reader, ["kind": kind.rawValue, "id": id])
+        guard document.kind == kind, document.id == id else { throw ReadingProblem.unreadable }
+        return document
+    }
+
+    /// Attachments whose content matches the digest the service names. Others are left out and counted.
+    public func attachments(of id: String, revision: Int) async throws -> (files: [String: Data], damaged: Int) {
+        let document: DocumentContent = try await call(.read, ["id": id])
+        guard document.id == id, document.rev == revision, !document.archived else {
+            throw ReadingProblem.refused(status: 409, reason: "revision_conflict")
+        }
+        var files = [String: Data](), damaged = 0
+        for item in document.attachments ?? [] {
+            if let data = Data(base64Encoded: item.data), SparkTransport.fingerprint(data) == item.sha256 {
+                files[item.name] = data
+            } else {
+                damaged += 1
+            }
+        }
+        return (files, damaged)
+    }
+}

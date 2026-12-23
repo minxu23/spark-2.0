@@ -382,6 +382,8 @@ dialog .reader-tabs, dialog .reader-tools { justify-content: flex-start; margin-
   border: 1px solid var(--accent);
   border-radius: 9px;
 }
+.pairing-qr { display: block; width: min(17rem, 100%); height: auto; margin-block: .5rem; }
+.pairing-digits { font-size: 1.6rem; letter-spacing: .2em; font-variant-numeric: tabular-nums; }
 #pairing-code {
   display: inline-block;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
