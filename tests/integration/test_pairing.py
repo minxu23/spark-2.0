@@ -242,6 +242,9 @@ class PhoneEntry(unittest.TestCase):
         first = transport.phone_certificate(root)
         self.assertEqual(first[2], served)
         self.assertFalse(first[1].stat().st_mode & 0o077)
+        first[0].write_text("damaged")
+        with self.assertRaises(Problem):
+            transport.phone_certificate(root)
         first[0].unlink()
         with self.assertRaises(Problem):
             transport.phone_certificate(root)

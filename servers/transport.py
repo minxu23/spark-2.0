@@ -69,7 +69,10 @@ def phone_certificate(root):
             made[1].replace(key)
             made[0].replace(cert)
     require(key.stat().st_uid == os.getuid() and not key.stat().st_mode & 0o077, 403, "phone_certificate")
-    der = ssl.PEM_cert_to_DER_cert(cert.read_text())
+    try:
+        der = ssl.PEM_cert_to_DER_cert(cert.read_text())
+    except ValueError:
+        require(False, 409, "phone_certificate")
     return cert, key, hashlib.sha256(der).hexdigest()
 
 

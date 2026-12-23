@@ -124,6 +124,11 @@ struct PhonePairingTests {
         }
         let retried = Joining(replies:[403], member:true)
         #expect(try await retried.connection().acceptInvitation(next:next, again:true) == next)
+        // Refused, and then unreachable: the credential may be the only one that works, so it must be kept.
+        let unknown = Joining(replies:[403], member:nil)
+        await #expect(throws:URLError.self) {
+            try await unknown.connection().acceptInvitation(next:next, again:true)
+        }
         // A plain refusal stays a refusal and asks nothing more.
         let refused = Joining(replies:[403], member:false)
         await #expect(throws:ServiceConnection.Failure.self) {
@@ -151,9 +156,10 @@ struct PhonePairingTests {
 
     private actor Joining {
         var replies: [Int?]
-        let member: Bool
+        /// Nil when the service cannot be reached.
+        let member: Bool?
         private(set) var operations = [String]()
-        init(replies: [Int?], member: Bool) { self.replies = replies; self.member = member }
+        init(replies: [Int?], member: Bool?) { self.replies = replies; self.member = member }
 
         nonisolated func connection() throws -> ServiceConnection {
             try ServiceConnection(address:"http://127.0.0.1", token:String(repeating:"i",count:43)) {
@@ -168,6 +174,7 @@ struct PhonePairingTests {
                 guard let status = replies.removeFirst() else { throw URLError(.networkConnectionLost) }
                 return try reply(request, status, status == 200 ? ["token":Service.code] : ["error":"access_denied"])
             }
+            guard let member else { throw URLError(.networkConnectionLost) }
             guard member else { return try reply(request, 403, ["error":"access_denied"]) }
             return try reply(request, 200, ["version":1, "workspace":"synthetic", "service":"team", "member":"new",
                                             "role":"member", "paired":false, "episode":false, "remaining":0])

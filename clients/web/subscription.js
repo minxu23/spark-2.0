@@ -3479,7 +3479,8 @@ $("join").addEventListener("submit", async event => {
       if (active !== session || !(connectionFailure(error) || (again && [403, 409].includes(error.status)))) throw error;
       // A reply was lost. If the service had already let this person in, the chosen token works.
       token = chosen;
-      const known = await post("capabilities").catch(() => null);
+      // Without an answer to this question either, the outcome stays unknown and the token is kept.
+      const known = await post("capabilities").catch(failure => { throw connectionFailure(failure) ? failure : error; });
       if (typeof known?.member !== "string") throw error;
       return { token: chosen };
     });

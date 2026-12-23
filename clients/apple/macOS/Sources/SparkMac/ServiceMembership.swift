@@ -62,7 +62,12 @@ extension ServiceConnection {
             // A plain refusal of a first attempt means that nobody joined.
             if let code, (400..<500).contains(code), code != 408, !(again && [403, 409].contains(code)) { throw error }
             let chosen = try ServiceConnection(address:endpoint.absoluteString, token:next, transport:transport)
-            guard (try? await chosen.capabilities()) != nil else { throw error }
+            do {
+                _ = try await chosen.capabilities()
+            } catch let refusal as Failure where [401, 403].contains(refusal.code) {
+                throw error
+            }
+            // Any other failure of this question leaves the outcome unknown, so it is passed on as it is.
             return next
         }
     }

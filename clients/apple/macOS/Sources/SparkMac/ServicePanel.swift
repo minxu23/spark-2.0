@@ -722,14 +722,15 @@ struct ServicePanel: View {
                 let now: PairingStatus = try await api.call("pair_status")
                 if now.state == .allowed { return true }
                 if now.state == .denied { message = "配对被拒绝。请核对数字，重新生成配对码再试。"; return false }
-            } catch let failure as ServiceConnection.Failure where failure.code == 403 {
-                break
-            } catch is URLError {
-                try Task.checkCancellation()
-            } catch is CancellationError {
+            } catch where Task.isCancelled {
+                // Cancelling in the middle of a question arrives as a network error.
                 let _: ServiceMembership.Receipt? = await Task { try? await api.call("pair_leave") }.value
                 message = "已取消配对。"
                 return false
+            } catch let failure as ServiceConnection.Failure where failure.code == 403 {
+                break
+            } catch is URLError {
+                // The network may come back before the request expires.
             }
         }
         message = "配对请求已失效。请重新生成配对码。"

@@ -4060,6 +4060,9 @@ test("加入时回复丢失，用预先选好的令牌核对，不浪费邀请�
   await join("invite-code");
   assert.match(app.$("feedback").textContent, /用同一个邀请码再点一次/);
   assert.equal(app.$("issued").hidden, true);
+  // Refused now, but nobody can say whether the chosen token works, so the page keeps it.
+  await join("invite-code");
+  assert.match(app.$("feedback").textContent, /用同一个邀请码再点一次/);
   offline = false;
   await join("invite-code");
   assert.equal(app.$("issued-token").textContent, joined);
