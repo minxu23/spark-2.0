@@ -89,7 +89,7 @@ class TeamProjects(Base, unittest.TestCase):
         guest, _ = self.join("guest")
         device = Session(self.space, self.space.call("redeem", self.lead("pair")["pairing"], {"label": "平板"})["token"])
         for session, reason in ((guest, "access_denied"), (device, "primary_only")):
-            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, analysis=False, review=False, participants=False, tracking=False))
+            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, analysis=False, review=False, excerpts=False, participants=False, tracking=False))
             self.reject(reason, session, "list")
         self.assertTrue(self.peer("capabilities")["investment"]["participants"])
         for session in (self.owner, self.peer):
@@ -271,14 +271,20 @@ class Projects(Base):
         self.put(self.lead, "doc", "全文重写", base=1)
         self.assertEqual(self.lead("investment_get", id=project)["materials"][0]["original"], "changed")
         self.assertIn("38%", self.lead("investment_material_read", id=project, material="m1")["body"])
-        # Withdrawing removes the text everywhere and asks for the figure to be checked again.
+        # Withdrawing removes the text everywhere. The figure stays, with its source named.
         effect = self.lead("investment_material_withdraw", id=project, material="m1", request="p")
-        self.assertEqual(effect, dict(confirmed=False, evidence=1, observations=1, reports=0))
+        self.assertEqual(effect, dict(confirmed=False, evidence=1, observations=1, reports=0, excerpts={"e1": "单季毛利率为 38%，上年同期为 41%。"}))
         self.lead("investment_material_withdraw", id=project, material="m1", request="w", confirm=True)
         view = self.lead("investment_get", id=project)
-        self.assertEqual((view["locked"], view["conditions"]["c1"]["outcome"]), (["q3"], "unverified"))
+        self.assertEqual((view["locked"], view["conditions"]["c1"]["outcome"]), ([], "triggered"))
+        self.assertEqual([(item["title"], item["readable"]) for item in view["materials"]], [(item["title"], False)])
+        self.assertIn("e1", [evidence["id"] for evidence in view["records"] if evidence["type"] == "evidence" and evidence["data"]])
         self.assertEqual(self.rows("SELECT * FROM investment_texts"), [])
-        self.assertNotIn("上年同期", json.dumps(view, ensure_ascii=False))
+        self.assertEqual(view["materials"][0]["excerpts"], effect["excerpts"])
+        self.assertNotIn("公司称降价影响将持续", json.dumps(view, ensure_ascii=False))
+        self.reject("material_withdrawn", self.lead, "material_read", id=project, material="m1")
+        sent = self.lead("investment_context", id=project, materials=["m1"], destination="local")
+        self.assertEqual((sent["items"], sent["excluded"][0]["reason"]), ([], "withdrawn"))
 
     def test_since_returns_only_later_versions(self):
         project = self.create(kind="security")
@@ -418,7 +424,7 @@ class Projects(Base):
             self.reject("material_withdrawn", self.lead, "material_read", id=project, material=key)
         self.assertFalse(any(item["readable"] for item in self.lead("investment_get", id=project)["materials"]))
 
-    def test_export_leaves_out_figures_of_withdrawn_materials(self):
+    def test_figures_outlive_a_withdrawn_material(self):
         project = self.create(kind="security")
         self.add(self.lead, project, "m1", text=BODY, kind="manual", title="公告", export=True)
         proof = dict(material="m1", position=dict(section="body", paragraph=1))
@@ -434,23 +440,50 @@ class Projects(Base):
         def archive():
             packed = self.lead("investment_export", id=project, confirm=True)["zipBase64"]
             with zipfile.ZipFile(io.BytesIO(base64.b64decode(packed))) as found:
+                self.texts = [name for name in found.namelist() if "原文/" in name]
                 return next(found.read(name).decode() for name in found.namelist() if name.endswith("项目.jsonl"))
         self.assertTrue(all(value in archive() for value in ("38.77", "38.66", "36.55")))
         self.lead("investment_material_withdraw", id=project, material="m1", request="w", confirm=True)
         text = archive()
-        self.assertNotIn("38.77", text)
-        self.assertNotIn("38.66", text)
-        self.assertIn("36.55", text)
+        self.assertTrue(all(value in text for value in ("38.77", "38.66", "36.55", "公告")))
+        self.assertEqual(self.texts, [])
+        self.assertIn("上年同期", text)
+        self.assertNotIn("公司称降价影响将持续", text)
         for change in (("link", "l1", 1, None), ("evidence", "e1", 1, None), ("observation", "o1", 2, None)):
             self.write(self.lead, project, change)
-            self.assertEqual(self.lead("investment_get", id=project)["locked"], ["o1"])
+            self.assertEqual(self.lead("investment_get", id=project)["locked"], [])
             text = archive()
-            self.assertNotIn("38.77", text)
-            self.assertNotIn("38.66", text)
+            self.assertIn("38.66", text)
         for line in text.splitlines():
             for item in json.loads(line)["items"]:
                 if "record" in item and item["record"]["data"] and item["record"]["type"] != "signal":
                     rules.validate(item["record"]["type"], item["record"]["data"])
+
+    def test_a_locked_report_gives_no_passages(self):
+        project = self.create(kind="security")
+        for key in ("m1", "m2"):
+            self.add(self.lead, project, key, text=BODY + key, kind="manual", title=key)
+        self.write(self.lead, project, ("report", "r1", 0, dict(title="报告", material="m2", materials=["m1"], asOf="2026-11-01")),
+                   ("evidence", "e2", 0, dict(material="m2", position=dict(section="body", paragraph=1, start=0, end=3), nature="disclosed")))
+        self.lead("investment_material_withdraw", id=project, material="m1", request="w1", confirm=True, excerpts=False)
+        self.reject("material_withdrawn", self.lead, "material_read", id=project, material="m2")
+        self.assertEqual(self.lead("investment_material_withdraw", id=project, material="m2", request="w2")["excerpts"], {})
+        self.lead("investment_material_withdraw", id=project, material="m2", request="w3", confirm=True)
+        self.assertNotIn("上年同期", json.dumps(self.lead("investment_get", id=project), ensure_ascii=False))
+
+    def test_excerpts_can_be_refused_and_follow_the_permissions(self):
+        project = self.create(kind="security")
+        for key, export in (("m1", True), ("m2", False)):
+            self.add(self.lead, project, key, text=BODY + key, kind="manual", title=key, export=export)
+            self.write(self.lead, project, ("evidence", "e" + key, 0, dict(material=key, position=dict(section="body", paragraph=1, start=0, end=3), nature="disclosed")))
+        self.reject("invalid_request", self.lead, "material_withdraw", id=project, material="m1", request="w", confirm=True, excerpts=1)
+        self.lead("investment_material_withdraw", id=project, material="m1", request="w1", confirm=True, excerpts=False)
+        self.lead("investment_material_withdraw", id=project, material="m2", request="w2", confirm=True)
+        kept = {item["id"]: item.get("excerpts") for item in self.lead("investment_get", id=project)["materials"]}
+        self.assertEqual(kept, {"m1": None, "m2": {"em2": "单季毛利率为 38%，上年同期为 41%。"}})
+        packed = self.lead("investment_export", id=project, confirm=True)["zipBase64"]
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(packed))) as archive:
+            self.assertFalse(any("上年同期" in archive.read(name).decode() for name in archive.namelist()))
 
     def test_closed_sources_never_reach_a_model(self):
         project = self.create(kind="security")
@@ -478,7 +511,7 @@ class Projects(Base):
                    ("investigation", "i1", 0, dict(question="毛利率？", state="draft", limits=dict(rounds=1, minutes=5, cost="0"),
                                                    steps=[dict(key="s1", question="多少？", kind="materials", materials=["m1"], round=1, state="pending")],
                                                    model="fixture", round=1, elapsed=0, cost="0")),
-                   ("finding", "n1", 0, dict(investigation="i1", step="s1", kind="fact", text="单季毛利率为 38%", material="m1",
+                   ("finding", "n1", 0, dict(investigation="i1", step="s1", kind="fact", text="模型写的一句话", material="m1",
                                              position=dict(section="body", paragraph=1))))
         found = self.lead("investment_get", id=project)["analysis"]
         self.assertEqual((found["previews"]["p1"][0]["guidance"], found["sealed"], found["outdated"]), ("above", [], []))
@@ -487,12 +520,13 @@ class Projects(Base):
             dict(type="calculation", id="v1", base=1, data=dict(valuation, result=dict(formula=1)))])
         self.lead("investment_material_withdraw", id=project, material="m1", request="w", confirm=True)
         found = self.lead("investment_get", id=project)["analysis"]
-        self.assertEqual((found["previews"]["p1"][0]["actual"]["state"], found["sealed"]), ("withdrawn", [["v1", 1]]))
+        self.assertEqual((found["previews"]["p1"][0]["actual"]["state"], found["sealed"]), ("value", []))
         packed = self.lead("investment_export", id=project, confirm=True)["zipBase64"]
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(packed))) as archive:
             text = next(archive.read(name).decode() for name in archive.namelist() if name.endswith("项目.jsonl"))
-        for secret in ("38.77", "-64.75", "单季毛利率为 38%"):
-            self.assertNotIn(secret, text)
+        self.assertTrue("38.77" in text and "-64.75" in text)
+        # What a model wrote about the text goes with the text.
+        self.assertNotIn("模型写的一句话", text)
         self.assertIn("材料已撤回", text)
 
     def test_large_projects_stay_fast(self):
@@ -698,6 +732,15 @@ class Reviews(Base, unittest.TestCase):
         self.write(self.lead, self.project, ("evidence", "e4", 0, self.mine), link("l4", "e4"))
         self.assertIn("38.77", self.everything(self.peer))
 
+    def test_withdrawing_does_not_show_a_restricted_figure(self):
+        self.hidden_figure()
+        self.lead("investment_material_withdraw", id=self.project, material="hid", request=self.request(), confirm=True)
+        self.assertIn("38.77", self.everything(self.lead))
+        for session in (self.peer, self.third):
+            shown = self.everything(session)
+            self.assertFalse("38.77" in shown or "保密正文" in shown)
+            self.assertEqual(self.view(session)["locked"], ["o1"])
+
     def test_a_figure_that_was_public_before_stays_so(self):
         self.write(self.peer, self.project, ("metric", "gm", 0, METRIC), ("observation", "o1", 0, quarter(3, "38.77")))
         self.add(self.peer, self.project, "own", text="自己的文字", kind="manual", title="自己的")
@@ -813,7 +856,8 @@ class Reviews(Base, unittest.TestCase):
 
     def test_databases_of_19a_gain_the_column(self):
         with self.space.transaction() as c:
-            c.execute("ALTER TABLE investment_materials DROP COLUMN viewers")
+            for name in ("viewers", "excerpts"):
+                c.execute(f"ALTER TABLE investment_materials DROP COLUMN {name}")
         self.space = Workspace(self.path, self.mode)
         lead = Session(self.space, self.lead.token)
         self.add(lead, self.project, text="甲", kind="manual", title="乙")

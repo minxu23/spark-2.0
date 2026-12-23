@@ -34,7 +34,7 @@ globalThis.createInvestment = host => {
     result: { triggered: "已触发", unverified: "待核实", ready: "数量已够，等待确认", untriggered: "未触发",
       counting: "数量还不够", empty: "还没有数值", manual: "由责任人判断" },
     cell: { meets: "符合条件", fails: "不符合条件", unrecorded: "未录入", undisclosed: "未披露", incomparable: "不可比",
-      absent: "缺失", withdrawn: "材料已撤回", restricted: "写条件的人无权查看", basis: "口径不同" },
+      absent: "缺失", withdrawn: "材料已撤回，或你无权查看", restricted: "写条件的人无权查看", basis: "口径不同" },
     model: { none: "不允许", local: "仅本机模型", external: "允许外部模型" },
     access: { lead: "负责人", edit: "可编辑", read: "只读" },
     duty: { sponsor: "发起人", researcher: "研究员", reviewer: "评审人", recorder: "决议记录人" },
@@ -388,8 +388,11 @@ globalThis.createInvestment = host => {
   const menu = item => `<div class="actions inv-menu">${editable() && !final.has(item.type) ? button("修改", "inv-edit", key(item)) : ""}
     ${button("历史", "inv-history", key(item))}
     ${editable() && !final.has(item.type) ? button("删除", "inv-delete", key(item)) : ""}</div>`;
+  /** The passage that was kept when its material was withdrawn. */
+  const excerpt = evidence => material(evidence.data.material)?.excerpts?.[evidence.id];
   const quoteLink = evidence => readable(evidence.data.material) ?
-    button(material(evidence.data.material).title, "inv-quote", evidence.id, "inv-link") : `<span class="muted">${material(evidence.data.material) ? "材料已撤回" : reviews.unseen}</span>`;
+    button(material(evidence.data.material).title, "inv-quote", evidence.id, "inv-link") : excerpt(evidence) ? button(material(evidence.data.material).title + "（原文已撤回）", "inv-excerpt", evidence.id, "inv-link")
+    : `<span class="muted">${material(evidence.data.material) ? esc(material(evidence.data.material).title) + "（原文已撤回）" : reviews.unseen}</span>`;
 
   function render() {
     const main = $("main-list");
@@ -489,7 +492,7 @@ globalThis.createInvestment = host => {
       return esc(`${item.data.statement}：${old.data.status === item.data.status ? `仍为「${status}」` : `「${word("status", old.data.status)}」改为「${status}」`}${item.data.reason ? "。" + item.data.reason : ""}`);
     }));
     add("数值", latest.filter(item => item.type === "observation" && item.data).map(item => {
-      const old = before(item), now = locked(item) ? reviews.gone() : figure(item), head = `${label(key(item))}　${word("observation", item.data.kind)}　`;
+      const old = before(item), now = locked(item) ? reviews.withheld : figure(item), head = `${label(key(item))}　${word("observation", item.data.kind)}　`;
       if (!old?.data || locked(item)) return esc(`${old ? "" : "新增："}${head}${now}`);
       return esc(figure(old) === now ? head + now : `更正：${head}${figure(old)} 改为 ${now}`);
     }));
@@ -581,7 +584,7 @@ globalThis.createInvestment = host => {
         <span class="muted">${esc([metric.data.unit, metric.data.currency, word("scope", metric.data.scope), word("span", metric.data.span)].filter(Boolean).join(" · "))}</span>${menu(metric)}</div>
         ${rows.length ? `<div class="inv-scroll"><table><thead><tr><th>期间</th><th>数值</th><th>说明</th><th>出处</th><th></th></tr></thead><tbody>${rows.map(item => {
           const sources = evidenceFor("observation", item.id);
-          return `<tr><th scope="row">${esc(periodName(item.data.period))}</th><td class="inv-number">${locked(item) ? `<span class="muted">${reviews.gone()}</span>` : esc(figure(item))}</td>
+          return `<tr><th scope="row">${esc(periodName(item.data.period))}</th><td class="inv-number">${locked(item) ? `<span class="muted">${reviews.withheld}</span>` : esc(figure(item))}</td>
             <td>${esc([word("observation", item.data.kind), item.data.scenario, item.data.confirmed ? "" : "未确认", item.data.scope && word("scope", item.data.scope), item.data.span && word("span", item.data.span), item.data.correction ? "已更正" : ""].filter(Boolean).join(" · "))}</td>
             <td>${item.data.feed ? analysis.feedText(item.data.feed, cik) : ""}${sources.map(({ evidence }) => quoteLink(evidence)).join("") || item.data.feed ? sources.map(({ evidence }) => quoteLink(evidence)).join("") : '<span class="muted">没有出处</span>'}${editable() ? button("添加出处", "inv-evidence", key(item), "inv-small") : ""}</td><td>${menu(item)}</td></tr>`;
         }).join("")}</tbody></table></div>` : nothing("还没有数值。")}</article>`;
@@ -809,7 +812,7 @@ globalThis.createInvestment = host => {
     return `${word("relation", proposal.relation)}判断`;
   }
 
-  // A figure that rests only on withdrawn materials stays hidden in every version.
+  // A figure that rests on a material this person may not see stays hidden in every version.
   const hides = (item, name) => item.type === "observation" && name === "value" && locked(item)
     || item.type === "finding" && name === "text" && sealed(item);
 
@@ -824,7 +827,7 @@ globalThis.createInvestment = host => {
     if (!latest.data) return '<p class="warning">这条记录已在别处删除。</p>';
     const names = forms[type].map(entry => entry[0]).filter(name => JSON.stringify(latest.data[name]) !== JSON.stringify(mine[name]));
     return `<div class="inv-scroll"><table><caption>${esc(person(latest.author))} 于 ${esc(moment(latest.at))} 保存了另一版</caption><thead><tr><th>内容</th><th>对方的版本</th><th>你的版本</th></tr></thead><tbody>
-      ${names.map(name => `<tr><th scope="row">${esc(forms[type].find(entry => entry[0] === name)[1] || "条件公式")}</th><td>${esc(hides(latest, name) ? reviews.gone() : describe(type, name, latest.data[name]))}</td><td>${esc(describe(type, name, mine[name]))}</td></tr>`).join("")}</tbody></table></div>`;
+      ${names.map(name => `<tr><th scope="row">${esc(forms[type].find(entry => entry[0] === name)[1] || "条件公式")}</th><td>${esc(hides(latest, name) ? type === "observation" ? reviews.withheld : reviews.gone() : describe(type, name, latest.data[name]))}</td><td>${esc(describe(type, name, mine[name]))}</td></tr>`).join("")}</tbody></table></div>`;
   }
 
   const permissions = (model, exported, viewers) => `<fieldset><legend>授权</legend>
@@ -1184,14 +1187,25 @@ globalThis.createInvestment = host => {
     }));
   }
 
+  function showExcerpt(id) {
+    const evidence = record("evidence", id), item = material(evidence.data.material);
+    modal("摘录", `<h3>${esc(item.title)}</h3><p class="muted">${esc([item.published && "发布于 " + item.published, positionText(evidence.data.position), `原文于 ${day(item.withdrawn, zone())} 撤回，只保留这一段`].filter(Boolean).join(" · "))}</p>
+      <p class="reader-text">${esc(excerpt(evidence))}</p>${evidence.data.note ? `<p class="muted">说明：${esc(evidence.data.note)}</p>` : ""}`);
+  }
+
   function withdraw(id) {
     const item = project.materials.find(entry => entry.id === id);
     perform(async () => {
-      const effect = await send("material_withdraw", { id: project.id, material: id });
-      dialog("撤回材料", `<p>撤回「${esc(item.title)}」后，项目里保存的正文会删除，无法恢复。</p>
-        <p>受影响：${effect.evidence} 条证据的引文、${effect.observations} 个只以它为出处的数值、${effect.reports} 份引用它的报告会锁定。人写的判断、理由和决议保留。</p>
+      const effect = await send("material_withdraw", { id: project.id, material: id }), passages = Object.values(effect.excerpts ?? {});
+      dialog("撤回材料", `<p>撤回「${esc(item.title)}」后，项目里保存的正文会删除，无法恢复。${effect.reports ? `${effect.reports} 份引用它的报告也不能再打开。` : ""}</p>
+        <p>引用的数值会保留，照常参与计算和导出，出处注明「原文已撤回」。其中 ${effect.observations} 个没有其他可打开的出处。人写的判断、理由和决议也保留。</p>
+        ${effect.evidence ? `<label class="inv-flag"><input type="checkbox" name="excerpts" checked><span>保留引用过的段落</span></label>
+        <p class="muted">保留后仍可查看数值的上下文，不会发给模型。假设或条件写在别的段落时，请先把那一段也引用到这个数值上，再撤回。授权要求删除全部内容，或材料是误放的，请取消勾选。</p>
+        ${passages.map(text => `<blockquote class="review-quote">${esc(text)}</blockquote>`).join("")}
+        ${passages.length < effect.evidence ? `<p class="muted">有 ${effect.evidence - passages.length} 条证据没有可以保留的段落，例如音视频，或合计超出长度上限。</p>` : ""}` : ""}
         <p>已导出的文件和服务器旧备份无法收回。</p>`, "撤回材料", () => perform(async () => {
-        await send("material_withdraw", { id: project.id, material: id, confirm: true });
+        const keep = $("inv-form").querySelector('[name="excerpts"]')?.checked ?? true;
+        await send("material_withdraw", { id: project.id, material: id, confirm: true, excerpts: keep });
         done("材料已撤回。");
         await refresh();
       }));
@@ -1291,7 +1305,7 @@ globalThis.createInvestment = host => {
       const names = [...new Set([...Object.keys(before?.data ?? {}), ...Object.keys(item.data ?? {})])].filter(field => !["snapshot", "result", "device", "lease"].includes(field) && JSON.stringify(before?.data?.[field]) !== JSON.stringify(item.data?.[field]));
       const lines = !item.data ? ["已删除"] : item.type === "signal" ? [word("standing", item.data.standing)] : names.map(field => {
         const title = forms[item.type]?.find(entry => entry[0] === field)?.[1] || fieldNames[field] || field;
-        if (hides(item, field)) return `${title}：${reviews.gone()}`;
+        if (hides(item, field)) return `${title}：${item.type === "observation" ? reviews.withheld : reviews.gone()}`;
         const text = version => field === "proposal" && version.data[field] ? suggested(version.data[field], !readable(version.data.material)) : describe(item.type, field, version.data[field], version.data);
         return before?.data ? `${title}：${text(before)} → ${text(item)}` : `${title}：${text(item)}`;
       });
@@ -1306,7 +1320,7 @@ globalThis.createInvestment = host => {
     modal("当时的依据", `<p>保存这个决定时的版本。之后的修改不会改变这里的内容。</p>${["thesis", "condition", "observation", "task", "option"].map(type => {
       const items = rows.filter(item => item.type === type);
       return items.length ? `<h3>${types[type]}</h3><ul class="inv-brief">${items.map(item => {
-        const latest = versions(type, item.id).at(-1), text = type === "observation" ? `${periodName(item.data.period)}　${label("metric:" + item.data.metric)}　${locked(item) ? reviews.gone() : figure(item)}` : item.data.statement ?? item.data.text ?? item.data.question ?? item.data.name;
+        const latest = versions(type, item.id).at(-1), text = type === "observation" ? `${periodName(item.data.period)}　${label("metric:" + item.data.metric)}　${locked(item) ? reviews.withheld : figure(item)}` : item.data.statement ?? item.data.text ?? item.data.question ?? item.data.name;
         return `<li>${esc(text)}${type === "thesis" ? `（${word("status", item.data.status)}）` : ""}${latest.rev !== item.rev ? ' <span class="muted">后来改过</span>' : ""}</li>`;
       }).join("")}</ul>` : "";
     }).join("")}<h3>材料</h3><ul class="inv-brief">${files.map(([name]) => {
@@ -1408,6 +1422,7 @@ globalThis.createInvestment = host => {
         if (form) return quoteInside(value);
         const evidence = record("evidence", value); showMaterial(evidence.data.material, { evidence });
       },
+      "inv-excerpt": () => showExcerpt(value),
       "inv-material": () => showMaterial(value),
       "inv-manual": manual,
       "inv-questions": addQuestions,
