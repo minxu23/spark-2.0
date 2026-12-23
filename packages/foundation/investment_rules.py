@@ -21,6 +21,9 @@ MAX_RECORD = 64 * 1024
 MAX_MATERIALS = 200
 MAX_RECORDS = 5000
 MAX_TEXT = 2 * 1024 * 1024
+# What stays readable of a withdrawn text: one passage, and all of them together.
+MAX_PASSAGE = 2000
+MAX_PASSAGES = 20_000
 MAX_TEXTS = 64 * 1024 * 1024
 SEPARATOR = "\x1e"
 PERIODS = {"year": 1, "half": 2, "quarter": 4, "month": 12}
@@ -369,6 +372,19 @@ def quote(frozen, position):
     return text
 
 
+def passage(frozen, position):
+    """The whole paragraph or page around a quote, for reading once the text is gone. A long one is cut around the quote.
+    A place in a recording has no such passage."""
+    if "page" not in position and "paragraph" not in position:
+        return None
+    text = quote(frozen, {key: value for key, value in position.items() if key not in ("start", "end")})
+    if text is None or len(text) <= MAX_PASSAGE:
+        return text
+    start, end = position.get("start", 0), position.get("end", 0)
+    first = max(0, min(start - max(0, MAX_PASSAGE - (end - start)) // 2, len(text) - MAX_PASSAGE))
+    return ("…" if first else "") + text[first:first + MAX_PASSAGE] + ("…" if first + MAX_PASSAGE < len(text) else "")
+
+
 def day(moment, zone):
     return datetime.fromtimestamp(moment, ZoneInfo(zone)).strftime("%Y-%m-%d")
 
@@ -507,6 +523,17 @@ class Project:
         """A figure that rests on a material this viewer may not see. Withdrawing a material leaves its figures:
         only its text goes, and the source stays named."""
         return ("observation", observation["id"]) in self.veiled
+
+    def excerpts(self, material, frozen):
+        """What current evidence quotes from a material, by evidence. The rest of the text is not kept."""
+        found, room = {}, MAX_PASSAGES
+        for item in self.current("evidence"):
+            if item["data"]["material"] == material:
+                text = passage(frozen, item["data"]["position"])
+                if text and len(text) <= room:
+                    found[item["id"]] = text
+                    room -= len(text)
+        return found
 
     def unsourced(self):
         """Current figures that have evidence, none of which can be opened any more."""

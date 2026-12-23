@@ -202,7 +202,13 @@ struct InvestmentStoreTests {
         #expect(project.record("observation", "q3").map(project.isLocked) == false)
         #expect(project.openSignals.first?.text("result") == "triggered")
         #expect(project.materials["m1"]?.title == "摘录" && !project.isReadable("m1"))
-        #expect(project.record("evidence", "e1").flatMap { f.store.quote(id, $0) } == nil)
+        let evidence = try #require(project.record("evidence", "e1"))
+        #expect(f.store.quote(id, evidence) == nil && project.excerpt(evidence) == "第三季度毛利率 38%。")
+        // The passage is still there when the library is read again.
+        let other = InvestmentStore()
+        other.attach(f.workspace.local)
+        await other.load()
+        #expect(other.entry(id)?.project.excerpt(evidence) == "第三季度毛利率 38%。")
         #expect(project.record("thesis", "t1") != nil)
     }
 

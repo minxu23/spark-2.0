@@ -47,6 +47,8 @@ public struct InvestmentMaterial: Codable, Equatable, Identifiable, Sendable {
     public var file: String?
     /// Participants who may see it besides its owner and the lead. Nil means everyone.
     public var viewers: [String]?
+    /// Passages kept when the material was withdrawn, by the evidence that quotes them.
+    public var excerpts: [String: String]?
 
     public init(id: String, owner: String, kind: String, resource: String, sourceRev: Int = 0, digest: String,
                 title: String, origin: String = "", published: String = "", added: Int, model: Processing,

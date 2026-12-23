@@ -75,6 +75,23 @@ public struct InvestmentText: Equatable, Sendable {
         }
         return text
     }
+
+    /// What stays readable of a withdrawn text: one passage, and all of them together.
+    static let longestPassage = 2000, allPassages = 20_000
+
+    /// The whole paragraph or page around a quote, for reading once the text is gone. A long one is cut around the quote.
+    /// A place in a recording has no such passage.
+    public func passage(_ position: InvestmentValue) -> String? {
+        guard position["page"] != nil || position["paragraph"] != nil,
+              let text = quote(position.setting("start", nil).setting("end", nil)) else { return nil }
+        let scalars = Array(text.unicodeScalars), limit = Self.longestPassage
+        guard scalars.count > limit else { return text }
+        let start = position["start"]?.integer ?? 0, end = position["end"]?.integer ?? 0
+        let first = max(0, min(start - max(0, limit - (end - start)) / 2, scalars.count - limit))
+        var kept = String.UnicodeScalarView()
+        kept.append(contentsOf: scalars[first..<first + limit])
+        return (first > 0 ? "…" : "") + String(kept) + (first + limit < scalars.count ? "…" : "")
+    }
 }
 
 public enum InvestmentOutcome: String, Sendable {
@@ -192,6 +209,23 @@ extension InvestmentProject {
     /// Withdrawing a material leaves its figures: only its text goes, and the source stays named.
     public func isLocked(_ observation: InvestmentRecord) -> Bool {
         told?.locked.contains(observation.id) == true
+    }
+
+    /// What current evidence quotes from a material, by evidence. The rest of the text is not kept.
+    public func excerpts(_ material: String, _ text: InvestmentText) -> [String: String] {
+        var found: [String: String] = [:], room = InvestmentText.allPassages
+        for item in current("evidence") where item.text("material") == material {
+            guard let passage = text.passage(item.data?["position"] ?? .null), !passage.isEmpty,
+                  passage.unicodeScalars.count <= room else { continue }
+            found[item.id] = passage
+            room -= passage.unicodeScalars.count
+        }
+        return found
+    }
+
+    /// The passage that was kept when its material was withdrawn.
+    public func excerpt(_ evidence: InvestmentRecord) -> String? {
+        materials[evidence.text("material")]?.excerpts?[evidence.id]
     }
 
     /// How many current figures have no other source that can still be opened once this material is withdrawn.

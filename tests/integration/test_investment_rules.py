@@ -53,6 +53,13 @@ class InvestmentRules(unittest.TestCase):
                 self.assertEqual(outcome, sample["outcome"])
                 self.assertEqual({cell["period"]: cell["state"] for cell in window}, sample["window"])
 
+    def test_passages(self):
+        for sample in load("scenarios")["passages"]:
+            text = "".join(part["text"] * part.get("times", 1) for part in sample["text"])
+            found = rules.passage(rules.freeze(text), sample["position"])
+            with self.subTest(sample["name"]):
+                self.assertEqual(None if found is None else [len(found), found[:4], found[-4:]], sample["passage"])
+
     def test_scenarios(self):
         for scenario in load("scenarios")["scenarios"]:
             target, texts, now = project(scenario["kind"], scenario.get("external", False), scenario.get("secrets", ())), {}, 100
@@ -66,6 +73,8 @@ class InvestmentRules(unittest.TestCase):
                 now = step.get("now", now + 1)
                 with self.subTest(scenario["name"], step=number):
                     opened, author = target.open_signals(), step.get("author", "m1")
+                    if "excerpts" in step:
+                        self.assertEqual(target.excerpts(step["withdraw"], texts[target.materials[step["withdraw"]]["digest"]]), step["excerpts"])
                     if "withdraw" in step:
                         target.materials[step["withdraw"]] = dict(target.materials[step["withdraw"]], withdrawn=now)
                         target.seq += 1

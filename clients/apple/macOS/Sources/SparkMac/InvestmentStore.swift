@@ -33,6 +33,8 @@ final class InvestmentStore {
         /// Whether the place it is kept in knows valuations, expectations and investigations.
         var analysis: Bool { remote.map { $0.link.info.investment?.analysis == true } ?? true }
         /// The same for reviews, committee memos and limits on who sees a material.
+        /// Older services keep no passages of a withdrawn material.
+        var excerpts: Bool { remote.map { $0.link.info.investment?.excerpts == true } ?? true }
         var reviews: Bool { remote.map { $0.link.info.investment?.review == true } ?? true }
         /// The part this person has in a round. Reading rights are enough to write an opinion.
         func role(in round: InvestmentRecord) -> String? {
@@ -535,14 +537,25 @@ final class InvestmentStore {
         try await update(id, material) { $0.model = model; $0.export = export }
     }
 
-    func withdraw(_ id: String, _ material: String) async throws {
+    /// The passages that stay when a material is withdrawn, by the evidence that quotes them.
+    func excerpts(_ id: String, _ material: InvestmentMaterial) -> [String: String] {
+        guard let project = entry(id)?.project, let text = text(id, material) else { return [:] }
+        return project.excerpts(material.id, text)
+    }
+
+    func withdraw(_ id: String, _ material: String, excerpts keep: Bool = true) async throws {
         if let remote = entry(id)?.remote {
-            return try await repeatably(id, remote, "withdraw:" + material, .null) {
-                try await remote.link.api.withdrawResearch(remote.key, $0, material)
+            let known = entry(id)?.excerpts == true
+            return try await repeatably(id, remote, "withdraw:" + material, .bool(keep)) {
+                try await remote.link.api.withdrawResearch(remote.key, $0, material, excerpts: known ? keep : nil)
             }
         }
-        let digest = entry(id)?.project.materials[material]?.digest
-        try await update(id, material, signals: true) { $0.withdrawn = max(1, Self.now) }
+        let item = entry(id)?.project.materials[material], digest = item?.digest
+        let kept = keep ? item.map { excerpts(id, $0) } ?? [:] : [:]
+        try await update(id, material, signals: true) {
+            $0.withdrawn = max(1, Self.now)
+            $0.excerpts = kept.isEmpty ? nil : kept
+        }
         if let digest { texts[digest] = nil }
     }
 

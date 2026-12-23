@@ -8,6 +8,7 @@ struct InvestmentCapability: Decodable, Sendable {
     var analysis: Bool?
     /// Reviews, committee memos, who may see a material, and lessons across projects.
     var review: Bool?
+    var excerpts: Bool?
 }
 
 struct InvestmentParticipant: Decodable, Equatable, Identifiable, Sendable {
@@ -211,8 +212,10 @@ extension ServiceConnection {
         let _: Done = try await research("material_save", payload.setting("viewers", viewers.map { .list($0.map { .text($0) }) }))
     }
 
-    func withdrawResearch(_ id: String, _ request: String, _ material: String) async throws {
-        let _: Done = try await research("material_withdraw", ["id": .text(id), "material": .text(material), "request": .text(request), "confirm": true])
+    func withdrawResearch(_ id: String, _ request: String, _ material: String, excerpts: Bool?) async throws {
+        // Services from before excerpts refuse the field, and they keep none.
+        let payload: InvestmentValue = ["id": .text(id), "material": .text(material), "request": .text(request), "confirm": true]
+        let _: Done = try await research("material_withdraw", payload.setting("excerpts", excerpts.map { .bool($0) }))
     }
 
     /// Checks access once more and leaves a trace. Returns the opinions whose materials may not leave the project.

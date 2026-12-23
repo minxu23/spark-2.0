@@ -13,6 +13,7 @@ struct InvestmentSheetView: View {
             switch sheet {
             case .form(let request): InvestmentForm(store: store, project: project, request: request)
             case .quote(let evidence): InvestmentReader(workspace: workspace, entry: entry, material: entry.project.materials[evidence.text("material")], evidence: evidence)
+            case .excerpt(let evidence): InvestmentExcerptSheet(entry: entry, evidence: evidence)
             case .material(let material): InvestmentReader(workspace: workspace, entry: entry, material: material, evidence: nil)
             case .review(let signal): InvestmentReviewSheet(workspace: workspace, project: project, signal: signal)
             case .history(let type, let id): InvestmentHistorySheet(entry: entry, type: type, id: id)
@@ -677,27 +678,61 @@ private struct InvestmentPermissionForm: View {
     }
 }
 
+/// What was kept of a withdrawn material around one quote.
+private struct InvestmentExcerptSheet: View {
+    let entry: InvestmentStore.Entry
+    let evidence: InvestmentRecord
+
+    var body: some View {
+        let material = entry.project.materials[evidence.text("material")]
+        InvestmentFrame("摘录") {
+            Text(material?.title ?? InvestmentLabel.unseen).font(.headline)
+            Text([material.flatMap { $0.published.isEmpty ? nil : "发布 " + $0.published }, InvestmentLabel.position(evidence.data?["position"]),
+                  material.map { "原文于 " + InvestmentLabel.date($0.withdrawn, in: entry.project.info.zone) + " 撤回，只保留这一段" }].compactMap { $0 }.joined(separator: "　·　"))
+                .font(.caption).foregroundStyle(Theme.muted)
+            Text(InvestmentPassage.shown(entry.project.excerpt(evidence) ?? "")).lineSpacing(4).textSelection(.enabled)
+            if let note = evidence.data?["note"]?.string { Text("说明：" + note).foregroundStyle(Theme.muted) }
+        }
+    }
+}
+
 private struct InvestmentWithdrawForm: View {
     let store: InvestmentStore
     let entry: InvestmentStore.Entry
     let material: InvestmentMaterial
+    @State private var keep = true
     @State private var error = ""
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let project = entry.project
+        let excerpts = store.excerpts(entry.id, material).sorted { $0.key < $1.key }
         let evidence = project.current("evidence").filter { $0.text("material") == material.id }.count
         let reports = project.current("report").filter { $0.text("material") == material.id || $0.data?.strings("materials").contains(material.id) == true }.count
         InvestmentFrame("撤回材料？", error: error) {
             Text(material.title).font(.headline)
-            Text("会删除项目里冻结的正文。\(evidence) 条证据的引文和 \(reports) 份引用它的报告不能再打开。")
+            Text("会删除项目里冻结的正文。正文和 \(reports) 份引用它的报告不能再打开。")
             Text("引用的数值会保留，照常参与计算和导出，出处注明「原文已撤回」。其中 \(project.resting(on: material.id)) 个没有其他可打开的出处。")
+            if evidence > 0, entry.excerpts {
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle("保留引用过的段落", isOn: $keep)
+                    Text("保留后仍可查看数值的上下文，不会发给模型。假设或条件写在别的段落时，请先把那一段也引用到这个数值上，再撤回。授权要求删除全部内容，或材料是误放的，请取消勾选。").font(.caption).foregroundStyle(Theme.muted)
+                }
+                if keep {
+                    ForEach(excerpts, id: \.key) { item in
+                        Text(InvestmentPassage.shown(item.value)).font(.callout).lineLimit(4).padding(.leading, 10)
+                            .overlay(alignment: .leading) { Theme.rule.frame(width: 2) }
+                    }
+                    if excerpts.count < evidence { Text("有 \(evidence - excerpts.count) 条证据没有可以显示的段落，例如音视频，或合计超出长度上限。").font(.caption).foregroundStyle(Theme.muted) }
+                }
+            }
             Text("判断、理由和决策会保留。原文不受影响。").foregroundStyle(Theme.muted)
             Text("已经导出的文件和以前的备份无法收回。撤回后不能恢复，需要时可以重新放入。").foregroundStyle(Theme.gold)
+                .task { try? await store.fetch(entry.id, material) }
         } actions: {
             Button("撤回", role: .destructive) {
                 Task {
-                    do { try await store.withdraw(entry.id, material.id); dismiss() }
+                    do { try await store.withdraw(entry.id, material.id, excerpts: keep); dismiss() }
                     catch { self.error = InvestmentMessage.text(error, project) }
                 }
             }

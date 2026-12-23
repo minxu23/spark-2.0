@@ -1507,6 +1507,9 @@
     },
     {
      "withdraw": "a1",
+     "excerpts": {
+      "e2": "合并单季毛利率为 39%。"
+     },
      "signals": [
       {
        "condition": "c1",
@@ -8581,6 +8584,188 @@
      ]
     }
    ]
+  }
+ ],
+ "passages": [
+  {
+   "name": "引文所在的整段",
+   "text": [
+    {
+     "text": "首段\n\n假设销量增长 10%，毛利率为 38%。"
+    }
+   ],
+   "position": {
+    "section": "body",
+    "paragraph": 1,
+    "start": 12,
+    "end": 18
+   },
+   "passage": [
+    20,
+    "假设销量",
+    "38%。"
+   ]
+  },
+  {
+   "name": "长段落取引文前后",
+   "text": [
+    {
+     "text": "首段\n\n"
+    },
+    {
+     "text": "甲乙丙丁戊己庚辛壬癸",
+     "times": 300
+    },
+    {
+     "text": "\n\n末段"
+    }
+   ],
+   "position": {
+    "section": "body",
+    "paragraph": 1,
+    "start": 1500,
+    "end": 1510
+   },
+   "passage": [
+    2002,
+    "…己庚辛",
+    "丙丁戊…"
+   ]
+  },
+  {
+   "name": "长段落的开头",
+   "text": [
+    {
+     "text": "首段\n\n"
+    },
+    {
+     "text": "甲乙丙丁戊己庚辛壬癸",
+     "times": 300
+    },
+    {
+     "text": "\n\n末段"
+    }
+   ],
+   "position": {
+    "section": "body",
+    "paragraph": 1,
+    "start": 0,
+    "end": 10
+   },
+   "passage": [
+    2001,
+    "甲乙丙丁",
+    "辛壬癸…"
+   ]
+  },
+  {
+   "name": "长段落的结尾",
+   "text": [
+    {
+     "text": "首段\n\n"
+    },
+    {
+     "text": "甲乙丙丁戊己庚辛壬癸",
+     "times": 300
+    },
+    {
+     "text": "\n\n末段"
+    }
+   ],
+   "position": {
+    "section": "body",
+    "paragraph": 1,
+    "start": 2990,
+    "end": 3000
+   },
+   "passage": [
+    2001,
+    "…甲乙丙",
+    "庚辛壬癸"
+   ]
+  },
+  {
+   "name": "没有选中文字的长段落",
+   "text": [
+    {
+     "text": "首段\n\n"
+    },
+    {
+     "text": "甲乙丙丁戊己庚辛壬癸",
+     "times": 300
+    },
+    {
+     "text": "\n\n末段"
+    }
+   ],
+   "position": {
+    "section": "body",
+    "paragraph": 1
+   },
+   "passage": [
+    2001,
+    "甲乙丙丁",
+    "辛壬癸…"
+   ]
+  },
+  {
+   "name": "连续几段",
+   "text": [
+    {
+     "text": "甲\n\n乙\n\n丙"
+    }
+   ],
+   "position": {
+    "section": "body",
+    "paragraph": 0,
+    "through": 1
+   },
+   "passage": [
+    4,
+    "甲\n\n乙",
+    "甲\n\n乙"
+   ]
+  },
+  {
+   "name": "整页",
+   "text": [
+    {
+     "text": "第一页\f第二页内容"
+    }
+   ],
+   "position": {
+    "page": 2
+   },
+   "passage": [
+    5,
+    "第二页内",
+    "二页内容"
+   ]
+  },
+  {
+   "name": "录音里的位置",
+   "text": [
+    {
+     "text": "甲"
+    }
+   ],
+   "position": {
+    "ms": 1000
+   },
+   "passage": null
+  },
+  {
+   "name": "超出正文",
+   "text": [
+    {
+     "text": "甲"
+    }
+   ],
+   "position": {
+    "section": "body",
+    "paragraph": 3
+   },
+   "passage": null
   }
  ]
 }

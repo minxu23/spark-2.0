@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS investment_materials(
   resource TEXT NOT NULL, source_rev INTEGER NOT NULL, digest TEXT NOT NULL, title TEXT NOT NULL,
   origin TEXT NOT NULL, published TEXT NOT NULL, added INTEGER NOT NULL,
   model TEXT NOT NULL, export INTEGER NOT NULL, withdrawn INTEGER NOT NULL DEFAULT 0,
-  seq INTEGER NOT NULL, file TEXT NOT NULL DEFAULT '', viewers TEXT NOT NULL DEFAULT '', PRIMARY KEY(project, id));
+  seq INTEGER NOT NULL, file TEXT NOT NULL DEFAULT '', viewers TEXT NOT NULL DEFAULT '',
+  excerpts TEXT NOT NULL DEFAULT '', PRIMARY KEY(project, id));
 CREATE TABLE IF NOT EXISTS investment_texts(
   project TEXT NOT NULL, digest TEXT NOT NULL, body TEXT NOT NULL, summary TEXT NOT NULL,
   PRIMARY KEY(project, digest));
@@ -67,15 +68,18 @@ NOT_EXPORTED = "依据的材料不允许导出"
 
 
 def initialize(c):
-    """Databases of stage 19A have no column for who may see a material."""
-    if "viewers" not in {row[1] for row in c.execute("PRAGMA table_info(investment_materials)")}:
-        c.execute("ALTER TABLE investment_materials ADD COLUMN viewers TEXT NOT NULL DEFAULT ''")
+    """Older databases have no column for who may see a material, or for what is kept of a withdrawn one."""
+    known = {row[1] for row in c.execute("PRAGMA table_info(investment_materials)")}
+    for name in ("viewers", "excerpts"):
+        if name not in known:
+            c.execute(f"ALTER TABLE investment_materials ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
 
 
 def capabilities(available, mode):
     # `analysis` covers what stage 19B added: valuations, expectations, plans, promises and investigations.
     # `review` covers stage 19C: rounds, opinions, memos, who may see a material, and lessons across projects.
-    return dict(version=1, projects=available, analysis=available, review=available, participants=available and mode == "team", tracking=available)
+    # `excerpts` says that quoted passages can stay when a material is withdrawn.
+    return dict(version=1, projects=available, analysis=available, review=available, excerpts=available, participants=available and mode == "team", tracking=available)
 
 
 def limit(ok):
@@ -146,7 +150,9 @@ def material(row):
     value.update(sourceRev=value.pop("source_rev"), export=bool(value["export"]))
     if not value["file"]:
         del value["file"]
-    viewers = value.pop("viewers")
+    viewers, excerpts = value.pop("viewers"), value.pop("excerpts")
+    if excerpts:
+        value["excerpts"] = json.loads(excerpts)
     if viewers:
         value["viewers"] = json.loads(viewers)
     return value
@@ -664,7 +670,7 @@ def add_material(c, me, row, target, data, now, mode):
         body, _, brief = text.partition(rules.SEPARATOR)
         c.execute("INSERT INTO investment_texts VALUES(?,?,?,?)", (row["id"], digest, body, brief))
     target.seq += 1
-    c.execute("INSERT INTO investment_materials VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)", (
+    c.execute("INSERT INTO investment_materials VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,'')", (
         row["id"], data["id"], me, value["kind"], resource, value["rev"], digest, value["title"], value["origin"],
         value["published"], now, model, data.get("export", False), target.seq, value["file"], json.dumps(viewers) if viewers else ""))
     target.materials[data["id"]] = material(c.execute(
@@ -784,22 +790,27 @@ def visible(c, row, me, item):
 
 def material_withdraw(c, me, data, now):
     """Possible even when the project is archived or has lost its lead."""
-    fields(data, ("id", "material", "request"), ("confirm",))
+    fields(data, ("id", "material", "request"), ("confirm", "excerpts"))
     row = participant(c, me, data)
     item = one_material(c, row["id"], data)
     visible(c, row, me, item)
+    need(type(data.get("excerpts", True)) is bool, "excerpts")
     require(item["owner"] == me or row["access"] == "lead", 403, "not_owner")
     need(type(data.get("confirm", False)) is bool, "confirm")
     if not data.get("confirm"):
         require(not item["withdrawn"], 404, "material_withdrawn")
-        return dict(confirmed=False, **affected(load(c, row), item["id"]))
+        target = load(c, row)
+        return dict(confirmed=False, **affected(target, item["id"]),
+                    excerpts=target.excerpts(item["id"], frozen(c, row["id"], item["digest"])))
 
     def work():
         require(not item["withdrawn"], 404, "material_withdrawn")
         target = load(c, row)
         result = affected(target, item["id"])
         target.seq += 1
-        c.execute("UPDATE investment_materials SET withdrawn=?,seq=? WHERE project=? AND id=?", (now, target.seq, row["id"], item["id"]))
+        kept = target.excerpts(item["id"], frozen(c, row["id"], item["digest"])) if data.get("excerpts", True) else {}
+        c.execute("UPDATE investment_materials SET withdrawn=?,excerpts=?,seq=? WHERE project=? AND id=?",
+                  (now, rules.compact(kept) if kept else "", target.seq, row["id"], item["id"]))
         target.materials[item["id"]] = dict(target.materials[item["id"]], withdrawn=now)
         if not c.execute("SELECT 1 FROM investment_materials WHERE project=? AND digest=? AND NOT withdrawn", (row["id"], item["digest"])).fetchone():
             c.execute("DELETE FROM investment_texts WHERE project=? AND digest=?", (row["id"], item["digest"]))
@@ -1019,6 +1030,8 @@ def export(c, me, data, now):
     for item in target.materials.values():
         shown = dict(item, owner=mine(item["owner"]))
         shown.pop("viewers", None)
+        if not exportable(target, item["id"]):
+            shown.pop("excerpts", None)
         if item["id"] not in allowed:
             shown["withdrawn"] = item["withdrawn"] or now
         lines.append(dict(at=item["added"], items=[dict(material=shown)]))

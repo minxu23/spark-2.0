@@ -388,8 +388,11 @@ globalThis.createInvestment = host => {
   const menu = item => `<div class="actions inv-menu">${editable() && !final.has(item.type) ? button("修改", "inv-edit", key(item)) : ""}
     ${button("历史", "inv-history", key(item))}
     ${editable() && !final.has(item.type) ? button("删除", "inv-delete", key(item)) : ""}</div>`;
+  /** The passage that was kept when its material was withdrawn. */
+  const excerpt = evidence => material(evidence.data.material)?.excerpts?.[evidence.id];
   const quoteLink = evidence => readable(evidence.data.material) ?
-    button(material(evidence.data.material).title, "inv-quote", evidence.id, "inv-link") : `<span class="muted">${material(evidence.data.material) ? esc(material(evidence.data.material).title) + "（原文已撤回）" : reviews.unseen}</span>`;
+    button(material(evidence.data.material).title, "inv-quote", evidence.id, "inv-link") : excerpt(evidence) ? button(material(evidence.data.material).title + "（原文已撤回）", "inv-excerpt", evidence.id, "inv-link")
+    : `<span class="muted">${material(evidence.data.material) ? esc(material(evidence.data.material).title) + "（原文已撤回）" : reviews.unseen}</span>`;
 
   function render() {
     const main = $("main-list");
@@ -1184,15 +1187,26 @@ globalThis.createInvestment = host => {
     }));
   }
 
+  function showExcerpt(id) {
+    const evidence = record("evidence", id), item = material(evidence.data.material);
+    modal("摘录", `<h3>${esc(item.title)}</h3><p class="muted">${esc([item.published && "发布于 " + item.published, positionText(evidence.data.position), `原文于 ${day(item.withdrawn, zone())} 撤回，只保留这一段`].filter(Boolean).join(" · "))}</p>
+      <p class="reader-text">${esc(excerpt(evidence))}</p>${evidence.data.note ? `<p class="muted">说明：${esc(evidence.data.note)}</p>` : ""}`);
+  }
+
   function withdraw(id) {
     const item = project.materials.find(entry => entry.id === id);
     perform(async () => {
-      const effect = await send("material_withdraw", { id: project.id, material: id });
+      const effect = await send("material_withdraw", { id: project.id, material: id }), passages = Object.values(effect.excerpts ?? {});
       dialog("撤回材料", `<p>撤回「${esc(item.title)}」后，项目里保存的正文会删除，无法恢复。</p>
-        <p>受影响：${effect.evidence} 条证据的引文和 ${effect.reports} 份引用它的报告不能再打开。</p>
+        <p>受影响：正文和 ${effect.reports} 份引用它的报告不能再打开。</p>
         <p>引用的数值会保留，照常参与计算和导出，出处注明「原文已撤回」。其中 ${effect.observations} 个没有其他可打开的出处。人写的判断、理由和决议也保留。</p>
+        ${effect.evidence ? `<label class="inv-flag"><input type="checkbox" name="excerpts" checked><span>保留引用过的段落</span></label>
+        <p class="muted">保留后仍可查看数值的上下文，不会发给模型。假设或条件写在别的段落时，请先把那一段也引用到这个数值上，再撤回。授权要求删除全部内容，或材料是误放的，请取消勾选。</p>
+        ${passages.map(text => `<blockquote class="review-quote">${esc(text)}</blockquote>`).join("")}
+        ${passages.length < effect.evidence ? `<p class="muted">有 ${effect.evidence - passages.length} 条证据没有可以保留的段落，例如音视频，或合计超出长度上限。</p>` : ""}` : ""}
         <p>已导出的文件和服务器旧备份无法收回。</p>`, "撤回材料", () => perform(async () => {
-        await send("material_withdraw", { id: project.id, material: id, confirm: true });
+        const keep = $("inv-form").querySelector('[name="excerpts"]')?.checked ?? true;
+        await send("material_withdraw", { id: project.id, material: id, confirm: true, excerpts: keep });
         done("材料已撤回。");
         await refresh();
       }));
@@ -1409,6 +1423,7 @@ globalThis.createInvestment = host => {
         if (form) return quoteInside(value);
         const evidence = record("evidence", value); showMaterial(evidence.data.material, { evidence });
       },
+      "inv-excerpt": () => showExcerpt(value),
       "inv-material": () => showMaterial(value),
       "inv-manual": manual,
       "inv-questions": addQuestions,
