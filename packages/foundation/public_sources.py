@@ -106,7 +106,11 @@ def remember_addresses(c, source):
     for row in c.execute("SELECT id,url FROM feed_items WHERE source=? AND video=''", (source,)).fetchall():
         key = history.identity(row["url"])[0]
         if key != row["id"]:
-            c.execute("INSERT OR REPLACE INTO public_addresses VALUES(?,?,?)", (source, key, row["id"]))
+            c.execute("""INSERT INTO public_addresses VALUES(?,?,?) ON CONFLICT(source,key)
+                         DO UPDATE SET item=excluded.item""", (source, key, row["id"]))
+    c.execute("""DELETE FROM public_addresses WHERE source=? AND rowid IN (
+                 SELECT rowid FROM public_addresses WHERE source=? ORDER BY rowid DESC LIMIT -1 OFFSET ?)""",
+              (source, source, history.ITEMS_KEPT))
 
 
 def listed_item(c, key):
@@ -283,7 +287,7 @@ def due(c, now):
 
 def tick(space, clock=time.time, stop=None):
     """Check one due source for every follower at once, without holding a lock during the request."""
-    if space.mode != "cloud":
+    if space.mode != "cloud" or not space.has_room():
         return False
     from .subscription_flow import _fetch, fetch
     started = int(clock())

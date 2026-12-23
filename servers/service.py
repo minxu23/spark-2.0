@@ -162,6 +162,25 @@ def service(root, mode, *, initialize=False, execute=None, quota=DEFAULT_QUOTA):
                 thread.join()
 
 
+# Parsed JSON can take thirty times its size. A few large requests at once are enough for any library.
+LARGE = 1_000_000
+LARGE_SLOTS = threading.BoundedSemaphore(2)
+# Without a valid credential nothing but short requests is ever needed, such as redeeming a code.
+UNKNOWN = 65536
+
+
+@contextmanager
+def memory(size):
+    if size <= LARGE:
+        yield
+        return
+    require(LARGE_SLOTS.acquire(timeout=60), 503, "busy")
+    try:
+        yield
+    finally:
+        LARGE_SLOTS.release()
+
+
 def deliver(stream, content):
     # The time limit covers one write, so a large reply goes out in parts for people on a slow line.
     for start in range(0, len(content), 65536):
@@ -222,12 +241,19 @@ class Handler(BaseHTTPRequestHandler):
             require(self.headers.get_content_type() == "application/json", 415, "expected_json")
             size = int(self.headers.get("Content-Length", -1))
             require(0 < size <= 16_777_216 and "Transfer-Encoding" not in self.headers, 413, "bad_size")
+            if size > UNKNOWN and not self.server.space.recognizes(auth[7:]):
+                # Take the rest without keeping it, so that the client can still read the answer.
+                while size > 0 and (part := self.rfile.read(min(size, 65536))):
+                    size -= len(part)
+                require(False, 403, "access_denied")
             raw = self.rfile.read(size)
             require(len(raw) == size)
-            body = json.loads(raw.decode())
-            # Reject escaped unpaired surrogates before binding values to SQLite.
-            json.dumps(body, ensure_ascii=False, allow_nan=False).encode()
-            status, result = 200, self.server.space.call(self.path[4:], auth[7:], body)
+            with memory(size):
+                body = json.loads(raw.decode())
+                # Reject escaped unpaired surrogates before binding values to SQLite.
+                json.dumps(body, ensure_ascii=False, allow_nan=False).encode()
+                status, result = 200, self.server.space.call(self.path[4:], auth[7:], body)
+                del body
             # A page reached over loopback cannot know the address a phone should use.
             if self.path == "/v1/pair" and result.get("confirm") and self.server.phone_entry:
                 result.update(self.server.phone_entry())
@@ -272,12 +298,24 @@ def phone_listener(space, root, port, local):
             thread.join()
 
 
+def settle_restore(root, mode, previous):
+    """Apply to restored data what was withdrawn after the backup. The service must be stopped."""
+    from packages.foundation.restoration import settle
+    with private_state(root) as root:
+        db = root / "service.sqlite"
+        require(db.is_file() and (Path(previous) / "service.sqlite").is_file(), 403, "missing_or_unsafe_state")
+        # Opening the workspace first brings an older backup to the current layout.
+        print(json.dumps(settle(Workspace(db, mode), Path(previous) / "service.sqlite")))
+
+
 def main(mode):
     parser = argparse.ArgumentParser()
     parser.add_argument("--state", required=True)
     parser.add_argument("--init", action="store_true")
     parser.add_argument("--rotate-owner", action="store_true",
                         help="replace the credential in owner.token while the service is stopped, then exit")
+    parser.add_argument("--settle-restore", metavar="PREVIOUS",
+                        help="after a restore, apply withdrawals recorded in the previous state directory, then exit")
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--cert")
@@ -289,6 +327,8 @@ def main(mode):
     args = parser.parse_args()
     if args.rotate_owner:
         return rotate_owner(args.state, mode)
+    if args.settle_restore:
+        return settle_restore(args.state, mode, args.settle_restore)
     execute = worker(args.worker) if args.worker else None
     with service(args.state, mode, initialize=args.init, execute=execute, quota=args.quota) as session:
         with listener(session.workspace, args.port, host=args.host, cert=args.cert, key=args.key) as server:

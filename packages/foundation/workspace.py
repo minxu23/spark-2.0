@@ -1,8 +1,10 @@
 """One database per workspace. Transactions recheck the caller on every operation."""
 import hashlib
 import json
+import os
 import secrets
 import re
+import shutil
 import sqlite3
 import time
 import uuid
@@ -12,6 +14,12 @@ from contextlib import contextmanager
 DEFAULT_QUOTA = 100
 # Anyone can cause rejected requests, so each kind keeps only its latest audit rows.
 REJECTIONS_KEPT = 200
+# A full disk would also stop sign-in, withdrawals and backups. Stop adding content before that.
+DISK_RESERVE = 512 * 1024 * 1024
+GROWING = frozenset({
+    "put", "submit", "publication_publish", "review_save", "personal_patch", "reading_save", "public_collect",
+    "subscription_clip", "subscription_check", "subscription_plan", "subscription_start",
+})
 AUDITED_MEMBERSHIP = frozenset({
     "account_export", "account_delete_request", "account_delete_cancel",
     "invite", "invitations", "withdraw", "join", "revoke", "recover_member",
@@ -253,8 +261,22 @@ class Workspace:
             c.commit()
             c.execute("BEGIN IMMEDIATE")
 
+    def recognizes(self, token):
+        """Whether a member or a paired device holds this credential. Reads only, without the write lock."""
+        digest = fingerprint(token)
+        c = sqlite3.connect(self.path, timeout=10)
+        try:
+            return bool(c.execute("SELECT 1 FROM members WHERE token=? UNION ALL SELECT 1 FROM devices WHERE secret=?",
+                                  (digest, digest)).fetchone())
+        finally:
+            c.close()
+
+    def has_room(self):
+        return shutil.disk_usage(os.path.dirname(os.path.abspath(self.path))).free >= DISK_RESERVE
+
     def call(self, op, token, data):
         from . import devices, publications, subscription_flow
+        require(op not in GROWING or self.has_room(), 507, "storage_full")
         if op in subscription_flow.OPERATIONS:
             return subscription_flow.call(self, op, token, data)
         event = {"actor": "", "target": "", "action": op if op in AUDITED_MEMBERSHIP or op in publications.OPERATIONS else None}

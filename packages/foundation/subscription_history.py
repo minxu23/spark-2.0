@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS feed_plans(
 LATE = 7 * 86400
 # Sources whose discovery outlived the request that started it. Process memory only.
 CHECKING = set()
+# A feed that invents new entries at every check must not fill the disk. The oldest records go first.
+ITEMS_KEPT = 20_000
 
 
 def video_id(url):
@@ -209,6 +211,9 @@ def ingest(c, target, rows, now):
                      published=excluded.published""", (source, key, guid, title, url, published, video, initial))
         accepted += 1
     require(not rows or accepted, 400, "invalid_feed")
+    c.execute("""DELETE FROM feed_items WHERE source=? AND rowid IN (
+                 SELECT rowid FROM feed_items WHERE source=? ORDER BY rowid DESC LIMIT -1 OFFSET ?)""",
+              (source, source, ITEMS_KEPT))
 
 
 def record_check(c, target, rows, now):

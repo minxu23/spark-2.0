@@ -29,11 +29,11 @@ def _canonical(text):
 
 
 def _paragraphs(text):
-    return [_canonical(part)
-            for part in re.split(r"\n[ \t]*\n+", text) if reading.has_text(part)]
+    return [part for part in re.split(r"\n[ \t]*\n+", text) if reading.has_text(part)]
 
 
-def _check_sources(db, member, sources, now, *, saving=False):
+def _check_sources(db, member, sources, now, *, saving=False, spent=None):
+    """Spent collects how many characters had to be read, so that a list can limit its work."""
     require(type(sources) is list and 1 <= len(sources) <= 20)
     args = dict(me=member, guest=False, now=now)
     stale = (409, "revision_conflict") if saving else (404, "not_found")
@@ -49,9 +49,11 @@ def _check_sources(db, member, sources, now, *, saving=False):
         if key not in sections:
             item = reading.material(db, args, source, now=now)
             sections[key] = item["rev"], _paragraphs(item[section])
+            if spent is not None:
+                spent.append(len(item["body"]) + len(item["summary"]))
         rev, parts = sections[key]
         require(rev == source["rev"] and index < len(parts), *stale)
-        require(_canonical(quote) == parts[index], *stale)
+        require(_canonical(quote) == _canonical(parts[index]), *stale)
 
 
 def _check_previous(previous, proposed):
@@ -89,11 +91,11 @@ def _row(db, member, key):
                       (member, key)).fetchone()
 
 
-def load(db, member, key, now):
+def load(db, member, key, now, spent=None):
     row = _row(db, member, key)
     require(row and row["snapshot"], 404, "not_found")
     snapshot = json.loads(row["snapshot"])
-    _check_sources(db, member, snapshot["sources"], now)
+    _check_sources(db, member, snapshot["sources"], now, spent=spent)
     return dict(snapshot, version=row["version"], confirmedAt=row["confirmed_at"])
 
 
