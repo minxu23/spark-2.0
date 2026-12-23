@@ -211,6 +211,9 @@ const offlineNotice = "连接中断，正在重试。页面内容已保留。";
 
 const unknownOperation = error => error.status === 404 && error.message === "unknown_operation";
 
+// A whole document may carry 10 MiB of attachments, which takes a while on a slow line.
+const patience = operation => operation === "read" ? 180000 : 30000;
+
 async function post(operation, data = {}) {
   const active = session;
   const response = await fetch(`/v1/${operation}`, {
@@ -220,7 +223,7 @@ async function post(operation, data = {}) {
     credentials: "omit",
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.any([session.signal, AbortSignal.timeout(30000)])
+    signal: AbortSignal.any([session.signal, AbortSignal.timeout(patience(operation))])
   }).catch(error => { throw new ConnectionError(error?.message); });
   const payload = await response.json().catch(() => null);
   if (active !== session) throw new Error("closed");
@@ -2085,9 +2088,12 @@ function prepareClip(id) {
       if (!Object.hasOwn(prepareErrors, error.message)) throw error;
       return notify(prepareErrors[error.message], true);
     }
+    const available = capabilities.publicationPictures === true && Array.isArray(draft.pictures) ? draft.pictures : [];
+    // Attachments that the public text does not show, such as a picture in a private note. Older services do not tell.
+    const shown = new Set(Array.from(draft.text.matchAll(pictureMarker), match => Number(match[1]) - 1));
+    const loose = new Set(placed ? available.flatMap(({ name }, index) => shown.has(index) ? [] : [name]) : []);
     compose({ kind: "clip", placed, title: draft.title, text: draft.text, url: draft.url, source: { id, rev: draft.rev },
-      notes: draft.notes, images: draft.images, localPaths: draft.localPaths,
-      available: capabilities.publicationPictures === true && Array.isArray(draft.pictures) ? draft.pictures : [] });
+      notes: draft.notes, images: draft.images, localPaths: draft.localPaths, available, loose });
   });
 }
 
@@ -2207,8 +2213,8 @@ async function loadPreviews(draft) {
     }
     if (composer !== draft) return url && URL.revokeObjectURL(url);
     draft.previews.set(name, url || null);
-    // Pictures belong to the article, so they are published unless the author takes them out.
-    if (url && draft.picked.size < pictureLimit()) draft.picked.add(name);
+    // Pictures in the text belong to the article, so they are published unless the author takes them out.
+    if (url && !draft.loose.has(name) && draft.picked.size < pictureLimit()) draft.picked.add(name);
     showPreviews();
   }
 }
@@ -2219,7 +2225,8 @@ function showPreviews() {
     const url = composer.previews.get(name);
     label.querySelector("input").disabled = !url;
     label.querySelector("input").checked = composer.picked.has(name);
-    label.querySelector("span").textContent = url === null ? `${name}（无法处理，不能公开）` : url ? name : `${name}（正在处理）`;
+    label.querySelector("span").textContent = url === null ? `${name}（无法处理，不能公开）` : !url ? `${name}（正在处理）` :
+      composer.loose.has(name) ? `${name}（正文没有引用）` : name;
     if (url) {
       const image = label.querySelector("img");
       if (image.getAttribute("src") !== url) image.src = url;
@@ -2233,12 +2240,13 @@ function finalText() {
   if (!composer.placed) return composer.text;
   return renumberPictures(composer.text, composer.available.flatMap(({ name }, index) => composer.picked.has(name) ? [index] : []));
 }
+const onlyPictures = "正文里只有图片，且都没有勾选。请填写正文，或勾选图片。";
 const picked = () => composer.available.map(({ name }) => name).filter(name => composer.picked.has(name));
 
 function compose(fields) {
   if (composer && fields && !window.confirm("已有一条未发布的草稿，要用新内容替换吗？")) fields = null;
   if (fields) dropComposer();
-  if (!composer) composer = { available: [], picked: new Set(), previews: new Map(), kind: "annotation", title: "", text: "", url: "", nickname, request: crypto.randomUUID(),
+  if (!composer) composer = { available: [], loose: new Set(), picked: new Set(), previews: new Map(), kind: "annotation", title: "", text: "", url: "", nickname, request: crypto.randomUUID(),
     attempted: false, ...fields };
   if (composer.attempted) return previewPublication();
   const { kind, source, notes, images, localPaths, available, anchor } = composer;
@@ -2281,6 +2289,7 @@ function compose(fields) {
     if (composer.available.some(({ name }) => !composer.previews.has(name) || composer.previews.get(name) === "")) {
       return notify("图片还在处理，请稍候再预览。", true);
     }
+    if (!finalText().trim()) return notify(onlyPictures, true);
     const limit = composer.kind === "clip" ? 300000 : 50000;
     if ([...composer.text].length > limit) return notify(`正文最多 ${limit / 10000} 万字。`, true);
     if (composer.url.trim() && !composer.url.trim().startsWith("https://")) return notify("原文链接需要以 https:// 开头，也可以留空。", true);
@@ -2325,9 +2334,10 @@ function publish() {
         delete draft.anchor;
         draft.available = [];
         draft.picked.clear();
-        previewPublication();
+        const empty = !finalText().trim();
+        if (empty) compose(); else previewPublication();
         return notify(`原文在预览后有修改或已归档，没有发布。${names.length ? "图片已移除。" : ""}${
-          anchor ? "这条内容只会显示在广场。" : ""}请核对正文，再次确认会按上面的内容公开。`, true);
+          anchor ? "这条内容只会显示在广场。" : ""}${empty ? "正文里只有图片，请填写正文或重新选择文稿。" : "请核对正文，再次确认会按上面的内容公开。"}`, true);
       }
       throw error;
     }

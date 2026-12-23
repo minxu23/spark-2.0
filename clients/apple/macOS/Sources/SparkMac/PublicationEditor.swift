@@ -102,6 +102,7 @@ struct PublicationEditor: View {
                 .font(.callout).foregroundStyle(Theme.muted)
             ForEach(composer.offered.indices, id: \.self) { index in
                 let name = (composer.placed ? "图片 \(index + 1) · " : "") + composer.offered[index].name
+                    + (composer.loose.contains(index) ? "（正文没有引用）" : "")
                 Toggle(isOn: Binding(get: { composer.picked.contains(index) }, set: { composer.pick(index, $0) })) {
                     Text(verbatim: name)
                 }

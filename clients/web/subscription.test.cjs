@@ -3021,7 +3021,12 @@ test("公开的图片留在正文原位，取消的图片连同位置一起去�
   assert.deepEqual(sent(app, "publication_prepare"), [{ id: "d1", placed: true }]);
   const form = app.$("compose-form");
   const boxes = [...form.querySelectorAll('[name="picture"]')];
-  assert.ok(boxes.every(box => box.checked));
+  // 正文没有引用的图片不默认勾选，例如只在私人批注里出现的。
+  assert.deepEqual(boxes.map(box => Boolean(box.checked)), [true, true, false]);
+  assert.match(form.querySelector('[data-picture="2"]').textContent, /正文没有引用/);
+  assert.doesNotMatch(form.querySelector('[data-picture="1"]').textContent, /正文没有引用/);
+  boxes[2].checked = true;
+  await app.fire(boxes[2], "change");
   boxes[0].checked = false;
   await app.fire(boxes[0], "change");
   form.querySelector('[name="nickname"]').value = "昵称";
@@ -3036,6 +3041,47 @@ test("公开的图片留在正文原位，取消的图片连同位置一起去�
   await app.click("view", "square");
   await app.click("square-pictures", "post0");
   assert.equal(app.$("main-list").querySelectorAll(".public-text img").length, 1);
+});
+
+test("读取整篇副本的时限按附件上限放宽，其他请求不变", async t => {
+  const limits = [], state = publicFixture({ reading: true }), { app } = state;
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, "timeout", value => { limits.push(value); return timeout(value); });
+  state.fail = op => op === "reader" ? { kind: "doc", id: "d1", rev: 3, version: 1, owner: "me", title: "标题", section: "body", paragraph: 0,
+    body: "![图](<attachments/a.png>)", summary: "", marks: [] } : op === "read" ? { id: "d1", rev: 3, body: "", attachments: [] } : null;
+  await app.connect();
+  await app.click("view", "shelf");
+  assert.ok(limits.every(value => value === 30000));
+  await app.click("document", "d1");
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.ok(sent(app, "read").length && Math.max(...limits) >= 30000 + 10 * 1024 * 1024 * 4 / 3 / 100);
+});
+
+test("正文只有图片时，取消全部图片后不能预览，原文改动后回到编辑", async () => {
+  const state = publicFixture({ publicationPictures: true, publicationLayout: true }), { app } = state;
+  state.fail = op => op === "publication_prepare" ? { title: "剪藏", text: "［图片 1］", url: "", notes: 0, images: 1, localPaths: false, rev: 4,
+    pictures: [{ name: "a.png", type: "image/png", bytes: 3 }] } : op === "publication_picture" ? { type: "image/png", data: "YWJj" } :
+    op === "publication_publish" ? { status: 409, body: { error: "revision_conflict" } } : null;
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("view", "square");
+  await app.click("compose-clip");
+  await app.click("compose-choose", "d1");
+  const form = app.$("compose-form"), box = form.querySelector('[name="picture"]');
+  form.querySelector('[name="nickname"]').value = "昵称";
+  form.querySelector('[name="rights"]').checked = true;
+  box.checked = false;
+  await app.fire(box, "change");
+  await app.fire(form, "submit");
+  assert.ok(app.$("compose-form"));
+  assert.match(app.$("dialog").querySelector("[data-dialog-feedback]").textContent, /正文/);
+  box.checked = true;
+  await app.fire(box, "change");
+  await app.fire(form, "submit");
+  assert.equal(app.$("compose-form"), null);
+  await app.click("compose-publish");
+  assert.ok(app.$("compose-form"));
+  assert.match(app.$("dialog").querySelector("[data-dialog-feedback]").textContent, /原文在预览后有修改/);
 });
 
 test("私人阅读里，图片显示在正文原位，关闭后释放", async () => {
@@ -3164,6 +3210,28 @@ test("研究项目：内容转义，保存被拒绝时保留表单和会话，�
   assert.equal(new Set(writes.map(body => body.request)).size, 1);
   assert.equal(writes[0].changes[0].data.reason, "数据改善");
   assert.equal(app.$("dialog").open, false);
+});
+
+test("研究项目：竞争与行业分析的日记不出现买卖", async () => {
+  const kind = { project: { ...sampleProject().project, kind: "competition" } };
+  const app = researchPage((op, body) => op === "investment_get" ? { ...sampleProject(), ...kind } : op === "investment_write" ? { id: body.id, rev: 9, records: [], signals: [] } : null);
+  await app.connect();
+  await app.click("view", "research");
+  await app.click("inv-create");
+  const field = name => app.document.querySelector(`#inv-form [name="${name}"]`);
+  for (const [topic, expected] of [["竞争分析", "competition"], ["产业研究", "competition"], ["尽职调查", "enterprise"], ["公司研究", "security"]]) {
+    field("topic").value = topic;
+    await app.fire(field("topic"), "input");
+    assert.equal(field("kind").value, expected);
+  }
+  await app.click("inv-open", "p1");
+  await app.click("inv-tab", "reports");
+  assert.match(app.$("main-list").textContent, /研究日记/);
+  await app.click("inv-new", "decision|diary");
+  assert.deepEqual([...field("action").options].map(item => item.textContent), ["继续跟踪", "调整判断", "建议应对"]);
+  field("reason").value = "对手降价 8%";
+  await app.fire(app.$("inv-form"), "submit");
+  assert.equal(app.calls.find(call => call.operation === "investment_write").body.changes[0].data.action, "track");
 });
 
 test("研究类型的问题模板和契约一致", () => {

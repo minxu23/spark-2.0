@@ -303,7 +303,7 @@ struct InvestmentProfile: View {
             Picker("新材料默认", selection: Binding(get: { store.defaultModel }, set: { store.defaultModel = $0 })) {
                 ForEach(InvestmentMaterial.Processing.allCases, id: \.self) { Text(InvestmentLabel.value("model", $0.rawValue)).tag($0) }
             }.secondaryPicker().fixedSize()
-            Text("只影响以后放入个人项目的材料。Team 的企业项目默认不允许。").font(.caption).foregroundStyle(Theme.muted)
+            Text("只影响以后放入个人项目的材料。Team 里可以加入参与人的项目默认不允许。").font(.caption).foregroundStyle(Theme.muted)
             if !orphans.isEmpty {
                 Text("缺少负责人的研究项目").font(.headline).padding(.top, 14)
                 Text("有 \(orphans.count) 个项目的负责人已离开。为保护内容，这里不显示项目名称。").foregroundStyle(Theme.muted)

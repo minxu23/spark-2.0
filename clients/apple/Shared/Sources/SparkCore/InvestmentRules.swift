@@ -223,6 +223,11 @@ extension InvestmentProject {
         return found
     }
 
+    /// Withdrawn reports made from this material that still keep passages. Those can repeat its words.
+    public func keptReports(from material: String) -> [InvestmentMaterial] {
+        materials.values.filter { $0.id != material && $0.excerpts?.isEmpty == false && origins($0.id).contains(material) }.sorted { $0.id < $1.id }
+    }
+
     /// The passage that was kept when its material was withdrawn.
     public func excerpt(_ evidence: InvestmentRecord) -> String? {
         materials[evidence.text("material")]?.excerpts?[evidence.id]

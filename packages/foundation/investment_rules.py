@@ -34,6 +34,8 @@ RECORD_TYPES = frozenset(_TABLE["types"])
 # Added by the program when a record is stored. A client can't send them.
 STAMPED = ("snapshot", "result")
 FINAL = ("decision", "preview", "memo")
+# What a diary of a competition project ends in. The other actions are trades.
+RESPONSES = ("track", "adjust", "respond")
 # The terms of these sites forbid use with a model. The same list is in contracts/schemas/investment/sources.json.
 CLOSED_HOSTS = ("hkexnews.hk", "hkex.com.hk")
 STEP_PLAN = ("key", "question", "kind", "materials", "query", "round")
@@ -860,6 +862,7 @@ class Project:
         elif kind == "decision":
             need(data["kind"] != "resolution" or self.kind == "enterprise", "kind")
             need(data["kind"] != "diary" or self.kind != "enterprise", "kind")
+            need("action" not in data or (data["action"] in RESPONSES) == (self.kind == "competition"), "action")
             if data.get("conclusion") == "approved" and self.blocking():
                 raise Refused(409, "blocking_open", records=map(_key, self.blocking()))
         if kind == "finding" and (old is None or any(old.get(key) != data[key] for key in ("investigation", "step"))):

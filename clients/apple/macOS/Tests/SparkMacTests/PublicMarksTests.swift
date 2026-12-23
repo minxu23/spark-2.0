@@ -9,7 +9,8 @@ import Testing
 @MainActor
 struct PublicMarksTests {
     private static let extra = #","publicSources":true,"publicationPictures":true,"publicMarks":true"#
-    private static let pixel = #"{"type":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAADwAAAAoCAIAAAAt2Q6oAAAAQklEQVR4nO3OAQkAIBAAMaMZxUhGNob3MFiArX3POOv7QDpMWlo6QFpaOkBaWjpAWlo6QFpaOkBaWjpAWlo6YGT6AfIUIqaa/UCfAAAAAElFTkSuQmCC"}"#
+    private static let pixel = #"{"type":"image/png","data":"\#(pixelData)"}"#
+    private static let pixelData = "iVBORw0KGgoAAAANSUhEUgAAADwAAAAoCAIAAAAt2Q6oAAAAQklEQVR4nO3OAQkAIBAAMaMZxUhGNob3MFiArX3POOv7QDpMWlo6QFpaOkBaWjpAWlo6QFpaOkBaWjpAWlo6YGT6AfIUIqaa/UCfAAAAAElFTkSuQmCC"
     private static let receipt = #"{"id":"p","kind":"clip","title":"t","text":"x","nickname":"n","created":1767600000,"withdrawn":0,"seq":1}"#
 
     private func link(_ stub: PublicStub, member: String = "m", extra: String = PublicMarksTests.extra) throws -> ServiceLink {
@@ -32,16 +33,16 @@ struct PublicMarksTests {
         #"{"listed":true,"counting":\#(counting),"counts":[\#(counts)],"notes":[{"id":"n","kind":"annotation","title":"t","#
             + #""text":"> 第二段\n\n公开的看法","nickname":"读者","created":1767600000,"withdrawn":0,"seq":2,"paragraph":\#(place),"mine":false}]}"#
     }
-    private func copy(_ names: [String]) -> String {
+    private func copy(_ names: [String], text: String = "正文") -> String {
         let list = names.map { #"{"name":"\#($0)","type":"image/png","bytes":9}"# }.joined(separator: ",")
-        return #"{"title":"合成剪藏","text":"正文","url":"","notes":0,"images":2,"localPaths":false,"rev":4,"pictures":[\#(list)]}"#
+        return #"{"title":"合成剪藏","text":"\#(text)","url":"","notes":0,"images":2,"localPaths":false,"rev":4,"pictures":[\#(list)]}"#
     }
     private func settle(_ model: PublicMarksModel) async { while model.busy { await Task.yield() } }
     private func settle(_ composer: PublicationComposer) async { while composer.isLoadingPictures { await Task.yield() } }
 
     /// A composer that holds one own document with its pictures already loaded.
-    private func prepared(_ names: [String], _ stub: PublicStub, _ link: ServiceLink) async throws -> PublicationComposer {
-        await stub.set("publication_prepare", [.json(copy(names))])
+    private func prepared(_ names: [String], text: String = "正文", _ stub: PublicStub, _ link: ServiceLink) async throws -> PublicationComposer {
+        await stub.set("publication_prepare", [.json(copy(names, text: text))])
         let composer = PublicationComposer()
         composer.choose()
         try await composer.prepare("d", on: link)
@@ -138,7 +139,8 @@ struct PublicMarksTests {
     @Test func chosenPicturesKeepTheirPlaceInTheText() async throws {
         let stub = PublicStub(["publication_picture": [.json(Self.pixel)], "publication_publish": [.json(Self.receipt)]])
         let link = try link(stub, extra: Self.extra + #","publicationLayout":true"#)
-        let composer = try await prepared((0..<11).map { "\($0).png" }, stub, link)
+        let places = (1...11).map { "［图片 \($0)］" }.joined()
+        let composer = try await prepared((0..<11).map { "\($0).png" }, text: places, stub, link)
         #expect(try await stub.bodies("publication_prepare").first?["placed"] as? Bool == true)
         #expect(composer.chosen.count == 11)
         composer.draft.text = "甲\n\n［图片 1］\n\n乙\n\n［图片 2］\n\n丙［图片 3］"
@@ -150,6 +152,46 @@ struct PublicMarksTests {
         #expect(body["text"] as? String == "甲\n\n乙\n\n［图片 1］\n\n丙［图片 2］")
         #expect(body["pictures"] as? [String] == ["1.png", "2.png"])
         #expect(PublicPlaces.parts("甲［图片 1］乙［图片 7］", count: 2) == [.text("甲"), .picture("1"), .text("乙［图片 7］")])
+    }
+
+    /// The service lists pictures without a place too, such as one that only a private note shows.
+    @Test func picturesOutsideTheTextStartUnticked() async throws {
+        let stub = PublicStub(["publication_picture": [.json(Self.pixel), .fail(.timedOut), .json(Self.pixel)]])
+        let link = try link(stub, extra: Self.extra + #","publicationLayout":true"#)
+        let composer = try await prepared(["a.png", "b.png", "私人.png"], text: "甲［图片 1］乙［图片 2］", stub, link)
+        #expect(composer.chosen == [0] && composer.canPick(2))
+        // Editing the text does not change which pictures the article shows.
+        composer.draft.text = "甲"
+        composer.loadPictures(on: link)
+        await settle(composer)
+        #expect(composer.chosen == [0, 1])
+        composer.pick(2, true)
+        #expect(composer.chosen == [0, 1, 2])
+    }
+
+    @Test func textOfPicturesAloneNeedsAPictureOrWords() async throws {
+        let stub = PublicStub(["publication_picture": [.json(Self.pixel)]])
+        let link = try link(stub, extra: Self.extra + #","publicationLayout":true"#)
+        let composer = try await prepared(["a.png"], text: "［图片 1］", stub, link)
+        composer.pick(0, false)
+        composer.showPreview()
+        #expect(composer.step == .editing && composer.preview == nil)
+        #expect(composer.message?.contains("正文") == true)
+        composer.pick(0, true)
+        composer.showPreview()
+        #expect(composer.step == .preview && composer.message == nil)
+    }
+
+    @Test func longPostWithPicturesCanBeFolded() async throws {
+        let data = try #require(Data(base64Encoded: Self.pixelData))
+        let picture = try #require(PublicPicture(type: "image/png", data: data))
+        let text = "［图片 1］\n\n" + String(repeating: "长", count: 700)
+        let scene = PublicSceneWindow(ScrollView { VStack(alignment: .leading) { PostText(text: text, pictures: [picture]) {} } },
+                                      size: CGSize(width: 500, height: 500))
+        defer { scene.close() }
+        try await scene.press("public.post.fold") { scene.anchor("public.post.unfold") != nil }
+        #expect(scene.anchor("public.post.fold") == nil)
+        try await scene.press("public.post.unfold") { scene.anchor("public.post.fold") != nil }
     }
 
     @Test func lostPreviewCanBeLoadedAgain() async throws {

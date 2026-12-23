@@ -90,6 +90,14 @@ public struct InvestmentInfo: Codable, Equatable, Sendable {
 
     public var name: String { data.text("name") }
     public var enterprise: Bool { kind == "enterprise" }
+    /// Studies rivals or an industry. Its diary says what to do next, without trades, and it has no resolution.
+    public var competition: Bool { kind == "competition" }
+    /// Others can take part when it is kept by a Team.
+    public var collaborative: Bool { kind != "security" }
+    /// What a diary of this project can end in, the usual one first.
+    public var actions: [String] {
+        InvestmentSchema.choices("decision", "action").filter { ["track", "adjust", "respond"].contains($0) == competition }
+    }
     public var archived: Bool { state == "archived" }
     public var zone: TimeZone { TimeZone(identifier: data.text("timezone")) ?? .current }
 }
@@ -515,6 +523,7 @@ public struct InvestmentProject: Sendable {
             guard kind != "resolution" || info.enterprise, kind != "diary" || !info.enterprise else {
                 throw InvestmentSchema.bad("kind")
             }
+            if let action = data["action"]?.string, !info.actions.contains(action) { throw InvestmentSchema.bad("action") }
             if data.text("conclusion") == "approved" {
                 let blockers = blocking
                 guard blockers.isEmpty else { throw InvestmentProblem(409, "blocking_open", records: blockers.map(\.key)) }

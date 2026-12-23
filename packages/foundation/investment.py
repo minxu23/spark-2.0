@@ -60,6 +60,8 @@ MAX_UPDATES = 500
 MAX_EXPORT = 8 * 1024 * 1024
 PAGE_BYTES = 4 * 1024 * 1024
 DUTIES = {"sponsor", "researcher", "reviewer", "recorder"}
+# Only the first kind is private to its lead. A competition project has a diary without trades, and no resolution.
+KINDS = ("security", "enterprise", "competition")
 LEVELS = {"none": 0, "local": 1, "external": 2}
 # What Today needs. Loading only this keeps it fast with many projects.
 AGENDA = ("thesis", "condition", "task", "event", "decision", "signal", "promise", "variance", "round", "opinion")
@@ -79,7 +81,7 @@ def capabilities(available, mode):
     # `analysis` covers what stage 19B added: valuations, expectations, plans, promises and investigations.
     # `review` covers stage 19C: rounds, opinions, memos, who may see a material, and lessons across projects.
     # `excerpts` says that quoted passages can stay when a material is withdrawn.
-    return dict(version=1, projects=available, analysis=available, review=available, excerpts=available, participants=available and mode == "team", tracking=available)
+    return dict(version=1, projects=available, analysis=available, review=available, excerpts=available, competition=available, participants=available and mode == "team", tracking=available)
 
 
 def limit(ok):
@@ -296,7 +298,7 @@ def once(c, me, op, data, work):
 
 def create(c, me, data, now, mode):
     fields(data, ("request", "kind", "data"))
-    need(data["kind"] in ("security", "enterprise"), "kind")
+    need(data["kind"] in KINDS, "kind")
     rules.valid_project(data["data"])
 
     def work():
@@ -477,7 +479,7 @@ def members(c, me, data, now, mode):
     fields(data, ("id",), ("rev", "request", "members"))
     require(mode == "team", 403, "access_denied")
     row = participant(c, me, data, lead=True)
-    require(row["kind"] == "enterprise", 409, "personal_project")
+    require(row["kind"] != "security", 409, "personal_project")
     if "members" not in data:
         fields(data, ("id",))
         rows = c.execute("""SELECT id,role FROM members WHERE active AND role IN ('owner','member')
@@ -529,7 +531,7 @@ def orphans(c, me, role, data, now, mode):
     """The Team owner learns that a project lacks a lead, but not its name or content."""
     require(mode == "team" and role == "owner", 403, "owner_only")
     fields(data, (), ("project", "lead"))
-    found = [row for row in c.execute("SELECT * FROM investment_projects WHERE kind='enterprise' ORDER BY id") if readonly(c, row)]
+    found = [row for row in c.execute("SELECT * FROM investment_projects WHERE kind!='security' ORDER BY id") if readonly(c, row)]
     if not data:
         return dict(items=[dict(project=row["id"], participants=[
             item["member"] for item in participants(c, row["id"]) if item["active"]]) for row in found])
@@ -645,7 +647,7 @@ def add_material(c, me, row, target, data, now, mode):
     limit(size <= rules.MAX_TEXT)
     digest = rules.digest(text)
     resource = value["resource"] or "text:" + digest[:32]
-    model = data.get("model", "none" if mode == "team" and row["kind"] == "enterprise" else "external")
+    model = data.get("model", "none" if mode == "team" and row["kind"] != "security" else "external")
     need(isinstance(model, str) and model in LEVELS, "model")
     need(type(data.get("export", False)) is bool, "export")
     if rules.closed(value["origin"]):
@@ -683,7 +685,7 @@ def audience(c, row, data, mode):
     value = data.get("viewers", [])
     need(type(value) is list and all(isinstance(item, str) for item in value) and len(set(value)) == len(value), "viewers")
     if value:
-        need(mode == "team" and row["kind"] == "enterprise", "viewers")
+        need(mode == "team" and row["kind"] != "security", "viewers")
         need(set(value) <= {item["member"] for item in participants(c, row["id"])}, "viewers")
     return sorted(value)
 
@@ -800,7 +802,8 @@ def material_withdraw(c, me, data, now):
     if not data.get("confirm"):
         require(not item["withdrawn"], 404, "material_withdrawn")
         target = load(c, row)
-        return dict(confirmed=False, **affected(target, item["id"]),
+        derived = [key for key in kept_from(target, item["id"]) if target.allowed(key, me)]
+        return dict(confirmed=False, **affected(target, item["id"]), derived=len(derived),
                     excerpts=target.excerpts(item["id"], frozen(c, row["id"], item["digest"])))
 
     def work():
@@ -811,6 +814,9 @@ def material_withdraw(c, me, data, now):
         kept = target.excerpts(item["id"], frozen(c, row["id"], item["digest"])) if data.get("excerpts", True) else {}
         c.execute("UPDATE investment_materials SET withdrawn=?,excerpts=?,seq=? WHERE project=? AND id=?",
                   (now, rules.compact(kept) if kept else "", target.seq, row["id"], item["id"]))
+        if not data.get("excerpts", True):
+            for key in kept_from(target, item["id"]):
+                c.execute("UPDATE investment_materials SET excerpts='',seq=? WHERE project=? AND id=?", (target.seq, row["id"], key))
         target.materials[item["id"]] = dict(target.materials[item["id"]], withdrawn=now)
         if not c.execute("SELECT 1 FROM investment_materials WHERE project=? AND digest=? AND NOT withdrawn", (row["id"], item["digest"])).fetchone():
             c.execute("DELETE FROM investment_texts WHERE project=? AND digest=?", (row["id"], item["digest"]))
@@ -819,6 +825,11 @@ def material_withdraw(c, me, data, now):
         emit(c, me, "investment_material_withdraw", fingerprint(row["id"]), at=now)
         return dict(confirmed=True, id=row["id"], rev=target.seq, **result)
     return once(c, me, "material_withdraw", data, work)
+
+
+def kept_from(target, key):
+    """Withdrawn reports made from this material that still keep passages. Those can repeat its words."""
+    return [name for name, item in target.materials.items() if name != key and item.get("excerpts") and key in target.origins(name)]
 
 
 def affected(target, key):

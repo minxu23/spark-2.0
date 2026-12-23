@@ -10,12 +10,15 @@ struct InvestmentFolder: Identifiable, Sendable {
     var damaged = 0
 }
 
-/// Research projects kept in the library: an append-only log and the frozen texts it refers to.
+/// Research projects kept in the library: a log and the frozen texts it refers to.
+/// Lines are only added, except when passages of a withdrawn material have to be deleted.
 struct InvestmentFiles: Sendable {
     struct Edit {
         var items: [InvestmentCommit.Item]
         /// Frozen texts named by the materials in `items`.
         var texts: [String] = []
+        /// Materials whose kept passages must also leave the lines written before.
+        var forgotten: Set<String> = []
     }
 
     static let folder = "研究项目"
@@ -180,6 +183,8 @@ struct InvestmentFiles: Sendable {
         // must not move this one before what it builds on. The records inside keep the real time.
         let commit = InvestmentCommit(at: max(now, folder.project.latest), items: edit.items)
         var written: [String] = []
+        var replaced: FileHandle?
+        defer { try? replaced?.close() }
         do {
             if !edit.texts.isEmpty {
                 let texts = try textFolder(directory, create: true)
@@ -190,7 +195,8 @@ struct InvestmentFiles: Sendable {
                 }
                 _ = fsync(texts.fileDescriptor)
             }
-            try append(commit, to: file, torn: current.torn)
+            if edit.forgotten.isEmpty { try append(commit, to: file, torn: current.torn) }
+            else { replaced = try replace(edit.forgotten, adding: commit, in: directory, id) }
         } catch {
             discard(written, in: directory)
             throw error
@@ -277,6 +283,62 @@ struct InvestmentFiles: Sendable {
             _ = fsync(fd)
             throw error
         }
+    }
+
+    /// Writes the logs again without the passages of these materials. The caller holds the lock of the main log, and
+    /// another window that waits for it notices that the file was replaced. Returns the new main log, locked as well.
+    private func replace(_ materials: Set<String>, adding commit: InvestmentCommit, in directory: FileHandle, _ id: String) throws -> FileHandle? {
+        let place = location.folder.appendingPathComponent(prefix + Self.folder + "/" + id, isDirectory: true)
+        // The main log comes last: with it the material counts as withdrawn.
+        let names = try FileManager.default.contentsOfDirectory(atPath: place.path).filter { Self.isLog($0) && $0 != Self.log } + [Self.log]
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        var main: FileHandle?
+        for name in names {
+            var before = stat(), now = stat()
+            guard fstatat(directory.fileDescriptor, name, &before, AT_SYMLINK_NOFOLLOW) == 0 else { throw LibraryIssue.changed }
+            let data = try LibraryWriter.read(directory.fileDescriptor, name, limit: Self.logBytes)
+            var result = Data()
+            for line in data.split(separator: 0x0A) {
+                result += Self.without(materials, line) + Data("\n".utf8)
+            }
+            if name == Self.log { result += try encoder.encode(commit) + Data("\n".utf8) }
+            else if result == data { continue }
+            guard result.count <= Self.logBytes else { throw InvestmentProblem(413, "project_limit") }
+            let temp = ".spark2-" + UUID().uuidString + ".part"
+            let fd = openat(directory.fileDescriptor, temp, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW_ANY | O_CLOEXEC, 0o600)
+            guard fd >= 0 else { throw LibraryWriter.Failure("项目文件无法写入。请检查磁盘空间和文件夹权限。") }
+            let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            do {
+                try write(result, to: fd)
+                if name == Self.log { try lock(file) }
+                // Sync services and volumes without locks can still have added something since it was read.
+                guard fstatat(directory.fileDescriptor, name, &now, AT_SYMLINK_NOFOLLOW) == 0, now.st_ino == before.st_ino, now.st_size == before.st_size,
+                      now.st_mtimespec.tv_sec == before.st_mtimespec.tv_sec, now.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec,
+                      renameat(directory.fileDescriptor, temp, directory.fileDescriptor, name) == 0 else { throw LibraryIssue.changed }
+            } catch {
+                _ = unlinkat(directory.fileDescriptor, temp, 0)
+                throw error
+            }
+            if name == Self.log { main = file }
+        }
+        _ = fsync(directory.fileDescriptor)
+        return main
+    }
+
+    /// Every other line, also one that can't be read, stays as it is.
+    private static func without(_ materials: Set<String>, _ line: Data) -> Data {
+        guard var commit = try? JSONSerialization.jsonObject(with: line) as? [String: Any], var items = commit["items"] as? [[String: Any]] else { return line }
+        var changed = false
+        for index in items.indices {
+            guard var material = items[index]["material"] as? [String: Any], let id = material["id"] as? String, materials.contains(id),
+                  material.removeValue(forKey: "excerpts") != nil else { continue }
+            items[index]["material"] = material
+            changed = true
+        }
+        guard changed else { return line }
+        commit["items"] = items
+        return (try? JSONSerialization.data(withJSONObject: commit, options: [.sortedKeys, .withoutEscapingSlashes])) ?? line
     }
 
     private func write(_ bytes: Data, to fd: Int32) throws {

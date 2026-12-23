@@ -251,7 +251,7 @@ private struct InvestmentHoldingForm: View {
             InvestmentLabelled("研究项目") {
                 Picker("研究项目", selection: $holding.project) {
                     Text("不关联").tag("")
-                    ForEach(store.entries) { Text($0.project.info.name).tag($0.id) }
+                    ForEach(store.entries.filter { !$0.project.info.competition || $0.id == holding.project }) { Text($0.project.info.name).tag($0.id) }
                     if !holding.project.isEmpty, store.entry(holding.project) == nil { Text("现在读不到的项目").tag(holding.project) }
                 }.secondaryPicker().labelsHidden()
             }

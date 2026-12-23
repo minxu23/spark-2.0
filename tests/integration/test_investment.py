@@ -89,7 +89,7 @@ class TeamProjects(Base, unittest.TestCase):
         guest, _ = self.join("guest")
         device = Session(self.space, self.space.call("redeem", self.lead("pair")["pairing"], {"label": "平板"})["token"])
         for session, reason in ((guest, "access_denied"), (device, "primary_only")):
-            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, analysis=False, review=False, excerpts=False, participants=False, tracking=False))
+            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, analysis=False, review=False, excerpts=False, competition=False, participants=False, tracking=False))
             self.reject(reason, session, "list")
         self.assertTrue(self.peer("capabilities")["investment"]["participants"])
         for session in (self.owner, self.peer):
@@ -152,6 +152,22 @@ class TeamProjects(Base, unittest.TestCase):
         self.reject("revision_conflict", self.lead, "members", id=project, rev=seq - 1, request=self.request(), members=[me])
         self.assertNotIn(guest, [item["member"] for item in self.lead("investment_members", id=project)["candidates"]])
         self.reject("personal_project", self.lead, "members", id=self.create(kind="security"))
+
+    def test_a_competition_project_can_be_shared_and_has_no_trades(self):
+        project = self.create(kind="competition", name="封装行业对手")
+        self.assertEqual(self.lead("investment_get", id=project)["project"]["kind"], "competition")
+        self.assertEqual(self.lead("investment_get", id=project)["records"], [])
+        self.team(project, (self.peer_id, "edit", []))
+        self.put(self.peer, "doc")
+        self.add(self.peer, project, source=dict(kind="doc", id="doc", rev=1))
+        self.assertEqual(self.peer("investment_get", id=project)["materials"][0]["model"], "none")
+        diary = dict(kind="diary", action="respond", reason="对手降价 8%", date="2026-11-01")
+        self.write(self.peer, project, ("decision", "d1", 0, diary))
+        for change in (dict(diary, action="buy"), dict(kind="resolution", conclusion="deferred", reason="暂缓")):
+            with self.assertRaises(Problem) as error:
+                self.write(self.lead, project, ("decision", "d2", 0, change))
+            self.assertEqual(error.exception.reason, "invalid_request")
+        self.reject("invalid_request", self.lead, "create", request=self.request(), kind="other", data={"name": "甲", "timezone": ZONE})
 
     def test_lead_leaves(self):
         project, personal = self.create(), self.create(kind="security")
@@ -273,7 +289,7 @@ class Projects(Base):
         self.assertIn("38%", self.lead("investment_material_read", id=project, material="m1")["body"])
         # Withdrawing removes the text everywhere. The figure stays, with its source named.
         effect = self.lead("investment_material_withdraw", id=project, material="m1", request="p")
-        self.assertEqual(effect, dict(confirmed=False, evidence=1, observations=1, reports=0, excerpts={"e1": "单季毛利率为 38%，上年同期为 41%。"}))
+        self.assertEqual(effect, dict(confirmed=False, evidence=1, observations=1, reports=0, derived=0, excerpts={"e1": "单季毛利率为 38%，上年同期为 41%。"}))
         self.lead("investment_material_withdraw", id=project, material="m1", request="w", confirm=True)
         view = self.lead("investment_get", id=project)
         self.assertEqual((view["locked"], view["conditions"]["c1"]["outcome"]), ([], "triggered"))
@@ -470,6 +486,22 @@ class Projects(Base):
         self.assertEqual(self.lead("investment_material_withdraw", id=project, material="m2", request="w2")["excerpts"], {})
         self.lead("investment_material_withdraw", id=project, material="m2", request="w3", confirm=True)
         self.assertNotIn("上年同期", json.dumps(self.lead("investment_get", id=project), ensure_ascii=False))
+
+    def test_refusing_excerpts_also_clears_those_of_reports_made_from_it(self):
+        for keep in (True, False):
+            project = self.create(kind="security")
+            for key in ("m1", "m2"):
+                self.add(self.lead, project, key, text=BODY + key, kind="manual", title=key)
+            self.write(self.lead, project, ("report", "r1", 0, dict(title="报告", material="m2", materials=["m1"], asOf="2026-11-01")),
+                       ("evidence", "e2", 0, dict(material="m2", position=dict(section="body", paragraph=1, start=0, end=3), nature="disclosed")))
+            self.lead("investment_material_withdraw", id=project, material="m2", request=f"w1{keep}", confirm=True)
+            seen = self.lead("investment_get", id=project)
+            self.assertIn("上年同期", json.dumps(seen, ensure_ascii=False))
+            self.assertEqual(self.lead("investment_material_withdraw", id=project, material="m1", request=f"w2{keep}")["derived"], 1)
+            self.lead("investment_material_withdraw", id=project, material="m1", request=f"w3{keep}", confirm=True, excerpts=keep)
+            self.assertEqual("上年同期" in json.dumps(self.lead("investment_get", id=project), ensure_ascii=False), keep)
+            later = self.lead("investment_get", id=project, after=seen["project"]["rev"])
+            self.assertIn("m2", {item["id"] for item in later["materials"]})
 
     def test_excerpts_can_be_refused_and_follow_the_permissions(self):
         project = self.create(kind="security")

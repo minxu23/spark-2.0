@@ -422,6 +422,13 @@ class Stage18(unittest.TestCase):
         self.assertNotIn("［图片", self.call("publication_prepare", id="doc")["text"])
         self.reject(400, "invalid_request", "publication_prepare", id="doc", placed=1)
 
+    def test_question_mark_in_a_picture_name_keeps_its_place(self):
+        for written in ("![图](<attachments/what%3F.png>)", "![[what?.png]]", "![图](<attachments/what?.png>)"):
+            with self.subTest(written):
+                self.assertEqual(public_text.prepare("题", "甲\n\n" + written, ["a.png", "what?.png"])["order"], [1])
+        self.assertEqual(public_text.prepare("题", "甲 ![图](a.png?x=1)", ["a.png", "what?.png"])["order"], [0])
+        self.assertEqual(public_text.prepare("题", "甲 ![图](none.png?u=/a.png)", ["a.png"])["order"], [])
+
     def test_chosen_pictures_are_published_without_metadata(self):
         photo = jpeg(turned=6)
         self.attach({"家门口.jpg": photo, "b.png": png(), "c.pdf": b"%PDF-1.4 private"})

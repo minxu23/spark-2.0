@@ -42,6 +42,20 @@ public enum InvestmentQuestions {
           {"question": "未来一年有哪些事会改变市场的看法？", "evidence": "财报、产品和监管日程，记入日历", "core": false},
           {"question": "出现什么情况，就说明判断错了？", "evidence": "可以观察的指标和阈值，写成项目里的条件", "core": true}
         ]},
+        {"name": "竞争分析", "aim": "对手靠什么取胜？我们该怎么应对？", "questions": [
+          {"question": "和谁竞争？客户还会拿什么来替代？", "evidence": "客户采购时的比较名单，按产品和地区分别列出", "core": true},
+          {"question": "对手的目标客户是谁？靠什么打动他们？", "evidence": "对手的产品页、报价和招标文件，客户访谈", "core": true},
+          {"question": "产品差在哪里？客户在意哪些差别？", "evidence": "同一场景下的功能、性能和价格对照，注明测试日期", "core": true},
+          {"question": "对手怎样定价？成本比我们低在哪里？", "evidence": "公开报价、毛利率、产能和供应来源，推算的部分单独标出", "core": true},
+          {"question": "份额在怎样变化？从谁那里来，到谁那里去？", "evidence": "至少两个来源的份额数据，客户增减的例子", "core": true},
+          {"question": "对手的资金和人员投向哪里？", "evidence": "资本开支、研发费用、招聘岗位、专利和收购公告", "core": true},
+          {"question": "对手的渠道和合作方有哪些？哪些是独家的？", "evidence": "经销名单、合作公告和合同期限", "core": false},
+          {"question": "客户换供应商要付出什么代价？", "evidence": "迁移时间、认证要求和违约条款，实际更换过的客户", "core": false},
+          {"question": "对手的弱点在哪里？能不能补上？", "evidence": "客户投诉、退货、延期交付和人员流失的记录", "core": false},
+          {"question": "我们做出动作后，对手可能怎样回应？", "evidence": "对手以往面对降价和新品时的做法", "core": false},
+          {"question": "哪些信号说明对手改变了方向？", "evidence": "可以持续观察的指标和事件，写成项目里的条件", "core": true},
+          {"question": "什么情况下应该应对？有哪些选择？", "evidence": "每种选择的投入、时间和风险，对照不应对的结果", "core": true}
+        ]},
         {"name": "产业研究", "aim": "这个产业的利润会流向哪里？哪些公司受益？", "questions": [
           {"question": "产业的边界在哪里？哪些产品和公司算在内？", "evidence": "行业分类和产品定义，写明没有算进去的部分", "core": true},
           {"question": "市场有多大？增长来自哪里？", "evidence": "至少两个来源的规模数据，注明口径和年份，再自行估算一次", "core": true},
