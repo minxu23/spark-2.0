@@ -277,7 +277,7 @@ struct LibraryPortabilityTests {
 
         @MainActor
         func state(_ location: LibraryLocation, preferences: UserDefaults? = nil) throws -> LibraryPortabilityState {
-            let store = try #require(preferences ?? UserDefaults(suiteName: "SparkPortability-\(UUID())"))
+            let store = try #require(preferences ?? UserDefaults(suiteName: testSuite("SparkPortability-\(UUID())")))
             let jobs = LibraryJobs(location, defaults: store)
             return LibraryPortabilityState(location: location, jobs: jobs, preferences: store)
         }

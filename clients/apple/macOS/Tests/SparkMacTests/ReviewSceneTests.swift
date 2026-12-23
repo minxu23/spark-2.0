@@ -72,7 +72,7 @@ import Testing
     }
 
     @Test func sampleReportKeepsAnswerSourcesWhenSelectionChanges() throws {
-        let defaults = try #require(UserDefaults(suiteName: "ReviewSceneTests.\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("ReviewSceneTests.\(UUID())")))
         let workspace = Workspace(defaults: defaults)
         workspace.go(.review)
         let used = [workspace.evidence, Article.samples[4]]
@@ -125,7 +125,7 @@ import Testing
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("review-scene-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let library = LocalLibrary(location: try LibraryLocation(root), articles: [current, other], skipped: 0)
-        let defaults = try #require(UserDefaults(suiteName: "ReviewAssistantTests.\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("ReviewAssistantTests.\(UUID())")))
         let workspace = Workspace(local: library, defaults: defaults)
         workspace.selection = [other.id]
         workspace.open(current, paragraph: 0)

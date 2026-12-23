@@ -31,7 +31,7 @@ import Testing
         let library = try await LocalLibrary.load(LocalLibrary.scan(location))
         let article = try #require(library.articles.first { $0.title == "菜单测试节目" })
         let unverified = try #require(library.articles.first { $0.title == "未核验菜单测试节目" })
-        let defaults = try #require(UserDefaults(suiteName: "SparkFinish13MenuTest." + UUID().uuidString))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkFinish13MenuTest." + UUID().uuidString)))
         let workspace = Workspace(local: library, defaults: defaults)
         let jobs = try #require(workspace.jobs)
         let menu = EpisodeSupplementMenu()

@@ -6,8 +6,8 @@ import AppKit
 @MainActor struct PaletteTests {
     @Test func migrateAndRestore() throws {
         let key = "spark.palette.tests." + UUID().uuidString
-        let store = try #require(UserDefaults(suiteName: key))
-        defer { store.removePersistentDomain(forName: key) }
+        let store = try #require(UserDefaults(suiteName: testSuite(key)))
+        defer { store.removePersistentDomain(forName: testSuite(key)) }
         store.set(true, forKey: "demo.green")
         let prefs = ReaderPreferences(defaults: store)
         #expect(prefs.palette == .pine)
@@ -23,8 +23,8 @@ import AppKit
 
     @Test func appIconsRestoreAndLoad() throws {
         let key = "spark.icon.tests." + UUID().uuidString
-        let store = try #require(UserDefaults(suiteName: key))
-        defer { store.removePersistentDomain(forName: key) }
+        let store = try #require(UserDefaults(suiteName: testSuite(key)))
+        defer { store.removePersistentDomain(forName: testSuite(key)) }
         #expect(ReaderPreferences(defaults: store).icon == .stars)
         for icon in AppIcon.allCases {
             ReaderPreferences(defaults: store).icon = icon
@@ -39,12 +39,12 @@ import AppKit
 
     @Test func appIconInFinder() throws {
         let key = "spark.finder.tests." + UUID().uuidString
-        let store = try #require(UserDefaults(suiteName: key))
+        let store = try #require(UserDefaults(suiteName: testSuite(key)))
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let app = folder.appendingPathComponent("图标测试.app")
         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
         defer {
-            store.removePersistentDomain(forName: key)
+            store.removePersistentDomain(forName: testSuite(key))
             try? FileManager.default.removeItem(at: folder)
         }
         func contents() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: app.path) }

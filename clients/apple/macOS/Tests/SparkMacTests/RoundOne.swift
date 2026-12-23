@@ -6,7 +6,7 @@ import Testing
   let loc=try LibraryLocation(WorkflowTests().root())
   for i in 1...3 {try LibraryWriter.write(loc,path:"Spark/信息/test\(i).md",text:"# Item \(i)\n\nContent \(i)")}
   let lib=try await LocalLibrary.load(LocalLibrary.scan(loc))
-  return (loc,lib,try #require(UserDefaults(suiteName:"audit-"+UUID().uuidString)))
+  return (loc,lib,try #require(UserDefaults(suiteName:testSuite("audit-"+UUID().uuidString))))
  }
 
  @Test func twoWindows() async throws {

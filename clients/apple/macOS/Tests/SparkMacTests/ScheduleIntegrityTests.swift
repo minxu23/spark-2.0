@@ -21,7 +21,7 @@ import Testing
     init(systemSuite:Bool=false) throws {
         let location = try LibraryLocation(WorkflowTests().root())
         let suiteName = "ScheduleIntegrity."+UUID().uuidString
-        let defaults:UserDefaults = systemSuite ? UserDefaults(suiteName:suiteName)! : WorkerPreferences(location.folder)
+        let defaults:UserDefaults = systemSuite ? UserDefaults(suiteName:testSuite(suiteName))! : WorkerPreferences(location.folder)
         let feed = Subscription(title:"隔离订阅",kind:"信息",url:URL(string:"https://example.invalid/feed")!,automatic:true)
         self.location = location
         self.suiteName = suiteName
@@ -435,7 +435,7 @@ import Testing
                     try #require(staged.contains{$0.hasPrefix(".spark2-") && $0.hasSuffix(".bak")})
                     let other = Process()
                     other.executableURL = URL(fileURLWithPath:"/usr/bin/defaults")
-                    other.arguments = ["write",fixture.suiteName,BackgroundRefresh.key,"-data","00"]
+                    other.arguments = ["write",testSuite(fixture.suiteName),BackgroundRefresh.key,"-data","00"]
                     try other.run()
                     other.waitUntilExit()
                     try #require(other.terminationStatus == 0)

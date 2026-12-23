@@ -236,7 +236,7 @@ struct InvestmentReviewTests {
         let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["SPARK_INVESTMENT_SNAPSHOT"]), isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let f = try await Fixture(), suite = "Spark.Investment." + UUID().uuidString
-        defer { f.close(); UserDefaults.standard.removePersistentDomain(forName: suite) }
+        defer { f.close(); UserDefaults.standard.removePersistentDomain(forName: testSuite(suite)) }
         try await f.round()
         try await f.store.write(f.id, [.init("opinion", "o1", Self.opinion("submitted"))])
         try await f.store.write(f.id, [.init("opinion", "o2", [
@@ -251,7 +251,7 @@ struct InvestmentReviewTests {
         await f.store.loadPortfolio()
         try await f.store.save(portfolio)
 
-        let workspace = Workspace(local: try await LocalLibrary.load(LocalLibrary.scan(f.root)), defaults: try #require(UserDefaults(suiteName: suite)))
+        let workspace = Workspace(local: try await LocalLibrary.load(LocalLibrary.scan(f.root)), defaults: try #require(UserDefaults(suiteName: testSuite(suite))))
         await workspace.research.load()
         await workspace.research.loadPortfolio()
         let prefs = ReaderPreferences(defaults: nil, selection: .app)

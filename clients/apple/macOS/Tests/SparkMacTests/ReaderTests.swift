@@ -89,7 +89,7 @@ import SwiftUI
     }
 
     @Test func preferences() throws {
-        let defaults = try #require(UserDefaults(suiteName: "SparkMacTests." + UUID().uuidString))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkMacTests." + UUID().uuidString)))
         defaults.set(22.0, forKey: "demo.readingFontSize")
         let prefs = ReaderPreferences(defaults: defaults)
         #expect(prefs.layout.size == 22)
@@ -112,7 +112,7 @@ import SwiftUI
     @Test func temporaryFontDoesNotReplaceSavedFont() throws {
         let url = URL(fileURLWithPath: "/System/Library/Fonts/Supplemental/Arial.ttf")
         try #require(FileManager.default.fileExists(atPath: url.path))
-        let defaults = try #require(UserDefaults(suiteName: "SparkMacTests." + UUID().uuidString))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkMacTests." + UUID().uuidString)))
         let prefs = ReaderPreferences(defaults: defaults)
         prefs.layout.heading = "SourceHanSansCN-Medium"
         prefs.layout.body = "LXGWWenKai-Regular"

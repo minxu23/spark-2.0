@@ -90,7 +90,7 @@ struct RouterAcceptanceTests {
     @MainActor private func verifyKnownFact(using transport: RouterAcceptanceTransport,
                                            progress: RouterAcceptanceProgress) async throws {
         progress.stage = .factFixture
-        guard let defaults = UserDefaults(suiteName: "SparkRouterAcceptance." + UUID().uuidString) else {
+        guard let defaults = UserDefaults(suiteName: testSuite("SparkRouterAcceptance." + UUID().uuidString)) else {
             throw RouterAcceptanceFailure("RA_FACT_FIXTURE")
         }
         let workspace = Workspace(defaults: defaults)

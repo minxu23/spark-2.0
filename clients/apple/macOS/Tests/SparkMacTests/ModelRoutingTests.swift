@@ -5,9 +5,9 @@ import Testing
 struct ModelRoutingTests {
     @MainActor @Test func independentRolesAndMigration() throws {
         let suite = "routes." + UUID().uuidString
-        let prefs = try #require(UserDefaults(suiteName:suite))
+        let prefs = try #require(UserDefaults(suiteName:testSuite(suite)))
         let root = try WorkflowTests().root()
-        defer { prefs.removePersistentDomain(forName:suite); try? FileManager.default.removeItem(at:root) }
+        defer { prefs.removePersistentDomain(forName:testSuite(suite)); try? FileManager.default.removeItem(at:root) }
         let location = try LibraryLocation(root)
         let jobs = LibraryJobs(location,defaults:prefs)
         jobs.provider = .router

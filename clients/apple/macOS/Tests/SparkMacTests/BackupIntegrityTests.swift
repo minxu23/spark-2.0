@@ -98,10 +98,10 @@ struct BackupIntegrityTests {
         try #require(aBefore[path] != bBefore[path])
         let aLocation = try LibraryLocation(a)
         let bLocation = try LibraryLocation(b)
-        let aPrefs = try #require(UserDefaults(suiteName: "SparkBackup-A-" + UUID().uuidString))
-        let bPrefs = try #require(UserDefaults(suiteName: "SparkBackup-B-" + UUID().uuidString))
+        let aPrefs = try #require(UserDefaults(suiteName: testSuite("SparkBackup-A-" + UUID().uuidString)))
+        let bPrefs = try #require(UserDefaults(suiteName: testSuite("SparkBackup-B-" + UUID().uuidString)))
         let restoreSuite = "SparkBackup-Restore-" + UUID().uuidString
-        let restorePrefs = try #require(UserDefaults(suiteName: restoreSuite))
+        let restorePrefs = try #require(UserDefaults(suiteName: testSuite(restoreSuite)))
         let aLibrary = try await LocalLibrary.load(LocalLibrary.scan(aLocation)).bound(aPrefs)
         let bLibrary = try await LocalLibrary.load(LocalLibrary.scan(bLocation)).bound(bPrefs)
         let aNote = try #require(aLibrary.articles.first { $0.documents.first?.path == path })
@@ -155,7 +155,7 @@ struct BackupIntegrityTests {
         #expect(state == aState)
         #expect(try inventory(restored.folder) == expected)
         try ReadingJournal.importState(state, into: restored, defaults: restorePrefs)
-        let reopenedPrefs = try #require(UserDefaults(suiteName: restoreSuite))
+        let reopenedPrefs = try #require(UserDefaults(suiteName: testSuite(restoreSuite)))
         let reopened = try await LocalLibrary.load(LocalLibrary.scan(restored)).bound(reopenedPrefs)
         #expect(Set(reopened.articles.map(\.id)) == Set(aLibrary.articles.map(\.id)))
         #expect(Set(reopened.assets.keys) == Set(aLibrary.assets.keys))
@@ -324,7 +324,7 @@ struct BackupIntegrityTests {
         let path = "同名.md"
         let text = "# 文稿\n\n相同的正文"
         let document = try put(path, text, in: source.folder)
-        let preferences = try #require(UserDefaults(suiteName: "SparkBackup-StaleBindings-" + UUID().uuidString))
+        let preferences = try #require(UserDefaults(suiteName: testSuite("SparkBackup-StaleBindings-" + UUID().uuidString)))
         _ = try await LocalLibrary.load(LocalLibrary.scan(source)).bound(preferences)
         let snapshot = try ReadingJournal.exportState(source, defaults: preferences)
         let backup = try await LibraryBackup.transfer(from: source, to: target, state: snapshot).0
@@ -352,7 +352,7 @@ struct BackupIntegrityTests {
         try put(path, original, in: a.folder)
         let sentinel = try put("库外.md", "库外哨兵", in: root)
         let sentinelBefore = try Data(contentsOf: sentinel)
-        let prefs = try #require(UserDefaults(suiteName: "SparkBackup-Corruption-" + UUID().uuidString))
+        let prefs = try #require(UserDefaults(suiteName: testSuite("SparkBackup-Corruption-" + UUID().uuidString)))
         var journal = ReadingJournal(a, defaults: prefs)
         journal.setFlag("star", "local:" + path, value: true)
         let state = try ReadingJournal.exportState(a, defaults: prefs)
@@ -581,7 +581,7 @@ extension BackupIntegrityTests {
         let source = try LibraryLocation(directory("资料", in: root))
         let backups = try directory("备份", in: root)
         let restores = try directory("恢复", in: root)
-        let prefs = try #require(UserDefaults(suiteName: "Digest-\(UUID())"))
+        let prefs = try #require(UserDefaults(suiteName: testSuite("Digest-\(UUID())")))
         let path = "同名.md"
         let url = try put(path, "# 文章\n\n甲稿", in: source.folder)
         let first = try await LocalLibrary.load(LocalLibrary.scan(source)).bound(prefs)
@@ -613,7 +613,7 @@ extension BackupIntegrityTests {
         let source = try LibraryLocation(directory("源库", in: root))
         let path = "Spark/笔记/稿.md"
         try put(path, "# 原稿\n\n第一段正文", in: source.folder)
-        let prefs = try #require(UserDefaults(suiteName: "Move-\(UUID())"))
+        let prefs = try #require(UserDefaults(suiteName: testSuite("Move-\(UUID())")))
         let first = try await LocalLibrary.load(LocalLibrary.scan(source)).bound(prefs)
         let owner = try #require(first.articles.first)
         var journal = ReadingJournal(source, defaults: prefs)
@@ -651,8 +651,8 @@ extension BackupIntegrityTests {
         let location = try LibraryLocation(directory("初始目录", in: root))
         let path = "文稿.md"
         try put(path, "# 文章\n\n原文", in: location.folder)
-        let originalPrefs = try #require(UserDefaults(suiteName: "LegacySource-\(UUID())"))
-        let upgradedPrefs = try #require(UserDefaults(suiteName: "LegacyDestination-\(UUID())"))
+        let originalPrefs = try #require(UserDefaults(suiteName: testSuite("LegacySource-\(UUID())")))
+        let upgradedPrefs = try #require(UserDefaults(suiteName: testSuite("LegacyDestination-\(UUID())")))
         let library = try await LocalLibrary.load(LocalLibrary.scan(location)).bound(originalPrefs)
         let article = try #require(library.articles.first)
         var journal = ReadingJournal(location, defaults: originalPrefs)

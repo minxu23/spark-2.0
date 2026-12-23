@@ -313,7 +313,7 @@ import Testing
     private func host(_ workspace: Workspace, size: CGSize, green: Bool, dark: Bool,
                       preferences: ReaderPreferences? = nil) throws -> NSWindow {
         _ = NSApplication.shared
-        let defaults = try #require(UserDefaults(suiteName: "SparkProfileMatrix-\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkProfileMatrix-\(UUID())")))
         let prefs = preferences ?? ReaderPreferences(defaults: nil)
         prefs.green = green
         let root = WorkspaceView(workspace: workspace)

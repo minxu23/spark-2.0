@@ -6,7 +6,7 @@ import Testing
     @Test(arguments:["限流","机器人验证","私有视频","字幕待生成"])
     func mixedBatch(_ reason:String) async throws {
         let (_,library,_)=try await RoundOne().fixture()
-        let defaults=try #require(UserDefaults(suiteName:"pause."+UUID().uuidString))
+        let defaults=try #require(UserDefaults(suiteName:testSuite("pause."+UUID().uuidString)))
         let workspace=Workspace(local:library,defaults:defaults)
         let jobs=try #require(workspace.jobs)
         let feeds=["one","two","rss"].map { name in

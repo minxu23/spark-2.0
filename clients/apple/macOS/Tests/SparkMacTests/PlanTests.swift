@@ -78,7 +78,7 @@ extension PlanTests {
     let tags = Data(#"{"version":1,"docs":{"资料/测试.md":["主题"]}}"#.utf8)
     try tags.write(to: source.folder.appendingPathComponent("Spark/.tags.json"))
     try Data("不导出".utf8).write(to: source.folder.appendingPathComponent("Spark/.private.json"))
-    let defaults = try #require(UserDefaults(suiteName: "restore-" + UUID().uuidString))
+    let defaults = try #require(UserDefaults(suiteName: testSuite("restore-" + UUID().uuidString)))
     var journal = ReadingJournal(source, defaults: defaults)
     journal.setFlag("star", "one", value: true)
     let original = try await LocalLibrary.load(LocalLibrary.scan(source))

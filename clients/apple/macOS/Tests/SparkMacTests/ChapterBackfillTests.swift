@@ -260,14 +260,14 @@ struct ChapterBackfillTests {
 
         init() throws {
             suite = "SparkChapterBackfillTests." + UUID().uuidString
-            defaults = try #require(UserDefaults(suiteName: suite))
+            defaults = try #require(UserDefaults(suiteName: testSuite(suite)))
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
             location = try LibraryLocation(folder)
         }
 
         func cleanUp() {
-            defaults.removePersistentDomain(forName: suite)
+            defaults.removePersistentDomain(forName: testSuite(suite))
             try? FileManager.default.removeItem(at: location.folder)
         }
 
