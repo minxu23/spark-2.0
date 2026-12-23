@@ -24,6 +24,7 @@ struct MineView: View {
                 Section("已连接的服务") {
                     LabeledContent("服务", value: connection.service.title)
                     LabeledContent("地址", value: connection.route.addresses.first?.host() ?? "")
+                    LabeledContent("工作空间", value: String(connection.info.workspace.prefix(8)))
                     LabeledContent("身份", value: connection.info.parsedRole?.title ?? connection.info.role)
                     LabeledContent("授权到期", value: expiry)
                 }

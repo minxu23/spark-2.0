@@ -10,7 +10,9 @@ actor FakeService {
     static let certificate = String(repeating: "0f", count: 32)
 
     var state = "waiting"
-    var down = false, loseRedeem = false, revoked = Set<String>(), known = Set<String>()
+    /// Seconds from now until a waiting request ends.
+    var wait = 300
+    var down = false, loseRedeem = false, slowRedeem = false, revoked = Set<String>(), known = Set<String>()
     var kind = "team"
     var statusError: (Int, String)?
     var shelfPages = [String: [String: Any]]()
@@ -25,7 +27,7 @@ actor FakeService {
         { request, _, _ in try await self.answer(request) }
     }
 
-    private func answer(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
+    private func answer(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         guard !down else { throw ReadingProblem.unreachable }
         let operation = request.url!.lastPathComponent
         let bearer = String(request.value(forHTTPHeaderField: "Authorization")!.dropFirst("Bearer ".count))
@@ -40,13 +42,15 @@ actor FakeService {
             let token = input["next"] as! String
             if let statusError { return try reply(statusError.0, ["error": statusError.1]) }
             known.insert(token)
+            // The request has arrived, but its reply takes until the phone gives up.
+            if slowRedeem { try await Task.sleep(for: .seconds(30)) }
             if loseRedeem { loseRedeem = false; down = true; throw ReadingProblem.lost }
-            return try reply(200, ["id": "phone", "token": token, "expires": Self.soon, "state": "waiting", "digits": "4821", "service": kind])
+            return try reply(200, ["id": "phone", "token": token, "expires": soon, "state": "waiting", "digits": "4821", "service": kind])
         }
         guard known.contains(bearer), !revoked.contains(bearer) else { return try reply(403, ["error": "access_denied"]) }
         switch operation {
         case "pair_status":
-            var value: [String: Any] = ["id": "phone", "state": state, "expires": state == "allowed" ? Self.later : Self.soon, "service": kind]
+            var value: [String: Any] = ["id": "phone", "state": state, "expires": state == "allowed" ? Self.later : soon, "service": kind]
             if state == "waiting" { value["digits"] = "4821" }
             return try reply(200, value)
         case "pair_leave":
@@ -63,12 +67,13 @@ actor FakeService {
             guard let document = documents[input["id"] as! String] else { return try reply(404, ["error": "not_found"]) }
             return try reply(200, document)
         case "read":
-            return try reply(200, contents[input["id"] as! String]!)
+            guard let content = contents[input["id"] as! String] else { return try reply(404, ["error": "not_found"]) }
+            return try reply(200, content)
         default: return try reply(500, ["error": "unexpected"])
         }
     }
 
-    static var soon: Int { Int(Date().timeIntervalSince1970) + 300 }
+    var soon: Int { Int(Date().timeIntervalSince1970) + wait }
     static var later: Int { Int(Date().timeIntervalSince1970) + 30 * 86_400 }
 
     static func link(service: ServiceMode = .team, host: String = "synthetic.local") -> String {

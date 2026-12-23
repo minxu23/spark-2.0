@@ -7,11 +7,14 @@ public struct SavedDevice: Codable, Sendable, Equatable {
     public let service: ServiceMode
     public let route: ServiceRoute
     public let token: String
+    /// The device this one replaces once it is allowed. At most one. It comes back when the new pairing fails.
+    let earlier: [SavedDevice]?
 
-    public init(service: ServiceMode, route: ServiceRoute, token: String) {
+    public init(service: ServiceMode, route: ServiceRoute, token: String, earlier: SavedDevice? = nil) {
         self.service = service
         self.route = route
         self.token = token
+        self.earlier = earlier.map { [$0] }
     }
 }
 

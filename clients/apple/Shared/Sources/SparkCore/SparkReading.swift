@@ -16,7 +16,9 @@ public enum ReadingProblem: Error, Equatable, Sendable {
     /// The credential itself no longer works, as opposed to one document or one operation.
     public var endsSession: Bool {
         switch self {
-        case .refused(401, _), .refused(403, "access_denied"), .refused(403, "pairing_pending"), .wrongService: true
+        case .refused(401, _), .refused(403, "access_denied"), .refused(403, "pairing_pending"), .wrongService,
+             // The account waits for deletion. No device of it may read any more.
+             .refused(403, "account_pending"), .refused(403, "account_frozen"): true
         default: false
         }
     }

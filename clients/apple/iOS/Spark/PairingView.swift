@@ -68,7 +68,7 @@ struct PairingView: View {
             Text("设备名").font(.meta).foregroundStyle(Color(.muted))
             TextField("设备名", text: $label)
                 .padding(.horizontal, 12).frame(minHeight: 44)
-                .background(Color(.soft), in: RoundedRectangle(cornerRadius: 8))
+                .background(Color(.soft), in: RoundedRectangle(cornerRadius: 14))
             Text("电脑上会显示这个名字。").font(.meta).foregroundStyle(Color(.muted))
         }
         Toggle(isOn: $remember) {

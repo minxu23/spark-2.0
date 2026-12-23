@@ -71,9 +71,9 @@ struct LibraryView: View {
                 }
                 if list.loaded, list.items.isEmpty, !list.loading { empty.plainRow() }
                 ForEach(list.items, id: \.key) { item in
-                    ItemRow(item: item, today: list.onlyToday)
+                    ItemRow(item: item, today: list.onlyToday, selected: chosen(item))
                         .tag(item.key)
-                        .listRowBackground(selection == item.key && width != .compact ? Color(.soft) : Color(.paper))
+                        .listRowBackground(RowBackground(selected: chosen(item)))
                         .listRowSeparatorTint(Color(.rule))
                         .listRowInsets(EdgeInsets(top: 12, leading: 21, bottom: 12, trailing: 21))
                 }
@@ -94,6 +94,9 @@ struct LibraryView: View {
         .overlay { if list.loading, !list.loaded { ProgressView("正在读取…") } }
         .refreshable { await list.reload() }
     }
+
+    /// In one column the article covers the list, so no row stays marked.
+    private func chosen(_ item: ShelfItem) -> Bool { selection == item.key && width != .compact }
 
     private var header: some View {
         HStack {
@@ -146,13 +149,28 @@ private extension View {
     }
 }
 
+private struct RowBackground: View {
+    let selected: Bool
+
+    var body: some View {
+        if selected {
+            RoundedRectangle(cornerRadius: 4).fill(Color(.soft))
+                .overlay(alignment: .leading) { Color(.signal).frame(width: 3).padding(.vertical, 12) }
+                .padding(.horizontal, 9)
+                .background(Color(.paper))
+        } else {
+            Color(.paper)
+        }
+    }
+}
+
 private struct ItemRow: View {
     let item: ShelfItem
-    let today: Bool
+    let today, selected: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(verbatim: item.title).font(.rowTitle).foregroundStyle(Color(.ink))
+            Text(verbatim: item.title).font(.rowTitle).fontWeight(selected ? .bold : nil).foregroundStyle(Color(.ink))
             HStack(spacing: 6) {
                 Text(item.kind == .job ? "节目" : "文章")
                 Text("·").accessibilityHidden(true)

@@ -85,6 +85,69 @@ import Testing
         #expect(await until { await service.revoked == service.known })
     }
 
+    @Test func cancellingBeforeTheReplyWithdrawsToo() async {
+        let service = FakeService()
+        await service.set { $0.slowRedeem = true }
+        let session = makeSession(service)
+        session.open(FakeService.link())
+        session.confirmPairing(label: "合成手机", remember: false)
+        _ = await until { await !service.known.isEmpty }
+        session.cancelPairing()
+        #expect(await until { await service.revoked == service.known })
+    }
+
+    @Test func anAnswerGivenWhileThePhoneWasLockedCounts() async {
+        let service = FakeService()
+        await service.set { $0.wait = -60 }
+        let session = makeSession(service)
+        session.open(FakeService.link())
+        session.confirmPairing(label: "合成手机", remember: false)
+        _ = await until { if case .waiting = session.pairing { true } else { false } }
+        await service.set { $0.state = "allowed" }
+        #expect(await until { session.connection != nil })
+
+        let late = makeSession(service)
+        await service.set { $0.state = "waiting" }
+        late.open(FakeService.link())
+        late.confirmPairing(label: "合成手机", remember: false)
+        _ = await until { if case .waiting = late.pairing { true } else { false } }
+        await service.set { $0.revoked = $0.known }
+        #expect(await until { if case .failed(let text) = late.pairing { text.contains("超过五分钟") } else { false } })
+    }
+
+    @Test func aFailedPairingGoesBackToTheSavedDevice() async {
+        let service = FakeService(), store = MemoryStore()
+        _ = await connect(service, store: store, remember: true)
+        let saved = store.load()
+        await service.set { $0.down = true }
+        let session = makeSession(service, store: store)
+        session.restore()
+        _ = await until { session.restoreProblem != nil }
+        await service.set { $0.down = false; $0.statusError = (403, "invalid_pairing") }
+        session.open(FakeService.link())
+        session.confirmPairing(label: "合成手机", remember: true)
+        #expect(await until { session.connection != nil && !session.restoring })
+        #expect(store.load() == saved)
+    }
+
+    @Test func closingTheAppDuringAPairingKeepsTheEarlierDevice() async {
+        let service = FakeService(), store = MemoryStore()
+        let first = await connect(service, store: store, remember: true)
+        let saved = store.load()!
+        await service.set { $0.state = "waiting" }
+        first.open(FakeService.link())
+        first.confirmPairing(label: "合成手机", remember: true)
+        _ = await until { if case .waiting = first.pairing { true } else { false } }
+        let kept = store.load()!
+        #expect(kept.token != saved.token)
+        // The app ends here. The new request is refused before it starts again.
+        await service.set { $0.state = "allowed"; $0.revoked = [kept.token] }
+        let again = MemoryStore(kept), session = makeSession(service, store: again)
+        session.restore()
+        #expect(await until { session.connection != nil })
+        #expect(again.load() == saved && session.connection?.token == saved.token)
+    }
+
     @Test func aNewPairingReplacesTheOldOneOnlyWhenAllowed() async {
         let service = FakeService(), store = MemoryStore()
         let session = await connect(service, store: store, remember: true)
@@ -193,7 +256,7 @@ import Testing
         let offline = await connect(service, store: store, remember: true)
         await service.set { $0.down = true }
         await offline.disconnect()
-        #expect(offline.connection == nil && store.load() == nil && offline.notice?.contains("成员与设备") == true)
+        #expect(offline.connection == nil && store.load() == nil && offline.notice?.contains("设备列表") == true)
     }
 
     @Test func manualEntryNeedsHTTPSAndAWholeCode() {

@@ -5,6 +5,7 @@ import SwiftUI
 struct ReaderView: View {
     let page: ReaderPage
     @State private var top: Int?
+    @Environment(\.scenePhase) private var phase
     @ScaledMetric(relativeTo: .title) private var size = 27.0
 
     var body: some View {
@@ -22,6 +23,9 @@ struct ReaderView: View {
         .background(Color(.paper))
         .navigationBarTitleDisplayMode(.inline)
         .task { await page.open() }
+        .onChange(of: phase) {
+            if phase == .active { Task { await page.open() } }
+        }
         .toolbar {
             if page.sections.count > 1 {
                 ToolbarItem(placement: .principal) {
@@ -69,7 +73,7 @@ struct ReaderView: View {
                   Date(timeIntervalSince1970: Double(page.document?.updated ?? page.item.updated)).formatted(date: .long, time: .omitted)]
                 .joined(separator: " · "))
                 .font(.meta).foregroundStyle(Color(.muted))
-            if let problem = page.problem { Note(text: problem) }
+            if let problem = page.problem { Note(text: problem, action: ("重试", { Task { await page.open() } })) }
         }
         .foregroundStyle(Color(.ink))
         .padding(.top, 16).padding(.bottom, 24)

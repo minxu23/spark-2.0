@@ -16,7 +16,7 @@ struct PrimaryButton: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: 50)
             .foregroundStyle(Color(.onControl))
             .background(Color(.control).opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.4),
-                        in: RoundedRectangle(cornerRadius: 12))
+                        in: RoundedRectangle(cornerRadius: 8))
     }
 }
 

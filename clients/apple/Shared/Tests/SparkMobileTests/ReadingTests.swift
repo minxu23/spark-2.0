@@ -69,6 +69,37 @@ import Testing
         #expect(starts[1] == ShelfList.midnight(now.addingTimeInterval(86_400)) && starts[1] > starts[0])
     }
 
+    @Test(arguments: [false, true]) func withdrawnArticleDisappears(whilePicturesLoad: Bool) async throws {
+        let service = FakeService()
+        await service.set {
+            $0.shelfPages["|"] = ["items": [Self.row("a"), Self.row("b")], "next": NSNull()]
+            $0.documents["a"] = Self.document("a", body: "只给你看的正文\n\n![图](a.png)")
+        }
+        let connection = try await self.connection(service)
+        await connection.shelf.reload()
+        let page = connection.page(connection.shelf.items[0])
+        await page.open()
+        #expect(page.document != nil)
+        await service.set { $0.documents = [:] }
+        if whilePicturesLoad { await page.loadPictures() } else { await page.open() }
+        #expect(page.document == nil && page.blocks.isEmpty && page.problem?.contains("找不到") == true)
+        #expect(connection.shelf.items.map(\.id) == ["b"] && !connection.ended)
+    }
+
+    @Test func endlessQuotesDoNotCrash() {
+        #expect(ArticleBlock.parse(String(repeating: ">", count: 100_000) + " 字").count == 1)
+    }
+
+    @Test func anEditedArticleIsReadAgain() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "旧") }
+        let page = try await connection(service).page(ShelfItem.sample("a"))
+        await page.open()
+        await service.set { $0.documents["a"] = Self.document("a", rev: 2, body: "新") }
+        await page.open()
+        #expect(page.document?.body == "新" && page.current.count == 1)
+    }
+
     @Test func eachDraftKeepsItsOwnPlace() async throws {
         let service = FakeService()
         await service.set {

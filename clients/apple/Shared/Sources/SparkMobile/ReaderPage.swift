@@ -51,13 +51,15 @@ import SparkCore
         self.section = section
     }
 
-    public func open(again: Bool = false) async {
-        guard let connection, !connection.ended, !loading, document == nil || again else { return }
+    /// Also asks again for a page that was read before, because its owner may have changed or withdrawn it.
+    public func open() async {
+        guard let connection, !connection.ended, !loading else { return }
         loading = true
         problem = nil
         defer { loading = false }
         do {
             let new = try await connection.client.reader(kind: item.kind, id: item.id)
+            guard new != document else { return }
             let texts = [ReadingSection.summary: new.summary, .body: new.body]
             let parsed = await Task.detached { texts.mapValues { ArticleBlock.parse($0, title: new.title) } }.value
             guard !connection.ended else { return }
@@ -77,9 +79,18 @@ import SparkCore
             }
         } catch {
             guard !(error is CancellationError), !Task.isCancelled else { return }
-            problem = MobileSession.message(error)
-            await connection.session?.check(error, from: connection)
+            await failed(error, connection)
         }
+    }
+
+    private func failed(_ error: Error, _ connection: Connection) async {
+        if case ReadingProblem.refused(404, _) = error {
+            // Nothing of it may stay readable.
+            (document, blocks, files, pictures, places) = (nil, [:], [:], .none, [:])
+            connection.forget(item.key)
+        }
+        problem = MobileSession.message(error)
+        await connection.session?.check(error, from: connection)
     }
 
     public var showsPictures: Bool {
@@ -98,10 +109,10 @@ import SparkCore
         } catch {
             pictures = .failed
             guard !(error is CancellationError), !Task.isCancelled else { return }
-            if case ReadingProblem.refused(409, _) = error {
-                await open(again: true)
-            } else {
-                await connection.session?.check(error, from: connection)
+            switch error {
+            case ReadingProblem.refused(409, _): await open()
+            case ReadingProblem.refused(404, _): await failed(error, connection)
+            default: await connection.session?.check(error, from: connection)
             }
         }
     }

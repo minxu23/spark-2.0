@@ -46,6 +46,8 @@ public struct ArticleBlock: Sendable, Equatable, Identifiable {
     }
 
     private struct Parser {
+        /// How many quotes surround this text.
+        var depth = 0
         private var blocks = [ArticleBlock]()
         private var number = 0
         private var paragraph = [String](), quote = [String](), table = [String]()
@@ -67,7 +69,10 @@ public struct ArticleBlock: Sendable, Equatable, Identifiable {
                 paragraph = []
             }
             if !quote.isEmpty {
-                add(.quote(ArticleBlock.parse(quote.joined(separator: "\n"))), at: start)
+                // Each level calls this parser again, so a line made only of ">" must not decide how deep that goes.
+                let text = quote.joined(separator: "\n")
+                var inner = Parser(depth: depth + 1)
+                add(depth < 6 ? .quote(inner.parse(text)) : .paragraph(text), at: start)
                 quote = []
             }
             if !table.isEmpty {

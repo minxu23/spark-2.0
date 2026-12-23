@@ -45,6 +45,12 @@ import SparkCore
         return (today.items + shelf.items).first { $0.key == key }.map(page)
     }
 
+    /// An item that was removed or is no longer shared leaves the lists too.
+    func forget(_ key: ShelfItem.Key) {
+        today.remove(key)
+        shelf.remove(key)
+    }
+
     public func expiresSoon(at now: Date = Date()) -> Bool {
         Double(expires) - now.timeIntervalSince1970 < 7 * 86_400
     }
@@ -149,17 +155,14 @@ public extension ShelfItem {
         work = Task { [credential, send] in
             do {
                 let paired = try await ReadingClient.pair(link, label: name.isEmpty ? "手机" : name, credential: credential, send: send)
-                guard !Task.isCancelled else {
-                    try? await paired.client.leave()
-                    return
-                }
+                guard !Task.isCancelled else { return }
                 await wait(paired.client, token: paired.token, service: link.service, status: paired.status, remember: remember)
             } catch ReadingProblem.lost {
                 guard !Task.isCancelled else { return }
                 pairing = .uncertain(link, "没有收到服务的答复，配对可能已经送达。请重试，不用重新扫码。")
             } catch {
                 guard !Task.isCancelled else { return }
-                pairing = .failed(Self.pairingMessage(error, link))
+                endPairing(Self.pairingMessage(error, link))
             }
         }
     }
@@ -167,9 +170,9 @@ public extension ShelfItem {
     private func wait(_ client: ReadingClient, token: String, service: ServiceMode, status first: PairingStatus,
                       remember: Bool) async {
         waiting = (client, token, service)
-        replaced = store.load().flatMap { $0.token == token ? nil : $0 }
+        replaced = store.load().flatMap { $0.token == token ? $0.earlier?.first : $0 }
         // Keep it now, so that an answer given while the app is closed is not lost.
-        if remember { remembers = store.save(.init(service: service, route: client.route, token: token)) }
+        if remember { remembers = store.save(.init(service: service, route: client.route, token: token, earlier: replaced)) }
         var status = first
         while !Task.isCancelled {
             switch status.state {
@@ -193,19 +196,16 @@ public extension ShelfItem {
                 pairing = .waiting(status)
             }
             guard (try? await pause(.seconds(2))) != nil, !Task.isCancelled else { return }
-            if status.state == .waiting, Double(status.expires) < Date().timeIntervalSince1970 {
-                // The service forgets the request by itself.
-                endPairing("等待确认已超过五分钟。请重新生成二维码。")
-                return
-            }
             do {
                 status = try await client.status()
             } catch let problem as ReadingProblem where problem.endsSession {
                 guard !Task.isCancelled else { return }
-                endPairing("配对请求已失效。请重新生成二维码。")
+                // The clock only chooses the words. The answer may have been given while this phone was locked.
+                let late = status.state == .waiting && Double(status.expires) < Date().timeIntervalSince1970
+                endPairing(late ? "等待确认已超过五分钟。请重新生成二维码。" : "配对请求已失效。请重新生成二维码。")
                 return
             } catch {
-                // The network may come back before the request expires.
+                // Without an answer from the service nobody knows whether the page allowed it.
             }
         }
     }
@@ -234,6 +234,7 @@ public extension ShelfItem {
         // A link opened while a saved connection was being checked still waits for its answer.
         if pairing?.isBusy ?? false { pairing = nil }
         credential = ""
+        restoring = false
         restoreProblem = nil
         notice = remember && !remembers ? "无法把凭据存入钥匙串，退出 App 后需要重新配对。" : nil
     }
@@ -263,14 +264,20 @@ public extension ShelfItem {
             pairing = nil
             return
         }
-        work?.cancel()
+        let stopped = work
+        stopped?.cancel()
         work = nil
-        if let waiting {
-            Task { try? await waiting.client.leave() }
-        } else if case .uncertain(let link, _) = pairing {
-            // It may have been registered, so withdraw it with the credential it would have.
-            let client = ReadingClient(route: link.route, token: credential, send: send)
-            Task { try? await client.leave() }
+        let client: ReadingClient? = switch pairing {
+        // It may have been registered, so withdraw it with the credential it would have.
+        case .sending(let link), .uncertain(let link, _): ReadingClient(route: link.route, token: credential, send: send)
+        default: waiting?.client
+        }
+        if let client {
+            Task {
+                // Leaving before the request has gone out would withdraw nothing.
+                await stopped?.value
+                try? await client.leave()
+            }
         }
         credential = ""
         pairing = nil
@@ -284,6 +291,7 @@ public extension ShelfItem {
         restoring = true
         restoreProblem = nil
         remembers = true
+        replaced = saved.earlier?.first
         let client = ReadingClient(route: saved.route, token: saved.token, send: send)
         work = Task {
             do {
@@ -291,7 +299,6 @@ public extension ShelfItem {
                 guard !Task.isCancelled else { return }
                 if status.state == .allowed {
                     try await finish(client, token: saved.token, service: saved.service, status: status, remember: true)
-                    restoring = false
                 } else {
                     restoring = false
                     await wait(client, token: saved.token, service: saved.service, status: status, remember: true)
@@ -299,7 +306,13 @@ public extension ShelfItem {
             } catch {
                 guard !Task.isCancelled else { return }
                 restoring = false
-                if (error as? ReadingProblem)?.endsSession == true {
+                if (error as? ReadingProblem)?.endsSession == true, let replaced {
+                    // The app was closed during a pairing that came to nothing.
+                    self.replaced = nil
+                    store.save(replaced)
+                    work = nil
+                    return restore()
+                } else if (error as? ReadingProblem)?.endsSession == true {
                     store.clear()
                     remembers = false
                     notice = "这台设备的授权已结束，可能已过期或被解除。请重新配对。"
@@ -331,7 +344,7 @@ public extension ShelfItem {
             try await client.leave()
         } catch let problem as ReadingProblem where problem.endsSession {
         } catch {
-            notice = "已在这台设备上断开，但服务没有答复。请到电脑的「成员与设备」里解除这台设备。"
+            notice = "已在这台设备上断开，但服务没有答复。请到电脑上的设备列表里解除这台设备。"
         }
     }
 

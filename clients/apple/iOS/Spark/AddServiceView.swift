@@ -34,6 +34,8 @@ struct AddServiceView: View {
             .navigationTitle("连接服务")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
+            // The system camera can open a link while this page is up. Only one page can show at a time.
+            .onChange(of: session.pairing != nil) { if session.pairing != nil { dismiss() } }
             .navigationDestination(isPresented: $manual) {
                 ManualEntryView { service, address, code in
                     dismiss()

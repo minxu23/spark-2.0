@@ -45,6 +45,10 @@ import SparkCore
         await reload(now: now)
     }
 
+    func remove(_ key: ShelfItem.Key) {
+        items.removeAll { $0.key == key }
+    }
+
     private func load(query: String, after: String, start: Int, round: Int) async {
         guard let connection, !connection.ended else { return }
         loading = true
