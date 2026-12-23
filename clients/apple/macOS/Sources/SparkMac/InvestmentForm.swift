@@ -537,7 +537,7 @@ enum InvestmentHistory {
         case .int(let number): return String(key == "point" ? number + 1 : number)
         case .text(let text):
             if key == "owner" { return entry.name(text) }
-            if key == "value", record.type == "observation", project.isLocked(record) { return project.gone }
+            if key == "value", record.type == "observation", project.isLocked(record) { return InvestmentProject.withheld }
             if key == "metric" { return project.record("metric", text)?.text("name") ?? "指标" }
             if key == "about" { return project.label("decision:" + text) }
             if key == "signal" { return project.label("signal:" + text) }

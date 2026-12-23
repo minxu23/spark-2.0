@@ -111,6 +111,10 @@ struct InvestmentTests {
                     var records: [InvestmentRecord]
                     if let id = step["withdraw"]?.string {
                         var material = try #require(project.materials[id])
+                        if let expected = step["excerpts"] {
+                            let kept = project.excerpts(id, InvestmentText(try #require(texts[material.digest])))
+                            #expect(InvestmentValue.object(kept.mapValues { .text($0) }) == expected, name)
+                        }
                         material.withdrawn = now
                         material.seq = project.seq + 1
                         project.apply(InvestmentCommit(at: now, items: [.init(material: material)]))
@@ -264,6 +268,15 @@ struct InvestmentTests {
         #expect(past.project.record("thesis", "t1")?.rev == 1)
         #expect(past.project.materials.keys.sorted() == ["early"])
         #expect(past.late.map(\.id) == ["backfilled"])
+    }
+
+    @Test func passagesKeepTheContextOfAQuote() throws {
+        for sample in try Self.load("scenarios")["passages"]?.array ?? [] {
+            let text = (sample["text"]?.array ?? []).map { String(repeating: $0.text("text"), count: $0["times"]?.integer ?? 1) }.joined()
+            let found = InvestmentText(body: text).passage(sample["position"] ?? .null)
+            let shown: InvestmentValue = found.map { [.int($0.unicodeScalars.count), .text(String($0.prefix(4))), .text(String($0.suffix(4)))] } ?? .null
+            #expect(shown == sample["passage"] ?? .null, Comment(rawValue: sample.text("name")))
+        }
     }
 
     @Test func aFigureTheServiceLocksStaysHidden() throws {

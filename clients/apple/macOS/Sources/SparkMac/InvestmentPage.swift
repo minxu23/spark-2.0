@@ -2,7 +2,7 @@ import SparkCore
 import SwiftUI
 
 enum InvestmentSheet: Identifiable {
-    case form(InvestmentForm.Request), quote(InvestmentRecord), material(InvestmentMaterial), review(InvestmentRecord)
+    case form(InvestmentForm.Request), quote(InvestmentRecord), excerpt(InvestmentRecord), material(InvestmentMaterial), review(InvestmentRecord)
     case history(String, String), snapshot(InvestmentRecord), info, manual, permission(InvestmentMaterial), withdraw(InvestmentMaterial)
     case members, track(InvestmentTrack?), export, suggest, questions
     case sources, importing, starters, preview, calculation(InvestmentRecord?), plan(InvestmentRecord?)
@@ -13,6 +13,7 @@ enum InvestmentSheet: Identifiable {
         switch self {
         case .form(let request): request.id.uuidString
         case .quote(let item): "quote" + item.id
+        case .excerpt(let item): "excerpt" + item.id
         case .material(let item): "material" + item.id
         case .review(let item): "review" + item.id
         case .history(let type, let id): "history" + type + id
@@ -454,8 +455,19 @@ struct InvestmentSourceLink: View {
     var body: some View {
         let material = context.project.materials[evidence.text("material")]
         if let material, context.project.isReadable(material.id) {
-            Button(material.title) { context.present(.quote(evidence)) }.buttonStyle(.link).foregroundStyle(Theme.accent).lineLimit(1).help("查看放入时的原文")
-        } else { Text(material == nil ? InvestmentLabel.unseen : "材料已撤回").foregroundStyle(Theme.muted) }
+            Button { context.present(.quote(evidence)) } label: { Text(material.title).lineLimit(1).truncationMode(.middle) }
+                .buttonStyle(.plain).foregroundStyle(Theme.accent).help("查看放入时的原文")
+        } else if let material {
+            // A figure keeps its source, also when the text is gone.
+            let name = material.title + "（原文已撤回）"
+            if context.project.excerpt(evidence) != nil {
+                Button { context.present(.excerpt(evidence)) } label: { Text(name).lineLimit(1).truncationMode(.middle) }
+                    .buttonStyle(.plain).foregroundStyle(Theme.accent).help("查看撤回时保留的摘录")
+            } else {
+                Text(name).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
+                    .help([material.title, material.published, material.origin].filter { !$0.isEmpty }.joined(separator: "\n"))
+            }
+        } else { Text(InvestmentLabel.unseen).foregroundStyle(Theme.muted) }
     }
 }
 
@@ -517,7 +529,7 @@ struct InvestmentBrief {
         add("数值", latest.filter { $0.type == "observation" && $0.data != nil }.map { item in
             let metric = project.record("metric", item.text("metric"))
             let before = project.versions("observation", item.id).last { $0.seq <= project.mark.confirmed }
-            let now = project.isLocked(item) ? project.gone : InvestmentLabel.figure(item, metric: metric)
+            let now = project.isLocked(item) ? InvestmentProject.withheld : InvestmentLabel.figure(item, metric: metric)
             let head = project.label(item) + "　" + InvestmentLabel.value("kind", item.text("kind")) + "　"
             guard let before, before.data != nil, !project.isLocked(item) else { return "新增：" + head + now }
             let old = InvestmentLabel.figure(before, metric: metric)
@@ -703,13 +715,17 @@ struct InvestmentEvidenceRow: View {
                     Button { context.present(.quote(evidence)) } label: {
                         Text(InvestmentPassage.shown(quote)).lineLimit(3).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                     }.buttonStyle(.plain).help("查看放入时的原文")
+                } else if let excerpt = context.project.excerpt(evidence) {
+                    Button { context.present(.excerpt(evidence)) } label: {
+                        Text(InvestmentPassage.shown(excerpt)).lineLimit(3).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                    }.buttonStyle(.plain).help("查看撤回时保留的摘录")
                 } else {
-                    Text(material == nil ? InvestmentLabel.unseen : material?.available != true ? "材料已撤回" : context.entry.remote == nil ? "冻结的原文缺失或已损坏，暂时无法显示引文" : "引文尚未读取").foregroundStyle(Theme.muted)
+                    Text(material == nil ? InvestmentLabel.unseen : material?.available != true ? "材料已撤回" : !context.project.isReadable(evidence.text("material")) ? "引用的材料已撤回" : context.entry.remote == nil ? "冻结的原文缺失或已损坏，暂时无法显示引文" : "引文尚未读取").foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 InvestmentRecordMenu(context: context, record: evidence)
             }
-            Text([material?.title, InvestmentLabel.position(evidence.data?["position"]), InvestmentLabel.value("nature", evidence.text("nature")),
+            Text([material.map { $0.title + ($0.available ? "" : "（原文已撤回）") }, InvestmentLabel.position(evidence.data?["position"]), InvestmentLabel.value("nature", evidence.text("nature")),
                   evidence.data?["subject"]?.string.map { "对象 " + $0 }, evidence.data?["verdict"]?.string.map { InvestmentLabel.value("verdict", $0) },
                   material?.kind == "manual" ? "尚未核对原文" : nil].compactMap { $0 }.joined(separator: "　·　"))
                 .font(.caption).foregroundStyle(Theme.muted)
@@ -843,7 +859,7 @@ private struct InvestmentFigureRow: View {
                      observation.data?["correction"] == nil ? nil : "已更正"].compactMap { $0 }
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(InvestmentLabel.period(observation.data?["period"])).frame(width: 130, alignment: .leading)
-            Text(locked ? context.project.gone : InvestmentLabel.figure(observation, metric: metric)).monospacedDigit().fontWeight(.medium)
+            Text(locked ? InvestmentProject.withheld : InvestmentLabel.figure(observation, metric: metric)).monospacedDigit().fontWeight(.medium)
                 .foregroundStyle(locked ? Theme.muted : Theme.ink).frame(minWidth: 90, alignment: .leading)
             Text(notes.joined(separator: " · ")).font(.callout).foregroundStyle(Theme.muted)
             Spacer()
