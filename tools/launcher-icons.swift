@@ -1,4 +1,5 @@
-// 给两个启动文件加上各自的图标。图标存在文件的附加信息里，不改动脚本内容。
+// 给两个启动文件加上各自的图标，并在访达中隐藏后缀，只显示 Spark Team 和 Spark Cloud。
+// 这些都存在文件的附加信息里，不改动脚本内容。
 import AppKit
 
 let source = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
@@ -31,6 +32,7 @@ for service in ["Spark Team", "Spark Cloud"] {
             icon.addRepresentation(bitmap)
         }
     }
-    let file = output.appendingPathComponent("启动 \(service).command").path
+    let file = output.appendingPathComponent("\(service).command").path
     guard NSWorkspace.shared.setIcon(icon, forFile: file) else { throw CocoaError(.fileWriteUnknown) }
+    try FileManager.default.setAttributes([.extensionHidden: true], ofItemAtPath: file)
 }

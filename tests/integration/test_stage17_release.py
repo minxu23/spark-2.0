@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-LAUNCHERS = ("启动 Spark Team.command", "启动 Spark Cloud.command")
+LAUNCHERS = ("Spark Team.command", "Spark Cloud.command")
 RELEASE_ERROR = "构建输入或产物已变更"
 PREFLIGHT_ERROR = "Team、Cloud 与 Web 文件版本不一致或不完整"
 MODEL_PROMPT = "未指定小结模型"
@@ -40,7 +40,7 @@ class Stage17ReleaseTests(unittest.TestCase):
             "pgrep": "exit 1",
             "lsof": "exit 1",
             "ditto": 'exec /bin/cp -R "$1" "$2"',
-            "swift": 'if test "$1" = tools/launcher-icons.swift; then test -f "$3/启动 Spark Team.command"; '
+            "swift": 'if test "$1" = tools/launcher-icons.swift; then test -f "$3/Spark Team.command"; '
                      'else test "$1" = - && test -d "$2/runtime" && test -d "$3"; fi',
         }.items():
             self.write(bin_dir / name, f"#!/bin/bash\n{body}\n").chmod(0o700)

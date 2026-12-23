@@ -65,5 +65,10 @@ if done.contains(where: { $0.2 }) {
 } else {
     _ = rmdir(stage.path) // empty staging directory
 }
+// 44 号起启动文件改名。旧文件校验的是旧运行包，留着也打不开。
+for name in ["启动 Spark Team.command", "启动 Spark Cloud.command"] {
+    let old = beta.appendingPathComponent(name)
+    if fm.fileExists(atPath:old.path) { try fm.trashItem(at:old,resultingItemURL:nil) }
+}
 SWIFT
 printf '%s\n' "$beta"
