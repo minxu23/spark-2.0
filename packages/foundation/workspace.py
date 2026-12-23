@@ -90,7 +90,7 @@ class Workspace:
         self.path, self.mode, self.quota = path, mode, quota
         with self.transaction() as c:
             from .subscription_history import SCHEMA
-            from . import continuity, investment, reading
+            from . import continuity, investment, library, reading
             c.executescript(SCHEMA + """
             CREATE TABLE IF NOT EXISTS subscription_sources(
                 id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
@@ -130,7 +130,7 @@ class Workspace:
             CREATE TABLE IF NOT EXISTS trash(doc TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS grants(doc TEXT,member TEXT,expires INTEGER,PRIMARY KEY(doc,member));
             CREATE TABLE IF NOT EXISTS writes(owner TEXT,request TEXT,hash TEXT,result TEXT,PRIMARY KEY(owner,request));
-            """ + reading.SCHEMA + continuity.SCHEMA + investment.SCHEMA)
+            """ + reading.SCHEMA + library.SCHEMA + continuity.SCHEMA + investment.SCHEMA)
             from . import devices
             c.execute("BEGIN IMMEDIATE")
             if "frozen" not in {r[1] for r in c.execute("PRAGMA table_info(account_deletions)")}:
@@ -148,6 +148,7 @@ class Workspace:
                 public_sources.initialize(c)
                 public_marks.initialize(c)
             devices.initialize(c)
+            library.initialize(c)
             investment.initialize(c)
             self.record_guest_expirations(c, int(time.time()))
 
@@ -329,7 +330,9 @@ class Workspace:
             return account.call(c, op, user, data, now, state)
         if op == "rotate":
             event["target"] = me
-        from . import continuity, reading
+        from . import continuity, library, reading
+        if op in library.OPERATIONS:
+            return reading.call(c, op, user, data, now)
         if op in reading.OPERATIONS:
             result = reading.call(c, op, user, data, now, device_label=device_label)
             if op == "reading_save" and self.mode == "cloud":
@@ -374,6 +377,7 @@ class Workspace:
                         publicationLayout=can_publish, attachmentBytes=assets.MAX_BYTES,
                         publicManage=can_publish and role == "owner", accountSelfService=eligible, **info,
                         continuity=continuity.capabilities(available, self.mode, role),
+                        library=library.capabilities(available, self.mode, role),
                         investment=investment.capabilities(can_manage_sources, self.mode),
                         documentImport=available and not paired and role in ("owner", "member"),
                         reading=available, taskExecution=available, episodeTerms=tasks.episode_terms(), subscriptionSources=can_manage_sources,
@@ -764,7 +768,7 @@ class Workspace:
         return True
 
     def documents(self,c,op,user,data,now):
-        from . import assets
+        from . import assets, library
         me,role=user["id"],user["role"]
         def archived(key):
             return bool(c.execute("SELECT 1 FROM trash WHERE doc=?", (key,)).fetchone())
@@ -839,12 +843,13 @@ class Workspace:
             base=data.get("base")
             require(type(base) is int and base==(row["rev"] if row else 0),409,"revision_conflict")
             title,body=string(data,"title",500),string(data,"body",8_000_000)
-            require(set(data)-{"attachments"}=={"id","base","title","body","request"})
+            require(set(data)-{"attachments","category","source"}=={"id","base","title","body","request"})
             if "attachments" in data:
                 assets.save(c, key, data["attachments"])
             # New revisions are private. A previous grant never exposes new edits.
             c.execute("INSERT OR REPLACE INTO docs VALUES(?,?,?,?,?,0)",(key,me,title,body,base+1))
             c.execute("DELETE FROM grants WHERE doc=?",(key,))
+            library.label(c, key, data)
             result={"id":key,"rev":base+1}
             c.execute("INSERT INTO writes VALUES(?,?,?,?)",(me,req,digest,json.dumps(result)))
             emit(c,me,op,fingerprint(key))
