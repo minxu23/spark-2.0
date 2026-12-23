@@ -15,6 +15,8 @@ import SparkCore
     public private(set) var problem: String?
     public private(set) var section = ReadingSection.body
     public private(set) var blocks = [ReadingSection: [ArticleBlock]]()
+    /// Read together with the blocks. A long text has too many headings to read them again on every update of a view.
+    private var outlines = [ReadingSection: [Heading]]()
     public private(set) var pictures = Pictures.none
     /// The person asks for them, or the text shows them.
     public private(set) var files = [String: Data]()
@@ -136,8 +138,16 @@ import SparkCore
     }
 
     /// The headings of the current draft.
-    public var outline: [(id: Int, level: Int, title: String)] {
-        current.compactMap { if case .heading(let level, let text) = $0.kind { ($0.id, level, ArticleText.plain(text)) } else { nil } }
+    public var outline: [Heading] { outlines[section] ?? [] }
+
+    public struct Heading: Sendable, Identifiable {
+        public let id: Int
+        public let level: Int
+        public let title: String
+    }
+
+    private nonisolated static func headings(of blocks: [ArticleBlock]) -> [Heading] {
+        blocks.compactMap { if case .heading(let level, let text) = $0.kind { Heading(id: $0.id, level: level, title: ArticleText.plain(text)) } else { nil } }
     }
 
     /// The text of a footnote in the current draft.
@@ -162,35 +172,38 @@ import SparkCore
             guard new != document else { return followWanted() }
             let texts = [ReadingSection.summary: new.summary, .body: new.body]
             let highlights = connection.store.record(item.key).highlights
-            let (parsed, split, spots) = await Task.detached {
+            let (parsed, outlines, split, spots) = await Task.detached {
                 let parsed = texts.mapValues { ArticleBlock.parse($0, title: new.title) }
-                return (parsed, texts.mapValues(SparkText.paragraphs), Self.locate(highlights, in: parsed))
+                return (parsed, parsed.mapValues(Self.headings), texts.mapValues(SparkText.paragraphs), Self.locate(highlights, in: parsed))
             }.value
             guard !connection.ended else { return }
             let first = document == nil
             let changed = document.map { $0.rev != new.rev } ?? false
             let record = connection.store.record(item.key)
+            let follows = await otherDeviceMovedLater(new, record, connection)
+            guard !connection.ended else { return }
             // The same words, wherever an edit moved them.
             let kept: [String: ReadingPlace] = first ? record.places : Dictionary(uniqueKeysWithValues: places.compactMap { section, index in
                 blocks[section].flatMap { $0.indices.contains(index) ? reading($0[index].paragraph, in: section) : nil }.map { (section.rawValue, $0) }
             })
-            (document, blocks, paragraphs, self.spots) = (new, parsed, split, spots)
+            (document, blocks, self.outlines, paragraphs, self.spots) = (new, parsed, outlines, split, spots)
             // One that was made while the text was being read again.
             if record.highlights != highlights { self.spots = Self.locate(record.highlights, in: parsed) }
             if changed { files = [:]; pictures = .none }
             places = [:]
             for section in sections { if let place = kept[section.rawValue] { places[section] = block(place, in: section) } }
-            if first {
-                if let own = record.section, sections.contains(own), new.version <= record.seen {
+            if first || follows {
+                if !follows, let own = record.section, sections.contains(own) {
                     section = own
                 } else {
                     // Start where another device stopped.
                     section = sections.contains(new.section) ? new.section : sections.first ?? .body
                     if new.paragraph > 0, let block = current.firstIndex(where: { $0.paragraph >= new.paragraph }) {
                         places[section] = block
-                    } else if new.version > record.seen {
+                    } else if follows {
                         places[section] = nil
                     }
+                    if !first { jumps += 1 }
                 }
             } else if !sections.contains(section) {
                 section = sections.first ?? .body
@@ -202,10 +215,18 @@ import SparkCore
         }
     }
 
+    /// The number of the service tells that another device moved, but not whether this phone went on after that.
+    private func otherDeviceMovedLater(_ new: ReaderDocument, _ record: ReadingRecord, _ connection: Connection) async -> Bool {
+        guard new.version > max(record.seen, document?.version ?? 0) else { return false }
+        guard let moved = record.moved, connection.hasRecent, let recent = try? await connection.client.recent(.reading, limit: 20),
+              let activity = recent.first(where: { $0.target == .resource(kind: item.kind, id: item.id) }) else { return true }
+        return Double(activity.confirmedAt) > moved.timeIntervalSince1970
+    }
+
     private func failed(_ error: Error, _ connection: Connection) async {
         if (error as? ReadingProblem)?.hidesContent == true {
             // Nothing of it may stay readable.
-            (document, blocks, files, pictures, places) = (nil, [:], [:], .none, [:])
+            (document, blocks, outlines, files, pictures, places) = (nil, [:], [:], [:], .none, [:])
             (paragraphs, spots) = ([:], [:])
             connection.store.dropQuotes(item.key)
             connection.forget(item.key)
@@ -259,7 +280,7 @@ import SparkCore
     public func setNote(_ id: UUID, _ text: String) {
         store?.change(item.key) {
             guard let index = $0.highlights.firstIndex(where: { $0.id == id }), $0.highlights[index].note != text else { return }
-            ($0.highlights[index].note, $0.highlights[index].updated) = (String(text.prefix(Highlight.noteLimit)), Date())
+            ($0.highlights[index].note, $0.highlights[index].updated) = (Highlight.fitting(text), Date())
         }
     }
 
@@ -277,7 +298,8 @@ import SparkCore
 
     /// The end of a draft came on the screen.
     public func reachedEnd() {
-        guard document != nil, record.read == nil, state.read != true else { return }
+        // The end of a summary says nothing about the text it sums up.
+        guard document != nil, section == sections.last, record.read == nil, state.read != true else { return }
         set(.read, true)
     }
 

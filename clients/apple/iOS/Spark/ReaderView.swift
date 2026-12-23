@@ -4,16 +4,26 @@ import SwiftUI
 
 struct ReaderView: View {
     let page: ReaderPage
-    @State private var top: Int?
+    @State private var position = Position()
+    @State private var moves = 0
+    /// Until the page stands at its place, where it scrolls says nothing about what was read.
+    @State private var placed = false
+    @State private var ending = false
+    @State private var turns = 0
+    /// How far below the top edge the block stands that the page is going to.
+    @State private var offset: CGFloat?
     @State private var marking = Marking()
     @State private var panel = false
     @State private var styling = false
     @State private var listing = false
-    @State private var wide = false
+    @Environment(Place.self) private var place
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var system
     /// Percent, because the metric rounds to parts of a point.
     @ScaledMetric(relativeTo: .body) private var percent = 100.0
+
+    /// Whether the notes stand beside the text.
+    private var wide: Bool { place.wide }
 
     private var look: Look {
         let style = appearance.style
@@ -33,14 +43,17 @@ struct ReaderView: View {
             .toolbarBackground(paper, for: .navigationBar)
             .toolbarColorScheme(appearance.style.sheet == .theme ? nil : appearance.style.sheet.scheme(system), for: .navigationBar)
             .toolbar { tools }
-            // Beside the text only where that leaves enough room to read.
-            .onGeometryChange(for: Bool.self) { $0.size.width >= 900 } action: { wide = $0 }
             .inspector(isPresented: Binding(get: { panel && wide }, set: { if wide { panel = $0 } })) {
                 NotesPanel(page: page) {}.environment(marking).inspectorColumnWidth(min: 300, ideal: 340, max: 390)
             }
+            // The inspector stands in a container of its own, which also leaves room for a keyboard.
+            .background { paper.ignoresSafeArea() }
+            .paperBehindTabs(paper)
             .sheet(isPresented: Binding(get: { panel && !wide }, set: { if !wide { panel = $0 } })) {
                 NavigationStack {
                     NotesPanel(page: page) { panel = false }.environment(marking)
+                        // Beside the text it would name the article's own bar.
+                        .navigationTitle("笔记").navigationBarTitleDisplayMode(.inline)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { panel = false } } }
                 }
                 .presentationDetents([.medium, .large])
@@ -53,6 +66,8 @@ struct ReaderView: View {
                 }
                 .presentationDetents([.medium, .large]).presentationBackgroundInteraction(.enabled(upThrough: .medium))
             }
+            .onChange(of: panel && wide) { place.notesBeside = $1 }
+            .onDisappear { if panel { place.notesBeside = false } }
             .sheet(isPresented: $listing) { FilesView(page: page) }
             .sheet(item: $marking.footnote) { footnote in
                 FootnoteView(label: footnote.id, text: page.footnote(footnote.id))
@@ -85,16 +100,20 @@ struct ReaderView: View {
             let state = page.state, outline = page.outline
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { page.set(.starred, state.starred != true) } label: {
+                    // A Label loses the background of its icon in a toolbar.
                     Image(.star).padding(4)
                         .background(Color.tone(state.starred == true ? .mark : .paper).opacity(state.starred == true ? 1 : 0), in: Circle())
                 }
-                .accessibilityLabel("星标").accessibilityAddTraits(state.starred == true ? .isSelected : [])
+                .accessibilityLabel("星标")
+                .accessibilityAddTraits(state.starred == true ? .isSelected : [])
                 Button("阅读与外观", systemImage: "textformat.size") { styling = true }
                 Button("笔记", image: .notes) { panel.toggle() }
                 Menu("更多", systemImage: "ellipsis.circle") {
+                    // The one under the title is out of reach in the middle of a text.
+                    if page.sections.count > 1 { drafts.pickerStyle(.inline) }
                     if outline.count > 1 {
                         Menu("目录") {
-                            ForEach(outline, id: \.id) { heading in
+                            ForEach(outline) { heading in
                                 Button(String(repeating: "　", count: max(0, heading.level - (outline.map(\.level).min() ?? 1))) + heading.title) {
                                     page.go(to: page.section, block: heading.id)
                                 }
@@ -112,29 +131,116 @@ struct ReaderView: View {
     private var article: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                heading.id(-1)
+                heading.modifier(reports(-1)).id(-1)
                 if page.current.isEmpty {
                     Note(text: "这份资料没有可读的文字。")
                 }
                 ForEach(page.current) { block in
                     BlockView(block: block, page: page)
+                        .background {
+                            if !placed, block.id == page.placeID {
+                                Color.clear.onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).minY } action: { offset = $0 }
+                                    .onDisappear { offset = nil }
+                            }
+                        }
+                        .modifier(reports(block.id))
                 }
-                Color.clear.frame(height: 1).id(-2).onAppear { page.reachedEnd() }.accessibilityHidden(true)
+                Color.clear.frame(height: 1).id(-2).onAppear { ending = true }.onDisappear { ending = false }.accessibilityHidden(true)
             }
             .scrollTargetLayout()
             .frame(maxWidth: appearance.style.width)
             .padding(.horizontal, appearance.style.margin).padding(.bottom, 60)
             .frame(maxWidth: .infinity)
         }
-        .scrollPosition(id: $top, anchor: .top)
+        .scrollPosition(id: followed, anchor: .top)
         // Each draft is its own scroll view, so changing to the other one keeps both places.
         .id(page.section)
-        .onAppear { top = page.placeID }
-        // A newer text arrived while the older one was open, and a quote points into it.
-        .onChange(of: page.document?.rev) { if let place = page.placeID { top = place } }
-        .onChange(of: page.jumps) { top = page.placeID }
-        .onChange(of: top) { if top != -2 { page.placeID = top } }
+        .opacity(placed ? 1 : 0)
+        .task(id: landing) { await land() }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in
+            guard position.landing?.section == page.section, let rest = position.rest else { return }
+            // Blocks from far away pass by while the lines break anew.
+            placed = false
+            page.placeID = rest
+            turns += 1
+        }
+        // On its way to its place a page may pass the end.
+        .onChange(of: placed && ending) { if $1 { page.reachedEnd() } }
         .task(id: page.document?.rev) { await page.loadPictures() }
+    }
+
+    private var drafts: some View {
+        Picker("稿件", selection: Binding(get: { page.section }, set: page.show)) {
+            ForEach(page.sections, id: \.self) { Text($0.title(page.item.kind)).tag($0) }
+        }
+    }
+
+    /// What makes the page go somewhere, as opposed to its own scrolling.
+    private var landing: Landing { Landing(section: page.section, jumps: page.jumps, rev: page.document?.rev, turns: turns) }
+
+    private struct Landing: Equatable {
+        let section: ReadingSection
+        let jumps: Int
+        let rev: Int?
+        let turns: Int
+    }
+
+    /// Where the text stands. Nothing observes it: an update of the page for every paragraph that passes would hold
+    /// the text at that paragraph and end the scrolling of a flick.
+    private final class Position {
+        /// The last place the page went to. What is seen before it goes to the next one says nothing.
+        var landing: Landing?
+        var top: Int?
+        /// The block the page last rested on. A new width moves the text before anyone hears of it, and the page with it.
+        var rest: Int?
+        var resting: Task<Void, Never>?
+    }
+
+    private var followed: Binding<Int?> {
+        _ = moves
+        let section = page.section
+        return Binding { position.landing?.section == section ? position.top : nil } set: { if position.landing?.section == section { position.top = $0 } }
+    }
+
+    private func reports(_ block: Int) -> FirstVisible {
+        let landing = landing
+        return FirstVisible(line: look.size * 1.5) {
+            guard placed, position.landing == landing else { return }
+            page.placeID = block
+            position.resting?.cancel()
+            position.resting = Task {
+                guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
+                position.rest = block
+            }
+        }
+    }
+
+    private func move(to block: Int?) {
+        position.top = block
+        moves += 1
+    }
+
+    /// Goes to the place of the page. A long text has only guessed heights where it was not shown yet, so one
+    /// jump can miss by many screens. Each one measures more of the text; it is there once two agree.
+    private func land() async {
+        position.resting?.cancel()
+        (position.landing, position.rest) = (landing, page.placeID)
+        guard let place = page.placeID else {
+            move(to: nil)
+            placed = true
+            return
+        }
+        (placed, offset) = (false, nil)
+        var last: CGFloat?
+        for _ in 0..<12 {
+            move(to: nil)
+            guard (try? await Task.sleep(for: .milliseconds(30))) != nil else { return }
+            move(to: place)
+            guard (try? await Task.sleep(for: .milliseconds(60))) != nil else { return }
+            if let offset, let last, abs(offset - last) < 1 { break }
+            last = offset
+        }
+        placed = true
     }
 
     private var heading: some View {
@@ -151,10 +257,7 @@ struct ReaderView: View {
                 .filter { !$0.isEmpty }.joined(separator: " · "))
                 .font(.meta).foregroundStyle(Color.tone(.muted))
             if page.sections.count > 1 {
-                Picker("稿件", selection: Binding(get: { page.section }, set: page.show)) {
-                    ForEach(page.sections, id: \.self) { Text($0.title(page.item.kind)).tag($0) }
-                }
-                .pickerStyle(.segmented).fixedSize()
+                drafts.pickerStyle(.segmented).fixedSize()
             }
             if page.lostQuote { Note(text: "原文已经改动，没有找到引用的那一段。") }
             if let problem = page.problem { Note(text: problem, action: ("重试", { Task { await page.open() } })) }
@@ -165,15 +268,35 @@ struct ReaderView: View {
     }
 }
 
+/// Tells when a block becomes the first one that can be read. The position of the scroll view already names the next
+/// block when half of this one is gone, and a page that went there would lose the lines that were still in view.
+private struct FirstVisible: ViewModifier {
+    let line: Double
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: Bool.self) {
+            let frame = $0.frame(in: .scrollView)
+            return frame.minY <= line && frame.maxY > line || abs(frame.minY) <= 1
+        } action: { if $0 { action() } }
+    }
+}
+
 private struct FootnoteView: View {
     let label: String
     let text: String?
     @Environment(\.dismiss) private var dismiss
 
+    private var words: AttributedString {
+        var words = text.map(ArticleText.inline) ?? "没有找到这条脚注。"
+        words.languageIdentifier = "zh-Hans"
+        return words
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
-                Text(text.map(ArticleText.inline) ?? "没有找到这条脚注。").textSelection(.enabled)
+                Text(words).textSelection(.enabled)
                     .foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading).padding(21)
             }
             .background(Color.tone(.paper))

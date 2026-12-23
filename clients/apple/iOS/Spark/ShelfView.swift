@@ -8,7 +8,6 @@ struct ShelfView: View {
     @Environment(Place.self) private var place
     @Environment(\.horizontalSizeClass) private var width
     @State private var columns = NavigationSplitViewVisibility.automatic
-    @State private var upright = false
 
     var body: some View {
         @Bindable var place = place
@@ -30,19 +29,16 @@ struct ShelfView: View {
         // A phone keeps the list ready behind the overview. It reads only what was opened.
         .reads(place.base == nil && width == .compact ? nil : list, of: connection)
         .task { if connection.facets.value == nil { await connection.facets.load() } }
-        // Measured behind the keyboard, which would otherwise make an upright iPad look wide.
-        .background {
-            Color.clear.ignoresSafeArea().onGeometryChange(for: Bool.self) { $0.size.height > $0.size.width } action: {
-                upright = $0
-                // The system's own choice hides the overview on its side, and the list as well when upright.
-                columns = upright ? .doubleColumn : .all
-            }
+        // The system's own choice hides the overview where all three fit, and the list as well where they do not.
+        .onChange(of: place.wide, initial: true) { columns = place.wide && !place.notesBeside ? .all : .doubleColumn }
+        .onChange(of: place.notesBeside) {
+            if place.tab == .shelf, place.wide { withAnimation { columns = place.notesBeside ? .doubleColumn : .all } }
         }
         .onChange(of: place.base) {
             // Every part of the shelf keeps its own search words.
             (place.shelf, place.search) = (nil, connection.list(place.base ?? ShelfFilter()).query)
-            // An upright iPad lays the overview over the list, so it leaves once something is chosen.
-            if upright, width != .compact { withAnimation { columns = .doubleColumn } }
+            // There the overview lies over the list, so it leaves once something is chosen.
+            if !place.wide, width != .compact { withAnimation { columns = .doubleColumn } }
         }
     }
 

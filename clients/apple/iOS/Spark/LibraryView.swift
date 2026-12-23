@@ -82,6 +82,7 @@ struct ReadingColumn: View {
             ContentUnavailableView("选一篇开始读", image: "TabShelf")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color.tone(.paper))
+                .paperBehindTabs()
         }
     }
 }
@@ -114,6 +115,8 @@ struct ShelfListing: View {
             @Bindable var place = place
             rows
                 .navigationTitle(title)
+                // Beside the overview a large title would run under the button that shows it.
+                .navigationBarTitleDisplayMode(marks ? .inline : .automatic)
                 .searchable(text: $place.search, isPresented: $place.searching,
                             placement: .navigationBarDrawer(displayMode: .always), prompt: list.base == ShelfFilter() ? "搜索标题和正文" : "在「\(title)」里搜索")
                 .autocorrectionDisabled()
@@ -173,7 +176,10 @@ struct ShelfListing: View {
 
     /// The rows of the service with the choices made on this phone.
     private var shown: [ShelfItem] {
-        list.items.filter { !connection.isHidden($0, on: list.base.list) }.map(connection.merged)
+        list.items.filter {
+            // What was just read under 未读 stays while it is open beside the list.
+            !connection.isHidden($0, on: list.base.list) && (chosen($0) || !connection.isHidden($0, on: list.filter.list))
+        }.map(connection.merged)
     }
 
     private var local: [ShelfItem] {
@@ -236,9 +242,9 @@ extension View {
     func reads(_ list: ShelfList?, of connection: Connection) -> some View { modifier(ListReading(connection: connection, list: list)) }
 
     /// On iPad the tabs sit above both columns, where the system would show its own white or black.
-    @ViewBuilder func paperBehindTabs() -> some View {
+    @ViewBuilder func paperBehindTabs(_ paper: Color = Color.tone(.paper)) -> some View {
         if #available(iOS 18, *) {
-            containerBackground(Color.tone(.paper), for: .navigationSplitView)
+            containerBackground(paper, for: .navigationSplitView)
         } else {
             self
         }

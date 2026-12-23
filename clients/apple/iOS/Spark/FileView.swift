@@ -34,7 +34,7 @@ struct FilesView: View {
             .navigationTitle("附件").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
-        .task { await page.loadFiles() }
+        .task(id: page.document?.rev) { await page.loadFiles() }
     }
 }
 
@@ -49,7 +49,7 @@ struct FileCover: View {
             FileContent(page: page, name: name)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
-        .task { await page.loadFiles() }
+        .task(id: page.document?.rev) { await page.loadFiles() }
     }
 }
 

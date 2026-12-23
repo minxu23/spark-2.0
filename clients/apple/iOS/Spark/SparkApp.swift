@@ -39,6 +39,13 @@ import SwiftUI
     var review: ReviewChoice?
     var search = ""
     var searching = false
+    /// Room for three columns: the overview, the list and an article, or the list, an article and its notes.
+    var wide = false
+    /// The notes stand beside an article, which takes the room of the overview.
+    var notesBeside = false
+
+    /// The narrowest window with that room.
+    nonisolated static let threeColumns = 1100.0
 
     func reset() {
         (tab, today, shelf, search, searching) = (.today, nil, nil, "", false)

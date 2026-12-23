@@ -42,9 +42,10 @@ import SparkCore
     }
 
     init(client: ReadingClient, token: String, info: Capabilities, service: ServiceMode, expires: Int, notes: URL? = nil,
-         send: @escaping SparkTransport.Send = SparkTransport.send) {
+         earlier: ReadingStore? = nil, send: @escaping SparkTransport.Send = SparkTransport.send) {
         identity = .init(service: service.rawValue, workspace: info.workspace, member: info.member)
-        store = ReadingStore(folder: notes, identity: identity)
+        // The same person who paired again goes on with what may not have reached the file yet.
+        store = earlier.flatMap { [identity] in $0.identity == identity ? $0 : nil } ?? ReadingStore(folder: notes, identity: identity)
         writer = WritingClient(route: client.route, token: token, send: send)
         self.client = client
         self.token = token
@@ -117,19 +118,32 @@ import SparkCore
 
     /// Looks for the article that was left unfinished on this phone.
     public func refreshResumed() async {
-        let last = store.all.filter { $0.value.moved != nil && $0.value.read?.value != true }
-            .max { $0.value.moved! < $1.value.moved! }
-        guard !ended, let (key, record) = last, let moved = record.moved, let section = record.section,
-              record.places[section.rawValue]?.paragraph ?? 0 > 0,
-              moved.timeIntervalSince1970 > Double(reading.value?.first?.confirmedAt ?? 0),
-              let item = await item(key), item.read != true, !ended else { return resumed = nil }
-        resumed = Resumed(item: item, moved: moved)
+        let other = Double(reading.value?.first?.confirmedAt ?? 0)
+        let left = store.all.compactMap { key, record -> (key: ShelfItem.Key, moved: Date)? in
+            guard let moved = record.moved, moved.timeIntervalSince1970 > other, record.read?.value != true,
+                  let section = record.section, record.places[section.rawValue]?.paragraph ?? 0 > 0 else { return nil }
+            return (key, moved)
+        }
+        // One that is gone or was read elsewhere gives way to the next.
+        for (key, moved) in left.sorted(by: { $0.moved > $1.moved }).prefix(5) {
+            guard let item = await item(key), item.read != true else { continue }
+            guard !ended else { break }
+            return resumed = Resumed(item: item, moved: moved)
+        }
+        resumed = nil
     }
 
     /// The service names an item only on its lists, so one that no list showed is read once.
     private func item(_ key: ShelfItem.Key) async -> ShelfItem? {
         if let item = known[key] { return item }
-        guard let document = try? await client.reader(kind: key.kind, id: key.id), !ended else { return nil }
+        let document: ReaderDocument
+        do {
+            document = try await client.reader(kind: key.kind, id: key.id)
+        } catch {
+            if !ended, (error as? ReadingProblem)?.hidesContent == true { store.dropQuotes(key) }
+            return nil
+        }
+        guard !ended else { return nil }
         let item = ShelfItem(kind: key.kind, id: key.id, title: document.title, rev: document.rev, updated: document.updated,
                              owner: document.owner, shared: document.shared)
         known[key] = item
@@ -152,7 +166,8 @@ import SparkCore
         return switch list {
         case .starred: record.starred?.value == false
         case .later: record.later?.value == false
-        case .all, .unread, .notes: false
+        case .unread: record.read?.value == true
+        case .all, .notes: false
         }
     }
 
@@ -169,8 +184,19 @@ import SparkCore
 
     /// The number of the service with what this phone added and took away.
     public func count(_ list: ShelfFilter.Collected, service: Int) -> Int {
-        let added = keys(on: list).filter { list != .notes || known[$0]?.notes ?? 0 == 0 }.count
-        let removed = store.all.values.filter { list == .starred ? $0.starred?.value == false : list == .later && $0.later?.value == false }.count
+        // Another device may have made the same choice since, and the service counts it already.
+        func listed(_ key: ShelfItem.Key) -> Bool? {
+            switch list {
+            case .starred: known[key]?.starred
+            case .later: known[key]?.later
+            case .notes: known[key]?.notes.map { $0 > 0 }
+            case .all, .unread: nil
+            }
+        }
+        let added = keys(on: list).filter { listed($0) != true }.count
+        let removed = store.all.filter {
+            (list == .starred ? $0.value.starred?.value == false : list == .later && $0.value.later?.value == false) && listed($0.key) != false
+        }.count
         return max(0, service + added - removed)
     }
 
@@ -189,8 +215,10 @@ import SparkCore
     public func exportNotes() async -> String {
         var parts = [String]()
         for key in keys(on: .notes) {
+            // Asked first, because words of an article that was withdrawn leave with it.
+            let title = await item(key)?.title
             let record = store.record(key)
-            parts.append("# " + (await item(key)?.title ?? "未能读取标题的资料（\(key.id)）"))
+            parts.append("# " + (title ?? "未能读取标题的资料（\(key.id)）"))
             if !record.reflection.isEmpty { parts.append(record.reflection) }
             for highlight in record.highlights {
                 if let quote = highlight.quote { parts.append("> " + quote.replacing("\n", with: "\n> ")) }
@@ -436,9 +464,8 @@ public extension ShelfItem {
         try Task.checkCancellation()
         guard info.parsedService == service, info.paired else { throw ReadingProblem.wrongService }
         let old = connection
-        // The same person may have paired again, and the new connection reads this file.
-        old?.store.flush()
-        let new = Connection(client: client, token: token, info: info, service: service, expires: status.expires, notes: notes, send: send)
+        let new = Connection(client: client, token: token, info: info, service: service, expires: status.expires, notes: notes,
+                             earlier: old?.store, send: send)
         new.session = self
         if remember {
             remembers = store.save(.init(service: service, route: client.route, token: token))
@@ -450,6 +477,8 @@ public extension ShelfItem {
         let earlier = old?.client ?? replaced.map { ReadingClient(route: $0.route, token: $0.token, send: send) }
         if let earlier { Task { try? await earlier.leave() } }
         old?.ended = true
+        if let old, old.store !== new.store { old.clear() }
+        ReadingStore.dropQuotes(in: notes, except: new.store.identity)
         connection = new
         waiting = nil
         replaced = nil
@@ -538,6 +567,7 @@ public extension ShelfItem {
                     return restore()
                 } else if (error as? ReadingProblem)?.endsSession == true {
                     store.clear()
+                    ReadingStore.dropQuotes(in: notes)
                     remembers = false
                     notice = "这台设备的授权已结束，可能已过期或被解除。请重新配对。"
                 } else {
@@ -580,6 +610,7 @@ public extension ShelfItem {
         }
         connection?.ended = true
         connection?.clear()
+        ReadingStore.dropQuotes(in: notes)
         connection = nil
         restoring = false
         restoreProblem = nil
