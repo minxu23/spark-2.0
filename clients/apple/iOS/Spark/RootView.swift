@@ -61,7 +61,7 @@ struct WelcomeView: View {
                 }
                 Button("扫码连接") { adding = true }.buttonStyle(PrimaryButton())
                 VStack(alignment: .leading, spacing: 10) {
-                    step(1, "在电脑上打开 Spark 的「成员与设备」，生成设备配对码。")
+                    step(1, "在 Mac 版打开「成员与设备」，或在网页版打开「我的」里的「配对移动设备」，生成配对码。")
                     step(2, "用这里的「扫码连接」或系统相机扫描二维码。")
                     step(3, "核对两边显示的数字，在电脑上点「允许」。")
                 }
