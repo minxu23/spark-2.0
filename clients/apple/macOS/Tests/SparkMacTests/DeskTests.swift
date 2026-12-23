@@ -71,7 +71,7 @@ extension DeskTests {
         #expect(rows.count==1)
         let all=try FeedSource.legacy(data,location:loc,explicit:true)
         #expect(all.count==2)
-        let prefs=try #require(UserDefaults(suiteName:"FeedTest."+UUID().uuidString))
+        let prefs=try #require(UserDefaults(suiteName:testSuite("FeedTest."+UUID().uuidString)))
         let jobs=LibraryJobs(loc,defaults:prefs)
         jobs.mergeFeeds(all)
         jobs.mergeFeeds(all)

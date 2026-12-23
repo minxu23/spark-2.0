@@ -70,7 +70,7 @@ import AVFoundation
         _ = NSApplication.shared
         let root = try fixture()
         let local = try await LocalLibrary.load(LocalLibrary.scan(LibraryLocation(root)))
-        let prefs = try #require(UserDefaults(suiteName:"ReadingTest.\(UUID())"))
+        let prefs = try #require(UserDefaults(suiteName:testSuite("ReadingTest.\(UUID())")))
         let ws = Workspace(local:local,defaults:prefs)
         let article = try #require(local.articles.first)
         ws.libraryScope = "我的笔记"
@@ -129,7 +129,7 @@ import AVFoundation
     @Test func offlineWebKit() async throws {
         _ = NSApplication.shared
         let local = try await LocalLibrary.load(LocalLibrary.scan(LibraryLocation(fixture())))
-        let prefs = try #require(UserDefaults(suiteName:"OfflineReaderTest.\(UUID())"))
+        let prefs = try #require(UserDefaults(suiteName:testSuite("OfflineReaderTest.\(UUID())")))
         let ws = Workspace(local:local,defaults:prefs)
         var article = try #require(local.articles.first)
         article.documents.append(.init(path:"Spark/论文/同稿.md", markdown:"==第二部分==[^note-1]\n\n[^note-1]: 另一篇的注释。"))
@@ -296,7 +296,7 @@ import AVFoundation
         try source.write(to:root.appendingPathComponent("Spark/论文/位置.md"),atomically:true,encoding:.utf8)
         let local = try await LocalLibrary.load(LocalLibrary.scan(LibraryLocation(root)))
         let article = try #require(local.articles.first { $0.title == "阅读位置" })
-        let prefs = try #require(UserDefaults(suiteName:"SpotTest.\(UUID())"))
+        let prefs = try #require(UserDefaults(suiteName:testSuite("SpotTest.\(UUID())")))
         do {
             let ws = Workspace(local:local,defaults:prefs)
             ws.open(article)
@@ -370,7 +370,7 @@ import AVFoundation
         try source.write(to:root.appendingPathComponent("Spark/论文/位置.md"),atomically:true,encoding:.utf8)
         let local = try await LocalLibrary.load(LocalLibrary.scan(LibraryLocation(root)))
         let article = try #require(local.articles.first { $0.title == "阅读位置" })
-        let prefs = try #require(UserDefaults(suiteName:"SpotTest.\(UUID())"))
+        let prefs = try #require(UserDefaults(suiteName:testSuite("SpotTest.\(UUID())")))
         for expected in [12,29] {
             let ws = Workspace(local:local,defaults:prefs)
             if expected == 12 {
@@ -486,7 +486,7 @@ import AVFoundation
             #expect(articles.filter { $0.kind == kind }.count >= 2)
         }
         for (index, article) in articles.enumerated() {
-          let prefs = try #require(UserDefaults(suiteName:"ReaderQA.\(UUID())"))
+          let prefs = try #require(UserDefaults(suiteName:testSuite("ReaderQA.\(UUID())")))
           var saved: ReadingSpot?
           let modes = ["zh","both","zh","en"]
           for pass in modes.indices {
@@ -630,7 +630,7 @@ import AVFoundation
         let root = URL(fileURLWithPath:path).resolvingSymlinksInPath()
         try #require(root.lastPathComponent.hasPrefix("spark2-inherit-") && root.deletingLastPathComponent().path == URL(fileURLWithPath:"/private/tmp").resolvingSymlinksInPath().path)
         let local = try await LocalLibrary.load(LocalLibrary.scan(LibraryLocation(root.appendingPathComponent("library"))))
-        let prefs = try #require(UserDefaults(suiteName:"ImportQA.\(UUID())"))
+        let prefs = try #require(UserDefaults(suiteName:testSuite("ImportQA.\(UUID())")))
         let model=Workspace(local:local,defaults:prefs)
         _ = try model.importReading(Data(contentsOf:root.appendingPathComponent("events.jsonl")))
         print("INHERIT logs",model.recentlyRead.count)
@@ -701,7 +701,7 @@ import AVFoundation
         let data=try Data(contentsOf:root.appendingPathComponent("derived.json"))
         let rows=try #require((JSONSerialization.jsonObject(with:data) as? [String:Any])?["docs"] as? [[String:Any]])
         for (idx,row) in rows.enumerated() {
-            let prefs=try #require(UserDefaults(suiteName:"ReaderBlocks.\(UUID())"))
+            let prefs=try #require(UserDefaults(suiteName:testSuite("ReaderBlocks.\(UUID())")))
             let ws=Workspace(local:local,defaults:prefs)
             let name=try #require(row["path"] as? String)
             let article=try #require(local.articles.first{$0.documents.contains{$0.path==name}})

@@ -52,7 +52,7 @@ struct ModelConnectionTests {
 
     @Test @MainActor func choicesAndConsent() async throws {
         let location = try LibraryLocation(WorkflowTests().root())
-        let prefs = try #require(UserDefaults(suiteName:"connection."+UUID().uuidString))
+        let prefs = try #require(UserDefaults(suiteName:testSuite("connection."+UUID().uuidString)))
         let lib = try await LocalLibrary.load(LocalLibrary.scan(location))
         let ws = Workspace(local:lib,defaults:prefs)
         let jobs = try #require(ws.jobs)

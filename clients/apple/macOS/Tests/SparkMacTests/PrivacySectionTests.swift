@@ -71,7 +71,7 @@ struct PrivacySectionTests {
         let folder = try WorkflowTests().root()
         let location = try LibraryLocation(folder)
         let local = LocalLibrary(location: location, articles: [], skipped: 0, prefix: "Spark/")
-        let defaults = try #require(UserDefaults(suiteName: "SparkPrivacyTests-\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkPrivacyTests-\(UUID())")))
         _ = NSApplication.shared
 
         do {

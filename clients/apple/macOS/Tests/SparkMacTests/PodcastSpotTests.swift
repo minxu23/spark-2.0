@@ -171,13 +171,13 @@ struct PodcastSpotTests {
             try Data(content.utf8).write(to: file, options: .withoutOverwriting)
         }
         let suite = "SparkPodcastSpot.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(suiteName: testSuite(suite)))
         defaults.set("en", forKey: "spark2.reader.language")
         return (root, suite)
     }
 
     private func openReader(_ root: URL, suite: String) async throws -> Reader {
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(suiteName: testSuite(suite)))
         let library = try await LocalLibrary.load(LocalLibrary.scan(LibraryLocation(root)))
         let workspace = Workspace(quietDay: true, local: library, defaults: defaults)
         let bound = try #require(workspace.local)

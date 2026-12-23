@@ -54,8 +54,8 @@ struct PodcastLeadTests {
         let root = try WorkflowTests().root()
         defer { try? FileManager.default.removeItem(at: root) }
         let suite = "SparkPodcastLead-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: testSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: testSuite(suite)) }
         let item = episode("续读样本", audio: true)
         let newer = episode("新节目", audio: true)
         var library = LocalLibrary(location: try LibraryLocation(root), articles: [newer, item], skipped: 0,

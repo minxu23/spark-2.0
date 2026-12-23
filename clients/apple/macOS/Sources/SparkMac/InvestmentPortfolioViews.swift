@@ -1,7 +1,7 @@
 import SparkCore
 import SwiftUI
 
-/// What the person holds, and what earlier decisions taught them, across all projects.
+/// What is due and what earlier decisions taught, across all projects. Research need not be about securities, so holdings come last.
 struct InvestmentPortfolioPage: View {
     /// Can't be the id of a project, which starts with a name or a workspace.
     static let route = "#portfolio"
@@ -21,13 +21,13 @@ struct InvestmentPortfolioPage: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text("组合与复盘").font(.system(size: 30, weight: .bold)).accessibilityAddTraits(.isHeader).padding(.bottom, 14)
                 if !error.isEmpty { InvestmentNotice(text: error, warning: true) }
+                events(portfolio)
+                review
                 holdings(portfolio, exposure)
                 if !portfolio.holdings.isEmpty {
                     concentration(exposure)
                     results(portfolio)
                 }
-                events(portfolio)
-                review
             }
             .padding(.horizontal, 44).padding(.vertical, 32)
             .frame(maxWidth: 980, alignment: .leading).frame(maxWidth: .infinity)
@@ -50,7 +50,7 @@ struct InvestmentPortfolioPage: View {
     // MARK: Holdings
 
     @ViewBuilder private func holdings(_ portfolio: InvestmentPortfolio, _ exposure: InvestmentPortfolio.Exposure) -> some View {
-        InvestmentHeading("持仓") {
+        InvestmentHeading("证券持仓（选填）") {
             if store.hasLibrary && store.portfolioLoaded && store.portfolioProblem.isEmpty {
                 if !portfolio.holdings.isEmpty { Button("币种与基准…") { settings = true } }
                 Button("新增持仓…") { editing = .init(id: InvestmentStore.newID("h"), name: "", currency: portfolio.base, quantity: "", cost: "") }
@@ -59,7 +59,7 @@ struct InvestmentPortfolioPage: View {
         if !store.hasLibrary { Text("请先打开本机资料库。持仓只保存在本机。").foregroundStyle(Theme.muted) }
         else if !store.portfolioProblem.isEmpty { InvestmentNotice(text: store.portfolioProblem, warning: true) }
         else if !store.portfolioLoaded { ProgressView().controlSize(.small) }
-        else if portfolio.holdings.isEmpty { Text("持仓由你填写，只保存在这台 Mac 的资料库里，不会发送给任何服务或模型。不填写也可以使用下面的日程和复盘。").foregroundStyle(Theme.muted) }
+        else if portfolio.holdings.isEmpty { Text("研究涉及你持有的证券时，可以在这里填写，查看占比和集中度。只保存在这台 Mac 的资料库里，不会发送给任何服务或模型。").foregroundStyle(Theme.muted) }
         else {
             HStack(alignment: .firstTextBaseline, spacing: 18) {
                 Text(money(exposure.total) + " " + portfolio.base).font(.system(size: 22, weight: .semibold)).monospacedDigit()
@@ -141,7 +141,7 @@ struct InvestmentPortfolioPage: View {
     @ViewBuilder private func results(_ portfolio: InvestmentPortfolio) -> some View {
         let linked = store.entries.filter { entry in entry.loaded && portfolio.holdings.contains { $0.project == entry.id } }
         if !linked.isEmpty {
-            InvestmentHeading("判断、行动和结果")
+            InvestmentHeading("持仓项目的判断、行动和结果")
             ForEach(linked) { entry in
                 let decisions = entry.project.current("decision")
                 VStack(alignment: .leading, spacing: 8) {

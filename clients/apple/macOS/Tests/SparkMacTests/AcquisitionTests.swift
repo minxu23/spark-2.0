@@ -45,7 +45,7 @@ import Testing
     @Test func interruptedQueue() async throws {
         let loc=try LibraryLocation(WorkflowTests().root())
         let library=try await LocalLibrary.load(LocalLibrary.scan(loc))
-        let prefs=try #require(UserDefaults(suiteName:"QueueTest."+UUID().uuidString))
+        let prefs=try #require(UserDefaults(suiteName:testSuite("QueueTest."+UUID().uuidString)))
         let jobs=LibraryJobs(loc,defaults:prefs)
         let first=Subscription(title:"技术峰会",kind:"会议",url:url)
         let next=Subscription(title:"信息",kind:"信息",url:url.appendingPathComponent("two"))
@@ -116,7 +116,7 @@ import Testing
     @Test func websiteRefreshSavesReadableArticlesAndRetriesOnlyTheFailure() async throws {
         let loc=try LibraryLocation(WorkflowTests().root())
         let blank=try await LocalLibrary.load(LocalLibrary.scan(loc))
-        let defaults=try #require(UserDefaults(suiteName:"ArticleBatch."+UUID().uuidString))
+        let defaults=try #require(UserDefaults(suiteName:testSuite("ArticleBatch."+UUID().uuidString)))
         let feed=Subscription(title:"合成栏目",kind:"信息",url:URL(string:"https://example.invalid/news")!,format:"article")
         let read:@Sendable (Bool,Subscription,LocalLibrary) async throws -> [FeedParser.Entry] = { recovered,feed,library in
             try await FeedSource.articles(feed,library:library) { link,requiresBody in
@@ -274,7 +274,7 @@ import Testing
         #expect(item.documents.contains{$0.tab=="transcript"})
         let block=try #require(item.parts.last?.index)
         #expect(EvidenceAnchor(item,block:block)?.locate(in:item)?.part==1)
-        let prefs=try #require(UserDefaults(suiteName:"Playback."+UUID().uuidString))
+        let prefs=try #require(UserDefaults(suiteName:testSuite("Playback."+UUID().uuidString)))
         let player=ShelfAudio()
         player.configure(prefs,key:"position")
         player.active=item.id

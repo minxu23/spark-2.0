@@ -10,7 +10,7 @@ struct PrivacyBackupTests {
         let active = try directory("笔记库", in: root.folder)
         let target = try directory("备份存放位置", in: root.folder)
         let restoreTarget = try directory("恢复存放位置", in: root.folder)
-        let defaults = try #require(UserDefaults(suiteName: "SparkPrivacyBackup-\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkPrivacyBackup-\(UUID())")))
         let document = "资料.md"
         let attachment = "合成附件.pdf"
         let sourceFiles = [
@@ -56,7 +56,7 @@ struct PrivacyBackupTests {
         let root = try directory("SparkPrivacyBackup-\(UUID())", in: FileManager.default.temporaryDirectory)
         let active = try directory("笔记库", in: root.folder)
         let target = try directory("已选择位置", in: root.folder)
-        let defaults = try #require(UserDefaults(suiteName: "SparkPrivacyBackup-\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkPrivacyBackup-\(UUID())")))
         let request = PrivacyBackupRequest(active: active, backup: nil, destination: target)
         try FileManager.default.moveItem(at: target.folder, to: root.folder.appendingPathComponent("原目标"))
         let replacement = try directory("已选择位置", in: root.folder)

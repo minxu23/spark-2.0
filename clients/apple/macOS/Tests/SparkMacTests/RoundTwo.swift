@@ -22,7 +22,7 @@ import Testing
   #expect(try FileManager.default.contentsOfDirectory(atPath:destination.path).sorted()==before)
  }
  @Test func diskIdentity() throws {
-  let prefs=try #require(UserDefaults(suiteName:"disk-"+UUID().uuidString))
+  let prefs=try #require(UserDefaults(suiteName:testSuite("disk-"+UUID().uuidString)))
   let loc=try LibraryLocation(WorkflowTests().root())
   var fields=try #require(JSONSerialization.jsonObject(with:JSONEncoder().encode(loc)) as? [String:Any])
   fields["volume"]=UUID().uuidString

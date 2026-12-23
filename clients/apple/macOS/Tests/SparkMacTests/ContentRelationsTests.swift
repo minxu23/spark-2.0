@@ -13,7 +13,7 @@ import Testing
 
     private func workspace(_ articles: [Article]) throws -> Workspace {
         let location = try LibraryLocation(WorkflowTests().root())
-        let preferences = try #require(UserDefaults(suiteName: "ContentRelationsTests.\(UUID())"))
+        let preferences = try #require(UserDefaults(suiteName: testSuite("ContentRelationsTests.\(UUID())")))
         return Workspace(local: LocalLibrary(location: location, articles: articles, skipped: 0),
                          defaults: preferences)
     }

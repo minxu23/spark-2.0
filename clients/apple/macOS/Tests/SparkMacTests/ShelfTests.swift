@@ -5,7 +5,7 @@ import AppKit
 
 @MainActor struct ShelfTests {
     @Test func playbackAndRestoration() throws {
-        let defaults = try #require(UserDefaults(suiteName:"shelf.tests."+UUID().uuidString))
+        let defaults = try #require(UserDefaults(suiteName:testSuite("shelf.tests."+UUID().uuidString)))
         let x = Article(id:"new",kind:"播客",source:"播客/节目",title:"单集",summary:"",sections:[])
         let audio = ShelfAudio()
         audio.configure(defaults,key:"position")

@@ -14,7 +14,7 @@ struct InvestmentStoreTests {
         let suite: String
         var store: InvestmentStore { workspace.research }
         func close() {
-            UserDefaults.standard.removePersistentDomain(forName: suite)
+            UserDefaults.standard.removePersistentDomain(forName: testSuite(suite))
             try? FileManager.default.removeItem(at: root.folder)
         }
     }
@@ -29,7 +29,7 @@ struct InvestmentStoreTests {
             .write(to: notes.appendingPathComponent("第三季度业绩公告.md"))
         let suite = "Spark.Investment." + UUID().uuidString
         let library = try await LocalLibrary.load(LocalLibrary.scan(root))
-        return Fixture(root: root, workspace: Workspace(local: library, defaults: try #require(UserDefaults(suiteName: suite))), suite: suite)
+        return Fixture(root: root, workspace: Workspace(local: library, defaults: try #require(UserDefaults(suiteName: testSuite(suite)))), suite: suite)
     }
 
     private func project(_ store: InvestmentStore, kind: String = "security") async throws -> String {
@@ -364,7 +364,7 @@ struct InvestmentStoreTests {
         let f = try await fixture()
         let palette = PaletteSelection.app.value
         defer { f.close(); PaletteSelection.app.value = palette }
-        f.store.defaults = try #require(UserDefaults(suiteName: f.suite))
+        f.store.defaults = try #require(UserDefaults(suiteName: testSuite(f.suite)))
         f.store.contact = "research@example.com"
         let prefs = ReaderPreferences(defaults: nil, selection: .app)
         let id = try await f.store.create(kind: "enterprise", data: ["name": "封装产线投资", "question": "要不要扩产", "timezone": "Asia/Shanghai", "external": true, "secrets": ["星云计划"],
@@ -542,7 +542,7 @@ struct InvestmentStoreTests {
         try #require(URLSessionConfiguration.ephemeral.protocolClasses?.first == SyntheticSEC.self)
         let f = try await fixture()
         defer { f.close() }
-        f.store.defaults = try #require(UserDefaults(suiteName: f.suite))
+        f.store.defaults = try #require(UserDefaults(suiteName: testSuite(f.suite)))
         f.store.contact = "research@example.com"
         let prefs = ReaderPreferences(defaults: nil, selection: .app)
         let id = try await f.store.create(kind: "security", data: ["name": "Example Inc.", "timezone": "Asia/Shanghai",
@@ -570,7 +570,7 @@ struct InvestmentStoreTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let f = try await fixture()
         defer { f.close() }
-        f.store.defaults = try #require(UserDefaults(suiteName: f.suite))
+        f.store.defaults = try #require(UserDefaults(suiteName: testSuite(f.suite)))
         f.store.contact = "research@example.com"
         let prefs = ReaderPreferences(defaults: nil, selection: .app)
         let jobs = try #require(f.workspace.jobs)

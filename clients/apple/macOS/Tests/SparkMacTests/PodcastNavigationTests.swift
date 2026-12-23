@@ -318,7 +318,7 @@ struct PodcastNavigationTests {
         try #require(ProcessInfo.processInfo.environment["SPARK_NO_BROWSER"] == "1",
                      "请使用 SPARK_NO_BROWSER=1 运行")
         let root = try Self.temporaryFolder("fixture")
-        let defaults = try #require(UserDefaults(suiteName: "SparkPodcastNavigation.\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkPodcastNavigation.\(UUID())")))
         let sample = Self.fixture(format, editions: editions, bilingual: bilingual, closingSummary: closingSummary)
         let library: LocalLibrary
         if let raw {
