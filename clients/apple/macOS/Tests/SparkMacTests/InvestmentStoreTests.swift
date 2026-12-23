@@ -238,7 +238,7 @@ struct InvestmentStoreTests {
         #expect(try files(in: f.root.folder, with: quoted).isEmpty == !keep)
 
         // The rest of the project is still there, and can still be written to.
-        try await f.store.write(id, [.init("thesis", "t9", ["statement": "撤回后写的判断", "status": "pending"])])
+        try await f.store.write(id, [.init("thesis", "t9", ["statement": "撤回后写的判断", "status": "pending", "owner": "local"])])
         let other = InvestmentStore()
         other.attach(f.workspace.local)
         await other.load()
@@ -491,6 +491,36 @@ struct InvestmentStoreTests {
         try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 860, height: 2600), folder, "分析-窄窗-指标")
     }
 
+    /// A project about rivals: how it is made, its decisions page and the diary form.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_INVESTMENT_SNAPSHOT"] != nil))
+    func capturesACompetitionProject() async throws {
+        _ = NSApplication.shared
+        let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["SPARK_INVESTMENT_SNAPSHOT"]), isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let f = try await fixture()
+        defer { f.close() }
+        let prefs = ReaderPreferences(defaults: nil, selection: .app)
+        let id = try await f.store.create(kind: "competition", data: ["name": "封装设备的竞争格局", "question": "对手靠什么取胜？", "topic": "竞争分析", "timezone": "Asia/Shanghai"])
+        try await f.store.write(id, [
+            .init("decision", "d1", ["kind": "diary", "action": "respond", "reason": "对手下调报价后，两家客户要求重新议价。", "date": "2026-11-01"]),
+            .init("decision", "d2", ["kind": "diary", "action": "track", "reason": "等对手公布第四季度产能。", "date": "2026-11-20"])
+        ])
+        f.store.tabs[id] = .reports
+        for dark in [false, true] {
+            let new = SheetWindow(InvestmentInfoForm(store: f.store, entry: nil) { _ in }.environment(prefs), dark: dark)
+            defer { new.window.close() }
+            let topics = try await new.menu(showing: "不设定")
+            topics.performActionForItem(at: try #require(topics.items.firstIndex { $0.title == "竞争分析" }))
+            try await new.capture(folder, "竞争-新建项目")
+            let diary = SheetWindow(InvestmentSheetView(workspace: f.workspace, project: id, sheet: .form(.init(type: "decision", title: "写研究日记"))) { _ in }.environment(prefs), dark: dark)
+            defer { diary.window.close() }
+            try await diary.capture(folder, "竞争-写日记")
+            #expect(try await diary.menu(showing: "继续跟踪").items.map(\.title) == ["继续跟踪", "调整判断", "建议应对"])
+            f.workspace.open(project: id, fresh: true)
+            try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 1260, height: 1000), folder, "竞争-报告与决策" + (dark ? "-深色" : ""), dark: dark)
+        }
+    }
+
     /// Withdrawing a material, and what the pages show of it afterwards.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_INVESTMENT_SNAPSHOT"] != nil))
     func capturesAWithdrawnMaterial() async throws {
@@ -539,6 +569,13 @@ struct InvestmentStoreTests {
             try await sheet.capture(folder, "撤回-保留段落")
             try await sheet.click("保留引用过", until: "保留引用过")
             try await sheet.capture(folder, "撤回-不保留段落")
+        }
+        // The report was withdrawn earlier, and its passage was kept.
+        try await f.store.withdraw(id, "m3")
+        for dark in [false, true] {
+            let sheet = SheetWindow(InvestmentSheetView(workspace: f.workspace, project: id, sheet: .withdraw(try #require(f.store.entry(id)?.project.materials["m1"]))) { _ in }.environment(prefs), dark: dark)
+            defer { sheet.window.close() }
+            try await sheet.capture(folder, "撤回-报告留有摘录")
         }
         try await f.store.withdraw(id, "m1")
         try await f.store.withdraw(id, "m2", excerpts: false)
@@ -669,18 +706,33 @@ struct InvestmentStoreTests {
         return CGPoint(x: box.midX * view.bounds.width, y: box.midY * view.bounds.height)
     }
 
-    func click(_ label: String, until done: String) async throws {
-        try await settle()
+    private func press(_ label: String) throws {
         let point = try #require(try position(label), "找不到「\(label)」")
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             window.sendEvent(try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)))
         }
+    }
+
+    func click(_ label: String, until done: String) async throws {
+        try await settle()
+        try press(label)
         for _ in 0..<20 {
             try await settle()
             if try position(done) != nil { return }
         }
         Issue.record("点击「\(label)」后没有出现「\(done)」")
+    }
+
+    /// Opens the menu that shows this value and closes it again. SwiftUI fills a menu only then.
+    func menu(showing value: String) async throws -> NSMenu {
+        try await settle()
+        let reader = MenuReader()
+        NotificationCenter.default.addObserver(reader, selector: #selector(MenuReader.opened(_:)), name: NSMenu.didBeginTrackingNotification, object: nil)
+        defer { NotificationCenter.default.removeObserver(reader) }
+        try press(value)
+        for _ in 0..<20 where reader.menu == nil { try await settle() }
+        return try #require(reader.menu, "「\(value)」没有打开选单")
     }
 
     func type(_ text: String, into placeholder: String) async throws {
@@ -703,6 +755,15 @@ struct InvestmentStoreTests {
             try await settle()
             try #require(picture().representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent("原生\(name)\(suffix)-\(index + 1).png"))
         }
+    }
+}
+
+@MainActor private final class MenuReader: NSObject {
+    var menu: NSMenu?
+
+    @objc func opened(_ notification: Notification) {
+        menu = notification.object as? NSMenu
+        menu?.cancelTrackingWithoutAnimation()
     }
 }
 
