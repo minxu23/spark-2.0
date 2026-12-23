@@ -5,10 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <title>订阅工作台 · Spark</title>
+  <title>Spark</title>
   <link rel="icon" type="image/png" href="/icon.png">
   <link rel="stylesheet" href="/subscription.css">
   <link rel="stylesheet" href="/investment.css">
+  <script defer src="/markdown.js"></script>
+  <script defer src="/reader-text.js"></script>
   <script defer src="/investment-analysis.js"></script>
   <script defer src="/investment-reviews.js"></script>
   <script defer src="/investment.js"></script>
@@ -24,13 +26,34 @@
     <button id="disconnect" type="button" hidden>断开会话</button>
   </header>
   <section id="connection" class="connection panel">
-    <h1>订阅工作台</h1>
-    <p>输入此服务的访问令牌。关闭或刷新页面后需要重新输入。</p>
-    <form id="connect" autocomplete="off">
-      <label for="token">访问令牌</label>
-      <input id="token" type="password" required autocomplete="off" spellcheck="false">
-      <button class="primary">连接</button>
-    </form>
+    <h1>连接 Spark</h1>
+    <div id="credentials">
+      <p>输入此服务的访问令牌。关闭或刷新页面后需要重新输入。</p>
+      <form id="connect" autocomplete="off">
+        <label for="token">访问令牌</label>
+        <input id="token" type="password" required autocomplete="off" spellcheck="false">
+        <button class="primary">连接</button>
+      </form>
+      <details class="join">
+        <summary>收到了邀请码？</summary>
+        <p>邀请码只能用一次。加入后会显示你自己的访问令牌，以后用它连接。</p>
+        <form id="join" autocomplete="off">
+          <label for="invitation">邀请码</label>
+          <input id="invitation" type="password" required autocomplete="off" spellcheck="false">
+          <button>加入</button>
+        </form>
+      </details>
+    </div>
+    <div id="issued" hidden>
+      <h2 id="issued-title" tabindex="-1">已加入，请先保存你的访问令牌</h2>
+      <p>令牌只显示这一次，以后每次连接都要用它。请存进密码管理器，不要发给别人。</p>
+      <p><code id="issued-token"></code></p>
+      <p id="issued-guest" hidden>你是访客，网页版目前不支持访客。请在 Mac 客户端用这个令牌连接，阅读分享给你的资料。</p>
+      <div class="actions">
+        <button id="issued-copy" type="button">复制令牌</button>
+        <button id="issued-enter" type="button" class="primary">我已保存，进入</button>
+      </div>
+    </div>
   </section>
   <div id="feedback" class="feedback" role="status" aria-live="polite" hidden></div>
   <main id="workspace" hidden>
@@ -42,13 +65,15 @@
       <button data-action="view" data-value="today">今天</button>
       <button data-action="view" data-value="shelf">书架</button>
       <button type="button" data-action="view" data-value="review">复盘</button>
-      <button type="button" data-action="view" data-value="research" hidden>研究项目</button>
-      <button data-action="view" data-value="overview">工作概览</button>
-      <button data-action="view" data-value="inbox">待处理</button>
-      <button data-action="view" data-value="sources">管理来源</button>
-      <button data-action="view" data-value="jobs">任务中心</button>
-      <button data-action="view" data-value="results">成果</button>
       <button type="button" data-action="view" data-value="profile">我的</button>
+    </nav>
+    <nav id="workbench-navigation" aria-label="工作台" hidden>
+      <button type="button" data-action="view" data-value="inbox">待处理</button>
+      <button type="button" data-action="view" data-value="overview">工作概览</button>
+      <button type="button" data-action="view" data-value="sources">管理来源</button>
+      <button type="button" data-action="view" data-value="jobs">任务中心</button>
+      <button type="button" data-action="view" data-value="results">成果</button>
+      <button type="button" data-action="view" data-value="research" hidden>研究项目</button>
     </nav>
     <form id="shelf-form" class="filters shelf-form" role="search" aria-label="搜索资料" hidden>
       <label>搜索 <input id="shelf-query" type="search" placeholder="标题或正文" autocomplete="off"></label>
