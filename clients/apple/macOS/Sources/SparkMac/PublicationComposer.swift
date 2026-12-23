@@ -137,6 +137,10 @@ final class PublicationComposer {
         guard step == .editing, !isLoadingPictures else { return }
         var shown = draft
         if placed { shown.text = PublicPlaces.renumbered(draft.text, chosen: chosen) }
+        guard SparkText.hasVisibleText(shown.text) else {
+            message = "正文里只有图片，且都没有勾选。请填写正文，或勾选图片。"
+            return
+        }
         guard let value = shown.preview(pictures: chosen.map { offered[$0].name }) else { return }
         preview = value
         message = nil

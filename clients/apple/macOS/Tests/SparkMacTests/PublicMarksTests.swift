@@ -168,6 +168,19 @@ struct PublicMarksTests {
         #expect(composer.chosen == [0, 1, 2])
     }
 
+    @Test func textOfPicturesAloneNeedsAPictureOrWords() async throws {
+        let stub = PublicStub(["publication_picture": [.json(Self.pixel)]])
+        let link = try link(stub, extra: Self.extra + #","publicationLayout":true"#)
+        let composer = try await prepared(["a.png"], text: "［图片 1］", stub, link)
+        composer.pick(0, false)
+        composer.showPreview()
+        #expect(composer.step == .editing && composer.preview == nil)
+        #expect(composer.message?.contains("正文") == true)
+        composer.pick(0, true)
+        composer.showPreview()
+        #expect(composer.step == .preview && composer.message == nil)
+    }
+
     @Test func lostPreviewCanBeLoadedAgain() async throws {
         let stub = PublicStub(["publication_picture": [.fail(.timedOut), .json(#"{"type":"image/svg+xml","data":"PHN2Zy8+"}"#), .json(Self.pixel)]])
         let link = try link(stub)

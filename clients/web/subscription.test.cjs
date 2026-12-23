@@ -3057,6 +3057,33 @@ test("读取整篇副本的时限按附件上限放宽，其他请求不变", as
   assert.ok(sent(app, "read").length && Math.max(...limits) >= 30000 + 10 * 1024 * 1024 * 4 / 3 / 100);
 });
 
+test("正文只有图片时，取消全部图片后不能预览，原文改动后回到编辑", async () => {
+  const state = publicFixture({ publicationPictures: true, publicationLayout: true }), { app } = state;
+  state.fail = op => op === "publication_prepare" ? { title: "剪藏", text: "［图片 1］", url: "", notes: 0, images: 1, localPaths: false, rev: 4,
+    pictures: [{ name: "a.png", type: "image/png", bytes: 3 }] } : op === "publication_picture" ? { type: "image/png", data: "YWJj" } :
+    op === "publication_publish" ? { status: 409, body: { error: "revision_conflict" } } : null;
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("view", "square");
+  await app.click("compose-clip");
+  await app.click("compose-choose", "d1");
+  const form = app.$("compose-form"), box = form.querySelector('[name="picture"]');
+  form.querySelector('[name="nickname"]').value = "昵称";
+  form.querySelector('[name="rights"]').checked = true;
+  box.checked = false;
+  await app.fire(box, "change");
+  await app.fire(form, "submit");
+  assert.ok(app.$("compose-form"));
+  assert.match(app.$("dialog").querySelector("[data-dialog-feedback]").textContent, /正文/);
+  box.checked = true;
+  await app.fire(box, "change");
+  await app.fire(form, "submit");
+  assert.equal(app.$("compose-form"), null);
+  await app.click("compose-publish");
+  assert.ok(app.$("compose-form"));
+  assert.match(app.$("dialog").querySelector("[data-dialog-feedback]").textContent, /原文在预览后有修改/);
+});
+
 test("私人阅读里，图片显示在正文原位，关闭后释放", async () => {
   const state = publicFixture({ reading: true }), { app } = state;
   const text = "看 ![图](<attachments/a%25.png>) 和 ![](<attachments/没有.png>)";

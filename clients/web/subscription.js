@@ -2240,6 +2240,7 @@ function finalText() {
   if (!composer.placed) return composer.text;
   return renumberPictures(composer.text, composer.available.flatMap(({ name }, index) => composer.picked.has(name) ? [index] : []));
 }
+const onlyPictures = "正文里只有图片，且都没有勾选。请填写正文，或勾选图片。";
 const picked = () => composer.available.map(({ name }) => name).filter(name => composer.picked.has(name));
 
 function compose(fields) {
@@ -2288,6 +2289,7 @@ function compose(fields) {
     if (composer.available.some(({ name }) => !composer.previews.has(name) || composer.previews.get(name) === "")) {
       return notify("图片还在处理，请稍候再预览。", true);
     }
+    if (!finalText().trim()) return notify(onlyPictures, true);
     const limit = composer.kind === "clip" ? 300000 : 50000;
     if ([...composer.text].length > limit) return notify(`正文最多 ${limit / 10000} 万字。`, true);
     if (composer.url.trim() && !composer.url.trim().startsWith("https://")) return notify("原文链接需要以 https:// 开头，也可以留空。", true);
@@ -2332,9 +2334,10 @@ function publish() {
         delete draft.anchor;
         draft.available = [];
         draft.picked.clear();
-        previewPublication();
+        const empty = !finalText().trim();
+        if (empty) compose(); else previewPublication();
         return notify(`原文在预览后有修改或已归档，没有发布。${names.length ? "图片已移除。" : ""}${
-          anchor ? "这条内容只会显示在广场。" : ""}请核对正文，再次确认会按上面的内容公开。`, true);
+          anchor ? "这条内容只会显示在广场。" : ""}${empty ? "正文里只有图片，请填写正文或重新选择文稿。" : "请核对正文，再次确认会按上面的内容公开。"}`, true);
       }
       throw error;
     }
