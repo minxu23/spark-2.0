@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-LAUNCHERS = ("启动 Spark Team.command", "启动 Spark Cloud.command")
+LAUNCHERS = ("Spark Team.command", "Spark Cloud.command")
 RELEASE_ERROR = "构建输入或产物已变更"
 PREFLIGHT_ERROR = "Team、Cloud 与 Web 文件版本不一致或不完整"
 MODEL_PROMPT = "未指定小结模型"
@@ -40,7 +40,7 @@ class Stage17ReleaseTests(unittest.TestCase):
             "pgrep": "exit 1",
             "lsof": "exit 1",
             "ditto": 'exec /bin/cp -R "$1" "$2"',
-            "swift": 'if test "$1" = tools/launcher-icons.swift; then test -f "$3/启动 Spark Team.command"; '
+            "swift": 'if test "$1" = tools/launcher-icons.swift; then test -f "$3/Spark Team.command"; '
                      'else test "$1" = - && test -d "$2/runtime" && test -d "$3"; fi',
         }.items():
             self.write(bin_dir / name, f"#!/bin/bash\n{body}\n").chmod(0o700)
@@ -95,6 +95,8 @@ class Stage17ReleaseTests(unittest.TestCase):
             "clients/web/index.html": "<title>Synthetic Web</title>\n",
             "clients/web/subscription.css": "body { color: black; }\n",
             "clients/web/subscription.js": '"use strict";\n',
+            "clients/web/markdown.js": '"use strict";\n',
+            "clients/web/reader-text.js": '"use strict";\n',
             "clients/web/investment.css": "p { margin: 0; }\n",
             "clients/web/investment-analysis.js": '"use strict";\n',
             "clients/web/investment-reviews.js": '"use strict";\n',

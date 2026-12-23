@@ -29,6 +29,12 @@ const option = (value, name) => `<option value="${esc(value)}">${esc(name)}</opt
 let capabilities = null;
 let research = null;
 const readingViews = new Set(["today", "shelf", "review"]);
+const workbenchViews = new Map([["inbox", "待处理"], ["overview", "工作概览"], ["sources", "管理来源"],
+  ["jobs", "任务中心"], ["results", "成果"], ["research", "研究项目"]]);
+const canOpenView = name => name === "sources" ? canManage : name === "research" ? Boolean(research?.available()) :
+  !readingViews.has(name) || capabilities?.reading === true;
+const mainView = name => publicViews.has(name) ? "shelf" : workbenchViews.has(name) ? "profile" : name;
+const currentTab = () => $("workbench-navigation").querySelector('[aria-current="page"]') ?? $("navigation").querySelector('[aria-current="page"]');
 const localTerms = terms => terms?.paidModel === false && terms.modelCost === 0 &&
   terms.audioUploadBytes === 0 && terms.result === "private";
 
@@ -100,12 +106,8 @@ function renderProfile(caps) {
     ["批量任务操作", caps?.jobBatch],
     ["暂停与恢复任务", caps?.jobPause]
   ];
-  const workbenchLinks = [
-    [`管理来源 · ${sourceCount} 个`, "sources"],
-    ["任务中心", "jobs"],
-    ["成果", "results"],
-    ...(caps.reading === true ? [["复盘", "review"]] : [])
-  ];
+  const workbenchLinks = [...workbenchViews].filter(([name]) => canOpenView(name))
+    .map(([name, label]) => [name === "sources" ? `${label} · ${sourceCount} 个` : label, name]);
 
   return `<article class="profile-page" aria-label="我的">
     <header class="profile-header">
@@ -292,7 +294,7 @@ function disconnect(message = "", error = false) {
   $("job-filters").hidden = true;
   clearImport();
   $("shelf-form").hidden = true;
-  for (const id of ["kind", "state", "job-state", "search", "token"]) $(id).value = "";
+  for (const id of ["kind", "state", "job-state", "search", "token", "invitation"]) $(id).value = "";
   render();
   notify(message, error);
   $("token").focus();
@@ -339,7 +341,7 @@ async function run(work, onError) {
 
 function lock(value) {
   $("workspace").setAttribute("aria-busy", String(value));
-  for (const el of document.querySelectorAll("#workspace button, #workspace input, #workspace select, #connect button, #connect input, #dialog button, #dialog input, #dialog select, #dialog textarea")) {
+  for (const el of document.querySelectorAll("#workspace button, #workspace input, #workspace select, #connection button, #connection input, #dialog button, #dialog input, #dialog select, #dialog textarea")) {
     if (value && !el.disabled) {
       el.dataset.locked = "";
       el.disabled = true;
@@ -427,15 +429,16 @@ function render() {
   if (!inbox) return;
 
   $("service").textContent = serviceName(inbox.service);
-  for (const link of $("navigation").querySelectorAll("button")) {
-    link.setAttribute("aria-current", link.dataset.value === (publicViews.has(view) ? "shelf" : view) ? "page" : "false");
-    link.hidden = (link.dataset.value === "sources" && !canManage) ||
-      (readingViews.has(link.dataset.value) && capabilities?.reading !== true) ||
-      (link.dataset.value === "research" && !research?.available());
+  $("workbench-navigation").hidden = !workbenchViews.has(view);
+  for (const [bar, current] of [["navigation", mainView(view)], ["workbench-navigation", view]]) {
+    for (const link of $(bar).querySelectorAll("button")) {
+      link.setAttribute("aria-current", link.dataset.value === current ? "page" : "false");
+      link.hidden = !canOpenView(link.dataset.value);
+    }
   }
   const isInbox = view === "inbox";
   const isJobs = view === "jobs";
-  $("workspace-title").textContent = publicViews.get(view) ?? (view === "profile" ? "我的" : view === "review" ? "复盘" : view === "today" ? "今天" : view === "shelf" ? "书架" : "订阅工作台");
+  $("workspace-title").textContent = publicViews.get(view) ?? (view === "profile" ? "我的" : view === "review" ? "复盘" : view === "today" ? "今天" : view === "shelf" ? "书架" : view === "research" ? "研究项目" : "订阅工作台");
   $("shelf-form").hidden = !isShelf();
   $("import-panel").hidden = view !== "shelf" || !canImport(capabilities);
   if ($("import-panel").hidden) clearImport();
@@ -1272,6 +1275,7 @@ function renderPersonal(reader) {
   const panel = $("reader-personal");
   if (reading !== reader || !panel) return;
   panel.innerHTML = personalControls(reader.personal);
+  showPanels(reader);
   const draft = reader.personal?.draft;
   if (!draft) return;
   for (const key of Object.keys(personalFlags)) $("reader-personal-" + key).checked = draft[key];
@@ -1323,6 +1327,7 @@ function updatePersonalDraft(reader, state) {
   state.draft.remark = $("reader-personal-remark").value;
   state.leave = false;
   retainPersonal(reader, state);
+  showPanels(reader);
 }
 
 function personalScope(reader, state) {
@@ -1367,6 +1372,8 @@ async function loadPersonal(reader, message = "") {
     personalFailure(reader, state, error);
   } finally {
     state.busy = false;
+    // Unsaved edits need a decision, so they are not left behind a closed panel.
+    if (personalDrafts.has(reader.key)) reader.panel = "personal";
     if (personalScope(reader, state)) renderPersonal(reader);
   }
 }
@@ -1530,16 +1537,133 @@ function openReader(kind, control, citation = null, resume = null) {
   loadReader(reader);
 }
 
-// Marks and quotes keep the stored text. Only the display replaces a reference by its picture.
-const attachmentPicture = /!\[[^\]\n]*\]\(<attachments\/([^<>\n]+)>\)/g;
-function readerText(reader, text) {
-  return text.split(attachmentPicture).map((part, position) => {
-    if (position % 2 === 0) return esc(part);
-    let name = part;
-    try { name = decodeURIComponent(part); } catch { /* Not an encoded name. */ }
-    const url = reader.pictures?.get(name);
-    return url ? `<img src="${esc(url)}" alt="${esc(name)}">` : `［图片：${esc(name)}］`;
-  }).join("");
+// Marks and quotes keep the stored text. Only the display turns Markdown into headings, links, tables and pictures.
+const readerView = globalThis.createReaderText();
+const layout = readerView.load();
+readerView.apply(layout, document.documentElement.style);
+
+function readerHTML(reader, index) {
+  const { section, sections } = reader;
+  reader.outlines ??= {};
+  reader.shown ??= {};
+  const outline = reader.outlines[section] ??= readerView.survey(sections[section]);
+  const shown = reader.shown[section] ??= [];
+  return shown[index] ??= readerView.html(sections[section], index, outline, reader.pictures);
+}
+
+const paragraphBlock = index => $(`reader-p-${index}`);
+const counterparts = new WeakMap();
+const outOfSight = block => block.classList.contains("reader-away");
+// The paragraph itself, or the translation beside it when its own language is hidden.
+function nearestShown(block) {
+  if (!block || !outOfSight(block)) return block;
+  const partner = counterparts.get(block);
+  if (partner && !outOfSight(partner)) return partner;
+  let next = block;
+  while (next && outOfSight(next)) next = next.nextElementSibling;
+  return next ?? block;
+}
+
+// Finds the translated pairs of the section on screen and hides the language that is not wanted.
+function showLanguage(reader) {
+  const blocks = [...$("reader-scroll").querySelectorAll(".reader-text > *")];
+  const found = readerView.pairs(blocks, reader.kind === "job");
+  const { language } = layout;
+  // A quoted passage must stay visible, whatever the language.
+  const cited = reader.citation?.section === reader.section ? paragraphBlock(reader.citation.index) : null;
+  for (const [original, translated] of found) {
+    original.classList.add("reader-original-text");
+    translated.classList.add("reader-translation");
+    const [source, target] = [original, translated].map(entry => entry.closest(".reader-paragraph"));
+    counterparts.set(source, target);
+    counterparts.set(target, source);
+    original.lang = "en";
+    translated.lang = "zh";
+    original.classList.toggle("reader-other", language === "zh" && !cited?.contains(original));
+    translated.classList.toggle("reader-other", language === "en" && !cited?.contains(translated));
+  }
+  for (const block of $("reader-scroll").querySelectorAll(".reader-paragraph")) {
+    const text = block.querySelector(".reader-text");
+    // Also true for a paragraph that shows nothing, such as a list of link addresses.
+    const hidden = [...text.children].every(entry => entry.classList.contains("reader-other")) &&
+      (text.children.length > 0 || !text.textContent.trim());
+    // Its own notes stay readable without the text.
+    block.classList.toggle("reader-away", hidden && !block.querySelector(".reader-note, #reader-note-form"));
+  }
+  $("reader-language").hidden = !found.length;
+  $("reader-scroll").classList.toggle("reader-only-zh", found.length > 0 && language === "zh");
+  for (const control of $("reader-language").querySelectorAll("button")) {
+    control.setAttribute("aria-pressed", String(control.dataset.value === language));
+  }
+}
+
+// Changes the display and keeps the line that is at the top of the page.
+function keepPlace(reader, change) {
+  const pane = $("reader-scroll");
+  const edge = pane.getBoundingClientRect().top;
+  const top = pane.scrollTop > 0 ? [...pane.querySelectorAll("[data-paragraph]")]
+    .find(block => !outOfSight(block) && block.getBoundingClientRect().bottom > edge + 1) : null;
+  const before = top?.getBoundingClientRect();
+  const read = before ? Math.max(0, (edge - before.top) / Math.max(1, before.height)) : 0;
+  change();
+  if (top) {
+    const after = nearestShown(top).getBoundingClientRect();
+    pane.scrollTop += after.top + after.height * read - pane.getBoundingClientRect().top;
+  }
+  reader.scrollTop = pane.scrollTop;
+}
+
+function changeLayout(reader, key, value) {
+  const next = readerView.checked(key, value);
+  if (next === undefined) return;
+  layout[key] = next;
+  readerView.save(layout);
+  keepPlace(reader, () => {
+    readerView.apply(layout, document.documentElement.style);
+    if (key === "language") showLanguage(reader);
+  });
+  showLayout();
+}
+
+const layoutNames = { body: "正文字体", heading: "标题字体", scale: "标题大小", gap: "段间距", align: "正文对齐",
+  size: "正文字号", line: "行距", width: "正文宽度" };
+const layoutUnit = { size: "点", line: "倍", width: "点" };
+const layoutPanel = () => `<section id="reader-layout" class="reader-panel" aria-label="阅读版式" hidden>
+  ${["body", "size", "line", "gap", "width", "align", "heading", "scale"].map(key => {
+    if (!readerView.ranges[key]) return `<label>${layoutNames[key]}<select data-layout="${key}">
+      ${readerView.choices[key][0].map(([value, name]) => option(value, name)).join("")}</select></label>`;
+    const [low, high, step] = readerView.ranges[key];
+    return `<label><span>${layoutNames[key]} <output data-layout-value="${key}"></output></span>
+      <input type="range" data-layout="${key}" min="${low}" max="${high}" step="${step}"></label>`;
+  }).join("")}
+  <div class="actions"><small>只保存在这个浏览器。</small>${button("恢复默认", "reader-layout-reset")}</div></section>`;
+
+function showLayout() {
+  for (const field of $("dialog").querySelectorAll("[data-layout]")) {
+    if (field.value !== String(layout[field.dataset.layout])) field.value = String(layout[field.dataset.layout]);
+  }
+  for (const text of $("dialog").querySelectorAll("[data-layout-value]")) {
+    const key = text.dataset.layoutValue;
+    text.textContent = `${key === "line" ? layout[key].toFixed(2) : layout[key]} ${layoutUnit[key]}`;
+  }
+}
+
+// One panel at a time, so that the text keeps most of the window.
+function showPanels(reader) {
+  const available = Boolean(reader.personal);
+  if (!available && reader.panel === "personal") reader.panel = null;
+  for (const [name, id] of [["layout", "reader-layout"], ["personal", "reader-personal"]]) {
+    const control = $(`${id}-toggle`);
+    if (!control) return;
+    $(id).hidden = reader.panel !== name;
+    control.setAttribute("aria-expanded", String(reader.panel === name));
+  }
+  const toggle = $("reader-personal-toggle");
+  toggle.hidden = !available;
+  const { draft, fields, message } = reader.personal ?? {};
+  const set = fields ? Object.entries(personalFlags).filter(([key]) => fields[key]).map(([, name]) => name) : [];
+  toggle.textContent = ["个人状态", ...(personalDrafts.has(reader.key) ? ["未保存"] : set),
+    ...(!draft && message && !reader.personal.busy ? ["读取失败"] : [])].join(" · ");
 }
 
 const pictureTypes = [[/\.jpe?g$/i, "image/jpeg"], [/\.png$/i, "image/png"], [/\.webp$/i, "image/webp"], [/\.gif$/i, "image/gif"]];
@@ -1547,7 +1671,7 @@ const pictureAddress = (type, data) => URL.createObjectURL(new Blob([Uint8Array.
 
 // The reading reply has no attachments, so an article with pictures is read once more.
 async function loadReaderPictures(reader) {
-  if (reader.kind !== "doc" || reader.pictures || !/!\[[^\]\n]*\]\(<attachments\//.test(reader.data?.body ?? "")) return;
+  if (reader.kind !== "doc" || reader.pictures || !/!\[[^\]\n]*\]\(<?attachments\//.test(reader.data?.body ?? "")) return;
   const found = reader.pictures = new Map();
   try {
     const doc = await post("read", { id: reader.id });
@@ -1557,10 +1681,17 @@ async function loadReaderPictures(reader) {
       if (type && typeof data === "string") found.set(name, pictureAddress(type, data));
     }
   } catch { return; } // The text stays readable without them.
-  for (const paragraph of $("dialog").querySelectorAll("[data-paragraph]")) {
-    const text = reader.sections[reader.section][paragraph.dataset.paragraph];
-    if (text !== undefined) paragraph.querySelector(".reader-text").innerHTML = readerText(reader, text);
-  }
+  if (!found.size) return;
+  reader.shown = null;
+  if (!$("reader-scroll")) return;
+  keepPlace(reader, () => {
+    for (const paragraph of $("reader-scroll").querySelectorAll("[data-paragraph]")) {
+      if (/attachments\//.test(reader.sections[reader.section][paragraph.dataset.paragraph])) {
+        paragraph.querySelector(".reader-text").innerHTML = readerHTML(reader, Number(paragraph.dataset.paragraph));
+      }
+    }
+    showLanguage(reader);
+  });
 }
 
 function renderReader(reader, focusAction) {
@@ -1574,12 +1705,12 @@ function renderReader(reader, focusAction) {
         ${sectionName(kind, key)}</button>`).join("")}</div>` :
     `<p class="muted reader-mode">${sectionName(kind, section)}</p>`;
   const marked = new Map(marks.filter(mark => mark.section === section).map(mark => [mark.paragraph, mark]));
-  const content = sections[section].map((text, index) => {
+  const content = sections[section].map((_, index) => {
     const mark = marked.get(index);
     const draft = reader.draft.edits.get(markKey(section, index));
     const editingHere = editing === index;
     return `<div class="reader-paragraph" id="reader-p-${index}" data-paragraph="${index}">
-      <p class="reader-text${mark ? " underlined" : ""}">${readerText(reader, text)}</p>
+      <div class="reader-text${mark ? " underlined" : ""}">${readerHTML(reader, index)}</div>
       ${mark?.note && !editingHere ? `<p class="reader-note">${esc(mark.note)}</p>` : ""}
       <div class="public-beside" data-beside="${index}"></div>
       <details class="paragraph-menu" name="paragraph-actions"${editingHere || draft || focusAction?.[1] === index ? " open" : ""}>
@@ -1600,22 +1731,32 @@ function renderReader(reader, focusAction) {
     </div>`;
   }).join("");
   modal(data.title || readingKind(kind), `<div class="reader-shell">
-    ${original}${tabs}<p id="reader-progress" class="muted"></p>
-    <div id="reader-personal"></div>
+    <div class="reader-bar">${tabs}
+      <div id="reader-language" class="actions reader-tabs" role="group" aria-label="语言" hidden>${readerView.languages.map(([value, name]) =>
+        `<button type="button" data-action="reader-language" data-value="${value}">${name}</button>`).join("")}</div>
+      <p id="reader-progress" class="muted"></p>
+      <div class="actions reader-more">${original}
+        <button type="button" id="reader-personal-toggle" data-action="reader-panel" data-value="personal" aria-controls="reader-personal" hidden></button>
+        <button type="button" id="reader-layout-toggle" data-action="reader-panel" data-value="layout" aria-controls="reader-layout">版式</button></div></div>
+    ${layoutPanel()}
+    <section id="reader-personal" class="reader-panel" aria-label="个人状态" hidden></section>
     <div id="reader-public"></div>
     ${reader.draft.copies.length ? draftCopies(reader) : ""}
     <div id="reader-scroll" tabindex="0" role="region" aria-label="${sectionName(kind, section)}">
       ${content || '<p class="empty muted">暂无可阅读内容。</p>'}
     </div></div>`, button("返回列表", "close"));
   renderPersonal(reader);
+  showLayout();
+  showPanels(reader);
   renderPublicMarks(reader);
   if (reader.draft.copies.length) fillDraftCopies(reader);
   if (editing !== null) {
     $("reader-note").value = reader.draft.edits.get(markKey(section, editing))?.note ?? marked.get(editing)?.note ?? "";
   }
   updateReaderProgress(reader);
+  showLanguage(reader);
   const pane = $("reader-scroll");
-  const anchor = $(`reader-p-${paragraph}`);
+  const anchor = nearestShown(paragraphBlock(paragraph));
   if (anchor && reader.citation?.index === paragraph && reader.citation.section === section) {
     anchor.classList.add("review-focus");
     anchor.tabIndex = -1;
@@ -1639,7 +1780,7 @@ function trackReadingScroll(reader, pane) {
   if (reading !== reader || reader.returning || pane !== $("reader-scroll") || pane.scrollTop === reader.scrollTop) return;
   reader.scrollTop = pane.scrollTop;
   const top = pane.getBoundingClientRect().top;
-  const visible = [...pane.querySelectorAll("[data-paragraph]")].find(block => block.getBoundingClientRect().bottom > top + 1);
+  const visible = [...pane.querySelectorAll("[data-paragraph]")].find(block => !outOfSight(block) && block.getBoundingClientRect().bottom > top + 1);
   if (visible) setReadingPosition(reader, Number(visible.dataset.paragraph));
 }
 
@@ -1795,6 +1936,8 @@ async function returnFromReader() {
     if (!saved) {
       // Never trap the person here. The edits stay in this page and return with the document.
       if (reader.personal) reader.personal.leave = true;
+      reader.panel = "personal";
+      showPanels(reader);
       return notify("个人状态尚未保存。修改已保留在本页，再次选择返回即可离开。", true);
     }
   }
@@ -3177,12 +3320,74 @@ $("connect").addEventListener("submit", event => {
   if (busy) return;
   token = $("token").value.trim();
   $("token").value = "";
+  connect();
+});
+
+function connect() {
   if (!token) return;
   $("disconnect").hidden = false;
   run(async () => {
     if (!adoptCapabilities(await post("capabilities"))) return;
     await load();
+    if (!inbox) return;
+    showIssued("");
+    if (!canOpenView("today")) return;
+    setView("today");
+    loadShelf();
   }, () => { token = ""; canManage = canPause = canRetry = canBatch = canSchedule = canProcessEpisodes = false; });
+}
+
+// The token of a new member is shown once. It stays on screen until the person has entered with it.
+let issued = "";
+function showIssued(value, guest = false) {
+  issued = value;
+  $("issued").hidden = !value;
+  $("credentials").hidden = Boolean(value);
+  $("issued-token").textContent = value;
+  $("issued-guest").hidden = !guest;
+  $("issued-enter").hidden = guest;
+  if (value) $("issued-title").focus();
+}
+
+$("join").addEventListener("submit", async event => {
+  event.preventDefault();
+  const invitation = $("invitation").value.trim();
+  if (busy || !invitation) return;
+  const active = session;
+  busy = true;
+  lock(true);
+  notify();
+  try {
+    token = invitation;
+    const receipt = await post("join");
+    if (typeof receipt.token !== "string" || !receipt.token) throw new APIError(502, "加入回执格式不匹配");
+    $("invitation").value = "";
+    token = receipt.token;
+    showIssued(receipt.token);
+    // The invitation does not tell the role. The new token works even if this question fails.
+    const caps = await post("capabilities").catch(() => null);
+    if (active === session && caps?.role === "guest") showIssued(receipt.token, true);
+  } catch (error) {
+    if (active !== session) return;
+    notify(error.status === 403 ? "邀请码无效、已使用或已过期，请让所有者重新邀请。用于恢复原账号的恢复码请在 Mac 客户端使用。" :
+      connectionFailure(error) ? "没有收到服务的答复，邀请码可能已经用掉。请重试一次，若提示无效，请让所有者重新邀请。" : errorText(error), true);
+  } finally {
+    if (active === session) {
+      token = "";
+      busy = false;
+      lock(false);
+    }
+  }
+});
+$("issued-copy").addEventListener("click", () => {
+  const clipboard = globalThis.navigator?.clipboard;
+  if (!clipboard?.writeText) return notify("当前环境不支持自动复制，请手动选择令牌。", true);
+  clipboard.writeText(issued).then(() => notify("已复制访问令牌。"), () => notify("无法自动复制，请手动选择令牌。", true));
+});
+$("issued-enter").addEventListener("click", () => {
+  if (busy) return;
+  token = issued;
+  connect();
 });
 
 const hasUnsaved = () => composer !== null || research?.dirty() || reviewDirty() || personalDrafts.size > 0 || readingDrafts.size > 0;
@@ -3192,7 +3397,7 @@ function leaveSession() {
 }
 $("disconnect").addEventListener("click", leaveSession);
 window.addEventListener("beforeunload", event => {
-  if (!token || !hasUnsaved()) return;
+  if (!issued && (!token || !hasUnsaved())) return;
   event.preventDefault();
   event.returnValue = true;
 });
@@ -3406,7 +3611,15 @@ $("dialog").addEventListener("cancel", event => {
     event.preventDefault();
     research.act("inv-cancel", "");
   }
-  if (reading && !busy) returnFromReader();
+  if (reading && !busy) {
+    // Escape closes the open panel first.
+    if (reading.data && reading.panel) {
+      const { panel } = reading;
+      reading.panel = null;
+      showPanels(reading);
+      $(`reader-${panel}-toggle`)?.focus();
+    } else returnFromReader();
+  }
 });
 $("dialog").addEventListener("close", () => {
   if ($("dialog").open) return;
@@ -3426,14 +3639,14 @@ $("dialog").addEventListener("close", () => {
     const { id, region } = jobOpener;
     const opener = [...$(region).querySelectorAll('[data-action="job"]')].find(el => el.dataset.value === id);
     jobOpener = null;
-    (opener ?? (view === "jobs" ? $(id === null ? "job-lookup-id" : "job-state") : $("navigation").querySelector('[aria-current="page"]')))?.focus();
+    (opener ?? (view === "jobs" ? $(id === null ? "job-lookup-id" : "job-state") : currentTab()))?.focus();
   }
   if (reader?.opener) {
     const { opener } = reader;
     const replacement = [...$("workspace").querySelectorAll("button[data-action]")].find(el =>
       el.dataset.action === opener.dataset.action && el.dataset.value === opener.dataset.value);
     const target = opener.isConnected ? opener : replacement;
-    (target ?? (isShelf() ? $("shelf-query") : $("navigation").querySelector('[aria-current="page"]')))?.focus();
+    (target ?? (isShelf() ? $("shelf-query") : currentTab()))?.focus();
   }
 });
 
@@ -3452,6 +3665,10 @@ $("dialog").addEventListener("submit", event => {
 });
 
 $("dialog").addEventListener("input", event => {
+  if (event.target.dataset.layout) {
+    if (reading?.data) changeLayout(reading, event.target.dataset.layout, event.target.value);
+    return;
+  }
   if (event.target.closest("#reader-personal-form") && reading?.personal?.draft && !reading.personal.busy) {
     updatePersonalDraft(reading, reading.personal);
     return;
@@ -3634,6 +3851,28 @@ document.addEventListener("click", event => {
       return;
     case "document": openReader("doc", control); return;
     case "episode-reader": openReader("job", control); return;
+    case "reader-panel":
+      if (!reading?.data) return;
+      keepPlace(reading, () => {
+        reading.panel = reading.panel === value ? null : value;
+        showPanels(reading);
+      });
+      return;
+    case "reader-language":
+      if (reading?.data) changeLayout(reading, "language", value);
+      return;
+    case "reader-layout-reset":
+      if (!reading?.data) return;
+      for (const [key, entry] of Object.entries(readerView.defaults())) if (key !== "language") changeLayout(reading, key, entry);
+      return;
+    case "reader-footnote": {
+      const note = nearestShown(paragraphBlock(Number(value)));
+      if (!reading?.data || !note) return;
+      note.tabIndex = -1;
+      note.scrollIntoView({ block: "center" });
+      note.focus({ preventScroll: true });
+      return;
+    }
     case "job-reader":
       if (activeJob?.id === value && canJobAction("reader", activeJob)) openReader("job", control);
       return;

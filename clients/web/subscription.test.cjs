@@ -8,7 +8,7 @@ const { parseHTML } = require("linkedom");
 
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 const code = fs.readFileSync(path.join(__dirname, "subscription.js"), "utf8");
-const research = ["investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
+const research = ["markdown.js", "reader-text.js", "investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
 
 const execution = actions => ({ location: "team", waitReason: "", actions: ["status", ...actions] });
 const freeTerms = { result: "private", paidModel: false, modelCost: 0, audioUploadBytes: 0 };
@@ -56,7 +56,8 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
     const body = JSON.parse(options.body);
     calls.push({ operation, body });
     let reply = await respond?.(operation, body) ??
-      (operation === "capabilities" ? { subscriptionSources: true } : snapshot);
+      (operation === "capabilities" ? { subscriptionSources: true } :
+        operation === "investment_today" ? { items: [], next: null } : snapshot);
     if (operation === "capabilities" && !reply.status) reply = {
       reading: true, episode: true, episodeTerms: freeTerms, ...reply
     };
@@ -86,7 +87,12 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
       await settle();
     },
     focus: () => focus,
-    connect: () => { $("token").value = credential(); return fire($("connect"), "submit"); },
+    // Signing in opens 今天. Most tests are about the workbench, so they go on to 待处理.
+    connect: async ({ stay = false } = {}) => {
+      $("token").value = credential();
+      await fire($("connect"), "submit");
+      if (!stay && !$("workspace").hidden) await fire($("workbench-navigation").querySelector('[data-value="inbox"]'), "click");
+    },
     click: (action, value) => fire([...document.querySelectorAll(`[data-action="${action}"]`)]
       .find(el => !el.disabled && !el.hidden && (value === undefined || el.dataset.value === value)), "click"),
     change: (id, value) => { $(id).value = value; return fire($(id), "change"); }
@@ -1956,8 +1962,7 @@ test("今天 · continuity.recent 开启时显示继续阅读并可直接打开�
     if (op === "continuity_list") return { items: [recentItem], next: null };
     if (op === "reader") return docBody;
   });
-  await modernApp.connect();
-  await modernApp.click("view", "today");
+  await modernApp.connect({ stay: true });
   assert.deepEqual(callsFor(modernApp, "continuity_list"), [{ type: "reading", limit: 5 }]);
   const section = modernApp.$("main-list").querySelector(".continuity-recent");
   assert.ok(section);
@@ -2219,7 +2224,7 @@ test("第15阶段：列表外的本人任务可按 ID 查询、复制并打开�
   await app.click("close");
   assert.equal(app.focus().id, "job-lookup-id");
   assert.deepEqual(app.calls.map(call => call.operation),
-    ["capabilities", "subscription_inbox", "jobs", "status", "status", "reader"]);
+    ["capabilities", "subscription_inbox", "shelf", "jobs", "status", "status", "reader"]);
 });
 
 function personalReader(version = 1) {
@@ -2487,7 +2492,11 @@ test("private import requires confirmation, preserves receipt on a lost response
   await app.connect();
   await app.click("view","shelf");
   const file = app.$("import-file");
-  const submit = () => app.fire(app.$("import-form"),"submit");
+  // Hashing the file takes longer than one turn of the event loop.
+  const submit = async () => {
+    await app.fire(app.$("import-form"),"submit");
+    await new Promise(resolve => setTimeout(resolve, 30));
+  };
   assert.equal(app.$("import-panel").hidden, false);
   file.files = [{name:"资料.md",size:4,arrayBuffer:async () => Buffer.from("测试")}];
   await app.fire(file, "change");
@@ -3235,7 +3244,7 @@ test("研究项目：竞争与行业分析的日记不出现买卖", async () =>
 });
 
 test("研究类型的问题模板和契约一致", () => {
-  const context = vm.createContext({ console });
+  const context = vm.createContext({ console, document: parseHTML(html).document, window: {} });
   vm.runInContext(research, context);
   const { templates } = context.createInvestment({ $: () => null });
   const contract = JSON.parse(fs.readFileSync(path.join(__dirname, "../../contracts/schemas/investment/questions.json"), "utf8"));
@@ -3711,4 +3720,183 @@ test("研究分析：编辑项目信息时保留 SEC 公司编号，常用指标
   const contract = JSON.parse(fs.readFileSync(path.join(__dirname, "../../contracts/schemas/investment/starters.json"), "utf8"));
   const source = /const starters = (\[[\s\S]*?\]);/.exec(research)[1];
   assert.deepEqual(JSON.parse(JSON.stringify(vm.runInNewContext(source))), contract.metrics);
+});
+
+const shownReader = async (item, options = {}) => {
+  const saved = [];
+  const app = page(fixture(), (op, body) => {
+    if (options.answer?.(op, body)) return options.answer(op, body);
+    if (op === "shelf") return { items: [shelfItem(item.kind, item.id)], next: null };
+    if (op === "reader") return item;
+    if (op === "reading_save") { saved.push(body); return { version: body.version + 1 }; }
+  });
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click(item.kind === "doc" ? "document" : "episode-reader", item.id);
+  return { app, saved, text: index => app.$(`reader-p-${index}`).querySelector(".reader-text") };
+};
+
+test("阅读页显示标题、链接、表格、列表和代码，段落编号与原文一致", async () => {
+  const body = [
+    "# 大标题", "看[官网](https://fixture.invalid/a)、[本机笔记](另一篇.md)和[参考][ref]，**重点**，范围 3~5 和 7~8。",
+    "| 名称 | 数值 |\n|---|---|\n| 甲 | 1 |", "- 一\n- 二", "```js\nconst a = 1;", "const b = '**不是粗体**';\n```",
+    "[ref]: https://fixture.invalid/ref", "==划过的话==[^1]，公式 $a_1 * b_1 * c$，[[笔记|别名]]", "[^1]: 注释内容",
+    "![外部图](https://fixture.invalid/x.png) <img src=x onerror=alert(1)> [坏链接](javascript:alert(1))", "最后一段"
+  ].join("\n\n");
+  const { app, saved, text } = await shownReader(readingItem("doc", "d", { body }));
+  assert.equal(text(0).querySelector("h1").textContent, "大标题");
+  const [site, reference] = text(1).querySelectorAll("a");
+  assert.equal(site.getAttribute("href"), "https://fixture.invalid/a");
+  assert.equal(site.getAttribute("rel"), "noopener noreferrer");
+  assert.equal(site.getAttribute("target"), "_blank");
+  assert.equal(reference.getAttribute("href"), "https://fixture.invalid/ref");
+  assert.match(text(1).textContent, /本机笔记和参考，重点，范围 3~5 和 7~8。/);
+  assert.equal(text(2).querySelectorAll("td").length, 2);
+  assert.equal(text(3).querySelectorAll("li").length, 2);
+  // A blank line splits the code block into two stored paragraphs. Both remain code.
+  assert.match(text(4).querySelector("pre code").textContent, /^const a = 1;/);
+  assert.match(text(5).querySelector("pre code").textContent, /'\*\*不是粗体\*\*';/);
+  assert.equal(text(6).textContent, "");
+  assert.ok(app.$("reader-p-6").classList.contains("reader-away"));
+  assert.equal(text(7).querySelector("mark").textContent, "划过的话");
+  assert.match(text(7).textContent, /公式 \$a_1 \* b_1 \* c\$，别名/);
+  assert.equal(text(7).querySelector("sup button").dataset.value, "8");
+  assert.equal(text(8).textContent.replace(/\s+/g, " "), "1 注释内容");
+  // Nothing in a document may load a picture, run a script or leave through an unsafe address.
+  assert.equal(app.$("reader-scroll").querySelectorAll("img, script").length, 0);
+  assert.equal(text(9).querySelectorAll("a").length, 1);
+  assert.match(text(9).textContent, /外部图[\s\S]*<img src=x onerror=alert\(1\)> 坏链接/);
+  await app.click("reader-mark", "10");
+  assert.deepEqual(saved.at(-1).marks, [{ section: "body", paragraph: 10, note: "" }]);
+});
+
+test("加入复盘和研究的仍是原文，不是显示后的文字", async () => {
+  const { app } = await shownReader(readingItem("doc", "d", { body: "**重点**和[链接](https://fixture.invalid/a)" }));
+  await app.click("reader-pick", "0");
+  await app.click("close");
+  await app.click("view", "review");
+  assert.equal(app.$("main-list").querySelector(".review-quote").textContent, "**重点**和[链接](https://fixture.invalid/a)");
+});
+
+test("双语资料可切换中文、英文和双语，隐藏的段落仍保留批注和进度", async () => {
+  const body = ["## 原文", "First paragraph.", "> 第一段。", "Second paragraph.", "> 第二段。"].join("\n\n");
+  const { app } = await shownReader(readingItem("doc", "d", { body, paragraph: 3, marks: [{ section: "body", paragraph: 1, note: "我的批注" }] }));
+  const hidden = () => [...app.$("reader-scroll").querySelectorAll(".reader-paragraph")]
+    .flatMap((block, index) => block.classList.contains("reader-away") ? [index] : []);
+  assert.equal(app.$("reader-language").hidden, false);
+  assert.deepEqual(hidden(), []);
+  await app.click("reader-language", "zh");
+  // Paragraph 1 loses its text but keeps the note.
+  assert.deepEqual(hidden(), [3]);
+  assert.ok(app.$("reader-p-1").querySelector("p").classList.contains("reader-other"));
+  assert.match(app.$("reader-p-1").textContent, /我的批注/);
+  assert.equal(app.$("reader-progress").textContent, "第 4 段，共 5 段");
+  await app.click("reader-language", "en");
+  assert.deepEqual(hidden(), [2, 4]);
+  await app.click("reader-language", "both");
+  assert.deepEqual(hidden(), []);
+  assert.equal(callsFor(app, "reading_save").length, 0);
+
+  const plain = await shownReader(readingItem("doc", "d", { body: "只有中文。\n\n> 引用一句。\n\nOne English line.\n\n更多中文。" }));
+  assert.equal(plain.app.$("reader-language").hidden, true);
+});
+
+test("版式即时生效并可恢复默认，超出范围的值取最近的可用值", async () => {
+  const { app } = await shownReader(readingItem("doc", "d"));
+  const style = name => app.document.documentElement.style.getPropertyValue("--reader-" + name);
+  assert.equal(app.$("reader-layout").hidden, true);
+  await app.click("reader-panel", "layout");
+  assert.equal(app.$("reader-layout").hidden, false);
+  assert.equal(style("size"), "19px");
+  const size = app.$("reader-layout").querySelector('[data-layout="size"]');
+  size.value = "99";
+  await app.fire(size, "input");
+  assert.equal(style("size"), "32px");
+  assert.match(app.$("reader-layout").querySelector('[data-layout-value="size"]').textContent, /32 点/);
+  await app.click("reader-layout-reset");
+  assert.equal(style("size"), "19px");
+  // Escape closes the panel, then the reader.
+  await app.fire(app.$("dialog"), "cancel");
+  assert.equal(app.$("reader-layout").hidden, true);
+  assert.equal(app.$("dialog").open, true);
+  await app.fire(app.$("dialog"), "cancel");
+  assert.equal(app.$("dialog").open, false);
+});
+
+test("个人状态默认收起，按钮显示已有状态", async () => {
+  const caps = { ...stage15Caps("team"), reading: true, version: 1, paired: false, role: "member", workspace: "w", member: "m", continuity: { version: 1, personal: true } };
+  const { app } = await shownReader(readingItem("doc", "d", { rev: 1 }), { answer: (op) => op === "capabilities" ? caps :
+    op === "personal_get" ? { version: 2, fields: { starred: true } } : null });
+  await app.settle();
+  assert.equal(app.$("reader-personal").hidden, true);
+  assert.equal(app.$("reader-personal-toggle").hidden, false);
+  assert.equal(app.$("reader-personal-toggle").textContent, "个人状态 · 星标");
+  await app.click("reader-panel", "personal");
+  assert.equal(app.$("reader-personal").hidden, false);
+  app.$("reader-personal-later").checked = true;
+  await app.fire(app.$("reader-personal-later"), "input");
+  assert.equal(app.$("reader-personal-toggle").textContent, "个人状态 · 未保存");
+});
+
+test("登录后打开今天，主导航只有四项，工作台页面归在我的", async () => {
+  const app = page(fixture(), op => op === "shelf" ? { items: [], next: null } : op === "jobs" ? { items: [] } : null);
+  await app.connect({ stay: true });
+  const tabs = [...app.$("navigation").querySelectorAll("button")];
+  assert.deepEqual(tabs.map(tab => tab.textContent), ["今天", "书架", "复盘", "我的"]);
+  const current = id => app.$(id).querySelector('[aria-current="page"]')?.textContent;
+  assert.equal(current("navigation"), "今天");
+  assert.equal(app.$("workbench-navigation").hidden, true);
+  await app.click("view", "profile");
+  const links = [...app.$("main-list").querySelectorAll('[aria-labelledby="profile-workbench"] [data-action="view"]')];
+  assert.deepEqual(links.map(link => link.dataset.value), ["inbox", "overview", "sources", "jobs", "results"]);
+  await app.fire(links[3], "click");
+  assert.equal(current("navigation"), "我的");
+  assert.equal(current("workbench-navigation"), "任务中心");
+  assert.equal(app.$("workbench-navigation").hidden, false);
+});
+
+test("受邀成员在网页兑换邀请，先保存令牌再进入", async () => {
+  let credential = "invite-code", failure = null;
+  const caps = { subscriptionSources: true, service: "team", role: "member" };
+  const app = page(fixture(), op => {
+    if (op === "join") return failure ?? { id: "m9", token: credential = "new-token" };
+    if (op === "capabilities") return caps;
+    if (op === "shelf") return { items: [], next: null };
+  }, false, () => credential);
+  const join = async () => {
+    app.$("invitation").value = "invite-code";
+    await app.fire(app.$("join"), "submit");
+  };
+  failure = { status: 403, body: { error: "invalid_invitation" } };
+  await join();
+  assert.match(app.$("feedback").textContent, /邀请码无效、已使用或已过期/);
+  assert.equal(app.$("credentials").hidden, false);
+  failure = null;
+  await join();
+  assert.equal(app.$("issued-token").textContent, "new-token");
+  assert.equal(app.$("credentials").hidden, true);
+  assert.equal(app.$("invitation").value, "");
+  assert.equal(app.$("workspace").hidden, true);
+  await app.fire(app.$("issued-copy"), "click");
+  assert.deepEqual(app.copied, ["new-token"]);
+  await app.fire(app.$("issued-enter"), "click");
+  assert.equal(app.$("workspace").hidden, false);
+  assert.equal(app.$("issued-token").textContent, "");
+  assert.equal(callsFor(app, "join").length, 2);
+});
+
+test("访客兑换邀请后也能看到令牌，并说明网页版不支持", async () => {
+  let credential = "invite-code";
+  const app = page(fixture(), op => op === "join" ? { id: "g", token: credential = "guest-token" } :
+    op === "capabilities" ? { role: "guest", service: "team", subscriptionSources: false } : null, false, () => credential);
+  app.$("invitation").value = "invite-code";
+  await app.fire(app.$("join"), "submit");
+  assert.equal(app.$("issued-token").textContent, "guest-token");
+  assert.equal(app.$("issued-guest").hidden, false);
+  assert.equal(app.$("issued-enter").hidden, true);
+});
+
+test("Web 和 Mac 使用同一份 Markdown 解析代码", () => {
+  const mac = fs.readFileSync(path.join(__dirname, "../apple/macOS/Sources/SparkMac/ReaderAssets/markdown.js"), "utf8");
+  assert.ok(fs.readFileSync(path.join(__dirname, "markdown.js"), "utf8").endsWith("*/\n" + mac));
 });

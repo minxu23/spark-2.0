@@ -32,7 +32,7 @@ def packaged_files():
     files = {f"runtime/packages/foundation/{p.name}": p for p in
              (ROOT / "packages/foundation").glob("*.py")}
     for f in ("servers/service.py", "servers/transport.py", "clients/web/index.html",
-              "clients/web/subscription.css", "clients/web/subscription.js", "clients/web/investment.css",
+              "clients/web/subscription.css", "clients/web/subscription.js", "clients/web/markdown.js", "clients/web/reader-text.js", "clients/web/investment.css",
               "clients/web/investment-analysis.js", "clients/web/investment-reviews.js", "clients/web/investment.js",
               "clients/web/icon-team.png", "clients/web/icon-cloud.png", "contracts/schemas/investment/records.json"):
         files["runtime/" + f] = ROOT / f
@@ -53,7 +53,7 @@ def launcher(files, binary):
     return template.replace(marker, json.dumps(hashes, sort_keys=True).encode())
 
 
-LAUNCHERS = ("启动 Spark Team.command", "启动 Spark Cloud.command")
+LAUNCHERS = ("Spark Team.command", "Spark Cloud.command")
 
 
 def runtime(binary):
