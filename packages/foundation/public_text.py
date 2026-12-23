@@ -79,8 +79,14 @@ class Places:
         self.names = {unicodedata.normalize("NFC", name): index for index, name in enumerate(names)}
 
     def token(self, address):
-        name = unicodedata.normalize("NFC", unquote(address.strip().strip("<>")).split("?")[0].rsplit("/", 1)[-1])
-        return f"\0p{self.names[name]}\0" if name in self.names else ""
+        path, mark, query = address.strip().strip("<>").partition("?")
+        path = unquote(path).rsplit("/", 1)[-1]
+        # A question mark starts a query, unless the file itself is named that way.
+        for name in (path, path + mark + unquote(query)):
+            name = unicodedata.normalize("NFC", name)
+            if name in self.names:
+                return f"\0p{self.names[name]}\0"
+        return ""
 
     def picture(self, written):
         """The place for one picture as written in Markdown, as a wiki embed or as HTML."""
