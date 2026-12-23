@@ -35,7 +35,7 @@ struct ProfileAppearancePanel: View {
                 LazyVGrid(columns: Array(repeating: .init(.flexible(), spacing: 8), count: 3), spacing: 8) {
                     ForEach(AppIcon.allCases) { iconOption($0) }
                 }
-                Text("所选图标显示在程序坞中。访达里仍显示双星。")
+                Text("所选图标显示在程序坞和访达中。")
                     .font(.caption).foregroundStyle(Theme.muted)
                 VStack(alignment: .leading, spacing: 8) {
                     Picker("阅读纸色", selection: $settings.layout.sheet) {
