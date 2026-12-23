@@ -711,7 +711,7 @@ private struct InvestmentWithdrawForm: View {
         let reports = project.current("report").filter { $0.text("material") == material.id || $0.data?.strings("materials").contains(material.id) == true }.count
         InvestmentFrame("撤回材料？", error: error) {
             Text(material.title).font(.headline)
-            Text("会删除项目里冻结的正文，\(reports) 份引用它的报告也不能再打开。")
+            Text("会删除项目里冻结的正文" + (reports > 0 ? "，\(reports) 份引用它的报告也不能再打开。" : "。"))
             Text("引用的数值会保留，照常参与计算和导出，出处注明「原文已撤回」。其中 \(project.resting(on: material.id)) 个没有其他可打开的出处。")
             if evidence > 0, entry.excerpts {
                 VStack(alignment: .leading, spacing: 6) {
@@ -726,7 +726,7 @@ private struct InvestmentWithdrawForm: View {
                     if excerpts.count < evidence { Text("有 \(evidence - excerpts.count) 条证据没有可以显示的段落，例如音视频，或合计超出长度上限。").font(.caption).foregroundStyle(Theme.muted) }
                 }
             }
-            Text("判断、理由和决策会保留。原文不受影响。").foregroundStyle(Theme.muted)
+            Text("判断、理由和决策会保留。资料库里的原文件不受影响。").foregroundStyle(Theme.muted)
             Text("已经导出的文件和以前的备份无法收回。撤回后不能恢复，需要时可以重新放入。").foregroundStyle(Theme.gold)
                 .task { try? await store.fetch(entry.id, material) }
         } actions: {

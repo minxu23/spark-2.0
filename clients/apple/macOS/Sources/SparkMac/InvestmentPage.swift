@@ -460,8 +460,8 @@ struct InvestmentSourceLink: View {
             // A figure keeps its source, also when the text is gone.
             let name = material.title + "（原文已撤回）"
             if context.project.excerpt(evidence) != nil {
-                Button(name) { context.present(.excerpt(evidence)) }.buttonStyle(.link).foregroundStyle(Theme.accent)
-                    .lineLimit(1).truncationMode(.middle).help("查看撤回时保留的摘录")
+                Button { context.present(.excerpt(evidence)) } label: { Text(name).lineLimit(1).truncationMode(.middle) }
+                    .buttonStyle(.plain).foregroundStyle(Theme.accent).help("查看撤回时保留的摘录")
             } else {
                 Text(name).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
                     .help([material.title, material.published, material.origin].filter { !$0.isEmpty }.joined(separator: "\n"))
@@ -719,7 +719,7 @@ struct InvestmentEvidenceRow: View {
                         Text(InvestmentPassage.shown(excerpt)).lineLimit(3).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                     }.buttonStyle(.plain).help("查看撤回时保留的摘录")
                 } else {
-                    Text(material == nil ? InvestmentLabel.unseen : material?.available != true ? "材料已撤回" : context.entry.remote == nil ? "冻结的原文缺失或已损坏，暂时无法显示引文" : "引文尚未读取").foregroundStyle(Theme.muted)
+                    Text(material == nil ? InvestmentLabel.unseen : material?.available != true ? "材料已撤回" : !context.project.isReadable(evidence.text("material")) ? "引用的材料已撤回" : context.entry.remote == nil ? "冻结的原文缺失或已损坏，暂时无法显示引文" : "引文尚未读取").foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 InvestmentRecordMenu(context: context, record: evidence)
