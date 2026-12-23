@@ -3855,6 +3855,8 @@ test("版式即时生效并可恢复默认，超出范围的值取最近的可�
   await app.click("reader-panel", "layout");
   assert.equal(app.$("reader-layout").hidden, false);
   assert.equal(style("size"), "19px");
+  assert.match(style("body"), /PingFang SC/);
+  assert.match(style("heading"), /PingFang SC/);
   const size = app.$("reader-layout").querySelector('[data-layout="size"]');
   size.value = "99";
   await app.fire(size, "input");

@@ -5,14 +5,14 @@ globalThis.createReaderText = () => {
   const languages = [["zh", "中文"], ["en", "英文"], ["both", "双语"]];
   const fonts = {
     song: ["宋体", '"Songti SC", STSong, "Noto Serif CJK SC", "Source Han Serif SC", SimSun, serif'],
-    hei: ["黑体", '-apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif'],
+    hei: ["苹方（黑体）", '-apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif'],
     kai: ["楷体", '"LXGW WenKai", "霞鹜文楷", "Kaiti SC", STKaiti, KaiTi, serif']
   };
-  // The same defaults and ranges as the Mac reader.
+  // The ranges and defaults of the Mac reader, except the font: the Web starts with PingFang.
   const ranges = { size: [14, 32, 1, 19], line: [1.35, 2.5, .01, 1.88], width: [480, 920, 2, 666] };
   const choices = {
-    body: [Object.entries(fonts).map(([key, [name]]) => [key, name]), "song"],
-    heading: [Object.entries(fonts).map(([key, [name]]) => [key, name]), "song"],
+    body: [Object.entries(fonts).map(([key, [name]]) => [key, name]), "hei"],
+    heading: [Object.entries(fonts).map(([key, [name]]) => [key, name]), "hei"],
     scale: [[["0.85", "小"], ["1", "标准"], ["1.2", "大"]], "1"],
     gap: [[["0.55", "小"], ["1", "标准"], ["1.55", "大"]], "1"],
     align: [[["start", "左对齐"], ["justify", "两端对齐"]], "start"],
