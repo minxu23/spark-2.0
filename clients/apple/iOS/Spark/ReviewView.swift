@@ -11,10 +11,11 @@ enum ReviewChoice: Hashable {
 struct ReviewView: View {
     let connection: Connection
     @Environment(Place.self) private var place
+    @State private var columns = NavigationSplitViewVisibility.all
     @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             listing
                 .paperBehindTabs()
                 .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 420)
@@ -31,6 +32,7 @@ struct ReviewView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .leavesForNotes($columns)
         .task { if !connection.reports.loaded, connection.sessions.value == nil { await load() } }
     }
 
@@ -117,7 +119,7 @@ private struct SessionView: View {
                             Text(verbatim: message.text).lineSpacing(6).textSelection(.enabled)
                             ForEach(message.sourceIndices, id: \.self) { index in
                                 Button("原文 \(index + 1)") { open(session.sources[index]) }
-                                    .foregroundStyle(Color.tone(.accent)).frame(minHeight: 44)
+                                    .buttonStyle(RoomyButton())
                                     .accessibilityHint("回到引用的段落")
                             }
                         }

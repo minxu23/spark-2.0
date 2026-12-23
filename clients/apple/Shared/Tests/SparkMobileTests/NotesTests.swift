@@ -307,6 +307,22 @@ import Testing
         await page.open()
         #expect(page.document == nil && page.outline.isEmpty)
     }
+
+    @Test func theOriginalPageIsNamedByTheText() async throws {
+        func original(_ body: String, video: String? = nil) throws -> String? {
+            var value = Self.document("a", body: body)
+            value["video"] = video
+            let document = try JSONDecoder().decode(ReaderDocument.self, from: JSONSerialization.data(withJSONObject: value))
+            return ReaderPage.original(of: document)?.absoluteString
+        }
+        #expect(try original("---\nurl: \"https://a.example/1\"\n---\n正文") == "https://a.example/1")
+        #expect(try original("链接：https://a.example/2\n\n正文") == "https://a.example/2")
+        #expect(try original("备注\n\n原网页：https://a.example/3\n\n这里只存了链接，没有抓取正文。") == "https://a.example/3")
+        #expect(try original("正文里提到链接：https://a.example/4 而已") == nil)
+        #expect(try original("url: file:///etc") == nil)
+        #expect(try original("正文", video: "abcdefghijk") == "https://www.youtube.com/watch?v=abcdefghijk")
+        #expect(try original("正文", video: "../x") == nil)
+    }
 }
 
 @Suite struct TextTests {
@@ -320,6 +336,7 @@ import Testing
         #expect(map.view(5..<6) == NSRange(location: 4, length: 1) && map.view(5..<7) == nil)
         #expect(map.text(NSRange(location: 1, length: 3)) == 1..<5)
         #expect(map.text(NSRange(location: 3, length: 1)) == 2..<5 && map.text(NSRange(location: 4, length: 1)) == 5..<6)
+        #expect(map.all == 0..<6 && TextMap().all.isEmpty)
         #expect(map.text(NSRange(location: 4, length: 0)) == nil && map.text(NSRange(location: 4, length: 2)) == nil)
     }
 
@@ -358,21 +375,5 @@ import Testing
         defaults.set(Data(#"{"size":999,"line":"x","sheet":"later","justified":true}"#.utf8), forKey: "reading.style")
         let repaired = Appearance(defaults: defaults).style
         #expect(repaired.size == 32 && repaired.line == 1.88 && repaired.sheet == .theme && repaired.justified)
-    }
-
-    @Test func theOriginalPageIsNamedByTheText() async throws {
-        func original(_ body: String, video: String? = nil) throws -> String? {
-            var value = Self.document("a", body: body)
-            value["video"] = video
-            let document = try JSONDecoder().decode(ReaderDocument.self, from: JSONSerialization.data(withJSONObject: value))
-            return ReaderPage.original(of: document)?.absoluteString
-        }
-        #expect(try original("---\nurl: \"https://a.example/1\"\n---\n正文") == "https://a.example/1")
-        #expect(try original("链接：https://a.example/2\n\n正文") == "https://a.example/2")
-        #expect(try original("备注\n\n原网页：https://a.example/3\n\n这里只存了链接，没有抓取正文。") == "https://a.example/3")
-        #expect(try original("正文里提到链接：https://a.example/4 而已") == nil)
-        #expect(try original("url: file:///etc") == nil)
-        #expect(try original("正文", video: "abcdefghijk") == "https://www.youtube.com/watch?v=abcdefghijk")
-        #expect(try original("正文", video: "../x") == nil)
     }
 }

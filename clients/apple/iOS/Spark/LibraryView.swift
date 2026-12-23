@@ -7,11 +7,12 @@ struct LibraryView: View {
     let connection: Connection
     let list: ShelfList
     @Binding var selection: ShelfItem.Key?
+    @State private var columns = NavigationSplitViewVisibility.all
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             ShelfListing(connection: connection, list: list, marks: width != .compact, selection: $selection)
                 .paperBehindTabs()
                 .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 420)
@@ -19,6 +20,7 @@ struct LibraryView: View {
             ReadingColumn(connection: connection, selection: selection)
         }
         .navigationSplitViewStyle(.balanced)
+        .leavesForNotes($columns)
         .task { if list.onlyToday, !list.loaded { await connection.refreshToday() } }
         .reads(list.onlyToday ? nil : list, of: connection)
         // Back from an article on a phone, or on to another one.
@@ -29,6 +31,20 @@ struct LibraryView: View {
                 // Yesterday's brief must not stay under the title of today either.
                 if list.onlyToday, list.isYesterday() { await connection.refreshToday() }
             }
+        }
+    }
+}
+
+/// The list gives its room to the notes where the text would get too narrow, and comes back after them.
+private struct ListLeaving: ViewModifier {
+    @Binding var columns: NavigationSplitViewVisibility
+    @State private var before: NavigationSplitViewVisibility?
+    @Environment(Place.self) private var place
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    func body(content: Content) -> some View {
+        content.onChange(of: place.notesBeside && !place.wide) {
+            if $1 { (before, columns) = (columns, .detailOnly) } else if let kept = before { withAnimation(still ? nil : .default) { (columns, before) = (kept, nil) } }
         }
     }
 }
@@ -239,6 +255,8 @@ struct ShelfListing: View {
 }
 
 extension View {
+    func leavesForNotes(_ columns: Binding<NavigationSplitViewVisibility>) -> some View { modifier(ListLeaving(columns: columns)) }
+
     func reads(_ list: ShelfList?, of connection: Connection) -> some View { modifier(ListReading(connection: connection, list: list)) }
 
     /// On iPad the tabs sit above both columns, where the system would show its own white or black.
@@ -284,9 +302,13 @@ struct ItemRow: View {
     let item: ShelfItem
     let style: Style
     let selected: Bool
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        // Large words need the whole width.
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+        layout {
             if style == .today { CategoryTag(name: item.categoryTitle) }
             VStack(alignment: .leading, spacing: 5) {
                 Text(verbatim: item.title).font(.rowTitle).fontWeight(selected ? .bold : nil)

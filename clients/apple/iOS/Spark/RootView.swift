@@ -36,6 +36,7 @@ struct RootView: View {
         }
         .background(Color.tone(.paper))
         .onGeometryChange(for: Bool.self) { $0.size.width >= Place.threeColumns } action: { place.wide = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= Place.notesColumn } action: { place.roomy = $0 }
         .onChange(of: phase) {
             // Access may have ended while the app was away.
             if phase == .active { Task { await session.recheck() } }
@@ -69,12 +70,11 @@ struct WelcomeView: View {
                     HStack(spacing: 10) { ProgressView(); Text("正在连接上次的服务…") }.foregroundStyle(Color.tone(.muted))
                 } else if let problem = session.restoreProblem {
                     Note(text: problem, action: ("重新连接", session.restore))
-                    Button("放弃这个连接", role: .destructive) { Task { await session.disconnect() } }
-                        .foregroundStyle(Color.tone(.warm)).frame(minHeight: 44)
+                    Button("放弃这个连接", role: .destructive) { Task { await session.disconnect() } }.buttonStyle(RoomyButton())
                 }
                 Button("扫码连接") { adding = true }.buttonStyle(PrimaryButton())
                 if !inbox.items.isEmpty {
-                    Button("查看这台设备上的待提交内容") { showingInbox = true }.foregroundStyle(Color.tone(.accent)).frame(minHeight: 44)
+                    Button("查看这台设备上的待提交内容") { showingInbox = true }.buttonStyle(RoomyButton())
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     step(1, "在 Mac 版打开「成员与设备」，或在网页版打开「我的」里的「配对移动设备」，生成配对码。")

@@ -29,19 +29,22 @@ struct StyleView: View {
                 }
                 .listRowBackground(Color.tone(.paper))
             }
-            Section("字体") {
+            Section {
                 picker("正文", $appearance.style.body)
                 picker("标题", $appearance.style.heading)
                 ForEach(fonts.added) { face in
                     LabeledContent(face.title) {
-                        Button("删除", role: .destructive) { fonts.remove(face) }.frame(minHeight: 44)
+                        Button("删除", role: .destructive) { fonts.remove(face) }.buttonStyle(RoomyButton())
                     }
                 }
-                Button("从「文件」加入字体") { importing = true }
+                Button("从「文件」加入字体") { importing = true }.tint(Color.tone(.accent))
                 if let problem = fonts.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
+            } header: {
+                FormWords("字体")
             }
+            .tint(Color.tone(.muted))
             .listRowBackground(Color.tone(.soft))
-            Section("排版") {
+            Section {
                 slider("字号", $appearance.style.size, ReadingStyle.sizes, step: 1) { "\(Int($0)) 点" }
                 slider("行距", $appearance.style.line, ReadingStyle.lines, step: 0.05) { $0.formatted(.number.precision(.fractionLength(2))) }
                 slider("页边距", $appearance.style.margin, ReadingStyle.margins, step: 1) { "\(Int($0)) 点" }
@@ -50,24 +53,31 @@ struct StyleView: View {
                 levels("段落间距", $appearance.style.gaps)
                 Toggle("两端对齐", isOn: $appearance.style.justified).tint(Color.tone(.control))
                 Toggle("标题用主题色", isOn: $appearance.style.tinted).tint(Color.tone(.control))
+            } header: {
+                FormWords("排版")
             }
+            .tint(Color.tone(.muted))
             .listRowBackground(Color.tone(.soft))
-            Section("颜色") {
+            Section {
                 Picker("主题", selection: $appearance.palette) {
                     ForEach(Palette.allCases) { Text($0.title).tag($0) }
                 }
                 Picker("文章底色", selection: $appearance.style.sheet) {
                     ForEach(ReadingStyle.Sheet.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
+            } header: {
+                FormWords("颜色")
             }
+            .tint(Color.tone(.muted))
             .listRowBackground(Color.tone(.soft))
             Section {
                 Button("恢复默认版式") { appearance.style = ReadingStyle() }
             } footer: {
-                Text("版式只存在这台设备上。文字大小还会跟随系统设置。")
+                FormWords("版式只存在这台设备上。文字大小还会跟随系统设置。")
             }
             .listRowBackground(Color.tone(.soft))
         }
+        .labeledContentStyle(QuietContent())
         .scrollContentBackground(.hidden)
         .background(Color.tone(.paper))
         .navigationTitle("阅读与外观")
@@ -83,8 +93,8 @@ struct StyleView: View {
             if !fonts.faces.contains(where: { $0.id == choice.wrappedValue }) { Text("缺少的字体").tag(choice.wrappedValue) }
         } label: {
             Text(title)
-            if fonts.loading.contains(choice.wrappedValue) { Text("正在下载…") }
-            else if !fonts.has(choice.wrappedValue) { Text("这台设备上没有，先用系统字体显示") }
+            if fonts.loading.contains(choice.wrappedValue) { FormWords("正在下载…") }
+            else if !fonts.has(choice.wrappedValue) { FormWords("这台设备上没有，先用系统字体显示") }
         }
     }
 

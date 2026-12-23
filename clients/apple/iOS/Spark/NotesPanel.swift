@@ -71,11 +71,11 @@ struct NotesPanel: View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 6) {
                 if let quote {
-                    Text(verbatim: quote).lineLimit(4).foregroundStyle(Color.tone(.muted))
+                    Text(simplified: quote).lineLimit(4).foregroundStyle(Color.tone(.muted))
                         .padding(.leading, 10)
                         .overlay(alignment: .leading) { Color.tone(.mark).frame(width: 3) }
                 }
-                if !note.isEmpty { Text(verbatim: note).foregroundStyle(Color.tone(.ink)) }
+                if !note.isEmpty { Text(simplified: note).foregroundStyle(Color.tone(.ink)) }
                 if let lost { Text(lost).font(.meta).foregroundStyle(Color.tone(.warm)) }
             }
             .multilineTextAlignment(.leading)
@@ -98,7 +98,7 @@ struct NoteEditor: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 if let quote = page.spots[id]?.quote ?? highlight?.quote {
-                    ScrollView { Text(verbatim: quote).foregroundStyle(Color.tone(.muted)).frame(maxWidth: .infinity, alignment: .leading) }
+                    ScrollView { Text(simplified: quote).foregroundStyle(Color.tone(.muted)).frame(maxWidth: .infinity, alignment: .leading) }
                         .frame(maxHeight: 110).fixedSize(horizontal: false, vertical: true)
                 }
                 TextEditor(text: $text)

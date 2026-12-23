@@ -21,20 +21,21 @@ struct ReaderView: View {
     @Environment(\.colorScheme) private var system
     /// Percent, because the metric rounds to parts of a point.
     @ScaledMetric(relativeTo: .body) private var percent = 100.0
+    @Environment(\.legibilityWeight) private var weight
 
     /// Whether the notes stand beside the text.
-    private var wide: Bool { place.wide }
+    private var wide: Bool { place.roomy }
 
     private var look: Look {
         let style = appearance.style
         return Look(style: style, size: style.size * percent / 100, dark: style.sheet.scheme(system) == .dark,
-                    palette: appearance.palette, fonts: FontShelf.shared.version)
+                    palette: appearance.palette, fonts: FontShelf.shared.version, bold: weight == .bold)
     }
 
     private var paper: Color { appearance.style.sheet.color ?? Color.tone(.paper) }
 
     var body: some View {
-        content
+        textAndNotes
             .environment(\.look, look)
             .environment(\.colorScheme, appearance.style.sheet.scheme(system))
             .environment(marking)
@@ -43,10 +44,6 @@ struct ReaderView: View {
             .toolbarBackground(paper, for: .navigationBar)
             .toolbarColorScheme(appearance.style.sheet == .theme ? nil : appearance.style.sheet.scheme(system), for: .navigationBar)
             .toolbar { tools }
-            .inspector(isPresented: Binding(get: { panel && wide }, set: { if wide { panel = $0 } })) {
-                NotesPanel(page: page) {}.environment(marking).inspectorColumnWidth(min: 300, ideal: 340, max: 390)
-            }
-            // The inspector stands in a container of its own, which also leaves room for a keyboard.
             .background { paper.ignoresSafeArea() }
             .paperBehindTabs(paper)
             .sheet(isPresented: Binding(get: { panel && !wide }, set: { if !wide { panel = $0 } })) {
@@ -81,6 +78,19 @@ struct ReaderView: View {
             .onChange(of: phase) {
                 if phase == .active { Task { await page.open() } }
             }
+    }
+
+    /// Not the system's inspector, which stays on the screen when the window turns under it.
+    private var textAndNotes: some View {
+        HStack(spacing: 0) {
+            content.frame(maxWidth: .infinity)
+                // Beside the notes the bar would show the text below it as a pale strip.
+                .mask { Rectangle().ignoresSafeArea(edges: panel && wide ? [.bottom, .horizontal] : .all) }
+            if panel, wide {
+                Color.tone(.rule).frame(width: 1).ignoresSafeArea()
+                NotesPanel(page: page) {}.frame(width: 340)
+            }
+        }
     }
 
     @ViewBuilder private var content: some View {

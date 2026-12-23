@@ -7,7 +7,8 @@ struct ShelfView: View {
     let connection: Connection
     @Environment(Place.self) private var place
     @Environment(\.horizontalSizeClass) private var width
-    @State private var columns = NavigationSplitViewVisibility.automatic
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var columns = NavigationSplitViewVisibility.doubleColumn
 
     var body: some View {
         @Bindable var place = place
@@ -30,22 +31,27 @@ struct ShelfView: View {
         .reads(place.base == nil && width == .compact ? nil : list, of: connection)
         .task { if connection.facets.value == nil { await connection.facets.load() } }
         // The system's own choice hides the overview where all three fit, and the list as well where they do not.
-        .onChange(of: place.wide, initial: true) { columns = place.wide && !place.notesBeside ? .all : .doubleColumn }
-        .onChange(of: place.notesBeside) {
-            if place.tab == .shelf, place.wide { withAnimation { columns = place.notesBeside ? .doubleColumn : .all } }
+        .task(id: place.wide) {
+            columns = fitting
+            // The system drops what is set while the window turns, and hides the list by itself.
+            if (try? await Task.sleep(for: .milliseconds(600))) != nil { columns = fitting }
         }
+        .onChange(of: place.notesBeside) { if place.tab == .shelf { withAnimation(still ? nil : .default) { columns = fitting } } }
         .onChange(of: place.shelf) {
             // Beside the list the search keeps the keyboard, which would cover the article.
-            if $1 != nil, width != .compact {
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-            }
+            guard $1 != nil, width != .compact else { return }
+            for case let scene as UIWindowScene in UIApplication.shared.connectedScenes { scene.keyWindow?.endEditing(true) }
         }
         .onChange(of: place.base) {
             // Every part of the shelf keeps its own search words.
             (place.shelf, place.search) = (nil, connection.list(place.base ?? ShelfFilter()).query)
             // There the overview lies over the list, so it leaves once something is chosen.
-            if !place.wide, width != .compact { withAnimation { columns = .doubleColumn } }
+            if !place.wide, width != .compact { withAnimation(still ? nil : .default) { columns = .doubleColumn } }
         }
+    }
+
+    private var fitting: NavigationSplitViewVisibility {
+        place.wide ? (place.notesBeside ? .doubleColumn : .all) : place.notesBeside ? .detailOnly : .doubleColumn
     }
 
     private var overview: some View {

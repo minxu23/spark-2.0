@@ -167,6 +167,9 @@ public struct TextMap: Sendable, Equatable {
         return NSRange(location: places[range.lowerBound], length: places[range.upperBound] - places[range.lowerBound])
     }
 
+    /// All characters of the text.
+    public var all: Range<Int> { 0..<places.count - 1 }
+
     /// Touching a formula takes all of it.
     public func text(_ range: NSRange) -> Range<Int>? {
         guard range.location != NSNotFound, range.length > 0, range.location + range.length <= places.last! else { return nil }

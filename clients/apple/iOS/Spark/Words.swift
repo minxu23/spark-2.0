@@ -11,6 +11,8 @@ struct Look: Equatable {
     var palette = Palette.cloud
     /// Moves on when a font arrives or leaves.
     var fonts = 0
+    /// Bold text in the settings of the system.
+    var bold = false
 
     func color(_ tone: Tone) -> UIColor { tone.color(palette, dark: dark) }
 }
@@ -99,7 +101,7 @@ struct Drawing: Equatable {
     }
 
     private var isHeading: Bool { if case .heading = role { true } else { false } }
-    private var weight: UIFont.Weight { isHeading || role == .cell(first: true) ? .semibold : .regular }
+    private var weight: UIFont.Weight { isHeading || role == .cell(first: true) ? (look.bold ? .bold : .semibold) : look.bold ? .semibold : .regular }
 
     var font: UIFont {
         FontShelf.shared.font(isHeading ? look.style.heading : look.style.body, size: look.size * Self.scale(role, look), weight: weight)
@@ -127,11 +129,15 @@ struct Drawing: Equatable {
         paragraph.alignment = look.style.justified && !isHeading ? .justified : .natural
         paragraph.lineBreakStrategy = isHeading ? .pushOut : .standard
         let color = look.color(isHeading && look.style.tinted ? .accent : tone)
+        // Many Chinese fonts have one weight only.
+        let face = isHeading ? look.style.heading : look.style.body
+        let thin = look.bold && face != ReadingStyle.systemFont && base == FontShelf.shared.font(face, size: base.pointSize, weight: .regular)
         for run in text.runs {
             let words = String(text[run.range].characters), intent = run.inlinePresentationIntent ?? []
             var style: [NSAttributedString.Key: Any] = [.font: base, .foregroundColor: color, .paragraphStyle: paragraph,
                                                       // The text view does not take the language from SwiftUI.
                                                       .languageIdentifier: "zh-Hans"]
+            if thin { style[.strokeWidth] = -2 }
             if run[FormulaAttribute.self] != nil, let formula = formulas.first(where: { $0.tex == words }) {
                 let picture = NSTextAttachment(image: formula.image)
                 picture.bounds = CGRect(origin: CGPoint(x: 0, y: -formula.depth), size: formula.image.size)
@@ -145,8 +151,7 @@ struct Drawing: Equatable {
             if intent.contains(.stronglyEmphasized) {
                 let bold = FontShelf.shared.font(isHeading ? look.style.heading : look.style.body, size: base.pointSize, weight: .bold)
                 style[.font] = bold
-                // Many Chinese fonts have one weight only.
-                if bold == base { style[.strokeWidth] = -3 }
+                if bold == base { style[.strokeWidth] = look.bold ? -5 : -3 }
             }
             if intent.contains(.emphasized) { style[.obliqueness] = 0.16 }
             if intent.contains(.strikethrough) { style[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
@@ -274,6 +279,15 @@ private struct MarkableText: UIViewRepresentable {
         view.attributedText = text
         view.tintColor = drawing.look.color(.accent)
         if case .heading = drawing.role { view.accessibilityTraits.insert(.header) }
+        // Selecting words is hard without seeing them, so VoiceOver can mark all of this text at once.
+        let whole = map.all
+        view.accessibilityCustomActions = whole.isEmpty ? nil : [("划线整段", false), ("给整段写笔记", true)].map { title, note in
+            UIAccessibilityCustomAction(name: title) { [weak coordinator] _ in
+                coordinator?.mark(whole, note)
+                return true
+            }
+        }
+        view.accessibilityHint = drawing.marks.isEmpty ? nil : drawing.marks.contains(where: \.noted) ? "有笔记" : "有划线"
         view.invalidateIntrinsicContentSize()
     }
 

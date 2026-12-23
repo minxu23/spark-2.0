@@ -77,7 +77,7 @@ struct TasksView: View {
             HStack(spacing: 24) {
                 ForEach(actions, id: \.self) { action in
                     Button(action.title) { if action == .cancel { cancelling = task } else { act(action, task) } }
-                        .buttonStyle(.plain).foregroundStyle(Color.tone(.accent)).frame(minWidth: 44, minHeight: 44)
+                        .buttonStyle(RoomyButton())
                         .accessibilityLabel(action.title + "，" + task.name)
                 }
                 if acting == task.id { ProgressView() }

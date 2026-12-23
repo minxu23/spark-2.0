@@ -63,14 +63,19 @@ struct TodaySections: View {
 struct SectionTitle: View {
     let title: String
     let detail: String
+    @Environment(\.dynamicTypeSize) private var textSize
 
     init(_ title: String, detail: String = "") { (self.title, self.detail) = (title, detail) }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.headline).foregroundStyle(Color.tone(.ink))
-            Spacer()
-            Text(detail).font(.meta).foregroundStyle(Color.tone(.muted))
+        let name = Text(title).font(.headline).foregroundStyle(Color.tone(.ink))
+        let more = Text(detail).font(.meta).foregroundStyle(Color.tone(.muted))
+        Group {
+            if textSize.isAccessibilitySize, !detail.isEmpty {
+                VStack(alignment: .leading) { name; more }
+            } else {
+                HStack(alignment: .firstTextBaseline) { name; Spacer(); more }
+            }
         }
         .textCase(nil)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
@@ -86,19 +91,24 @@ struct Chips<Value: Hashable>: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 18) {
+            HStack(spacing: 6) {
                 ForEach(choices, id: \.value) { choice in
                     let on = chosen.contains(choice.value)
-                    Button(choice.title) { choose(choice.value) }
-                        // A row with several buttons would otherwise answer to every tap at once.
-                        .buttonStyle(.plain)
-                        .font(.callout.weight(on ? .semibold : .regular))
-                        .foregroundStyle(Color.tone(on ? .accent : .ink))
-                        .frame(minWidth: 32, minHeight: 44)
-                        .overlay(alignment: .bottom) { if on { Color.tone(.signal).frame(height: 2).padding(.bottom, 5) } }
-                        .accessibilityAddTraits(on ? .isSelected : [])
+                    Button { choose(choice.value) } label: {
+                        // Inside the button, so that a finger may land beside the word.
+                        Text(choice.title)
+                            .font(.callout.weight(on ? .semibold : .regular))
+                            .foregroundStyle(Color.tone(on ? .accent : .ink))
+                            .frame(minWidth: 32, minHeight: 44)
+                            .overlay(alignment: .bottom) { if on { Color.tone(.signal).frame(height: 2).padding(.bottom, 5) } }
+                            .padding(.horizontal, 6).contentShape(.rect)
+                    }
+                    // A row with several buttons would otherwise answer to every tap at once.
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
+            .padding(.leading, -6)
         }
         .scrollIndicators(.hidden)
     }

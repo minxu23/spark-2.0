@@ -28,6 +28,8 @@ struct BlockView: View {
         case .item(let text, let marker, let depth):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(verbatim: marker).font(.system(size: size)).foregroundStyle(Color.tone(.muted)).monospacedDigit()
+                    // A dot says nothing, a number does.
+                    .accessibilityHidden(marker == "•")
                 words(text)
             }
             .padding(.leading, Double(depth) * size * 1.2).padding(.bottom, gap * 0.6)
@@ -133,8 +135,11 @@ private struct PictureView: View {
         Group {
             if let address = ArticleBlock.webAddress(source) {
                 // Loading it here would tell another site what is being read.
-                Link("图片：\(alt.isEmpty ? address.host() ?? "外部图片" : alt)（在浏览器打开）", destination: address)
-                    .font(.callout).frame(minHeight: 44)
+                Link(destination: address) {
+                    Text("图片：\(alt.isEmpty ? address.host() ?? "外部图片" : alt)（在浏览器打开）").multilineTextAlignment(.leading)
+                        .frame(minHeight: 44).contentShape(.rect)
+                }
+                .font(.callout)
             } else if let picture {
                 Button { if let name = ArticleBlock.attachment(source) { marking.file = .init(name: name) } } label: {
                     Image(uiImage: picture).resizable().scaledToFit()

@@ -25,12 +25,14 @@ struct MineView: View {
                     }
                     .listRowBackground(Color.tone(.soft))
                 }
-                Section("已连接的服务") {
+                Section {
                     LabeledContent("服务", value: connection.service.title)
                     LabeledContent("地址", value: connection.route.addresses.first?.host() ?? "")
                     LabeledContent("工作空间", value: String(connection.info.workspace.prefix(8)))
                     LabeledContent("身份", value: connection.info.parsedRole?.title ?? connection.info.role)
                     LabeledContent("授权到期", value: expiry)
+                } header: {
+                    FormWords("已连接的服务")
                 }
                 .listRowBackground(Color.tone(.soft))
                 Section {
@@ -55,16 +57,16 @@ struct MineView: View {
                     Button("删除这台设备上的笔记和进度", role: .destructive) { erasing = true }
                         .disabled(connection.store.isEmpty && connection.store.problem == nil)
                 } header: {
-                    Text("笔记与进度")
+                    FormWords("笔记与进度")
                 } footer: {
-                    Text("划线、笔记、星标、已读和读到的位置只存在这台设备上，还不会同步。断开连接后仍会保留，重新连接同一个账号就能看到。")
+                    FormWords("划线、笔记、星标、已读和读到的位置只存在这台设备上，还不会同步。断开连接后仍会保留，重新连接同一个账号就能看到。")
                 }
                 .listRowBackground(Color.tone(.soft))
                 if let expiry = Installation.expiry {
                     Section {
                         LabeledContent("这个版本可用到", value: expiry.formatted(date: .long, time: .shortened))
                     } footer: {
-                        Text("到期前接上 Mac 重新安装，直接覆盖，不要先删除 App。")
+                        FormWords("到期前接上 Mac 重新安装，直接覆盖，不要先删除 App。")
                     }
                     .listRowBackground(Color.tone(.soft))
                 }
@@ -72,18 +74,19 @@ struct MineView: View {
                     Toggle("在这台设备上保持连接", isOn: Binding(get: { session.remembers }, set: session.setRemember))
                         .tint(Color.tone(.control))
                 } footer: {
-                    Text("打开后，凭据存入这台设备的钥匙串，不会同步到 iCloud。文章不会保存在手机上，只有你自己文章里划线的那几句会存下来。")
+                    FormWords("打开后，凭据存入这台设备的钥匙串，不会同步到 iCloud。文章不会保存在手机上，只有你自己文章里划线的那几句会存下来。")
                 }
                 .listRowBackground(Color.tone(.soft))
                 Section {
                     Button("连接其他服务") { adding = true }
                     Button("断开连接", role: .destructive) { leaving = true }
                 } footer: {
-                    Text("除了你确认提交的内容和任务操作，这个版本不会改动服务上的资料。版本 \(version)")
+                    FormWords("除了你确认提交的内容和任务操作，这个版本不会改动服务上的资料。版本 \(version)")
                 }
                 .listRowBackground(Color.tone(.soft))
                 Section { NavigationLink("开源许可") { LicensesView() } }.listRowBackground(Color.tone(.soft))
             }
+            .labeledContentStyle(QuietContent())
             .scrollContentBackground(.hidden)
             .background(Color.tone(.paper))
             .navigationTitle("我的")

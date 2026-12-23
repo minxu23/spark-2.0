@@ -24,7 +24,7 @@ struct AddServiceView: View {
                         }
                         .frame(minHeight: 44)
                     }
-                    Button("手动填写地址和配对码") { manual = true }.frame(minHeight: 44)
+                    Button("手动填写地址和配对码") { manual = true }.buttonStyle(RoomyButton())
                 }
                 .frame(maxWidth: 520, alignment: .leading)
                 .padding(21)
@@ -100,7 +100,7 @@ private struct ManualEntryView: View {
                     // A Chinese keyboard would take the letters for pinyin.
                     .keyboardType(.asciiCapable)
             } footer: {
-                Text("只适用于有公开证书的服务。电脑上的 Spark Team 使用自己的证书，手动填写时无法核对，请扫码或粘贴配对信息。")
+                FormWords("只适用于有公开证书的服务。电脑上的 Spark Team 使用自己的证书，手动填写时无法核对，请扫码或粘贴配对信息。")
             }
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()

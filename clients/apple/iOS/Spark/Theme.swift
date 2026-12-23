@@ -76,6 +76,35 @@ struct PrimaryButton: ButtonStyle {
     }
 }
 
+/// Words that answer a tap all around them. A frame outside a button only moves its neighbours away.
+struct RoomyButton: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(.rect)
+            .foregroundStyle(Color.tone(configuration.role == .destructive ? .warm : .accent))
+            .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
+    }
+}
+
+/// The system's own grey is too weak on the colours of Spark.
+struct QuietContent: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        LabeledContent { configuration.content.foregroundStyle(Color.tone(.muted)) } label: { configuration.label }
+            .labeledContentStyle(.automatic)
+    }
+}
+
+/// The words above or below a part of a form.
+struct FormWords: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View { Text(simplified: text).foregroundStyle(Color.tone(.muted)) }
+}
+
 /// A short message with what to do next.
 struct Note: View {
     let text: String
@@ -85,7 +114,7 @@ struct Note: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(simplified: text).fixedSize(horizontal: false, vertical: true)
             if let action {
-                Button(action.title, action: action.run).foregroundStyle(Color.tone(.accent)).fontWeight(.medium).frame(minHeight: 44)
+                Button(action.title, action: action.run).buttonStyle(RoomyButton()).fontWeight(.medium)
             }
         }
         .font(.callout)

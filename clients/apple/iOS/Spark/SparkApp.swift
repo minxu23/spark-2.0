@@ -41,11 +41,15 @@ import SwiftUI
     var searching = false
     /// Room for three columns: the overview, the list and an article, or the list, an article and its notes.
     var wide = false
-    /// The notes stand beside an article, which takes the room of the overview.
+    /// Room for an article and its notes, when the list leaves.
+    var roomy = false
+    /// The notes stand beside an article, which takes the room of the overview, or of the list as well.
     var notesBeside = false
 
     /// The narrowest window with that room.
     nonisolated static let threeColumns = 1100.0
+    /// The narrowest window that leaves about 600 points for the text beside the notes.
+    nonisolated static let notesColumn = 940.0
 
     func reset() {
         (tab, today, shelf, search, searching) = (.today, nil, nil, "", false)

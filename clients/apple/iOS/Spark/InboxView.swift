@@ -148,7 +148,7 @@ private struct SubmitView: View {
             if let address = item.address { Text(verbatim: address).font(.meta).foregroundStyle(Color.tone(.muted)).textSelection(.enabled) }
             if hadText { TextField("内容", text: $text, axis: .vertical).lineLimit(1...14).disabled(fixed) }
             ForEach(item.files, id: \.name) { file in
-                LabeledContent(file.name) { Text(Int64(file.size), format: .byteCount(style: .file)) }
+                LabeledContent(file.name) { Text(Int64(file.size), format: .byteCount(style: .file)).foregroundStyle(Color.tone(.muted)) }
             }
             if !fixed || !remark.isEmpty { TextField("备注（可选）", text: $remark, axis: .vertical).lineLimit(1...8).disabled(fixed) }
         }
@@ -166,7 +166,7 @@ private struct SubmitView: View {
             Section {
                 Button("核对") { send() }.disabled(busy || !inbox.belongs(item, to: connection))
             } footer: {
-                Text(busy ? "" : inbox.belongs(item, to: connection) ? "上次没有收到 \(service) 的答复。核对会重发同一个请求，已经提交过的不会再提交一次。"
+                FormWords(busy ? "" : inbox.belongs(item, to: connection) ? "上次没有收到 \(service) 的答复。核对会重发同一个请求，已经提交过的不会再提交一次。"
                      : "这一项是用另一个账号提交的，请连接原来的账号后再核对。")
             }
         } else {
@@ -196,7 +196,7 @@ private struct SubmitView: View {
                     Button("只存在这台设备") { keep(); inbox.edit(id) { $0.staysHere = true }; dismiss() }
                 }
             } footer: {
-                Text(connection.canWrite ? (episode ? "" : "会新建一篇只有你能看的资料。" + (item.address != nil && item.text.isEmpty ? "只存链接，不抓取正文。" : ""))
+                FormWords(connection.canWrite ? (episode ? "" : "会新建一篇只有你能看的资料。" + (item.address != nil && item.text.isEmpty ? "只存链接，不抓取正文。" : ""))
                      : "当前身份不能提交资料。")
             }
         }
@@ -243,14 +243,14 @@ struct AddView: View {
                 Section {
                     TextField("写一条随手记，或贴一个链接", text: $words, axis: .vertical).lineLimit(5...16)
                 } footer: {
-                    Text(address == nil ? "没写完也会留在这里。" : "会作为链接收录。")
+                    FormWords(address == nil ? "没写完也会留在这里。" : "会作为链接收录。")
                 }
                 .listRowBackground(Color.tone(.soft))
                 Section {
                     ForEach(files, id: \.self) { Text(verbatim: $0.lastPathComponent) }.onDelete { files.remove(atOffsets: $0) }
                     Button("选择文件") { picking = true }
                 } footer: {
-                    Text("文件合计不超过 10 MB，点「存下」后才会留在这里。")
+                    FormWords("文件合计不超过 10 MB，点「存下」后才会留在这里。")
                 }
                 .listRowBackground(Color.tone(.soft))
                 if let problem = problem ?? inbox.problem { Section { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }.listRowBackground(Color.tone(.soft)) }
