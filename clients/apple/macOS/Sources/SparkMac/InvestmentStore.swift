@@ -758,6 +758,9 @@ extension InvestmentProject {
     /// Said in place of what rests on a material that can't be read. Someone who doesn't see every material can't tell which it is.
     var gone: String { told?.fulfilled == nil ? "材料已撤回" : "材料已撤回，或你无权查看" }
 
+    /// Said in place of a figure that rests on a material this person may not see.
+    static let withheld = "依据的材料你无权查看"
+
     func isHidden(_ key: String, on day: String) -> Bool { mark.hidden[key].map { $0 > day } ?? false }
 
     /// One line for the review block on the Today page, most urgent first.

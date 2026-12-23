@@ -391,7 +391,7 @@ private struct InvestmentSnapshotSheet: View {
                         change(item, project)
                     }
                     ForEach(records.filter { $0.type == "observation" }) { item in
-                        Text(project.label(item) + "　" + (project.isLocked(item) ? project.gone : InvestmentLabel.figure(item, metric: project.record("metric", item.text("metric")))))
+                        Text(project.label(item) + "　" + (project.isLocked(item) ? InvestmentProject.withheld : InvestmentLabel.figure(item, metric: project.record("metric", item.text("metric")))))
                         change(item, project)
                     }
                     if records.isEmpty { Text("当时没有其他记录").foregroundStyle(Theme.muted) }
@@ -690,7 +690,8 @@ private struct InvestmentWithdrawForm: View {
         let reports = project.current("report").filter { $0.text("material") == material.id || $0.data?.strings("materials").contains(material.id) == true }.count
         InvestmentFrame("撤回材料？", error: error) {
             Text(material.title).font(.headline)
-            Text("会删除项目里冻结的正文，并锁定 \(evidence) 条证据和 \(reports) 份引用它的报告。只以它为依据的数值不再参与计算。")
+            Text("会删除项目里冻结的正文。\(evidence) 条证据的引文和 \(reports) 份引用它的报告不能再打开。")
+            Text("引用的数值会保留，照常参与计算和导出，出处注明「原文已撤回」。其中 \(project.resting(on: material.id)) 个没有其他可打开的出处。")
             Text("判断、理由和决策会保留。原文不受影响。").foregroundStyle(Theme.muted)
             Text("已经导出的文件和以前的备份无法收回。撤回后不能恢复，需要时可以重新放入。").foregroundStyle(Theme.gold)
         } actions: {

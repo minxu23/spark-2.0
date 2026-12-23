@@ -141,7 +141,7 @@ globalThis.createInvestmentAnalysis = page => {
     const [code, key = ""] = text.split(":"), name = key && inputName(key, method);
     return {
       missing: `缺少${name}，没有当作零。`, undisclosed: `${name}引用的数值未披露。`, incomparable: `${name}引用的数值不可比。`, absent: `${name}引用的数值缺失。`,
-      unconfirmed: `${name}引用的数值还没有确认。`, withdrawn: `${name}引用的材料已撤回，或你无权查看。`, irr_none: "现金流没有由负转正或由正转负，算不出内部收益率。",
+      unconfirmed: `${name}引用的数值还没有确认。`, withdrawn: `${name}依据的材料已撤回，或你无权查看。`, irr_none: "现金流没有由负转正或由正转负，算不出内部收益率。",
       irr_range: "内部收益率不在 −90% 到 1000% 之间，没有给出。", irr_multiple: "现金流不止一次变号，有多个内部收益率，不能只看其中一个。",
       not_recovered: `${key === "payback" ? "" : "折现后"}在预测期内没有收回投入。`, growth_too_high: "永续增长率不低于折现率，终值没有意义。",
       terminal_not_positive: "末年数值不是正数，不能用来推算终值。", base_not_positive: "基数不是正数，这种倍数不适用。",

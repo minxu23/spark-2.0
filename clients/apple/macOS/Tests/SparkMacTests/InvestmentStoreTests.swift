@@ -184,7 +184,7 @@ struct InvestmentStoreTests {
         #expect(other.entry(id)?.project.record("thesis", "t1")?.text("reason") == "先改")
     }
 
-    @Test func withdrawingLocksTheFiguresItBacked() async throws {
+    @Test func withdrawingKeepsTheFiguresItBacked() async throws {
         let f = try await fixture()
         defer { f.close() }
         let id = try await project(f.store)
@@ -196,10 +196,12 @@ struct InvestmentStoreTests {
             .init("link", "l1", ["evidence": "e1", "target": ["type": "observation", "id": "q3"], "relation": "supports"])
         ], material: .init(kind: "manual", resource: "", title: "摘录", text: text), materialID: "m1")
         #expect(f.store.entry(id)?.project.openSignals.first?.text("result") == "triggered")
+        #expect(f.store.entry(id)?.project.resting(on: "m1") == 1)
         try await f.store.withdraw(id, "m1")
         let project = try #require(f.store.entry(id)?.project)
-        #expect(project.record("observation", "q3").map(project.isLocked) == true)
-        #expect(project.openSignals.first?.text("result") == "unverified")
+        #expect(project.record("observation", "q3").map(project.isLocked) == false)
+        #expect(project.openSignals.first?.text("result") == "triggered")
+        #expect(project.materials["m1"]?.title == "摘录" && !project.isReadable("m1"))
         #expect(project.record("evidence", "e1").flatMap { f.store.quote(id, $0) } == nil)
         #expect(project.record("thesis", "t1") != nil)
     }

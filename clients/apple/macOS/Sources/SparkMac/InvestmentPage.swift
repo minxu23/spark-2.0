@@ -455,7 +455,11 @@ struct InvestmentSourceLink: View {
         let material = context.project.materials[evidence.text("material")]
         if let material, context.project.isReadable(material.id) {
             Button(material.title) { context.present(.quote(evidence)) }.buttonStyle(.link).foregroundStyle(Theme.accent).lineLimit(1).help("查看放入时的原文")
-        } else { Text(material == nil ? InvestmentLabel.unseen : "材料已撤回").foregroundStyle(Theme.muted) }
+        } else if let material {
+            // A figure keeps its source, also when the text is gone.
+            Text(material.title + "（原文已撤回）").foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
+                .help([material.title, material.published, material.origin].filter { !$0.isEmpty }.joined(separator: "\n"))
+        } else { Text(InvestmentLabel.unseen).foregroundStyle(Theme.muted) }
     }
 }
 
@@ -517,7 +521,7 @@ struct InvestmentBrief {
         add("数值", latest.filter { $0.type == "observation" && $0.data != nil }.map { item in
             let metric = project.record("metric", item.text("metric"))
             let before = project.versions("observation", item.id).last { $0.seq <= project.mark.confirmed }
-            let now = project.isLocked(item) ? project.gone : InvestmentLabel.figure(item, metric: metric)
+            let now = project.isLocked(item) ? InvestmentProject.withheld : InvestmentLabel.figure(item, metric: metric)
             let head = project.label(item) + "　" + InvestmentLabel.value("kind", item.text("kind")) + "　"
             guard let before, before.data != nil, !project.isLocked(item) else { return "新增：" + head + now }
             let old = InvestmentLabel.figure(before, metric: metric)
@@ -843,7 +847,7 @@ private struct InvestmentFigureRow: View {
                      observation.data?["correction"] == nil ? nil : "已更正"].compactMap { $0 }
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(InvestmentLabel.period(observation.data?["period"])).frame(width: 130, alignment: .leading)
-            Text(locked ? context.project.gone : InvestmentLabel.figure(observation, metric: metric)).monospacedDigit().fontWeight(.medium)
+            Text(locked ? InvestmentProject.withheld : InvestmentLabel.figure(observation, metric: metric)).monospacedDigit().fontWeight(.medium)
                 .foregroundStyle(locked ? Theme.muted : Theme.ink).frame(minWidth: 90, alignment: .leading)
             Text(notes.joined(separator: " · ")).font(.callout).foregroundStyle(Theme.muted)
             Spacer()

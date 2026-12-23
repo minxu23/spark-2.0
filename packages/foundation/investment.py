@@ -813,11 +813,10 @@ def material_withdraw(c, me, data, now):
 def affected(target, key):
     reports = [item for item in target.current("report") if key in item["data"]["materials"]
                or "material" in item["data"] and key in target.origins(item["data"]["material"])]
-    before = {item["id"] for item in target.current("observation") if target.locked(item)}
     after = target.fork()
     after.materials[key] = dict(after.materials[key], withdrawn=1)
     return dict(evidence=sum(item["data"]["material"] == key for item in target.current("evidence")), reports=len(reports),
-                observations=sum(after.locked(item) and item["id"] not in before for item in after.current("observation")))
+                observations=len(after.unsourced() - target.unsourced()))
 
 
 def context(c, me, data):
@@ -1070,7 +1069,7 @@ def memo_export(c, me, data, now):
 
 
 def without_figures(target, item, locked):
-    """The record without figures that rest only on withdrawn materials. What people wrote stays."""
+    """The record without what a model wrote from withdrawn materials, and without figures this person may not see."""
     kind, value = item["type"], item["data"]
     if not value:
         return value

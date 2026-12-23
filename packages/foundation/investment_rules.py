@@ -504,14 +504,18 @@ class Project:
         return all(map(self.available, self.origins(material)))
 
     def locked(self, observation):
-        """A figure that nothing readable backs now, and that something withdrawn once did.
-        Deleting the link, the evidence or the figure itself doesn't free it. Linking a readable source does."""
-        if ("observation", observation["id"]) in self.veiled:
-            return True
-        if any(self.readable(item["data"]["material"]) for _, item in self.evidence("observation", observation["id"])):
-            return False
-        return any(item["data"] and not self.readable(item["data"]["material"])
-                   for key in self.backed.get(("observation", observation["id"]), ()) for item in self.versions("evidence", key))
+        """A figure that rests on a material this viewer may not see. Withdrawing a material leaves its figures:
+        only its text goes, and the source stays named."""
+        return ("observation", observation["id"]) in self.veiled
+
+    def unsourced(self):
+        """Current figures that have evidence, none of which can be opened any more."""
+        found = set()
+        for item in self.current("observation"):
+            evidence = self.evidence("observation", item["id"])
+            if evidence and not any(self.readable(proof["data"]["material"]) for _, proof in evidence):
+                found.add(item["id"])
+        return found
 
     def unseen(self, viewer):
         """Figures and promises that rest on a material this person may not see. Linking a source of their own doesn't
@@ -1196,7 +1200,7 @@ class Project:
                 if earlier["data"]["standing"] in ("superseded", "withdrawn"):
                     produced.append(self._restate(earlier, "current", now))
                 continue
-            # Losing a source is not a correction by the company.
+            # Losing sight of a figure is not a correction by the company.
             corrected = all(cell["state"] not in ("withdrawn", "restricted") for cell in window) and any(
                 item["data"]["result"] == "triggered" and item["data"]["ruleRev"] == rule_rev
                 and item["data"]["periods"] == periods for item in signals)

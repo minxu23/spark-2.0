@@ -3144,7 +3144,7 @@ test("研究项目：失去参与资格后清除内容", async () => {
   assert.match(app.$("feedback").textContent, /不在这个项目里/);
 });
 
-test("研究项目：材料撤回后，历史和表单都不再显示数值，确认失效的条件有提示", async () => {
+test("研究项目：材料撤回后数值保留并注明出处，无权查看的数值不显示，确认失效的条件有提示", async () => {
   const at = 1797926400, item = (type, id, rev, seq, data) => ({ type, id, rev, at, author: "m1", seq, data });
   const figure = value => ({ metric: "gm", kind: "actual", value, confirmed: true, period: { type: "quarter", year: 2026, n: 3, end: "2026-09-30" } });
   const position = { section: "body", paragraph: 0 };
@@ -3156,23 +3156,37 @@ test("研究项目：材料撤回后，历史和表单都不再显示数值，�
     item("suggestion", "g1", 1, 7, { material: "m1", position, state: "pending", model: "fixture", proposal: { type: "observation", ...figure("38.55"), confirmed: undefined, kind: undefined } }),
     item("condition", "c1", 1, 8, { text: "两家客户完成验收", kind: "count", purpose: "prerequisite", owner: "m1", blocking: true, met: true, metReason: "已核对", rule: { needed: 2 } })
   ];
-  let withdrawn = 0;
+  let withdrawn = 0, restricted = false;
   const app = researchPage(op => op === "investment_get" ? { ...sampleProject(records),
     materials: [{ id: "m1", owner: "m1", title: "公告", kind: "manual", withdrawn, readable: !withdrawn, added: at, model: "none", export: false, published: "", origin: "" }],
-    locked: withdrawn ? ["o1"] : [],
+    locked: restricted ? ["o1"] : [], restricted,
     conditions: { c1: { outcome: "ready", fulfilled: !withdrawn, window: [], subjects: [] } } } : null);
   await app.connect();
   const history = async () => { await app.click("inv-history", ""); return app.$("dialog").textContent; };
   await app.click("view", "research");
   await app.click("inv-open", "p1");
   assert.match(await history(), /38\.77.*38\.66|38\.66.*38\.77/s);
+  const reopen = async () => {
+    app.$("dialog").close();
+    await app.click("inv-list");
+    await app.click("inv-open", "p1");
+    return history();
+  };
   withdrawn = at;
+  let text = await reopen();
+  assert.match(text, /38\.77.*38\.66|38\.66.*38\.77/s);
+  // A figure that a model only proposed was never taken over.
+  assert.doesNotMatch(text, /38\.55/);
   app.$("dialog").close();
-  await app.click("inv-list");
-  await app.click("inv-open", "p1");
-  const text = await history();
+  await app.click("inv-tab", "metrics");
+  assert.match(app.$("main-list").textContent, /38\.66%[^]*公告（原文已撤回）/);
+  assert.equal(app.document.querySelector('[data-action="inv-quote"]'), null);
+  await app.click("inv-edit", "observation:o1");
+  assert.equal(app.document.querySelector('#inv-form [name="value"]').value, "38.66");
+  restricted = true;
+  text = await reopen();
   assert.doesNotMatch(text, /38\.\d/);
-  assert.match(text, /材料已撤回/);
+  assert.match(text, /依据的材料你无权查看/);
   app.$("dialog").close();
   await app.click("inv-tab", "judgement");
   assert.match(app.$("main-list").textContent, /需重新确认/);

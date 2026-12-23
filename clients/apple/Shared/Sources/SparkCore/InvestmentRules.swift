@@ -188,16 +188,18 @@ extension InvestmentProject {
         return countedSubjects(condition, until: confirmed).count >= condition.data?["rule"]?["needed"]?.integer ?? .max
     }
 
-    /// A figure that nothing readable backs now, and that something withdrawn once did, can no longer be shown or used.
-    /// Deleting the link, the evidence or the figure itself doesn't free it. Linking a readable source does.
+    /// A figure that rests on a material this person may not see. Only the service can tell.
+    /// Withdrawing a material leaves its figures: only its text goes, and the source stays named.
     public func isLocked(_ observation: InvestmentRecord) -> Bool {
-        // Linking a source of one's own doesn't show a figure that rests on a restricted material. Only the service can tell.
-        if told?.locked.contains(observation.id) == true { return true }
-        guard let linked = backing[observation.id] else { return false }
-        if evidence(for: "observation", observation.id).contains(where: { isReadable($0.evidence.text("material")) }) { return false }
-        return linked.contains { evidence in
-            versions("evidence", evidence).contains { $0.data != nil && !isReadable($0.text("material")) }
-        }
+        told?.locked.contains(observation.id) == true
+    }
+
+    /// How many current figures have no other source that can still be opened once this material is withdrawn.
+    public func resting(on material: String) -> Int {
+        current("observation").filter { item in
+            let sources = Set(evidence(for: "observation", item.id).map { $0.evidence.text("material") }).filter(isReadable)
+            return !sources.isEmpty && sources.allSatisfy { origins($0).contains(material) }
+        }.count
     }
 
     /// False when any version of a finding rests on something withdrawn. Calling it an inference later doesn't free it.
