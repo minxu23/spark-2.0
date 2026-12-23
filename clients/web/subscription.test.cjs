@@ -3045,7 +3045,7 @@ test("私人阅读里，图片显示在正文原位，关闭后释放", async ()
     body: text, summary: "", marks: [] } : op === "read" ? { id: "d1", rev: 3, body: text, attachments: [{ name: "a%.png", data: "YWJj", sha256: "x" }] } : null;
   await app.connect();
   await app.click("view", "shelf");
-  await app.click(app.document.querySelector(`[data-value="d1"]`).dataset.action, "d1");
+  await app.click("document", "d1");
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(app.$("reader-scroll").querySelectorAll(".reader-text img").length, 1);
   assert.match(app.$("reader-scroll").textContent, /［图片：没有.png］/);
