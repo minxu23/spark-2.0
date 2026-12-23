@@ -604,7 +604,7 @@ class Project:
         return sorted(found - {""})
 
     def sources(self, evidence):
-        """Groups evidence that goes back to the same publication. A group chosen by hand wins."""
+        """Groups evidence that goes back to the same publication. A group chosen by hand adds to the automatic ones."""
         parent = list(range(len(evidence)))
 
         def root(index):
@@ -625,12 +625,11 @@ class Project:
         return list(groups.values())
 
     def _source_keys(self, item):
-        if "origin" in item["data"]:
-            return ["origin:" + item["data"]["origin"]]
+        keys = ["origin:" + item["data"]["origin"]] if "origin" in item["data"] else []
         material = self.materials.get(item["data"]["material"])
         if not material:
-            return ["evidence:" + item["id"]]
-        keys = ["digest:" + material["digest"]]
+            return keys or ["evidence:" + item["id"]]
+        keys.append("digest:" + material["digest"])
         if material["resource"]:
             keys.append("resource:" + material["resource"])
         link = canonical_link(material["origin"])

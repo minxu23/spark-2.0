@@ -1375,6 +1375,190 @@
    ]
   },
   {
+   "name": "手工归为同源时，原来自动归并的证据一起算",
+   "kind": "security",
+   "materials": [
+    {
+     "id": "a1",
+     "text": "公告正文。",
+     "origin": "https://example.com/notice"
+    },
+    {
+     "id": "a2",
+     "text": "公告转载。",
+     "origin": "https://example.com/notice?utm_source=s1"
+    },
+    {
+     "id": "a3",
+     "text": "公告摘要。",
+     "origin": "https://example.org/summary"
+    }
+   ],
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "thesis",
+       "id": "t1",
+       "base": 0,
+       "data": {
+        "statement": "新产线按期投产",
+        "status": "pending",
+        "owner": "m1",
+        "nextReview": "2026-12-28"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "e1",
+       "base": 0,
+       "data": {
+        "material": "a1",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "disclosed"
+       }
+      },
+      {
+       "type": "link",
+       "id": "le1",
+       "base": 0,
+       "data": {
+        "evidence": "e1",
+        "target": {
+         "type": "thesis",
+         "id": "t1"
+        },
+        "relation": "supports"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "e2",
+       "base": 0,
+       "data": {
+        "material": "a2",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "disclosed"
+       }
+      },
+      {
+       "type": "link",
+       "id": "le2",
+       "base": 0,
+       "data": {
+        "evidence": "e2",
+        "target": {
+         "type": "thesis",
+         "id": "t1"
+        },
+        "relation": "supports"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "e3",
+       "base": 0,
+       "data": {
+        "material": "a3",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "disclosed"
+       }
+      },
+      {
+       "type": "link",
+       "id": "le3",
+       "base": 0,
+       "data": {
+        "evidence": "e3",
+        "target": {
+         "type": "thesis",
+         "id": "t1"
+        },
+        "relation": "supports"
+       }
+      }
+     ],
+     "sources": {
+      "thesis:t1": [
+       3,
+       2
+      ]
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "evidence",
+       "id": "e2",
+       "base": 1,
+       "data": {
+        "material": "a2",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "disclosed",
+        "origin": "投产公告"
+       }
+      },
+      {
+       "type": "evidence",
+       "id": "e3",
+       "base": 1,
+       "data": {
+        "material": "a3",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "disclosed",
+        "origin": "投产公告"
+       }
+      }
+     ],
+     "sources": {
+      "thesis:t1": [
+       3,
+       1
+      ]
+     }
+    },
+    {
+     "note": "归并可以撤销",
+     "changes": [
+      {
+       "type": "evidence",
+       "id": "e2",
+       "base": 2,
+       "data": {
+        "material": "a2",
+        "position": {
+         "section": "body",
+         "paragraph": 0
+        },
+        "nature": "disclosed"
+       }
+      }
+     ],
+     "sources": {
+      "thesis:t1": [
+       3,
+       2
+      ]
+     }
+    }
+   ]
+  },
+  {
    "name": "撤回材料后，以它为依据的数值保留并照常参与计算",
    "kind": "security",
    "materials": [

@@ -31,11 +31,15 @@ def jpeg(turned=1):
             + part(0xdb, b"\0"*65) + part(0xda, b"\0"*10) + b"\x12\xff\x00\x34\xff\xd0\x56" + b"\xff\xd9trailing")
 
 
-def png(text=True):
+def tiff(turned):
+    return b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01" + struct.pack(">HHI", turned, 0, 0)
+
+
+def png(text=True, exif=b"secret"):
     def part(name, body):
         return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
     return (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0))
-            + (part(b"tEXt", b"Comment\0secret") + part(b"eXIf", b"secret") if text else b"")
+            + (part(b"tEXt", b"Comment\0secret") + part(b"eXIf", exif) if text else b"")
             + part(b"IDAT", zlib.compress(b"\0\0")) + part(b"IEND", b""))
 
 
@@ -162,6 +166,75 @@ class Stage18(unittest.TestCase):
         with self.space.transaction() as c:
             self.assertEqual(c.execute("SELECT count(*) FROM feed_items").fetchone()[0], 2)
         self.assertFalse(public_sources.tick(self.space, clock=lambda: self.now))
+
+    def test_unexpected_error_does_not_hold_up_other_sources(self):
+        other = "https://example.com/other"
+        self.feeds[other] = entries("c")
+        first, second = self.source(), self.source(other, "另一个")
+        for broken in ("discover", "rows"):
+            with self.subTest(broken):
+                self.now += public_sources.INTERVAL
+                with self.space.transaction() as c:
+                    c.execute("UPDATE public_sources SET due=? WHERE id=?", (self.now - 1, first))
+                    c.execute("UPDATE public_sources SET due=? WHERE id=?", (self.now, second))
+
+                def discover(url):
+                    if url != FEED:
+                        return entries("fresh-" + broken)
+                    if broken == "discover":
+                        raise RuntimeError
+                    return [*entries("half"), dict(entries("bad")[0], title=None)]
+                with patch.object(subscription_fetch, "discover", side_effect=discover):
+                    while public_sources.tick(self.space, clock=lambda: self.now):
+                        pass
+                rows = {row["id"]: row for row in self.call("public_sources")["sources"]}
+                self.assertEqual((bool(rows[first]["error"]), rows[second]["error"]), (True, ""))
+                self.assertIn("标题 fresh-" + broken,
+                              [row["title"] for row in self.call("public_latest", source=second)["items"]])
+                # A check that failed half way leaves nothing behind.
+                self.assertEqual({row["title"] for row in self.call("public_latest", source=first)["items"]},
+                                 {"标题 a", "标题 b"})
+
+    def move(self, *names):
+        """The publisher gives the article "a" a new address, but keeps its number."""
+        for name in names:
+            self.feeds[FEED] = [dict(entries("a")[0], url="https://example.com/" + name), entries("a", "b")[1]]
+            self.now += public_sources.INTERVAL
+            while public_sources.tick(self.space, clock=lambda: self.now):
+                pass
+
+    def test_article_keeps_its_state_after_its_address_changes(self):
+        key = self.source()
+        self.move("moved")
+        def item(token=None):
+            return next(row for row in self.call("public_latest", token, source=key)["items"] if row["title"] == "标题 a")
+        self.assertFalse(item()["waiting"])
+        self.call("public_collect", source=key, id=item()["id"])
+        self.assertTrue(item()["waiting"])
+        self.article(url="https://example.com/moved")
+        self.assertEqual(item()["document"], "doc")
+        self.article(self.bob, "bob")
+        self.move("again")
+        # Copies from the first, second and current address are all the same article.
+        self.assertEqual((item()["document"], item(self.bob)["document"]), ("doc", "bob"))
+        self.article(self.owner, "own", url="https://example.com/again")
+        self.assertEqual(item(self.owner)["document"], "own")
+        self.assertNotIn("bob", json.dumps(self.call("public_latest", source=key)))
+
+    def test_highlights_meet_after_the_address_changes(self):
+        self.source()
+        mine = self.article()
+        self.call("public_count", count=True, **mine)
+        self.highlight(mine, 1)
+        self.move("moved")
+        theirs = self.article(self.bob, "bob", url="https://example.com/moved")
+        self.assertEqual(self.counts(theirs, self.bob), {1: 1})
+        self.call("public_count", self.bob, count=True, **theirs)
+        self.highlight(theirs, 1, token=self.bob)
+        self.assertEqual(self.counts(mine), {1: 2})
+        source = self.call("public_sources", self.owner)["sources"][0]
+        self.call("public_source_remove", self.owner, id=source["id"], revision=source["revision"])
+        self.assertFalse(self.call("public_marks", self.bob, **theirs)["listed"])
 
     def test_removed_source_needs_a_new_follow(self):
         key = self.source()
@@ -402,6 +475,14 @@ class Stage18(unittest.TestCase):
         cleaned = public_pictures.clean(png())[1]
         self.assertNotIn(b"secret", cleaned)
         self.assertEqual(cleaned, png(text=False))
+        # A sideways photo stays sideways, and nothing else from the block survives.
+        turned = public_pictures.clean(png(exif=tiff(6) + b"secret"))[1]
+        chunk = turned[turned.index(b"eXIf")-4:turned.index(b"IDAT")-4]
+        self.assertEqual(chunk[8:-4], tiff(6))
+        self.assertEqual(chunk[-4:], struct.pack(">I", zlib.crc32(b"eXIf" + tiff(6))))
+        self.assertEqual(turned.replace(chunk, b""), png(text=False))
+        self.assertEqual(public_pictures.clean(turned)[1], turned)
+        self.assertEqual(public_pictures.clean(png(exif=tiff(1)))[1], png(text=False))
         def riff(*chunks):
             body = b"WEBP" + b"".join(struct.pack("<4sI", name, len(raw)) + raw + b"\0" * (len(raw) % 2)
                                       for name, raw in chunks)
@@ -409,6 +490,12 @@ class Stage18(unittest.TestCase):
         source = riff((b"VP8X", b"\x1c" + b"\0"*9), (b"VP8L", b"abc"), (b"EXIF", b"secret"), (b"XMP ", b"secret"))
         self.assertEqual(public_pictures.clean(source + b"secret"),
                          ("image/webp", riff((b"VP8X", b"\x10" + b"\0"*9), (b"VP8L", b"abc"))))
+        shape = b"\0"*9
+        for prefix in (b"", b"Exif\0\0"):
+            sideways = riff((b"VP8X", b"\x1c" + shape), (b"VP8L", b"abc"), (b"EXIF", prefix + tiff(8) + b"secret"), (b"XMP ", b"secret"))
+            kept = riff((b"VP8X", b"\x18" + shape), (b"VP8L", b"abc"), (b"EXIF", tiff(8)))
+            self.assertEqual(public_pictures.clean(sideways)[1], kept)
+            self.assertEqual(public_pictures.clean(kept)[1], kept)
         frame = lambda *chunks: b"\1" * 16 + riff(*chunks)[12:]
         moving = lambda *extra: riff((b"VP8X", b"\x02" + b"\0"*9), (b"ANIM", b"\0"*6), (b"ANMF", frame((b"ALPH", b"a"), (b"VP8 ", b"abc"), *extra)))
         self.assertEqual(public_pictures.clean(moving((b"EXIF", b"secret"), (b"XMP ", b"secret!"), (b"note", b"secret")))[1], moving())

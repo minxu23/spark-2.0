@@ -331,9 +331,9 @@ extension InvestmentProject {
     }
 
     private func sourceKeys(_ evidence: InvestmentRecord) -> [String] {
-        if let chosen = evidence.data?["origin"]?.string { return ["origin:" + chosen] }
-        guard let material = materials[evidence.text("material")] else { return ["evidence:" + evidence.id] }
-        var keys = ["digest:" + material.digest]
+        var keys = evidence.data?["origin"]?.string.map { ["origin:" + $0] } ?? []
+        guard let material = materials[evidence.text("material")] else { return keys.isEmpty ? ["evidence:" + evidence.id] : keys }
+        keys.append("digest:" + material.digest)
         if !material.resource.isEmpty { keys.append("resource:" + material.resource) }
         let link = Self.canonicalLink(material.origin)
         if !link.isEmpty { keys.append("link:" + link) }
