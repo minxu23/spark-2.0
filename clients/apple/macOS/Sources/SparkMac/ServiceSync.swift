@@ -9,6 +9,7 @@ import Foundation
         let content: String
         var bundle: ServiceAttachments.Bundle? = nil
         var attachmentFingerprint: String? = nil
+        var label: ShelfLabel? = nil
     }
     private let defaults: UserDefaults?
     private var volatile = [String:Receipt]()
@@ -33,16 +34,20 @@ import Foundation
         let id: String
         let title: String
         let body: String
+        let label: ShelfLabel
         /// The text with its pictures pointing to the attachments of this sending.
         var placed: String? = nil
         var delivery: String { placed ?? body }
 
         /// The same article, wherever its pictures were placed.
-        func matches(_ other: Outgoing) -> Bool { id == other.id && title == other.title && body == other.body }
+        func matches(_ other: Outgoing) -> Bool {
+            id == other.id && title == other.title && body == other.body && label == other.label
+        }
 
         init(_ article: Article) {
             id = article.id
             title = Self.publicText(article.title)
+            label = ShelfLabel(article)
             body = Self.publicText(article.sections.joined(separator:"\n\n"))
         }
 
@@ -332,8 +337,16 @@ import Foundation
         var fields = [plan.title,plan.delivery]
         if !attachments.items.isEmpty { fields.append(attachments.fingerprint) }
         let content = digest(fields)
-        if receipt?.content == content {
+        let label = link.info.canLabel ? plan.label : nil
+        if let receipt, receipt.content == content {
             try await verifySend(plan,attachmentFingerprint:expectedAttachments,id:key,revision:base)
+            // Sending the text again would end its shares, so only the label travels.
+            if let label, label != receipt.label {
+                try await link.api.label(key,label)
+                var labelled = receipt
+                labelled.label = label
+                if book[binding]?.revision == base { book[binding] = labelled }
+            }
             return .init(id:key,rev:base)
         }
         if base > 0, !attachments.items.isEmpty, !replacingAttachments {
@@ -355,9 +368,10 @@ import Foundation
             }
             // At base + 1 the put can only replay its original request or fail the revision check.
         }
-        let request = digest([key,String(base),content])
+        // The service refuses a repeated request whose fields differ.
+        let request = digest([key,String(base),content] + (label.map { [$0.category,$0.source] } ?? []))
         let revision = try await link.api.save(id:key,base:base,title:plan.title,body:plan.delivery,
-                                               request:request,attachments:attachments)
+                                               request:request,attachments:attachments,label:label)
         guard revision.id == key, revision.rev > base, revision.rev - base == 1 else {
             throw ServiceConnection.Failure(code:409)
         }
@@ -365,7 +379,8 @@ import Foundation
         if let latest = book[binding], latest.revision > revision.rev {
             throw ServiceConnection.Failure(code:409)
         }
-        book[binding] = .init(remote:key,revision:revision.rev,content:content,attachmentFingerprint:expectedAttachments)
+        book[binding] = .init(remote:key,revision:revision.rev,content:content,attachmentFingerprint:expectedAttachments,
+                              label:label)
         return revision
     }
 

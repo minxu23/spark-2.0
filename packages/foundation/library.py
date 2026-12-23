@@ -5,7 +5,7 @@ import re
 from . import reading
 from .workspace import require
 
-OPERATIONS = ("shelf_facets", "brief")
+OPERATIONS = ("shelf_facets", "brief", "label")
 CATEGORIES = ("播客", "会议", "信息", "论文", "剪藏", "简报", "随手记", "报告")
 LISTS = ("starred", "later", "unread", "notes")
 BRIEF_ITEMS = 3
@@ -94,12 +94,24 @@ def label(db, key, data):
         require(given["category"] in ("", *CATEGORIES))
     if "source" in given:
         source = given["source"]
-        require(isinstance(source, str) and len(source) <= 200 and source.isprintable())
+        require(isinstance(source, str) and len(source) <= 200 and not re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", source))
         given["source"] = source.strip()
     saved = db.execute("SELECT category,source FROM material_labels WHERE kind='doc' AND id=?", (key,)).fetchone()
     values = dict(dict(saved) if saved else dict(category="", source=""), **given)
     db.execute("INSERT OR REPLACE INTO material_labels VALUES('doc',?,?,?)",
                (key, values["category"], values["source"]))
+
+
+def relabel(db, data, args):
+    """Label an article that is already here. Its text, revision, shares and notes stay as they are."""
+    require(not args["guest"], 403, "read_only")
+    require({"id", "category", "source"} == set(data) and isinstance(data["id"], str))
+    require(db.execute("""SELECT 1 FROM docs WHERE id=? AND owner=?
+                          AND NOT EXISTS (SELECT 1 FROM trash WHERE doc=docs.id)""",
+                       (data["id"], args["me"])).fetchone(), 404, "not_found")
+    label(db, data["id"], data)
+    saved = db.execute("SELECT category,source FROM material_labels WHERE kind='doc' AND id=?", (data["id"],)).fetchone()
+    return dict(id=data["id"], category=saved["category"], source=saved["source"])
 
 
 def capabilities(available, mode, role):
@@ -230,4 +242,6 @@ def _brief(db, data, args):
 
 
 def call(db, op, data, args):
+    if op == "label":
+        return relabel(db, data, args)
     return _facets(db, data, args) if op == "shelf_facets" else _brief(db, data, args)

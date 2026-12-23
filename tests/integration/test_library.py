@@ -87,6 +87,28 @@ class LibraryCases:
             self.reject(400, "invalid_request", self.member, "put", id="b", title="b", body="b", base=0, request="b", **bad)
         self.assertEqual(self.ids(), ["a"])
 
+    def test_label_changes_nothing_but_the_label(self):
+        self.put("a")
+        self.note("a")
+        rev = self.member("read", id="a")["rev"]
+        self.member("share", id="a", rev=rev, scope="member", members=[self.owner("capabilities")["member"]])
+        before = self.member("shelf")["items"][0]
+        # A full-width space is common in Chinese names.
+        saved = self.member("label", id="a", category="论文", source="某某　周刊 ")
+        self.assertEqual(saved, dict(id="a", category="论文", source="某某　周刊"))
+        after = self.member("shelf")["items"][0]
+        self.assertEqual(after, dict(before, category="论文", source="某某　周刊"))
+        self.assertTrue(after["shared"])
+        self.assertEqual(self.owner("read", id="a")["rev"], after["rev"])
+        self.reject(404, "not_found", self.owner, "label", id="a", category="论文", source="")
+        self.reject(404, "not_found", self.member, "label", id="b", category="论文", source="")
+        self.reject(403, "read_only", self.join("guest"), "label", id="a", category="论文", source="")
+        for bad in (dict(category="投资", source=""), dict(category="", source="a\nb"), dict(category="", source="长" * 201),
+                    dict(category="")):
+            self.reject(400, "invalid_request", self.member, "label", id="a", **bad)
+        self.member("archive", id="a", rev=after["rev"])
+        self.reject(404, "not_found", self.member, "label", id="a", category="", source="")
+
     def test_filters_combine_and_page_without_loss(self):
         for n in range(205):
             self.put(f"d{n:03}", category="信息" if n % 2 else "论文", source=f"源{n % 4}", body="正文")
