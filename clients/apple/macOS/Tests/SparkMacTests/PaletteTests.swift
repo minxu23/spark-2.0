@@ -31,7 +31,7 @@ import AppKit
             #expect(ReaderPreferences(defaults: store).icon == icon)
             let image = try #require(AppIcon.images[icon])
             #expect(image.isValid)
-            #expect(image.representations.map(\.pixelsWide).sorted() == [64, icon == .stars ? 1024 : 512])
+            #expect(image.representations.map(\.pixelsWide).sorted() == [64, 1024])
         }
         store.set("已删除的图标", forKey: "appearance.icon")
         #expect(ReaderPreferences(defaults: store).icon == .stars)
@@ -52,6 +52,13 @@ import AppKit
         #expect(try contents().isEmpty)
         #expect(AppIcon.sea.showInFinder(app, defaults: store))
         #expect(try contents() == ["Icon\r"])
+        // 另一份副本换过图标后，这一份也要跟上最新的选择。
+        let copy = folder.appendingPathComponent("副本.app")
+        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
+        #expect(AppIcon.book.showInFinder(copy, defaults: store))
+        let before = NSWorkspace.shared.icon(forFile: app.path).tiffRepresentation
+        #expect(AppIcon.book.showInFinder(app, defaults: store))
+        #expect(NSWorkspace.shared.icon(forFile: app.path).tiffRepresentation != before)
         // 更新安装后应用包是新的，已存的选择要重新写入。
         try FileManager.default.removeItem(at: app)
         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
