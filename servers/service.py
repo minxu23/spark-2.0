@@ -175,6 +175,8 @@ class Handler(BaseHTTPRequestHandler):
         assets = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
                   "/subscription.js": ("subscription.js", "text/javascript"),
                   "/subscription.css": ("subscription.css", "text/css"),
+                  "/markdown.js": ("markdown.js", "text/javascript"),
+                  "/reader-text.js": ("reader-text.js", "text/javascript"),
                   "/investment-analysis.js": ("investment-analysis.js", "text/javascript"),
                   "/investment-reviews.js": ("investment-reviews.js", "text/javascript"),
                   "/investment.js": ("investment.js", "text/javascript"),
