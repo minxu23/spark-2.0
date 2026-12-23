@@ -173,10 +173,16 @@ final class DirectShare: NSObject, NSSharingServiceDelegate {
                         sharingContentScope: UnsafeMutablePointer<NSSharingService.SharingContentScope>) -> NSWindow? { window }
 
     func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: any Error) {
-        ended(self, !Self.isCancellation(error))
+        finish(failed: !Self.isCancellation(error))
     }
 
-    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) { ended(self, false) }
+    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) { finish(failed: false) }
+
+    /// The service keeps its delegate alive until it is taken away.
+    private func finish(failed: Bool) {
+        service.delegate = nil
+        ended(self, failed)
+    }
 
     /// Closing the window is a choice, not a failure.
     nonisolated static func isCancellation(_ error: any Error) -> Bool {
@@ -184,9 +190,25 @@ final class DirectShare: NSObject, NSSharingServiceDelegate {
     }
 }
 
-/// The view that the system menu points at.
-private struct PickerAnchor: NSViewRepresentable {
-    let view = NSView()
-    func makeNSView(context: Context) -> NSView { view }
-    func updateNSView(_ view: NSView, context: Context) {}
+/// The view that the system menu points at. ViewThatFits may build it more than once, and the one on screen counts.
+struct PickerAnchor: NSViewRepresentable {
+    @MainActor final class Current { weak var shown: NSView? }
+    final class Marker: NSView {
+        var current: Current?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { current?.shown = self }
+        }
+    }
+
+    let current = Current()
+    var view: NSView { current.shown ?? NSView() }
+
+    func makeNSView(context: Context) -> Marker {
+        let view = Marker()
+        view.current = current
+        return view
+    }
+
+    func updateNSView(_ view: Marker, context: Context) {}
 }

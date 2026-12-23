@@ -188,6 +188,24 @@ struct ArticleShareTests {
         #expect(ArticlePDF.name("../a/b: c") == "a b c" && ArticlePDF.name("") == "文章")
     }
 
+    /// Narrowing and widening the page swaps the button row, and the buttons must keep working.
+    @Test func sendButtonsKeepTheirWindowAfterResizing() async throws {
+        let anchor = PickerAnchor()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 200), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: ViewThatFits(in: .horizontal) {
+            HStack { Color.clear.frame(width: 500, height: 20).background(anchor) }
+            VStack { Color.clear.frame(width: 50, height: 20).background(anchor) }
+        })
+        for width in [800.0, 300, 800, 300, 800] {
+            window.setContentSize(NSSize(width: width, height: 200))
+            window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(anchor.view.window === window)
+        }
+    }
+
     @Test func missingShareExtensionFallsBackAndCancellingDoesNot() {
         #expect(DirectShare("invalid.fixture.share", items: [URL(fileURLWithPath: "/tmp/a.pdf")], window: nil, ended: { _, _ in }) == nil)
         #expect(DirectShare.isCancellation(NSError(domain: NSOSStatusErrorDomain, code: -128)))
