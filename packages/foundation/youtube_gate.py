@@ -5,6 +5,7 @@ import os
 import re
 import stat
 import time
+from urllib.parse import urlsplit
 
 
 class RateLimited(ValueError):
@@ -13,6 +14,13 @@ class RateLimited(ValueError):
 
 def is_youtube(host):
     return host in ("youtube.com", "youtu.be") or host.endswith((".youtube.com", ".youtu.be"))
+
+
+def on_youtube(url):
+    try:
+        return is_youtube((urlsplit(url).hostname or "").removesuffix("."))
+    except ValueError:
+        return False
 
 
 def _open_lock(stack):

@@ -14,6 +14,7 @@ from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler
 from . import transport
 
+from packages.foundation.turns import Turns
 from packages.foundation.workspace import DEFAULT_QUOTA, Problem, Workspace, require
 
 
@@ -164,21 +165,18 @@ def service(root, mode, *, initialize=False, execute=None, quota=DEFAULT_QUOTA):
 
 # Parsed JSON can take thirty times its size. A few large requests at once are enough for any library.
 LARGE = 1_000_000
-LARGE_SLOTS = threading.BoundedSemaphore(2)
+LARGE_TURNS = Turns(2)
 # Without a valid credential nothing but short requests is ever needed, such as redeeming a code.
 UNKNOWN = 65536
 
 
 @contextmanager
-def memory(size):
+def memory(size, caller):
     if size <= LARGE:
         yield
         return
-    require(LARGE_SLOTS.acquire(timeout=60), 503, "busy")
-    try:
+    with LARGE_TURNS.turn(caller, 60, Problem(500, "busy")):
         yield
-    finally:
-        LARGE_SLOTS.release()
 
 
 def deliver(stream, content):
@@ -248,7 +246,7 @@ class Handler(BaseHTTPRequestHandler):
                 require(False, 403, "access_denied")
             raw = self.rfile.read(size)
             require(len(raw) == size)
-            with memory(size):
+            with memory(size, self.server.space.callers.get(auth[7:], auth[7:])):
                 body = json.loads(raw.decode())
                 # Reject escaped unpaired surrogates before binding values to SQLite.
                 json.dumps(body, ensure_ascii=False, allow_nan=False).encode()
@@ -263,6 +261,9 @@ class Handler(BaseHTTPRequestHandler):
             for key in ("field", "records"):
                 if getattr(exc, key, None):
                     result[key] = getattr(exc, key)
+        except sqlite3.OperationalError:
+            # Usually too many requests at once. The transaction was rolled back, so asking again is safe.
+            status, result = 500, {"error": "busy"}
         except (ValueError, RecursionError, TimeoutError):
             status, result = 400, {"error": "invalid_request"}
         except Exception:

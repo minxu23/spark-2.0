@@ -34,7 +34,7 @@ def lanes(owner):
 
 @contextmanager
 def authorized(space, token):
-    with space.transaction() as c:
+    with space.transaction(token) as c:
         now = int(time.time())
         space.freeze_due(c, now)
         info = space.dispatch(c, "capabilities", token, {}, now, {})
@@ -252,7 +252,7 @@ def call(space, op, token, data):
             return json.loads(row["receipt"])
     # A client that gave up waiting asks again. Wait for the first request instead of fetching everything twice.
     running = lanes(owner)[1]
-    require(running.acquire(timeout=START_WAIT), 429, "collection_running")
+    require(running.acquire(timeout=START_WAIT), 500, "busy")
     try:
         return start(space, token, data, owner)
     finally:

@@ -3,6 +3,7 @@ import http.client
 import json
 from pathlib import Path
 import shutil
+import sqlite3
 import tempfile
 import threading
 import time
@@ -16,6 +17,8 @@ from packages.foundation.restoration import settle
 from packages.foundation.workspace import Problem, Workspace, fingerprint
 from servers import service as server
 from servers.service import listener, service
+
+START = automation.start
 
 
 class Hardening(unittest.TestCase):
@@ -191,6 +194,61 @@ class Hardening(unittest.TestCase):
                 pass
         self.assertEqual(len(order), 4)
         self.assertIn(self.bob["id"], order[:2])
+
+    def test_silence_for_youtube_does_not_delay_other_sources(self):
+        for url in ("https://www.youtube.com/@a", "https://e.example.com/b"):
+            source = self.call(self.alice, "subscription_save", name="n", kind="podcast", url=url)
+            self.call(self.alice, "subscription_schedule", ids=[source["id"]], revisions=[0], interval=60, autoCollect=False)
+        self.owner("public_source_save", name="n", kind="podcast", url="https://m.youtube.com/@c", about="")
+        silence, stop, other = threading.Event(), threading.Event(), threading.Event()
+
+        def discover(url):
+            if "youtube" in url:
+                silence.wait(10)
+            else:
+                other.set()
+            return []
+        with patch.object(fetch, "discover", discover):
+            thread = START(self.space, stop)
+            self.assertTrue(other.wait(5))
+            stop.set()
+            silence.set()
+            thread.join(10)
+        self.assertFalse(thread.is_alive())
+
+    def test_one_member_cannot_hold_up_the_others(self):
+        order = []
+
+        def request(who):
+            with self.space.transaction(who["token"]):
+                order.append(who["id"])
+        for who in (self.alice, self.bob):
+            self.call(who, "capabilities")
+        with self.space.transaction():
+            workers = [threading.Thread(target=request, args=(who,)) for who in [self.alice] * 10 + [self.bob]]
+            for worker in workers:
+                worker.start()
+                time.sleep(0.02)
+        for worker in workers:
+            worker.join()
+        self.assertLess(order.index(self.bob["id"]), 3)
+        with patch.object(workspace, "TURN_WAIT", 0.05), self.space.transaction():
+            self.refused_busy()
+        self.assertEqual(self.call(self.bob, "capabilities")["member"], self.bob["id"])
+        self.assertEqual((self.space.turns.free, len(self.space.turns.waiting)), (1, 0))
+
+    def refused_busy(self):
+        failures = []
+
+        def attempt():
+            try:
+                self.call(self.alice, "capabilities")
+            except sqlite3.OperationalError as problem:
+                failures.append(str(problem))
+        worker = threading.Thread(target=attempt)
+        worker.start()
+        worker.join()
+        self.assertEqual(failures, ["busy"])
 
     # Limits of the server itself
 
