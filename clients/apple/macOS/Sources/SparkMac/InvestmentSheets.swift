@@ -711,7 +711,7 @@ private struct InvestmentWithdrawForm: View {
         let reports = project.current("report").filter { $0.text("material") == material.id || $0.data?.strings("materials").contains(material.id) == true }.count
         InvestmentFrame("撤回材料？", error: error) {
             Text(material.title).font(.headline)
-            Text("会删除项目里冻结的正文。正文和 \(reports) 份引用它的报告不能再打开。")
+            Text("会删除项目里冻结的正文，\(reports) 份引用它的报告也不能再打开。")
             Text("引用的数值会保留，照常参与计算和导出，出处注明「原文已撤回」。其中 \(project.resting(on: material.id)) 个没有其他可打开的出处。")
             if evidence > 0, entry.excerpts {
                 VStack(alignment: .leading, spacing: 6) {

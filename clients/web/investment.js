@@ -1197,8 +1197,7 @@ globalThis.createInvestment = host => {
     const item = project.materials.find(entry => entry.id === id);
     perform(async () => {
       const effect = await send("material_withdraw", { id: project.id, material: id }), passages = Object.values(effect.excerpts ?? {});
-      dialog("撤回材料", `<p>撤回「${esc(item.title)}」后，项目里保存的正文会删除，无法恢复。</p>
-        <p>受影响：正文和 ${effect.reports} 份引用它的报告不能再打开。</p>
+      dialog("撤回材料", `<p>撤回「${esc(item.title)}」后，项目里保存的正文会删除，无法恢复。${effect.reports} 份引用它的报告也不能再打开。</p>
         <p>引用的数值会保留，照常参与计算和导出，出处注明「原文已撤回」。其中 ${effect.observations} 个没有其他可打开的出处。人写的判断、理由和决议也保留。</p>
         ${effect.evidence ? `<label class="inv-flag"><input type="checkbox" name="excerpts" checked><span>保留引用过的段落</span></label>
         <p class="muted">保留后仍可查看数值的上下文，不会发给模型。假设或条件写在别的段落时，请先把那一段也引用到这个数值上，再撤回。授权要求删除全部内容，或材料是误放的，请取消勾选。</p>
