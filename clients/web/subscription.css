@@ -1,7 +1,7 @@
 :root {
   color-scheme: light;
   --paper: #f0eee9; --sidebar: #e6e4de; --ink: #292a28; --muted: #64635e;
-  --rule: #d9d7d2; --soft: #fbfaf6; --selection: #eeede9; --selected-border: #92918a; --accent: #1a4394; --control: #2860c6;
+  --rule: #d9d7d2; --soft: #fbfaf6; --selection: #eeede9; --selected-border: #92918a; --accent: #1a4394; --control: #2860c6; --mark: #f4dfad;
   --danger: #933c21; --warning: #fff5e9;
   font: 15px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
 }
@@ -215,7 +215,7 @@ dialog #reader-layout > .actions { grid-column: 1 / -1; justify-content: space-b
 .reader-only-zh blockquote.reader-translation { color: inherit; }
 .reader-text a { color: var(--accent); text-underline-offset: .18em; }
 .reader-text hr { border: 0; border-top: 1px solid var(--rule); }
-.reader-text mark { color: inherit; background: linear-gradient(transparent 60%, #f3cf6b80 60%, #f3cf6b80 94%, transparent 94%); }
+.reader-text mark { color: inherit; background: linear-gradient(transparent 60%, var(--mark) 60%, var(--mark) 94%, transparent 94%); }
 .reader-text :is(pre, code) { font: .86em/1.65 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--paper); border-radius: 5px; }
 .reader-text pre { max-height: none; padding: .8rem 1rem; overflow: auto; white-space: pre; }
 .reader-text code { padding: .12em .28em; }
@@ -480,6 +480,6 @@ dialog .public-pick input { flex-shrink: 0; width: auto; }
   #navigation button { min-height: 44px; padding-inline: .2rem; }
   #workspace { padding-bottom: calc(4.2rem + env(safe-area-inset-bottom)); }
   #workbench-navigation { flex-wrap: nowrap; overflow-x: auto; padding-top: 0; }
-  #workbench-navigation button { flex-shrink: 0; }
+  #workbench-navigation button { flex-shrink: 0; min-height: 44px; }
   .selection { bottom: calc(3.9rem + env(safe-area-inset-bottom)); }
 }

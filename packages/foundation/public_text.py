@@ -81,8 +81,8 @@ class Places:
     def token(self, address):
         path, mark, query = address.strip().strip("<>").partition("?")
         path = unquote(path).rsplit("/", 1)[-1]
-        # A question mark starts a query, unless the file itself is named that way.
-        for name in (path, path + mark + unquote(query)):
+        # A question mark starts a query, unless a file is named exactly that way.
+        for name in (path + mark + unquote(query), path):
             name = unicodedata.normalize("NFC", name)
             if name in self.names:
                 return f"\0p{self.names[name]}\0"

@@ -8854,6 +8854,19 @@
     {
      "changes": [
       {
+       "type": "option",
+       "id": "o1",
+       "base": 0,
+       "data": {
+        "name": "跟进降价"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
        "type": "memo",
        "id": "b1",
        "base": 0,

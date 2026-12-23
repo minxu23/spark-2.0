@@ -58,12 +58,15 @@ globalThis.createReaderText = () => {
   const footnote = /^ {0,3}\[\^([^\]\s]+)\]:/;
   const label = text => text.trim().replace(/\s+/g, " ").toLowerCase();
 
-  // What a paragraph needs from the rest of the document: open code blocks, link addresses and footnotes.
+  // What a paragraph needs from the rest of the document: open code blocks and comments, link addresses and footnotes.
   function survey(paragraphs) {
     const links = new Map(), notes = new Map(), blocks = [];
-    let open = "";
-    paragraphs.forEach((text, index) => {
-      const before = open;
+    let open = "", comment = false;
+    paragraphs.forEach((whole, index) => {
+      const before = open, commented = comment, end = comment ? whole.indexOf("-->") : 0;
+      if (end < 0) return blocks.push(["", "", true, true]);
+      const text = comment ? whole.slice(end + 3) : whole;
+      let plain = "";
       for (const line of text.split("\n")) {
         const [, marker, info] = fence.exec(line) ?? [];
         if (open) {
@@ -71,12 +74,16 @@ globalThis.createReaderText = () => {
           continue;
         }
         if (marker && !(marker[0] === "`" && info.includes("`"))) { open = marker; continue; }
+        plain += line.replace(/(`+)[^\n]*?\1/g, "") + "\n";
         const link = definition.exec(line);
         if (link && !links.has(label(link[1]))) links.set(label(link[1]), line);
         const note = footnote.exec(line);
         if (note && !notes.has(note[1])) notes.set(note[1], index);
       }
-      blocks.push([before, open]);
+      const start = plain.lastIndexOf("<!--");
+      // A comment that never ends is ordinary text.
+      comment = !open && start >= 0 && !plain.includes("-->", start) && paragraphs.slice(index + 1).some(later => later.includes("-->"));
+      blocks.push([before, open, commented, comment]);
     });
     return { links, notes, blocks };
   }
@@ -137,6 +144,8 @@ globalThis.createReaderText = () => {
         if (element.hasAttribute(name)) element.setAttribute(name, restore(element.getAttribute(name)));
       }
     }
+    // Before the wiki embeds below add pictures that already have their final address.
+    for (const image of content.querySelectorAll("img")) image.replaceWith(picture(image.getAttribute("src") ?? "", image.getAttribute("alt") ?? ""));
     walk(content, node => {
       if (!node.data.includes(prefix)) return;
       const parts = document.createDocumentFragment();
@@ -176,7 +185,6 @@ globalThis.createReaderText = () => {
       parts.append(node.data.slice(last));
       node.replaceWith(parts);
     });
-    for (const image of content.querySelectorAll("img")) image.replaceWith(picture(image.getAttribute("src") ?? "", image.getAttribute("alt") ?? ""));
     for (const link of content.querySelectorAll("a")) {
       const address = link.getAttribute("href");
       // Notes and attachments of the library have no address in the browser.
@@ -189,7 +197,8 @@ globalThis.createReaderText = () => {
     return content;
   }
 
-  // `pictures` maps the names of the loaded attachments to their addresses.
+  // `pictures` maps the names of the loaded attachments to their addresses. `outline.indented` holds the
+  // paragraphs with the spaces they start with, which only matter inside a code block.
   function html(paragraphs, index, outline, pictures) {
     const picture = (address, alt) => {
       if (web(address)) return external(address, `［图片：${alt || "外部图片"}，在新标签页打开］`);
@@ -202,8 +211,10 @@ globalThis.createReaderText = () => {
       image.setAttribute("alt", alt || name);
       return image;
     };
-    const [before, after] = outline.blocks[index];
-    let source = paragraphs[index];
+    const [before, after, commented, comment] = outline.blocks[index];
+    let source = (before && outline.indented || paragraphs)[index];
+    if (commented) source = "<!--" + source;
+    if (comment) source += "-->";
     if (before) source = before + "\n" + source;
     if (after) source += "\n" + after;
     const needed = outline.links.size && source.includes("[") ? [...outline.links].filter(([name]) => label(source).includes(`[${name}]`)).map(([, line]) => line) : [];
@@ -222,21 +233,29 @@ globalThis.createReaderText = () => {
     const speech = episode || blocks.some(block => /^(演讲稿|整理稿)$/.test(title(block)));
     const start = blocks.findIndex(block => (speech ? /^(演讲稿|整理稿|正文)$/ : /^(原文|正文)$/).test(title(block)));
     const found = [];
-    let total = 0;
+    let total = 0, count = 0;
     for (let i = start + 1; i < blocks.length; i++) {
-      const original = blocks[i], next = blocks[i + 1];
+      const original = blocks[i];
       if (is(original, "h2") && (title(blocks[start] ?? original) === "原文" || /^(读后感|参考文献|注释|相关链接)$/.test(title(original)))) break;
       if (!is(original, "p,ol,ul,blockquote,h1,h2,h3,h4,h5,h6")) continue;
-      const text = speech ? original.textContent.trim().replace(/^[^:：\n]{1,50}[:：]\s*(?=\S)/, "") : original.textContent.trim();
+      // The Mac reader keeps footnotes apart from the text.
+      if (original.querySelector(".reader-note-label")) continue;
+      // A blank line between two items splits one list into several blocks.
+      const group = [original];
+      while (is(original, "ol,ul") && blocks[i + 1]?.nodeName === original.nodeName) group.push(blocks[++i]);
+      const written = group.map(block => block.textContent.trim()).join("\n");
+      const text = speech ? written.replace(/^[^:：\n]{1,50}[:：]\s*(?=\S)/, "") : written;
       if (!text || text === "阅读原文" || !/[a-zA-Z]/.test(text) || (text.match(/\p{Script=Han}/gu) ?? []).length * 5 > text.length) continue;
       if (is(original, "p,ol,ul")) total++;
+      const next = blocks[i + 1];
       if (!next || !is(next, "blockquote")) continue;
       if (!han.test(next.textContent) && technical(text) !== technical(next.textContent)) continue;
-      found.push([original, next]);
+      for (const block of group) found.push([block, next]);
+      count++;
       i++;
     }
     if (!found.some(([, translated]) => han.test(translated.textContent))) return [];
-    if (!speech && (found.length === 1 ? start < 0 || total !== 1 : found.length < total * .3)) return [];
+    if (!speech && (count === 1 ? start < 0 || total !== 1 : count < total * .3)) return [];
     return found;
   }
 

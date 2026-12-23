@@ -291,6 +291,7 @@ struct PublicArticleSheet: View {
     let document: ServiceConnection.Document
     let link: ServiceLink
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var reader: PersonalReader?
     @State private var model = PublicMarksModel()
     @State private var failed = false
@@ -319,7 +320,7 @@ struct PublicArticleSheet: View {
                         Divider()
                         ScrollView {
                             PublicMarksPanel(model: model, reader: reader, link: link) { place in
-                                withAnimation { proxy.scrollTo(place, anchor: .top) }
+                                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(place, anchor: .top) }
                             }
                         }.frame(width: 220)
                     }

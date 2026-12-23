@@ -426,6 +426,7 @@ class Stage18(unittest.TestCase):
         for written in ("![图](<attachments/what%3F.png>)", "![[what?.png]]", "![图](<attachments/what?.png>)"):
             with self.subTest(written):
                 self.assertEqual(public_text.prepare("题", "甲\n\n" + written, ["a.png", "what?.png"])["order"], [1])
+        self.assertEqual(public_text.prepare("题", "甲 ![图](<a.png?b.png>)", ["a.png", "a.png?b.png"])["order"], [1])
         self.assertEqual(public_text.prepare("题", "甲 ![图](a.png?x=1)", ["a.png", "what?.png"])["order"], [0])
         self.assertEqual(public_text.prepare("题", "甲 ![图](none.png?u=/a.png)", ["a.png"])["order"], [])
 

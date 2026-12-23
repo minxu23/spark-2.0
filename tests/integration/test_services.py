@@ -148,16 +148,18 @@ class Services(unittest.TestCase):
             handler.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
         size = 4_000_000
         with patch.object(Handler, "setup", brief), patch.object(team.workspace, "call", return_value={"data": "x" * size}):
-            with socket.socket() as client:
-                client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
-                client.connect(("127.0.0.1", server.server_port))
-                client.sendall(b"POST /v1/read HTTP/1.0\r\nAuthorization: Bearer x\r\n"
-                               b"Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
-                received = 0
-                while part := client.recv(65536):
-                    received += len(part)
-                    time.sleep(0.015)
-        self.assertGreater(received, size)
+            for request in (b"POST /v1/read HTTP/1.0\r\nAuthorization: Bearer x\r\n"
+                            b"Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+                            b"GET /subscription.js HTTP/1.0\r\n\r\n"):
+                with self.subTest(request=request[:4]), patch.object(Path, "read_bytes", return_value=b"x" * size), socket.socket() as client:
+                    client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
+                    client.connect(("127.0.0.1", server.server_port))
+                    client.sendall(request)
+                    received = 0
+                    while part := client.recv(65536):
+                        received += len(part)
+                        time.sleep(0.015)
+                    self.assertGreater(received, size)
 
     def test_tab_icon_follows_the_service(self):
         web = Path(__file__).resolve().parents[2] / "clients/web"

@@ -515,6 +515,7 @@ public struct InvestmentProject: Sendable {
             }
             guard twins.isEmpty else { throw InvestmentProblem(409, "duplicate_link", records: twins.map(\.key)) }
         case "option":
+            guard !info.competition else { throw InvestmentSchema.bad("type") }
             if before?.data?["baseline"]?.flag == true, data["baseline"]?.flag != true { try requireBaseline() }
         case "memo":
             guard info.enterprise else { throw InvestmentSchema.bad("type") }

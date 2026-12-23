@@ -855,6 +855,7 @@ class Project:
         elif kind == "link":
             self._refuse_twins(record, "duplicate_link", lambda value: (value["evidence"], value["target"]))
         elif kind == "option":
+            need(self.kind != "competition", "type")
             if (old or {}).get("baseline") and not data.get("baseline"):
                 self._require_baseline()
         elif kind == "memo":
