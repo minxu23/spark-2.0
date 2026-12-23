@@ -77,6 +77,8 @@ struct ResearchDesk: View {
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
     var body:some View {
+        // Only the scope sheet uses this. Without reading it here, the sheet opens with the value from before the button.
+        let _ = useCloud
         GeometryReader { geo in
             let layout = ReviewLayout(width: geo.size.width)
             VStack(alignment:.leading,spacing:0) {

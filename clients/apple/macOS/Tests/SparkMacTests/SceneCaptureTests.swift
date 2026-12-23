@@ -345,7 +345,8 @@ import WebKit
             try await requireVisible("发送并问答", in: panel)
             try #require(try !visible("在本机检索", in: panel))
             try await run.capture(id, panel, "确认模型与发送范围", "云端提问直接核对两篇合成资料的发送范围和费用。只取消。")
-            try await chooseMenuItem("本机检索", from: "使用已配置的模型", identifier: "处理位置", in: panel)
+            // Text recognition drops 的 from the full title.
+            try await chooseMenuItem("本机检索", from: "使用已配置", identifier: "处理位置", in: panel)
             try await requireVisible("在本机检索", in: panel)
             try #require(try !visible("发送并问答", in: panel))
             try await run.capture(id, panel, "确认复盘范围", "也可改为本机检索。", variant: "local")
