@@ -123,7 +123,7 @@ struct InvestmentPreviews: View {
             if context.editable { Button("写下预期…") { context.present(.preview) }.disabled(project.current("metric").isEmpty) }
         }
         if previews.isEmpty {
-            Text("财报发布前写下指引、自己的预期和要看的问题。保存后不能改，实际数值录入后自动对照。").foregroundStyle(Theme.muted)
+            Text("数据发布前写下指引、自己的预期和要看的问题。保存后不能改，实际数值录入后自动对照。").foregroundStyle(Theme.muted)
         }
         ForEach(previews) { preview in
             let rows = project.compare(preview), items = preview.data?["items"]?.array ?? []
