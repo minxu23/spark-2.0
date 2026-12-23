@@ -4,12 +4,11 @@ import SwiftUI
 
 struct ReaderView: View {
     let page: ReaderPage
-    @State private var top: Int?
+    @State private var position = Position()
+    @State private var moves = 0
     /// Until the page stands at its place, where it scrolls says nothing about what was read.
     @State private var placed = false
     @State private var ending = false
-    /// The block the page last rested on. A new width moves the text before anyone hears of it, and the page with it.
-    @State private var rest: Int?
     @State private var turns = 0
     /// How far below the top edge the block stands that the page is going to.
     @State private var offset: CGFloat?
@@ -132,7 +131,7 @@ struct ReaderView: View {
     private var article: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                heading.id(-1)
+                heading.modifier(reports(-1)).id(-1)
                 if page.current.isEmpty {
                     Note(text: "这份资料没有可读的文字。")
                 }
@@ -144,6 +143,7 @@ struct ReaderView: View {
                                     .onDisappear { offset = nil }
                             }
                         }
+                        .modifier(reports(block.id))
                 }
                 Color.clear.frame(height: 1).id(-2).onAppear { ending = true }.onDisappear { ending = false }.accessibilityHidden(true)
             }
@@ -152,23 +152,20 @@ struct ReaderView: View {
             .padding(.horizontal, appearance.style.margin).padding(.bottom, 60)
             .frame(maxWidth: .infinity)
         }
-        .scrollPosition(id: $top, anchor: .top)
+        .scrollPosition(id: followed, anchor: .top)
         // Each draft is its own scroll view, so changing to the other one keeps both places.
         .id(page.section)
         .opacity(placed ? 1 : 0)
-        .task(id: Landing(section: page.section, jumps: page.jumps, rev: page.document?.rev, turns: turns)) { await land() }
+        .task(id: landing) { await land() }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in
-            guard let rest else { return }
+            guard position.landing?.section == page.section, let rest = position.rest else { return }
+            // Blocks from far away pass by while the lines break anew.
+            placed = false
             page.placeID = rest
             turns += 1
         }
-        .task(id: Rest(top: top, placed: placed)) {
-            guard placed, let top, top != -2, (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
-            rest = top
-        }
         // On its way to its place a page may pass the end.
         .onChange(of: placed && ending) { if $1 { page.reachedEnd() } }
-        .onChange(of: top) { if placed, top != -2 { page.placeID = top } }
         .task(id: page.document?.rev) { await page.loadPictures() }
     }
 
@@ -179,6 +176,8 @@ struct ReaderView: View {
     }
 
     /// What makes the page go somewhere, as opposed to its own scrolling.
+    private var landing: Landing { Landing(section: page.section, jumps: page.jumps, rev: page.document?.rev, turns: turns) }
+
     private struct Landing: Equatable {
         let section: ReadingSection
         let jumps: Int
@@ -186,21 +185,57 @@ struct ReaderView: View {
         let turns: Int
     }
 
-    private struct Rest: Equatable {
-        let top: Int?
-        let placed: Bool
+    /// Where the text stands. Nothing observes it: an update of the page for every paragraph that passes would hold
+    /// the text at that paragraph and end the scrolling of a flick.
+    private final class Position {
+        /// The last place the page went to. What is seen before it goes to the next one says nothing.
+        var landing: Landing?
+        var top: Int?
+        /// The block the page last rested on. A new width moves the text before anyone hears of it, and the page with it.
+        var rest: Int?
+        var resting: Task<Void, Never>?
+    }
+
+    private var followed: Binding<Int?> {
+        _ = moves
+        let section = page.section
+        return Binding { position.landing?.section == section ? position.top : nil } set: { if position.landing?.section == section { position.top = $0 } }
+    }
+
+    private func reports(_ block: Int) -> FirstVisible {
+        let landing = landing
+        return FirstVisible(line: look.size * 1.5) {
+            guard placed, position.landing == landing else { return }
+            page.placeID = block
+            position.resting?.cancel()
+            position.resting = Task {
+                guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
+                position.rest = block
+            }
+        }
+    }
+
+    private func move(to block: Int?) {
+        position.top = block
+        moves += 1
     }
 
     /// Goes to the place of the page. A long text has only guessed heights where it was not shown yet, so one
     /// jump can miss by many screens. Each one measures more of the text; it is there once two agree.
     private func land() async {
-        guard let place = page.placeID else { placed = true; return }
-        (placed, offset, rest) = (false, nil, place)
+        position.resting?.cancel()
+        (position.landing, position.rest) = (landing, page.placeID)
+        guard let place = page.placeID else {
+            move(to: nil)
+            placed = true
+            return
+        }
+        (placed, offset) = (false, nil)
         var last: CGFloat?
         for _ in 0..<12 {
-            top = nil
+            move(to: nil)
             guard (try? await Task.sleep(for: .milliseconds(30))) != nil else { return }
-            top = place
+            move(to: place)
             guard (try? await Task.sleep(for: .milliseconds(60))) != nil else { return }
             if let offset, let last, abs(offset - last) < 1 { break }
             last = offset
@@ -230,6 +265,20 @@ struct ReaderView: View {
         }
         .foregroundStyle(Color.tone(.ink))
         .padding(.top, 16).padding(.bottom, 24)
+    }
+}
+
+/// Tells when a block becomes the first one that can be read. The position of the scroll view already names the next
+/// block when half of this one is gone, and a page that went there would lose the lines that were still in view.
+private struct FirstVisible: ViewModifier {
+    let line: Double
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: Bool.self) {
+            let frame = $0.frame(in: .scrollView)
+            return frame.minY <= line && frame.maxY > line || abs(frame.minY) <= 1
+        } action: { if $0 { action() } }
     }
 }
 
