@@ -33,7 +33,8 @@ def packaged_files():
              (ROOT / "packages/foundation").glob("*.py")}
     for f in ("servers/service.py", "servers/transport.py", "clients/web/index.html",
               "clients/web/subscription.css", "clients/web/subscription.js", "clients/web/investment.css",
-              "clients/web/investment-analysis.js", "clients/web/investment-reviews.js", "clients/web/investment.js", "contracts/schemas/investment/records.json"):
+              "clients/web/investment-analysis.js", "clients/web/investment-reviews.js", "clients/web/investment.js",
+              "clients/web/icon-team.png", "clients/web/icon-cloud.png", "contracts/schemas/investment/records.json"):
         files["runtime/" + f] = ROOT / f
     files["使用说明.md"] = ROOT / "docs/使用与迁移/基线版使用说明.md"
     return {name: digest(p) for name, p in files.items()}
@@ -65,7 +66,7 @@ def inputs():
     paths = [base / name for base in (MAC, INGEST, MAC.parent / "Shared") for name in ("Sources", "Package.swift")]
     paths += [MAC.parent / "Shared/Tests", MAC / "Tests", MAC / "LaunchAgents", MAC / "DockTile", ROOT / "design/system"]
     paths += [ROOT / "tools" / name for name in ("build-mac-demo.sh", "package-baseline.sh",
-              "verify-baseline.py", "mac-icon.swift", "design.py", "check-mac-layout.py")]
+              "verify-baseline.py", "mac-icon.swift", "launcher-icons.swift", "design.py", "check-mac-layout.py")]
     paths.append(ROOT / "tools/start-baseline.command")
     return {"sources": tree(ROOT, paths), "runtime": packaged_files()}
 

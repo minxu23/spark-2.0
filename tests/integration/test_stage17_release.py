@@ -40,7 +40,8 @@ class Stage17ReleaseTests(unittest.TestCase):
             "pgrep": "exit 1",
             "lsof": "exit 1",
             "ditto": 'exec /bin/cp -R "$1" "$2"',
-            "swift": 'test "$1" = - && test -d "$2/runtime" && test -d "$3"',
+            "swift": 'if test "$1" = tools/launcher-icons.swift; then test -f "$3/启动 Spark Team.command"; '
+                     'else test "$1" = - && test -d "$2/runtime" && test -d "$3"; fi',
         }.items():
             self.write(bin_dir / name, f"#!/bin/bash\n{body}\n").chmod(0o700)
 
@@ -81,7 +82,7 @@ class Stage17ReleaseTests(unittest.TestCase):
                           "clients/apple/macOS/LaunchAgents", "clients/apple/macOS/DockTile",
                           "design/system"):
             self.write(self.project / directory / "fixture.txt", "synthetic build input\n")
-        for name in ("build-mac-demo.sh", "mac-icon.swift", "design.py", "check-mac-layout.py"):
+        for name in ("build-mac-demo.sh", "mac-icon.swift", "launcher-icons.swift", "design.py", "check-mac-layout.py"):
             self.write(self.project / "tools" / name, "synthetic build tool input\n")
         for name, data in {
             "packages/foundation/__init__.py": "# synthetic foundation\n",
@@ -98,6 +99,8 @@ class Stage17ReleaseTests(unittest.TestCase):
             "clients/web/investment-analysis.js": '"use strict";\n',
             "clients/web/investment-reviews.js": '"use strict";\n',
             "clients/web/investment.js": '"use strict";\n',
+            "clients/web/icon-team.png": "synthetic icon\n",
+            "clients/web/icon-cloud.png": "synthetic icon\n",
             "contracts/schemas/investment/records.json": "{}\n",
             "docs/使用与迁移/基线版使用说明.md": "# 合成使用说明\n",
         }.items():
