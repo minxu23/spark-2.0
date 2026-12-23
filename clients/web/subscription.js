@@ -211,6 +211,9 @@ const offlineNotice = "连接中断，正在重试。页面内容已保留。";
 
 const unknownOperation = error => error.status === 404 && error.message === "unknown_operation";
 
+// A whole document may carry 10 MiB of attachments, which takes a while on a slow line.
+const patience = operation => operation === "read" ? 180000 : 30000;
+
 async function post(operation, data = {}) {
   const active = session;
   const response = await fetch(`/v1/${operation}`, {
@@ -220,7 +223,7 @@ async function post(operation, data = {}) {
     credentials: "omit",
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.any([session.signal, AbortSignal.timeout(30000)])
+    signal: AbortSignal.any([session.signal, AbortSignal.timeout(patience(operation))])
   }).catch(error => { throw new ConnectionError(error?.message); });
   const payload = await response.json().catch(() => null);
   if (active !== session) throw new Error("closed");

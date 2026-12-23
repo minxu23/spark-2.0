@@ -3043,6 +3043,20 @@ test("公开的图片留在正文原位，取消的图片连同位置一起去�
   assert.equal(app.$("main-list").querySelectorAll(".public-text img").length, 1);
 });
 
+test("读取整篇副本的时限按附件上限放宽，其他请求不变", async t => {
+  const limits = [], state = publicFixture({ reading: true }), { app } = state;
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, "timeout", value => { limits.push(value); return timeout(value); });
+  state.fail = op => op === "reader" ? { kind: "doc", id: "d1", rev: 3, version: 1, owner: "me", title: "标题", section: "body", paragraph: 0,
+    body: "![图](<attachments/a.png>)", summary: "", marks: [] } : op === "read" ? { id: "d1", rev: 3, body: "", attachments: [] } : null;
+  await app.connect();
+  await app.click("view", "shelf");
+  assert.ok(limits.every(value => value === 30000));
+  await app.click("document", "d1");
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.ok(sent(app, "read").length && Math.max(...limits) >= 30000 + 10 * 1024 * 1024 * 4 / 3 / 100);
+});
+
 test("私人阅读里，图片显示在正文原位，关闭后释放", async () => {
   const state = publicFixture({ reading: true }), { app } = state;
   const text = "看 ![图](<attachments/a%25.png>) 和 ![](<attachments/没有.png>)";

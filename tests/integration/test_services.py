@@ -1,14 +1,16 @@
 import json
 import os
+import socket
 from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
 from packages.foundation.client import Connection, Replica, search
 from packages.foundation.workspace import Problem
-from servers.service import service, listener, worker, Session
+from servers.service import Handler, service, listener, worker, Session
 
 
 class Services(unittest.TestCase):
@@ -129,6 +131,32 @@ class Services(unittest.TestCase):
         with self.assertRaises(Problem):
             cloud.workspace.call("join", invitation["invitation"], {})
         self.assertFalse(self.member(cloud)("search")["items"])
+
+    def test_a_slow_reader_receives_the_whole_reply(self):
+        team = self.start()
+        server = self.enterContext(listener(team.workspace, 0))
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        setup = Handler.setup
+
+        def brief(handler):
+            setup(handler)
+            handler.connection.settimeout(0.4)
+            handler.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
+        size = 4_000_000
+        with patch.object(Handler, "setup", brief), patch.object(team.workspace, "call", return_value={"data": "x" * size}):
+            with socket.socket() as client:
+                client.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
+                client.connect(("127.0.0.1", server.server_port))
+                client.sendall(b"POST /v1/read HTTP/1.0\r\nAuthorization: Bearer x\r\n"
+                               b"Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
+                received = 0
+                while part := client.recv(65536):
+                    received += len(part)
+                    time.sleep(0.015)
+        self.assertGreater(received, size)
 
     def test_http(self):
         team = self.start()

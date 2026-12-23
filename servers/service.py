@@ -233,7 +233,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
-        self.wfile.write(content)
+        # The time limit covers one write, so a large reply goes out in parts for people on a slow line.
+        for start in range(0, len(content), 65536):
+            self.wfile.write(content[start:start + 65536])
 
 
 def listener(space, port, **options):

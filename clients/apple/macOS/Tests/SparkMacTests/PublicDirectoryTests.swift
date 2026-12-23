@@ -354,6 +354,19 @@ struct PublicDirectoryTests {
         #expect(await stub.calls.isEmpty)
     }
 
+    /// The reply of `read` carries every attachment, so a slow line needs time for the answer too.
+    @Test func readingADocumentWaitsForItsAttachments() {
+        func patience(_ name: String, sending bytes: Int = 0) -> TimeInterval {
+            var request = URLRequest(url: URL(string: "https://fixture.invalid/v1/" + name)!)
+            request.httpBody = Data(count: bytes)
+            return ServiceConnection.patience(for: request)
+        }
+        let reply = Double(ServiceAttachments.maximumBytes) * 4 / 3
+        #expect(patience("read") >= 30 + reply / 100_000)
+        #expect(patience("capabilities") == 30)
+        #expect(patience("put", sending: 1_000_000) == 40)
+    }
+
     // Recommending and publishing
 
     private func composed(_ link: ServiceLink) async throws -> PublicationComposer {

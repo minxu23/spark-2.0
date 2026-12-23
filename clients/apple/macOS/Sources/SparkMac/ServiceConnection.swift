@@ -231,13 +231,19 @@ struct ServiceConnection: Sendable {
         self.transport = transport
     }
 
+    /// Seconds until a request is given up. Pictures and files can take a while on a slow line.
+    static func patience(for request: URLRequest) -> TimeInterval {
+        // The answer to `read` carries every attachment as base64.
+        let answer = request.url?.lastPathComponent == "read" ? Double(ServiceAttachments.maximumBytes) * 4 / 3 : 0
+        return 30 + max(Double(request.httpBody?.count ?? 0), answer) / 100_000
+    }
+
     static func transmit(_ request: URLRequest) async throws -> (Data, URLResponse) {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
-        // Pictures and files can take a while on a slow line.
-        config.timeoutIntervalForResource = 30 + Double(request.httpBody?.count ?? 0) / 100_000
+        config.timeoutIntervalForResource = patience(for: request)
         let session = URLSession(configuration:config,delegate:NoRedirect(),delegateQueue:nil)
         defer { session.invalidateAndCancel() }
         return try await session.data(for:request)
