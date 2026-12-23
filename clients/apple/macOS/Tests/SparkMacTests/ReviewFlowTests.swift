@@ -18,7 +18,7 @@ import WebKit
     @Test func evidenceAndReport() async throws {
         _ = NSApplication.shared
         let lib=try await library()
-        let prefs=try #require(UserDefaults(suiteName:"review."+UUID().uuidString))
+        let prefs=try #require(UserDefaults(suiteName:testSuite("review."+UUID().uuidString)))
         let ws=Workspace(local:lib,defaults:prefs)
         let jobs=try #require(ws.jobs)
         let studies=ws.articles.filter{$0.title.hasPrefix("Study")}

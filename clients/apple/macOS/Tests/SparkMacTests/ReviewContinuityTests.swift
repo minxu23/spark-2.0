@@ -93,8 +93,8 @@ import Testing
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let location = try LibraryLocation(root)
         let suite = "ReviewContinuityTests.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: testSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: testSuite(suite)) }
         let first = LibraryJobs(location, defaults: defaults)
         #expect(first.discoversRelated)
         first.discoversRelated = false

@@ -370,6 +370,7 @@ struct LibraryExportPanel: View {
       Text(location.folder.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
       Text("包含正文、随手记文稿、原文里的笔记、支持的附件和研究项目。个人划线与批注、星标和阅读进度不会导出。")
       Text("隐藏项目、保险箱、废纸篓、凭据与订阅设置也留在本机。")
+      Text("研究项目按原样导出，包括标为不能导出的材料，以及撤回材料时保留的摘录。").font(.caption).foregroundStyle(.secondary)
       Text("原文会照原样保存，ZIP 未加密。").font(.caption).foregroundStyle(.secondary)
       Toggle("包含证券持仓和以前保存的版本", isOn: Binding(get: { holdings }, set: { holdings = $0; prepare() })).disabled(operation != nil)
       if let preview {

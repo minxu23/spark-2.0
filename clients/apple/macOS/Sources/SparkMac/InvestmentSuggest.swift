@@ -283,7 +283,7 @@ extension InvestmentStore {
             return _ = try await write(id, Self.support(suggestion, target?.text("type") ?? "", target?.text("id") ?? "", nature: nature, state: "accepted"))
         }
         let key = Self.newID(String(type.prefix(1)))
-        let data = fields.reduce(InvestmentField.starting(type, me: entry.me, zone: entry.project.info.zone)) { $0.setting($1.key, $1.value) }
+        let data = fields.reduce(InvestmentField.starting(type, me: entry.me, info: entry.project.info)) { $0.setting($1.key, $1.value) }
         try await write(id, [.init(type, key, data)] + Self.support(suggestion, type, key, nature: nature, state: "accepted"))
     }
 

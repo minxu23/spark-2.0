@@ -8768,6 +8768,156 @@
      ]
     }
    ]
+  },
+  {
+   "name": "竞争与行业分析：日记写下一步，不写买卖，也没有决议和投委会材料",
+   "kind": "competition",
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d1",
+       "base": 0,
+       "data": {
+        "reason": "对手第三季度降价 8%",
+        "date": "2026-11-01",
+        "kind": "diary",
+        "action": "track"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d2",
+       "base": 0,
+       "data": {
+        "reason": "对手第三季度降价 8%",
+        "date": "2026-11-01",
+        "kind": "diary",
+        "action": "respond"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d3",
+       "base": 0,
+       "data": {
+        "reason": "对手第三季度降价 8%",
+        "date": "2026-11-01",
+        "kind": "diary",
+        "action": "buy"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d3",
+       "base": 0,
+       "data": {
+        "reason": "对手第三季度降价 8%",
+        "date": "2026-11-01",
+        "kind": "diary",
+        "action": "follow"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d3",
+       "base": 0,
+       "data": {
+        "reason": "对手第三季度降价 8%",
+        "date": "2026-11-01",
+        "kind": "resolution",
+        "conclusion": "deferred"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "memo",
+       "id": "b1",
+       "base": 0,
+       "data": {
+        "title": "第一版",
+        "request": "批准投入"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d3",
+       "base": 0,
+       "data": {
+        "reason": "对手第三季度降价 8%",
+        "date": "2026-11-01",
+        "kind": "outcome",
+        "about": "d1"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "个人研究的日记不能写竞争分析的下一步",
+   "kind": "security",
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d1",
+       "base": 0,
+       "data": {
+        "reason": "对手第三季度降价 8%",
+        "date": "2026-11-01",
+        "kind": "diary",
+        "action": "follow"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d2",
+       "base": 0,
+       "data": {
+        "reason": "对手第三季度降价 8%",
+        "date": "2026-11-01",
+        "kind": "diary",
+        "action": "respond"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    }
+   ]
   }
  ],
  "passages": [

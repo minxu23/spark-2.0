@@ -654,7 +654,7 @@ struct PublicDirectoryTests {
                                "search": [.json(#"{"items":[{"id":"b","title":"合成剪藏","rev":1,"owner":"m","archived":false}],"next":null}"#)]])
         let link = try link(stub, owner)
         let workspace = Workspace(local: LocalLibrary(location: try LibraryLocation(WorkflowTests().root()), articles: [], skipped: 0),
-                                  defaults: try #require(UserDefaults(suiteName: "SparkPublicDirectory-\(UUID())")))
+                                  defaults: try #require(UserDefaults(suiteName: testSuite("SparkPublicDirectory-\(UUID())"))))
         workspace.services = [link]
         let view: AnyView = switch scene {
         case "recommend": AnyView(PublicationHistoryView(workspace: workspace, title: "推荐我的剪藏",
@@ -704,7 +704,7 @@ struct PublicDirectoryTests {
                                "publication_publish": [.json(published)], "publication_history": [.json(page([published]))]])
         let link = try link(stub)
         let workspace = Workspace(local: LocalLibrary(location: try LibraryLocation(WorkflowTests().root()), articles: [], skipped: 0),
-                                  defaults: try #require(UserDefaults(suiteName: "SparkPublicDirectory-\(UUID())")))
+                                  defaults: try #require(UserDefaults(suiteName: testSuite("SparkPublicDirectory-\(UUID())"))))
         workspace.services = [link]
         let scene = PublicSceneWindow(PublicationHistoryView(workspace: workspace, title: "推荐我的剪藏",
                                                              initialService: link.connectionSession, start: .recommend),
@@ -730,7 +730,7 @@ struct PublicDirectoryTests {
     }
 
     private func workspace(local: Bool = true) throws -> Workspace {
-        let defaults = try #require(UserDefaults(suiteName: "SparkPublicDirectory-\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkPublicDirectory-\(UUID())")))
         guard local else { return Workspace(quietDay: false, defaults: defaults) }
         return Workspace(local: LocalLibrary(location: try LibraryLocation(WorkflowTests().root()), articles: [], skipped: 0), defaults: defaults)
     }

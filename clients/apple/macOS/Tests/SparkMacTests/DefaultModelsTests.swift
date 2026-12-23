@@ -5,8 +5,8 @@ import Testing
 @MainActor struct DefaultModelsTests {
     @Test func foregroundDefaultsSurviveReopening() throws {
         let suite = "defaults." + UUID().uuidString
-        let prefs = try #require(UserDefaults(suiteName:suite))
-        defer { prefs.removePersistentDomain(forName:suite) }
+        let prefs = try #require(UserDefaults(suiteName:testSuite(suite)))
+        defer { prefs.removePersistentDomain(forName:testSuite(suite)) }
         let location = try LibraryLocation(WorkflowTests().root())
         let jobs = LibraryJobs(location, defaults:prefs)
         #expect(jobs.target(.answer).provider == .local)
@@ -32,8 +32,8 @@ import Testing
 
     @Test func oldLocalSelectionIsProtected() throws {
         let suite = "old." + UUID().uuidString
-        let prefs = try #require(UserDefaults(suiteName:suite))
-        defer { prefs.removePersistentDomain(forName:suite) }
+        let prefs = try #require(UserDefaults(suiteName:testSuite(suite)))
+        defer { prefs.removePersistentDomain(forName:testSuite(suite)) }
         let location = try LibraryLocation(WorkflowTests().root())
         let original = LibraryJobs(location,defaults:prefs)
         original.model = "private"
@@ -47,8 +47,8 @@ import Testing
 extension DefaultModelsTests {
     @Test func explicitFollowWithoutOtherSettingsIsPreserved() throws {
         let suite = "follow." + UUID().uuidString
-        let prefs = try #require(UserDefaults(suiteName:suite))
-        defer { prefs.removePersistentDomain(forName:suite) }
+        let prefs = try #require(UserDefaults(suiteName:testSuite(suite)))
+        defer { prefs.removePersistentDomain(forName:testSuite(suite)) }
         let location = try LibraryLocation(WorkflowTests().root())
         let original = LibraryJobs(location,defaults:prefs)
         original.setProvider(nil,for:.episode)
@@ -60,8 +60,8 @@ extension DefaultModelsTests {
 
     @Test func scheduledRefreshDoesNotSeedCloudDefaults() throws {
         let suite = "scheduled." + UUID().uuidString
-        let prefs = try #require(UserDefaults(suiteName:suite))
-        defer { prefs.removePersistentDomain(forName:suite) }
+        let prefs = try #require(UserDefaults(suiteName:testSuite(suite)))
+        defer { prefs.removePersistentDomain(forName:testSuite(suite)) }
         let location = try LibraryLocation(WorkflowTests().root())
         let old = LibraryJobs(location,defaults:prefs)
         old.daily = true

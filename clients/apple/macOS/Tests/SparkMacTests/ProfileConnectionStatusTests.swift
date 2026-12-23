@@ -112,7 +112,7 @@ import Testing
     }
 
     private func workspace() throws -> Workspace {
-        let defaults = try #require(UserDefaults(suiteName: "SparkProfileConnectionTests-" + UUID().uuidString))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkProfileConnectionTests-" + UUID().uuidString)))
         return Workspace(quietDay: false, defaults: defaults)
     }
 

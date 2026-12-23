@@ -20,7 +20,7 @@ import Testing
     private func workspace() throws -> Workspace {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("review-routing-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let defaults = try #require(UserDefaults(suiteName: "ReviewRoutingTests.\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("ReviewRoutingTests.\(UUID())")))
         let library = LocalLibrary(location: try LibraryLocation(root), articles: [fixture()], skipped: 0)
         let workspace = Workspace(local: library, defaults: defaults)
         workspace.selection = ["fixture"]

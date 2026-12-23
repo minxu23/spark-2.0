@@ -11,7 +11,7 @@ import Testing
 
     private func checkWindow(checkAX:Bool) async throws {
         _=NSApplication.shared
-        let defaults = try #require(UserDefaults(suiteName: "ReliabilityWindowTests.\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("ReliabilityWindowTests.\(UUID())")))
         let ws=Workspace(local:try AcceptanceTests().sample(), defaults: defaults)
         ws.go(.library)
         let root=WorkspaceView(workspace:ws).environment(ReaderPreferences(defaults:nil)).frame(width:1260,height:800)
@@ -93,7 +93,7 @@ import Testing
 
     @Test func scheduledRollover() async throws {
         let loc=try LibraryLocation(WorkflowTests().root())
-        let prefs=try #require(UserDefaults(suiteName:"Periodic."+UUID().uuidString))
+        let prefs=try #require(UserDefaults(suiteName:testSuite("Periodic."+UUID().uuidString)))
         let jobs=LibraryJobs(loc,defaults:prefs)
         jobs.daily=true
         jobs.weekly=true
@@ -139,7 +139,7 @@ import Testing
     func repeatedRefresh() async throws {
         let seconds=try #require(Int(ProcessInfo.processInfo.environment["SPARK_SOAK_SECONDS"] ?? ""))
         let loc=try LibraryLocation(WorkflowTests().root())
-        let prefs=try #require(UserDefaults(suiteName:"soak."+UUID().uuidString))
+        let prefs=try #require(UserDefaults(suiteName:testSuite("soak."+UUID().uuidString)))
         let feed=Subscription(title:"隔离源",kind:"信息",url:URL(string:"https://example.org/feed")!,automatic:true)
         let initial=LibraryJobs(loc,defaults:prefs)
         initial.subscriptions=[feed]

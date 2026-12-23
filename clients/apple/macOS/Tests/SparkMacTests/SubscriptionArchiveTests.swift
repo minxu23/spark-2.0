@@ -7,7 +7,7 @@ import Testing
     @Test func groupedDesk() async throws {
         let loc=try LibraryLocation(WorkflowTests().root())
         let lib=try await LocalLibrary.load(LocalLibrary.scan(loc))
-        let ws=Workspace(local:lib,defaults:try #require(UserDefaults(suiteName:"desk."+UUID().uuidString)))
+        let ws=Workspace(local:lib,defaults:try #require(UserDefaults(suiteName:testSuite("desk."+UUID().uuidString))))
         let jobs=try #require(ws.jobs)
         jobs.subscriptions=["DeepMind Blog","Anthropic Research","AI Insider","研究访谈"].enumerated().map { i,name in
             Subscription(title:name,kind:i==3 ? "播客":"信息",url:URL(string:"https://example.org/\(i)")!,
@@ -54,7 +54,7 @@ import Testing
     @Test func informationBoundarySurvivesRestart() async throws {
         let loc=try LibraryLocation(WorkflowTests().root())
         let base=try await LocalLibrary.load(LocalLibrary.scan(loc))
-        let prefs=try #require(UserDefaults(suiteName:"subscription."+UUID().uuidString))
+        let prefs=try #require(UserDefaults(suiteName:testSuite("subscription."+UUID().uuidString)))
         let feed=Subscription(title:"研究",kind:"信息",url:URL(string:"https://example.org/feed")!)
         let entries=(1...20).map { FeedParser.Entry(title:"文章 \($0)",key:"\($0)",published:"2026-01-01") }
         let initial=LibraryJobs(loc,defaults:prefs).informationBatch(entries,feed:feed,library:base)
@@ -67,7 +67,7 @@ import Testing
     @Test func duplicateAtFirstCheckBoundaryDoesNotHideKeptID() async throws {
         let loc=try LibraryLocation(WorkflowTests().root())
         let lib=try await LocalLibrary.load(LocalLibrary.scan(loc))
-        let defaults=try #require(UserDefaults(suiteName:"subscription."+UUID().uuidString))
+        let defaults=try #require(UserDefaults(suiteName:testSuite("subscription."+UUID().uuidString)))
         let feed=Subscription(title:"研究",kind:"信息",url:URL(string:"https://example.org/feed")!)
         let dated=(1...10).map{FeedParser.Entry(title:"文章 \($0)",key:"\($0)",published:"2026-01-01")}
         let backlog=FeedParser.Entry(title:"旧积压",key:"11",published:"2026-01-01")
@@ -82,7 +82,7 @@ import Testing
     @Test func importedSourceSwitchKeepsArchiveAndIdentity() async throws {
         let loc=try LibraryLocation(WorkflowTests().root())
         let lib=try await LocalLibrary.load(LocalLibrary.scan(loc))
-        let defaults=try #require(UserDefaults(suiteName:"subscription."+UUID().uuidString))
+        let defaults=try #require(UserDefaults(suiteName:testSuite("subscription."+UUID().uuidString)))
         let oldURL="https://example.org/feed"
         let newURL="https://example.org/feed-v2"
         func imported(_ url:String) throws -> Subscription {
@@ -114,7 +114,7 @@ import Testing
     @Test func longLegacyIgnoreListsSurviveImportMergeAndRefresh() async throws {
         let loc=try LibraryLocation(WorkflowTests().root())
         let lib=try await LocalLibrary.load(LocalLibrary.scan(loc))
-        let defaults=try #require(UserDefaults(suiteName:"subscription."+UUID().uuidString))
+        let defaults=try #require(UserDefaults(suiteName:testSuite("subscription."+UUID().uuidString)))
         let first=(0..<2_001).map{"first-\($0)"}
         let second=["first-0"]+(0..<2_001).map{"second-\($0)"}
         func imported(_ ids:[String]) throws -> Subscription {

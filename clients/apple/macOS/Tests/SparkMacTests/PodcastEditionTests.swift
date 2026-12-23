@@ -15,7 +15,7 @@ struct PodcastEditionTests {
     }
 
     @MainActor @Test func independentModel() throws {
-        let suite = try #require(UserDefaults(suiteName:"podcast-tests."+UUID().uuidString))
+        let suite = try #require(UserDefaults(suiteName:testSuite("podcast-tests."+UUID().uuidString)))
         let jobs = LibraryJobs(try LibraryLocation(WorkflowTests().root()),defaults:suite)
         jobs.model = "local-test"
         jobs.provider = .router
@@ -189,7 +189,7 @@ extension PodcastEditionTests {
     @MainActor static func checkReader(_ library:LocalLibrary, count:Int) async throws {
         _ = NSApplication.shared
         let article = try #require(library.articles.first)
-        let prefs = try #require(UserDefaults(suiteName:"PodcastTest."+UUID().uuidString))
+        let prefs = try #require(UserDefaults(suiteName:testSuite("PodcastTest."+UUID().uuidString)))
         let ws = Workspace(local:library, defaults:prefs)
         ws.open(article)
         let reader = RichArticle(workspace:ws,article:article,library:library,style:.init(),green:false,night:false,jump:nil,

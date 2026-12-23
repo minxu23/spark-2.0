@@ -3212,6 +3212,28 @@ test("研究项目：内容转义，保存被拒绝时保留表单和会话，�
   assert.equal(app.$("dialog").open, false);
 });
 
+test("研究项目：竞争与行业分析的日记不出现买卖", async () => {
+  const kind = { project: { ...sampleProject().project, kind: "competition" } };
+  const app = researchPage((op, body) => op === "investment_get" ? { ...sampleProject(), ...kind } : op === "investment_write" ? { id: body.id, rev: 9, records: [], signals: [] } : null);
+  await app.connect();
+  await app.click("view", "research");
+  await app.click("inv-create");
+  const field = name => app.document.querySelector(`#inv-form [name="${name}"]`);
+  for (const [topic, expected] of [["竞争分析", "competition"], ["产业研究", "competition"], ["尽职调查", "enterprise"], ["公司研究", "security"]]) {
+    field("topic").value = topic;
+    await app.fire(field("topic"), "input");
+    assert.equal(field("kind").value, expected);
+  }
+  await app.click("inv-open", "p1");
+  await app.click("inv-tab", "reports");
+  assert.match(app.$("main-list").textContent, /研究日记/);
+  await app.click("inv-new", "decision|diary");
+  assert.deepEqual([...field("action").options].map(item => item.textContent), ["继续跟踪", "调整判断", "建议应对"]);
+  field("reason").value = "对手降价 8%";
+  await app.fire(app.$("inv-form"), "submit");
+  assert.equal(app.calls.find(call => call.operation === "investment_write").body.changes[0].data.action, "track");
+});
+
 test("研究类型的问题模板和契约一致", () => {
   const context = vm.createContext({ console });
   vm.runInContext(research, context);

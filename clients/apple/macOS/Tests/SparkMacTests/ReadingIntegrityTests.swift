@@ -10,7 +10,7 @@ struct ReadingIntegrityTests {
     }
 
     private func preferences() throws -> UserDefaults {
-        try #require(UserDefaults(suiteName: "ReadingIntegrity.\(UUID())"))
+        try #require(UserDefaults(suiteName: testSuite("ReadingIntegrity.\(UUID())")))
     }
 
     private func put(_ text: String, at path: String, in root: URL) throws {

@@ -33,7 +33,7 @@ import Testing
         #expect(base.articles.compactMap(\.legacyEntry).count==12)
         #expect(try LocalTasks.store(feed,library:base,entries:[entries[2]])==1)
         let lib=try await LocalLibrary.load(LocalLibrary.scan(loc))
-        let prefs=try #require(UserDefaults(suiteName:"inbox."+UUID().uuidString))
+        let prefs=try #require(UserDefaults(suiteName:testSuite("inbox."+UUID().uuidString)))
         let ws=Workspace(local:lib,defaults:prefs)
         let jobs=try #require(ws.jobs)
         jobs.subscriptions=[feed]
@@ -197,7 +197,7 @@ extension SubscriptionInboxTests {
     @Test(arguments:[401,403,429]) func refreshDefersOtherYouTubeFeedsOnly(_ status:Int) async throws {
         let loc = try LibraryLocation(WorkflowTests().root())
         let lib = try await LocalLibrary.load(LocalLibrary.scan(loc))
-        let prefs = UserDefaults(suiteName:"refresh."+UUID().uuidString)!
+        let prefs = UserDefaults(suiteName:testSuite("refresh."+UUID().uuidString))!
         let ws = Workspace(local:lib,defaults:prefs)
         let jobs = try #require(ws.jobs)
         let another = Subscription(title:"第二个频道",kind:"播客",url:URL(string:"https://www.youtube.com/@second")!,format:"youtube")

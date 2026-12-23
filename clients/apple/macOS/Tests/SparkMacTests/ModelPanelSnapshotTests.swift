@@ -14,12 +14,12 @@ struct ModelPanelSnapshotTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
         let suite = "Spark.ModelPanelSnapshot." + UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(suiteName: testSuite(suite)))
         let root = try WorkflowTests().root()
         let originalPalette = PaletteSelection.app.value
         defer {
             PaletteSelection.app.value = originalPalette
-            defaults.removePersistentDomain(forName: suite)
+            defaults.removePersistentDomain(forName: testSuite(suite))
             try? FileManager.default.removeItem(at: root)
         }
 

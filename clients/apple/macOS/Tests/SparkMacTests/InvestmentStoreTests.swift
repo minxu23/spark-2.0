@@ -14,7 +14,7 @@ struct InvestmentStoreTests {
         let suite: String
         var store: InvestmentStore { workspace.research }
         func close() {
-            UserDefaults.standard.removePersistentDomain(forName: suite)
+            UserDefaults.standard.removePersistentDomain(forName: testSuite(suite))
             try? FileManager.default.removeItem(at: root.folder)
         }
     }
@@ -29,7 +29,7 @@ struct InvestmentStoreTests {
             .write(to: notes.appendingPathComponent("第三季度业绩公告.md"))
         let suite = "Spark.Investment." + UUID().uuidString
         let library = try await LocalLibrary.load(LocalLibrary.scan(root))
-        return Fixture(root: root, workspace: Workspace(local: library, defaults: try #require(UserDefaults(suiteName: suite))), suite: suite)
+        return Fixture(root: root, workspace: Workspace(local: library, defaults: try #require(UserDefaults(suiteName: testSuite(suite)))), suite: suite)
     }
 
     private func project(_ store: InvestmentStore, kind: String = "security") async throws -> String {
@@ -222,6 +222,31 @@ struct InvestmentStoreTests {
         }
     }
 
+    @Test(arguments: [false, true]) func refusingPassagesClearsThoseOfReportsMadeFromIt(keep: Bool) async throws {
+        let f = try await fixture()
+        defer { f.close() }
+        let id = try await project(f.store), quoted = "报告转述的原话", text = InvestmentText(body: quoted + "。")
+        try await f.store.write(id, [], material: .init(kind: "manual", resource: "", title: "渠道访谈", text: InvestmentText(body: "访谈")), materialID: "m1")
+        try await f.store.write(id, [
+            .init("report", "r1", ["title": "季度报告", "material": "m2", "materials": ["m1"], "asOf": "2026-11-01"]),
+            .init("evidence", "e1", ["material": "m2", "position": #require(InvestmentPassage.locate(quoted, in: text)), "nature": "disclosed"])
+        ], material: .init(kind: "manual", resource: "", title: "季度报告", text: text), materialID: "m2")
+        try await f.store.withdraw(id, "m2")
+        #expect(f.store.entry(id)?.project.keptReports(from: "m1").map(\.id) == ["m2"])
+        try await f.store.withdraw(id, "m1", excerpts: keep)
+        #expect((f.store.entry(id)?.project.materials["m2"]?.excerpts != nil) == keep)
+        #expect(try files(in: f.root.folder, with: quoted).isEmpty == !keep)
+
+        // The rest of the project is still there, and can still be written to.
+        try await f.store.write(id, [.init("thesis", "t9", ["statement": "撤回后写的判断", "status": "pending"])])
+        let other = InvestmentStore()
+        other.attach(f.workspace.local)
+        await other.load()
+        let project = try #require(other.entry(id)?.project)
+        #expect(project.record("thesis", "t9") != nil && project.record("report", "r1") != nil && project.materials.values.allSatisfy { !$0.available })
+        #expect((project.materials["m2"]?.excerpts != nil) == keep && other.entry(id)?.damaged == 0)
+    }
+
     @Test(arguments: [false, true]) func withdrawingKeepsOnlyThePassagesAskedFor(keep: Bool) async throws {
         let f = try await fixture()
         defer { f.close() }
@@ -364,7 +389,7 @@ struct InvestmentStoreTests {
         let f = try await fixture()
         let palette = PaletteSelection.app.value
         defer { f.close(); PaletteSelection.app.value = palette }
-        f.store.defaults = try #require(UserDefaults(suiteName: f.suite))
+        f.store.defaults = try #require(UserDefaults(suiteName: testSuite(f.suite)))
         f.store.contact = "research@example.com"
         let prefs = ReaderPreferences(defaults: nil, selection: .app)
         let id = try await f.store.create(kind: "enterprise", data: ["name": "封装产线投资", "question": "要不要扩产", "timezone": "Asia/Shanghai", "external": true, "secrets": ["星云计划"],
@@ -542,7 +567,7 @@ struct InvestmentStoreTests {
         try #require(URLSessionConfiguration.ephemeral.protocolClasses?.first == SyntheticSEC.self)
         let f = try await fixture()
         defer { f.close() }
-        f.store.defaults = try #require(UserDefaults(suiteName: f.suite))
+        f.store.defaults = try #require(UserDefaults(suiteName: testSuite(f.suite)))
         f.store.contact = "research@example.com"
         let prefs = ReaderPreferences(defaults: nil, selection: .app)
         let id = try await f.store.create(kind: "security", data: ["name": "Example Inc.", "timezone": "Asia/Shanghai",
@@ -570,7 +595,7 @@ struct InvestmentStoreTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let f = try await fixture()
         defer { f.close() }
-        f.store.defaults = try #require(UserDefaults(suiteName: f.suite))
+        f.store.defaults = try #require(UserDefaults(suiteName: testSuite(f.suite)))
         f.store.contact = "research@example.com"
         let prefs = ReaderPreferences(defaults: nil, selection: .app)
         let jobs = try #require(f.workspace.jobs)

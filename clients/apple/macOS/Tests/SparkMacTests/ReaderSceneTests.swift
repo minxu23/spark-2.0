@@ -58,7 +58,7 @@ import WebKit
         var article = Article(id: "synthetic", kind: "随手记", source: "样例", title: "标题", summary: "摘要", sections: [])
         article.documents = [.init(path: "synthetic.md", markdown: markdown)]
         let library = LocalLibrary(location: try LibraryLocation(root), articles: [article], skipped: 0)
-        let defaults = try #require(UserDefaults(suiteName: "ReaderSceneTests.\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("ReaderSceneTests.\(UUID())")))
         let workspace = Workspace(local: library, defaults: defaults)
         workspace.readingLanguage = "zh"
         workspace.open(article)

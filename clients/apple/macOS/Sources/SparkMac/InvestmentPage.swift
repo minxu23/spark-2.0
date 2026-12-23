@@ -529,7 +529,7 @@ struct InvestmentBrief {
         add("数值", latest.filter { $0.type == "observation" && $0.data != nil }.map { item in
             let metric = project.record("metric", item.text("metric"))
             let before = project.versions("observation", item.id).last { $0.seq <= project.mark.confirmed }
-            let now = project.isLocked(item) ? InvestmentProject.withheld : InvestmentLabel.figure(item, metric: metric)
+            let now = project.isLocked(item) ? project.withheld(item) : InvestmentLabel.figure(item, metric: metric)
             let head = project.label(item) + "　" + InvestmentLabel.value("kind", item.text("kind")) + "　"
             guard let before, before.data != nil, !project.isLocked(item) else { return "新增：" + head + now }
             let old = InvestmentLabel.figure(before, metric: metric)
@@ -859,7 +859,7 @@ private struct InvestmentFigureRow: View {
                      observation.data?["correction"] == nil ? nil : "已更正"].compactMap { $0 }
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(InvestmentLabel.period(observation.data?["period"])).frame(width: 130, alignment: .leading)
-            Text(locked ? InvestmentProject.withheld : InvestmentLabel.figure(observation, metric: metric)).monospacedDigit().fontWeight(.medium)
+            Text(locked ? project.withheld(observation) : InvestmentLabel.figure(observation, metric: metric)).monospacedDigit().fontWeight(.medium)
                 .foregroundStyle(locked ? Theme.muted : Theme.ink).frame(minWidth: 90, alignment: .leading)
             Text(notes.joined(separator: " · ")).font(.callout).foregroundStyle(Theme.muted)
             Spacer()

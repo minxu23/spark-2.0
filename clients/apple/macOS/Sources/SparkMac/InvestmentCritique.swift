@@ -158,7 +158,7 @@ enum InvestmentMemoText {
     private static func basis(_ point: InvestmentValue, _ item: InvestmentRecord, _ project: InvestmentProject) -> String {
         let places = sources(point, item, project).map { source -> String in
             guard let material = project.materials[source.text("material")] else { return InvestmentLabel.unseen }
-            return project.isReadable(material.id) ? "《" + material.title + "》" + InvestmentLabel.position(source["position"]) : "材料已撤回"
+            return project.isReadable(material.id) ? "《" + material.title + "》" + InvestmentLabel.position(source["position"]) : "《" + material.title + "》（原文已撤回）"
         }
         return places.isEmpty ? "" : "\n　依据：" + places.joined(separator: "；")
     }
