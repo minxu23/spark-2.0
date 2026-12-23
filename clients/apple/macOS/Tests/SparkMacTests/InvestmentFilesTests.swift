@@ -154,6 +154,85 @@ struct InvestmentFilesTests {
         #expect(try files.load(id).project.availableMaterials.isEmpty)
     }
 
+    private static let quoted = "报告转述的原话"
+
+    /// A withdrawn report `r1` whose passage was kept, and a copy of the log that a sync service made.
+    private static func kept(_ files: InvestmentFiles) throws -> (id: String, copy: URL) {
+        let id = try files.create(info, at: 100).id
+        _ = try write(files, id, [thesis("甲")], at: 101)
+        _ = try add(files, id, material: "r1", text: InvestmentText(body: "报告正文"), resource: "x", at: 102)
+        _ = try files.change(id, at: 103) { project, _ in
+            var item = try #require(project.materials["r1"])
+            (item.withdrawn, item.excerpts, item.seq) = (103, ["e1": quoted], project.seq + 1)
+            return .init(items: [.init(material: item)])
+        }
+        let main = files.location.folder.appendingPathComponent(files.prefix + InvestmentFiles.folder + "/" + id + "/" + InvestmentFiles.log)
+        let copy = main.deletingLastPathComponent().appendingPathComponent("项目 2.jsonl")
+        try FileManager.default.copyItem(at: main, to: copy)
+        return (id, copy)
+    }
+
+    private static func forget(_ files: InvestmentFiles, _ id: String, first: () -> Void = {}) throws {
+        _ = try files.change(id, at: 104) { project, _ in
+            first()
+            var item = try #require(project.materials["r1"])
+            (item.excerpts, item.seq) = (nil, project.seq + 1)
+            return .init(items: [.init(material: item)], forgotten: ["r1"])
+        }
+    }
+
+    @Test func forgottenPassagesLeaveEveryLogWhileAnotherWindowWaits() async throws {
+        let root = try Self.library()
+        defer { try? FileManager.default.removeItem(at: root.folder) }
+        let files = InvestmentFiles(root, prefix: "Spark/"), (id, copy) = try Self.kept(files)
+        #expect(try String(contentsOf: copy, encoding: .utf8).contains(Self.quoted))
+        var other: Task<Bool, any Error>?
+        try Self.forget(files, id) {
+            other = Task.detached {
+                do { _ = try Self.write(files, id, [Self.thesis("乙", base: 1, reason: "另一窗口")], at: 105) } catch LibraryIssue.changed { return false }
+                return true
+            }
+            // The other window opens the file and waits for the lock.
+            usleep(300_000)
+        }
+        let saved = try await #require(other).value
+        for file in [log(files, id), copy] { #expect(try !String(contentsOf: file, encoding: .utf8).contains(Self.quoted)) }
+        // A refused window can save again, and nothing that was reported as saved is missing.
+        if !saved { _ = try Self.write(files, id, [Self.thesis("乙", base: 1, reason: "另一窗口")], at: 106) }
+        let read = try files.load(id)
+        #expect(read.damaged == 0 && read.project.record("thesis", "t1")?.text("statement") == "乙")
+        #expect(read.project.materials["r1"]?.excerpts == nil && read.project.materials["r1"]?.available == false)
+    }
+
+    @Test func anInterruptedRewriteKeepsTheProject() throws {
+        let root = try Self.library()
+        defer { try? FileManager.default.removeItem(at: root.folder) }
+        var files = InvestmentFiles(root, prefix: "Spark/")
+        let (id, copy) = try Self.kept(files), main = log(files, id), before = try Data(contentsOf: main)
+        func rest() throws -> [String] {
+            try FileManager.default.contentsOfDirectory(atPath: main.deletingLastPathComponent().path).filter { $0.hasSuffix(".part") }
+        }
+        files.output = { fd, bytes in
+            guard bytes.count > 40 else { errno = ENOSPC; return -1 }
+            return Darwin.write(fd, bytes.baseAddress, 40)
+        }
+        #expect(throws: LibraryWriter.Failure.self) { try Self.forget(files, id) }
+        #expect(try Data(contentsOf: main) == before && Data(contentsOf: copy) == before && rest().isEmpty)
+
+        // A program without the lock, such as a sync service, adds a line while the new file is being written.
+        files.output = { fd, bytes in
+            if let handle = try? FileHandle(forWritingTo: main) {
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: Data("late\n".utf8))
+                try? handle.close()
+            }
+            return Darwin.write(fd, bytes.baseAddress, bytes.count)
+        }
+        try FileManager.default.removeItem(at: copy)
+        #expect(throws: LibraryIssue.self) { try Self.forget(files, id) }
+        #expect(try Data(contentsOf: main) == before + Data("late\n".utf8) && rest().isEmpty)
+    }
+
     @Test(arguments: [true, false])
     func backupRestoresProjects(spark: Bool) async throws {
         let root = try Self.library(spark: spark)

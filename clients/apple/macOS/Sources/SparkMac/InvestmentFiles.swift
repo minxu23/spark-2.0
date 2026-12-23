@@ -183,6 +183,8 @@ struct InvestmentFiles: Sendable {
         // must not move this one before what it builds on. The records inside keep the real time.
         let commit = InvestmentCommit(at: max(now, folder.project.latest), items: edit.items)
         var written: [String] = []
+        var replaced: FileHandle?
+        defer { try? replaced?.close() }
         do {
             if !edit.texts.isEmpty {
                 let texts = try textFolder(directory, create: true)
@@ -194,7 +196,7 @@ struct InvestmentFiles: Sendable {
                 _ = fsync(texts.fileDescriptor)
             }
             if edit.forgotten.isEmpty { try append(commit, to: file, torn: current.torn) }
-            else { try replace(edit.forgotten, adding: commit, in: directory, id) }
+            else { replaced = try replace(edit.forgotten, adding: commit, in: directory, id) }
         } catch {
             discard(written, in: directory)
             throw error
@@ -284,14 +286,17 @@ struct InvestmentFiles: Sendable {
     }
 
     /// Writes the logs again without the passages of these materials. The caller holds the lock of the main log, and
-    /// another window that waits for it notices that the file was replaced.
-    private func replace(_ materials: Set<String>, adding commit: InvestmentCommit, in directory: FileHandle, _ id: String) throws {
+    /// another window that waits for it notices that the file was replaced. Returns the new main log, locked as well.
+    private func replace(_ materials: Set<String>, adding commit: InvestmentCommit, in directory: FileHandle, _ id: String) throws -> FileHandle? {
         let place = location.folder.appendingPathComponent(prefix + Self.folder + "/" + id, isDirectory: true)
         // The main log comes last: with it the material counts as withdrawn.
         let names = try FileManager.default.contentsOfDirectory(atPath: place.path).filter { Self.isLog($0) && $0 != Self.log } + [Self.log]
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        var main: FileHandle?
         for name in names {
+            var before = stat(), now = stat()
+            guard fstatat(directory.fileDescriptor, name, &before, AT_SYMLINK_NOFOLLOW) == 0 else { throw LibraryIssue.changed }
             let data = try LibraryWriter.read(directory.fileDescriptor, name, limit: Self.logBytes)
             var result = Data()
             for line in data.split(separator: 0x0A) {
@@ -303,16 +308,22 @@ struct InvestmentFiles: Sendable {
             let temp = ".spark2-" + UUID().uuidString + ".part"
             let fd = openat(directory.fileDescriptor, temp, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW_ANY | O_CLOEXEC, 0o600)
             guard fd >= 0 else { throw LibraryWriter.Failure("项目文件无法写入。请检查磁盘空间和文件夹权限。") }
-            defer { close(fd) }
+            let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
             do {
                 try write(result, to: fd)
-                guard renameat(directory.fileDescriptor, temp, directory.fileDescriptor, name) == 0 else { throw LibraryIssue.changed }
+                if name == Self.log { try lock(file) }
+                // Sync services and volumes without locks can still have added something since it was read.
+                guard fstatat(directory.fileDescriptor, name, &now, AT_SYMLINK_NOFOLLOW) == 0, now.st_ino == before.st_ino, now.st_size == before.st_size,
+                      now.st_mtimespec.tv_sec == before.st_mtimespec.tv_sec, now.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec,
+                      renameat(directory.fileDescriptor, temp, directory.fileDescriptor, name) == 0 else { throw LibraryIssue.changed }
             } catch {
                 _ = unlinkat(directory.fileDescriptor, temp, 0)
                 throw error
             }
+            if name == Self.log { main = file }
         }
         _ = fsync(directory.fileDescriptor)
+        return main
     }
 
     /// Every other line, also one that can't be read, stays as it is.
