@@ -97,6 +97,22 @@ import Testing
         #expect(try #require(second.jobs).latestOrganization().entries[article.id]?.tags == ["重点"])
     }
 
+    @Test func whatCannotBeReadIsKeptAside() async throws {
+        let root = try library(), prefs = try #require(UserDefaults(suiteName: testSuite("SparkUnsaved." + UUID().uuidString)))
+        let content = try await LocalLibrary.load(LocalLibrary.scan(root))
+        let key = "spark2.subscriptions." + LibraryWriter.hash(root.storageID), newer = Data(#"{"version":9}"#.utf8)
+        prefs.set(newer, forKey: key + ".organization")
+        let workspace = Workspace(local: content, defaults: prefs)
+        let article = try #require(workspace.articles.first)
+        workspace.applyOrganization([article.id], action: "折叠", tag: "")
+        #expect(prefs.data(forKey: key + ".organization") != newer)
+        #expect(prefs.data(forKey: key + ".organization.unreadable") == newer)
+        // A later problem does not replace the first copy.
+        prefs.set(Data("x".utf8), forKey: key + ".organization")
+        _ = Workspace(local: content, defaults: prefs)
+        #expect(prefs.data(forKey: key + ".organization.unreadable") == newer)
+    }
+
     @Test func typedMarksAreKeptWhenThePageCloses() {
         let saved = PersonalFields(starred: false, remark: "旧备注", tags: ["甲"])
         var draft = saved
