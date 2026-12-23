@@ -62,12 +62,15 @@ import Testing
         await service.set { $0.refusals["put"] = (400, "invalid_request") }
         #expect(await again.submit(id, to: connection) == false)
         #expect(again.items[0].submission?.state == .asked)
+        await service.set { $0.refusals["put"] = (429, "slow_down") }
+        #expect(await again.submit(id, to: connection) == false)
+        #expect(again.items[0].submission?.state == .asked)
         await service.set { $0.refusals = [:]; $0.answers["put"] = ["id": id.uuidString.lowercased(), "rev": 1] }
         #expect(await again.submit(id, to: connection))
         #expect(again.items[0].submission?.state == .sent && again.waiting == 0)
         #expect(await again.submit(id, to: connection) == false)
         let puts = await sent(service, "put")
-        #expect(puts.count == 4 && Set(puts).count == 1)
+        #expect(puts.count == 5 && Set(puts).count == 1)
         #expect(puts[0]["base"] as? Int == 0 && puts[0]["category"] as? String == "剪藏" && puts[0]["source"] as? String == "citynotes.example")
         #expect(puts[0]["body"] as? String == "备注\n\n> 摘下的一句\n\n原网页：https://citynotes.example/a\n\n![[图.png]]")
         #expect(folder.data(again.items[0].files[0], of: id) == nil)

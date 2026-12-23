@@ -361,7 +361,9 @@ public struct InboxFolder: Sendable {
     private static func wasNotStored(_ error: Error, first: Bool) -> Bool {
         switch error as? ReadingProblem {
         case .unreachable, .certificate: first
-        case .refused(let status, _): first ? status < 500 || status == 503 : [413, 429].contains(status)
+        // The quota is counted after the first one was looked for. Any other 429 may come from something in front of the service.
+        case .refused(429, let reason) where !first: reason == "quota_exhausted"
+        case .refused(let status, _): first ? status < 500 || status == 503 : status == 413
         default: false
         }
     }
