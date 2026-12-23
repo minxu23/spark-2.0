@@ -5,8 +5,8 @@ import SwiftUI
 /// The brief and the place where reading stopped. Either one is left out when there is nothing to show.
 struct TodaySections: View {
     let connection: Connection
+    let marks: Bool
     let selection: ShelfItem.Key?
-    @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
         if Installation.endsSoon(Installation.expiry), let expiry = Installation.expiry {
@@ -40,7 +40,7 @@ struct TodaySections: View {
         }
     }
 
-    private func chosen(_ key: ShelfItem.Key) -> Bool { selection == key && width != .compact }
+    private func chosen(_ key: ShelfItem.Key) -> Bool { marks && selection == key }
 
     private func stopped(_ activity: ContinuityActivity) -> String {
         let time = Date(timeIntervalSince1970: Double(activity.confirmedAt)).formatted(.relative(presentation: .named))

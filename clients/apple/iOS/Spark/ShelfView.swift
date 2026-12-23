@@ -11,23 +11,24 @@ struct ShelfView: View {
     var body: some View {
         @Bindable var place = place
         let base = place.base ?? ShelfFilter(), list = connection.list(base)
+        // A phone keeps the list ready behind the overview. It reads only what was opened.
+        let wanted = width == .compact ? place.base : base
         NavigationSplitView {
             overview
                 .paperBehindTabs()
                 .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
         } content: {
-            ShelfListing(connection: connection, list: list, title: base.title, selection: $place.shelf)
+            ShelfListing(connection: connection, list: list, title: base.title, marks: width != .compact,
+                         selection: $place.shelf)
                 .id(base)
                 .paperBehindTabs()
                 .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 420)
-                .task(id: base) {
-                    // A phone keeps this column ready behind the overview. It reads only what was opened.
-                    if !list.loaded, place.base != nil || width != .compact { await list.reload() }
-                }
         } detail: {
             ReadingColumn(connection: connection, selection: place.shelf)
         }
         .navigationSplitViewStyle(.balanced)
+        // The list itself would lose its task while a phone slides it over the overview.
+        .task(id: wanted) { if wanted != nil, !list.loaded { await list.reload() } }
         .task { if connection.facets.value == nil { await connection.facets.load() } }
         .onChange(of: place.base) { (place.shelf, place.search) = (nil, "") }
     }
@@ -138,7 +139,7 @@ struct ShelfChoices: View {
                     Text("全部来源").tag("")
                     ForEach(sources, id: \.name) { Text(verbatim: $0.name).tag($0.name) }
                 }
-                .pickerStyle(.menu).font(.meta).frame(minHeight: 44).padding(.leading, -12)
+                .pickerStyle(.menu).font(.meta).frame(minHeight: 44)
             }
         }
     }

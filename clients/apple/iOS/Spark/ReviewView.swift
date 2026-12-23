@@ -116,7 +116,8 @@ private struct SessionView: View {
                             Text(message.role == .user ? "我" : "Spark").font(.meta.weight(.semibold)).foregroundStyle(Color(.muted))
                             Text(verbatim: message.text).lineSpacing(6).textSelection(.enabled)
                             ForEach(message.sourceIndices, id: \.self) { index in
-                                Button("原文 \(index + 1)") { open(session.sources[index]) }.frame(minHeight: 44)
+                                Button("原文 \(index + 1)") { open(session.sources[index]) }
+                                    .foregroundStyle(Color(.accent)).frame(minHeight: 44)
                                     .accessibilityHint("回到引用的段落")
                             }
                         }

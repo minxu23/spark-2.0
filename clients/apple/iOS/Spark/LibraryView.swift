@@ -7,11 +7,12 @@ struct LibraryView: View {
     let connection: Connection
     let list: ShelfList
     @Binding var selection: ShelfItem.Key?
+    @Environment(\.horizontalSizeClass) private var width
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
         NavigationSplitView {
-            ShelfListing(connection: connection, list: list, selection: $selection)
+            ShelfListing(connection: connection, list: list, marks: width != .compact, selection: $selection)
                 .paperBehindTabs()
                 .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 420)
         } detail: {
@@ -57,9 +58,10 @@ struct ShelfListing: View {
     let connection: Connection
     let list: ShelfList
     var title = "书架"
+    /// The open row stays marked where the article stands beside the list. A column itself is always compact.
+    let marks: Bool
     @Binding var selection: ShelfItem.Key?
     @Environment(Place.self) private var place
-    @Environment(\.horizontalSizeClass) private var width
 
     var body: some View { listing }
 
@@ -93,7 +95,7 @@ struct ShelfListing: View {
         List(selection: $selection) {
             if list.onlyToday, connection.hasFilters {
                 header.plainRow()
-                TodaySections(connection: connection, selection: selection)
+                TodaySections(connection: connection, marks: marks, selection: selection)
             }
             Section {
                 if connection.hasFilters {
@@ -127,8 +129,7 @@ struct ShelfListing: View {
         .refreshable { if list.onlyToday { await connection.refreshToday() } else { await list.reload() } }
     }
 
-    /// In one column the article covers the list, so no row stays marked.
-    private func chosen(_ item: ShelfItem) -> Bool { selection == item.key && width != .compact }
+    private func chosen(_ item: ShelfItem) -> Bool { marks && selection == item.key }
 
     private var header: some View {
         HStack {
