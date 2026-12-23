@@ -22,7 +22,10 @@ public enum InvestmentQuestions {
 
     public static let topics: [Topic] = (try? decode(Data(source.utf8))) ?? []
 
-    public static func topic(_ name: String) -> Topic? { topics.first { $0.name == name } }
+    public static func topic(_ name: String) -> Topic? { topics.first { $0.name == current(name) } }
+
+    /// The name shown now for one that a project may have been saved with.
+    public static func current(_ name: String) -> String { name == "投资策略" ? "策略研究" : name }
 
     public static func decode(_ data: Data) throws -> [Topic] { try JSONDecoder().decode(Table.self, from: data).topics }
 
@@ -37,9 +40,9 @@ public enum InvestmentQuestions {
           {"question": "利润和现金流是否一致？差异来自哪里？", "evidence": "现金流量表，应收、存货和一次性损益的附注", "core": true},
           {"question": "毛利率和费用率为什么变化？成本里有多少是固定的？", "evidence": "成本构成、费用明细和产能利用率", "core": false},
           {"question": "投入的资本回报如何？债务压力大不大？", "evidence": "资本开支、投入资本回报率和债务到期表", "core": false},
-          {"question": "管理层过去说的做到了多少？利益和股东一致吗？", "evidence": "历年业绩指引与实际结果，持股和薪酬披露", "core": false},
-          {"question": "现在的价格包含了什么预期？", "evidence": "至少两种估值方法，列出关键假设", "core": true},
-          {"question": "未来一年有哪些事会改变市场的看法？", "evidence": "财报、产品和监管日程，记入日历", "core": false},
+          {"question": "管理层过去说的做到了多少？激励和公司的长期目标一致吗？", "evidence": "历年公开目标与实际结果，薪酬和激励披露", "core": false},
+          {"question": "外界对这家公司有什么预期？哪些可能不对？", "evidence": "主流报道、行业报告和公司公开目标，与自己的判断对照", "core": true},
+          {"question": "未来一年有哪些事会改变现在的判断？", "evidence": "财报、产品和监管日程，记入日历", "core": false},
           {"question": "出现什么情况，就说明判断错了？", "evidence": "可以观察的指标和阈值，写成项目里的条件", "core": true}
         ]},
         {"name": "竞争分析", "aim": "对手靠什么取胜？我们该怎么应对？", "questions": [
@@ -77,7 +80,7 @@ public enum InvestmentQuestions {
           {"question": "最可能有哪几种走法？", "evidence": "两到四种情景各自的前提和结果", "core": false},
           {"question": "谁受益，谁受损？影响先到哪个环节？", "evidence": "各方的收入、成本或行为变化", "core": false},
           {"question": "历史上有没有相似的变化？这次哪里不同？", "evidence": "以往案例的时间、条件和结局", "core": false},
-          {"question": "大家已经相信了多少？", "evidence": "估值、融资额和主流预测", "core": false},
+          {"question": "大家已经相信了多少？", "evidence": "融资额、报道数量和主流预测", "core": false},
           {"question": "什么信号说明它在加速、放缓或逆转？", "evidence": "可以定期检查的指标、阈值和检查周期", "core": true}
         ]},
         {"name": "技术研究", "aim": "这项技术能否走到大规模使用？还差什么？", "questions": [
@@ -96,21 +99,21 @@ public enum InvestmentQuestions {
           {"question": "到量产还缺什么？要过哪些标准或监管门槛？", "evidence": "良率、设备、供应链、标准原文和审批流程", "core": false},
           {"question": "专利和关键人才在谁手里？有没有侵权风险？", "evidence": "专利检索、许可协议和团队背景", "core": false}
         ]},
-        {"name": "投资策略", "aim": "这个策略为什么能赚钱？什么时候该停用？", "questions": [
-          {"question": "目标是什么？能承受多大亏损？", "evidence": "目标收益、最大回撤、投资期限和资金用途", "core": true},
-          {"question": "为什么能赚钱？赚的是谁的钱？", "evidence": "看数据之前写下的经济逻辑", "core": true},
-          {"question": "买入、卖出和仓位的规则是什么？", "evidence": "写到别人能照着做，不留临时判断", "core": true},
-          {"question": "历史检验可信吗？一共试过多少个版本？", "evidence": "全部尝试的记录、数据来源和样本外结果", "core": true},
-          {"question": "扣掉交易成本和税，还剩多少？", "evidence": "佣金、价差、冲击成本和税率", "core": false},
-          {"question": "在哪些市场环境里会失效？", "evidence": "分阶段的表现，最差的一年和最长的亏损期", "core": false},
-          {"question": "拿什么作基准？多赚的是不是只因为多担了风险？", "evidence": "基准收益、波动和回撤的对比", "core": false},
-          {"question": "资金变大或同类策略变多后会怎样？", "evidence": "成交量占比和拥挤程度", "core": false},
-          {"question": "流动性、税务和法规上有什么限制？", "evidence": "随时可能用到的现金，账户和产品的限制", "core": false},
-          {"question": "多久复核一次？出现什么情况就停用？", "evidence": "复核日期、再平衡范围和停用阈值", "core": true}
+        {"name": "策略研究", "aim": "这个策略为什么有效？什么时候该停用？", "questions": [
+          {"question": "目标是什么？能承受多大代价？", "evidence": "目标数值、完成期限、投入上限和可以接受的损失", "core": true},
+          {"question": "为什么会有效？靠的是什么优势？", "evidence": "看数据之前写下的理由和因果关系", "core": true},
+          {"question": "具体怎么做？什么情况下加大、减少或停止投入？", "evidence": "写到别人能照着做，不留临时判断", "core": true},
+          {"question": "过去的检验可信吗？一共试过多少个版本？", "evidence": "全部尝试的记录、数据来源和换一批数据后的结果", "core": true},
+          {"question": "扣掉全部成本，还剩多少？", "evidence": "人力、资金、时间和税费", "core": false},
+          {"question": "在哪些环境里会失效？", "evidence": "分阶段的表现，效果最差的时期和持续时间", "core": false},
+          {"question": "和什么比较？效果更好是不是只因为冒了更大的风险？", "evidence": "不采用这个策略时的结果，两者的波动和损失", "core": false},
+          {"question": "规模变大或别人也这样做以后会怎样？", "evidence": "不同规模下的效果，同类做法的数量", "core": false},
+          {"question": "资源、税务和法规上有什么限制？", "evidence": "可以动用的资金和人员，合同与许可的限制", "core": false},
+          {"question": "多久复核一次？出现什么情况就停用？", "evidence": "复核日期、调整范围和停用阈值", "core": true}
         ]},
-        {"name": "尽职调查", "aim": "这笔投资该不该做？哪些问题要在签约前解决？", "questions": [
-          {"question": "这笔投资要达到什么目的？不投或晚投会怎样？", "evidence": "投资方案，与「维持现状或暂缓」对照", "core": true},
-          {"question": "股权清楚吗？谁是实际控制人？有没有代持或争议？", "evidence": "工商登记、章程、历次出资和转让文件", "core": true},
+        {"name": "尽职调查", "aim": "这项合作或交易该不该做？哪些问题要在签约前解决？", "questions": [
+          {"question": "这项合作或交易要达到什么目的？不做或晚做会怎样？", "evidence": "合作或交易方案，与「维持现状或暂缓」对照", "core": true},
+          {"question": "公司归谁所有？谁是实际控制人？有没有代持或争议？", "evidence": "工商登记、章程、历次出资和转让文件", "core": true},
           {"question": "收入和利润是否真实？能否持续？", "evidence": "审计报告，抽查合同、发票、回款和银行流水", "core": true},
           {"question": "客户和供应商是否过于集中？", "evidence": "前十名名单、合同期限和访谈记录", "core": false},
           {"question": "有哪些债务、担保、诉讼和没有入账的负债？", "evidence": "征信报告、担保合同、诉讼查询和函证", "core": true},
@@ -118,8 +121,8 @@ public enum InvestmentQuestions {
           {"question": "核心技术和主要资产归公司所有吗？", "evidence": "专利、商标、房产权属和许可协议", "core": false},
           {"question": "资质、税务、环保、用工和数据合规有没有缺口？", "evidence": "许可证、完税证明、处罚记录和社保缴纳情况", "core": false},
           {"question": "关键人员是谁？离开后业务还能运转吗？", "evidence": "劳动合同、竞业限制和激励安排", "core": false},
-          {"question": "估值依据什么假设？最坏会损失多少？", "evidence": "财务模型、可比交易和压力情景", "core": true},
-          {"question": "投后怎么管理？怎么退出？", "evidence": "股东协议、董事会席位和退出条款", "core": false},
+          {"question": "报价依据什么假设？最坏会损失多少？", "evidence": "财务模型、可比交易和压力情景", "core": true},
+          {"question": "签约后怎么管理？怎么退出？", "evidence": "协议里的管理权、决策权和退出条款", "core": false},
           {"question": "哪些问题必须在签约前解决？", "evidence": "列成交割条件，在待办里勾选阻断决议", "core": true}
         ]}
       ]

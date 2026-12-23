@@ -39,6 +39,8 @@ struct InvestmentTests {
     @Test func bundledQuestionsMatchContract() throws {
         let contract = try InvestmentQuestions.decode(Data(contentsOf: Self.folder.appendingPathComponent("questions.json")))
         #expect(!contract.isEmpty && InvestmentQuestions.topics == contract)
+        // Projects saved before the rename keep their template.
+        #expect(InvestmentQuestions.topic("投资策略")?.name == "策略研究" && InvestmentQuestions.current("政策研究") == "政策研究")
         for topic in contract {
             // One write takes 20 changes, so a whole list must fit.
             #expect(topic.questions.count <= 20 && Set(topic.questions.map(\.question)).count == topic.questions.count)
@@ -64,6 +66,8 @@ struct InvestmentTests {
         let many = InvestmentStarters.companies(in: (1...60).map { "公司\($0)" }.joined(separator: "\n"))
         #expect(many.found.count == 50 && many.problems.count == 1)
         // A name may hold a comma. From a spreadsheet only tabs part the cells.
+        #expect(InvestmentStarters.companies(in: "甲,1,美国\n乙,2,香港\n丙,3,内地").found.map(\.currency) == ["USD", "HKD", "CNY"])
+        #expect(InvestmentStarters.region("美股") == InvestmentStarters.region("美国"))
         let commas = InvestmentStarters.companies(in: "Apple, Inc.\tAAPL\t美股\n\"Alphabet, Inc.\",GOOG,美股\nApple, Inc.\tAAPL\t美股\nMeta, Inc.,META,美股")
         #expect(commas.found.map(\.name) == ["Apple, Inc.", "Alphabet, Inc."] && commas.found.map(\.code) == ["AAPL", "GOOG"])
         #expect(commas.found.map(\.currency) == ["USD", "USD"] && commas.problems.count == 1)

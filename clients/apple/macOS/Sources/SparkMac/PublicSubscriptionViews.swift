@@ -432,7 +432,7 @@ struct PublicSubscriptionViews: View {
             ManagementHeading("我的公共身份")
             Text(hasPublicationService ? "公开昵称按条填写" : (isExample ? "青禾 · 示例昵称" : "公共身份不可用"))
                 .font(.callout).foregroundStyle(Theme.muted)
-            Text("关注来源不会公开私人笔记或持仓。公开批注和剪藏需单独确认，发布后显示昵称。")
+            Text("关注来源不会公开私人笔记或资产记录。公开批注和剪藏需单独确认，发布后显示昵称。")
                 .font(.callout).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 0) {
                 ManagementRow("修改昵称", symbol: "person.crop.circle", id: "public.identity.nickname") {

@@ -39,7 +39,7 @@ struct InvestmentPortfolioPage: View {
             await store.reloadIfOld()
             (lessons, missing) = await store.lessons()
         }
-        .confirmationDialog("删除这项持仓？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { item in
+        .confirmationDialog("删除这项资产记录？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { item in
             Button("删除「" + item.name + "」", role: .destructive) { remove(item) }
             Button("取消", role: .cancel) {}
         } message: { _ in Text("删除后不能在 Spark 里恢复。") }
@@ -50,16 +50,16 @@ struct InvestmentPortfolioPage: View {
     // MARK: Holdings
 
     @ViewBuilder private func holdings(_ portfolio: InvestmentPortfolio, _ exposure: InvestmentPortfolio.Exposure) -> some View {
-        InvestmentHeading("证券持仓（选填）") {
+        InvestmentHeading("资产记录（选填）") {
             if store.hasLibrary && store.portfolioLoaded && store.portfolioProblem.isEmpty {
-                if !portfolio.holdings.isEmpty { Button("币种与基准…") { settings = true } }
-                Button("新增持仓…") { editing = .init(id: InvestmentStore.newID("h"), name: "", currency: portfolio.base, quantity: "", cost: "") }
+                if !portfolio.holdings.isEmpty { Button("币种与参照…") { settings = true } }
+                Button("新增资产…") { editing = .init(id: InvestmentStore.newID("h"), name: "", currency: portfolio.base, quantity: "", cost: "") }
             }
         }
-        if !store.hasLibrary { Text("请先打开本机资料库。持仓只保存在本机。").foregroundStyle(Theme.muted) }
+        if !store.hasLibrary { Text("请先打开本机资料库。资产记录只保存在本机。").foregroundStyle(Theme.muted) }
         else if !store.portfolioProblem.isEmpty { InvestmentNotice(text: store.portfolioProblem, warning: true) }
         else if !store.portfolioLoaded { ProgressView().controlSize(.small) }
-        else if portfolio.holdings.isEmpty { Text("研究涉及你持有的证券时，可以在这里填写，查看占比和集中度。只保存在这台 Mac 的资料库里，不会发送给任何服务或模型。").foregroundStyle(Theme.muted) }
+        else if portfolio.holdings.isEmpty { Text("研究涉及你持有的资产时，可以在这里记录，查看占比和集中度。只保存在这台 Mac 的资料库里，不会发送给任何服务或模型。").foregroundStyle(Theme.muted) }
         else {
             HStack(alignment: .firstTextBaseline, spacing: 18) {
                 Text(money(exposure.total) + " " + portfolio.base).font(.system(size: 22, weight: .semibold)).monospacedDigit()
@@ -67,12 +67,12 @@ struct InvestmentPortfolioPage: View {
                     Text((exposure.unpriced > 0 ? "有价格的部分 " : "") + signed(gain) + "（" + signed(change) + "%）").monospacedDigit()
                 }
                 if let change = exposure.change, let index = InvestmentSchema.decimal(portfolio.benchmarkChange) {
-                    Text((portfolio.benchmark.isEmpty ? "基准" : portfolio.benchmark) + " " + signed(index) + "%，相差 " + signed(change - index) + " 个百分点").foregroundStyle(Theme.muted).monospacedDigit()
+                    Text((portfolio.benchmark.isEmpty ? "参照" : portfolio.benchmark) + " " + signed(index) + "%，相差 " + signed(change - index) + " 个百分点").foregroundStyle(Theme.muted).monospacedDigit()
                 }
             }.padding(.bottom, 8)
-            if exposure.unpriced > 0 { Text("\(exposure.unpriced) 项没有填写最新价格，按成本计入，不计算盈亏。").font(.callout).foregroundStyle(Theme.gold) }
+            if exposure.unpriced > 0 { Text("\(exposure.unpriced) 项没有填写最新价格，按成本计入，不计算增减。").font(.callout).foregroundStyle(Theme.gold) }
             if !exposure.excluded.isEmpty {
-                Text(exposure.excluded.map(\.holding.name).joined(separator: "、") + "没有折算汇率，没有计入合计。请在「币种与基准」里填写。").font(.callout).foregroundStyle(Theme.gold)
+                Text(exposure.excluded.map(\.holding.name).joined(separator: "、") + "没有折算汇率，没有计入合计。请在「币种与参照」里填写。").font(.callout).foregroundStyle(Theme.gold)
             }
             ForEach(exposure.rows) { row in line(row, portfolio) }
             let rates = [portfolio.ratesSource, portfolio.ratesDate].filter { !$0.isEmpty }.joined(separator: "，")
@@ -117,8 +117,8 @@ struct InvestmentPortfolioPage: View {
             groups("行业", exposure.industries)
             groups("共同风险", exposure.factors)
         }
-        if exposure.factors.isEmpty { Text("在持仓里填写共同的风险，例如「美元利率」，可以看到几项持仓是不是押在同一件事上。").font(.callout).foregroundStyle(Theme.muted).padding(.top, 8) }
-        else { Text("一项持仓可以有几种共同风险，所以这一列相加会超过 100%。").font(.caption).foregroundStyle(Theme.muted).padding(.top, 8) }
+        if exposure.factors.isEmpty { Text("在资产里填写共同的风险，例如「美元利率」，可以看到几项资产是不是受同一件事影响。").font(.callout).foregroundStyle(Theme.muted).padding(.top, 8) }
+        else { Text("一项资产可以有几种共同风险，所以这一列相加会超过 100%。").font(.caption).foregroundStyle(Theme.muted).padding(.top, 8) }
     }
 
     private func groups(_ title: String, _ items: [InvestmentPortfolio.Group]) -> some View {
@@ -141,7 +141,7 @@ struct InvestmentPortfolioPage: View {
     @ViewBuilder private func results(_ portfolio: InvestmentPortfolio) -> some View {
         let linked = store.entries.filter { entry in entry.loaded && portfolio.holdings.contains { $0.project == entry.id } }
         if !linked.isEmpty {
-            InvestmentHeading("持仓项目的判断、行动和结果")
+            InvestmentHeading("关联项目的判断、行动和结果")
             ForEach(linked) { entry in
                 let decisions = entry.project.current("decision")
                 VStack(alignment: .leading, spacing: 8) {
@@ -186,7 +186,7 @@ struct InvestmentPortfolioPage: View {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(item.due.date).monospacedDigit().foregroundStyle(item.late ? Theme.gold : Theme.ink)
                 Button(item.entry.project.info.name) { workspace.open(project: item.entry.id) }.buttonStyle(.link).lineLimit(1).foregroundStyle(Theme.accent)
-                if held.contains(item.entry.id) { InvestmentChip(text: "持有") }
+                if held.contains(item.entry.id) { InvestmentChip(text: "有资产记录") }
                 Text(InvestmentLabel.type(item.due.record.type)).foregroundStyle(Theme.muted)
                 Text(item.entry.project.label(item.due.record)).lineLimit(1)
                 Spacer(minLength: 0)
@@ -231,7 +231,7 @@ struct InvestmentPortfolioPage: View {
     private func percent(_ value: Decimal) -> String { value.formatted(Self.plain.precision(.fractionLength(1))) + "%" }
 }
 
-private struct InvestmentHoldingForm: View {
+struct InvestmentHoldingForm: View {
     let store: InvestmentStore
     @State var holding: InvestmentHolding
     @State private var error = ""
@@ -240,15 +240,15 @@ private struct InvestmentHoldingForm: View {
     @Environment(ReaderPreferences.self) private var prefs
 
     var body: some View {
-        InvestmentFrame(holding.name.isEmpty ? "新增持仓" : holding.name, error: error) {
+        InvestmentFrame(holding.name.isEmpty ? "新增资产" : holding.name, error: error) {
             field("名称", $holding.name, "例如：云川半导体")
-            HStack(alignment: .top) { field("代码", $holding.code, "可不填"); field("市场", $holding.market, "例如：上交所"); field("币种", $holding.currency, "CNY") }
+            HStack(alignment: .top) { field("代码", $holding.code, "可不填"); field("市场", $holding.market, "可不填"); field("币种", $holding.currency, "CNY") }
             HStack(alignment: .top) { field("数量", $holding.quantity, "只填数字"); field("每单位成本", $holding.cost, "只填数字") }
             HStack(alignment: .top) {
                 field("最新价格", $holding.price, "可不填")
                 InvestmentLabelled("价格日期") { InvestmentDateField(label: "价格日期", value: $holding.priced) }
             }
-            field("公司", $holding.issuer, "同一家公司在两地上市时，两项都填同一个名称，会合并计算")
+            field("公司", $holding.issuer, "几项资产属于同一家公司时，都填同一个名称，会合并计算")
             field("行业", $holding.industry, "例如：半导体")
             field("共同风险", Binding(get: { holding.factors.joined(separator: "、") }, set: { holding.factors = $0.components(separatedBy: CharacterSet(charactersIn: "、，,")) }), "用顿号隔开，例如：美元利率、消费电子需求")
             InvestmentLabelled("研究项目") {
@@ -286,7 +286,7 @@ private struct InvestmentHoldingForm: View {
     }
 }
 
-private struct InvestmentPortfolioForm: View {
+struct InvestmentPortfolioForm: View {
     let store: InvestmentStore
     @State private var base: String
     @State private var rates: [String: String]
@@ -311,7 +311,7 @@ private struct InvestmentPortfolioForm: View {
 
     var body: some View {
         let target = base.uppercased(), foreign = Set(store.portfolio.holdings.map(\.currency)).subtracting([target]).sorted()
-        InvestmentFrame("币种与基准", error: error) {
+        InvestmentFrame("币种与参照", error: error) {
             InvestmentLabelled("合计用的币种") { TextField("合计用的币种", text: $base, prompt: Text("CNY")).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 100) }
             ForEach(foreign, id: \.self) { currency in
                 InvestmentLabelled("1 \(currency) 等于多少 \(target)") {
@@ -325,8 +325,8 @@ private struct InvestmentPortfolioForm: View {
                     InvestmentLabelled("汇率日期") { InvestmentDateField(label: "汇率日期", value: $date) }
                 }
             }
-            InvestmentLabelled("对比的基准") { TextField("对比的基准", text: $benchmark, prompt: Text("例如：沪深 300")).textFieldStyle(.roundedBorder).labelsHidden() }
-            InvestmentLabelled("基准同期涨跌（%）") { TextField("基准同期涨跌", text: $change, prompt: Text("请选和持仓相同的时间段")).textFieldStyle(.roundedBorder).labelsHidden() }
+            InvestmentLabelled("对比的参照") { TextField("对比的参照", text: $benchmark, prompt: Text("例如：行业平均")).textFieldStyle(.roundedBorder).labelsHidden() }
+            InvestmentLabelled("参照同期变化（%）") { TextField("参照同期变化", text: $change, prompt: Text("请选和资产相同的时间段")).textFieldStyle(.roundedBorder).labelsHidden() }
         } actions: {
             Button("保存") {
                 var next = store.portfolio
@@ -335,7 +335,7 @@ private struct InvestmentPortfolioForm: View {
                 (next.ratesSource, next.ratesDate) = next.rates.isEmpty ? ("", "") : (SparkText.trimECMAScriptWhitespace(source), date)
                 (next.base, next.benchmark, next.benchmarkChange) = (target, benchmark, change)
                 guard target.count == 3, next.rates.values.allSatisfy({ (InvestmentSchema.decimal($0) ?? 0) > 0 }), change.isEmpty || InvestmentSchema.decimal(change) != nil else {
-                    error = "币种是三个字母，汇率和涨跌只填数字。"
+                    error = "币种是三个字母，汇率和变化只填数字。"
                     return
                 }
                 saving = true

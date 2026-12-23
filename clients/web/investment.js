@@ -11,7 +11,7 @@ globalThis.createInvestment = host => {
   const words = {
     status: { pending: "待验证", partial: "部分支持", supported: "获得支持", challenged: "受到挑战", refuted: "已证伪", retired: "不再适用" },
     eventStatus: { expected: "预计", confirmed: "已确认", postponed: "已推迟", cancelled: "已取消", occurred: "已发生" },
-    project: { security: "个人研究", competition: "竞争与行业分析", enterprise: "投资建议" },
+    project: { security: "个人研究", competition: "竞争与行业分析", enterprise: "方案建议" },
     condition: { metric: "指标条件", count: "计数条件", manual: "人工条件" },
     observation: { actual: "实际", forecast: "预测", scenario: "情景" },
     decision: { diary: "研究日记", resolution: "决议", correction: "更正", outcome: "后来的结果" },
@@ -24,9 +24,9 @@ globalThis.createInvestment = host => {
     relation: { supports: "支持", opposes: "反驳", context: "背景" },
     state: { open: "未关闭", closed: "已关闭" },
     proposed: { pending: "待处理", accepted: "已接受", modified: "修改后接受", dismissed: "已驳回" },
-    action: { follow: "关注", buy: "买入", add: "加仓", reduce: "减仓", sell: "卖出", hold: "持有不动",
+    action: { follow: "关注", buy: "投入", add: "追加投入", reduce: "减少投入", sell: "退出", hold: "维持不变",
       track: "继续跟踪", adjust: "调整判断", respond: "建议应对" },
-    conclusion: { approved: "通过", conditional: "附条件通过", diligence: "补充尽调", deferred: "暂缓", rejected: "否决" },
+    conclusion: { approved: "通过", conditional: "附条件通过", diligence: "补充调查", deferred: "暂缓", rejected: "否决" },
     op: { lt: "低于", le: "不高于", gt: "高于", ge: "不低于" },
     period: { quarter: "季度", year: "年度", half: "半年", month: "月度" },
     count: { quarter: "个季度", year: "年", half: "个半年", month: "个月" },
@@ -53,7 +53,7 @@ globalThis.createInvestment = host => {
     metric_in_use: "这个指标已有数值，不能再改单位和口径。请另建一个指标。",
     blocking_open: "还有阻断项没有关闭，不能标为已满足或通过。",
     duplicate_variance: "这一期已经说明过偏差，请修改原来的那条。",
-    unit_mismatch: "引用的数值和估值的单位或币种不同。",
+    unit_mismatch: "引用的数值和测算的单位或币种不同。",
     evidence_insufficient: "有效证据的数量还不够，不能标为已满足。",
     still_referenced: "还有其他记录引用它，不能删除。",
     baseline_required: "企业项目要保留一条「维持现状或暂缓」的方案。",
@@ -96,7 +96,7 @@ globalThis.createInvestment = host => {
     evidence: [["nature", "性质", "nature"], ["subject", "对象", "line", "例如：客户甲。计数条件按对象去重"], ["verdict", "核实结果", "verdict?"],
       ["published", "发布日期", "date"], ["origin", "归为同一来源", "line", "几条证据填相同的名称，就只算一个独立来源"], ["note", "备注", "text"]],
     option: [["name", "方案", "line"], ["baseline", "这是「维持现状或暂缓」方案", "flag"], ["investment", "投入", "text"], ["funding", "资金来源", "text"],
-      ["timing", "时间", "text"], ["benefits", "预期收益", "text"], ["risks", "风险", "text"], ["exit", "退出方式", "text"]],
+      ["timing", "时间", "text"], ["benefits", "预期效益", "text"], ["risks", "风险", "text"], ["exit", "退出方式", "text"]],
     task: [["question", "待核实的问题", "text"], ["evidence", "需要什么证据", "text"], ["owner", "负责人", "member"], ["due", "期限", "date"],
       ["blocking", "未关闭时阻断决议", "flag"], ["state", "状态", "state", "", (_, old) => old],
       ["closing", "关闭说明", "text", "", draft => draft.state === "closed"]],
@@ -412,7 +412,7 @@ globalThis.createInvestment = host => {
     const subjects = (info.data.subjects ?? []).map(item => [item.name, item.code].filter(Boolean).join(" "));
     const body = { overview: renderOverview, judgement: renderJudgement, metrics: renderMetrics, review: reviews.renderReviews, calendar: renderCalendar, reports: renderReports }[tab]();
     main.innerHTML = `<div class="inv-page">
-      <div class="inv-top"><p class="muted">${esc([info.data.topic || word("project", info.kind), ...subjects].join(" · "))}</p>
+      <div class="inv-top"><p class="muted">${esc([topicName(info.data.topic) || word("project", info.kind), ...subjects].join(" · "))}</p>
         <div class="actions">${button("全部项目", "inv-list")}${isLead() && info.state === "active" ? button("编辑信息", "inv-info") : ""}
           ${isLead() && canInvite() && info.kind !== "security" && !past ? button("参与人", "inv-members") : ""}
           ${button("修改历史", "inv-history", "")}${button("查看过去某天", "inv-past")}${button("导出", "inv-export")}
@@ -433,7 +433,7 @@ globalThis.createInvestment = host => {
     if (loading) return '<p class="empty muted" role="status">正在读取研究项目…</p>';
     if (error) return `<div class="empty"><p role="status">${esc(error)}</p><div class="actions">${button("重试", "inv-list")}</div></div>`;
     const row = item => `<div class="row"><div class="title"><h3>${esc(item.data.name)}</h3>
-      <small>${esc([item.data.topic || word("project", item.kind), word("access", item.access), item.readonly ? "缺少负责人" : ""].filter(Boolean).join(" · "))}</small></div>
+      <small>${esc([topicName(item.data.topic) || word("project", item.kind), word("access", item.access), item.readonly ? "缺少负责人" : ""].filter(Boolean).join(" · "))}</small></div>
       ${button("打开", "inv-open", item.id)}</div>`;
     const active = (list ?? []).filter(item => item.state === "active"), archived = (list ?? []).filter(item => item.state === "archived");
     return `<div class="actions inv-create">${button("新建研究项目", "inv-create", "", "primary")}${host.capabilities().investment.analysis ? button("批量新建", "inv-batch") : ""}${reviews.capable() && list?.length ? button("跨项目复盘", "inv-lessons") : ""}</div>
@@ -557,7 +557,7 @@ globalThis.createInvestment = host => {
           ${item.data.kind === "count" && result ? `<p>有效对象 ${result.subjects.length} / ${item.data.rule.needed}${result.subjects.length ? "：" + esc(result.subjects.join("、")) : ""}</p>` : ""}
           ${item.data.metReason ? `<p>依据：${esc(item.data.metReason)}</p>` : ""}${evidenceList(item)}</article>`;
       }).join("") || nothing("还没有条件。条件写明什么情况下要推翻或重新检查判断。")}
-      ${project.info.kind === "enterprise" ? heading("方案", add("option", "新增方案")) + `<div class="inv-scroll"><table><thead><tr><th>方案</th><th>投入</th><th>资金来源</th><th>时间</th><th>预期收益</th><th>风险</th><th>退出方式</th><th></th></tr></thead><tbody>
+      ${project.info.kind === "enterprise" ? heading("方案", add("option", "新增方案")) + `<div class="inv-scroll"><table><thead><tr><th>方案</th><th>投入</th><th>资金来源</th><th>时间</th><th>预期效益</th><th>风险</th><th>退出方式</th><th></th></tr></thead><tbody>
         ${current("option").map(item => `<tr><th scope="row">${esc(item.data.name)}</th>${["investment", "funding", "timing", "benefits", "risks", "exit"].map(name => `<td>${esc(item.data[name] ?? "—")}</td>`).join("")}<td>${menu(item)}</td></tr>`).join("")}</tbody></table></div>` : ""}
       ${heading("待办", (editable() ? button("从模板加入问题", "inv-questions") : "") + add("task", "新增待办"))}
       ${tasks.map(item => `<article class="inv-item"><div class="inv-line"><span>${esc(item.data.question)}</span>${chip(word("state", item.data.state))}${menu(item)}</div>
@@ -618,7 +618,7 @@ globalThis.createInvestment = host => {
         ${editable() && (!enterprise || records()) ? button("更正", "inv-new", `decision|correction:${item.id}`) : ""}${editable() ? button("记录结果", "inv-new", `decision|outcome:${item.id}`) : ""}</div></div>
         <p class="inv-prose">${esc(item.data.reason)}</p>${item.data.dissent ? `<p class="inv-prose">不同意见：${esc(item.data.dissent)}</p>` : ""}
         ${["conditions", "tasks"].flatMap(name => (item.data[name] ?? []).map(id => `<p class="muted">· ${esc(label(`${name.slice(0, -1)}:${id}`))}</p>`)).join("")}
-        ${item.data.memo && record("memo", item.data.memo) ? `<p>${button("依据的投委会材料：" + record("memo", item.data.memo).data.title, "inv-memo", item.data.memo, "inv-link")}</p>` : ""}
+        ${item.data.memo && record("memo", item.data.memo) ? `<p>${button("依据的决策材料：" + record("memo", item.data.memo).data.title, "inv-memo", item.data.memo, "inv-link")}</p>` : ""}
         ${item.data.external ? `<p>外部审批编号 ${esc(item.data.external)}</p>` : ""}
         ${decisions.filter(later => later.data.about === item.id).map(later => `<p class="inv-later">${esc(`${word("decision", later.data.kind)}（${day(later.at, zone())}）：${later.data.reason}${later.data.cause ? `\n主要原因：${word("cause", later.data.cause)}` : ""}${later.data.lesson ? `\n经验：${later.data.lesson}` : ""}`)}</p>`).join("")}</article>`).join("") || nothing("尚未记录")}
       ${heading("报告")}
@@ -853,9 +853,9 @@ globalThis.createInvestment = host => {
       { question: "利润和现金流是否一致？差异来自哪里？", evidence: "现金流量表，应收、存货和一次性损益的附注", core: true },
       { question: "毛利率和费用率为什么变化？成本里有多少是固定的？", evidence: "成本构成、费用明细和产能利用率", core: false },
       { question: "投入的资本回报如何？债务压力大不大？", evidence: "资本开支、投入资本回报率和债务到期表", core: false },
-      { question: "管理层过去说的做到了多少？利益和股东一致吗？", evidence: "历年业绩指引与实际结果，持股和薪酬披露", core: false },
-      { question: "现在的价格包含了什么预期？", evidence: "至少两种估值方法，列出关键假设", core: true },
-      { question: "未来一年有哪些事会改变市场的看法？", evidence: "财报、产品和监管日程，记入日历", core: false },
+      { question: "管理层过去说的做到了多少？激励和公司的长期目标一致吗？", evidence: "历年公开目标与实际结果，薪酬和激励披露", core: false },
+      { question: "外界对这家公司有什么预期？哪些可能不对？", evidence: "主流报道、行业报告和公司公开目标，与自己的判断对照", core: true },
+      { question: "未来一年有哪些事会改变现在的判断？", evidence: "财报、产品和监管日程，记入日历", core: false },
       { question: "出现什么情况，就说明判断错了？", evidence: "可以观察的指标和阈值，写成项目里的条件", core: true }
     ] },
     { name: "竞争分析", aim: "对手靠什么取胜？我们该怎么应对？", questions: [
@@ -893,7 +893,7 @@ globalThis.createInvestment = host => {
       { question: "最可能有哪几种走法？", evidence: "两到四种情景各自的前提和结果", core: false },
       { question: "谁受益，谁受损？影响先到哪个环节？", evidence: "各方的收入、成本或行为变化", core: false },
       { question: "历史上有没有相似的变化？这次哪里不同？", evidence: "以往案例的时间、条件和结局", core: false },
-      { question: "大家已经相信了多少？", evidence: "估值、融资额和主流预测", core: false },
+      { question: "大家已经相信了多少？", evidence: "融资额、报道数量和主流预测", core: false },
       { question: "什么信号说明它在加速、放缓或逆转？", evidence: "可以定期检查的指标、阈值和检查周期", core: true }
     ] },
     { name: "技术研究", aim: "这项技术能否走到大规模使用？还差什么？", questions: [
@@ -912,21 +912,21 @@ globalThis.createInvestment = host => {
       { question: "到量产还缺什么？要过哪些标准或监管门槛？", evidence: "良率、设备、供应链、标准原文和审批流程", core: false },
       { question: "专利和关键人才在谁手里？有没有侵权风险？", evidence: "专利检索、许可协议和团队背景", core: false }
     ] },
-    { name: "投资策略", aim: "这个策略为什么能赚钱？什么时候该停用？", questions: [
-      { question: "目标是什么？能承受多大亏损？", evidence: "目标收益、最大回撤、投资期限和资金用途", core: true },
-      { question: "为什么能赚钱？赚的是谁的钱？", evidence: "看数据之前写下的经济逻辑", core: true },
-      { question: "买入、卖出和仓位的规则是什么？", evidence: "写到别人能照着做，不留临时判断", core: true },
-      { question: "历史检验可信吗？一共试过多少个版本？", evidence: "全部尝试的记录、数据来源和样本外结果", core: true },
-      { question: "扣掉交易成本和税，还剩多少？", evidence: "佣金、价差、冲击成本和税率", core: false },
-      { question: "在哪些市场环境里会失效？", evidence: "分阶段的表现，最差的一年和最长的亏损期", core: false },
-      { question: "拿什么作基准？多赚的是不是只因为多担了风险？", evidence: "基准收益、波动和回撤的对比", core: false },
-      { question: "资金变大或同类策略变多后会怎样？", evidence: "成交量占比和拥挤程度", core: false },
-      { question: "流动性、税务和法规上有什么限制？", evidence: "随时可能用到的现金，账户和产品的限制", core: false },
-      { question: "多久复核一次？出现什么情况就停用？", evidence: "复核日期、再平衡范围和停用阈值", core: true }
+    { name: "策略研究", aim: "这个策略为什么有效？什么时候该停用？", questions: [
+      { question: "目标是什么？能承受多大代价？", evidence: "目标数值、完成期限、投入上限和可以接受的损失", core: true },
+      { question: "为什么会有效？靠的是什么优势？", evidence: "看数据之前写下的理由和因果关系", core: true },
+      { question: "具体怎么做？什么情况下加大、减少或停止投入？", evidence: "写到别人能照着做，不留临时判断", core: true },
+      { question: "过去的检验可信吗？一共试过多少个版本？", evidence: "全部尝试的记录、数据来源和换一批数据后的结果", core: true },
+      { question: "扣掉全部成本，还剩多少？", evidence: "人力、资金、时间和税费", core: false },
+      { question: "在哪些环境里会失效？", evidence: "分阶段的表现，效果最差的时期和持续时间", core: false },
+      { question: "和什么比较？效果更好是不是只因为冒了更大的风险？", evidence: "不采用这个策略时的结果，两者的波动和损失", core: false },
+      { question: "规模变大或别人也这样做以后会怎样？", evidence: "不同规模下的效果，同类做法的数量", core: false },
+      { question: "资源、税务和法规上有什么限制？", evidence: "可以动用的资金和人员，合同与许可的限制", core: false },
+      { question: "多久复核一次？出现什么情况就停用？", evidence: "复核日期、调整范围和停用阈值", core: true }
     ] },
-    { name: "尽职调查", aim: "这笔投资该不该做？哪些问题要在签约前解决？", questions: [
-      { question: "这笔投资要达到什么目的？不投或晚投会怎样？", evidence: "投资方案，与「维持现状或暂缓」对照", core: true },
-      { question: "股权清楚吗？谁是实际控制人？有没有代持或争议？", evidence: "工商登记、章程、历次出资和转让文件", core: true },
+    { name: "尽职调查", aim: "这项合作或交易该不该做？哪些问题要在签约前解决？", questions: [
+      { question: "这项合作或交易要达到什么目的？不做或晚做会怎样？", evidence: "合作或交易方案，与「维持现状或暂缓」对照", core: true },
+      { question: "公司归谁所有？谁是实际控制人？有没有代持或争议？", evidence: "工商登记、章程、历次出资和转让文件", core: true },
       { question: "收入和利润是否真实？能否持续？", evidence: "审计报告，抽查合同、发票、回款和银行流水", core: true },
       { question: "客户和供应商是否过于集中？", evidence: "前十名名单、合同期限和访谈记录", core: false },
       { question: "有哪些债务、担保、诉讼和没有入账的负债？", evidence: "征信报告、担保合同、诉讼查询和函证", core: true },
@@ -934,13 +934,15 @@ globalThis.createInvestment = host => {
       { question: "核心技术和主要资产归公司所有吗？", evidence: "专利、商标、房产权属和许可协议", core: false },
       { question: "资质、税务、环保、用工和数据合规有没有缺口？", evidence: "许可证、完税证明、处罚记录和社保缴纳情况", core: false },
       { question: "关键人员是谁？离开后业务还能运转吗？", evidence: "劳动合同、竞业限制和激励安排", core: false },
-      { question: "估值依据什么假设？最坏会损失多少？", evidence: "财务模型、可比交易和压力情景", core: true },
-      { question: "投后怎么管理？怎么退出？", evidence: "股东协议、董事会席位和退出条款", core: false },
+      { question: "报价依据什么假设？最坏会损失多少？", evidence: "财务模型、可比交易和压力情景", core: true },
+      { question: "签约后怎么管理？怎么退出？", evidence: "协议里的管理权、决策权和退出条款", core: false },
       { question: "哪些问题必须在签约前解决？", evidence: "列成交割条件，在待办里勾选阻断决议", core: true }
     ] }
   ];
   // Offered when a project is made. Any other name can be typed.
   const topics = templates.map(item => item.name);
+  /** The name shown now for one that a project may have been saved with. */
+  const topicName = name => name === "投资策略" ? "策略研究" : name;
 
   /** Questions of one topic to tick. The ones the project already has cannot be added again. */
   function questionList(name, existing) {
@@ -964,7 +966,7 @@ globalThis.createInvestment = host => {
   const coreQuestions = name => templates.find(item => item.name === name).questions.filter(item => item.core).map(asked);
 
   function addQuestions() {
-    const existing = new Set(current("task").map(item => item.data.question)), own = project.info.data.topic;
+    const existing = new Set(current("task").map(item => item.data.question)), own = topicName(project.info.data.topic);
     const first = topics.includes(own) ? own : topics[0];
     // Made once for each choice, so sending again after a lost answer adds nothing twice.
     let ready = null;
@@ -987,16 +989,16 @@ globalThis.createInvestment = host => {
     const data = existing?.data ?? { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai" }, subject = data.subjects?.[0] ?? {};
     const cloud = host.capabilities().service === "cloud", settings = existing && project.analysis;
     dialog(existing ? "编辑项目信息" : "新建研究项目", `
-      <label>研究类型<input name="topic" list="inv-topics" value="${esc(data.topic)}" maxlength="40" autocomplete="off" placeholder="从列表选择，或自己填写"></label>
+      <label>研究类型<input name="topic" list="inv-topics" value="${esc(topicName(data.topic))}" maxlength="40" autocomplete="off" placeholder="从列表选择，或自己填写"></label>
       <datalist id="inv-topics">${topics.map(name => `<option value="${name}"></option>`).join("")}</datalist>
       ${existing ? "" : `<label>用途${select("kind", Object.entries(words.project), "security")}</label>
-        <small>个人研究写研究日记。竞争与行业分析的日记只写结论、依据和下一步，没有买入、卖出等动作。投资建议比较几个方案，最后录入决议。${cloud ? "项目只有你能看到。" : "个人研究只有你能看到。另外两种可以再邀请参与人。团队所有者在界面里看不到你的项目，但能接触服务器磁盘。"}</small>`}
+        <small>个人研究写研究日记。竞争与行业分析的日记写结论、依据和下一步。方案建议比较几个方案，最后录入决议。${cloud ? "项目只有你能看到。" : "个人研究只有你能看到。另外两种可以再邀请参与人。团队所有者在界面里看不到你的项目，但能接触服务器磁盘。"}</small>`}
       <label>名称<input name="name" value="${esc(data.name)}" required maxlength="120" autocomplete="off"></label>
       <label>研究问题<textarea name="question" rows="2" maxlength="1000">${esc(data.question)}</textarea></label>
       ${existing ? "" : '<div id="inv-picks"></div>'}
       <fieldset><legend>研究对象</legend><div class="inv-inline">
-        <label>公司或对象<input name="subject" value="${esc(subject.name)}" autocomplete="off"></label><label>交易所<input name="market" value="${esc(subject.market)}" autocomplete="off"></label>
-        <label>代码<input name="code" value="${esc(subject.code)}" autocomplete="off"></label><label>证券类别<input name="class" value="${esc(subject.class)}" autocomplete="off"></label>
+        <label>公司或对象<input name="subject" value="${esc(subject.name)}" autocomplete="off"></label><label>市场<input name="market" value="${esc(subject.market)}" autocomplete="off"></label>
+        <label>代码<input name="code" value="${esc(subject.code)}" autocomplete="off"></label><label>类别<input name="class" value="${esc(subject.class)}" autocomplete="off"></label>
         <label>币种<input name="currency" value="${esc(subject.currency)}" maxlength="3" autocomplete="off"></label></div></fieldset>
       <label>复核周期${select("cycle", [["", "不设定"], ...Object.entries(words.cycle)], data.cycle)}</label>
       <label>时区<input name="timezone" value="${esc(data.timezone)}" required autocomplete="off"></label>

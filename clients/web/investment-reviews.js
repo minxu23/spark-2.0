@@ -10,21 +10,21 @@ globalThis.createInvestmentReviews = page => {
     reply: { accept: "接受", partly: "部分接受", reject: "不接受" },
     opinion: { draft: "草稿", submitted: "已提交" }
   });
-  Object.assign(page.types, { round: "评审轮次", opinion: "评审意见", memo: "投委会材料" });
+  Object.assign(page.types, { round: "评审轮次", opinion: "评审意见", memo: "决策材料" });
   Object.assign(page.fieldNames, {
     reviewers: "评审人", cancelled: "取消原因", points: "意见", stance: "结论", role: "角色", to: "针对的意见", point: "第几条", reply: "回应",
-    memo: "投委会材料", lesson: "经验", request: "决策请求", amount: "金额及用途", strategy: "战略依据", worst: "最坏情景", plan: "投后计划", summary: "摘要", viewers: "可见范围"
+    memo: "决策材料", lesson: "经验", request: "决策请求", amount: "金额及用途", strategy: "战略依据", worst: "最坏情景", plan: "执行计划", summary: "摘要", viewers: "可见范围"
   });
   Object.assign(page.reasons, {
     round_sealed: "这一轮还没有开启，现在不能回应。", round_closed: "这一轮已经开启或取消，不能再提交。", duplicate_opinion: "你已经在这一轮写过意见。",
     not_reviewer: "你不是这一轮的评审人。", material_restricted: "里面用到了你无权查看的材料，不能修改。", append_only: "已提交的内容不能修改。"
   });
   page.forms.decision.push(
-    ["memo", "依据的投委会材料", "memo#", "", draft => draft.kind === "resolution" && capable() && current("memo").length > 0],
+    ["memo", "依据的决策材料", "memo#", "", draft => draft.kind === "resolution" && capable() && current("memo").length > 0],
     ["cause", "和预想不同的主要原因", "cause?", "结果符合预想时不填", draft => draft.kind === "outcome" && capable()],
     ["lesson", "以后可以沿用的经验", "text", "会出现在「跨项目复盘」里", draft => draft.kind === "outcome" && capable()]);
-  page.forms.memo = [["title", "标题", "line", "例如：第二版，补充了客户访谈"], ["request", "决策请求", "text", "请投委会决定什么"], ["amount", "金额及用途", "text"],
-    ["option", "建议的方案", "option#"], ["strategy", "战略依据", "text"], ["worst", "最坏情景", "text", "会损失多少，能不能承受"], ["plan", "投后计划", "text"],
+  page.forms.memo = [["title", "标题", "line", "例如：第二版，补充了客户访谈"], ["request", "决策请求", "text", "请决策人决定什么"], ["amount", "金额及用途", "text"],
+    ["option", "建议的方案", "option#"], ["strategy", "战略依据", "text"], ["worst", "最坏情景", "text", "会损失多少，能不能承受"], ["plan", "执行计划", "text"],
     ["summary", "摘要", "text", "反对意见会另外逐字列出，不需要在这里概括"]];
 
   const unseen = "存在你无权查看的材料";
@@ -55,9 +55,9 @@ globalThis.createInvestmentReviews = page => {
     const lead = page.editable() && project().info.access === "lead", rounds = current("round").reverse(), memos = current("memo").reverse();
     return `${heading("独立评审", lead ? button("发起评审", "inv-round") : "")}
       ${rounds.map(renderRound).join("") || nothing("每个人先各自写下意见，所有人提交或截止之后才互相公开，避免后写的人受影响。")}
-      ${project().info.kind === "enterprise" ? heading("投委会材料", page.editable() ? button("提交材料", "inv-memo-write") : "") + (memos.map(item => `<div class="inv-item inv-line">
+      ${project().info.kind === "enterprise" ? heading("决策材料", page.editable() ? button("提交材料", "inv-memo-write") : "") + (memos.map(item => `<div class="inv-item inv-line">
         <span><strong>${esc(item.data.title)}</strong><br><small>${esc(`${page.moment(item.at)} · ${person(item.author)}`)}</small></span>
-        <div class="actions">${button("查看", "inv-memo", item.id)}</div></div>`).join("") || nothing("提交时会带上当时的方案、假设、估值、阻断项和全部反对意见。提交后不能修改，下一版会列出和上一版的差异。")) : ""}`;
+        <div class="actions">${button("查看", "inv-memo", item.id)}</div></div>`).join("") || nothing("提交时会带上当时的方案、假设、测算、阻断项和全部反对意见。提交后不能修改，下一版会列出和上一版的差异。")) : ""}`;
   }
 
   function renderRound(round) {
@@ -218,8 +218,8 @@ globalThis.createInvestmentReviews = page => {
     // The next version starts from the last one, so only what changed has to be written.
     const { snapshot, ...start } = last?.data ?? {};
     if (start.option && !record("option", start.option)) delete start.option;
-    page.edit("memo", null, start, "提交投委会材料");
-    $("inv-conflict").innerHTML = `<p>保存时会记下当时的方案、假设、估值、前提条件和未关闭的问题，并逐字列出已经公开的反对意见。提交后不能修改。</p>
+    page.edit("memo", null, start, "提交决策材料");
+    $("inv-conflict").innerHTML = `<p>保存时会记下当时的方案、假设、测算、前提条件和未关闭的问题，并逐字列出已经公开的反对意见。提交后不能修改。</p>
       ${blocking ? `<p class="inv-alert">还有 ${blocking} 项阻断没有关闭，会在材料里列出。</p>` : ""}${sealed ? `<p class="inv-alert">有 ${sealed} 轮评审还没有开启，里面的意见不会列入。</p>` : ""}`;
   }
 
@@ -246,11 +246,11 @@ globalThis.createInvestmentReviews = page => {
       + page.forms.option.filter(([name]) => !["name", "baseline"].includes(name) && item.data[name]).map(([name, text]) => `\n${text}：${item.data[name]}`).join("")), "尚未记录");
     add("战略依据", [data.strategy], "尚未填写");
     add("关键假设", kept("assumptions").map(item => `「${word("status", item.data.status)}」${item.data.statement}`), "尚未记录");
-    add("财务结果", kept("valuations").map(item => page.figures(item)), "没有估值计算");
+    add("财务结果", kept("valuations").map(item => page.figures(item)), "没有测算");
     add("最坏情景", [data.worst], "尚未填写");
     add("前提条件和阻断项", kept("prerequisites").map(({ data }) => `${data.text}（${data.kind !== "manual" ? "按数值或证据判断" : data.met ? "已确认满足" : "尚未确认满足"}${data.blocking ? "，未满足时阻断决议" : ""}）`), "没有前提条件");
     add("未关闭的问题", kept("gaps").map(({ data }) => data.question + (data.blocking ? "（阻断决议）" : "") + (data.due ? `　期限 ${data.due}` : "")), "没有");
-    add("投后计划", [data.plan], "尚未填写");
+    add("执行计划", [data.plan], "尚未填写");
     // Word for word. A summary can't stand in for it.
     add("反对意见和无法回答的问题", kept("dissent").map(item => `${word("role", item.data.role)}　${item.data.model ? "模型 " + item.data.model : person(item.author)}：${word("stance", item.data.stance)}\n`
       + (muted(item) ? gone() : hidden.has(item.id) ? "依据的材料不允许导出" : item.data.points.map((point, index) => [`${word("point", point.kind)}：${point.text}${basis(point, item)}`, ...replies.filter(reply => reply.data.to === item.id && reply.data.point === index)
@@ -324,7 +324,7 @@ globalThis.createInvestmentReviews = page => {
       } while (after);
       found.sort((a, b) => b.record.at - a.record.at);
       const day = item => new Intl.DateTimeFormat("en-CA", { timeZone: item.project.timezone }).format(new Date(item.record.at * 1000));
-      page.modal("跨项目复盘", `<p class="muted">决策后来的结果，以及预算和实际的偏差，按原因归在一起。证券持仓只在 Mac 上填写和查看，数据不离开那台电脑。</p>
+      page.modal("跨项目复盘", `<p class="muted">决策后来的结果，以及预算和实际的偏差，按原因归在一起。资产记录只在 Mac 上填写和查看，数据不离开那台电脑。</p>
         ${[...Object.keys(words.cause), undefined].map(cause => {
           const items = found.filter(item => item.record.data.cause === cause);
           return items.length ? `<h3>${esc(cause ? word("cause", cause) : "没有写明原因")}　${items.length}</h3>${items.map(item => `<article class="inv-item">
@@ -336,8 +336,8 @@ globalThis.createInvestmentReviews = page => {
 
   // Lists and history
 
-  const brief = latest => [["评审与投委会材料", latest.filter(item => item.data && (["round", "memo"].includes(item.type) || item.type === "opinion" && item.data.state === "submitted")).map(item =>
-    (item.type === "round" ? item.data.cancelled ? "已取消的评审：" : "评审：" : item.type === "memo" ? "提交了投委会材料：" : "") + label(page.key(item)))]];
+  const brief = latest => [["评审与决策材料", latest.filter(item => item.data && (["round", "memo"].includes(item.type) || item.type === "opinion" && item.data.state === "submitted")).map(item =>
+    (item.type === "round" ? item.data.cancelled ? "已取消的评审：" : "评审：" : item.type === "memo" ? "提交了决策材料：" : "") + label(page.key(item)))]];
 
   function describe(type, name, value, data = {}) {
     if (type === "round" && name === "reviewers") return value.map(item => `${person(item.member)}（${word("role", item.role)}）`).join("、");

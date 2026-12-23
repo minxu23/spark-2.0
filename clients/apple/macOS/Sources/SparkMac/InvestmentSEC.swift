@@ -109,7 +109,7 @@ extension InvestmentStore {
         var first = subjects.first ?? ["name": .text(String(company.name.prefix(120)))]
         first = first.setting("cik", .text(company.cik))
         if first["code"] == nil { first = first.setting("code", .text(company.ticker)) }
-        if first["market"] == nil { first = first.setting("market", "美股") }
+        if first["market"] == nil { first = first.setting("market", "美国") }
         if subjects.isEmpty { subjects = [first] } else { subjects[0] = first }
         try await save(id, base: info.seq, data: info.data.setting("subjects", .list(subjects)))
     }
@@ -244,7 +244,7 @@ struct InvestmentImportSheet: View {
     @ViewBuilder private var search: some View {
         InvestmentLabelled("查找公司") {
             HStack {
-                TextField("查找公司", text: $query, prompt: Text("股票代码或英文名称，例如 AAPL")).textFieldStyle(.roundedBorder).labelsHidden().onSubmit(lookup)
+                TextField("查找公司", text: $query, prompt: Text("公司代码或英文名称，例如 AAPL")).textFieldStyle(.roundedBorder).labelsHidden().onSubmit(lookup)
                 Button("查找", action: lookup).disabled(work != nil || query.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
@@ -335,7 +335,7 @@ struct InvestmentImportSheet: View {
             Theme.rule.frame(height: 1)
         }
         Toggle("我已对照原文核对这些数值", isOn: $confirmed)
-        Text("不勾选时标为「未确认」，可以查看，但不参与条件和估值计算。").font(.caption).foregroundStyle(Theme.muted)
+        Text("不勾选时标为「未确认」，可以查看，但不参与条件和测算。").font(.caption).foregroundStyle(Theme.muted)
         let events = events(entry)
         ForEach(events.filter { $0.data?.text("status") == "occurred" }, id: \.id) { event in
             Text("日历里的「" + (entry.project.record("event", event.id)?.text("title") ?? "") + "」会改为已在 " + (event.data?.text("date") ?? "") + " 发布。").font(.callout)
