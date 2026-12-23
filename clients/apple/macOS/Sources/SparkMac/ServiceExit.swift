@@ -84,8 +84,8 @@ import SwiftUI
 @MainActor final class WindowCloseGuard: NSObject, NSWindowDelegate {
     /// Everything but the question goes on to the delegate SwiftUI had set.
     nonisolated(unsafe) private weak var original: NSWindowDelegate?
-    var unsent: () -> [String] = { [] }
-    var confirmLoss: ([String]) -> Bool = ServiceExit.confirmLoss
+    var unsent: @MainActor () -> [String] = { [] }
+    var confirmLoss: @MainActor ([String]) -> Bool = ServiceExit.confirmLoss
 
     func install(on window: NSWindow) {
         guard window.delegate !== self else { return }
