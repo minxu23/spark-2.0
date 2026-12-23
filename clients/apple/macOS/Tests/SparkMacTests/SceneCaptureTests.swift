@@ -94,7 +94,7 @@ import WebKit
             do {
                 // Conflict and write flows can change the source files as well as the index.
                 let fixtures = try Fixtures()
-                let defaults = try #require(UserDefaults(suiteName: "SparkSceneCapture-\(UUID())"))
+                let defaults = try #require(UserDefaults(suiteName: testSuite("SparkSceneCapture-\(UUID())")))
                 switch id {
                 case "server", "cloud":
                     try await captureSourceFilter(id, fixtures, run)
@@ -184,7 +184,7 @@ import WebKit
     }
 
     private func openLibrary(_ id: String, in run: SceneRun, fixtures: Fixtures) async throws {
-        let isolated = try #require(UserDefaults(suiteName: "SparkSceneStartup-\(UUID())"))
+        let isolated = try #require(UserDefaults(suiteName: testSuite("SparkSceneStartup-\(UUID())")))
         let prefs = makePreferences()
         switch id {
         case "start", "login":
@@ -711,7 +711,7 @@ import WebKit
                 let atStart = try await rereadWeb.evaluateJavaScript("scrollY === 0") as? Bool
                 try #require(atStart == true && ws.hasReadBrief(brief))
 
-                let markDefaults = try #require(UserDefaults(suiteName: "SparkSceneBriefMark-\(UUID())"))
+                let markDefaults = try #require(UserDefaults(suiteName: testSuite("SparkSceneBriefMark-\(UUID())")))
                 let markWorkspace = try await workspace(fixtures, defaults: markDefaults)
                 let markBrief = try #require(markWorkspace.articles.first { $0.title == brief.title })
                 markWorkspace.go(.today)
@@ -1701,7 +1701,7 @@ extension SceneCaptureTests {
     }
 
     private func captureSourceFilter(_ id: String, _ fixtures: Fixtures, _ run: SceneRun) async throws {
-        let defaults = try #require(UserDefaults(suiteName: "SparkSourceScenes-\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkSourceScenes-\(UUID())")))
         let ws = try await workspace(fixtures, defaults: defaults)
         let local = try #require(ws.articles.first { $0.title == "电力观测记录" })
         let originalLocation = try #require(ws.local?.location)
@@ -1749,7 +1749,7 @@ extension SceneCaptureTests {
 
     private func captureLimitedScope(_ fixtures: Fixtures, _ run: SceneRun) async throws {
         try await captureLocalScope(fixtures, run)
-        let defaults = try #require(UserDefaults(suiteName: "SparkLimitedScene-\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkLimitedScene-\(UUID())")))
         let ws = Workspace(defaults: defaults)
         let local = try #require(Article.samples.first { $0.place == "本机" && $0.ownership == "仅自己" })
         let shared = Article.podcast
@@ -1785,7 +1785,7 @@ extension SceneCaptureTests {
     }
 
     private func captureLocalScope(_ fixtures: Fixtures, _ run: SceneRun) async throws {
-        let defaults = try #require(UserDefaults(suiteName: "SparkLocalScopeScene-\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkLocalScopeScene-\(UUID())")))
         let ws = try await workspace(fixtures, defaults: defaults)
         let jobs = try #require(ws.jobs)
         let note = try #require(ws.articles.first { $0.title == "负载复核笔记" })
@@ -1807,7 +1807,7 @@ extension SceneCaptureTests {
     }
 
     private func captureConflict(_ fixtures: Fixtures, _ run: SceneRun) async throws {
-        let defaults = try #require(UserDefaults(suiteName: "SparkConflictScene-\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("SparkConflictScene-\(UUID())")))
         let ws = try await workspace(fixtures, defaults: defaults)
         let jobs = try #require(ws.jobs)
         let library = try #require(ws.local)

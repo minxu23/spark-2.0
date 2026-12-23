@@ -54,7 +54,7 @@ struct ContentProcessingTests {
         try original.write(to:file,atomically:true,encoding:.utf8)
         let library = try await LocalLibrary.load(LocalLibrary.scan(try LibraryLocation(root)))
         let article = try #require(library.articles.first { $0.originals.values.contains(original) })
-        let defaults = try #require(UserDefaults(suiteName:"ContentProcessingTests." + UUID().uuidString))
+        let defaults = try #require(UserDefaults(suiteName:testSuite("ContentProcessingTests." + UUID().uuidString)))
         let workspace = Workspace(local:library,defaults:defaults)
         let jobs = try #require(workspace.jobs)
         #expect(jobs.target(.summary).provider == .local)

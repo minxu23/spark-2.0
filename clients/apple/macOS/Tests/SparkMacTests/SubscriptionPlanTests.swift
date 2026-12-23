@@ -39,7 +39,7 @@ extension SubscriptionPlanTests {
     @MainActor @Test(.enabled(if:ProcessInfo.processInfo.environment["SUB_SAMPLE"] != nil)) func offlineCheckSaveAndConfirm() async throws {
         let location=try isolatedSample()
         let library=try await LocalLibrary.load(LocalLibrary.scan(location))
-        let defaults=UserDefaults(suiteName:"isolated.subscription."+UUID().uuidString)
+        let defaults=UserDefaults(suiteName:testSuite("isolated.subscription."+UUID().uuidString))
         let workspace=Workspace(local:library,defaults:defaults)
         let jobs=try #require(workspace.jobs)
         let feed=Subscription(title:"隔离检查"+UUID().uuidString,kind:"信息",url:URL(string:"https://example.invalid/rss")!)

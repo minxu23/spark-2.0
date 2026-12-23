@@ -119,7 +119,7 @@ import Testing
     @Test func cancelRestoreSwitchAndRefresh() async throws {
         let root = try fixture()
         try put("资料.md", in: root, text: "# 第一篇")
-        let prefs = try #require(UserDefaults(suiteName: "SparkLocalTests." + UUID().uuidString))
+        let prefs = try #require(UserDefaults(suiteName: testSuite("SparkLocalTests." + UUID().uuidString)))
         let session = LibrarySession(defaults: prefs)
         #expect(session.welcome)
         session.inspect(root)

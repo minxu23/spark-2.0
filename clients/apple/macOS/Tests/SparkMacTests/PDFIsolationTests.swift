@@ -13,7 +13,7 @@ import Testing
         let old = PDFItem(asset: asset, document: doc)
         for (location, inode, expected) in [(a, UInt64(100), 3), (b, 100, 1), (a, 101, 1)] {
             let local = LocalLibrary(location: location, articles: [], skipped: 0, assets: [path:inode])
-            let ws = Workspace(local: local, defaults: UserDefaults(suiteName: UUID().uuidString))
+            let ws = Workspace(local: local, defaults: UserDefaults(suiteName: testSuite(UUID().uuidString)))
             ws.journal?.savePage(path, 1)
             old.savePage(3, in: ws)
             #expect(ws.journal?.page(path) == expected)

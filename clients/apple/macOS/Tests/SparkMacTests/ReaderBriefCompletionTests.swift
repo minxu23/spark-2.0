@@ -51,7 +51,7 @@ struct ReaderBriefCompletionTests {
                              summary: "", sections: [])
         source.documents = [.init(path: "原始资料.md", markdown: "原始测量数据。")]
         let original = LocalLibrary(location: try LibraryLocation(root), articles: [brief, source], skipped: 0)
-        let defaults = try #require(UserDefaults(suiteName: "ReaderBriefCompletionTests.\(UUID())"))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("ReaderBriefCompletionTests.\(UUID())")))
         let workspace = Workspace(local: original, defaults: defaults)
         let library = try #require(workspace.local)
         brief = try #require(library.articles.first { $0.title == brief.title })

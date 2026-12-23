@@ -21,7 +21,7 @@ import WebKit
         print("旧库副本", library.articles.count, "篇，三稿节目", episodes.count)
         try #require(episodes.count >= 3)
         _ = NSApplication.shared
-        let defaults = try #require(UserDefaults(suiteName: "episode.copy." + UUID().uuidString))
+        let defaults = try #require(UserDefaults(suiteName: testSuite("episode.copy." + UUID().uuidString)))
         for (i, article) in episodes.prefix(3).enumerated() {
             let workspace = Workspace(local: library, defaults: defaults)
             workspace.open(article)
@@ -91,8 +91,8 @@ import WebKit
         print("复制库原生截图目录", output.path)
 
         let suite = "spark2.copy-window." + UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try #require(UserDefaults(suiteName: testSuite(suite)))
+        defer { defaults.removePersistentDomain(forName: testSuite(suite)) }
         let workspace = Workspace(quietDay: false, local: library, defaults: defaults)
         _ = NSApplication.shared
         let size = CGSize(width: 1260, height: 820)

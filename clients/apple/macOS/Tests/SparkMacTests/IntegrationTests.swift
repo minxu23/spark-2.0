@@ -89,7 +89,7 @@ import Testing
     }
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_NETWORK_TEST"] == "1"))
     @MainActor func worker() async throws {
-        let defaults = UserDefaults(suiteName:"spark.test."+UUID().uuidString)!
+        let defaults = UserDefaults(suiteName:testSuite("spark.test."+UUID().uuidString))!
         let loc = try LibraryLocation(WorkflowTests().root())
         let jobs = LibraryJobs(loc,defaults:defaults)
         jobs.subscriptions = [Subscription(title:"Swift",kind:"信息",url:URL(string:"https://www.swift.org/atom.xml")!,automatic:true)]

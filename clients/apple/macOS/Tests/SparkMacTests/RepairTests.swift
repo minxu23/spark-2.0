@@ -74,7 +74,7 @@ import Testing
 
     @Test func largeBackup() async throws {
         let loc = try LibraryLocation(WorkflowTests().root())
-        let prefs = try #require(UserDefaults(suiteName: "SparkBackup-Large-" + UUID().uuidString))
+        let prefs = try #require(UserDefaults(suiteName: testSuite("SparkBackup-Large-" + UUID().uuidString)))
         var journal = ReadingJournal(loc, defaults: prefs)
         let minimumSize = 7 * 1024 * 1024
         // Spread 7 MiB of comments across four documents to stay below the per-document limit.
