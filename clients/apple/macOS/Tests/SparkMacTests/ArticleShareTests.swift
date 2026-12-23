@@ -168,20 +168,29 @@ struct ArticleShareTests {
 
     /// The PDF carries the pictures and the text, and nothing private.
     @Test func articleBecomesAPDFWithoutPrivateNotes() async throws {
-        let workspace = try await illustrated(body: String(repeating: "很长的一段正文。\n\n", count: 300))
+        let workspace = try await illustrated(
+            body: "\n\n| 名称 | 数值 |\n|---|---|\n" + String(repeating: "| 甲项 | 这一格的文字比较长，用来核对换页时一行是否完整 |\n", count: 60)
+                + "\n" + String(repeating: "很长的一段正文。\n\n", count: 300))
         let library = try #require(workspace.local), article = try #require(workspace.articles.first)
         let file = try await ArticlePDF.make(article, library: library)
-        let document = try #require(PDFDocument(url: file)), text = document.string ?? ""
+        let document = try #require(PDFDocument(url: file)), text = Self.plain(document)
         #expect(file.lastPathComponent == "带图文章.pdf" && document.pageCount > 2)
         #expect(text.contains("第一段") && text.contains("很长的一段正文") && !text.contains("读后感"))
+        #expect(!text.contains("<img") && !text.contains("未找到"))
         let marked = try await self.workspace()
         let other = try #require(marked.articles.first { $0.title == "想分享的文章" })
         let clean = try await ArticlePDF.make(other, library: try #require(marked.local))
-        #expect(PDFDocument(url: clean)?.string?.contains("私人批注") == false)
+        let cleanText = Self.plain(try #require(PDFDocument(url: clean)))
+        #expect(cleanText.contains("私人划线") && !cleanText.contains("私人批注"))
         if let folder = ProcessInfo.processInfo.environment["SPARK_SHARE_SNAPSHOTS"] {
             try Data(contentsOf: file).write(to: URL(fileURLWithPath: folder).appendingPathComponent("带图文章.pdf"))
         }
         #expect(ArticlePDF.name("../a/b: c") == "a b c" && ArticlePDF.name("") == "文章")
+    }
+
+    /// PDFKit gives some characters back as radicals that look the same, such as ⼈ for 人.
+    private static func plain(_ document: PDFDocument) -> String {
+        (document.string ?? "").precomposedStringWithCompatibilityMapping.replacingOccurrences(of: "\u{2ED3}", with: "长")
     }
 
     /// Files are offered with a question, start unticked and travel only when ticked.

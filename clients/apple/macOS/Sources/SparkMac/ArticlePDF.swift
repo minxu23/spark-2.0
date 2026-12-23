@@ -9,6 +9,8 @@ final class ArticlePDF: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWi
 
     static let folder = FileManager.default.temporaryDirectory.appendingPathComponent("SparkShare", isDirectory: true)
     private static let paper = NSSize(width: 595, height: 842)
+    /// Text copied from a PDF in the system font gives some Chinese characters back as radicals.
+    private static let face = "'Hiragino Sans GB', system-ui"
 
     private let article: Article
     private let library: LocalLibrary
@@ -39,7 +41,7 @@ final class ArticlePDF: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWi
     static func name(_ title: String) -> String {
         let unsafe = CharacterSet.controlCharacters.union(.init(charactersIn: "/\\:*?\"<>|"))
         let clean = ServiceSync.Outgoing.publicText(title).components(separatedBy: unsafe).joined(separator: " ")
-            .split(whereSeparator: \.isWhitespace).joined(separator: " ").drop { $0 == "." }
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ").drop { $0 == "." || $0 == " " }
         return clean.isEmpty ? "文章" : String(clean.prefix(60))
     }
 
@@ -83,7 +85,8 @@ final class ArticlePDF: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWi
             const style = document.createElement('style')
             style.textContent = 'html,body{background:#fff}main{width:100%!important;max-width:none!important;padding:0!important}' +
               'aside,nav,button,#reader-brief-end,#reader-related{display:none!important}' +
-              'img{max-height:680px;break-inside:avoid}pre,table{overflow:visible;white-space:pre-wrap}h1,h2,h3,h4{break-after:avoid}'
+              'img{max-height:680px;break-inside:avoid}pre{overflow:visible;white-space:pre-wrap}h1,h2,h3,h4{break-after:avoid}' +
+              'table{display:table;overflow:visible;font-family:var(--body);overflow-wrap:anywhere}thead{display:table-header-group}tr{break-inside:avoid}'
             document.head.append(style)
             await new Promise(done => setTimeout(done, 50))
             return true
@@ -99,16 +102,28 @@ final class ArticlePDF: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWi
         guard done else { throw Failure.unavailable }
     }
 
-    @objc private func finished(_ operation: NSPrintOperation, success: Bool, context: UnsafeMutableRawPointer?) {
-        printing?.resume(returning: success)
-        printing = nil
+    /// WebKit prints on its own thread, and AppKit answers on that thread.
+    @objc private nonisolated func finished(_ operation: NSPrintOperation, success: Bool, context: UnsafeMutableRawPointer?) {
+        Task { @MainActor in
+            printing?.resume(returning: success)
+            printing = nil
+        }
+    }
+
+    /// The reader draws Markdown pictures only, and its notice about a missing picture is no use to the person who gets the PDF.
+    private func printable(_ text: String, from path: String) -> String {
+        ArticlePicture.rewriting(text) { reference in
+            guard let found = LibraryAsset.resolve(reference.link, from: path), let asset = library.asset(found) else { return "" }
+            guard reference.written.hasPrefix("<") else { return nil }
+            return asset.mime.hasPrefix("image/") ? "![\(reference.label)](<\(reference.link)>)" : ""
+        }
     }
 
     /// The kind stays neutral, because recordings and briefs add controls to the page that cannot be printed.
     private func model() throws -> [String: Any] {
         let documents = article.documents.map { document in
             var document = document
-            document.markdown = ServiceSync.Outgoing.publicText(document.markdown)
+            document.markdown = printable(ServiceSync.Outgoing.publicText(document.markdown), from: document.path)
             document.video = nil
             document.pdf = nil
             return document
@@ -117,7 +132,7 @@ final class ArticlePDF: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWi
                 "docs": try JSONSerialization.jsonObject(with: JSONEncoder().encode(documents)),
                 "personal": documents.map { _ in [Any]() }, "remark": "", "tags": "", "trialFaces": [String](),
                 "source": article.source + "　/　" + article.kind, "info": article.dateLabel,
-                "style": ["episodeFocus": "0", "signal": "#155BD7", "paper": "#FFFFFF", "heading": "system-ui", "body": "system-ui",
+                "style": ["episodeFocus": "0", "signal": "#155BD7", "paper": "#FFFFFF", "heading": Self.face, "body": Self.face,
                           "size": "15px", "width": "527px", "line": "1.75", "scale": "0.8", "gap": "0.9em", "align": "start",
                           "accent": "#155BD7", "headingInk": "#1D1D1F", "ink": "#1D1D1F", "muted": "#5F6368", "rule": "#D9DBDF",
                           "mark": "#FFFFFF", "panel": "#F4F5F7"]]
