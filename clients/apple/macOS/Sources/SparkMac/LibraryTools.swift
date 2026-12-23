@@ -301,6 +301,7 @@ struct LibraryTools:View {
                    height:tab=="订阅" ? min(640,max(450,(NSScreen.main?.visibleFrame.height ?? 800)-115)):540)
             .background(Theme.paper)
             .interactiveDismissDisabled(saving || drafts.hasChanges)
+            .keepsUnsaved("收录与编辑里没有保存的内容", when: drafts.hasChanges)
             .onAppear {
                 let target = jobs.reportTarget ?? workspace.selected
                 editTarget=target
@@ -432,7 +433,7 @@ struct LibraryTools:View {
                 let savedPath: String
                 if let expected {
                     try LibraryWriter.write(library.location,path:path,text:text,expected:expected)
-                    drafts.originals[path] = text
+                    drafts.originals[path] = LibraryWriter.stored(text, replacing: expected)
                     drafts.edits.removeValue(forKey:path)
                     savedPath = path
                 } else {

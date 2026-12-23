@@ -30,6 +30,8 @@ struct ServicePanel: View {
     @State private var issued = ""
     /// The invitation being accepted and the credential chosen for it, kept until the outcome is known.
     @State private var joining: (invitation: String, credential: String)?
+    /// Asked before a credential goes that can't be shown again.
+    @State private var leavingCredential = false
     @State private var pairingDigits = ""
     @State private var method = "访问令牌"
     @State private var selected = ""
@@ -147,6 +149,7 @@ struct ServicePanel: View {
     private typealias Hit = ServiceSearchResults.Hit
     private var searchSources: [ServiceSearchResults.Source] { workspace.services.map(\.searchSource) }
     private var current: ServiceLink? { workspace.services.first { $0.id == selected } }
+    private var showsCredential: Bool { !issued.isEmpty || !recoveryCredential.isEmpty }
     private var hasShareRecipient: Bool { !recipient.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }
     private var controlRow: AnyLayout {
         compact ? AnyLayout(VStackLayout(alignment:.leading, spacing:8)) : AnyLayout(HStackLayout(spacing:12))
@@ -174,15 +177,22 @@ struct ServicePanel: View {
                 }
                 if busy || searchTask != nil { ProgressView().controlSize(.small) }
                 Button("关闭") {
-                    closeDetail()
-                    dismiss()
+                    if showsCredential || joining != nil { leavingCredential = true } else { closeDetail(); dismiss() }
                 }.keyboardShortcut(.cancelAction).disabled(recoveryInFlight)
+                .alert(showsCredential ? "凭据保存好了吗？" : "还不知道加入是否成功",isPresented:$leavingCredential) {
+                    Button("返回",role:.cancel) {}
+                    Button("仍然关闭",role:.destructive) { closeDetail(); dismiss() }
+                } message: {
+                    Text(showsCredential ? "这份凭据只显示这一次。关闭后无法再查看，退出 Spark 后要用它重新连接。"
+                         : "只有在这个页面里用同一个邀请凭据再连接一次，才能确认结果。关闭后可能需要所有者重新邀请。")
+                }
             }
             .padding(.bottom, 12)
             if articleShare == nil {
                 Picker("", selection:$tab) {
                     ForEach((["连接","统一搜索","远端任务"] + (workspace.services.contains { $0.info.canSubscribe } ? ["订阅"] : []) + ["成员与设备"]),id:\.self) { Text($0) }
-                }.secondaryPicker().labelsHidden().pickerStyle(.segmented).disabled(busy)
+                }.secondaryPicker().labelsHidden().pickerStyle(.segmented).disabled(busy || showsCredential)
+                .help(showsCredential ? "请先保存凭据，再关闭凭据提示。" : "")
                 .padding(.bottom, 14)
             }
             Divider()
@@ -229,7 +239,9 @@ struct ServicePanel: View {
         .onGeometryChange(for:Bool.self) { $0.size.width < 680 } action: { compact = $0 }
         .background(Theme.paper)
         .tint(PaletteSelection.app.value.controlColor)
-        .interactiveDismissDisabled(recoveryInFlight)
+        .interactiveDismissDisabled(recoveryInFlight || showsCredential || joining != nil)
+        .keepsUnsaved("只显示一次的访问凭据", when: showsCredential)
+        .keepsUnsaved("没有写回服务的正文", when: detail?.isEdited(draft) == true)
         .onAppear {
             let initial = workspace.services.first { $0.connectionSession == initialService }
             selected = (initial ?? workspace.services.first)?.id ?? ""
@@ -558,6 +570,8 @@ struct ServicePanel: View {
                                     Text("当前空间").font(.caption).foregroundStyle(PaletteSelection.app.value.accentColor)
                                 }
                                 Button("断开") {
+                                    let unsent = workspace.unsent(with:link)
+                                    guard unsent.isEmpty || ServiceExit.confirmLoss(unsent) else { return }
                                     workspace.services.removeAll { $0.id == link.id }
                                     selected = workspace.services.first?.id ?? ""
                                     clear()
@@ -1967,6 +1981,9 @@ struct ServiceSearchDrafts {
     }
 
     private var drafts = [Key:Draft]()
+    func count(_ source: ServiceSearchResults.Source?) -> Int {
+        source.map { source in drafts.keys.filter { $0.source == source }.count } ?? drafts.count
+    }
 
     mutating func keep(_ text: String, for hit: ServiceSearchResults.Hit) -> Bool {
         guard hit.isOwned, !hit.doc.archived, hit.isEdited(text) else { return false }

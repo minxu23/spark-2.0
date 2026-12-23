@@ -91,6 +91,15 @@ final class Workspace {
         connectionStatuses[session] = result
     }
 
+    /// Work that exists only in memory, one line for each kind. It goes when this workspace closes, or with the one
+    /// connection that is named.
+    func unsent(with link: ServiceLink? = nil) -> [String] {
+        [(publicDrafts.unpublished(link?.connectionSession), "条未发布的公开内容"),
+         (interruptedDrafts.count(link?.searchSource), "份没有写回服务的文稿修改"),
+         (research.unsent(link), "条没有送达服务的研究项目修改")]
+            .filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
+    }
+
     func serviceDraftSession(for link: ServiceLink) -> UUID? {
         serviceDraftSessions[link.searchSource]
     }
@@ -197,6 +206,7 @@ final class Workspace {
            ["zh","en","both"].contains(value) { readingLanguage = value }
         self.quietDay = quietDay
         if let defaults { research.defaults = defaults }
+        defer { ServiceExit.workspaces.add(self) }
         ServiceExit.research.add(research)
         if let local {
             let local = local.bound(defaults)
@@ -228,8 +238,9 @@ final class Workspace {
         resumeArticle = saved.last?.0 ?? evidence
     }
     func toggleFlag(_ article: Article, star: Bool, manual:Bool = true) {
-        if manual && star, let jobs, jobs.organization.history.contains(where:{$0.previousStars[article.id] != nil}) {
-            var changes = jobs.organization
+        // Another window of the same library may have changed tags or folders since this one read them.
+        if manual && star, let jobs, case var changes = jobs.latestOrganization(),
+           changes.history.contains(where:{$0.previousStars[article.id] != nil}) {
             for i in changes.history.indices { changes.history[i].previousStars.removeValue(forKey:article.id) }
             changes.history.removeAll { $0.previousStars.isEmpty && $0.before.isEmpty }
             jobs.organization=changes

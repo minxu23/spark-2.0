@@ -171,21 +171,23 @@ globalThis.createInvestmentReviews = page => {
       <label>结论${select("stance", [["", "请选择"], ...Object.entries(words.stance)], own?.data.stance)}</label>
       <div id="inv-points">${(own?.data.points ?? risks).map(point => pointRow(point)).join("")}</div>
       <div class="actions">${button("再加一条", "inv-point-add")}<button type="submit" value="draft">存为草稿</button></div>`, "提交", () => {
+      // The next submission starts from the main button again, also while this one is on its way.
+      const sent = kind;
       const points = [...$("inv-form").querySelectorAll("[data-point]")].map(row => {
         const evidence = cited(row);
         return { kind: row.querySelector('[data-part="kind"]').value, text: row.querySelector('[data-part="text"]').value.trim(), ...(evidence.length ? { evidence } : {}) };
       }).filter(point => point.text), stance = input("stance");
       if (!points.length) return page.notify("请至少写一条意见。", true);
-      if (kind === "submitted" && !stance) return page.notify("请选择结论。", true);
+      if (sent === "submitted" && !stance) return page.notify("请选择结论。", true);
       const missing = risks[0] ? risks.filter(item => !points.some(point => point.kind === item.kind)).map(item => word("point", item.kind)) : [];
-      if (kind === "submitted" && missing.length && $("inv-form").dataset.asked !== "yes") {
+      if (sent === "submitted" && missing.length && $("inv-form").dataset.asked !== "yes") {
         $("inv-form").dataset.asked = "yes";
         return page.notify(`风险评审通常还要写：${missing.join("、")}。确实没有的话，再点一次「提交」。`, true);
       }
-      const data = { round: id, state: kind, role: role(round), points, ...(stance ? { stance } : {}) };
+      const data = { round: id, state: sent, role: role(round), points, ...(stance ? { stance } : {}) };
       page.perform(async () => {
         await page.send("write", { id: project().id, changes: [{ type: "opinion", id: key, base, data }] });
-        page.done(kind === "draft" ? "草稿已保存，只有你能看到。" : "意见已提交。");
+        page.done(sent === "draft" ? "草稿已保存，只有你能看到。" : "意见已提交。");
         await page.refresh();
       }, async problem => {
         if (problem.message !== "revision_conflict") return "";

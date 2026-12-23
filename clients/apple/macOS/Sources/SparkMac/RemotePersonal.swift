@@ -117,7 +117,7 @@ struct PersonalStateReply: Decodable, Sendable {
 struct PersonalSheet: View {
     typealias StateReply = PersonalStateReply
     struct Receipt: Decodable, Sendable { let version: Int }
-    enum Action: Equatable { case load, progress, fields, verify }
+    enum Action: Equatable { case load, progress, fields }
     enum Invalid: Error { case response }
 
     let link: ServiceLink
@@ -132,12 +132,14 @@ struct PersonalSheet: View {
     @State private var notice = ""
     @State private var conflict: Action?
     @State private var operation: Task<Void,Never>?
+    @State private var closing = false
     @State private var generation = UUID()
     @State private var shared = PublicMarksModel()
     @State private var replacement: PublicationDraft?
     @State private var replacing = false
     @State private var composing = false
     @State private var sharing = ""
+    private var edited: Bool { saved.map { draft != $0.fields } ?? false }
     private var target: [String:String] { ["kind":origin.kind,"id":origin.id] }
 
     var body: some View {
@@ -145,7 +147,14 @@ struct PersonalSheet: View {
             HStack {
                 Text("阅读与标记 · " + link.label).font(.headline)
                 Spacer()
-                Button("关闭") { dismiss() }
+                Button("关闭") { if edited { closing = true } else { dismiss() } }
+                    .confirmationDialog("个人标记还没有保存",isPresented:$closing) {
+                        Button("放弃并关闭",role:.destructive) {
+                            if let saved { draft = saved.fields }
+                            dismiss()
+                        }
+                        Button("继续编辑",role:.cancel) {}
+                    }
             }
             if let reader, let saved {
                 HStack(alignment:.top) {
@@ -165,6 +174,8 @@ struct PersonalSheet: View {
         .padding().frame(width:800,height:540)
         .background(Theme.paper).foregroundStyle(Theme.ink)
         .tint(PaletteSelection.app.value.controlColor)
+        .interactiveDismissDisabled(edited)
+        .keepsUnsaved("阅读与标记里没有保存的改动",when:edited)
         // Attached here so that a check of the text neither disables nor closes an unfinished post.
         .sheet(isPresented:$composing,onDismiss:{ composer.leave() }) {
             PublicMarkSheet(composer:composer,link:link) {
@@ -183,7 +194,7 @@ struct PersonalSheet: View {
             run(.load)
             while !Task.isCancelled {
                 do { try await Task.sleep(for:.seconds(20)) } catch { return }
-                if reader != nil { run(.verify) }
+                if reader != nil, operation == nil { await verify() }
             }
         }
         .onDisappear {
@@ -306,10 +317,46 @@ struct PersonalSheet: View {
         return value
     }
 
-    private func clear() {
+    /// Hides what came from the service. Text the user typed is their own and stays until the app quits.
+    @discardableResult private func clear() -> Bool {
+        let text = saved.map { Self.unsaved(draft,since:$0.fields) } ?? ""
+        ReviewUnsaved.shared.keep(text,session:nil,account:ReviewUnsaved.account(link))
         shared.reset()
         reader = nil; saved = nil; draft = PersonalFields(); conflict = nil
         area = "body"; index = 0; notice = ""
+        return !text.isEmpty
+    }
+
+    static func unsaved(_ draft: PersonalFields, since saved: PersonalFields) -> String {
+        var parts = [String]()
+        if draft.remark != saved.remark, let remark = draft.remark, SparkText.hasVisibleText(remark) { parts.append(remark) }
+        if draft.tags != saved.tags, let tags = draft.tags?.filter(SparkText.hasVisibleText), !tags.isEmpty {
+            parts.append("标签：" + tags.joined(separator:"、"))
+        }
+        return parts.joined(separator:"\n")
+    }
+
+    /// Checks in the background that the account may still see this. Typing and saving go on meanwhile.
+    private func verify() async {
+        let token = generation
+        do {
+            try await authorize()
+            _ = try await read()
+        } catch {
+            guard !Task.isCancelled, generation == token else { return }
+            fail(error,verifying:true)
+        }
+    }
+
+    /// Without an answer nothing is known about access, so the page and the text stay for another try.
+    private func fail(_ error: Error, verifying: Bool = false) {
+        guard ReviewFailure(error) != .retry else {
+            if !verifying { notice = "暂时连不上服务。内容还在，请稍后重试。" }
+            return
+        }
+        operation?.cancel()
+        let kept = clear()
+        notice = "无法核验账号、权限或资料版本，已清空页面。请重新打开资料。" + (kept ? "没有保存的文字已保留，可以在复盘页找回。" : "")
     }
 
     private func run(_ action: Action) {
@@ -319,7 +366,6 @@ struct PersonalSheet: View {
             defer { if generation == token { operation = nil } }
             do {
                 try await authorize()
-                if action == .verify { _ = try await read(); return }
                 if action == .load {
                     let state = try await fields()
                     let item = try await read()
@@ -364,9 +410,8 @@ struct PersonalSheet: View {
                 }
                 notice = conflict == nil ? "已与远端核对一致" : "保存未确认或远端有更新，请核对后选择。"
             } catch {
-                guard generation == token else { return }
-                clear()
-                notice = "无法核验账号、权限或资料版本，已清空页面。请重新打开资料。"
+                guard generation == token, !Task.isCancelled else { return }
+                fail(error)
             }
         }
     }

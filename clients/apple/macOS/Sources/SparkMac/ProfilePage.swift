@@ -372,6 +372,11 @@ struct ProfilePage: View {
             ProfilePanelFrame(title: "退出当前连接？", id: "profile.signOut.title") {
                 Text("退出后，这个窗口将停止访问 \(account.host)。本机资料和远端账号仍会保留。")
                     .fixedSize(horizontal: false, vertical: true)
+                let unsent = workspace.unsent(with: account.link)
+                if !unsent.isEmpty {
+                    Text("还没有送出的内容会丢失：" + unsent.joined(separator: "、") + "。")
+                        .foregroundStyle(Theme.gold).fixedSize(horizontal: false, vertical: true)
+                }
                 HStack {
                     Spacer()
                     Button("取消", role: .cancel) { confirmingExit = false }
