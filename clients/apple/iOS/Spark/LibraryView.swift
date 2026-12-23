@@ -82,9 +82,7 @@ struct ShelfListing: View {
     @Binding var selection: ShelfItem.Key?
     @Environment(Place.self) private var place
 
-    var body: some View { listing }
-
-    @ViewBuilder private var listing: some View {
+    @ViewBuilder var body: some View {
         if list.onlyToday {
             rows
                 .navigationTitle("今天")
@@ -106,6 +104,7 @@ struct ShelfListing: View {
 
     private var rows: some View {
         List(selection: $selection) {
+            if list.onlyToday { ExpiryNote() }
             if list.onlyToday, connection.hasFilters {
                 header.plainRow()
                 TodaySections(connection: connection, marks: marks, selection: selection)
@@ -117,6 +116,8 @@ struct ShelfListing: View {
                 }
                 if let problem = list.problem {
                     Note(text: problem, action: ("重试", { Task { await retry() } })).plainRow()
+                } else if list.onlyToday, let problem = connection.facets.problem ?? connection.reading.problem {
+                    Note(text: "分类或继续阅读没有读到。\(problem)", action: ("重试", { Task { await connection.refreshToday() } })).plainRow()
                 }
                 if list.loaded, list.items.isEmpty, !list.loading { empty.plainRow() }
                 ForEach(list.items, id: \.key) { item in
@@ -139,7 +140,7 @@ struct ShelfListing: View {
         // The keyboard has round corners, so the page colour reaches behind it.
         .background(Color(.paper).ignoresSafeArea())
         .overlay { if list.loading, !list.loaded { ProgressView("正在读取…") } }
-        .refreshable { if list.onlyToday { await connection.refreshToday() } else { await list.reload() } }
+        .refreshable { if list.onlyToday { await connection.refreshToday() } else { await refresh() } }
     }
 
     private func chosen(_ item: ShelfItem) -> Bool { marks && selection == item.key }
@@ -173,6 +174,13 @@ struct ShelfListing: View {
             Note(text: "没有找到「\(list.query)」。" + (list.filter == ShelfFilter()
                 ? "搜索范围是你在 \(connection.service.title) 上有权限阅读的标题和正文。" : "现在只搜索筛选出的资料。"))
         }
+    }
+
+    /// The counts and the sources of the shelf come along.
+    private func refresh() async {
+        async let rows: Void = list.reload()
+        async let facets: Void = connection.hasFilters ? connection.facets.load() : ()
+        _ = await (rows, facets)
     }
 
     private func retry() async {

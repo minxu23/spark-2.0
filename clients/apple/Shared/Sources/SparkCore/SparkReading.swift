@@ -281,8 +281,15 @@ public actor ReadingClient {
     public func brief(today: Int) async throws -> DailyBrief { try await call(.brief, ["today": today]) }
 
     public func recent(_ type: ContinuityType, limit: Int) async throws -> [ContinuityActivity] {
-        let page: ContinuityPage = try await call(.recent, ["type": type.rawValue, "limit": limit])
-        return page.items
+        var items = [ContinuityActivity](), after = ""
+        // The service sends at most fifty at once, and an empty page may still have a next one.
+        for _ in 0..<10 {
+            let page: ContinuityPage = try await call(.recent, ["type": type.rawValue, "limit": min(limit - items.count, 50), "after": after])
+            items += page.items.filter { new in !items.contains { $0.id == new.id } }
+            guard items.count < limit, let next = page.next, next != after else { break }
+            after = next
+        }
+        return items
     }
 
     public func review(_ id: String) async throws -> ReviewSession {

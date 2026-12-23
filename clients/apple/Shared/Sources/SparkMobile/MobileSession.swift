@@ -41,7 +41,7 @@ import SparkCore
         facets = Remote { try await $0.facets() }
         brief = Remote { try await $0.brief(today: ShelfList.midnight()) }
         reading = Remote { try await $0.recent(.reading, limit: 1) }
-        sessions = Remote { try await $0.recent(.review, limit: 20) }
+        sessions = Remote { try await $0.recent(.review, limit: 200) }
         tasks = Remote { try await $0.tasks() }
         today.connection = self
         shelf.connection = self

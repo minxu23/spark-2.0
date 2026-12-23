@@ -59,6 +59,8 @@ struct ReaderView: View {
         // Each draft is its own scroll view, so changing to the other one keeps both places.
         .id(page.section)
         .onAppear { top = page.placeID }
+        // A newer text arrived while the older one was open, and a quote points into it.
+        .onChange(of: page.document?.rev) { if let place = page.placeID { top = place } }
         .onChange(of: top) { page.placeID = top }
         .task(id: page.document?.rev) { await page.loadPictures() }
     }

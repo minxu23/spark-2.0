@@ -104,7 +104,35 @@ import Testing
         page.jump(to: Self.quote(1, "第一段"))
         #expect(page.place == 1)
         page.jump(to: Self.quote(1, "删掉的一段"))
+        await page.open()
         #expect(page.place == 1 && page.lostQuote)
+        // Opened from a list, the page no longer speaks about a quote.
+        await page.open()
+        #expect(!page.lostQuote)
+        // The quote is newer than the text that this phone read before.
+        await service.set {
+            $0.documents["a"]?["rev"] = 3
+            $0.documents["a"]?["body"] = "新加的一段\n\n第一段\n\n第二段\n\n更新的一段"
+        }
+        page.jump(to: Self.quote(3, "更新的一段"))
+        #expect(!page.lostQuote)
+        await page.open()
+        #expect(page.place == 3 && !page.lostQuote)
+    }
+
+    @Test func recentActivitiesFollowEveryPage() async throws {
+        let service = FakeService()
+        await service.set {
+            func entry(_ id: String) -> [String: Any] {
+                ["activityID": id, "type": "review", "target": ["kind": "session", "id": id], "title": id, "stateVersion": 1, "confirmedAt": 5]
+            }
+            $0.pages["continuity_list"] = ["": ["items": [Any](), "next": "1"], "1": ["items": [entry("a"), entry("b")], "next": "2"],
+                                           "2": ["items": [entry("b"), entry("c")], "next": NSNull()]]
+        }
+        let connection = try await self.connection(service)
+        await connection.sessions.load()
+        #expect(connection.sessions.value?.map(\.id) == ["a", "b", "c"] && connection.sessions.problem == nil)
+        #expect(await sent(service, "continuity_list").map { $0["after"] as? String } == ["", "1", "2"])
     }
 
     @Test func reviewsAndTasksAreOnlyRead() async throws {

@@ -51,8 +51,9 @@ import SparkCore
 
     /// Opens at a passage that a review quotes. The number helps only while the text is the same.
     public func jump(to source: ReviewSource) {
-        wanted = source
-        if document != nil { followWanted() }
+        (wanted, lostQuote) = (source, false)
+        // The text that is already here may be older than the quote, so only `open` can say that it is lost.
+        if document != nil { _ = find(source) }
     }
 
     @ObservationIgnored private var wanted: ReviewSource?
@@ -60,16 +61,21 @@ import SparkCore
     public private(set) var lostQuote = false
 
     private func followWanted() {
-        guard let wanted, let document else { return }
+        guard let wanted else { return lostQuote = false }
         self.wanted = nil
+        lostQuote = !find(wanted)
+    }
+
+    private func find(_ wanted: ReviewSource) -> Bool {
+        guard let document else { return false }
         let paragraphs = SparkText.paragraphs(wanted.section == .body ? document.body : document.summary).map(SparkText.nfc)
         let quote = SparkText.nfc(wanted.quote)
         let found = paragraphs.indices.contains(wanted.paragraph) && paragraphs[wanted.paragraph] == quote
             ? wanted.paragraph : paragraphs.firstIndex(of: quote)
-        lostQuote = found == nil
-        guard let found, sections.contains(wanted.section) else { return }
+        guard let found, sections.contains(wanted.section) else { return false }
         section = wanted.section
         if let block = current.firstIndex(where: { $0.paragraph >= found }) { places[section] = block }
+        return true
     }
 
     public func show(_ section: ReadingSection) {

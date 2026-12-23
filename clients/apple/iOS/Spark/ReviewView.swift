@@ -46,7 +46,7 @@ struct ReviewView: View {
                     ForEach(items) { item in
                         if let id = item.target.id {
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(verbatim: item.title).font(.rowTitle).foregroundStyle(Color(.ink))
+                                Text(verbatim: item.title).font(.rowTitle).fontWeight(chosen(.session(id)) ? .bold : nil).foregroundStyle(Color(.ink))
                                 Text(Date(timeIntervalSince1970: Double(item.confirmedAt)), format: .dateTime.year().month().day())
                                     .font(.meta).foregroundStyle(Color(.muted))
                             }
@@ -130,7 +130,7 @@ private struct SessionView: View {
                                 Text(ArticleText.inline(source.quote.replacing(/^[ \t]*(?:>[ \t]?|#{1,6}[ \t]+|[-*+][ \t]+)+/.anchorsMatchLineEndings(), with: ""))).lineLimit(4).multilineTextAlignment(.leading)
                                     .foregroundStyle(Color(.ink))
                             }
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
                         }
                         .buttonStyle(.plain)
                         .accessibilityHint("回到引用的段落")

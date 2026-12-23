@@ -26,6 +26,8 @@ actor FakeService {
     /// Fields that a newer service adds to its capabilities, and its answers to other operations.
     var abilities = [String: Any]()
     var answers = [String: [String: Any]]()
+    /// Answers by operation and cursor.
+    var pages = [String: [String: [String: Any]]]()
     private(set) var calls = [Call]()
     var operations: [String] { calls.map(\.operation) }
 
@@ -81,6 +83,8 @@ actor FakeService {
         case "read":
             guard let content = contents[input["id"] as! String] else { return try reply(404, ["error": "not_found"]) }
             return try reply(200, content)
+        case _ where pages[operation]?[input["after"] as? String ?? ""] != nil:
+            return try reply(200, pages[operation]![input["after"] as? String ?? ""]!)
         case _ where answers[operation] != nil: return try reply(200, answers[operation]!)
         default: return try reply(500, ["error": "unexpected"])
         }

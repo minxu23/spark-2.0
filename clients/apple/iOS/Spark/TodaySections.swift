@@ -2,6 +2,15 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
+/// A copy installed with a free Apple account stops opening after seven days.
+struct ExpiryNote: View {
+    var body: some View {
+        if Installation.endsSoon(Installation.expiry), let expiry = Installation.expiry {
+            Note(text: "这个版本 \(expiry.formatted(.dateTime.month().day().hour().minute())) 后打不开。请接上 Mac 重新安装，不要先删除 App。").plainRow()
+        }
+    }
+}
+
 /// The brief and the place where reading stopped. Either one is left out when there is nothing to show.
 struct TodaySections: View {
     let connection: Connection
@@ -9,9 +18,6 @@ struct TodaySections: View {
     let selection: ShelfItem.Key?
 
     var body: some View {
-        if Installation.endsSoon(Installation.expiry), let expiry = Installation.expiry {
-            Note(text: "这个版本 \(expiry.formatted(.dateTime.month().day().hour().minute())) 后打不开。请接上 Mac 重新安装，不要先删除 App。").plainRow()
-        }
         if let problem = connection.brief.problem {
             Note(text: "今日简报没有读到。\(problem)", action: ("重试", { Task { await connection.brief.load() } })).plainRow()
         } else if let brief = connection.brief.value, !brief.items.isEmpty || brief.edition != nil {
@@ -28,7 +34,7 @@ struct TodaySections: View {
             let key = ShelfItem.Key(kind: kind, id: id)
             Section {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(verbatim: activity.title).font(.rowTitle).foregroundStyle(Color(.ink))
+                    Text(verbatim: activity.title).font(.rowTitle).fontWeight(chosen(key) ? .bold : nil).foregroundStyle(Color(.ink))
                     Text(stopped(activity)).font(.meta).foregroundStyle(Color(.muted))
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
