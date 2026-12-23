@@ -3704,7 +3704,7 @@ test("研究分析：旧版服务不显示新的内容", async () => {
   assert.equal(app.document.querySelector('[data-action="inv-batch"]'), null);
   await app.click("inv-open", "p1");
   await app.click("inv-tab", "metrics");
-  assert.doesNotMatch(content(app), /估值计算|财报对照/);
+  assert.doesNotMatch(content(app), /新建测算|预期对照/);
   await app.click("inv-tab", "judgement");
   assert.doesNotMatch(content(app), /调查/);
 });
@@ -3791,7 +3791,7 @@ test("研究分析：批量建项目跳过已有的，中断后不重复建立",
   await app.click("inv-batch");
   const list = app.document.querySelector('#inv-form [name="companies"]');
   for (const name of ["metrics", "questions"]) app.document.querySelector(`#inv-form [name="${name}"]`).checked = true;
-  list.value = "名称,代码,市场\n云川，688000，A股\nAlpha\tALP\t美股\n海成,00001,港股\nMeta, Inc.,META,美股\n云川，688000，A股";
+  list.value = "名称,代码,市场\n云川，688000，A股\nAlpha\tALP\t美股\n海成,00001,香港\nMeta, Inc.,META,美股\n云川，688000，A股";
   await app.fire(list, "input");
   assert.match(app.$("inv-preview").textContent, /将建立 2 个项目/);
   assert.match(app.$("inv-preview").textContent, /已有项目「海成」/);
@@ -4089,4 +4089,14 @@ test("访客兑换邀请后也能看到令牌，并说明网页版不支持", as
 test("Web 和 Mac 使用同一份 Markdown 解析代码", () => {
   const mac = fs.readFileSync(path.join(__dirname, "../apple/macOS/Sources/SparkMac/ReaderAssets/markdown.js"), "utf8");
   assert.ok(fs.readFileSync(path.join(__dirname, "markdown.js"), "utf8").endsWith("*/\n" + mac));
+});
+
+test("研究项目：界面不用证券投资的说法", () => {
+  const fs = require("node:fs"), path = require("node:path");
+  // The holdings file keeps its name, shares are still understood when a pasted list names them, and so is the old name of a topic.
+  const words = /证券|投资|持仓|买入|卖出|加仓|减仓|仓位|估值|投委会|尽调|投后|股权|每股|股数|行情|盈亏|内部收益率/;
+  for (const name of ["investment.js", "investment-analysis.js", "investment-reviews.js"]) {
+    const lines = fs.readFileSync(path.join(__dirname, name), "utf8").split("\n").filter(line => words.test(line) && !line.includes("topicName = "));
+    assert.deepEqual(lines, [], name);
+  }
 });

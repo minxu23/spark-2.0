@@ -20,8 +20,8 @@ struct InvestmentReviews: View {
                 Theme.rule.frame(height: 1)
             }
             if project.info.enterprise {
-                InvestmentHeading("投委会材料") { if context.editable { Button("提交材料…") { context.present(.writeMemo) } } }
-                if memos.isEmpty { Text("提交时会带上当时的方案、假设、估值、阻断项和全部反对意见。提交后不能修改，下一版会列出和上一版的差异。").foregroundStyle(Theme.muted) }
+                InvestmentHeading("决策材料") { if context.editable { Button("提交材料…") { context.present(.writeMemo) } } }
+                if memos.isEmpty { Text("提交时会带上当时的方案、假设、测算、阻断项和全部反对意见。提交后不能修改，下一版会列出和上一版的差异。").foregroundStyle(Theme.muted) }
                 ForEach(Array(memos)) { memo in
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: 3) {
@@ -595,8 +595,8 @@ struct InvestmentMemoForm: View {
     var body: some View {
         let project = entry.project, blockers = project.blocking
         let sealed = project.current("round").filter { project.state(of: $0, at: InvestmentStore.today).sealed }
-        InvestmentFrame("提交投委会材料", width: 640, error: error) {
-            Text("保存时会记下当时的方案、假设、估值、前提条件和未关闭的问题，并逐字列出已经公开的反对意见。提交后不能修改。").foregroundStyle(Theme.muted)
+        InvestmentFrame("提交决策材料", width: 640, error: error) {
+            Text("保存时会记下当时的方案、假设、测算、前提条件和未关闭的问题，并逐字列出已经公开的反对意见。提交后不能修改。").foregroundStyle(Theme.muted)
             if !blockers.isEmpty { Text("还有 \(blockers.count) 项阻断没有关闭，会在材料里列出。").foregroundStyle(Theme.gold) }
             if !sealed.isEmpty { Text("有 \(sealed.count) 轮评审还没有开启，里面的意见不会列入。").foregroundStyle(Theme.gold) }
             InvestmentFields(type: "memo", fields: InvestmentField.all("memo", editing: false), draft: $draft, entry: entry)

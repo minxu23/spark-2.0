@@ -247,7 +247,7 @@ struct InvestmentReviewTests {
         try await f.round("r2")
         var portfolio = Self.portfolio()
         portfolio.holdings[0].project = f.id
-        (portfolio.benchmark, portfolio.benchmarkChange) = ("沪深 300", "5")
+        (portfolio.benchmark, portfolio.benchmarkChange) = ("行业平均", "5")
         await f.store.loadPortfolio()
         try await f.store.save(portfolio)
 
@@ -266,6 +266,9 @@ struct InvestmentReviewTests {
             try await ShelfTests().capture(WorkspaceView(workspace: workspace).environment(prefs), CGSize(width: 1260, height: 1300), folder, "评审" + tail, dark: dark)
             workspace.open(project: InvestmentPortfolioPage.route, fresh: true)
             try await ShelfTests().capture(WorkspaceView(workspace: workspace).environment(prefs), CGSize(width: 1260, height: 1300), folder, "组合与复盘" + tail, dark: dark)
+            try await ShelfTests().capture(InvestmentHoldingForm(store: workspace.research, holding: .init(id: "new", name: "", currency: "CNY", quantity: "", cost: "")).environment(prefs),
+                                           CGSize(width: 620, height: 660), folder, "表单-新增资产" + tail, dark: dark)
+            try await ShelfTests().capture(InvestmentPortfolioForm(store: workspace.research).environment(prefs), CGSize(width: 620, height: 560), folder, "表单-币种与参照" + tail, dark: dark)
             let entry = try #require(workspace.research.entry(f.id)), project = entry.project, round = try #require(project.record("round", "r2"))
             try await ShelfTests().capture(InvestmentMemoBody(entry: entry, memo: #require(project.record("memo", "b1"))).padding(24).background(Theme.paper).environment(prefs),
                                            CGSize(width: 800, height: 1700), folder, "投委会材料-全文" + tail, dark: dark)

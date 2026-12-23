@@ -18,7 +18,7 @@ extension InvestmentStore {
             guard (entry.remote?.link.id ?? "") == place else { return false }
             return (entry.project.info.data["subjects"]?.array ?? []).contains {
                 company.code.isEmpty || $0.text("code").isEmpty ? $0.text("name") == company.name
-                    : $0.text("code").uppercased() == company.code.uppercased() && ($0.text("market").isEmpty || company.market.isEmpty || $0.text("market") == company.market)
+                    : $0.text("code").uppercased() == company.code.uppercased() && ($0.text("market").isEmpty || company.market.isEmpty || InvestmentStarters.region($0.text("market")) == InvestmentStarters.region(company.market))
             }
         }
     }
@@ -89,7 +89,7 @@ struct InvestmentListSheet: View {
             Text("每行一家公司：名称，代码，市场，币种。后三项可以不填。也可以从表格里复制后粘贴。").foregroundStyle(Theme.muted)
             TextEditor(text: $text).font(.system(size: 13, design: .monospaced)).scrollContentBackground(.hidden).frame(minHeight: 110, maxHeight: 180).padding(4)
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.field)).accessibilityLabel("公司名单").disabled(work != nil)
-            Text("例如：贵州茅台，600519，A股").font(.caption).foregroundStyle(Theme.muted)
+            Text("例如：示例科技").font(.caption).foregroundStyle(Theme.muted)
             if store.places.count > 1 {
                 InvestmentLabelled("保存在") {
                     Picker("保存在", selection: $place) { ForEach(store.places) { Text($0.name).tag($0.id) } }.secondaryPicker().labelsHidden().fixedSize().disabled(work != nil)

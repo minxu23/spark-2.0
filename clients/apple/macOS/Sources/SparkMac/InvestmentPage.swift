@@ -544,7 +544,7 @@ struct InvestmentBrief {
             sections.append(.init(title: "来源的新条目", lines: other == 0 ? [] : ["另有 \(other) 条未包含关键词"], links: fresh.filter(\.matched)))
         }
         let shown = latest.filter { $0.data != nil }
-        add("财报预期与承诺", shown.compactMap { item in
+        add("预期与承诺", shown.compactMap { item in
             switch item.type {
             case "preview": "写下预期：" + project.label(item)
             case "promise": project.label(item) + "（" + InvestmentLabel.value("promise", item.text("status")) + "）"
@@ -552,11 +552,11 @@ struct InvestmentBrief {
             default: nil
             }
         })
-        add("估值与调查", shown.filter { ["calculation", "investigation"].contains($0.type) }.map {
-            $0.type == "calculation" ? "估值：" + project.label($0) : "调查：" + project.label($0) + "（" + InvestmentLabel.value("investigation", $0.text("state")) + "）"
+        add("测算与调查", shown.filter { ["calculation", "investigation"].contains($0.type) }.map {
+            $0.type == "calculation" ? "测算：" + project.label($0) : "调查：" + project.label($0) + "（" + InvestmentLabel.value("investigation", $0.text("state")) + "）"
         })
-        add("评审与投委会材料", shown.filter { ["round", "memo"].contains($0.type) || $0.type == "opinion" && $0.text("state") == "submitted" }.map {
-            ($0.type == "round" ? $0.data?["cancelled"] == nil ? "评审：" : "已取消的评审：" : $0.type == "memo" ? "提交了投委会材料：" : "") + project.label($0)
+        add("评审与决策材料", shown.filter { ["round", "memo"].contains($0.type) || $0.type == "opinion" && $0.text("state") == "submitted" }.map {
+            ($0.type == "round" ? $0.data?["cancelled"] == nil ? "评审：" : "已取消的评审：" : $0.type == "memo" ? "提交了决策材料：" : "") + project.label($0)
         })
         add("待办、事件与方案", latest.filter { ["task", "event", "option"].contains($0.type) }.map { item in
             guard item.data != nil else { return "已删除：" + project.label(item.key) }
@@ -955,7 +955,7 @@ private struct InvestmentReports: View {
                         ForEach(decision.data?.strings(field) ?? [], id: \.self) { Text("· " + project.label(String(field.dropLast()) + ":" + $0)).font(.callout) }
                     }
                     if let memo = decision.data?["memo"]?.string.flatMap({ project.record("memo", $0) }) {
-                        Button("依据的投委会材料：" + memo.text("title")) { context.present(.memo(memo)) }.buttonStyle(.link).foregroundStyle(Theme.accent)
+                        Button("依据的决策材料：" + memo.text("title")) { context.present(.memo(memo)) }.buttonStyle(.link).foregroundStyle(Theme.accent)
                     }
                     if let number = decision.data?["external"]?.string { Text("外部审批编号 " + number).font(.callout) }
                     ForEach(decisions.filter { $0.text("about") == decision.id }) { later in

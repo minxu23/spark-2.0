@@ -521,6 +521,42 @@ struct InvestmentStoreTests {
         }
     }
 
+    /// Records written before the wording became neutral still show, in the words used now.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_INVESTMENT_SNAPSHOT"] != nil))
+    func capturesOlderRecordsInNeutralWords() async throws {
+        _ = NSApplication.shared
+        let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["SPARK_INVESTMENT_SNAPSHOT"]), isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let f = try await fixture()
+        defer { f.close() }
+        let prefs = ReaderPreferences(defaults: nil, selection: .app)
+        let id = try await f.store.create(kind: "security", data: ["name": "设备更新节奏", "topic": "投资策略", "timezone": "Asia/Shanghai"])
+        try await f.store.write(id, ["buy", "add", "reduce", "sell", "hold"].enumerated().map { index, action -> InvestmentChange in
+            let data: InvestmentValue = ["kind": "diary", "action": .text(action), "reason": .text("记录 \(index + 1)"), "date": .text("2026-11-0\(index + 1)")]
+            return .init("decision", "d\(index)", data)
+        })
+        let entry = try #require(f.store.entry(id))
+        #expect(InvestmentLabel.topic(entry.project.info) == "策略研究")
+        f.store.tabs[id] = .reports
+        for dark in [false, true] {
+            let new = SheetWindow(InvestmentInfoForm(store: f.store, entry: nil) { _ in }.environment(prefs), dark: dark)
+            defer { new.window.close() }
+            let topics = try await new.menu(showing: "不设定")
+            topics.performActionForItem(at: try #require(topics.items.firstIndex { $0.title == "策略研究" }))
+            try await new.capture(folder, "中性措辞-新建策略研究")
+            let info = SheetWindow(InvestmentInfoForm(store: f.store, entry: entry) { _ in }.environment(prefs), dark: dark)
+            defer { info.window.close() }
+            #expect(try await info.menu(showing: "策略研究").items.contains { $0.title == "策略研究" && $0.state == .on })
+            try await info.capture(folder, "中性措辞-项目信息")
+            let diary = SheetWindow(InvestmentSheetView(workspace: f.workspace, project: id, sheet: .form(.init(type: "decision", title: "写研究日记"))) { _ in }.environment(prefs), dark: dark)
+            defer { diary.window.close() }
+            #expect(try await diary.menu(showing: "关注").items.map(\.title) == ["关注", "投入", "追加投入", "减少投入", "退出", "维持不变"])
+            try await diary.capture(folder, "中性措辞-写日记")
+            f.workspace.open(project: id, fresh: true)
+            try await ShelfTests().capture(WorkspaceView(workspace: f.workspace).environment(prefs), CGSize(width: 1260, height: 1000), folder, "中性措辞-报告与决策" + (dark ? "-深色" : ""), dark: dark)
+        }
+    }
+
     /// Withdrawing a material, and what the pages show of it afterwards.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_INVESTMENT_SNAPSHOT"] != nil))
     func capturesAWithdrawnMaterial() async throws {
