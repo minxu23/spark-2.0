@@ -321,7 +321,7 @@ private struct InvestmentReviewSheet: View {
             change = .init("condition", condition.id, base: condition.rev, condition.data?.setting("met", true).setting("metReason", note))
         } else if target == Self.diary {
             change = .init("decision", InvestmentStore.newID("d"), InvestmentValue.object([
-                "kind": "diary", "action": "follow", "reason": note, "signal": .text(signal.id),
+                "kind": "diary", "action": .text(entry.project.info.actions[0]), "reason": note, "signal": .text(signal.id),
                 "date": .text(InvestmentClock.day(InvestmentStore.today, in: entry.project.info.zone))
             ]).setting("nextReview", day))
         } else {
@@ -475,7 +475,7 @@ struct InvestmentInfoForm: View {
             if entry == nil {
                 InvestmentLabelled("用途") {
                     Picker("用途", selection: $kind) {
-                        ForEach(["security", "enterprise"], id: \.self) { Text(InvestmentLabel.value("kind", $0)).tag($0) }
+                        ForEach(kinds, id: \.self) { Text(InvestmentLabel.value("kind", $0)).tag($0) }
                     }.secondaryPicker().pickerStyle(.segmented).labelsHidden()
                 }
                 let places = store.places
@@ -484,7 +484,7 @@ struct InvestmentInfoForm: View {
                         Picker("保存在", selection: $place) { ForEach(places) { Text($0.name).tag($0.id) } }.secondaryPicker().labelsHidden().fixedSize()
                     }
                 } else if let only = places.first, !only.id.isEmpty { Text("保存在 " + only.name).foregroundStyle(Theme.muted) }
-                Text(kind == "enterprise" ? "比较几个方案，最后录入决议。" : "只供自己研究，写研究日记。").font(.caption).foregroundStyle(Theme.muted)
+                Text(["enterprise": "比较几个方案，最后录入决议。", "competition": "日记写结论、依据和下一步，没有买入、卖出等动作。"][kind] ?? "只供自己研究，写研究日记。").font(.caption).foregroundStyle(Theme.muted)
                 Text(note(places.first { $0.id == place })).font(.caption).foregroundStyle(Theme.muted)
                 if kind == "enterprise" { Text("会自动加入一条「维持现状或暂缓」的方案，用来和其他方案对照。").font(.caption).foregroundStyle(Theme.muted) }
             }
@@ -525,6 +525,7 @@ struct InvestmentInfoForm: View {
             Button(entry == nil ? "建立" : "保存", action: save).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(prefs.control)
                 .disabled(saving || !SparkText.hasVisibleText(data.text("name")))
         }
+        .onChange(of: place) { if !kinds.contains(kind) { kind = "security" } }
         .onAppear {
             guard data == .null else { return }
             let zone = TimeZone.current.identifier
@@ -545,21 +546,31 @@ struct InvestmentInfoForm: View {
             ownTopic = value == Self.other
             data = data.setting("topic", value.isEmpty || ownTopic ? nil : .text(value))
             asked = InvestmentQuestionList.core(template)
-            if entry == nil, !value.isEmpty { kind = value == "尽职调查" ? "enterprise" : "security" }
+            if entry == nil, !value.isEmpty { kind = usual(value) }
         })
+    }
+
+    /// Kinds the chosen place knows.
+    private var kinds: [String] {
+        store.places.first { $0.id == place }?.competition == false ? ["security", "enterprise"] : ["security", "competition", "enterprise"]
+    }
+
+    private func usual(_ topic: String) -> String {
+        let kind = ["尽职调查": "enterprise", "竞争分析": "competition", "产业研究": "competition"][topic] ?? "security"
+        return kinds.contains(kind) ? kind : "security"
     }
 
     private var template: InvestmentQuestions.Topic? { ownTopic ? nil : InvestmentQuestions.topic(data.text("topic")) }
 
     /// An industry or a technology has no market and code.
     private var listed: Bool {
-        kind == "security" && (["", "公司研究"].contains(data.text("topic")) && !ownTopic || !["market", "code", "currency"].allSatisfy { subject.text($0).isEmpty })
+        kind != "enterprise" && (["", "公司研究"].contains(data.text("topic")) && !ownTopic || !["market", "code", "currency"].allSatisfy { subject.text($0).isEmpty })
     }
 
     private func note(_ place: InvestmentStore.Place?) -> String {
         guard let place, !place.id.isEmpty else { return "项目建好后不能换地方。只有这台 Mac 上的资料库里有这份项目。" }
         guard place.team else { return "项目建好后不能换地方。只有你能看到。" }
-        return (kind == "enterprise" ? "项目建好后不能换地方。建好后可以加入参与人，其他成员看不到。" : "项目建好后不能换地方。只有你能看到，也不能加入别人。")
+        return (kind != "security" ? "项目建好后不能换地方。建好后可以加入参与人，其他成员看不到。" : "项目建好后不能换地方。只有你能看到，也不能加入别人。")
             + "Team 所有者在界面里看不到，但能接触服务器的磁盘。"
     }
 

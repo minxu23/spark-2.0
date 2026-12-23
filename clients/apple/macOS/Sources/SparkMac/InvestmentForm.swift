@@ -106,7 +106,7 @@ struct InvestmentField {
         return fields
     }
 
-    static func starting(_ type: String, me: String, zone: TimeZone) -> InvestmentValue {
+    static func starting(_ type: String, me: String, info: InvestmentInfo) -> InvestmentValue {
         switch type {
         case "thesis": ["statement": "", "status": "pending", "owner": .text(me)]
         case "condition": ["text": "", "kind": "metric", "purpose": "refute", "owner": .text(me)]
@@ -114,10 +114,10 @@ struct InvestmentField {
         case "observation": ["kind": "actual", "confirmed": false]
         case "evidence": ["nature": "disclosed"]
         case "task": ["question": "", "owner": .text(me), "blocking": false, "state": "open"]
-        case "event": ["title": "", "status": "expected", "date": .text(InvestmentClock.day(InvestmentStore.today, in: zone))]
+        case "event": ["title": "", "status": "expected", "date": .text(InvestmentClock.day(InvestmentStore.today, in: info.zone))]
         case "promise": ["topic": "", "statement": "", "status": "open"]
         case "variance": ["cause": "information", "reason": "", "owner": .text(me)]
-        case "decision": ["kind": "diary", "action": "follow", "reason": "", "date": .text(InvestmentClock.day(InvestmentStore.today, in: zone))]
+        case "decision": ["kind": "diary", "action": .text(info.actions[0]), "reason": "", "date": .text(InvestmentClock.day(InvestmentStore.today, in: info.zone))]
         default: .object([:])
         }
     }
@@ -189,7 +189,7 @@ struct InvestmentFields: View {
         case .choice:
             Picker(field.label, selection: text(field.key)) {
                 if !required.contains(field.key) || type == "observation" && ["scope", "span"].contains(field.key) { Text("不填").tag("") }
-                ForEach(InvestmentSchema.choices(type, field.key), id: \.self) { Text(InvestmentLabel.value(field.key, $0, of: type)).tag($0) }
+                ForEach(field.key == "action" ? entry.project.info.actions : InvestmentSchema.choices(type, field.key), id: \.self) { Text(InvestmentLabel.value(field.key, $0, of: type)).tag($0) }
             }.secondaryPicker().labelsHidden().fixedSize().accessibilityLabel(field.label)
         case .date: InvestmentDateField(label: field.label, value: text(field.key), required: field.key == "date" && type == "event")
         case .flag:
@@ -410,7 +410,7 @@ struct InvestmentForm: View {
         guard draft == .null, let entry = store.entry(project) else { return }
         newID = InvestmentStore.newID(String(request.type.prefix(1)))
         base = request.record?.rev ?? 0
-        var value = request.record?.data ?? InvestmentField.starting(request.type, me: entry.me, zone: entry.project.info.zone)
+        var value = request.record?.data ?? InvestmentField.starting(request.type, me: entry.me, info: entry.project.info)
         // These belong to one version, not to the next.
         for key in ["reason", "signal"] where request.record != nil && request.type == "thesis" { value = value.setting(key, nil) }
         if request.type == "observation" { value = value.setting("correction", nil) }

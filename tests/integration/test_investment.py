@@ -89,7 +89,7 @@ class TeamProjects(Base, unittest.TestCase):
         guest, _ = self.join("guest")
         device = Session(self.space, self.space.call("redeem", self.lead("pair")["pairing"], {"label": "平板"})["token"])
         for session, reason in ((guest, "access_denied"), (device, "primary_only")):
-            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, analysis=False, review=False, excerpts=False, participants=False, tracking=False))
+            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, analysis=False, review=False, excerpts=False, competition=False, participants=False, tracking=False))
             self.reject(reason, session, "list")
         self.assertTrue(self.peer("capabilities")["investment"]["participants"])
         for session in (self.owner, self.peer):
@@ -152,6 +152,22 @@ class TeamProjects(Base, unittest.TestCase):
         self.reject("revision_conflict", self.lead, "members", id=project, rev=seq - 1, request=self.request(), members=[me])
         self.assertNotIn(guest, [item["member"] for item in self.lead("investment_members", id=project)["candidates"]])
         self.reject("personal_project", self.lead, "members", id=self.create(kind="security"))
+
+    def test_a_competition_project_can_be_shared_and_has_no_trades(self):
+        project = self.create(kind="competition", name="封装行业对手")
+        self.assertEqual(self.lead("investment_get", id=project)["project"]["kind"], "competition")
+        self.assertEqual(self.lead("investment_get", id=project)["records"], [])
+        self.team(project, (self.peer_id, "edit", []))
+        self.put(self.peer, "doc")
+        self.add(self.peer, project, source=dict(kind="doc", id="doc", rev=1))
+        self.assertEqual(self.peer("investment_get", id=project)["materials"][0]["model"], "none")
+        diary = dict(kind="diary", action="respond", reason="对手降价 8%", date="2026-11-01")
+        self.write(self.peer, project, ("decision", "d1", 0, diary))
+        for change in (dict(diary, action="buy"), dict(kind="resolution", conclusion="deferred", reason="暂缓")):
+            with self.assertRaises(Problem) as error:
+                self.write(self.lead, project, ("decision", "d2", 0, change))
+            self.assertEqual(error.exception.reason, "invalid_request")
+        self.reject("invalid_request", self.lead, "create", request=self.request(), kind="other", data={"name": "甲", "timezone": ZONE})
 
     def test_lead_leaves(self):
         project, personal = self.create(), self.create(kind="security")

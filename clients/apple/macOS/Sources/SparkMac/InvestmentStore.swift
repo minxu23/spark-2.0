@@ -44,7 +44,7 @@ final class InvestmentStore {
         /// The person's own opinion in the first round, as a draft or submitted.
         func opinion(in round: InvestmentRecord) -> InvestmentRecord? { project.firstOpinions(round.id).first { $0.author == me } }
         /// Others in the Team see this project as well.
-        var shared: Bool { remote?.team == true && project.info.enterprise }
+        var shared: Bool { remote?.team == true && project.info.collaborative }
         var defaultModel: InvestmentMaterial.Processing? { shared ? InvestmentMaterial.Processing.none : nil }
         func owns(_ material: InvestmentMaterial) -> Bool { material.owner == me }
         /// A service lets the owner take a material back even when the project is archived or has no lead.
@@ -59,6 +59,8 @@ final class InvestmentStore {
         let id: String
         let name: String
         var team = false
+        /// Older services refuse a project about rivals or an industry.
+        var competition = true
     }
 
     /// A text about to be frozen. It joins the project together with the records that refer to it.
@@ -131,7 +133,7 @@ final class InvestmentStore {
     var available: Bool { files != nil || !links.isEmpty }
     var hasLibrary: Bool { files != nil }
     var places: [Place] {
-        (files == nil ? [] : [Place(id: "", name: "本机资料库")]) + links.map { Place(id: $0.id, name: $0.label, team: $0.info.service == "team") }
+        (files == nil ? [] : [Place(id: "", name: "本机资料库")]) + links.map { Place(id: $0.id, name: $0.label, team: $0.info.service == "team", competition: $0.info.investment?.competition == true) }
     }
 
     struct Event: Identifiable {

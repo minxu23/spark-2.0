@@ -297,7 +297,7 @@ globalThis.createInvestmentReviews = page => {
 
   // Who sees a material. The lead and the person who put it in always do.
 
-  const limits = () => capable() && page.capabilities().service === "team" && project()?.info.kind === "enterprise";
+  const limits = () => capable() && page.capabilities().service === "team" && project()?.info.kind !== "security";
 
   function audience(viewers) {
     if (!limits()) return "";

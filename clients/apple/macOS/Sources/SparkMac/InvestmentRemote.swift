@@ -9,6 +9,8 @@ struct InvestmentCapability: Decodable, Sendable {
     /// Reviews, committee memos, who may see a material, and lessons across projects.
     var review: Bool?
     var excerpts: Bool?
+    /// Projects that study rivals or an industry.
+    var competition: Bool?
 }
 
 struct InvestmentParticipant: Decodable, Equatable, Identifiable, Sendable {

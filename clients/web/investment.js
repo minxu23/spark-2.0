@@ -11,7 +11,7 @@ globalThis.createInvestment = host => {
   const words = {
     status: { pending: "待验证", partial: "部分支持", supported: "获得支持", challenged: "受到挑战", refuted: "已证伪", retired: "不再适用" },
     eventStatus: { expected: "预计", confirmed: "已确认", postponed: "已推迟", cancelled: "已取消", occurred: "已发生" },
-    project: { security: "个人研究", enterprise: "投资建议" },
+    project: { security: "个人研究", competition: "竞争与行业分析", enterprise: "投资建议" },
     condition: { metric: "指标条件", count: "计数条件", manual: "人工条件" },
     observation: { actual: "实际", forecast: "预测", scenario: "情景" },
     decision: { diary: "研究日记", resolution: "决议", correction: "更正", outcome: "后来的结果" },
@@ -24,7 +24,8 @@ globalThis.createInvestment = host => {
     relation: { supports: "支持", opposes: "反驳", context: "背景" },
     state: { open: "未关闭", closed: "已关闭" },
     proposed: { pending: "待处理", accepted: "已接受", modified: "修改后接受", dismissed: "已驳回" },
-    action: { follow: "关注", buy: "买入", add: "加仓", reduce: "减仓", sell: "卖出", hold: "持有不动" },
+    action: { follow: "关注", buy: "买入", add: "加仓", reduce: "减仓", sell: "卖出", hold: "持有不动",
+      track: "继续跟踪", adjust: "调整判断", respond: "建议应对" },
     conclusion: { approved: "通过", conditional: "附条件通过", diligence: "补充尽调", deferred: "暂缓", rejected: "否决" },
     op: { lt: "低于", le: "不高于", gt: "高于", ge: "不低于" },
     period: { quarter: "季度", year: "年度", half: "半年", month: "月度" },
@@ -107,6 +108,11 @@ globalThis.createInvestment = host => {
       ["nextReview", "下次复核日", "date", "", draft => ["diary", "resolution"].includes(draft.kind)],
       ["external", "外部审批编号", "line", "", draft => draft.kind === "resolution"]]
   };
+  // The diary of a competition project says what to do next. The other actions are trades.
+  const responses = ["track", "adjust", "respond"];
+  const actions = () => Object.keys(words.action).filter(name => responses.includes(name) === (project.info.kind === "competition"));
+  // Due diligence ends in a resolution, the other listed topics in a diary. As on the Mac.
+  const usual = { "尽职调查": "enterprise", "竞争分析": "competition", "产业研究": "competition" };
   const forced = { task: { blocking: false }, observation: { confirmed: false } };
 
   let list = null, project = null, tab = "overview", past = null, error = "", loading = false, sending = false;
@@ -408,7 +414,7 @@ globalThis.createInvestment = host => {
     main.innerHTML = `<div class="inv-page">
       <div class="inv-top"><p class="muted">${esc([info.data.topic || word("project", info.kind), ...subjects].join(" · "))}</p>
         <div class="actions">${button("全部项目", "inv-list")}${isLead() && info.state === "active" ? button("编辑信息", "inv-info") : ""}
-          ${isLead() && canInvite() && info.kind === "enterprise" && !past ? button("参与人", "inv-members") : ""}
+          ${isLead() && canInvite() && info.kind !== "security" && !past ? button("参与人", "inv-members") : ""}
           ${button("修改历史", "inv-history", "")}${button("查看过去某天", "inv-past")}${button("导出", "inv-export")}
           ${isLead() ? button(info.state === "active" ? "归档" : "恢复", "inv-archive") : ""}</div></div>
       ${info.data.question ? `<p class="inv-question">${esc(info.data.question)}</p>` : ""}
@@ -646,7 +652,7 @@ globalThis.createInvestment = host => {
     if (kind === "period*") return periodControl(value);
     if (kind === "rule") return ruleControl(draft);
     const optional = kind.endsWith("?"), group = optional ? kind.slice(0, -1) : kind;
-    return wrap(select(name, [...(optional || !requiredChoices.has(group) ? [["", "不填"]] : []), ...Object.entries(words[group])], value));
+    return wrap(select(name, [...(optional || !requiredChoices.has(group) ? [["", "不填"]] : []), ...Object.entries(words[group]).filter(([id]) => group !== "action" || actions().includes(id))], value));
   }
 
   const select = (name, items, value) => `<select name="${name}" id="inv-${name}">${items.map(([id, title]) =>
@@ -833,8 +839,8 @@ globalThis.createInvestment = host => {
   const permissions = (model, exported, viewers) => `<fieldset><legend>授权</legend>
     <label>模型处理${select("model", Object.entries(words.model), model)}</label>
     <label class="inv-flag"><input type="checkbox" name="export"${exported ? " checked" : ""}><span>允许导出正文</span></label></fieldset>${reviews.audience(viewers)}`;
-  const defaultModel = info => host.capabilities().service === "team" && info.kind === "enterprise" ? "none" : "external";
-  const consent = info => info.kind === "enterprise" && host.capabilities().service === "team"
+  const defaultModel = info => host.capabilities().service === "team" && info.kind !== "security" ? "none" : "external";
+  const consent = info => info.kind !== "security" && host.capabilities().service === "team"
     ? (reviews.capable() ? "不限定时，" : "") + "项目的全部参与人都能看到这一版，以后加入的人也能看到。你离开团队后，材料仍会保留，由项目负责人撤回。私人批注不会带入。"
     : "只有你能看到这个项目。私人批注不会带入。";
 
@@ -851,6 +857,20 @@ globalThis.createInvestment = host => {
       { question: "现在的价格包含了什么预期？", evidence: "至少两种估值方法，列出关键假设", core: true },
       { question: "未来一年有哪些事会改变市场的看法？", evidence: "财报、产品和监管日程，记入日历", core: false },
       { question: "出现什么情况，就说明判断错了？", evidence: "可以观察的指标和阈值，写成项目里的条件", core: true }
+    ] },
+    { name: "竞争分析", aim: "对手靠什么取胜？我们该怎么应对？", questions: [
+      { question: "和谁竞争？客户还会拿什么来替代？", evidence: "客户采购时的比较名单，按产品和地区分别列出", core: true },
+      { question: "对手的目标客户是谁？靠什么打动他们？", evidence: "对手的产品页、报价和招标文件，客户访谈", core: true },
+      { question: "产品差在哪里？客户在意哪些差别？", evidence: "同一场景下的功能、性能和价格对照，注明测试日期", core: true },
+      { question: "对手怎样定价？成本比我们低在哪里？", evidence: "公开报价、毛利率、产能和供应来源，推算的部分单独标出", core: true },
+      { question: "份额在怎样变化？从谁那里来，到谁那里去？", evidence: "至少两个来源的份额数据，客户增减的例子", core: true },
+      { question: "对手的资金和人员投向哪里？", evidence: "资本开支、研发费用、招聘岗位、专利和收购公告", core: true },
+      { question: "对手的渠道和合作方有哪些？哪些是独家的？", evidence: "经销名单、合作公告和合同期限", core: false },
+      { question: "客户换供应商要付出什么代价？", evidence: "迁移时间、认证要求和违约条款，实际更换过的客户", core: false },
+      { question: "对手的弱点在哪里？能不能补上？", evidence: "客户投诉、退货、延期交付和人员流失的记录", core: false },
+      { question: "我们做出动作后，对手可能怎样回应？", evidence: "对手以往面对降价和新品时的做法", core: false },
+      { question: "哪些信号说明对手改变了方向？", evidence: "可以持续观察的指标和事件，写成项目里的条件", core: true },
+      { question: "什么情况下应该应对？有哪些选择？", evidence: "每种选择的投入、时间和风险，对照不应对的结果", core: true }
     ] },
     { name: "产业研究", aim: "这个产业的利润会流向哪里？哪些公司受益？", questions: [
       { question: "产业的边界在哪里？哪些产品和公司算在内？", evidence: "行业分类和产品定义，写明没有算进去的部分", core: true },
@@ -970,7 +990,7 @@ globalThis.createInvestment = host => {
       <label>研究类型<input name="topic" list="inv-topics" value="${esc(data.topic)}" maxlength="40" autocomplete="off" placeholder="从列表选择，或自己填写"></label>
       <datalist id="inv-topics">${topics.map(name => `<option value="${name}"></option>`).join("")}</datalist>
       ${existing ? "" : `<label>用途${select("kind", Object.entries(words.project), "security")}</label>
-        <small>个人研究写研究日记。投资建议比较几个方案，最后录入决议。${cloud ? "项目只有你能看到。" : "个人研究只有你能看到。投资建议可以再邀请参与人。团队所有者在界面里看不到你的项目，但能接触服务器磁盘。"}</small>`}
+        <small>个人研究写研究日记。竞争与行业分析的日记只写结论、依据和下一步，没有买入、卖出等动作。投资建议比较几个方案，最后录入决议。${cloud ? "项目只有你能看到。" : "个人研究只有你能看到。另外两种可以再邀请参与人。团队所有者在界面里看不到你的项目，但能接触服务器磁盘。"}</small>`}
       <label>名称<input name="name" value="${esc(data.name)}" required maxlength="120" autocomplete="off"></label>
       <label>研究问题<textarea name="question" rows="2" maxlength="1000">${esc(data.question)}</textarea></label>
       ${existing ? "" : '<div id="inv-picks"></div>'}
@@ -1018,10 +1038,9 @@ globalThis.createInvestment = host => {
         return `项目信息刚在别处改过，现在的名称是「${existing.data.name}」。再次保存会用你的内容覆盖它。`;
       });
     });
-    // As on the Mac: due diligence ends in a resolution, the other listed topics in a diary.
     if (!existing) field("topic").addEventListener("input", event => {
       const name = event.target.value.trim();
-      if (topics.includes(name)) field("kind").value = name === "尽职调查" ? "enterprise" : "security";
+      if (topics.includes(name)) field("kind").value = usual[name] ?? "security";
       const list = questionList(name, new Set());
       $("inv-picks").innerHTML = list && `<fieldset><legend>先查清哪些问题</legend><small>例如，整个项目要回答：${esc(templates.find(item => item.name === name).aim)}</small>${list}</fieldset>`;
     });
@@ -1220,7 +1239,7 @@ globalThis.createInvestment = host => {
     const diary = newID("d");
     const chosen = item.data.result === "ready" ? "met" : theses.find(thesis => thesis.data.conditions?.includes(condition.id))?.id ?? theses[0]?.id ?? "diary";
     const options = [...(item.data.result === "ready" ? [["met", "确认条件已满足"]] : []), ...theses.map(thesis => [thesis.id, "复核判断：" + thesis.data.statement]),
-      ...(project.info.kind === "security" ? [["diary", "只写一条研究日记"]] : [])];
+      ...(project.info.kind !== "enterprise" ? [["diary", "只写一条研究日记"]] : [])];
     if (!options.length) return notify("项目里还没有判断。请先新增一条判断，再处理提醒。", true);
     dialog("处理提醒", `<h3>${esc(condition.data.text)}</h3><p class="muted">${esc(ruleText(condition))}</p>${windowRows(item)}
       ${item.data.result === "unverified" ? '<p class="warning">有一期数据还没有确认。可以先到「指标」里补录，数据齐全后会自动重新计算。</p>' : ""}
@@ -1230,7 +1249,7 @@ globalThis.createInvestment = host => {
       const way = input("way"), reason = input("reason"), next = input("next");
       const dated = data => { const copy = { ...data }; if (next) copy.nextReview = next; else delete copy.nextReview; return copy; };
       const change = way === "met" ? { type: "condition", id: condition.id, base: conditionRev, data: { ...record("condition", condition.id).data, met: true, metReason: reason } }
-        : way === "diary" ? { type: "decision", id: diary, base: 0, data: dated({ kind: "diary", action: "follow", reason, date: project.today, signal: id }) }
+        : way === "diary" ? { type: "decision", id: diary, base: 0, data: dated({ kind: "diary", action: actions()[0], reason, date: project.today, signal: id }) }
           : { type: "thesis", id: way, base: bases.get(way).rev, data: dated({ ...bases.get(way).data, status: input("status"), reason, signal: id }) };
       perform(async () => { await send("write", { id: project.id, changes: [change] }); done("已保存。"); await refresh(); }, async problem => {
         if (problem.message !== "revision_conflict") return "";
@@ -1264,7 +1283,7 @@ globalThis.createInvestment = host => {
     if (!existing && !sources.length) return notify("没有可以添加的来源。请先在「管理来源」里订阅。", true);
     dialog(existing ? "修改关键词" : "跟踪来源", `${existing ? `<p>${esc(existing.name)}</p>` : `<label>私人订阅来源${select("source", sources.map(item => [item.id, item.name]), "")}</label>`}
       <label>关键词<textarea name="keywords" rows="3">${esc(existing?.keywords.join("\n"))}</textarea><small>每行一个，例如公司名和简称。留空则显示全部新条目。</small></label>
-      <p>已有的条目作为起点，不算新变化。检查频率沿用这个来源的设置。${project.info.kind === "enterprise" && canInvite() ? "其他参与人能看到它的新条目标题和链接。" : ""}</p>`, "保存", () => {
+      <p>已有的条目作为起点，不算新变化。检查频率沿用这个来源的设置。${project.info.kind !== "security" && canInvite() ? "其他参与人能看到它的新条目标题和链接。" : ""}</p>`, "保存", () => {
       const keywords = [...new Set(input("keywords").split("\n").map(item => item.trim()).filter(Boolean))];
       perform(async () => { await post("investment_track", { id: project.id, source: existing?.source ?? input("source"), keywords, enabled: true }); done("已保存。"); await refresh(); });
     });
@@ -1408,7 +1427,7 @@ globalThis.createInvestment = host => {
       "inv-new": () => {
         const [kind, about] = tail.split(":");
         const titles = { diary: "写研究日记", resolution: "录入决议", correction: "更正决策", outcome: "记录后来的结果" };
-        edit(head, null, kind ? { kind, ...(about ? { about } : {}), ...(kind === "diary" ? { action: "follow" } : kind === "resolution" ? { conclusion: "deferred" } : {}) } : {}, titles[kind] ?? "");
+        edit(head, null, kind ? { kind, ...(about ? { about } : {}), ...(kind === "diary" ? { action: actions()[0] } : kind === "resolution" ? { conclusion: "deferred" } : {}) } : {}, titles[kind] ?? "");
       },
       "inv-edit": () => { const [type, id] = split(value); if (type === "report") return notify("报告在 Mac 上修改。", true); type === "calculation" ? analysis.calculationForm(record(type, id)) : edit(type, record(type, id)); },
       "inv-delete": () => remove(value),
