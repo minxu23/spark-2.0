@@ -392,7 +392,7 @@ private struct InvestmentSnapshotSheet: View {
                         change(item, project)
                     }
                     ForEach(records.filter { $0.type == "observation" }) { item in
-                        Text(project.label(item) + "　" + (project.isLocked(item) ? InvestmentProject.withheld : InvestmentLabel.figure(item, metric: project.record("metric", item.text("metric")))))
+                        Text(project.label(item) + "　" + (project.isLocked(item) ? project.withheld(item) : InvestmentLabel.figure(item, metric: project.record("metric", item.text("metric")))))
                         change(item, project)
                     }
                     if records.isEmpty { Text("当时没有其他记录").foregroundStyle(Theme.muted) }
@@ -709,15 +709,21 @@ private struct InvestmentWithdrawForm: View {
         let excerpts = store.excerpts(entry.id, material).sorted { $0.key < $1.key }
         let evidence = project.current("evidence").filter { $0.text("material") == material.id }.count
         let reports = project.current("report").filter { $0.text("material") == material.id || $0.data?.strings("materials").contains(material.id) == true }.count
+        let derived = project.keptReports(from: material.id).count
         InvestmentFrame("撤回材料？", error: error) {
             Text(material.title).font(.headline)
-            Text("会删除项目里冻结的正文" + (reports > 0 ? "，\(reports) 份引用它的报告也不能再打开。" : "。"))
-            Text("引用的数值会保留，照常参与计算和导出，出处注明「原文已撤回」。其中 \(project.resting(on: material.id)) 个没有其他可打开的出处。")
-            if evidence > 0, entry.excerpts {
+            if entry.excerpts {
+                Text("会删除项目里冻结的正文" + (reports > 0 ? "，\(reports) 份引用它的报告也不能再打开。" : "。"))
+                Text("引用的数值会保留，照常参与计算和导出，出处注明「原文已撤回」。其中 \(project.resting(on: material.id)) 个没有其他可打开的出处。")
+            } else {
+                Text("会删除项目里冻结的正文，并锁定 \(evidence) 条证据和 \(reports) 份引用它的报告。这个服务还是旧版本，只以它为依据的数值不再参与计算。")
+            }
+            if evidence > 0 || derived > 0, entry.excerpts {
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle("保留引用过的段落", isOn: $keep)
                     Text("保留后仍可查看数值的上下文，不会发给模型。假设或条件写在别的段落时，请先把那一段也引用到这个数值上，再撤回。授权要求删除全部内容，或材料是误放的，请取消勾选。").font(.caption).foregroundStyle(Theme.muted)
                 }
+                if derived > 0 { Text("以前撤回的 \(derived) 份报告引用了它，还留有摘录。取消勾选会一并删除。").font(.caption).foregroundStyle(Theme.muted) }
                 if keep {
                     ForEach(excerpts, id: \.key) { item in
                         Text(InvestmentPassage.shown(item.value)).font(.callout).lineLimit(4).padding(.leading, 10)

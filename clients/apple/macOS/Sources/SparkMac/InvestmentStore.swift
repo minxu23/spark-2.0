@@ -552,14 +552,14 @@ final class InvestmentStore {
         }
         let item = entry(id)?.project.materials[material], digest = item?.digest
         let kept = keep ? item.map { excerpts(id, $0) } ?? [:] : [:]
-        try await update(id, material, signals: true) {
+        try await update(id, material, signals: true, clearing: !keep) {
             $0.withdrawn = max(1, Self.now)
             $0.excerpts = kept.isEmpty ? nil : kept
         }
         if let digest { texts[digest] = nil }
     }
 
-    private func update(_ id: String, _ material: String, signals: Bool = false,
+    private func update(_ id: String, _ material: String, signals: Bool = false, clearing: Bool = false,
                         _ edit: @escaping @Sendable (inout InvestmentMaterial) -> Void) async throws {
         try await change(id) { project, now, _ in
             guard !project.info.archived else { throw InvestmentProblem(409, "archived") }
@@ -567,12 +567,18 @@ final class InvestmentStore {
             edit(&item)
             item.seq = project.seq + 1
             var items = [InvestmentCommit.Item(material: item)]
+            let reports = clearing ? project.keptReports(from: material) : []
+            items += reports.map { report in
+                var report = report
+                (report.excerpts, report.seq) = (nil, project.seq + 1)
+                return .init(material: report)
+            }
             if signals {
                 var next = project
                 next.apply(InvestmentCommit(at: now, items: items))
                 items += next.refreshSignals(now: now).map { .init(record: $0) }
             }
-            return .init(items: items)
+            return .init(items: items, forgotten: Set(reports.map(\.id)))
         }
     }
 
@@ -773,6 +779,12 @@ extension InvestmentProject {
 
     /// Said in place of a figure that rests on a material this person may not see.
     static let withheld = "依据的材料你无权查看"
+
+    /// Services from before figures were kept also lock those of a withdrawn material.
+    func withheld(_ observation: InvestmentRecord) -> String {
+        let sources = evidence(for: "observation", observation.id).map { materials[$0.evidence.text("material")] }
+        return !sources.isEmpty && sources.allSatisfy { $0?.available == false } ? "依据的材料已撤回" : Self.withheld
+    }
 
     func isHidden(_ key: String, on day: String) -> Bool { mark.hidden[key].map { $0 > day } ?? false }
 

@@ -92,7 +92,7 @@ globalThis.createInvestmentReviews = page => {
       if (!evidence) return '<span class="muted">证据已删除</span>';
       const changed = changedSince(evidence), known = project().materials.some(item => item.id === evidence.data.material);
       // The passage of that moment, not the one the evidence points at now.
-      const link = page.readable(evidence.data.material) ? button(title(evidence.data.material), "inv-cited", `${id}|${evidence.rev}`, "inv-link") : `<span class="muted">${known ? "材料已撤回" : unseen}</span>`;
+      const link = page.readable(evidence.data.material) ? button(title(evidence.data.material), "inv-cited", `${id}|${evidence.rev}`, "inv-link") : `<span class="muted">${known ? `${esc(title(evidence.data.material))}（原文已撤回）` : unseen}</span>`;
       const materials = record("round", opinion.data.round)?.data.materials ?? [];
       return link + [changed, known && !opinion.data.to && materials.length && !materials.includes(evidence.data.material) && "不在本轮材料内"].filter(Boolean).map(text => ` <span class="muted">（${text}）</span>`).join("");
     });
@@ -236,7 +236,7 @@ globalThis.createInvestmentReviews = page => {
       if (point.material) places.push(point);
       const lines = places.map(({ material, position }) => {
         if (page.readable(material)) used.add(material);
-        return page.readable(material) ? `《${title(material)}》${page.positionText(position)}` : project().materials.some(entry => entry.id === material) ? "材料已撤回" : unseen;
+        return page.readable(material) ? `《${title(material)}》${page.positionText(position)}` : project().materials.some(entry => entry.id === material) ? `《${title(material)}》（原文已撤回）` : unseen;
       });
       return lines.length ? `\n　依据：${lines.join("；")}` : "";
     };

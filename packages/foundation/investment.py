@@ -800,7 +800,8 @@ def material_withdraw(c, me, data, now):
     if not data.get("confirm"):
         require(not item["withdrawn"], 404, "material_withdrawn")
         target = load(c, row)
-        return dict(confirmed=False, **affected(target, item["id"]),
+        derived = [key for key in kept_from(target, item["id"]) if target.allowed(key, me)]
+        return dict(confirmed=False, **affected(target, item["id"]), derived=len(derived),
                     excerpts=target.excerpts(item["id"], frozen(c, row["id"], item["digest"])))
 
     def work():
@@ -811,6 +812,9 @@ def material_withdraw(c, me, data, now):
         kept = target.excerpts(item["id"], frozen(c, row["id"], item["digest"])) if data.get("excerpts", True) else {}
         c.execute("UPDATE investment_materials SET withdrawn=?,excerpts=?,seq=? WHERE project=? AND id=?",
                   (now, rules.compact(kept) if kept else "", target.seq, row["id"], item["id"]))
+        if not data.get("excerpts", True):
+            for key in kept_from(target, item["id"]):
+                c.execute("UPDATE investment_materials SET excerpts='',seq=? WHERE project=? AND id=?", (target.seq, row["id"], key))
         target.materials[item["id"]] = dict(target.materials[item["id"]], withdrawn=now)
         if not c.execute("SELECT 1 FROM investment_materials WHERE project=? AND digest=? AND NOT withdrawn", (row["id"], item["digest"])).fetchone():
             c.execute("DELETE FROM investment_texts WHERE project=? AND digest=?", (row["id"], item["digest"]))
@@ -819,6 +823,11 @@ def material_withdraw(c, me, data, now):
         emit(c, me, "investment_material_withdraw", fingerprint(row["id"]), at=now)
         return dict(confirmed=True, id=row["id"], rev=target.seq, **result)
     return once(c, me, "material_withdraw", data, work)
+
+
+def kept_from(target, key):
+    """Withdrawn reports made from this material that still keep passages. Those can repeat its words."""
+    return [name for name, item in target.materials.items() if name != key and item.get("excerpts") and key in target.origins(name)]
 
 
 def affected(target, key):
