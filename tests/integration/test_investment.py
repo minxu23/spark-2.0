@@ -459,6 +459,18 @@ class Projects(Base):
                 if "record" in item and item["record"]["data"] and item["record"]["type"] != "signal":
                     rules.validate(item["record"]["type"], item["record"]["data"])
 
+    def test_a_locked_report_gives_no_passages(self):
+        project = self.create(kind="security")
+        for key in ("m1", "m2"):
+            self.add(self.lead, project, key, text=BODY + key, kind="manual", title=key)
+        self.write(self.lead, project, ("report", "r1", 0, dict(title="报告", material="m2", materials=["m1"], asOf="2026-11-01")),
+                   ("evidence", "e2", 0, dict(material="m2", position=dict(section="body", paragraph=1, start=0, end=3), nature="disclosed")))
+        self.lead("investment_material_withdraw", id=project, material="m1", request="w1", confirm=True, excerpts=False)
+        self.reject("material_withdrawn", self.lead, "material_read", id=project, material="m2")
+        self.assertEqual(self.lead("investment_material_withdraw", id=project, material="m2", request="w2")["excerpts"], {})
+        self.lead("investment_material_withdraw", id=project, material="m2", request="w3", confirm=True)
+        self.assertNotIn("上年同期", json.dumps(self.lead("investment_get", id=project), ensure_ascii=False))
+
     def test_excerpts_can_be_refused_and_follow_the_permissions(self):
         project = self.create(kind="security")
         for key, export in (("m1", True), ("m2", False)):

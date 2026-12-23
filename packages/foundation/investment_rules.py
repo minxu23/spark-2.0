@@ -525,8 +525,11 @@ class Project:
         return ("observation", observation["id"]) in self.veiled
 
     def excerpts(self, material, frozen):
-        """What current evidence quotes from a material, by evidence. The rest of the text is not kept."""
+        """What current evidence quotes from a material, by evidence. The rest of the text is not kept.
+        Nothing of a report that can no longer be opened because of what it was made from."""
         found, room = {}, MAX_PASSAGES
+        if not self.readable(material):
+            return found
         for item in self.current("evidence"):
             if item["data"]["material"] == material:
                 text = passage(frozen, item["data"]["position"])

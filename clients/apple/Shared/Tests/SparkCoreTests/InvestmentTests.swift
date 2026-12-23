@@ -275,7 +275,7 @@ struct InvestmentTests {
             let text = (sample["text"]?.array ?? []).map { String(repeating: $0.text("text"), count: $0["times"]?.integer ?? 1) }.joined()
             let found = InvestmentText(body: text).passage(sample["position"] ?? .null)
             let shown: InvestmentValue = found.map { [.int($0.unicodeScalars.count), .text(String($0.prefix(4))), .text(String($0.suffix(4)))] } ?? .null
-            #expect(shown == sample["passage"], Comment(rawValue: sample.text("name")))
+            #expect(shown == sample["passage"] ?? .null, Comment(rawValue: sample.text("name")))
         }
     }
 
