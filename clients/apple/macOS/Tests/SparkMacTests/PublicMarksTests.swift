@@ -105,12 +105,12 @@ struct PublicMarksTests {
 
     // Pictures
 
-    @Test func picturesStartUnselectedAndRetryIsIdentical() async throws {
+    @Test func picturesStartSelectedAndRetryIsIdentical() async throws {
         let stub = PublicStub(["publication_picture": [.json(Self.pixel), .status(415, "unsupported_picture"), .json(Self.pixel)],
                                "publication_publish": [.fail(.networkConnectionLost), .json(Self.receipt)]])
         let link = try link(stub)
         let composer = try await prepared(["b.png", "bad.png", "a.png"], stub, link)
-        #expect(composer.picked.isEmpty)
+        #expect(composer.chosen == [0, 2])
         #expect(try await stub.bodies("publication_picture").first == ["document": "d", "rev": 4, "name": "b.png"])
         composer.pick(2, true)
         composer.pick(1, true)
@@ -130,10 +130,26 @@ struct PublicMarksTests {
     @Test func atMostNinePictures() async throws {
         let stub = PublicStub(["publication_picture": [.json(Self.pixel)]])
         let composer = try await prepared((0..<11).map { "\($0).png" }, stub, try link(stub))
-        for index in 0..<11 { composer.pick(index, true) }
         #expect(composer.chosen == Array(0..<9) && !composer.canPick(9))
         composer.pick(0, false)
         #expect(composer.canPick(9))
+    }
+
+    @Test func chosenPicturesKeepTheirPlaceInTheText() async throws {
+        let stub = PublicStub(["publication_picture": [.json(Self.pixel)], "publication_publish": [.json(Self.receipt)]])
+        let link = try link(stub, extra: Self.extra + #","publicationLayout":true"#)
+        let composer = try await prepared((0..<11).map { "\($0).png" }, stub, link)
+        #expect(try await stub.bodies("publication_prepare").first?["placed"] as? Bool == true)
+        #expect(composer.chosen.count == 11)
+        composer.draft.text = "甲\n\n［图片 1］\n\n乙\n\n［图片 2］\n\n丙［图片 3］"
+        for index in 3..<11 { composer.pick(index, false) }
+        composer.pick(0, false)
+        composer.showPreview()
+        #expect(await composer.publish(on: link) == .published)
+        let body = try #require(try await stub.bodies("publication_publish").first)
+        #expect(body["text"] as? String == "甲\n\n乙\n\n［图片 1］\n\n丙［图片 2］")
+        #expect(body["pictures"] as? [String] == ["1.png", "2.png"])
+        #expect(PublicPlaces.parts("甲［图片 1］乙［图片 7］", count: 2) == [.text("甲"), .picture("1"), .text("乙［图片 7］")])
     }
 
     @Test func lostPreviewCanBeLoadedAgain() async throws {

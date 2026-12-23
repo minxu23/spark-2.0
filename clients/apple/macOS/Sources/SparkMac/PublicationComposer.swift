@@ -19,7 +19,9 @@ final class PublicationComposer {
     /// Set for a highlight or note opened from the reader, which is always an annotation.
     private(set) var isMark = false
     enum PictureState { case loading, ready(PublicPicture), refused, failed }
-    static let pictureLimit = 9
+    private(set) var pictureLimit = 9
+    /// Whether the text marks where its pictures belong.
+    private(set) var placed = false
     /// Pictures offered with the copy. Positions identify them, because names may differ only in their encoding.
     private(set) var offered: [PublicationCopy.Attachment] = []
     private(set) var pictureStates: [Int: PictureState] = [:]
@@ -58,6 +60,7 @@ final class PublicationComposer {
         publishing = false
         message = nil
         isMark = false
+        placed = false
         dropPictures()
     }
 
@@ -74,7 +77,7 @@ final class PublicationComposer {
 
     func canPick(_ index: Int) -> Bool {
         guard step == .editing, draft.source != nil, case .ready = pictureStates[index] else { return false }
-        return picked.contains(index) || picked.count < Self.pictureLimit
+        return picked.contains(index) || picked.count < pictureLimit
     }
 
     func pick(_ index: Int, _ on: Bool) {
@@ -101,6 +104,8 @@ final class PublicationComposer {
                 catch {}
                 guard stamp == generation, draft.source == source else { return }
                 pictureStates[index] = state
+                // Pictures belong to the article, so they are published unless the author takes them out.
+                if case .ready = state, picked.count < pictureLimit { picked.insert(index) }
             }
             loading = nil
         }
@@ -126,7 +131,10 @@ final class PublicationComposer {
     }
 
     func showPreview() {
-        guard step == .editing, let value = draft.preview(pictures: chosen.map { offered[$0].name }) else { return }
+        guard step == .editing, !isLoadingPictures else { return }
+        var shown = draft
+        if placed { shown.text = PublicPlaces.renumbered(draft.text, chosen: chosen) }
+        guard let value = shown.preview(pictures: chosen.map { offered[$0].name }) else { return }
         preview = value
         message = nil
         step = .preview
@@ -150,9 +158,11 @@ final class PublicationComposer {
 
     func prepare(_ id: String, on link: ServiceLink) async throws {
         let stamp = generation
-        let copy = try await link.api.preparePublication(id: id)
+        let copy = try await link.api.preparePublication(id: id, placed: link.info.canPlacePictures)
         guard stamp == generation, step == .choosing else { return }
         self.copy = copy
+        placed = link.info.canPlacePictures
+        pictureLimit = placed ? ServiceAttachments.maximumCount : 9
         draft = PublicationDraft(kind: .clip, title: copy.title, text: copy.text, url: copy.url,
                                  source: PublicationSource(id: id, rev: copy.rev))
         choices = nil

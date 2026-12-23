@@ -379,7 +379,7 @@ private struct PublicationServiceHistory: View {
                 }
                 .font(.callout)
                 .foregroundStyle(Theme.muted)
-                PostText(text: item.text)
+                PostText(text: item.text, pictures: readyPictures(of: item)) { if item.pictures > 0 { shelf.load(item, on: link) } }
                 if let url = item.link { Link("查看原文 ↗", destination: url).help(url.absoluteString) }
                 if item.pictures > 0 { pictures(of: item) }
                 if item.isLegacy && !history.isWithdrawn(item) {
@@ -414,13 +414,15 @@ private struct PublicationServiceHistory: View {
         }
     }
 
+    private func readyPictures(of item: PublicationRecord) -> [PublicPicture] {
+        if case .ready(let pictures) = shelf.states[item.id] { pictures } else { [] }
+    }
+
     @ViewBuilder private func pictures(of item: PublicationRecord) -> some View {
         switch shelf.states[item.id] {
         case .loading: ProgressView("正在读取图片…").controlSize(.small)
-        case .ready(let pictures):
-            ForEach(pictures.indices, id: \.self) { index in
-                PublicPictureView(picture: pictures[index], label: "公开图片 \(index + 1)")
-            }
+        // Shown together with the text.
+        case .ready: EmptyView()
         case .failed:
             HStack {
                 Text("图片读取失败。").foregroundStyle(Theme.muted)
@@ -656,17 +658,20 @@ private struct PublicationServiceHistory: View {
 /// A long post starts folded, so that one article does not push every other post off the page.
 private struct PostText: View {
     let text: String
+    let pictures: [PublicPicture]
+    let opened: () -> Void
     @State private var open = false
     private static let limit = 600
 
     var body: some View {
-        if text.utf8.count <= Self.limit || text.count <= Self.limit {
-            LongText(text: text)
+        // Asking for the pictures opens the article, because they stand between its paragraphs.
+        if text.utf8.count <= Self.limit || text.count <= Self.limit || open || !pictures.isEmpty && !PublicPlaces.numbers(in: text).isEmpty {
+            PublicPostBody(text: text, pictures: pictures, label: "公开图片")
+            if open { Button("收起") { open = false }.buttonStyle(.link) }
         } else {
-            if open { LongText(text: text) } else {
-                Text(verbatim: String(text.prefix(Self.limit / 2)) + "…").textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            }
-            Button(open ? "收起" : "展开全文") { open.toggle() }.buttonStyle(.link)
+            Text(verbatim: String(text.prefix(Self.limit / 2)) + "…").textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            ForEach(pictures.indices, id: \.self) { PublicPictureView(picture: pictures[$0], label: "公开图片 \($0 + 1)") }
+            Button("展开全文") { open = true; opened() }.buttonStyle(.link)
         }
     }
 }

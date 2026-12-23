@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from packages.foundation import assets
 from packages.foundation.workspace import Problem, Workspace
 from servers.service import Handler, Session
 
@@ -97,14 +98,14 @@ class AttachmentIntegrity:
         self.assertEqual(self.owner("read", id="doc")["attachments"], [valid])
 
     def test_attachment_limits_and_replacement(self):
-        chunk = b"x" * (4 * 1024 * 1024 // 32)
+        chunk = b"x" * (assets.MAX_BYTES // 32)
         at_limit = [attachment(f"{index:02}.bin", chunk) for index in range(32)]
         self.write("first", attachments=at_limit)
         too_many = [attachment(f"{index:02}.bin") for index in range(33)]
         self.expect_problem(400, "invalid_request", self.write, "bad", base=1, attachments=too_many)
         too_large = [*at_limit[:-1], attachment("31.bin", chunk + b"x")]
         self.expect_problem(413, "attachment_limit", self.write, "bad", base=1, attachments=too_large)
-        one_large = [attachment("photo.jpg", b"x" * 5_800_000)]
+        one_large = [attachment("photo.jpg", b"x" * (assets.MAX_BYTES + 1))]
         self.expect_problem(413, "attachment_limit", self.write, "bad", base=1, attachments=one_large)
         self.assertEqual(self.owner("read", id="doc")["rev"], 1)
         self.write("keep", base=1)

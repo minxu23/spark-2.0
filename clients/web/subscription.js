@@ -1182,7 +1182,10 @@ async function verifyReview(build = false, background = false) {
 }
 
 function stopReading() {
-  if (reading) clearTimeout(reading.timer);
+  if (reading) {
+    clearTimeout(reading.timer);
+    for (const url of reading.pictures?.values() ?? []) URL.revokeObjectURL(url);
+  }
   reading = null;
 }
 
@@ -1487,6 +1490,7 @@ async function loadReader(reader) {
     reader.savedParagraph = reader.paragraph;
     reader.marks = response.marks;
     renderReader(reader);
+    void loadReaderPictures(reader);
     if (reader.resume?.message) {
       notify(reader.resume.message);
       $("dialog").querySelector("[data-dialog-feedback]").innerHTML += ` ${button("查看", "inv-open", reader.resume.project)}`;
@@ -1523,6 +1527,39 @@ function openReader(kind, control, citation = null, resume = null) {
   loadReader(reader);
 }
 
+// Marks and quotes keep the stored text. Only the display replaces a reference by its picture.
+const attachmentPicture = /!\[[^\]\n]*\]\(<attachments\/([^<>\n]+)>\)/g;
+function readerText(reader, text) {
+  return text.split(attachmentPicture).map((part, position) => {
+    if (position % 2 === 0) return esc(part);
+    let name = part;
+    try { name = decodeURIComponent(part); } catch { /* Not an encoded name. */ }
+    const url = reader.pictures?.get(name);
+    return url ? `<img src="${esc(url)}" alt="${esc(name)}">` : `［图片：${esc(name)}］`;
+  }).join("");
+}
+
+const pictureTypes = [[/\.jpe?g$/i, "image/jpeg"], [/\.png$/i, "image/png"], [/\.webp$/i, "image/webp"], [/\.gif$/i, "image/gif"]];
+const pictureAddress = (type, data) => URL.createObjectURL(new Blob([Uint8Array.from(atob(data), char => char.charCodeAt(0))], { type }));
+
+// The reading reply has no attachments, so an article with pictures is read once more.
+async function loadReaderPictures(reader) {
+  if (reader.kind !== "doc" || reader.pictures || !/!\[[^\]\n]*\]\(<attachments\//.test(reader.data?.body ?? "")) return;
+  const found = reader.pictures = new Map();
+  try {
+    const doc = await post("read", { id: reader.id });
+    if (reading !== reader || doc.rev !== reader.data?.rev || !Array.isArray(doc.attachments)) return;
+    for (const { name, data } of doc.attachments) {
+      const type = pictureTypes.find(([ending]) => ending.test(name))?.[1];
+      if (type && typeof data === "string") found.set(name, pictureAddress(type, data));
+    }
+  } catch { return; } // The text stays readable without them.
+  for (const paragraph of $("dialog").querySelectorAll("[data-paragraph]")) {
+    const text = reader.sections[reader.section][paragraph.dataset.paragraph];
+    if (text !== undefined) paragraph.querySelector(".reader-text").innerHTML = readerText(reader, text);
+  }
+}
+
 function renderReader(reader, focusAction) {
   const { data, kind, section, sections, marks, paragraph, editing } = reader;
   const video = data.video;
@@ -1539,7 +1576,7 @@ function renderReader(reader, focusAction) {
     const draft = reader.draft.edits.get(markKey(section, index));
     const editingHere = editing === index;
     return `<div class="reader-paragraph" id="reader-p-${index}" data-paragraph="${index}">
-      <p class="reader-text${mark ? " underlined" : ""}">${esc(text)}</p>
+      <p class="reader-text${mark ? " underlined" : ""}">${readerText(reader, text)}</p>
       ${mark?.note && !editingHere ? `<p class="reader-note">${esc(mark.note)}</p>` : ""}
       <div class="public-beside" data-beside="${index}"></div>
       <details class="paragraph-menu" name="paragraph-actions"${editingHere || draft || focusAction?.[1] === index ? " open" : ""}>
@@ -1800,6 +1837,35 @@ function clearPictures() {
   pictures.clear();
 }
 
+// Number 1 stands for the first published picture.
+const pictureMarker = /［图片 (\d{1,3})］/g;
+const placesPictures = () => capabilities?.publicationPictures === true && capabilities.publicationLayout === true;
+const pictureLimit = () => placesPictures() ? 32 : 9;
+
+// Numbers the chosen pictures again and removes the places of the others.
+function renumberPictures(text, chosen) {
+  return text.replace(pictureMarker, (_, number) => {
+    const position = chosen.indexOf(Number(number) - 1);
+    return position < 0 ? "" : `［图片 ${position + 1}］`;
+  }).replace(/\n{3,}/g, "\n\n").trim();
+}
+
+// Pictures without a place in the text follow it.
+function publicBody(text, urls, label) {
+  const used = new Set();
+  const image = index => `<img src="${esc(urls[index])}" alt="${esc(label)} ${index + 1}">`;
+  // split() keeps the number of every marker at the odd positions.
+  const content = text.split(pictureMarker).map((part, position) => {
+    if (position % 2 === 0) return esc(part);
+    const index = Number(part) - 1;
+    if (!urls[index]) return `［图片 ${esc(part)}］`;
+    used.add(index);
+    return image(index);
+  }).join("");
+  const rest = urls.map((_, index) => index).filter(index => !used.has(index));
+  return `<div class="public-text">${content}</div>${rest.length ? `<div class="public-pictures">${rest.map(image).join("")}</div>` : ""}`;
+}
+
 function dropComposer() {
   for (const url of composer?.previews?.values() ?? []) if (url) URL.revokeObjectURL(url);
   composer = null;
@@ -1808,7 +1874,7 @@ function dropComposer() {
 async function readPicture(request) {
   const { type, data } = await post("publication_picture", request);
   if (!["image/jpeg", "image/png", "image/webp"].includes(type) || typeof data !== "string") throw new APIError(502, "图片格式不匹配");
-  return URL.createObjectURL(new Blob([Uint8Array.from(atob(data), char => char.charCodeAt(0))], { type }));
+  return pictureAddress(type, data);
 }
 
 function clearPublic() {
@@ -1909,15 +1975,14 @@ function renderPublications() {
   const cards = page?.items.map(item => {
     const legacy = item.seq < 0;
     const label = publicationNames[item.legacyKind] ?? (item.kind === "clip" ? "剪藏" : "批注");
-    const text = `<p class="public-text">${esc(item.text)}</p>`;
+    const shown = pictures.get(item.id) ?? [];
+    const text = publicBody(item.text, shown, "公开图片");
     return `<article class="panel public-card"><h3>${esc(item.title)}</h3>
       <p class="muted">${esc(label)} · ${esc(item.nickname)} · ${esc(date(item.created))}${item.withdrawn ? ` · 已撤回 ${esc(date(item.withdrawn))}` : ""}${
         item.hidden ? " · 已被管理员下架" : ""}${legacy ? " · Spark 1.0 历史快照，仅本人可见" : ""}</p>
       ${externalLink(item.url, "查看原文（新标签页）")}
-      ${pictures.has(item.id) ? `<div class="public-pictures">${pictures.get(item.id).map((url, index) =>
-        `<img src="${esc(url)}" alt="公开图片 ${index + 1}">`).join("")}</div>` :
-        item.pictures > 0 ? `<div class="actions">${button(`查看 ${Number(item.pictures)} 张图片`, "square-pictures", item.id)}</div>` : ""}
-      ${item.text.length > 400 ? `<details><summary>${esc(item.text.slice(0, 160))}…</summary>${text}</details>` : text}
+      ${!pictures.has(item.id) && item.pictures > 0 ? `<div class="actions">${button(`查看 ${Number(item.pictures)} 张图片`, "square-pictures", item.id)}</div>` : ""}
+      ${item.text.length > 400 ? `<details${shown.length ? " open" : ""}><summary>${esc(item.text.slice(0, 160))}…</summary>${text}</details>` : text}
       <div class="actions">${mine && !legacy && !item.withdrawn ? button("撤回", "square-withdraw", item.id) : ""}
       ${!mine && canAdminister() ? button(page.hidden ? "恢复显示" : "下架", "square-hide", item.id) : ""}</div></article>`;
   }).join("");
@@ -2012,14 +2077,15 @@ function chooseClip(query = "") {
 
 function prepareClip(id) {
   return run(async () => {
+    const placed = placesPictures();
     let draft;
     try {
-      draft = await post("publication_prepare", { id });
+      draft = await post("publication_prepare", { id, ...(placed ? { placed } : {}) });
     } catch (error) {
       if (!Object.hasOwn(prepareErrors, error.message)) throw error;
       return notify(prepareErrors[error.message], true);
     }
-    compose({ kind: "clip", title: draft.title, text: draft.text, url: draft.url, source: { id, rev: draft.rev },
+    compose({ kind: "clip", placed, title: draft.title, text: draft.text, url: draft.url, source: { id, rev: draft.rev },
       notes: draft.notes, images: draft.images, localPaths: draft.localPaths,
       available: capabilities.publicationPictures === true && Array.isArray(draft.pictures) ? draft.pictures : [] });
   });
@@ -2141,6 +2207,8 @@ async function loadPreviews(draft) {
     }
     if (composer !== draft) return url && URL.revokeObjectURL(url);
     draft.previews.set(name, url || null);
+    // Pictures belong to the article, so they are published unless the author takes them out.
+    if (url && draft.picked.size < pictureLimit()) draft.picked.add(name);
     showPreviews();
   }
 }
@@ -2150,6 +2218,7 @@ function showPreviews() {
     const { name } = composer.available[label.dataset.picture];
     const url = composer.previews.get(name);
     label.querySelector("input").disabled = !url;
+    label.querySelector("input").checked = composer.picked.has(name);
     label.querySelector("span").textContent = url === null ? `${name}（无法处理，不能公开）` : url ? name : `${name}（正在处理）`;
     if (url) {
       const image = label.querySelector("img");
@@ -2159,6 +2228,11 @@ function showPreviews() {
   }
 }
 
+// The text as it will be published.
+function finalText() {
+  if (!composer.placed) return composer.text;
+  return renumberPictures(composer.text, composer.available.flatMap(({ name }, index) => composer.picked.has(name) ? [index] : []));
+}
 const picked = () => composer.available.map(({ name }) => name).filter(name => composer.picked.has(name));
 
 function compose(fields) {
@@ -2169,15 +2243,15 @@ function compose(fields) {
   if (composer.attempted) return previewPublication();
   const { kind, source, notes, images, localPaths, available, anchor } = composer;
   publicForm(kind === "clip" ? "推荐剪藏到广场" : "公开一条内容", "compose-form", `
-    ${source ? `<p>已去掉 ${notes} 处私人批注或划线标记，正文里的 ${images} 处图片引用也已去掉。请通读正文，确认没有其他私人内容。</p>` : ""}
+    ${source ? `<p>已去掉 ${notes} 处私人批注或划线标记，${composer.placed ? "「［图片 1］」这样的标记是图片的位置，公开后显示为图片。" : `正文里的 ${images} 处图片引用也已去掉。`}请通读正文，确认没有其他私人内容。</p>` : ""}
     ${localPaths ? '<p class="error">正文里有像本机文件路径的文字，请检查后再公开。</p>' : ""}
     <label>标题<input name="title" maxlength="256" required></label>
     <label>公开昵称<input name="nickname" maxlength="64" required></label>
     <label>原文链接（可不填）<input name="url" type="url" placeholder="https://" maxlength="2048"></label>
     <label>正文<textarea name="text" rows="10" required></textarea></label>
     ${anchor ? "<p>其他成员读到同一篇文章时，这条内容也会显示在这一段旁边。</p>" : ""}
-    ${available.length ? `<fieldset class="public-pick"><legend>随正文公开的图片（默认不公开，最多 9 张）</legend>
-      <p class="muted">拍摄地点、设备等附带信息会去掉。画面里的人脸、文字和地点不会处理，请逐张确认。</p>
+    ${available.length ? `<fieldset class="public-pick"><legend>随正文公开的图片（不想公开的取消勾选，最多 ${pictureLimit()} 张）</legend>
+      <p class="muted">拍摄地点、设备等附带信息会去掉。画面里的人脸、文字和地点不会处理，请看一遍。</p>
       ${available.map(({ name }, index) => `<label data-picture="${index}"><input type="checkbox" name="picture" value="${index}" disabled${
         composer.picked.has(name) ? " checked" : ""}><img alt="" hidden><span></span></label>`).join("")}</fieldset>` : ""}
     <label class="automation-choice"><input type="checkbox" name="rights" required> 我有权公开这些内容</label>`, "预览");
@@ -2190,9 +2264,9 @@ function compose(fields) {
     form.addEventListener("change", event => {
       if (!composer || event.target.name !== "picture") return;
       const { name } = composer.available[event.target.value];
-      if (event.target.checked && composer.picked.size >= 9) {
+      if (event.target.checked && composer.picked.size >= pictureLimit()) {
         event.target.checked = false;
-        return notify("最多公开 9 张图片。", true);
+        return notify(`最多公开 ${pictureLimit()} 张图片。`, true);
       }
       composer.picked[event.target.checked ? "add" : "delete"](name);
     });
@@ -2204,6 +2278,9 @@ function compose(fields) {
     for (const key of keys) composer[key] = form.querySelector(`[name="${key}"]`).value;
     if (!form.querySelector("[name=rights]").checked) return notify("请先确认有权公开这些内容。", true);
     if (keys.some(key => key !== "url" && !composer[key].trim())) return notify("请填写标题、公开昵称和正文。", true);
+    if (composer.available.some(({ name }) => !composer.previews.has(name) || composer.previews.get(name) === "")) {
+      return notify("图片还在处理，请稍候再预览。", true);
+    }
     const limit = composer.kind === "clip" ? 300000 : 50000;
     if ([...composer.text].length > limit) return notify(`正文最多 ${limit / 10000} 万字。`, true);
     if (composer.url.trim() && !composer.url.trim().startsWith("https://")) return notify("原文链接需要以 https:// 开头，也可以留空。", true);
@@ -2212,16 +2289,14 @@ function compose(fields) {
 }
 
 function previewPublication() {
-  const { kind, title, text, url, attempted, anchor, previews } = composer;
+  const { kind, title, url, attempted, anchor, previews } = composer;
   const names = picked();
   modal("确认公开内容", `<div data-public><dl class="execution-facts">
     <div><dt>受众</dt><dd>这台 Cloud 的所有成员</dd></div><div><dt>署名</dt><dd>${esc(composer.nickname)}</dd></div>
     <div><dt>类型</dt><dd>${kind === "clip" ? "剪藏" : "批注"}，${names.length ? `含下面 ${names.length} 张图片，不含其他附件` : "不含图片和附件"}</dd></div>
     ${anchor ? "<div><dt>位置</dt><dd>广场，以及同一篇文章的这一段旁边</dd></div>" : ""}
     ${url.trim() ? `<div><dt>原文</dt><dd>${esc(url.trim())}</dd></div>` : ""}</dl>
-    <h3>${esc(title)}</h3><pre tabindex="0">${esc(text)}</pre>
-    ${names.length ? `<div class="public-pictures">${names.map((name, index) =>
-      `<img src="${esc(previews.get(name))}" alt="将公开的图片 ${index + 1}">`).join("")}</div>` : ""}
+    <h3>${esc(title)}</h3>${publicBody(finalText(), names.map(name => previews.get(name)), "将公开的图片")}
     ${attempted ? '<p class="error">上次发布没有收到结果。再次确认会按原内容核对，不会重复发布。</p>' : ""}</div>`,
     button("稍后处理", "close") + (attempted ? "" : button("返回编辑", "compose-edit")) + button("确认公开", "compose-publish", "", "primary"));
 }
@@ -2229,7 +2304,8 @@ function previewPublication() {
 function publish() {
   if (!composer) return;
   const draft = composer;
-  const { request, kind, title, text, source, anchor } = draft;
+  const { request, kind, title, source, anchor } = draft;
+  const text = finalText();
   const names = picked();
   const url = draft.url.trim();
   return run(async () => {

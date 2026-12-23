@@ -6,6 +6,10 @@ import unicodedata
 
 from .workspace import require, string
 
+# All attachments of one revision. Encoded, they still fit in one request together with a long text.
+MAX_BYTES = 10 * 1024 * 1024
+MAX_ENCODED = (MAX_BYTES + 2) // 3 * 4
+
 
 def validated_rows(doc, items):
     require(type(items) is list and len(items) <= 32)
@@ -23,13 +27,13 @@ def validated_rows(doc, items):
         seen.add(key)
         require(type(item["sha256"]) is str)
         # Report an oversized file as such, before the length check inside string().
-        require(type(item["data"]) is not str or len(item["data"]) <= 5_592_408, 413, "attachment_limit")
+        require(type(item["data"]) is not str or len(item["data"]) <= MAX_ENCODED, 413, "attachment_limit")
         try:
-            raw = base64.b64decode(string(item, "data", 6_000_000), validate=True)
+            raw = base64.b64decode(string(item, "data", MAX_ENCODED), validate=True)
         except (binascii.Error, ValueError):
             require(False)
         total += len(raw)
-        require(total <= 4 * 1024 * 1024, 413, "attachment_limit")
+        require(total <= MAX_BYTES, 413, "attachment_limit")
         digest = hashlib.sha256(raw).hexdigest()
         require(item["sha256"] == digest, 400, "checksum_mismatch")
         rows.append((doc, name, raw, digest))

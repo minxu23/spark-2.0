@@ -78,6 +78,8 @@ struct ServicePanel: View {
     }
     @State private var draft = ""
     @State private var detailDraftSession: UUID?
+    @State private var chosenFiles = Set<URL>()
+    @State private var readsDetail = false
     @State private var editKey = ""
     @State private var editRequest = ""
 
@@ -282,6 +284,15 @@ struct ServicePanel: View {
     }
 
     @ViewBuilder private func sharing(_ state: ArticleShare) -> some View {
+        if state.sent == nil, state.generation != nil, let library = workspace.local {
+            ArticleSendBar(article:state.article,library:library,files:files(state.article).filter { chosenFiles.contains($0.url) })
+                .id(state.edition)
+            if workspace.services.isEmpty {
+                ArticleFileChoice(files:files(state.article),chosen:$chosenFiles,limit:nil)
+            }
+            Divider()
+            Text("存到 Spark Cloud 或 Team").font(.headline).accessibilityAddTraits(.isHeader)
+        }
         if workspace.services.isEmpty || !issued.isEmpty || !recoveryCredential.isEmpty {
             ScrollView {
                 VStack(alignment:.leading,spacing:14) {
@@ -305,6 +316,7 @@ struct ServicePanel: View {
             }
             if let link = current, link.info.role != "guest" { audiencePicker(state,link) }
             ServiceSendPreview(plan:ServiceSync.Outgoing(state.article),pictures:pictures(state.article),
+                               files:files(state.article),chosenFiles:$chosenFiles,
                                sentBefore:sentBefore(state.article),link:current,compact:compact,
                                backTitle:"取消",back:{ dismiss() },send:sendShared)
                 .id("\(current?.id ?? "")-\(state.edition)")
@@ -374,6 +386,10 @@ struct ServicePanel: View {
         workspace.local.map { ArticlePicture.shown(in:article,library:$0) } ?? []
     }
 
+    private func files(_ article: Article) -> [ArticleFile] {
+        workspace.local.map { ArticleFile.attached(to:article,library:$0) } ?? []
+    }
+
     private func sentBefore(_ article: Article) -> Bool {
         guard let library = workspace.local, let link = current else { return false }
         return ServiceSync(link:link,library:library,book:workspace.receipts).hasSent(article.id)
@@ -383,7 +399,7 @@ struct ServicePanel: View {
                             attachments: ServiceAttachments, replacing: Bool) {
         run {
             guard let library = workspace.local, let state = articleShare, state.generation == library.generation,
-                  ServiceSync.Outgoing(state.article) == plan, current?.searchSource == link.searchSource else { return }
+                  ServiceSync.Outgoing(state.article).matches(plan), current?.searchSource == link.searchSource else { return }
             do {
                 let revision = try await ServiceSync(link:link,library:library,book:workspace.receipts)
                     .send(plan,attachments:attachments,replacingAttachments:replacing)
@@ -761,7 +777,18 @@ struct ServicePanel: View {
                         }
                     }.disabled(hit.isEdited(draft))
                 }
-                TextEditor(text:$draft)
+                if hit.doc.attachments?.isEmpty == false {
+                    Picker("正文",selection:$readsDetail) {
+                        Text("编辑").tag(false)
+                        Text("带图阅读").tag(true)
+                    }.secondaryPicker().pickerStyle(.segmented).fixedSize()
+                        .accessibilityIdentifier("service.detail.reading")
+                }
+                if readsDetail, hit.doc.attachments?.isEmpty == false {
+                    ScrollView { StoredText(document:hit.doc).frame(maxWidth:640,alignment:.leading).frame(maxWidth:.infinity) }
+                } else {
+                    TextEditor(text:$draft)
+                }
                 if !hit.link.info.paired {
                     controlRow {
                         TextField(hit.link.info.service == "team" ? "成员编号，留空共享给整个团队" : "成员编号",text:$recipient)
@@ -783,8 +810,8 @@ struct ServicePanel: View {
                         .font(.callout).foregroundStyle(Theme.muted)
                 }
                 ScrollView {
-                    Text(verbatim:hit.doc.body ?? "")
-                        .font(.body).lineSpacing(4).textSelection(.enabled)
+                    StoredText(document:hit.doc)
+                        .font(.body).lineSpacing(4)
                         .frame(maxWidth:640, alignment:.leading)
                         .padding(.vertical, 8)
                         .frame(maxWidth:.infinity)
@@ -793,6 +820,7 @@ struct ServicePanel: View {
         } else if let article = publishing {
             destination
             ServiceSendPreview(plan:ServiceSync.Outgoing(article),pictures:pictures(article),
+                               files:files(article),chosenFiles:$chosenFiles,
                                sentBefore:sentBefore(article),link:current,compact:compact,back:{ publishing = nil }) {
                 plan,link,attachments,replacing in
                 sendPreview(plan,link,attachments:attachments,replacing:replacing)
@@ -1905,6 +1933,8 @@ extension ServiceLink {
 private struct ServiceSendPreview: View {
     let plan: ServiceSync.Outgoing
     let pictures: [ArticlePicture]
+    let files: [ArticleFile]
+    @Binding var chosenFiles: Set<URL>
     let sentBefore: Bool
     let link: ServiceLink?
     let compact: Bool
@@ -1921,9 +1951,17 @@ private struct ServiceSendPreview: View {
     @State private var preparing: Task<Void,Never>?
 
     private var wanted: [ArticlePicture] { pictures.filter { !removed.contains($0.url) } }
+    private var limit: Int { link?.info.attachmentLimit ?? ServiceAttachments.formerBytes }
+    /// Files that are too large for the service stay available for AirDrop and other apps.
+    private var added: [URL] { files.filter { chosenFiles.contains($0.url) && $0.bytes <= limit }.map(\.url) + extras }
+    private var delivery: ServiceSync.Outgoing {
+        var plan = plan
+        plan.placed = ArticlePicture.placed(plan.body,pictures:pictures,names:parcel?.names ?? [:])
+        return plan
+    }
     private var attachments: ServiceAttachments { parcel?.photos.attachments ?? .empty }
     private var converted: Int { parcel?.photos.converted ?? 0 }
-    private var isReady: Bool { preparing == nil && selectionError == nil && (parcel != nil || wanted.isEmpty && extras.isEmpty) }
+    private var isReady: Bool { preparing == nil && selectionError == nil && (parcel != nil || wanted.isEmpty && added.isEmpty) }
 
     var body: some View {
         VStack(alignment:.leading, spacing:10) {
@@ -1931,6 +1969,7 @@ private struct ServiceSendPreview: View {
         }
         .onAppear { prepare() }
         .onChange(of:pictures) { prepare() }
+        .onChange(of:chosenFiles) { prepare() }
         .onDisappear { preparing?.cancel() }
     }
 
@@ -1939,14 +1978,14 @@ private struct ServiceSendPreview: View {
         preparing?.cancel()
         preparing = nil
         selectionError = nil
-        let wanted = self.wanted, extras = self.extras, converts = convertsPhotos
+        let wanted = self.wanted, extras = added, converts = convertsPhotos, limit = self.limit
         guard !wanted.isEmpty || !extras.isEmpty else {
             parcel = nil
             return
         }
         preparing = Task {
             let work = Task.detached(priority:.userInitiated) {
-                try ArticleParcel.pack(wanted,adding:extras,converts:converts)
+                try ArticleParcel.pack(wanted,adding:extras,converts:converts,limit:limit)
             }
             let result = await withTaskCancellationHandler { await work.result } onCancel: { work.cancel() }
             guard !Task.isCancelled else { return }
@@ -1970,16 +2009,21 @@ private struct ServiceSendPreview: View {
                 extraFiles
                 Divider()
                 Text(verbatim:plan.title).font(.headline)
-                LongText(text:plan.body,lazy:true)
+                let images = Dictionary(uniqueKeysWithValues:(parcel?.names ?? [:]).compactMap { url,name in
+                    removed.contains(url) ? nil : parcel?.thumbnails[url].map { (name,$0) }
+                })
+                PlacedText(parts:AttachmentText.parts(delivery.delivery,names:Set(images.keys)),lazy:true) { name in
+                    if let image = images[name] { PlacedPicture(image:image.image,label:name) }
+                }
             }.frame(maxWidth:.infinity,alignment:.leading)
         }
         let actions = compact ? AnyLayout(VStackLayout(alignment:.trailing, spacing:8)) : AnyLayout(HStackLayout(spacing:8))
         actions {
             Button(backTitle,action:back)
             if let link {
-                Button("确认发送至 " + link.label) { send(plan,link,attachments,replacing) }
+                Button("确认发送至 " + link.label) { send(delivery,link,attachments,replacing) }
                     .buttonStyle(.borderedProminent)
-                    .disabled(link.info.role == "guest" || plan.body.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || !isReady)
+                    .disabled(link.info.role == "guest" || !isReady || delivery.delivery.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                     .publicSceneIdentifier("service.send.confirm", label: "确认发送")
             }
         }
@@ -2019,7 +2063,7 @@ private struct ServiceSendPreview: View {
     private func thumbnail(_ picture: ArticlePicture, _ image: ArticleParcel.Thumbnail?, index: Int) -> some View {
         Group {
             if let image {
-                Image(decorative:image.image,scale:2).resizable().scaledToFill()
+                Image(decorative:image.image,scale:8).resizable().scaledToFill()
             } else {
                 Image(systemName:"photo")
             }
@@ -2042,6 +2086,7 @@ private struct ServiceSendPreview: View {
     }
 
     @ViewBuilder private var extraFiles: some View {
+        ArticleFileChoice(files:files,chosen:$chosenFiles,limit:limit)
         ForEach(extras,id:\.self) { file in
             HStack {
                 Label { Text(verbatim:file.lastPathComponent).lineLimit(1).truncationMode(.middle) } icon: { Image(systemName:"paperclip") }
@@ -2049,7 +2094,7 @@ private struct ServiceSendPreview: View {
                     .accessibilityLabel("移除 " + file.lastPathComponent)
             }
         }
-        Button("添加其他文件…") { picking = true }
+        Button("添加其他文件…") { picking = true }.buttonStyle(.link)
             .fileImporter(isPresented:$picking,allowedContentTypes:[.item],allowsMultipleSelection:true) { result in
                 switch result {
                 case .success(let files):

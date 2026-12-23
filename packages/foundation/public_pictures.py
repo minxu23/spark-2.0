@@ -10,7 +10,7 @@ import zlib
 
 from .workspace import Problem, require
 
-LIMIT = 9
+LIMIT = 32
 PNG = b"\x89PNG\r\n\x1a\n"
 PNG_CHUNKS = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"iCCP", b"cICP",
               b"sBIT", b"bKGD", b"pHYs", b"acTL", b"fcTL", b"fdAT"}

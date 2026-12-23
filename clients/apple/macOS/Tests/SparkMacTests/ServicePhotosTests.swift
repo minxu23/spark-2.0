@@ -27,7 +27,7 @@ struct ServicePhotosTests {
 
     @Test func oversizedPhotosShareTheLimitAndSmallOnesKeepTheirBytes() throws {
         let root = try WorkflowTests().root()
-        let large = try ["a.jpg", "b.jpg"].map { try picture($0, .jpeg, 2000, 1500, noise: true, in: root) }
+        let large = try ["a.jpg", "b.jpg"].map { try picture($0, .jpeg, 3000, 2250, noise: true, in: root) }
         let small = try picture("c.jpg", .jpeg, 60, 40, in: root)
         #expect(throws: ServiceAttachments.Rejection.capacity) { try ServiceAttachments(selected: large) }
         let result = try ServicePhotos.prepare(large + [small])

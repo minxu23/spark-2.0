@@ -95,3 +95,21 @@ struct PublicPictureView: View {
         }
     }
 }
+
+/// Public text with its pictures in place. Pictures without a place follow the text.
+struct PublicPostBody: View {
+    let text: String
+    let pictures: [PublicPicture]
+    let label: String
+
+    var body: some View {
+        let parts = PublicPlaces.parts(text, count: pictures.count)
+        let rest = pictures.indices.filter { !parts.contains(.picture(String($0 + 1))) }
+        PlacedText(parts: parts) { key in
+            if let number = Int(key) { PublicPictureView(picture: pictures[number - 1], label: label + " \(number)") }
+        }
+        ForEach(rest, id: \.self) { index in
+            PublicPictureView(picture: pictures[index], label: label + " \(index + 1)")
+        }
+    }
+}

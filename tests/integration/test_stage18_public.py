@@ -406,6 +406,22 @@ class Stage18(unittest.TestCase):
         return self.call("put", token, id=key, base=base, title="文章", body=body, request=secrets.token_hex(8),
                          attachments=attachments)
 
+    def test_pictures_keep_their_place_when_asked(self):
+        body = ("甲\n\n![一](attachments/b%20b.png)\n\n乙 ![[a.png|二]] 丙\n\n![三][r] <img alt=x src='x/c.png'>\n\n![一](<b b.png> \"题\")\n\n"
+                "[![内](d.png)](https://a.example) ![缺](none.png) ［图片 9］ `![码](a.png)`\n\n[r]: a.png\n\n## 读后感\n![私](e.png)")
+        names = ["a.png", "b b.png", "c.png", "d.png", "e.png"]
+        copy = public_text.prepare("题", body, names)
+        self.assertEqual(copy["order"], [1, 0, 2, 3])
+        self.assertEqual(copy["text"], "甲\n\n［图片 1］\n\n乙 ［图片 2］ 丙\n\n［图片 2］ ［图片 3］\n\n［图片 1］\n\n"
+                         "[［图片 4］](https://a.example)  〔图片 9〕 `![码](a.png)`")
+        self.assertNotIn("［图片 1］", public_text.prepare("题", body)["text"])
+        self.attach({"z.png": png(), "b.png": png(), "a.png": png()})
+        placed = self.call("publication_prepare", id="doc", placed=True)
+        self.assertEqual([row["name"] for row in placed["pictures"]], ["z.png", "b.png", "a.png"])
+        self.assertEqual(placed["text"], "正文\n\n［图片 1］\n\n［图片 2］\n\n［图片 3］")
+        self.assertNotIn("［图片", self.call("publication_prepare", id="doc")["text"])
+        self.reject(400, "invalid_request", "publication_prepare", id="doc", placed=1)
+
     def test_chosen_pictures_are_published_without_metadata(self):
         photo = jpeg(turned=6)
         self.attach({"家门口.jpg": photo, "b.png": png(), "c.pdf": b"%PDF-1.4 private"})
@@ -465,7 +481,7 @@ class Stage18(unittest.TestCase):
                                     (["broken.jpg"], 415, "unsupported_picture"),
                                     (["a.png", "a.png"], 400, "invalid_request"),
                                     ("a.png", 400, "invalid_request"),
-                                    ([str(n) for n in range(10)], 400, "invalid_request")):
+                                    ([str(n) for n in range(public_pictures.LIMIT + 1)], 400, "invalid_request")):
             with self.subTest(names=names):
                 self.reject(code, reason, "publication_publish", request="q", source=source, pictures=names, **base)
         self.reject(400, "invalid_request", "publication_publish", request="q", pictures=["a.png"], **base)

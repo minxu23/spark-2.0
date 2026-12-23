@@ -367,10 +367,11 @@ class Workspace:
             require(can_manage_sources, 403, "access_denied")
             return investment.call(c, op, user, data, now, self.mode)
         if op == "capabilities":
-            from . import tasks
+            from . import assets, tasks
             available = state == "active"
             return dict(version=1, publicationHistory=can_publish, publicSources=can_publish,
                         publicMarks=can_publish, publicationPictures=can_publish,
+                        publicationLayout=can_publish, attachmentBytes=assets.MAX_BYTES,
                         publicManage=can_publish and role == "owner", accountSelfService=eligible, **info,
                         continuity=continuity.capabilities(available, self.mode, role),
                         investment=investment.capabilities(can_manage_sources, self.mode),

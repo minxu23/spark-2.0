@@ -33,6 +33,12 @@ import Foundation
         let id: String
         let title: String
         let body: String
+        /// The text with its pictures pointing to the attachments of this sending.
+        var placed: String? = nil
+        var delivery: String { placed ?? body }
+
+        /// The same article, wherever its pictures were placed.
+        func matches(_ other: Outgoing) -> Bool { id == other.id && title == other.title && body == other.body }
 
         init(_ article: Article) {
             id = article.id
@@ -239,7 +245,7 @@ import Foundation
         let last = book[fileKey]
         let bundle = plan.attachments.bundle(beside:path)
         let attachmentText = bundle.map { plan.attachments.markdown(for:$0) } ?? ""
-        let text = try header(plan) + plan.body + attachmentText
+        let text = try header(plan) + plan.attachments.placing(plan.body,in:bundle) + attachmentText
         let textHash = LibraryWriter.hash(text)
         guard text.utf8.count <= LocalLibrary.perFile else { throw ServiceConnection.Failure(code:413) }
         let sameText = previous.map { LibraryWriter.hash($0) == textHash } ?? false
@@ -312,7 +318,7 @@ import Foundation
 
     func send(_ plan: Outgoing, attachments: ServiceAttachments = .empty,
               replacingAttachments: Bool = false) async throws -> ServiceConnection.Revision {
-        guard !plan.body.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, !plan.body.contains("\0"),
+        guard !plan.delivery.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, !plan.delivery.contains("\0"),
               !plan.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
             throw LibraryWriter.Failure("发送需要标题和正文。")
         }
@@ -323,7 +329,7 @@ import Foundation
         let expectedAttachments = attachments.items.isEmpty
             ? receipt?.attachmentFingerprint ?? ServiceAttachments.empty.fingerprint
             : attachments.fingerprint
-        var fields = [plan.title,plan.body]
+        var fields = [plan.title,plan.delivery]
         if !attachments.items.isEmpty { fields.append(attachments.fingerprint) }
         let content = digest(fields)
         if receipt?.content == content {
@@ -350,7 +356,7 @@ import Foundation
             // At base + 1 the put can only replay its original request or fail the revision check.
         }
         let request = digest([key,String(base),content])
-        let revision = try await link.api.save(id:key,base:base,title:plan.title,body:plan.body,
+        let revision = try await link.api.save(id:key,base:base,title:plan.title,body:plan.delivery,
                                                request:request,attachments:attachments)
         guard revision.id == key, revision.rev > base, revision.rev - base == 1 else {
             throw ServiceConnection.Failure(code:409)
@@ -366,7 +372,7 @@ import Foundation
     private func verifySend(_ plan: Outgoing, attachmentFingerprint: String, id: String, revision: Int) async throws {
         let actual = try await link.api.read(id)
         guard actual.owner == link.info.member, actual.rev == revision,
-              actual.body?.utf8.elementsEqual(plan.body.utf8) == true, actual.title.utf8.elementsEqual(plan.title.utf8),
+              actual.body?.utf8.elementsEqual(plan.delivery.utf8) == true, actual.title.utf8.elementsEqual(plan.title.utf8),
               let wire = actual.attachments
         else { throw ServiceConnection.Failure(code:409) }
         let returned = try ServiceAttachments(received:wire)
