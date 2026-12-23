@@ -34,8 +34,8 @@ struct ShelfView: View {
         .background {
             Color.clear.ignoresSafeArea().onGeometryChange(for: Bool.self) { $0.size.height > $0.size.width } action: {
                 upright = $0
-                // Turned on its side, all three columns fit again.
-                if !upright { columns = .automatic }
+                // The system's own choice hides the overview on its side, and the list as well when upright.
+                columns = upright ? .doubleColumn : .all
             }
         }
         .onChange(of: place.base) {
