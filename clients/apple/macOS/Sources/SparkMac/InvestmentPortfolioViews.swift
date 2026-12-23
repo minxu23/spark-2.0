@@ -231,7 +231,7 @@ struct InvestmentPortfolioPage: View {
     private func percent(_ value: Decimal) -> String { value.formatted(Self.plain.precision(.fractionLength(1))) + "%" }
 }
 
-private struct InvestmentHoldingForm: View {
+struct InvestmentHoldingForm: View {
     let store: InvestmentStore
     @State var holding: InvestmentHolding
     @State private var error = ""
@@ -286,7 +286,7 @@ private struct InvestmentHoldingForm: View {
     }
 }
 
-private struct InvestmentPortfolioForm: View {
+struct InvestmentPortfolioForm: View {
     let store: InvestmentStore
     @State private var base: String
     @State private var rates: [String: String]

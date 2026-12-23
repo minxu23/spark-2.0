@@ -3952,10 +3952,10 @@ test("Web 和 Mac 使用同一份 Markdown 解析代码", () => {
 
 test("研究项目：界面不用证券投资的说法", () => {
   const fs = require("node:fs"), path = require("node:path");
-  // The holdings file keeps its name, and shares are still understood when a pasted list names them.
+  // The holdings file keeps its name, shares are still understood when a pasted list names them, and so is the old name of a topic.
   const words = /证券|投资|持仓|买入|卖出|加仓|减仓|仓位|估值|投委会|尽调|投后|股权|每股|股数|行情|盈亏|内部收益率/;
   for (const name of ["investment.js", "investment-analysis.js", "investment-reviews.js"]) {
-    const lines = fs.readFileSync(path.join(__dirname, name), "utf8").split("\n").filter(line => words.test(line));
+    const lines = fs.readFileSync(path.join(__dirname, name), "utf8").split("\n").filter(line => words.test(line) && !line.includes("topicName = "));
     assert.deepEqual(lines, [], name);
   }
 });

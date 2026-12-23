@@ -65,7 +65,7 @@ enum InvestmentLabel {
 
     /// What the project studies, or how it is kept when nobody said.
     static func topic(_ info: InvestmentInfo) -> String {
-        info.data["topic"]?.string ?? value("kind", info.kind)
+        info.data["topic"]?.string.map(InvestmentQuestions.current) ?? value("kind", info.kind)
     }
 
     static func value(_ field: String, _ value: String) -> String { values[field]?[value] ?? value }

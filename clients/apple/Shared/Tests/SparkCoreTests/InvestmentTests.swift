@@ -39,6 +39,8 @@ struct InvestmentTests {
     @Test func bundledQuestionsMatchContract() throws {
         let contract = try InvestmentQuestions.decode(Data(contentsOf: Self.folder.appendingPathComponent("questions.json")))
         #expect(!contract.isEmpty && InvestmentQuestions.topics == contract)
+        // Projects saved before the rename keep their template.
+        #expect(InvestmentQuestions.topic("投资策略")?.name == "策略研究" && InvestmentQuestions.current("政策研究") == "政策研究")
         for topic in contract {
             // One write takes 20 changes, so a whole list must fit.
             #expect(topic.questions.count <= 20 && Set(topic.questions.map(\.question)).count == topic.questions.count)

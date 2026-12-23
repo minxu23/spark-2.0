@@ -530,6 +530,7 @@ struct InvestmentInfoForm: View {
             guard data == .null else { return }
             let zone = TimeZone.current.identifier
             data = entry?.project.info.data ?? ["name": "", "timezone": .text(zone.contains("/") ? zone : "UTC")]
+            if let topic = data["topic"]?.string { data = data.setting("topic", .text(InvestmentQuestions.current(topic))) }
             kind = entry?.project.info.kind ?? kind
             base = entry?.project.info.seq ?? 0
             if entry == nil, !store.places.contains(where: { $0.id == place }) { place = store.places.first?.id ?? "" }

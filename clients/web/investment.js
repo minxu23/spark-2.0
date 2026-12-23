@@ -412,7 +412,7 @@ globalThis.createInvestment = host => {
     const subjects = (info.data.subjects ?? []).map(item => [item.name, item.code].filter(Boolean).join(" "));
     const body = { overview: renderOverview, judgement: renderJudgement, metrics: renderMetrics, review: reviews.renderReviews, calendar: renderCalendar, reports: renderReports }[tab]();
     main.innerHTML = `<div class="inv-page">
-      <div class="inv-top"><p class="muted">${esc([info.data.topic || word("project", info.kind), ...subjects].join(" · "))}</p>
+      <div class="inv-top"><p class="muted">${esc([topicName(info.data.topic) || word("project", info.kind), ...subjects].join(" · "))}</p>
         <div class="actions">${button("全部项目", "inv-list")}${isLead() && info.state === "active" ? button("编辑信息", "inv-info") : ""}
           ${isLead() && canInvite() && info.kind !== "security" && !past ? button("参与人", "inv-members") : ""}
           ${button("修改历史", "inv-history", "")}${button("查看过去某天", "inv-past")}${button("导出", "inv-export")}
@@ -433,7 +433,7 @@ globalThis.createInvestment = host => {
     if (loading) return '<p class="empty muted" role="status">正在读取研究项目…</p>';
     if (error) return `<div class="empty"><p role="status">${esc(error)}</p><div class="actions">${button("重试", "inv-list")}</div></div>`;
     const row = item => `<div class="row"><div class="title"><h3>${esc(item.data.name)}</h3>
-      <small>${esc([item.data.topic || word("project", item.kind), word("access", item.access), item.readonly ? "缺少负责人" : ""].filter(Boolean).join(" · "))}</small></div>
+      <small>${esc([topicName(item.data.topic) || word("project", item.kind), word("access", item.access), item.readonly ? "缺少负责人" : ""].filter(Boolean).join(" · "))}</small></div>
       ${button("打开", "inv-open", item.id)}</div>`;
     const active = (list ?? []).filter(item => item.state === "active"), archived = (list ?? []).filter(item => item.state === "archived");
     return `<div class="actions inv-create">${button("新建研究项目", "inv-create", "", "primary")}${host.capabilities().investment.analysis ? button("批量新建", "inv-batch") : ""}${reviews.capable() && list?.length ? button("跨项目复盘", "inv-lessons") : ""}</div>
@@ -941,6 +941,8 @@ globalThis.createInvestment = host => {
   ];
   // Offered when a project is made. Any other name can be typed.
   const topics = templates.map(item => item.name);
+  /** The name shown now for one that a project may have been saved with. */
+  const topicName = name => name === "投资策略" ? "策略研究" : name;
 
   /** Questions of one topic to tick. The ones the project already has cannot be added again. */
   function questionList(name, existing) {
@@ -964,7 +966,7 @@ globalThis.createInvestment = host => {
   const coreQuestions = name => templates.find(item => item.name === name).questions.filter(item => item.core).map(asked);
 
   function addQuestions() {
-    const existing = new Set(current("task").map(item => item.data.question)), own = project.info.data.topic;
+    const existing = new Set(current("task").map(item => item.data.question)), own = topicName(project.info.data.topic);
     const first = topics.includes(own) ? own : topics[0];
     // Made once for each choice, so sending again after a lost answer adds nothing twice.
     let ready = null;
@@ -987,7 +989,7 @@ globalThis.createInvestment = host => {
     const data = existing?.data ?? { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai" }, subject = data.subjects?.[0] ?? {};
     const cloud = host.capabilities().service === "cloud", settings = existing && project.analysis;
     dialog(existing ? "编辑项目信息" : "新建研究项目", `
-      <label>研究类型<input name="topic" list="inv-topics" value="${esc(data.topic)}" maxlength="40" autocomplete="off" placeholder="从列表选择，或自己填写"></label>
+      <label>研究类型<input name="topic" list="inv-topics" value="${esc(topicName(data.topic))}" maxlength="40" autocomplete="off" placeholder="从列表选择，或自己填写"></label>
       <datalist id="inv-topics">${topics.map(name => `<option value="${name}"></option>`).join("")}</datalist>
       ${existing ? "" : `<label>用途${select("kind", Object.entries(words.project), "security")}</label>
         <small>个人研究写研究日记。竞争与行业分析的日记写结论、依据和下一步。方案建议比较几个方案，最后录入决议。${cloud ? "项目只有你能看到。" : "个人研究只有你能看到。另外两种可以再邀请参与人。团队所有者在界面里看不到你的项目，但能接触服务器磁盘。"}</small>`}

@@ -22,7 +22,10 @@ public enum InvestmentQuestions {
 
     public static let topics: [Topic] = (try? decode(Data(source.utf8))) ?? []
 
-    public static func topic(_ name: String) -> Topic? { topics.first { $0.name == name } }
+    public static func topic(_ name: String) -> Topic? { topics.first { $0.name == current(name) } }
+
+    /// The name shown now for one that a project may have been saved with.
+    public static func current(_ name: String) -> String { name == "投资策略" ? "策略研究" : name }
 
     public static func decode(_ data: Data) throws -> [Topic] { try JSONDecoder().decode(Table.self, from: data).topics }
 
