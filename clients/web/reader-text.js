@@ -8,7 +8,7 @@ globalThis.createReaderText = () => {
     hei: ["苹方（黑体）", '-apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif'],
     kai: ["楷体", '"LXGW WenKai", "霞鹜文楷", "Kaiti SC", STKaiti, KaiTi, serif']
   };
-  // The ranges and defaults of the Mac reader, except the font: the Web starts with PingFang.
+  // The ranges and defaults of the Mac reader, except that the Web starts with PingFang and shows both languages.
   const ranges = { size: [14, 32, 1, 19], line: [1.35, 2.5, .01, 1.88], width: [480, 920, 2, 666] };
   const choices = {
     body: [Object.entries(fonts).map(([key, [name]]) => [key, name]), "hei"],
