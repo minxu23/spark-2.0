@@ -43,9 +43,10 @@ import SparkCore
 
     init(client: ReadingClient, token: String, info: Capabilities, service: ServiceMode, expires: Int, notes: URL? = nil,
          earlier: ReadingStore? = nil, send: @escaping SparkTransport.Send = SparkTransport.send) {
-        identity = .init(service: service.rawValue, workspace: info.workspace, member: info.member)
+        let identity = ReadingStore.Identity(service: service.rawValue, workspace: info.workspace, member: info.member)
+        self.identity = identity
         // The same person who paired again goes on with what may not have reached the file yet.
-        store = earlier.flatMap { [identity] in $0.identity == identity ? $0 : nil } ?? ReadingStore(folder: notes, identity: identity)
+        store = earlier.flatMap { $0.identity == identity ? $0 : nil } ?? ReadingStore(folder: notes, identity: identity)
         writer = WritingClient(route: client.route, token: token, send: send)
         self.client = client
         self.token = token
