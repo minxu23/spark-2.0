@@ -7,19 +7,22 @@ struct MineView: View {
     @Environment(MobileSession.self) private var session
     @State private var adding = false
     @State private var leaving = false
+    @State private var erasing = false
+    /// Made on request, because it asks the service for the titles.
+    @State private var export: String?
 
     var body: some View {
         NavigationStack {
             Form {
                 if let notice = session.notice {
-                    Section { Text(simplified: notice) }.listRowBackground(Color(.soft))
+                    Section { Text(simplified: notice) }.listRowBackground(Color.tone(.soft))
                 }
                 if connection.expiresSoon() {
                     Section {
-                        Text("这台设备的授权将在 \(expiry)到期。请在到期前重新配对。").foregroundStyle(Color(.warm))
+                        Text("这台设备的授权将在 \(expiry)到期。请在到期前重新配对。").foregroundStyle(Color.tone(.warm))
                         Button("重新配对") { adding = true }
                     }
-                    .listRowBackground(Color(.soft))
+                    .listRowBackground(Color.tone(.soft))
                 }
                 Section("已连接的服务") {
                     LabeledContent("服务", value: connection.service.title)
@@ -28,42 +31,66 @@ struct MineView: View {
                     LabeledContent("身份", value: connection.info.parsedRole?.title ?? connection.info.role)
                     LabeledContent("授权到期", value: expiry)
                 }
-                .listRowBackground(Color(.soft))
+                .listRowBackground(Color.tone(.soft))
                 if connection.hasTasks {
                     Section { NavigationLink { TasksView(connection: connection) } label: { Label("任务中心", image: "Tasks") } }
-                        .listRowBackground(Color(.soft))
+                        .listRowBackground(Color.tone(.soft))
                 }
+                Section { NavigationLink("阅读与外观") { StyleView(sample: true) } }.listRowBackground(Color.tone(.soft))
+                Section {
+                    if let problem = connection.store.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
+                    LabeledContent("有笔记的文章", value: "\(connection.store.noted) 篇")
+                    if let export {
+                        ShareLink("导出笔记", item: export, preview: SharePreview("Spark 笔记"))
+                    } else {
+                        Button("导出笔记") { Task { export = await connection.exportNotes() } }.disabled(connection.store.noted == 0)
+                    }
+                    Button("删除这台设备上的笔记和进度", role: .destructive) { erasing = true }
+                        .disabled(connection.store.isEmpty && connection.store.problem == nil)
+                } header: {
+                    Text("笔记与进度")
+                } footer: {
+                    Text("划线、笔记、星标、已读和读到的位置只存在这台设备上，还不会同步。断开连接后仍会保留，重新连接同一个账号就能看到。")
+                }
+                .listRowBackground(Color.tone(.soft))
                 if let expiry = Installation.expiry {
                     Section {
                         LabeledContent("这个版本可用到", value: expiry.formatted(date: .long, time: .shortened))
                     } footer: {
                         Text("到期前接上 Mac 重新安装，直接覆盖，不要先删除 App。")
                     }
-                    .listRowBackground(Color(.soft))
+                    .listRowBackground(Color.tone(.soft))
                 }
                 Section {
                     Toggle("在这台设备上保持连接", isOn: Binding(get: { session.remembers }, set: session.setRemember))
-                        .tint(Color(.control))
+                        .tint(Color.tone(.control))
                 } footer: {
-                    Text("打开后，凭据存入这台设备的钥匙串，不会同步到 iCloud。文章不会保存在手机上。")
+                    Text("打开后，凭据存入这台设备的钥匙串，不会同步到 iCloud。文章不会保存在手机上，只有你自己文章里划线的那几句会存下来。")
                 }
-                .listRowBackground(Color(.soft))
+                .listRowBackground(Color.tone(.soft))
                 Section {
                     Button("连接其他服务") { adding = true }
                     Button("断开连接", role: .destructive) { leaving = true }
                 } footer: {
-                    Text("这个版本只能阅读。版本 \(version)")
+                    Text("这个版本不会改动服务上的资料。版本 \(version)")
                 }
-                .listRowBackground(Color(.soft))
+                .listRowBackground(Color.tone(.soft))
+                Section { NavigationLink("开源许可") { LicensesView() } }.listRowBackground(Color.tone(.soft))
             }
             .scrollContentBackground(.hidden)
-            .background(Color(.paper))
+            .background(Color.tone(.paper))
             .navigationTitle("我的")
             .confirmationDialog("断开 \(connection.service.title)？", isPresented: $leaving, titleVisibility: .visible) {
                 Button("断开连接", role: .destructive) { Task { await session.disconnect() } }
             } message: {
                 Text("服务会解除这台设备的授权。再次使用时需要重新配对，服务上的资料不受影响。")
             }
+            .confirmationDialog("删除这台设备上的笔记和进度？", isPresented: $erasing, titleVisibility: .visible) {
+                Button("删除 \(connection.store.noted) 篇的笔记和全部进度", role: .destructive) { connection.store.erase(); export = nil }
+            } message: {
+                Text("删除后不能恢复。需要的话，先导出笔记。服务上的资料不受影响。")
+            }
+            .onChange(of: connection.store.stamp) { export = nil }
         }
         .sheet(isPresented: $adding) { AddServiceView().environment(session) }
     }
@@ -84,5 +111,20 @@ private extension ServiceRole {
         case .member: "成员"
         case .guest: "访客"
         }
+    }
+}
+
+/// The formulas are drawn by KaTeX, whose license asks to be shown.
+private struct LicensesView: View {
+    @State private var text = ""
+
+    var body: some View {
+        ScrollView { Text(verbatim: text).font(.footnote).foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading).padding(21) }
+            .background(Color.tone(.paper))
+            .navigationTitle("开源许可").navigationBarTitleDisplayMode(.inline)
+            .task {
+                let all = Bundle.main.url(forResource: "LICENSES", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+                text = all.range(of: "\nKaTeX").map { String(all[$0.lowerBound...].dropFirst()) } ?? all
+            }
     }
 }

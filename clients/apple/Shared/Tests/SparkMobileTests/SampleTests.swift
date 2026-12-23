@@ -23,7 +23,7 @@ import Testing
         struct Block: Decodable, Equatable {
             let paragraph: Int, kind: String
             var text: String?, level: Int?, marker: String?, depth: Int?, blocks: [Block]?
-            var header: [String]?, rows: [[String]]?, alt: String?, source: String?
+            var header: [String]?, rows: [[String]]?, alt: String?, source: String?, label: String?
 
             init(_ block: ArticleBlock) {
                 paragraph = block.paragraph
@@ -36,6 +36,8 @@ import Testing
                 case .table(let header, let rows): (kind, self.header, self.rows) = ("table", header, rows)
                 case .image(let alt, let source): (kind, self.alt, self.source) = ("image", alt, source)
                 case .rule: kind = "rule"
+                case .formula(let tex): (kind, self.text) = ("formula", tex)
+                case .footnote(let label, let text): (kind, self.label, self.text) = ("footnote", label, text)
                 }
             }
         }
@@ -91,6 +93,8 @@ import Testing
                 if intent.contains(.strikethrough) { spans.insert(.init(style: "strike", text: words)) }
                 if intent.contains(.code) { spans.insert(.init(style: "code", text: words)) }
                 if run[HighlightAttribute.self] == true { spans.insert(.init(style: "highlight", text: words)) }
+                if run[FormulaAttribute.self] != nil { spans.insert(.init(style: "formula", text: words)) }
+                if run[FootnoteAttribute.self] == words { spans.insert(.init(style: "footnote", text: words)) }
                 if let link = run.link { spans.insert(.init(style: "link", text: words, address: link.absoluteString)) }
             }
             #expect(spans == Set(sample.spans), "\(sample.source)")

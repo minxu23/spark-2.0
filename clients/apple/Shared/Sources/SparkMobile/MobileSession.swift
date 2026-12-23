@@ -19,6 +19,12 @@ import SparkCore
     public let sessions: Remote<[ContinuityActivity]>
     public let reports: ShelfList
     public let tasks: Remote<[TaskItem]>
+    /// What this phone keeps for itself: places, highlights, notes and choices.
+    public let store: ReadingStore
+    /// The article read last on this phone, when no other device read later.
+    public private(set) var resumed: Resumed?
+    /// What only this phone has on a list.
+    public private(set) var local = [ShelfFilter.Collected: [ShelfItem]]()
     let token: String
     // A page is made while a screen draws itself, which must not count as a change.
     @ObservationIgnored var pages = [ShelfItem.Key: ReaderPage]()
@@ -28,7 +34,13 @@ import SparkCore
     var ended = false
     @ObservationIgnored weak var session: MobileSession?
 
-    init(client: ReadingClient, token: String, info: Capabilities, service: ServiceMode, expires: Int) {
+    public struct Resumed: Sendable, Equatable {
+        public let item: ShelfItem
+        public let moved: Date
+    }
+
+    init(client: ReadingClient, token: String, info: Capabilities, service: ServiceMode, expires: Int, notes: URL? = nil) {
+        store = ReadingStore(folder: notes, identity: .init(service: service.rawValue, workspace: info.workspace, member: info.member))
         self.client = client
         self.token = token
         self.info = info
@@ -93,6 +105,92 @@ import SparkCore
         async let reading: Void = hasRecent ? self.reading.load() : ()
         async let facets: Void = hasFilters ? self.facets.load() : ()
         _ = await (list, brief, reading, facets)
+        await refreshResumed()
+    }
+
+    /// Looks for the article that was left unfinished on this phone.
+    public func refreshResumed() async {
+        let last = store.all.filter { $0.value.moved != nil && $0.value.read?.value != true }
+            .max { $0.value.moved! < $1.value.moved! }
+        guard !ended, let (key, record) = last, let moved = record.moved, let section = record.section,
+              record.places[section.rawValue]?.paragraph ?? 0 > 0,
+              moved.timeIntervalSince1970 > Double(reading.value?.first?.confirmedAt ?? 0),
+              let item = await item(key), item.read != true, !ended else { return resumed = nil }
+        resumed = Resumed(item: item, moved: moved)
+    }
+
+    /// The service names an item only on its lists, so one that no list showed is read once.
+    private func item(_ key: ShelfItem.Key) async -> ShelfItem? {
+        if let item = known[key] { return item }
+        guard let document = try? await client.reader(kind: key.kind, id: key.id), !ended else { return nil }
+        let item = ShelfItem(kind: key.kind, id: key.id, title: document.title, rev: document.rev, updated: document.updated,
+                             owner: document.owner, shared: document.shared)
+        known[key] = item
+        return item
+    }
+
+    /// An item as this phone shows it: the choices made here stand before those of the service.
+    public func merged(_ item: ShelfItem) -> ShelfItem {
+        let record = store.record(item.key)
+        guard record.read != nil || record.starred != nil || record.later != nil else { return item }
+        return ShelfItem(kind: item.kind, id: item.id, title: item.title, rev: item.rev, updated: item.updated, owner: item.owner,
+                         shared: item.shared, category: item.category, source: item.source, summary: item.summary,
+                         read: record.read?.value ?? item.read, starred: record.starred?.value ?? item.starred,
+                         later: record.later?.value ?? item.later, notes: item.notes)
+    }
+
+    /// Whether this phone took an item off a list that the service still shows it on.
+    public func isHidden(_ item: ShelfItem, on list: ShelfFilter.Collected) -> Bool {
+        let record = store.record(item.key)
+        return switch list {
+        case .starred: record.starred?.value == false
+        case .later: record.later?.value == false
+        case .all, .unread, .notes: false
+        }
+    }
+
+    private func keys(on list: ShelfFilter.Collected) -> [ShelfItem.Key] {
+        store.all.filter {
+            switch list {
+            case .starred: $0.value.starred?.value == true
+            case .later: $0.value.later?.value == true
+            case .notes: $0.value.hasNotes
+            case .all, .unread: false
+            }
+        }.keys.sorted { $0.name < $1.name }
+    }
+
+    /// The number of the service with what this phone added and took away.
+    public func count(_ list: ShelfFilter.Collected, service: Int) -> Int {
+        let added = keys(on: list).filter { list != .notes || known[$0]?.notes ?? 0 == 0 }.count
+        let removed = store.all.values.filter { list == .starred ? $0.starred?.value == false : list == .later && $0.later?.value == false }.count
+        return max(0, service + added - removed)
+    }
+
+    /// Looks up what is on a list only on this phone, the latest first.
+    public func loadLocal(_ list: ShelfFilter.Collected) async {
+        var items = [ShelfItem]()
+        for key in keys(on: list).prefix(200) {
+            guard !Task.isCancelled, !ended else { return }
+            if let item = await item(key) { items.append(item) }
+        }
+        guard !Task.isCancelled, !ended else { return }
+        local[list] = items.sorted { ($0.updated, $0.id) > ($1.updated, $1.id) }
+    }
+
+    /// The notes of this phone as Markdown. Words of other people were never kept, so they are not in it.
+    public func exportNotes() async -> String {
+        var parts = [String]()
+        for key in keys(on: .notes) {
+            let record = store.record(key)
+            parts.append("# " + (await item(key)?.title ?? "未能读取标题的资料（\(key.id)）"))
+            if !record.reflection.isEmpty { parts.append(record.reflection) }
+            for highlight in record.highlights {
+                if let quote = highlight.quote { parts.append("> " + quote.replacing("\n", with: "\n> ")) }
+                if !highlight.note.isEmpty { parts.append(highlight.note) }
+            }
+        }
+        return parts.isEmpty ? "" : parts.joined(separator: "\n\n") + "\n"
     }
 
     /// The reading page of one item, with the place kept while this connection lasts.
@@ -122,9 +220,15 @@ import SparkCore
                        edition: $0.edition?.key == key ? nil : $0.edition)
         }
         reading.change { $0.filter { $0.target != .resource(kind: key.kind, id: key.id) } }
+        if resumed?.item.key == key { resumed = nil }
+        local = local.mapValues { $0.filter { $0.key != key } }
     }
 
-    func clear() { (pages, known, lists, reviews) = ([:], [:], [:], [:]) }
+    func clear() {
+        (pages, known, lists, reviews, local, resumed) = ([:], [:], [:], [:], [:], nil)
+        store.dropQuotes()
+        store.flush()
+    }
 
     public func expiresSoon(at now: Date = Date()) -> Bool {
         Double(expires) - now.timeIntervalSince1970 < 7 * 86_400
@@ -171,6 +275,8 @@ public extension ShelfItem {
     public private(set) var remembers = false
 
     private let store: any DeviceStore
+    /// Where the reading state of this phone lies. Without it the state ends with the app.
+    private let notes: URL?
     private let send: SparkTransport.Send
     private let pause: @Sendable (Duration) async throws -> Void
     private var work: Task<Void, Never>?
@@ -179,9 +285,10 @@ public extension ShelfItem {
     /// The saved device that a pairing in progress would replace.
     private var replaced: SavedDevice?
 
-    public init(store: any DeviceStore, send: @escaping SparkTransport.Send = SparkTransport.send,
+    public init(store: any DeviceStore, notes: URL? = nil, send: @escaping SparkTransport.Send = SparkTransport.send,
                 pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.store = store
+        self.notes = notes
         self.send = send
         self.pause = pause
     }
@@ -293,7 +400,9 @@ public extension ShelfItem {
         try Task.checkCancellation()
         guard info.parsedService == service, info.paired else { throw ReadingProblem.wrongService }
         let old = connection
-        let new = Connection(client: client, token: token, info: info, service: service, expires: status.expires)
+        // The same person may have paired again, and the new connection reads this file.
+        old?.store.flush()
+        let new = Connection(client: client, token: token, info: info, service: service, expires: status.expires, notes: notes)
         new.session = self
         if remember {
             remembers = store.save(.init(service: service, route: client.route, token: token))
@@ -445,6 +554,9 @@ public extension ShelfItem {
     }
 
     public func clearNotice() { notice = nil }
+
+    /// Before the app is put away.
+    public func saveNotes() { connection?.store.flush() }
 
     /// Asks whether this device may still read, without reading anything.
     public func recheck() async {

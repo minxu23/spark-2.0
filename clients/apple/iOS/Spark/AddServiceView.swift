@@ -18,7 +18,7 @@ struct AddServiceView: View {
                     camera
                     VStack(alignment: .leading, spacing: 8) {
                         Text("不能扫码时").font(.headline).accessibilityAddTraits(.isHeader)
-                        Text("在电脑上点「复制配对信息」，传到这台设备后粘贴。").foregroundStyle(Color(.muted))
+                        Text("在电脑上点「复制配对信息」，传到这台设备后粘贴。").foregroundStyle(Color.tone(.muted))
                         PasteButton(payloadType: String.self) { texts in
                             Task { @MainActor in if let text = texts.first { read(text) } }
                         }
@@ -30,7 +30,7 @@ struct AddServiceView: View {
                 .padding(21)
                 .frame(maxWidth: .infinity)
             }
-            .background(Color(.paper))
+            .background(Color.tone(.paper))
             .navigationTitle("连接服务")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
@@ -55,11 +55,11 @@ struct AddServiceView: View {
                     .frame(maxWidth: .infinity).aspectRatio(1, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 14))
                     .accessibilityLabel("相机画面，请对准电脑上的配对二维码")
-                Text("对准电脑上的二维码。").foregroundStyle(Color(.muted))
+                Text("对准电脑上的二维码。").foregroundStyle(Color.tone(.muted))
             }
         case .notDetermined:
             VStack(alignment: .leading, spacing: 12) {
-                Text("扫码需要使用相机。画面只在这台设备上识别，不会保存。").foregroundStyle(Color(.muted))
+                Text("扫码需要使用相机。画面只在这台设备上识别，不会保存。").foregroundStyle(Color.tone(.muted))
                 Button("打开相机") {
                     Task {
                         _ = await AVCaptureDevice.requestAccess(for: .video)
@@ -104,13 +104,13 @@ private struct ManualEntryView: View {
             }
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .listRowBackground(Color(.soft))
+            .listRowBackground(Color.tone(.soft))
             Button("继续") { done(service, address, code) }
                 .disabled(address.isEmpty || code.isEmpty)
-                .listRowBackground(Color(.soft))
+                .listRowBackground(Color.tone(.soft))
         }
         .scrollContentBackground(.hidden)
-        .background(Color(.paper))
+        .background(Color.tone(.paper))
         .navigationTitle("手动填写")
         .navigationBarTitleDisplayMode(.inline)
     }

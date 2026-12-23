@@ -13,6 +13,10 @@ public struct ArticleBlock: Sendable, Equatable, Identifiable {
         case table(header: [String], rows: [[String]])
         case image(alt: String, source: String)
         case rule
+        /// TeX without its delimiters.
+        case formula(String)
+        /// What a mark such as `[^1]` in the text refers to.
+        case footnote(label: String, String)
     }
 
     public let id: Int
@@ -52,6 +56,7 @@ public struct ArticleBlock: Sendable, Equatable, Identifiable {
         private var number = 0
         private var paragraph = [String](), quote = [String](), table = [String]()
         private var item: (text: String, marker: String, depth: Int)?
+        private var note: (label: String, text: String)?
         private var indents = [Int]()
         private var start = 0
 
@@ -63,6 +68,10 @@ public struct ArticleBlock: Sendable, Equatable, Identifiable {
             if let item {
                 add(.item(item.text, marker: item.marker, depth: item.depth), at: start)
                 self.item = nil
+            }
+            if let note {
+                add(.footnote(label: note.label, note.text), at: start)
+                self.note = nil
             }
             if !paragraph.isEmpty {
                 add(.paragraph(paragraph.joined(separator: "\n")), at: start)
@@ -91,7 +100,7 @@ public struct ArticleBlock: Sendable, Equatable, Identifiable {
             var skip = 0
             if lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") { skip = end + 1 }
             var fence: (mark: String, lines: [String], at: Int)?
-            var formula: (lines: [String], at: Int)?
+            var formula: (end: String, lines: [String], at: Int)?
             var comment = false
             var visible = false
 
@@ -117,8 +126,9 @@ public struct ArticleBlock: Sendable, Equatable, Identifiable {
                 }
                 if var open = formula {
                     open.lines.append(raw)
-                    if raw.contains("$$") {
-                        add(.code(open.lines.joined(separator: "\n")), at: open.at)
+                    if raw.contains(open.end) {
+                        let text = open.lines.joined(separator: "\n")
+                        add(ArticleText.wholeFormula(text).map(Kind.formula) ?? .code(text), at: open.at)
                         formula = nil
                     } else {
                         formula = open
@@ -136,9 +146,14 @@ public struct ArticleBlock: Sendable, Equatable, Identifiable {
                     fence = (String(line.prefix(3)), [], number)
                     continue
                 }
-                if line.hasPrefix("$$"), !line.dropFirst(2).contains("$$") {
+                if line.hasPrefix("$$") && !line.dropFirst(2).contains("$$") || line == "\\[" {
                     flush()
-                    formula = ([line], number)
+                    formula = (line == "\\[" ? "\\]" : "$$", [line], number)
+                    continue
+                }
+                if let tex = ArticleText.wholeFormula(line) {
+                    flush()
+                    add(.formula(tex), at: number)
                     continue
                 }
                 read(line, indent: shown.prefix { $0 == " " || $0 == "\t" }.reduce(0) { $0 + ($1 == "\t" ? 4 : 1) })
@@ -187,6 +202,12 @@ public struct ArticleBlock: Sendable, Equatable, Identifiable {
                 add(.image(alt: found.alt, source: found.source), at: number)
                 return
             }
+            if let mark = line.wholeMatch(of: /\[\^([^\]\s]+)\]:\s*(.*)/) {
+                flush()
+                start = number
+                note = (String(mark.1), String(mark.2))
+                return
+            }
             let bullet = line.range(of: #"^[-*+] +"#, options: .regularExpression)
             let ordered = line.range(of: #"^\d{1,4}[.)] +"#, options: .regularExpression)
             if let mark = bullet ?? ordered {
@@ -205,6 +226,10 @@ public struct ArticleBlock: Sendable, Equatable, Identifiable {
             }
             if let open = item, indent >= 2 {
                 item = (open.text + "\n" + line, open.marker, open.depth)
+                return
+            }
+            if let open = note {
+                note = (open.label, open.text.isEmpty ? line : open.text + "\n" + line)
                 return
             }
             if item != nil { flush() }
@@ -281,18 +306,34 @@ public enum HighlightAttribute: AttributedStringKey {
     public static let name = "spark.highlight"
 }
 
+/// TeX inside a sentence. The characters of the run are the TeX itself, so a screen that cannot draw it still shows it.
+/// The value says whether it was written as a formula of its own.
+public enum FormulaAttribute: AttributedStringKey {
+    public typealias Value = Bool
+    public static let name = "spark.formula"
+}
+
+/// The label of the footnote that a run of text refers to.
+public enum FootnoteAttribute: AttributedStringKey {
+    public typealias Value = String
+    public static let name = "spark.footnote"
+}
+
 public enum ArticleText {
     /// The styles inside one block. Only web addresses stay links.
     public static func inline(_ source: String) -> AttributedString {
-        let clean = String(source.unicodeScalars.filter { !(0xE000...0xE003).contains($0.value) }.map(Character.init))
+        // Composed, because the ranges of highlights count these characters.
+        let clean = SparkText.nfc(String(String.UnicodeScalarView(source.unicodeScalars.filter { !(0xE000...0xE007).contains($0.value) })))
+        var formulas = [(tex: String, display: Bool)]()
         let prepared = outsideCode(clean) { text in
-            text.replacing(/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/) { "［图片：\($0.1)］" }
+            takeFormulas(text, &formulas).replacing(/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/) { "［图片：\($0.1)］" }
                 .replacing(/\[\[([^\]|]+)\|([^\]]+)\]\]/) { String($0.2) }
                 .replacing(/\[\[([^\]]+)\]\]/) { String($0.1) }
                 .replacing(/<br\s*\/?>/) { _ in "\n" }
                 // CommonMark refuses emphasis next to Chinese quotation marks, so bold is applied here.
                 .replacing(/\*\*(\S|\S.*?\S)\*\*/) { "\u{E000}\($0.1)\u{E001}" }
                 .replacing(/==(\S|\S.*?\S)==/) { "\u{E002}\($0.1)\u{E003}" }
+                .replacing(/\[\^([^\]\s]+)\]/) { "\u{E006}\($0.1)\u{E007}" }
         }
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                               failurePolicy: .returnPartiallyParsedIfPossible)
@@ -301,10 +342,51 @@ public enum ArticleText {
             for run in $0.runs { $0[run.range].inlinePresentationIntent = (run.inlinePresentationIntent ?? []).union(.stronglyEmphasized) }
         }
         apply("\u{E002}", "\u{E003}", to: &text) { $0[HighlightAttribute.self] = true }
+        apply("\u{E006}", "\u{E007}", to: &text) { $0[FootnoteAttribute.self] = String($0.characters) }
+        apply("\u{E004}", "\u{E005}", to: &text) {
+            guard let index = Int(String($0.characters)), formulas.indices.contains(index) else { return }
+            $0 = AttributedString(formulas[index].tex)
+            $0[FormulaAttribute.self] = formulas[index].display
+        }
         for (link, range) in text.runs[\.link] where link != nil && ArticleBlock.webAddress(link!.absoluteString) == nil {
             text[range].link = nil
         }
         return text
+    }
+
+    /// The words of a block as the screen shows them, without their styles.
+    public static func plain(_ source: String) -> String { String(inline(source).characters) }
+
+    /// The same rules as on the Web. A dollar sign before a number that ends a pair is money.
+    private static let formula = try! NSRegularExpression(pattern:
+        #"\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([^\n]+?)\\\)|(?<![\\$\d])\$(?!\s|\$)([^$\n]+?)(?<!\s)\$(?![\d$])"#)
+
+    /// Clipped pages write an ordinary bracket as `\[`, so what stands between two of them must look like TeX.
+    private static func looksLikeTeX(_ text: String) -> Bool { text.contains { "\\^_={}".contains($0) } }
+
+    private static func takeFormulas(_ text: String, _ found: inout [(tex: String, display: Bool)]) -> String {
+        guard text.contains("$") || text.contains("\\") else { return text }
+        var result = "", cursor = text.startIndex
+        for match in formula.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let whole = Range(match.range, in: text), let group = (1...4).first(where: { match.range(at: $0).location != NSNotFound }),
+                  let inner = Range(match.range(at: group), in: text) else { continue }
+            let tex = text[inner].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !tex.isEmpty, group == 1 || group == 4 || looksLikeTeX(tex) else { continue }
+            result += text[cursor..<whole.lowerBound] + "\u{E004}\(found.count)\u{E005}"
+            found.append((tex, group < 3))
+            cursor = whole.upperBound
+        }
+        return result + text[cursor...]
+    }
+
+    /// The TeX of a block that is one formula and nothing else.
+    static func wholeFormula(_ text: String) -> String? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let dollars = text.hasPrefix("$$") && text.hasSuffix("$$"), brackets = text.hasPrefix("\\[") && text.hasSuffix("\\]")
+        guard text.count > 4, dollars || brackets else { return nil }
+        let tex = text.dropFirst(2).dropLast(2).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !tex.isEmpty, !tex.contains(dollars ? "$$" : "\\]"), dollars || looksLikeTeX(tex) else { return nil }
+        return tex
     }
 
     private static func outsideCode(_ text: String, _ change: (String) -> String) -> String {

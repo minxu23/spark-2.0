@@ -27,7 +27,7 @@ struct ReviewView: View {
                     .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
             case nil:
                 ContentUnavailableView("选一次讨论或一篇报告", image: "TabReview")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.paper))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.tone(.paper))
             }
         }
         .navigationSplitViewStyle(.balanced)
@@ -46,9 +46,9 @@ struct ReviewView: View {
                     ForEach(items) { item in
                         if let id = item.target.id {
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(verbatim: item.title).font(.rowTitle).fontWeight(chosen(.session(id)) ? .bold : nil).foregroundStyle(Color(.ink))
+                                Text(verbatim: item.title).font(.rowTitle).fontWeight(chosen(.session(id)) ? .bold : nil).foregroundStyle(Color.tone(.ink))
                                 Text(Date(timeIntervalSince1970: Double(item.confirmedAt)), format: .dateTime.year().month().day())
-                                    .font(.meta).foregroundStyle(Color(.muted))
+                                    .font(.meta).foregroundStyle(Color.tone(.muted))
                             }
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                             .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
@@ -80,7 +80,7 @@ struct ReviewView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Color(.paper).ignoresSafeArea())
+        .background(Color.tone(.paper).ignoresSafeArea())
         .overlay { if loading, sessions.value == nil, reports.items.isEmpty { ProgressView("正在读取…") } }
         .refreshable { await load() }
         .navigationTitle("复盘")
@@ -113,11 +113,11 @@ private struct SessionView: View {
                     Text(verbatim: session.content.title).font(.pageTitle).accessibilityAddTraits(.isHeader)
                     ForEach(session.content.messages) { message in
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(message.role == .user ? "我" : "Spark").font(.meta.weight(.semibold)).foregroundStyle(Color(.muted))
+                            Text(message.role == .user ? "我" : "Spark").font(.meta.weight(.semibold)).foregroundStyle(Color.tone(.muted))
                             Text(verbatim: message.text).lineSpacing(6).textSelection(.enabled)
                             ForEach(message.sourceIndices, id: \.self) { index in
                                 Button("原文 \(index + 1)") { open(session.sources[index]) }
-                                    .foregroundStyle(Color(.accent)).frame(minHeight: 44)
+                                    .foregroundStyle(Color.tone(.accent)).frame(minHeight: 44)
                                     .accessibilityHint("回到引用的段落")
                             }
                         }
@@ -126,9 +126,9 @@ private struct SessionView: View {
                     ForEach(Array(session.sources.enumerated()), id: \.offset) { index, source in
                         Button { open(source) } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Text("\(index + 1)").monospacedDigit().foregroundStyle(Color(.muted))
+                                Text("\(index + 1)").monospacedDigit().foregroundStyle(Color.tone(.muted))
                                 Text(ArticleText.inline(source.quote.replacing(/^[ \t]*(?:>[ \t]?|#{1,6}[ \t]+|[-*+][ \t]+)+/.anchorsMatchLineEndings(), with: ""))).lineLimit(4).multilineTextAlignment(.leading)
-                                    .foregroundStyle(Color(.ink))
+                                    .foregroundStyle(Color.tone(.ink))
                             }
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
                         }
@@ -139,12 +139,12 @@ private struct SessionView: View {
                     ProgressView("正在读取…").frame(maxWidth: .infinity)
                 }
             }
-            .foregroundStyle(Color(.ink))
+            .foregroundStyle(Color.tone(.ink))
             .frame(maxWidth: 666, alignment: .leading)
             .padding(21)
             .frame(maxWidth: .infinity)
         }
-        .background(Color(.paper))
+        .background(Color.tone(.paper))
         .navigationBarTitleDisplayMode(.inline)
         .task { await review.load() }
         .navigationDestination(item: $opened) { ReaderView(page: $0) }

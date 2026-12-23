@@ -20,7 +20,9 @@ struct LibraryView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .task { if list.onlyToday, !list.loaded { await connection.refreshToday() } }
-        .reads(list.onlyToday ? nil : list)
+        .reads(list.onlyToday ? nil : list, of: connection)
+        // Back from an article on a phone, or on to another one.
+        .onChange(of: selection) { if list.onlyToday { Task { await connection.refreshResumed() } } }
         .onChange(of: phase) {
             guard phase == .active else { return }
             Task {
@@ -34,8 +36,14 @@ struct LibraryView: View {
 /// Reads the open list and searches it. This belongs around the columns:
 /// a column loses its tasks while a phone slides it over another one.
 private struct ListReading: ViewModifier {
+    let connection: Connection
     let list: ShelfList?
     @Environment(Place.self) private var place
+
+    private struct Kept: Equatable {
+        let list: ObjectIdentifier?
+        let stamp: Int
+    }
 
     private struct Wish: Equatable {
         let list: ObjectIdentifier?
@@ -49,6 +57,12 @@ private struct ListReading: ViewModifier {
             guard !list.loaded || words != list.query || list.problem != nil else { return }
             if !words.isEmpty, (try? await Task.sleep(for: .milliseconds(300))) == nil { return }
             await list.reload(query: words)
+        }
+        // What only this phone put on a list, such as a star.
+        .task(id: Kept(list: list.map(ObjectIdentifier.init), stamp: connection.store.stamp)) {
+            guard let list, [.starred, .later, .notes].contains(list.base.list),
+                  (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
+            await connection.loadLocal(list.base.list)
         }
     }
 }
@@ -67,7 +81,7 @@ struct ReadingColumn: View {
         } else {
             ContentUnavailableView("选一篇开始读", image: "TabShelf")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(.paper))
+                .background(Color.tone(.paper))
         }
     }
 }
@@ -119,8 +133,8 @@ struct ShelfListing: View {
                 } else if list.onlyToday, let problem = connection.facets.problem ?? connection.reading.problem {
                     Note(text: "分类或继续阅读没有读到。\(problem)", action: ("重试", { Task { await connection.refreshToday() } })).plainRow()
                 }
-                if list.loaded, list.items.isEmpty, !list.loading { empty.plainRow() }
-                ForEach(list.items, id: \.key) { item in
+                if list.loaded, shown.isEmpty, local.isEmpty, !list.loading, !list.hasMore { empty.plainRow() }
+                ForEach(shown, id: \.key) { item in
                     ItemRow(item: item, style: !connection.hasFilters ? .plain : list.onlyToday ? .today : .shelf,
                             selected: chosen(item))
                         .itemRow(item.key, selected: chosen(item))
@@ -134,13 +148,34 @@ struct ShelfListing: View {
             } header: {
                 if list.onlyToday, connection.hasFilters { SectionTitle("最新更新") } else { header }
             }
+            if !local.isEmpty {
+                Section {
+                    ForEach(local, id: \.key) { item in
+                        ItemRow(item: item, style: .shelf, selected: chosen(item)).itemRow(item.key, selected: chosen(item))
+                    }
+                } header: {
+                    SectionTitle("只在这台设备上")
+                }
+            }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         // The keyboard has round corners, so the page colour reaches behind it.
-        .background(Color(.paper).ignoresSafeArea())
+        .background(Color.tone(.paper).ignoresSafeArea())
         .overlay { if list.loading, !list.loaded { ProgressView("正在读取…") } }
         .refreshable { if list.onlyToday { await connection.refreshToday() } else { await refresh() } }
+    }
+
+    /// The rows of the service with the choices made on this phone.
+    private var shown: [ShelfItem] {
+        list.items.filter { !connection.isHidden($0, on: list.base.list) }.map(connection.merged)
+    }
+
+    private var local: [ShelfItem] {
+        // A search or a filter asks the service, which does not know these.
+        guard list.loaded, list.query.isEmpty, list.filter == list.base, let items = connection.local[list.base.list] else { return [] }
+        let listed = Set(list.items.map(\.key))
+        return items.filter { !listed.contains($0.key) }.map(connection.merged)
     }
 
     private func chosen(_ item: ShelfItem) -> Bool { marks && selection == item.key }
@@ -156,7 +191,7 @@ struct ShelfListing: View {
             }
         }
         .font(.meta)
-        .foregroundStyle(Color(.muted))
+        .foregroundStyle(Color.tone(.muted))
         .textCase(nil)
         .listRowInsets(EdgeInsets(top: 6, leading: 21, bottom: 6, trailing: 21))
     }
@@ -193,26 +228,26 @@ struct ShelfListing: View {
 }
 
 extension View {
-    func reads(_ list: ShelfList?) -> some View { modifier(ListReading(list: list)) }
+    func reads(_ list: ShelfList?, of connection: Connection) -> some View { modifier(ListReading(connection: connection, list: list)) }
 
     /// On iPad the tabs sit above both columns, where the system would show its own white or black.
     @ViewBuilder func paperBehindTabs() -> some View {
         if #available(iOS 18, *) {
-            containerBackground(Color(.paper), for: .navigationSplitView)
+            containerBackground(Color.tone(.paper), for: .navigationSplitView)
         } else {
             self
         }
     }
 
     func plainRow() -> some View {
-        listRowBackground(Color(.paper)).listRowSeparator(.hidden)
+        listRowBackground(Color.tone(.paper)).listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 8, leading: 21, bottom: 8, trailing: 21))
     }
 
     func itemRow(_ key: some Hashable, selected: Bool) -> some View {
         tag(key)
             .listRowBackground(RowBackground(selected: selected))
-            .listRowSeparatorTint(Color(.rule))
+            .listRowSeparatorTint(Color.tone(.rule))
             .listRowInsets(EdgeInsets(top: 12, leading: 21, bottom: 12, trailing: 21))
     }
 }
@@ -222,12 +257,12 @@ struct RowBackground: View {
 
     var body: some View {
         if selected {
-            RoundedRectangle(cornerRadius: 4).fill(Color(.soft))
-                .overlay(alignment: .leading) { Color(.signal).frame(width: 3).padding(.vertical, 12) }
+            RoundedRectangle(cornerRadius: 4).fill(Color.tone(.soft))
+                .overlay(alignment: .leading) { Color.tone(.signal).frame(width: 3).padding(.vertical, 12) }
                 .padding(.horizontal, 9)
-                .background(Color(.paper))
+                .background(Color.tone(.paper))
         } else {
-            Color(.paper)
+            Color.tone(.paper)
         }
     }
 }
@@ -244,14 +279,14 @@ struct ItemRow: View {
             if style == .today { CategoryTag(name: item.categoryTitle) }
             VStack(alignment: .leading, spacing: 5) {
                 Text(verbatim: item.title).font(.rowTitle).fontWeight(selected ? .bold : nil)
-                    .foregroundStyle(Color(item.read == true ? .muted : .ink))
+                    .foregroundStyle(Color.tone(item.read == true ? .muted : .ink))
                 if !detail.isEmpty {
-                    Text(verbatim: detail).font(.meta).foregroundStyle(Color(.muted)).lineLimit(style == .plain ? nil : 2)
+                    Text(verbatim: detail).font(.meta).foregroundStyle(Color.tone(.muted)).lineLimit(style == .plain ? nil : 2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if style == .today || style == .shelf {
-                Text(date).font(.meta).foregroundStyle(Color(.muted)).monospacedDigit()
+                Text(date).font(.meta).foregroundStyle(Color.tone(.muted)).monospacedDigit()
             }
         }
         .frame(minHeight: 44)
@@ -283,9 +318,9 @@ struct CategoryTag: View {
 
     var body: some View {
         Text(verbatim: name).font(.caption2.weight(.medium))
-            .foregroundStyle(Color(["播客", "会议"].contains(name) ? .warm : .muted))
+            .foregroundStyle(Color.tone(["播客", "会议"].contains(name) ? .warm : .muted))
             .padding(.horizontal, 7).padding(.vertical, 5)
-            .background(Color(.side), in: RoundedRectangle(cornerRadius: 4))
+            .background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 4))
             .fixedSize()
     }
 }

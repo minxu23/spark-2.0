@@ -23,26 +23,31 @@ struct TodaySections: View {
         } else if let brief = connection.brief.value, !brief.items.isEmpty || brief.edition != nil {
             Section {
                 ForEach([brief.edition].compactMap { $0 } + brief.items, id: \.key) { item in
-                    ItemRow(item: item, style: .brief, selected: chosen(item.key)).itemRow(item.key, selected: chosen(item.key))
+                    ItemRow(item: connection.merged(item), style: .brief, selected: chosen(item.key)).itemRow(item.key, selected: chosen(item.key))
                 }
             } header: {
                 SectionTitle("今日简报", detail: brief.items.isEmpty ? "" : "未读 \(brief.unread) 篇，选出 \(brief.items.count) 篇")
             }
         }
-        if let activity = connection.reading.value?.first, let kind = ResourceKind(rawValue: activity.target.kind),
+        if let resumed = connection.resumed {
+            row(resumed.item.key, resumed.item.title, "这台设备上次读到这里，" + resumed.moved.formatted(.relative(presentation: .named)))
+        } else if let activity = connection.reading.value?.first, let kind = ResourceKind(rawValue: activity.target.kind),
            let id = activity.target.id {
-            let key = ShelfItem.Key(kind: kind, id: id)
-            Section {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(verbatim: activity.title).font(.rowTitle).fontWeight(chosen(key) ? .bold : nil).foregroundStyle(Color(.ink))
-                    Text(stopped(activity)).font(.meta).foregroundStyle(Color(.muted))
-                }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
-                .itemRow(key, selected: chosen(key))
-            } header: {
-                SectionTitle("继续阅读")
+            row(ShelfItem.Key(kind: kind, id: id), activity.title, stopped(activity))
+        }
+    }
+
+    private func row(_ key: ShelfItem.Key, _ title: String, _ detail: String) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(verbatim: title).font(.rowTitle).fontWeight(chosen(key) ? .bold : nil).foregroundStyle(Color.tone(.ink))
+                Text(detail).font(.meta).foregroundStyle(Color.tone(.muted))
             }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+            .itemRow(key, selected: chosen(key))
+        } header: {
+            SectionTitle("继续阅读")
         }
     }
 
@@ -63,9 +68,9 @@ struct SectionTitle: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.headline).foregroundStyle(Color(.ink))
+            Text(title).font(.headline).foregroundStyle(Color.tone(.ink))
             Spacer()
-            Text(detail).font(.meta).foregroundStyle(Color(.muted))
+            Text(detail).font(.meta).foregroundStyle(Color.tone(.muted))
         }
         .textCase(nil)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
@@ -76,21 +81,21 @@ struct SectionTitle: View {
 /// Choices in one line that scrolls when the text is large.
 struct Chips<Value: Hashable>: View {
     let choices: [(title: String, value: Value)]
-    let chosen: Value
+    let chosen: Set<Value>
     let choose: (Value) -> Void
 
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 18) {
                 ForEach(choices, id: \.value) { choice in
-                    let on = choice.value == chosen
+                    let on = chosen.contains(choice.value)
                     Button(choice.title) { choose(choice.value) }
                         // A row with several buttons would otherwise answer to every tap at once.
                         .buttonStyle(.plain)
                         .font(.callout.weight(on ? .semibold : .regular))
-                        .foregroundStyle(Color(on ? .accent : .ink))
+                        .foregroundStyle(Color.tone(on ? .accent : .ink))
                         .frame(minWidth: 32, minHeight: 44)
-                        .overlay(alignment: .bottom) { if on { Color(.signal).frame(height: 2).padding(.bottom, 5) } }
+                        .overlay(alignment: .bottom) { if on { Color.tone(.signal).frame(height: 2).padding(.bottom, 5) } }
                         .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
@@ -105,7 +110,7 @@ struct CategoryChips: View {
 
     var body: some View {
         let names = connection.facets.value?.categories.map(\.name).filter { !$0.isEmpty } ?? []
-        Chips(choices: [("全部", "")] + names.map { ($0, $0) }, chosen: list.filter.category) { name in
+        Chips(choices: [("全部", "")] + names.map { ($0, $0) }, chosen: [list.filter.category]) { name in
             var filter = list.filter
             filter.category = name
             Task { await list.choose(filter) }

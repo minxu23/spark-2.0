@@ -25,7 +25,7 @@ struct TasksView: View {
     var body: some View {
         let tasks = connection.tasks, shown = tasks.value?.filter(group.contains) ?? []
         List {
-            Chips(choices: Group.allCases.map { ($0.rawValue, $0) }, chosen: group) { group = $0 }.plainRow()
+            Chips(choices: Group.allCases.map { ($0.rawValue, $0) }, chosen: [group]) { group = $0 }.plainRow()
             if let problem = tasks.problem {
                 Note(text: problem, action: ("重试", { Task { await tasks.load() } })).plainRow()
             }
@@ -40,12 +40,12 @@ struct TasksView: View {
             }
             if connection.info.episode {
                 Text("连接时，24 小时内还能提交 \(connection.info.remaining) 次。处理、暂停和重试请在电脑上操作。")
-                    .font(.meta).foregroundStyle(Color(.muted)).plainRow()
+                    .font(.meta).foregroundStyle(Color.tone(.muted)).plainRow()
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Color(.paper).ignoresSafeArea())
+        .background(Color.tone(.paper).ignoresSafeArea())
         .overlay { if tasks.loading, tasks.value == nil { ProgressView("正在读取…") } }
         .refreshable { await tasks.load() }
         .task { await tasks.load() }
@@ -56,8 +56,8 @@ struct TasksView: View {
 
     private func row(_ task: TaskItem) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(verbatim: task.name).font(.rowTitle).foregroundStyle(Color(.ink))
-            Text(task.status(on: connection.service.title)).font(.meta).foregroundStyle(Color(task.state == "failed" ? .warm : .muted))
+            Text(verbatim: task.name).font(.rowTitle).foregroundStyle(Color.tone(.ink))
+            Text(task.status(on: connection.service.title)).font(.meta).foregroundStyle(Color.tone(task.state == "failed" ? .warm : .muted))
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .accessibilityElement(children: .combine)

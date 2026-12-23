@@ -1,0 +1,196 @@
+import Foundation
+import Observation
+import SparkCore
+
+/// Where one draft was left.
+struct ReadingPlace: Codable, Sendable, Equatable {
+    let paragraph: Int
+    /// Finds the paragraph again after an edit.
+    let seal: PassageSeal
+}
+
+/// A choice made on this phone and what the service said at that moment.
+struct LocalFlag: Codable, Sendable, Equatable {
+    let value, was: Bool
+}
+
+public enum ReadingFlag: Sendable { case read, starred, later }
+
+/// What this phone knows about one article. Nothing of it is sent.
+public struct ReadingRecord: Codable, Sendable, Equatable {
+    var places = [String: ReadingPlace]()
+    public internal(set) var section: ReadingSection?
+    /// The number of the service's own reading state when this phone last moved. A higher one means that another device moved later.
+    var seen = 0
+    public internal(set) var moved: Date?
+    var read, starred, later: LocalFlag?
+    /// The page of each PDF, by the digest of the file.
+    var pages = [String: Int]()
+    public internal(set) var highlights = [Highlight]()
+    /// Thoughts about the whole article.
+    public internal(set) var reflection = ""
+
+    subscript(flag: ReadingFlag) -> LocalFlag? {
+        get { switch flag { case .read: read; case .starred: starred; case .later: later } }
+        set { switch flag { case .read: read = newValue; case .starred: starred = newValue; case .later: later = newValue } }
+    }
+
+    public var hasNotes: Bool { !highlights.isEmpty || !reflection.isEmpty }
+}
+
+/// The reading state of one person in one space, kept in one file on this phone.
+@MainActor @Observable public final class ReadingStore {
+    struct Identity: Codable, Equatable {
+        let service, workspace, member: String
+
+        /// The address is left out, because a computer changes it with its network.
+        var file: String { SparkTransport.fingerprint(Data([service, workspace, member].joined(separator: "\n").utf8)) + ".json" }
+    }
+
+    private struct Contents: Codable {
+        var version = 1
+        let identity: Identity
+        var records: [String: ReadingRecord]
+    }
+
+    /// Set while the file cannot be read or written. What was changed stays in memory and is tried again.
+    public private(set) var problem: String?
+    /// Moves on with every change that a screen shows. Scrolling does not count.
+    public private(set) var stamp = 0
+
+    @ObservationIgnored private var records = [ShelfItem.Key: ReadingRecord]()
+    @ObservationIgnored private let identity: Identity
+    @ObservationIgnored private let file: URL?
+    @ObservationIgnored private var loaded = false
+    @ObservationIgnored private var dirty = false
+    @ObservationIgnored private var saving: Task<Void, Never>?
+
+    init(folder: URL?, identity: Identity) {
+        self.identity = identity
+        file = folder?.appending(path: identity.file)
+        load()
+    }
+
+    /// Never writes over a file it could not read: the phone may still be locked, or a newer Spark wrote it.
+    @discardableResult private func load() -> Bool {
+        guard !loaded else { return true }
+        guard let file else { loaded = true; return true }
+        let data: Data
+        do {
+            data = try Data(contentsOf: file)
+        } catch CocoaError.fileReadNoSuchFile {
+            loaded = true
+            return true
+        } catch {
+            problem = "这台手机上的笔记和进度暂时读不出来。解锁手机后再试。"
+            return false
+        }
+        guard let contents = try? JSONDecoder().decode(Contents.self, from: data), contents.version == 1, contents.identity == identity else {
+            problem = "这台手机上的笔记和进度读不出来，文件已原样保留。请更新 Spark 后再试。"
+            return false
+        }
+        for (name, record) in contents.records { if let key = ShelfItem.Key(name: name) { records[key] = record } }
+        loaded = true
+        problem = nil
+        stamp += 1
+        return true
+    }
+
+    public func record(_ key: ShelfItem.Key) -> ReadingRecord {
+        _ = stamp
+        return records[key] ?? ReadingRecord()
+    }
+
+    var all: [ShelfItem.Key: ReadingRecord] {
+        _ = stamp
+        return records
+    }
+
+    /// Tries again what failed while the phone was locked.
+    public func refresh() {
+        load()
+        if dirty { flush() }
+    }
+
+    public var isEmpty: Bool { all.isEmpty }
+    public var noted: Int { all.values.filter(\.hasNotes).count }
+
+    /// False when nothing was changed because the earlier state could not be read.
+    @discardableResult func change(_ key: ShelfItem.Key, shows: Bool = true, _ edit: (inout ReadingRecord) -> Void) -> Bool {
+        guard load() else { return false }
+        let old = records[key] ?? ReadingRecord()
+        var new = old
+        edit(&new)
+        guard new != old else { return true }
+        records[key] = new == ReadingRecord() ? nil : new
+        dirty = true
+        if shows { stamp += 1 }
+        if saving == nil {
+            saving = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                self?.flush()
+            }
+        }
+        return true
+    }
+
+    func set(_ flag: ReadingFlag, _ on: Bool, of item: ShelfItem) {
+        let service = switch flag { case .read: item.read; case .starred: item.starred; case .later: item.later }
+        change(item.key) {
+            let was = $0[flag]?.was ?? service ?? false
+            $0[flag] = on == was ? nil : LocalFlag(value: on, was: was)
+        }
+    }
+
+    /// Writes at once, before the phone is locked or the app is put away.
+    public func flush() {
+        saving?.cancel()
+        saving = nil
+        guard load(), dirty else { return }
+        guard let file else { dirty = false; return }
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let named = Dictionary(uniqueKeysWithValues: records.map { ($0.key.name, $0.value) })
+            var options: Data.WritingOptions = .atomic
+            #if os(iOS)
+            options.insert(.completeFileProtection)
+            #endif
+            try JSONEncoder().encode(Contents(identity: identity, records: named)).write(to: file, options: options)
+            dirty = false
+            problem = nil
+        } catch {
+            problem = "笔记和进度没有存进这台手机。请检查剩余空间，先不要关闭 Spark。"
+        }
+    }
+
+    /// The quoted words leave with the access to the text. The person's own notes stay.
+    func dropQuotes(_ key: ShelfItem.Key? = nil) {
+        for (each, record) in records where (key == nil || key == each) && record.highlights.contains(where: { $0.quote != nil }) {
+            change(each) { for index in $0.highlights.indices { $0.highlights[index].quote = nil } }
+        }
+    }
+
+    /// Everything this phone knows about this person's reading here.
+    public func erase() {
+        saving?.cancel()
+        saving = nil
+        if let file, FileManager.default.fileExists(atPath: file.path) {
+            do { try FileManager.default.removeItem(at: file) } catch {
+                problem = "没有删掉这台手机上的笔记和进度，请重试。"
+                return
+            }
+        }
+        (records, loaded, dirty, problem) = ([:], true, false, nil)
+        stamp += 1
+    }
+}
+
+extension ShelfItem.Key {
+    var name: String { kind.rawValue + "/" + id }
+
+    init?(name: String) {
+        let parts = name.split(separator: "/", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let kind = ResourceKind(rawValue: parts[0]) else { return nil }
+        self.init(kind: kind, id: parts[1])
+    }
+}

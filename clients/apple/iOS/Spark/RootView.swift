@@ -34,7 +34,7 @@ struct RootView: View {
                 WelcomeView()
             }
         }
-        .background(Color(.paper))
+        .background(Color.tone(.paper))
         .onChange(of: phase) {
             // Access may have ended while the app was away.
             if phase == .active { Task { await session.recheck() } }
@@ -54,20 +54,20 @@ struct WelcomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 HStack(spacing: 9) {
-                    Image(.sparkMark).resizable().frame(width: 26, height: 26).foregroundStyle(Color(.signal))
+                    Image(.sparkMark).resizable().frame(width: 26, height: 26).foregroundStyle(Color.tone(.signal))
                     Text("Spark").font(.custom("Georgia-Bold", size: 23, relativeTo: .title2))
                 }
                 .accessibilityElement(children: .combine)
                 Text("在手机上接着读").font(.pageTitle).accessibilityAddTraits(.isHeader)
                 Text("连接你的 Spark Team 或 Spark Cloud，搜索并阅读里面的文章和节目。这个版本只能阅读，不会改动任何资料。")
-                    .foregroundStyle(Color(.muted))
+                    .foregroundStyle(Color.tone(.muted))
                 if let notice = session.notice { Note(text: notice) }
                 if session.restoring {
-                    HStack(spacing: 10) { ProgressView(); Text("正在连接上次的服务…") }.foregroundStyle(Color(.muted))
+                    HStack(spacing: 10) { ProgressView(); Text("正在连接上次的服务…") }.foregroundStyle(Color.tone(.muted))
                 } else if let problem = session.restoreProblem {
                     Note(text: problem, action: ("重新连接", session.restore))
                     Button("放弃这个连接", role: .destructive) { Task { await session.disconnect() } }
-                        .foregroundStyle(Color(.warm)).frame(minHeight: 44)
+                        .foregroundStyle(Color.tone(.warm)).frame(minHeight: 44)
                 }
                 Button("扫码连接") { adding = true }.buttonStyle(PrimaryButton())
                 VStack(alignment: .leading, spacing: 10) {
@@ -75,14 +75,14 @@ struct WelcomeView: View {
                     step(2, "用这里的「扫码连接」或系统相机扫描二维码。")
                     step(3, "核对两边显示的数字，在电脑上点「允许」。")
                 }
-                .foregroundStyle(Color(.muted))
+                .foregroundStyle(Color.tone(.muted))
             }
             .frame(maxWidth: 520, alignment: .leading)
             .padding(.horizontal, 21).padding(.vertical, 40)
             .frame(maxWidth: .infinity)
         }
-        .foregroundStyle(Color(.ink))
-        .background(Color(.paper))
+        .foregroundStyle(Color.tone(.ink))
+        .background(Color.tone(.paper))
         .sheet(isPresented: $adding) { AddServiceView().environment(session) }
     }
 

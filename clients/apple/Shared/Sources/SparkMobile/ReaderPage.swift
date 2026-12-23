@@ -22,6 +22,11 @@ import SparkCore
     @ObservationIgnored private weak var connection: Connection?
     /// The first visible block of each draft.
     @ObservationIgnored private var places = [ReadingSection: Int]()
+    @ObservationIgnored private var paragraphs = [ReadingSection: [String]]()
+    /// Counts the jumps that the screen has to follow, as opposed to its own scrolling.
+    public private(set) var jumps = 0
+    /// Where the highlights of this phone stand in the text. One that is missing here was not found again.
+    public private(set) var spots = [UUID: Spot]()
 
     init(item: ShelfItem, connection: Connection) {
         self.item = item
@@ -37,7 +42,37 @@ import SparkCore
 
     public var place: Int? {
         get { places[section] }
-        set { if let newValue { places[section] = newValue } }
+        set {
+            guard let newValue, newValue != places[section] else { return }
+            places[section] = newValue
+            keepPlace()
+        }
+    }
+
+    private var store: ReadingStore? { connection.flatMap { $0.ended ? nil : $0.store } }
+
+    /// Only this phone learns where its reader is.
+    private func keepPlace() {
+        guard let document, let store, let index = places[section], current.indices.contains(index) else { return }
+        guard let kept = reading(current[index].paragraph, in: section) else { return }
+        store.change(item.key, shows: false) {
+            $0.places[section.rawValue] = kept
+            ($0.section, $0.seen, $0.moved) = (section, document.version, Date())
+        }
+    }
+
+    private func reading(_ paragraph: Int, in section: ReadingSection) -> ReadingPlace? {
+        guard let texts = paragraphs[section], texts.indices.contains(paragraph) else { return nil }
+        return ReadingPlace(paragraph: paragraph, seal: PassageSeal(texts[paragraph]))
+    }
+
+    /// The block of a place that may have been kept for an earlier text.
+    private func block(_ place: ReadingPlace, in section: ReadingSection) -> Int? {
+        guard let texts = paragraphs[section], let blocks = blocks[section] else { return nil }
+        let same = { (index: Int) in place.seal.matches(ArraySlice(SparkText.nfc(texts[index]).unicodeScalars)) }
+        let paragraph = texts.indices.contains(place.paragraph) && same(place.paragraph) ? place.paragraph
+            : texts.indices.filter(same).min { abs($0 - place.paragraph) < abs($1 - place.paragraph) } ?? place.paragraph
+        return blocks.firstIndex { $0.paragraph >= paragraph } ?? (blocks.isEmpty ? nil : blocks.count - 1)
     }
 
     /// The same place for a scroll view whose title comes before the first block.
@@ -67,15 +102,48 @@ import SparkCore
     }
 
     private func find(_ wanted: ReviewSource) -> Bool {
-        guard let document else { return false }
-        let paragraphs = SparkText.paragraphs(wanted.section == .body ? document.body : document.summary).map(SparkText.nfc)
+        guard document != nil else { return false }
+        let paragraphs = (paragraphs[wanted.section] ?? []).map(SparkText.nfc)
         let quote = SparkText.nfc(wanted.quote)
         let found = paragraphs.indices.contains(wanted.paragraph) && paragraphs[wanted.paragraph] == quote
             ? wanted.paragraph : paragraphs.firstIndex(of: quote)
         guard let found, sections.contains(wanted.section) else { return false }
         section = wanted.section
-        if let block = current.firstIndex(where: { $0.paragraph >= found }) { places[section] = block }
+        if let block = current.firstIndex(where: { $0.paragraph >= found }) { go(to: block) }
         return true
+    }
+
+    private func go(to block: Int) {
+        place = block
+        jumps += 1
+    }
+
+    /// Goes to a heading of the outline or to a note.
+    public func go(to section: ReadingSection, block id: Int) {
+        guard sections.contains(section), let index = blocks[section]?.firstIndex(where: { $0.id == id }) else { return }
+        self.section = section
+        go(to: index)
+    }
+
+    public func go(to mark: ReadingMark) {
+        guard let block = blocks[mark.section]?.first(where: { $0.paragraph >= mark.paragraph }) else { return }
+        go(to: mark.section, block: block.id)
+    }
+
+    /// The words that a note of another device belongs to.
+    public func quote(of mark: ReadingMark) -> String? {
+        paragraphs[mark.section].flatMap { $0.indices.contains(mark.paragraph) ? ArticleText.plain($0[mark.paragraph]) : nil }
+    }
+
+    /// The headings of the current draft.
+    public var outline: [(id: Int, level: Int, title: String)] {
+        current.compactMap { if case .heading(let level, let text) = $0.kind { ($0.id, level, ArticleText.plain(text)) } else { nil } }
+    }
+
+    /// The text of a footnote in the current draft.
+    public func footnote(_ label: String) -> String? {
+        for block in current { if case .footnote(let name, let text) = block.kind, name == label { return text } }
+        return nil
     }
 
     public func show(_ section: ReadingSection) {
@@ -93,18 +161,36 @@ import SparkCore
             let new = try await connection.client.reader(kind: item.kind, id: item.id)
             guard new != document else { return followWanted() }
             let texts = [ReadingSection.summary: new.summary, .body: new.body]
-            let parsed = await Task.detached { texts.mapValues { ArticleBlock.parse($0, title: new.title) } }.value
+            let highlights = connection.store.record(item.key).highlights
+            let (parsed, split, spots) = await Task.detached {
+                let parsed = texts.mapValues { ArticleBlock.parse($0, title: new.title) }
+                return (parsed, texts.mapValues(SparkText.paragraphs), Self.locate(highlights, in: parsed))
+            }.value
             guard !connection.ended else { return }
             let first = document == nil
             let changed = document.map { $0.rev != new.rev } ?? false
-            document = new
-            blocks = parsed
-            if changed { files = [:]; pictures = .none; places = [:] }
+            let record = connection.store.record(item.key)
+            // The same words, wherever an edit moved them.
+            let kept: [String: ReadingPlace] = first ? record.places : Dictionary(uniqueKeysWithValues: places.compactMap { section, index in
+                blocks[section].flatMap { $0.indices.contains(index) ? reading($0[index].paragraph, in: section) : nil }.map { (section.rawValue, $0) }
+            })
+            (document, blocks, paragraphs, self.spots) = (new, parsed, split, spots)
+            // One that was made while the text was being read again.
+            if record.highlights != highlights { self.spots = Self.locate(record.highlights, in: parsed) }
+            if changed { files = [:]; pictures = .none }
+            places = [:]
+            for section in sections { if let place = kept[section.rawValue] { places[section] = block(place, in: section) } }
             if first {
-                // Start where another device stopped. This device does not report its own place yet.
-                section = sections.contains(new.section) ? new.section : sections.first ?? .body
-                if new.paragraph > 0, let block = current.firstIndex(where: { $0.paragraph >= new.paragraph }) {
-                    places[section] = block
+                if let own = record.section, sections.contains(own), new.version <= record.seen {
+                    section = own
+                } else {
+                    // Start where another device stopped.
+                    section = sections.contains(new.section) ? new.section : sections.first ?? .body
+                    if new.paragraph > 0, let block = current.firstIndex(where: { $0.paragraph >= new.paragraph }) {
+                        places[section] = block
+                    } else if new.version > record.seen {
+                        places[section] = nil
+                    }
                 }
             } else if !sections.contains(section) {
                 section = sections.first ?? .body
@@ -120,10 +206,87 @@ import SparkCore
         if (error as? ReadingProblem)?.hidesContent == true {
             // Nothing of it may stay readable.
             (document, blocks, files, pictures, places) = (nil, [:], [:], .none, [:])
+            (paragraphs, spots) = ([:], [:])
+            connection.store.dropQuotes(item.key)
             connection.forget(item.key)
         }
         problem = MobileSession.message(error)
         await connection.session?.check(error, from: connection)
+    }
+
+    // MARK: Highlights, notes and choices on this phone
+
+    public var record: ReadingRecord { store?.record(item.key) ?? ReadingRecord() }
+
+    /// Why notes and places are not being kept, when that is so.
+    public var notesProblem: String? { store?.problem }
+
+    private nonisolated static func locate(_ highlights: [Highlight], in blocks: [ReadingSection: [ArticleBlock]]) -> [UUID: Spot] {
+        blocks.reduce(into: [:]) { result, part in
+            result.merge(Highlight.locate(highlights.filter { $0.section == part.key }, in: part.value)) { $1 }
+        }
+    }
+
+    /// The highlights inside one text on the screen.
+    public func highlights(at path: [Int]) -> [(highlight: Highlight, range: Range<Int>)] {
+        record.highlights.compactMap { highlight in
+            guard highlight.section == section, let spot = spots[highlight.id], spot.path == path else { return nil }
+            return (highlight, spot.range)
+        }
+    }
+
+    /// Marks a range of the characters on the screen. The same range again gives the highlight that is there.
+    @discardableResult public func highlight(_ range: Range<Int>, at path: [Int]) -> UUID? {
+        if let same = highlights(at: path).first(where: { $0.range == range }) { return same.highlight.id }
+        guard let store, let document, let connection, let passage = Passage.all(in: current).first(where: { $0.path == path }) else { return nil }
+        let scalars = Array(ArticleText.plain(passage.source).unicodeScalars)
+        guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= scalars.count else { return nil }
+        var words = String.UnicodeScalarView()
+        words.append(contentsOf: scalars[range])
+        let quote = String(words), now = Date()
+        guard SparkText.hasVisibleText(quote) else { return nil }
+        let own = OfflineCachePolicy.permitsPersistentCache(owner: document.owner, member: connection.info.member, role: connection.info.parsedRole ?? .guest)
+        let new = Highlight(id: UUID(), section: section, paragraph: passage.paragraph, leaf: passage.leaf, start: range.lowerBound,
+                            seal: PassageSeal(scalars[range]), quote: own ? quote : nil, note: "", created: now, updated: now)
+        spots[new.id] = Spot(path: path, range: range, quote: quote)
+        guard store.change(item.key, { $0.highlights.append(new) }) else {
+            spots[new.id] = nil
+            return nil
+        }
+        return new.id
+    }
+
+    public func setNote(_ id: UUID, _ text: String) {
+        store?.change(item.key) {
+            guard let index = $0.highlights.firstIndex(where: { $0.id == id }), $0.highlights[index].note != text else { return }
+            ($0.highlights[index].note, $0.highlights[index].updated) = (String(text.prefix(Highlight.noteLimit)), Date())
+        }
+    }
+
+    public func removeHighlight(_ id: UUID) {
+        guard store?.change(item.key, { $0.highlights.removeAll { $0.id == id } }) == true else { return }
+        spots[id] = nil
+    }
+
+    public func setReflection(_ text: String) { store?.change(item.key) { $0.reflection = text } }
+
+    /// The item with the choices made on this phone.
+    public var state: ShelfItem { connection?.merged(item) ?? item }
+
+    public func set(_ flag: ReadingFlag, _ on: Bool) { store?.set(flag, on, of: item) }
+
+    /// The end of a draft came on the screen.
+    public func reachedEnd() {
+        guard document != nil, record.read == nil, state.read != true else { return }
+        set(.read, true)
+    }
+
+    /// The page of a PDF at which this phone stopped.
+    public func page(of name: String) -> Int { files[name].map { record.pages[SparkTransport.fingerprint($0)] ?? 0 } ?? 0 }
+
+    public func setPage(_ page: Int, of name: String) {
+        guard let data = files[name] else { return }
+        store?.change(item.key, shows: false) { ($0.pages[SparkTransport.fingerprint(data)], $0.moved) = (page, Date()) }
     }
 
     public var showsPictures: Bool {
@@ -131,8 +294,11 @@ import SparkCore
     }
 
     /// Attachments come with the whole document, up to about 14 MB, so only an article with pictures asks for them.
-    public func loadPictures() async {
-        guard let connection, !connection.ended, let document, showsPictures, [.none, .failed].contains(pictures) else { return }
+    public func loadPictures() async { if showsPictures { await loadFiles() } }
+
+    /// Also for an article whose text names no attachment, when the person asks what comes with it.
+    public func loadFiles() async {
+        guard let connection, !connection.ended, let document, item.kind == .doc, [.none, .failed].contains(pictures) else { return }
         pictures = .loading
         do {
             let (found, _) = try await connection.client.attachments(of: document.id, revision: document.rev)

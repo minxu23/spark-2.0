@@ -16,8 +16,8 @@ struct PairingView: View {
                     .padding(21)
                     .frame(maxWidth: .infinity)
             }
-            .foregroundStyle(Color(.ink))
-            .background(Color(.paper))
+            .foregroundStyle(Color.tone(.ink))
+            .background(Color.tone(.paper))
             .navigationTitle("配对")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -63,22 +63,22 @@ struct PairingView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.soft), in: RoundedRectangle(cornerRadius: 8))
+        .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 8))
         VStack(alignment: .leading, spacing: 6) {
-            Text("设备名").font(.meta).foregroundStyle(Color(.muted))
+            Text("设备名").font(.meta).foregroundStyle(Color.tone(.muted))
             TextField("设备名", text: $label)
                 .padding(.horizontal, 12).frame(minHeight: 44)
-                .background(Color(.soft), in: RoundedRectangle(cornerRadius: 14))
-            Text("电脑上会显示这个名字。").font(.meta).foregroundStyle(Color(.muted))
+                .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14))
+            Text("电脑上会显示这个名字。").font(.meta).foregroundStyle(Color.tone(.muted))
         }
         Toggle(isOn: $remember) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("在这台设备上保持连接")
                 Text("凭据存入这台设备的钥匙串，30 天内有效。不打开时，退出 App 后需要重新配对。")
-                    .font(.meta).foregroundStyle(Color(.muted))
+                    .font(.meta).foregroundStyle(Color.tone(.muted))
             }
         }
-        .tint(Color(.control))
+        .tint(Color.tone(.control))
         if let current = session.connection {
             Note(text: "配对成功后，会断开现在的 \(current.service.title)。")
         }
@@ -86,7 +86,7 @@ struct PairingView: View {
 
     private func row(_ name: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(name).font(.meta).foregroundStyle(Color(.muted))
+            Text(name).font(.meta).foregroundStyle(Color.tone(.muted))
             Text(value)
         }
         .accessibilityElement(children: .combine)
@@ -97,13 +97,13 @@ struct PairingView: View {
         Text(verbatim: status.digits ?? "")
             .font(.system(size: 56, weight: .bold, design: .monospaced))
             .frame(maxWidth: .infinity).padding(.vertical, 12)
-            .background(Color(.soft), in: RoundedRectangle(cornerRadius: 14))
+            .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14))
             .accessibilityLabel((status.digits ?? "").map(String.init).joined(separator: " "))
         Text("到电脑上确认显示的数字和这里一致，再点「允许」。数字不同就点「拒绝」。")
         HStack(spacing: 10) {
             ProgressView()
             Text("\(Date(timeIntervalSince1970: Double(status.expires)).formatted(date: .omitted, time: .shortened)) 前有效")
-                .foregroundStyle(Color(.muted))
+                .foregroundStyle(Color.tone(.muted))
         }
     }
 }

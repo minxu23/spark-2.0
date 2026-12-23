@@ -3,19 +3,24 @@ import SparkMobile
 import SwiftUI
 
 @main struct SparkApp: App {
-    @State private var session = MobileSession(store: KeychainStore(service: "com.minxu.spark2.beta.device"))
+    @State private var session = MobileSession(store: KeychainStore(service: "com.minxu.spark2.beta.device"),
+                                              notes: .applicationSupportDirectory.appending(path: "Reading"))
     @State private var place = Place()
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(session)
                 .environment(place)
-                .tint(Color(.accent))
+                .tint(Color.tone(.accent))
                 .simplifiedChinese()
                 // The system camera opens the same link as the scanner inside Spark. It is read once and never stored.
                 .onOpenURL { session.open($0.absoluteString) }
                 .task { session.restore() }
+                .onChange(of: phase) {
+                    if phase == .active { session.connection?.store.refresh() } else { session.saveNotes() }
+                }
         }
     }
 }
