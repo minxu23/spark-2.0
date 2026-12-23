@@ -88,14 +88,29 @@ def initialize(db):
         if row["content"] != current[key]:
             for mark in json.loads(row["state"])["marks"]:
                 if has_text(mark["note"]):
-                    _keep(db, row["member"], key, mark, None, None, 0)
+                    _keep(db, row["member"], key, mark, None, None)
 
 
-def _keep(db, member, doc, mark, digest, quote, turn):
-    # The same mark keeps its name through several edits, so settling it once is enough.
-    name = fingerprint(json.dumps([digest, mark["note"], turn], ensure_ascii=False))[:32]
-    db.execute("INSERT OR REPLACE INTO earlier_marks VALUES(?,?,?,?,?,?,?)",
-               (member, doc, name, mark["paragraph"], digest, quote, mark["note"]))
+def _keep(db, member, doc, mark, digest, quote):
+    # Equal marks on equal paragraphs are counted, so that each one stays.
+    for turn in range(10_000):
+        name = fingerprint(json.dumps([digest, mark["note"], turn], ensure_ascii=False))[:32]
+        if db.execute("INSERT OR IGNORE INTO earlier_marks VALUES(?,?,?,?,?,?,?)",
+                      (member, doc, name, mark["paragraph"], digest, quote, mark["note"])).rowcount:
+            return
+
+
+def _found_again(db, member, doc, marks, digests):
+    """Marks that stand in the present text need no copy among the earlier ones. Each takes the place of one."""
+    for mark in marks:
+        db.execute("""DELETE FROM earlier_marks WHERE rowid=(SELECT rowid FROM earlier_marks
+                      WHERE member=? AND doc=? AND note=? AND (digest=? OR digest IS NULL AND note!='')
+                      ORDER BY digest IS NULL,rowid LIMIT 1)""",
+                   (member, doc, mark["note"], digests[mark["paragraph"]]))
+
+
+def _digests(text):
+    return [fingerprint(canonical(part)) for part in paragraphs(text)]
 
 
 def text_replaced(db, doc, owner, old, new, rev):
@@ -107,14 +122,17 @@ def text_replaced(db, doc, owner, old, new, rev):
     parts = None
     for row in db.execute("SELECT member,state FROM reading_state WHERE kind='doc' AND resource=? AND content=?",
                           (doc, content_key(old, ""))).fetchall():
-        seen = {}
         for mark in json.loads(row["state"])["marks"]:
             parts = paragraphs(old) if parts is None else parts
             text = canonical(parts[mark["paragraph"]])
-            digest = fingerprint(text)
-            turn = seen[digest, mark["note"]] = seen.get((digest, mark["note"]), -1) + 1
             # What another member took out of an article must not come back through old marks.
-            _keep(db, row["member"], doc, mark, digest, text[:QUOTE] if row["member"] == owner else None, turn)
+            _keep(db, row["member"], doc, mark, fingerprint(text), text[:QUOTE] if row["member"] == owner else None)
+    # An undone edit brings the marks of that text back.
+    digests = None
+    for row in db.execute("SELECT member,state FROM reading_state WHERE kind='doc' AND resource=? AND content=?",
+                          (doc, content_key(new, ""))).fetchall():
+        digests = _digests(new) if digests is None else digests
+        _found_again(db, row["member"], doc, json.loads(row["state"])["marks"], digests)
 
 
 def same_text(db, item, rev):
@@ -125,8 +143,8 @@ def same_text(db, item, rev):
     return (since["since"] if since else item["rev"]) <= rev <= item["rev"]
 
 
-def earlier(db, member, item, marks):
-    """Marks made on former texts of this document that have no counterpart in the present one."""
+def earlier(db, member, item):
+    """Marks made on former texts of this document that were not put back or discarded yet."""
     rows = db.execute("SELECT * FROM earlier_marks WHERE member=? AND doc=? ORDER BY rowid DESC",
                       (member, item["id"])).fetchall() if item["kind"] == "doc" else []
     parts, places = [], {}
@@ -134,17 +152,35 @@ def earlier(db, member, item, marks):
         parts = [canonical(part) for part in paragraphs(item["body"])]
         for index, part in enumerate(parts):
             places.setdefault(fingerprint(part), []).append(index)
-    present = {(mark["paragraph"], mark["note"]) for mark in marks if mark["section"] == "body"}
-    notes = {note for _, note in present}
     items = []
-    for row in rows:
+    for row in rows[:EARLIER]:
         found = places.get(row["digest"], [])
-        if any((index, row["note"]) in present for index in found) or not row["digest"] and row["note"] in notes:
-            continue
         quote = parts[found[0]][:QUOTE] if found else row["quote"]
         items.append(dict(id=row["mark"], section="body", paragraph=row["paragraph"], note=row["note"],
                           places=found[:20], **({} if quote is None else {"quote": quote})))
-    return dict(items=items[:EARLIER], more=len(items) > EARLIER)
+    return dict(items=items, more=len(rows) > EARLIER)
+
+
+def _settle(db, member, item, settled, before, after):
+    rows = db.execute("SELECT mark,digest,note FROM earlier_marks WHERE member=? AND doc=?", (member, item["id"])).fetchall()
+    if not rows:
+        return
+    db.executemany("DELETE FROM earlier_marks WHERE member=? AND doc=? AND mark=?",
+                   [(member, item["id"], name) for name in settled])
+    # A client that does not know this list puts a note back by hand. That settles it too.
+    done = [(row["digest"], row["note"]) for row in rows if row["mark"] in settled]
+    known = {(mark["paragraph"], mark["note"]) for mark in before}
+    added = [mark for mark in after if (mark["paragraph"], mark["note"]) not in known]
+    digests = _digests(item["body"]) if added else []
+    rest = []
+    for mark in added:
+        for name in ((digests[mark["paragraph"]], mark["note"]), (None, mark["note"])):
+            if name in done:
+                done.remove(name)
+                break
+        else:
+            rest.append(mark)
+    _found_again(db, member, item["id"], rest, digests)
 
 
 def checked_state(data, material):
@@ -218,7 +254,7 @@ def reading_state(db, op, member, data, item, now=0, role=None, device_label=Non
     version = saved["version"] if saved else 0
     if op=="reading_earlier":
         return dict(rev=item["rev"],version=version,
-                    **earlier(db,member,item,json.loads(saved["state"])["marks"] if saved else []))
+                    **earlier(db,member,item))
     if op=="reader":
         state = json.loads(saved["state"]) if saved else dict(
             section="body" if has_text(item["body"]) else "summary",paragraph=0,marks=[])
@@ -229,8 +265,7 @@ def reading_state(db, op, member, data, item, now=0, role=None, device_label=Non
     settled = data.get("settled",[])
     require(type(settled) is list and len(settled)<=EARLIER and all(type(name) is str for name in settled))
     if item["kind"]=="doc":
-        db.executemany("DELETE FROM earlier_marks WHERE member=? AND doc=? AND mark=?",
-                       [(member,item["id"],name) for name in settled])
+        _settle(db,member,item,settled,json.loads(saved["state"])["marks"] if saved else [],state["marks"])
     db.execute("INSERT OR REPLACE INTO reading_state VALUES(?,?,?,?,?,?)",
                (*key,version+1,json.dumps(state,ensure_ascii=False)))
     if role in ("owner", "member"):

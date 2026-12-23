@@ -220,7 +220,7 @@ def _continuity_list(db, user, data, now):
                 try:
                     snapshot = review_sessions.load(db, me, row["target_id"], now, spent)
                 except Problem as exc:
-                    if exc.code in (404, 409):
+                    if exc.code == 404:
                         continue
                     raise
                 entry = dict(activityID=row["activity_id"], type="review",
@@ -500,7 +500,7 @@ def _handoff_resolve(db, user, data, now):
         try:
             snapshot = review_sessions.load(db, me, row["target_id"], now)
         except Problem as exc:
-            raise Problem(404, "not_found") if exc.code == 409 else exc
+            raise Problem(exc.code, exc.reason)
         require(snapshot["version"] == row["state_version"], 404, "not_found")
     elif row["type"] == "task":
         job = db.execute("SELECT 1 FROM jobs WHERE id=? AND owner=?", (row["target_id"], me)).fetchone()

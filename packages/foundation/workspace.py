@@ -33,8 +33,9 @@ AUDITED_MEMBERSHIP = frozenset({
 
 
 class Problem(Exception):
-    def __init__(self, code, reason):
-        self.code, self.reason = code, reason
+    def __init__(self, code, reason, **detail):
+        """Detail goes out beside the reason, where older clients ignore it."""
+        self.code, self.reason, self.detail = code, reason, detail
         super().__init__(reason)
 
 
@@ -352,7 +353,7 @@ class Workspace:
             event["actor"] = row["id"]
         require(user or not devices.waiting(c, digest, now), 403, "pairing_pending")
         if not user and paired and devices.expired(c, digest, now, self.member):
-            raise devices.Expired()
+            raise Problem(403, "access_denied", expired=True)
         require(user, 403, "access_denied")
         me, role = user["id"], user["role"]
         event["actor"] = me

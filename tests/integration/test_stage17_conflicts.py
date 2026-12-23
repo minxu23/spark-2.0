@@ -326,8 +326,8 @@ class Stage17G4:
         self.assertEqual(rev, self.rev + 1)
         for token in (self.main, self.phone):
             self.assertEqual(self.ok("reader", token, **DOC)["body"], body)
-            # A changed text is a conflict. Only a lost permission may clear what the device holds.
-            self.assert_review_hidden(token, issued, late_route, CONFLICT)
+            # The answer tells a changed text from a lost permission.
+            self.assert_review_hidden(token, issued, late_route, (404, {"error": "not_found", "changed": True}))
             self.assertEqual(self.send("review_save", token, **dict(payload, baseVersion=receipt["version"],
                                                                    request="g4-old-anchor-queue")), CONFLICT)
 

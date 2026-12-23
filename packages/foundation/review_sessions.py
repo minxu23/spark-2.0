@@ -2,7 +2,7 @@
 import json
 
 from . import reading
-from .workspace import fingerprint, require, string
+from .workspace import Problem, fingerprint, require, string
 
 OPERATIONS = ("review_get", "review_save", "review_delete")
 SCHEMA = """
@@ -22,9 +22,10 @@ def target(raw):
     return raw
 
 
-def check_sources(db, member, sources, now, *, saving=False, spent=None, least=1, most=20):
-    """Return the sources with their present revisions. A lost source is 404, a changed text is 409.
+def check_sources(db, member, sources, now, *, saving=False, spent=None, least=1, most=20, limit=None):
+    """Return the sources with their present revisions.
 
+    Older clients clear a session only on 404, so a changed text is 404 as well, marked as changed.
     Spent collects how many characters had to be read, so that a list can limit its work."""
     require(type(sources) is list and least <= len(sources) <= most)
     args = dict(me=member, guest=False, now=now)
@@ -42,6 +43,8 @@ def check_sources(db, member, sources, now, *, saving=False, spent=None, least=1
             sections[key] = item, reading.paragraphs(item[section])
             if spent is not None:
                 spent.append(len(item["body"]) + len(item["summary"]))
+                require(limit is None or sum(spent) <= limit, 413, "too_large")
+    stale = Problem(409, "revision_conflict") if saving else Problem(404, "not_found", changed=True)
     # Compare only once every source is known to be open. Otherwise a change could hide a lost permission.
     current = []
     for source in sources:
@@ -50,8 +53,8 @@ def check_sources(db, member, sources, now, *, saving=False, spent=None, least=1
         # Sharing changes the revision, not the text. In an own article other paragraphs may change too.
         known = source["rev"] == item["rev"] or not saving and (
             item["owner"] == member or reading.same_text(db, item, source["rev"]))
-        require(known and index < len(parts), 409, "revision_conflict")
-        require(reading.canonical(source["quote"]) == reading.canonical(parts[index]), 409, "revision_conflict")
+        if not known or index >= len(parts) or reading.canonical(source["quote"]) != reading.canonical(parts[index]):
+            raise stale
         current.append(dict(source, rev=item["rev"]))
     return current
 

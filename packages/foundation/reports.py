@@ -6,6 +6,8 @@ from .workspace import Problem, fingerprint, require, string
 
 OPERATIONS = ("report_save", "report_get")
 SOURCES = 50
+# Characters of source text that one request may read inside its transaction.
+TEXT = 32_000_000
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS reports(
     id TEXT PRIMARY KEY, session TEXT NOT NULL, previous TEXT NOT NULL, sources TEXT NOT NULL);
@@ -23,7 +25,9 @@ def closed(db, key, me, guest, now):
 
 
 def _is_report(db, key):
-    return bool(db.execute("SELECT 1 FROM material_labels WHERE kind='doc' AND id=? AND category='报告'", (key,)).fetchone())
+    # Another category moves a report on the shelf. It does not take its sources away.
+    return bool(db.execute("""SELECT 1 FROM reports WHERE id=? UNION ALL
+                              SELECT 1 FROM material_labels WHERE kind='doc' AND id=? AND category='报告'""", (key, key)).fetchone())
 
 
 def _save(space, db, me, data, now):
@@ -39,7 +43,7 @@ def _save(space, db, me, data, now):
     row = db.execute("SELECT * FROM docs WHERE id=?", (key,)).fetchone()
     require(not row or row["owner"] == me, 403, "not_owner")
     require(not row or _is_report(db, key), 409, "not_report")
-    sources = review_sessions.check_sources(db, me, data["sources"], now, saving=True, least=0, most=SOURCES)
+    sources = review_sessions.check_sources(db, me, data["sources"], now, saving=True, spent=[], least=0, most=SOURCES, limit=TEXT)
     require(len(json.dumps(sources, ensure_ascii=False).encode()) <= 512 * 1024, 413, "too_large")
     saved = db.execute("SELECT session,previous FROM reports WHERE id=?", (key,)).fetchone()
     origin = {name: string(data, name) for name in ("session", "previous") if name in data}
@@ -55,7 +59,7 @@ def _save(space, db, me, data, now):
     db.execute("INSERT OR REPLACE INTO reports VALUES(?,?,?,?)", (
         key, saved["session"] if saved else origin.get("session", ""),
         saved["previous"] if saved else origin.get("previous", ""), json.dumps(sources, ensure_ascii=False)))
-    db.execute("DELETE FROM report_access WHERE report=?", (key,))
+    # Saving again never lifts a limit, because the text may still hold what the former sources said.
     for source in {source["id"] for source in sources if source["kind"] == "doc"}:
         # A quoted report may itself quote what others shared.
         db.execute("""INSERT OR IGNORE INTO report_access
@@ -71,17 +75,21 @@ def _place(db, args, source, texts):
     if key not in texts:
         try:
             item = reading.material(db, args, dict(kind=source["kind"], id=source["id"]), now=args["now"])
-            texts[key] = item, {name: reading.paragraphs(item[name]) for name in ("body", "summary")}
+            sections = {}
+            for name in ("body", "summary"):
+                sections[name] = {}
+                for index, part in enumerate(reading.paragraphs(item[name])):
+                    sections[name].setdefault(reading.canonical(part), []).append(index)
+            texts[key] = item, sections
         except Problem:
             texts[key] = None, None
     item, sections = texts[key]
     if item is None:
         return dict(state="unavailable")
-    parts, index, quote = sections[source["section"]], source["paragraph"], reading.canonical(source["quote"])
+    found, index = sections[source["section"]].get(reading.canonical(source["quote"]), []), source["paragraph"]
     result = dict(kind=item["kind"], id=item["id"], title=item["title"], rev=item["rev"], section=source["section"])
-    if index < len(parts) and reading.canonical(parts[index]) == quote:
+    if index in found:
         return dict(result, state="current", paragraph=index, quote=source["quote"])
-    found = [index for index, part in enumerate(parts) if reading.canonical(part) == quote]
     if len(found) == 1:
         return dict(result, state="moved", paragraph=found[0], quote=source["quote"])
     # What another member took out of an article must not come back through a report.
@@ -89,13 +97,19 @@ def _place(db, args, source, texts):
 
 
 def _get(db, args, data):
-    require(set(data) == {"id"})
+    require({"id"} <= set(data) <= {"id", "after"})
+    after = data.get("after", 0)
+    require(type(after) is int and 0 <= after < SOURCES)
     item = reading.material(db, args, dict(kind="doc", id=string(data, "id")), now=args["now"])
     require(_is_report(db, item["id"]), 404, "not_found")
     saved = db.execute("SELECT * FROM reports WHERE id=?", (item["id"],)).fetchone()
-    texts = {}
-    result = dict(id=item["id"], title=item["title"], rev=item["rev"],
-                  sources=[_place(db, args, source, texts) for source in json.loads(saved["sources"])] if saved else [])
+    texts, sources, listed = {}, [], json.loads(saved["sources"])[after:] if saved else []
+    for source in listed:
+        if sources and sum(len(text[0]["body"] + text[0]["summary"]) for text in texts.values() if text[0]) > TEXT:
+            break
+        sources.append(_place(db, args, source, texts))
+    result = dict(id=item["id"], title=item["title"], rev=item["rev"], sources=sources,
+                  next=after + len(sources) if len(sources) < len(listed) else None)
     if saved and item["owner"] == args["me"]:
         result.update({name: saved[name] for name in ("session", "previous") if saved[name]})
     return result

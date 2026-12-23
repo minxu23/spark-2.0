@@ -54,14 +54,6 @@ def initialize(db):
     db.execute("CREATE UNIQUE INDEX IF NOT EXISTS pairing_by_member ON pairing(member)")
 
 
-class Expired(Problem):
-    """The same refusal as for a removed device, with one more field that older clients ignore."""
-    expired = True
-
-    def __init__(self):
-        super().__init__(403, "access_denied")
-
-
 def expired(db, digest, now, member):
     row = db.execute("SELECT member FROM devices WHERE secret=? AND expires<=?", (digest, now)).fetchone()
     return bool(row and member(db, row["member"], now))
@@ -109,7 +101,7 @@ def own(db, op, digest, now, member, service, event):
     event.update(actor=device["member"], target=device["id"])
     if op == "pair_status":
         if device["expires"] <= now:
-            raise Expired()
+            raise Problem(403, "access_denied", expired=True)
         result = dict(id=device["id"], state=request["state"] if request else "allowed",
                       expires=device["expires"], service=service)
         return dict(result, digits=request["digits"]) if request else result

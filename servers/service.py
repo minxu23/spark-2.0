@@ -258,7 +258,8 @@ class Handler(BaseHTTPRequestHandler):
         except Problem as exc:
             status, result = exc.code, {"error": exc.reason}
             # Research projects name the field or the records behind a refusal.
-            for key in ("field", "records", "expired"):
+            result.update(exc.detail)
+            for key in ("field", "records"):
                 if getattr(exc, key, None):
                     result[key] = getattr(exc, key)
         except sqlite3.OperationalError:

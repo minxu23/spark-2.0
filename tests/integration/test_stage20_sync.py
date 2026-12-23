@@ -6,9 +6,11 @@ from contextlib import closing
 from unittest.mock import patch
 
 import test_review_continuity as review
+from packages.foundation.client import Replica
 from packages.foundation.workspace import Workspace
 
 NOT_FOUND, STALE = review.NOT_FOUND, review.STALE
+TEXT_CHANGED = (404, {"error": "not_found", "changed": True})
 DENIED = (403, {"error": "access_denied"})
 EXPIRED = (403, {"error": "access_denied", "expired": True})
 FIRST, SECOND = review.BODY.split("\n\n")
@@ -86,7 +88,7 @@ class SyncCases:
         self.assertEqual(self.call("review_get", self.paired, target=review.TARGET)["sources"][1]["rev"], shared)
 
         self.call("put", self.primary, id="own", title="本人资料", body="改\n\n乙", base=1, request="own-2")
-        self.assertEqual(self.send("review_get", self.paired, target=review.TARGET), STALE)
+        self.assertEqual(self.send("review_get", self.paired, target=review.TARGET), TEXT_CHANGED)
         self.assertEqual(self.call("continuity_list", self.paired, type="review"), review.EMPTY_PAGE)
         # A lost source counts more than a changed one, whatever their order.
         self.share(self.owner, shared)
@@ -98,7 +100,7 @@ class SyncCases:
         edited = self.put_doc(self.owner, base=shared, body=FIRST + "\n\n改过的第二段。")
         self.assertEqual(self.send("review_get", self.primary, target=review.TARGET), NOT_FOUND)
         self.share(self.owner, edited, self.member["id"])
-        self.assertEqual(self.send("review_get", self.primary, target=review.TARGET), STALE)
+        self.assertEqual(self.send("review_get", self.primary, target=review.TARGET), TEXT_CHANGED)
 
     # Notes on former texts
 
@@ -131,7 +133,29 @@ class SyncCases:
         rev = self.put_doc(self.primary, body="同\n\n同")
         self.mark(self.primary, (0, ""), (1, ""))
         self.put_doc(self.primary, base=rev, body="另一篇")
+        first, second = self.earlier(self.primary)["items"]
+        self.put_doc(self.primary, base=rev + 1, body="同\n\n同\n\n新")
+        self.mark(self.primary, (0, ""), settled=[first["id"]])
+        self.assertEqual([item["id"] for item in self.earlier(self.primary)["items"]], [second["id"]])
+        # The one that was put back and the one still waiting both survive the next edit.
+        self.put_doc(self.primary, base=rev + 2, body="又一篇")
         self.assertEqual(len(self.earlier(self.primary)["items"]), 2)
+
+    def test_deleted_note_stays_deleted_after_an_undone_edit(self):
+        rev = self.put_doc(self.primary)
+        self.mark(self.primary, (0, "不要了"))
+        rev = self.put_doc(self.primary, base=rev, body="改动")
+        self.put_doc(self.primary, base=rev)
+        self.mark(self.primary, version=1)
+        self.assertEqual(self.earlier(self.primary)["items"], [])
+
+    def test_note_put_back_by_an_older_client_is_settled(self):
+        rev = self.put_doc(self.primary)
+        self.mark(self.primary, (0, "手动放回"), (1, "等待"))
+        self.put_doc(self.primary, base=rev, body="前言。\n\n" + review.BODY)
+        self.mark(self.primary, (1, "手动放回"))
+        self.mark(self.primary, version=1)
+        self.assertEqual([item["note"] for item in self.earlier(self.primary)["items"]], ["等待"])
 
     def test_title_or_line_endings_do_not_move_marks(self):
         rev = self.put_doc(self.primary)
@@ -209,7 +233,7 @@ class SyncCases:
         self.assertEqual(self.call("report_save", self.primary, **first), saved)
         self.assertEqual(self.send("report_save", self.primary, **dict(first, title="另一个")), review.CHANGED)
         got = self.call("report_get", self.primary, id="report")
-        self.assertEqual(got, dict(id="report", title="合成报告", rev=1, session="review-session", sources=[
+        self.assertEqual(got, dict(id="report", title="合成报告", rev=1, session="review-session", next=None, sources=[
             dict(anchor, state="current", title="合成复盘来源")]))
         shelf = self.call("shelf", self.primary, category="报告")["items"]
         self.assertEqual([item["id"] for item in shelf], ["report"])
@@ -261,18 +285,37 @@ class SyncCases:
         self.call("report_save", self.primary, **self.report(self.source(self.primary)))
         chained = self.source(self.primary, key="report")
         self.call("report_save", self.primary, **self.report(chained, key="summary"))
+        # Neither quoting itself nor dropping the sources opens a report for good.
+        self.call("report_save", self.primary, **self.report(chained, base=1))
+        self.call("report_save", self.primary, **self.report(base=2))
+        self.call("label", self.primary, id="report", category="论文", source="")
+        self.assertEqual(self.call("report_get", self.primary, id="report")["sources"], [])
+        self.call("report_save", self.primary, **self.report(self.source(self.primary), base=3))
         shared = self.share(self.owner, shared)
         for key in ("report", "summary"):
             self.assert_closed(self.primary, key)
             self.assert_closed(self.paired, key)
-        self.assertEqual(self.send("put", self.primary, id="report", title="改", body="改", base=1, request="blind"), NOT_FOUND)
-        self.assertEqual(self.send("report_save", self.primary, **self.report(base=1)), NOT_FOUND)
+        self.assertEqual(self.send("put", self.primary, id="report", title="改", body="改", base=4, request="blind"), NOT_FOUND)
+        self.assertEqual(self.send("report_save", self.primary, **self.report(base=4)), NOT_FOUND)
         if self.mode == "cloud":
             self.assertEqual(self.call("account_export", self.primary)["documents"], 0)
             self.assertEqual(self.send("publication_prepare", self.primary, id="report"), NOT_FOUND)
         self.share(self.owner, shared, self.member["id"])
         self.assertEqual(self.call("report_get", self.paired, id="report")["sources"][0]["state"], "current")
         self.assertEqual(self.call("reader", self.paired, kind="doc", id="summary")["body"], "合成结论。[1]")
+
+    def test_closed_report_does_not_stop_a_replica(self):
+        shared = self.share(self.owner, self.put_doc(self.owner), self.member["id"])
+        self.call("report_save", self.primary, **self.report(self.source(self.primary)))
+        replica = Replica(":memory:", lambda op, **data: self.space.call(op, self.primary, data))
+        self.addCleanup(replica.db.close)
+        replica.sync()
+        replica.edit("report", "合成报告", "离线修改")
+        replica.edit("z-later", "另一篇", "也要上传")
+        self.share(self.owner, shared)
+        self.assertEqual(replica.sync(), [])
+        self.assertEqual(replica.rejected, {"report": "not_found"})
+        self.assertEqual(self.call("read", self.primary, id="z-later")["body"], "也要上传")
 
     def test_report_shared_onward_does_not_carry_foreign_text(self):
         reader = self.join("member")
@@ -287,6 +330,18 @@ class SyncCases:
         self.assertEqual([source["state"] for source in got["sources"]], ["current", "unavailable"])
         self.assertNotIn("本人原文", str(got))
         self.assertEqual(got["sources"][1], dict(state="unavailable"))
+
+    def test_long_sources_come_in_parts(self):
+        self.put_doc(self.primary)
+        self.call("put", self.primary, id="own", title="本人资料", body="本人原文", base=0, request="own")
+        self.call("report_save", self.primary, **self.report(self.source(self.primary), self.source(self.primary, key="own")))
+        with patch("packages.foundation.reports.TEXT", 1):
+            page = self.call("report_get", self.primary, id="report")
+            self.assertEqual((len(page["sources"]), page["next"]), (1, 1))
+            page = self.call("report_get", self.primary, id="report", after=1)
+            self.assertEqual((page["sources"][0]["id"], page["next"]), ("own", None))
+            self.assertEqual(self.send("report_save", self.primary, **self.report(self.source(self.primary), key="big")),
+                             (413, {"error": "too_large"}))
 
     def test_deleting_the_session_keeps_the_report(self):
         self.put_doc(self.primary)
