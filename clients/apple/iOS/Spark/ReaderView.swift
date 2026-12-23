@@ -123,6 +123,9 @@ struct ReaderView: View {
                     Toggle("稍后再读", isOn: Binding(get: { state.later == true }, set: { page.set(.later, $0) }))
                     Toggle("已读", isOn: Binding(get: { state.read == true }, set: { page.set(.read, $0) }))
                     if page.item.kind == .doc { Button("附件") { listing = true } }
+                    if let original = page.original {
+                        Link(page.item.kind == .job ? "在浏览器打开视频" : "在浏览器打开原网页", destination: original)
+                    }
                 }
             }
         }

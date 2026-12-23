@@ -89,7 +89,8 @@ private struct SubmitView: View {
     @State private var remark = ""
     @State private var text = ""
     @State private var hadText = false
-    @State private var asEpisode = true
+    /// Chosen by the person, because asking for the conditions already tells the service which video it is.
+    @State private var asEpisode = false
     @State private var allowAudio = false
     @State private var offer: WritingClient.EpisodeOffer?
     @State private var problem: String?
@@ -172,8 +173,8 @@ private struct SubmitView: View {
             if item.video != nil, connection.canSubmitEpisodes {
                 Section {
                     Picker("提交为", selection: $asEpisode) {
-                        Text("节目").tag(true)
                         Text("只存链接").tag(false)
+                        Text("节目").tag(true)
                     }
                     if asEpisode { Toggle("没有字幕时，用音轨转写", isOn: $allowAudio).tint(Color.tone(.control)) }
                 } footer: {

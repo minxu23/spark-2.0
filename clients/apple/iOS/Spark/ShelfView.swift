@@ -34,6 +34,12 @@ struct ShelfView: View {
         .onChange(of: place.notesBeside) {
             if place.tab == .shelf, place.wide { withAnimation { columns = place.notesBeside ? .doubleColumn : .all } }
         }
+        .onChange(of: place.shelf) {
+            // Beside the list the search keeps the keyboard, which would cover the article.
+            if $1 != nil, width != .compact {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
+        }
         .onChange(of: place.base) {
             // Every part of the shelf keeps its own search words.
             (place.shelf, place.search) = (nil, connection.list(place.base ?? ShelfFilter()).query)

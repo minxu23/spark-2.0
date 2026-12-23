@@ -150,6 +150,19 @@ import SparkCore
         blocks.compactMap { if case .heading(let level, let text) = $0.kind { Heading(id: $0.id, level: level, title: ArticleText.plain(text)) } else { nil } }
     }
 
+    /// The page or the video this text was made from, if it says so.
+    public private(set) var original: URL?
+
+    /// The address in the first lines, as the service reads it, or in the line that a phone writes below a clip.
+    nonisolated static func original(of document: ReaderDocument) -> URL? {
+        if let video = document.video, video.wholeMatch(of: /[A-Za-z0-9_-]{11}/) != nil { return URL(string: "https://www.youtube.com/watch?v=" + video) }
+        let label = /(?i)(?:链接|原文链接|url|source_url|link)\s*[:：]\s*["']?(https?:\/\/[^\s"'<>]+)["']?\s*/, own = /原网页：(https?:\/\/\S+)/
+        let lines = document.body.split(whereSeparator: \.isNewline)
+        let found = lines.prefix(30).lazy.compactMap { $0.wholeMatch(of: label)?.1 }.first
+            ?? lines.last { $0.wholeMatch(of: own) != nil }?.wholeMatch(of: own)?.1
+        return found.flatMap { ArticleBlock.webAddress(String($0)) }
+    }
+
     /// The text of a footnote in the current draft.
     public func footnote(_ label: String) -> String? {
         for block in current { if case .footnote(let name, let text) = block.kind, name == label { return text } }
@@ -187,6 +200,7 @@ import SparkCore
                 blocks[section].flatMap { $0.indices.contains(index) ? reading($0[index].paragraph, in: section) : nil }.map { (section.rawValue, $0) }
             })
             (document, blocks, self.outlines, paragraphs, self.spots) = (new, parsed, outlines, split, spots)
+            original = Self.original(of: new)
             // One that was made while the text was being read again.
             if record.highlights != highlights { self.spots = Self.locate(record.highlights, in: parsed) }
             if changed { files = [:]; pictures = .none }
@@ -227,7 +241,7 @@ import SparkCore
         if (error as? ReadingProblem)?.hidesContent == true {
             // Nothing of it may stay readable.
             (document, blocks, outlines, files, pictures, places) = (nil, [:], [:], [:], .none, [:])
-            (paragraphs, spots) = ([:], [:])
+            (paragraphs, spots, original) = ([:], [:], nil)
             connection.store.dropQuotes(item.key)
             connection.forget(item.key)
         }
