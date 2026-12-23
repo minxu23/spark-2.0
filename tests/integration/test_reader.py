@@ -118,6 +118,15 @@ class ReaderCases:
         self.reject((400,), "reading_save", self.owner.token, **reading_change(item,2))
         self.call("reading_save", **reading_change(item,1,[mark(1,"丙")]))
 
+    def test_paragraph_count_matches_the_samples_of_the_phone_clients(self):
+        samples = json.loads((Path(__file__).parents[2] / "contracts/formats/mobile-samples.json").read_text(encoding="utf-8"))
+        for number, sample in enumerate(s for s in samples["paragraphs"] if s["paragraphs"]):
+            with self.subTest(text=sample["text"]):
+                self.put(f"sample-{number}",body=sample["text"])
+                item = self.reader("doc",f"sample-{number}")
+                self.reject((400,), "reading_save", self.owner.token, **reading_change(item,len(sample["paragraphs"])))
+                self.call("reading_save", **reading_change(item,len(sample["paragraphs"])-1))
+
     def test_missing_manuscript_and_old_job_without_title(self):
         me = self.call("capabilities")["member"]
         self.seed_job(me,"summary-only",body=None)
