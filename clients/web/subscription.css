@@ -44,6 +44,9 @@ main, .feedback { width: min(1200px, calc(100% - 2rem)); margin-inline: auto; }
 .actions, .filters, nav { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; }
 nav { padding-bottom: .85rem; border-bottom: 1px solid var(--rule); }
 nav button { background: transparent; border-color: transparent; font-weight: 650; }
+#workbench-navigation { padding-block: .5rem; gap: .25rem; }
+#workbench-navigation button { font-size: .92rem; font-weight: 500; color: var(--muted); }
+#workbench-navigation button[aria-current="page"] { color: var(--ink); font-weight: 650; }
 .filters { padding: 1rem 0; }
 .filters select { max-width: 13rem; }
 .filters label { display: flex; align-items: center; gap: .4rem; }
@@ -73,6 +76,14 @@ nav button { background: transparent; border-color: transparent; font-weight: 65
 .connection { width: min(31rem, calc(100% - 2rem)); margin: 3rem auto 1rem; }
 .connection form, dialog form { display: grid; gap: .6rem; margin-top: 1rem; }
 .connection p { margin-top: .6rem; }
+.join { margin-top: 1.2rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
+.join summary { cursor: pointer; color: var(--accent); }
+#issued h2 { margin-top: .9rem; }
+#issued .actions { margin-top: 1rem; }
+#issued-token {
+  display: block; padding: .6rem .75rem; background: var(--paper); border: 1px solid var(--rule); border-radius: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; user-select: all;
+}
 .feedback, .warning { border: 1px solid var(--rule); padding: .7rem 1rem; border-radius: 8px; margin-block: .65rem; overflow-wrap: anywhere; }
 .feedback[data-error="true"], .warning, .error { color: var(--danger); background: var(--warning); }
 dialog { width: min(34rem, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); overflow: auto; background: var(--soft); color: var(--ink); border: 1px solid var(--rule); border-radius: 14px; padding: 1.25rem; }
@@ -124,9 +135,35 @@ dialog label.automation-choice { display: flex; align-items: center; gap: .5rem;
 .reading-list .row:first-child { border-top: 0; }
 .reading-list h3, .reading-results .title strong { font-weight: 550; }
 .shelf-pages { justify-content: center; border: 0; border-top: 1px solid var(--rule); padding: .65rem; }
-dialog:has(.reader-shell) { width: min(49rem, calc(100% - 2rem)); }
+dialog[open]:has(.reader-shell) {
+  display: flex; flex-direction: column; height: calc(100dvh - 2rem);
+  width: min(max(49rem, calc(var(--reader-width, 666px) + 8rem)), calc(100% - 2rem));
+}
+dialog:has(.reader-shell) > :not(.reader-shell) { flex-shrink: 0; }
 dialog:has(.reader-shell) > h2 { font-weight: 600; }
-.reader-original { display: inline-block; margin-block: .35rem; color: var(--accent); text-underline-offset: .18em; }
+.reader-shell { flex: 1; min-height: 14rem; display: flex; flex-direction: column; }
+.reader-shell > * { flex-shrink: 0; }
+.reader-bar { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem .9rem; margin-top: .5rem; }
+dialog .reader-bar :is(p, .actions) { margin-top: 0; }
+.reader-more { margin-inline-start: auto; }
+.reader-more button[aria-expanded="true"] { background: var(--selection); border-color: var(--selected-border); }
+.reader-panel {
+  max-height: 45dvh; overflow: auto; margin-top: .6rem; padding: .8rem 1rem;
+  background: var(--paper); border: 1px solid var(--rule); border-radius: 9px;
+}
+#reader-layout { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .6rem 1.4rem; }
+#reader-layout label { color: var(--muted); font-size: .9rem; align-content: start; }
+#reader-layout output { color: var(--ink); font-variant-numeric: tabular-nums; }
+#reader-layout select { width: 100%; }
+#reader-layout input[type="range"] { width: 100%; padding: 0; background: transparent; border: 0; accent-color: var(--control); }
+dialog #reader-layout > .actions { grid-column: 1 / -1; justify-content: space-between; margin-top: 0; }
+#reader-personal fieldset { display: flex; flex-wrap: wrap; gap: .6rem 1.2rem; margin: 0; padding: 0; border: 0; }
+#reader-personal form { margin-top: .4rem; }
+#reader-personal label:has([type="checkbox"]) { display: flex; align-items: center; gap: .45rem; }
+#reader-personal label:has(textarea) { flex: 1 1 14rem; }
+#reader-personal textarea { width: 100%; resize: vertical; }
+#reader-personal p:empty { display: none; }
+.reader-original { display: inline-block; color: var(--accent); text-underline-offset: .18em; }
 .reader-tabs button[aria-pressed="true"] {
   color: var(--accent);
   background: var(--selection);
@@ -134,25 +171,61 @@ dialog:has(.reader-shell) > h2 { font-weight: 600; }
 }
 .reader-mode, #reader-progress { font-size: .875rem; }
 #reader-scroll {
-  max-height: min(51vh, 36rem);
-  max-height: min(51dvh, 36rem);
+  flex: 1 1 0;
+  min-height: 10rem;
   overflow: auto;
   overscroll-behavior: contain;
   border-block: 1px solid var(--rule);
   margin-top: .5rem;
   padding-inline: .45rem;
 }
-.reader-paragraph { position: relative; padding: .55rem 2.6rem .55rem .25rem; }
+.reader-paragraph {
+  position: relative; max-width: calc(var(--reader-width, 666px) + 5.4rem); margin-inline: auto;
+  padding: calc(var(--reader-gap, 1em) * .5) 2.7rem;
+}
+.reader-away, .reader-other { display: none !important; }
 .paragraph-menu > summary {
-  position: absolute; top: .5rem; right: 0; width: 2.25rem; height: 2.25rem;
+  position: absolute; top: calc(var(--reader-gap, 1em) * .5); right: 0; width: 2.25rem; height: 2.25rem;
   display: grid; place-items: center; cursor: pointer; list-style: none;
   color: var(--muted); border-radius: .4rem; letter-spacing: .08em;
 }
 .paragraph-menu > summary::-webkit-details-marker { display: none; }
 .paragraph-menu[open] > summary, .paragraph-menu > summary:hover { background: var(--sidebar); color: var(--accent); }
 .paragraph-menu > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.reader-text, .reader-note { white-space: pre-wrap; }
-.reader-text { font: 1.1rem/1.85 "LXGW WenKai", "霞鹜文楷", "PingFang SC", sans-serif; margin: 0; overflow-wrap: anywhere; }
+.reader-note { white-space: pre-wrap; }
+.reader-text {
+  font: var(--reader-size, 19px)/var(--reader-line, 1.88) var(--reader-body, serif);
+  text-align: var(--reader-align, start); overflow-wrap: anywhere;
+}
+.reader-text > * { margin-block: 0; }
+.reader-text > * + * { margin-top: .6em; }
+/* A single line break inside a paragraph is kept, as in the stored text. */
+.reader-text p { margin-block: 0; white-space: pre-line; }
+.reader-text :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--reader-heading, serif); font-weight: 600; line-height: 1.48; letter-spacing: -.02em; margin-top: .45em; text-align: start;
+}
+.reader-text :is(h1, h2) { font-size: calc(1.26em * var(--reader-scale, 1)); }
+.reader-text h3 { font-size: calc(1.1em * var(--reader-scale, 1)); }
+.reader-text :is(h4, h5, h6) { font-size: 1em; }
+.reader-text :is(ul, ol) { padding-inline-start: 1.55em; margin-block: 0; }
+.reader-text li:has(> input[type="checkbox"]) { list-style: none; }
+.reader-text li > input[type="checkbox"] { width: .85em; height: .85em; }
+.reader-text blockquote { margin: 0; padding-inline-start: 1.1em; border-inline-start: 3px solid var(--rule); color: var(--muted); }
+.reader-text blockquote.reader-translation { padding: 0; border: 0; }
+.reader-only-zh blockquote.reader-translation { color: inherit; }
+.reader-text a { color: var(--accent); text-underline-offset: .18em; }
+.reader-text hr { border: 0; border-top: 1px solid var(--rule); }
+.reader-text mark { color: inherit; background: linear-gradient(transparent 60%, #f3cf6b80 60%, #f3cf6b80 94%, transparent 94%); }
+.reader-text :is(pre, code) { font: .86em/1.65 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--paper); border-radius: 5px; }
+.reader-text pre { max-height: none; padding: .8rem 1rem; overflow: auto; white-space: pre; }
+.reader-text code { padding: .12em .28em; }
+.reader-text pre code { padding: 0; font-size: 1em; }
+.reader-text table { display: block; overflow: auto; border-collapse: collapse; font-size: .86em; line-height: 1.6; text-align: start; }
+.reader-text :is(th, td) { padding: .45em .8em; border: 1px solid var(--rule); vertical-align: top; }
+.reader-text th { background: var(--paper); }
+.reader-text sup { line-height: 1; }
+.reader-text sup button { min-height: 0; padding: 0 .3em; border: 0; background: transparent; color: var(--accent); font: 600 1em/1.4 system-ui, sans-serif; }
+.reader-note-label { margin-inline-end: .5em; color: var(--accent); font-weight: 600; }
 .reader-text.underlined { text-decoration: underline var(--accent); text-underline-offset: .23em; }
 .reader-note { border-inline-start: 2px solid var(--accent); padding-inline-start: .65rem; color: var(--muted); }
 dialog .reader-tabs, dialog .reader-tools { justify-content: flex-start; margin-top: .4rem; }
@@ -198,7 +271,9 @@ dialog .reader-tabs, dialog .reader-tools { justify-content: flex-start; margin-
   .shelf-form label { flex: 1; }
   .reading-results .row { flex-wrap: wrap; }
   .reading-results .row .title { flex-basis: 100%; }
-  dialog:has(.reader-shell) { width: calc(100% - 1rem); padding: .8rem; }
+  dialog[open]:has(.reader-shell) { width: calc(100% - 1rem); height: calc(100dvh - 1rem); max-height: none; padding: .8rem; }
+  .reader-paragraph { padding-inline: .15rem 2.4rem; }
+  .reader-more { margin-inline-start: 0; }
   .reader-tools { gap: .25rem; }
   .reader-tools button { padding-inline: .45rem; }
   .review-card { padding-inline: .75rem; }
@@ -395,3 +470,16 @@ dialog .public-pick input { flex-shrink: 0; width: auto; }
 #reader-public summary, .public-beside summary { cursor: pointer; color: var(--muted); }
 .public-choices { max-height: 45dvh; overflow: auto; }
 #compose-form textarea { width: 100%; resize: vertical; }
+
+/* Like the phone apps, small windows keep the four entries within reach at the bottom. */
+@media (max-width: 740px) {
+  #navigation {
+    position: fixed; inset: auto 0 0; z-index: 2; display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: .25rem;
+    padding: .3rem .5rem calc(.3rem + env(safe-area-inset-bottom)); background: var(--sidebar); border: 0; border-top: 1px solid var(--rule);
+  }
+  #navigation button { min-height: 44px; padding-inline: .2rem; }
+  #workspace { padding-bottom: calc(4.2rem + env(safe-area-inset-bottom)); }
+  #workbench-navigation { flex-wrap: nowrap; overflow-x: auto; padding-top: 0; }
+  #workbench-navigation button { flex-shrink: 0; }
+  .selection { bottom: calc(3.9rem + env(safe-area-inset-bottom)); }
+}
