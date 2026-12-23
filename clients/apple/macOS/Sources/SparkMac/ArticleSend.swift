@@ -38,14 +38,18 @@ struct ArticleSendBar: View {
     let library: LocalLibrary
     let files: [ArticleFile]
     @State private var anchor = PickerAnchor()
+    @State private var direct: DirectShare?
+    /// Offered after an app reported a problem. The clipboard changes only when the person asks for it.
+    @State private var offer: (() -> Void)?
     @State private var working = false
     @State private var message = ""
 
-    /// Neither app is reached through the system menu on every Mac, so the files are copied and the app is opened.
-    private static let chats = [("微信", "com.tencent.xinWeChat"), ("WhatsApp", "net.whatsapp.WhatsApp")]
-    private var installed: [(name: String, url: URL)] {
-        Self.chats.compactMap { name, id in
-            NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { (name, $0) }
+    /// WeChat brings a share extension with its own contact chooser. WhatsApp has none.
+    private static let chats = [("微信", "com.tencent.xinWeChat", "com.tencent.xinWeChat.WeChatMacShare"),
+                                ("WhatsApp", "net.whatsapp.WhatsApp", nil)]
+    private var installed: [(name: String, url: URL, share: String?)] {
+        Self.chats.compactMap { name, id, share in
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { (name, $0, share) }
         }
     }
 
@@ -60,6 +64,7 @@ struct ArticleSendBar: View {
             Text(message.isEmpty ? "以 PDF 发送，含图片，不含划线和批注。" + (files.isEmpty ? "" : "另带 \(files.count) 个文件。") : message)
                 .font(.callout).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("article.send.message")
+            if let offer { Button("改为拷贝", action: offer).publicSceneIdentifier("article.send.paste", label: "改为拷贝") }
         }
     }
 
@@ -76,13 +81,19 @@ struct ArticleSendBar: View {
         ForEach(installed, id: \.name) { app in
             Button(app.name) {
                 run { items in
-                    NSPasteboard.general.clearContents()
-                    guard NSPasteboard.general.writeObjects(items.map { $0 as NSURL }) else {
-                        message = "没有拷贝成功，请重试。"
-                        return
+                    if let share = app.share, let service = DirectShare(share, items: items, window: anchor.view.window, ended: { ended, failed in
+                        // A later attempt may have replaced this one.
+                        guard direct === ended else { return }
+                        direct = nil
+                        guard failed else { return }
+                        message = "\(app.name)没有完成分享。如果不是你取消的，可以改为拷贝后粘贴。"
+                        offer = { paste(items, into: app.name, at: app.url) }
+                    }) {
+                        direct = service
+                        service.perform()
+                    } else {
+                        paste(items, into: app.name, at: app.url)
                     }
-                    message = "已拷贝。在\(app.name)里打开聊天，按 ⌘V 粘贴，再由你发送。"
-                    NSWorkspace.shared.openApplication(at: app.url, configuration: .init()) { _, _ in }
                 }
             }.publicSceneIdentifier("article.send." + app.name, label: app.name)
         }
@@ -109,22 +120,95 @@ struct ArticleSendBar: View {
         if working { ProgressView().controlSize(.small).accessibilityLabel("正在生成 PDF") }
     }
 
+    /// Used when an app offers no window of its own for choosing a contact.
+    private func paste(_ items: [URL], into name: String, at app: URL) {
+        offer = nil
+        NSPasteboard.general.clearContents()
+        guard NSPasteboard.general.writeObjects(items.map { $0 as NSURL }) else {
+            message = "没有拷贝成功，请重试。"
+            return
+        }
+        message = "已拷贝。在\(name)里打开聊天，按 ⌘V 粘贴，再由你发送。"
+        NSWorkspace.shared.openApplication(at: app, configuration: .init()) { _, _ in }
+    }
+
     private func run(_ action: @escaping @MainActor ([URL]) async -> Void) {
         working = true
         message = ""
+        offer = nil
         Task {
             defer { working = false }
             do {
                 let pdf = try await ArticlePDF.make(article, library: library)
+                // The page may have been closed in the meantime.
+                guard anchor.view.window != nil else { return }
                 await action([pdf] + files.map(\.url))
             } catch { message = "没有生成 PDF，请重试。" }
         }
     }
 }
 
-/// The view that the system menu points at.
-private struct PickerAnchor: NSViewRepresentable {
-    let view = NSView()
-    func makeNSView(context: Context) -> NSView { view }
-    func updateNSView(_ view: NSView, context: Context) {}
+/// Opens the share window of one app. The person chooses the contact and sends there.
+@MainActor
+final class DirectShare: NSObject, NSSharingServiceDelegate {
+    private let service: NSSharingService
+    private let items: [URL]
+    private weak var window: NSWindow?
+    private let ended: (_ share: DirectShare, _ failed: Bool) -> Void
+
+    /// Nil when the extension is missing, switched off in System Settings or does not take these files.
+    init?(_ name: String, items: [URL], window: NSWindow?, ended: @escaping (_ share: DirectShare, _ failed: Bool) -> Void) {
+        guard let service = NSSharingService(named: .init(name)), service.canPerform(withItems: items) else { return nil }
+        self.service = service
+        self.items = items
+        self.window = window
+        self.ended = ended
+        super.init()
+        service.delegate = self
+    }
+
+    func perform() { service.perform(withItems: items) }
+
+    func sharingService(_ sharingService: NSSharingService, sourceWindowForShareItems items: [Any],
+                        sharingContentScope: UnsafeMutablePointer<NSSharingService.SharingContentScope>) -> NSWindow? { window }
+
+    func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: any Error) {
+        finish(failed: !Self.isCancellation(error))
+    }
+
+    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) { finish(failed: false) }
+
+    /// The service keeps its delegate alive until it is taken away.
+    private func finish(failed: Bool) {
+        service.delegate = nil
+        ended(self, failed)
+    }
+
+    /// Closing the window is a choice, not a failure.
+    nonisolated static func isCancellation(_ error: any Error) -> Bool {
+        (error as? CocoaError)?.code == .userCancelled || (error as NSError).domain == NSOSStatusErrorDomain && (error as NSError).code == userCanceledErr
+    }
+}
+
+/// The view that the system menu points at. ViewThatFits may build it more than once, and the one on screen counts.
+struct PickerAnchor: NSViewRepresentable {
+    @MainActor final class Current { weak var shown: NSView? }
+    final class Marker: NSView {
+        var current: Current?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { current?.shown = self }
+        }
+    }
+
+    let current = Current()
+    var view: NSView { current.shown ?? NSView() }
+
+    func makeNSView(context: Context) -> Marker {
+        let view = Marker()
+        view.current = current
+        return view
+    }
+
+    func updateNSView(_ view: Marker, context: Context) {}
 }
