@@ -95,14 +95,19 @@ struct ShelfListing: View {
     let marks: Bool
     @Binding var selection: ShelfItem.Key?
     @Environment(Place.self) private var place
+    @State private var adding = false
 
     @ViewBuilder var body: some View {
         if list.onlyToday {
             rows
+                .sheet(isPresented: $adding) { AddView(connection: connection) }
                 .navigationTitle("今天")
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("搜索", image: .search, action: place.searchAll)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("收录", systemImage: "plus") { adding = true }
                     }
                 }
         } else {

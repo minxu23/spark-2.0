@@ -5,6 +5,7 @@ import SwiftUI
 struct MineView: View {
     let connection: Connection
     @Environment(MobileSession.self) private var session
+    @Environment(Inbox.self) private var inbox
     @State private var adding = false
     @State private var leaving = false
     @State private var erasing = false
@@ -30,6 +31,12 @@ struct MineView: View {
                     LabeledContent("工作空间", value: String(connection.info.workspace.prefix(8)))
                     LabeledContent("身份", value: connection.info.parsedRole?.title ?? connection.info.role)
                     LabeledContent("授权到期", value: expiry)
+                }
+                .listRowBackground(Color.tone(.soft))
+                Section {
+                    NavigationLink { InboxView(connection: connection) } label: {
+                        LabeledContent("待提交", value: inbox.waiting == 0 ? "" : "\(inbox.waiting)")
+                    }
                 }
                 .listRowBackground(Color.tone(.soft))
                 if connection.hasTasks {
@@ -72,7 +79,7 @@ struct MineView: View {
                     Button("连接其他服务") { adding = true }
                     Button("断开连接", role: .destructive) { leaving = true }
                 } footer: {
-                    Text("这个版本不会改动服务上的资料。版本 \(version)")
+                    Text("除了你确认提交的内容和任务操作，这个版本不会改动服务上的资料。版本 \(version)")
                 }
                 .listRowBackground(Color.tone(.soft))
                 Section { NavigationLink("开源许可") { LicensesView() } }.listRowBackground(Color.tone(.soft))

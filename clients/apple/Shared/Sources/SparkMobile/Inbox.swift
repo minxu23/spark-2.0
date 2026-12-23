@@ -1,0 +1,360 @@
+import Foundation
+import Observation
+import SparkCore
+
+/// Something the person collected on this phone. It is sent nowhere until the person confirms it in Spark.
+public struct InboxItem: Codable, Sendable, Equatable, Identifiable {
+    public struct File: Codable, Sendable, Equatable {
+        public let name: String
+        public let size: Int
+        public let digest: String
+    }
+
+    /// What was confirmed, exactly as it goes out. Asking again sends the same, so the service stores it once.
+    public struct Submission: Codable, Sendable, Equatable {
+        public enum State: String, Codable, Sendable {
+            /// The request may have arrived.
+            case asked
+            case sent
+        }
+        public enum Content: Codable, Sendable, Equatable {
+            case document(id: String, title: String, body: String, category: String?, source: String?)
+            case episode(video: String, allowAudio: Bool)
+        }
+
+        let identity: ReadingStore.Identity
+        let request: String
+        public let content: Content
+        public internal(set) var state: State
+        public internal(set) var at: Date
+        /// The task that an episode became.
+        public internal(set) var task: String?
+    }
+
+    public let id: UUID
+    public let created: Date
+    public var title: String
+    public var address: String?
+    /// The words that were shared, or a note written in Spark.
+    public var text: String
+    public var remark: String
+    public let files: [File]
+    /// The person wants it only here.
+    public var staysHere: Bool
+    public internal(set) var submission: Submission?
+
+    public init(title: String, address: String? = nil, text: String = "", remark: String = "", files: [File] = [], staysHere: Bool = false) {
+        (id, created) = (UUID(), Date())
+        (self.title, self.address, self.text, self.remark, self.files, self.staysHere) = (title, address, text, remark, files, staysHere)
+    }
+
+    /// The episode that the address names, or nil for every other page.
+    public var video: String? { address.flatMap(Self.video(in:)) }
+
+    static func video(in address: String) -> String? {
+        guard let parts = URLComponents(string: address), ["http", "https"].contains(parts.scheme?.lowercased()),
+              let host = parts.host?.lowercased() else { return nil }
+        let steps = parts.path.split(separator: "/").map(String.init)
+        let id: String? = switch host {
+        case "youtu.be": steps.first
+        case "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com":
+            steps.first == "watch" ? parts.queryItems?.first { $0.name == "v" }?.value
+                : ["shorts", "live", "embed"].contains(steps.first ?? "") && steps.count > 1 ? steps[1] : nil
+        default: nil
+        }
+        return id.flatMap { $0.wholeMatch(of: /[A-Za-z0-9_-]{11}/) == nil ? nil : $0 }
+    }
+
+    public var kindTitle: String {
+        if video != nil { return "节目" }
+        if address != nil { return "网页" }
+        return files.isEmpty ? "文字" : files.count == 1 ? "文件" : "\(files.count) 个文件"
+    }
+
+    /// The item as text for another app.
+    public var exported: String { "# \(title)\n\n\(body)\n" }
+
+    /// The text of the document. A page that was not read says so, so its link is never taken for the whole article.
+    var body: String {
+        var parts = [String]()
+        if !remark.isEmpty { parts.append(remark) }
+        if !text.isEmpty { parts.append(address == nil ? text : text.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n")) }
+        if let address { parts.append("原网页：\(address)"); if text.isEmpty { parts.append("这里只存了链接，没有抓取正文。") } }
+        parts += files.map { "![[\($0.name)]]" }
+        return parts.joined(separator: "\n\n")
+    }
+}
+
+/// The collected items, one folder each. The share extension and the app use the same folder, so every step is a single move or replacement.
+public struct InboxFolder: Sendable {
+    public enum Problem: Error, Equatable { case tooLarge, tooMany, empty, disk }
+
+    /// The limits of the service for one document.
+    public static let maxBytes = 10 * 1024 * 1024
+    public static let maxFiles = 32
+
+    let root: URL
+
+    public init(_ root: URL) { self.root = root }
+
+    /// The folder that both parts of Spark may open.
+    public static func shared(group: String) -> InboxFolder? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group).map { InboxFolder($0.appending(path: "Inbox")) }
+    }
+
+    private static var options: Data.WritingOptions {
+        #if os(iOS)
+        [.atomic, .completeFileProtection]
+        #else
+        .atomic
+        #endif
+    }
+
+    private func folder(_ id: UUID) -> URL { root.appending(path: id.uuidString) }
+
+    /// Safe names that differ, because the service refuses paths and repeated names.
+    static func names(_ wanted: [String]) -> [String] {
+        var used = Set<String>()
+        return wanted.map { name in
+            let allowed = String(String.UnicodeScalarView(name.precomposedStringWithCanonicalMapping.unicodeScalars.filter {
+                !"/\\:[]|".unicodeScalars.contains($0) && ![.control, .format, .surrogate].contains($0.properties.generalCategory)
+            }))
+            let clean = String(allowed.drop { $0 == "." || $0 == " " })
+            let dot = clean.lastIndex(of: ".") ?? clean.endIndex
+            let stem = String(clean[..<dot].prefix(120)), end = String(clean[dot...].prefix(20))
+            var result = (stem.isEmpty ? "文件" : stem) + end, number = 2
+            while !used.insert(result.lowercased()).inserted {
+                result = (stem.isEmpty ? "文件" : stem) + " \(number)" + end
+                number += 1
+            }
+            return result
+        }
+    }
+
+    /// Writes everything beside the inbox and moves it in at the end, so an item is there completely or not at all.
+    public func add(title: String, address: String? = nil, text: String = "", remark: String = "",
+                    files: [(name: String, data: Data)] = [], staysHere: Bool = false) throws -> InboxItem {
+        guard files.count <= Self.maxFiles else { throw Problem.tooMany }
+        guard files.reduce(0, { $0 + $1.data.count }) <= Self.maxBytes else { throw Problem.tooLarge }
+        guard address != nil || SparkText.hasVisibleText(text) || !files.isEmpty else { throw Problem.empty }
+        let names = Self.names(files.map(\.name))
+        let item = InboxItem(title: title, address: address, text: text, remark: remark, files: zip(names, files).map {
+            .init(name: $0, size: $1.data.count, digest: SparkTransport.fingerprint($1.data))
+        }, staysHere: staysHere)
+        let making = root.appending(path: "." + item.id.uuidString)
+        do {
+            try FileManager.default.createDirectory(at: making, withIntermediateDirectories: true)
+            for (file, content) in zip(item.files, files) { try content.data.write(to: making.appending(path: file.name), options: Self.options) }
+            try JSONEncoder().encode(item).write(to: making.appending(path: ".item.json"), options: Self.options)
+            try FileManager.default.moveItem(at: making, to: folder(item.id))
+        } catch {
+            try? FileManager.default.removeItem(at: making)
+            throw Problem.disk
+        }
+        return item
+    }
+
+    /// The items, the latest first, and how many could not be read.
+    func load() -> (items: [InboxItem], damaged: Int) {
+        let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        var items = [InboxItem](), damaged = 0
+        // Left behind when the extension was ended in the middle.
+        for rest in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.creationDateKey])) ?? [] {
+            guard rest.lastPathComponent.hasPrefix("."), UUID(uuidString: String(rest.lastPathComponent.dropFirst())) != nil,
+                  let made = try? rest.resourceValues(forKeys: [.creationDateKey]).creationDate, made.timeIntervalSinceNow < -86_400 else { continue }
+            try? FileManager.default.removeItem(at: rest)
+        }
+        for folder in folders {
+            guard UUID(uuidString: folder.lastPathComponent) != nil else { continue }
+            if let data = try? Data(contentsOf: folder.appending(path: ".item.json")), let item = try? JSONDecoder().decode(InboxItem.self, from: data),
+               item.id.uuidString == folder.lastPathComponent {
+                items.append(item)
+            } else {
+                damaged += 1
+            }
+        }
+        return (items.sorted { ($0.created, $0.id.uuidString) > ($1.created, $1.id.uuidString) }, damaged)
+    }
+
+    func save(_ item: InboxItem) throws {
+        // An item that was removed meanwhile must not come back.
+        guard FileManager.default.fileExists(atPath: folder(item.id).path) else { throw Problem.disk }
+        do { try JSONEncoder().encode(item).write(to: folder(item.id).appending(path: ".item.json"), options: Self.options) } catch { throw Problem.disk }
+    }
+
+    func remove(_ id: UUID) throws {
+        do { try FileManager.default.removeItem(at: folder(id)) } catch CocoaError.fileNoSuchFile {} catch { throw Problem.disk }
+    }
+
+    /// The content of a file, if it is still what was collected.
+    public func data(_ file: InboxItem.File, of id: UUID) -> Data? {
+        guard let data = try? Data(contentsOf: folder(id).appending(path: file.name)), SparkTransport.fingerprint(data) == file.digest else { return nil }
+        return data
+    }
+
+    public func url(_ file: InboxItem.File, of id: UUID) -> URL { folder(id).appending(path: file.name) }
+
+    /// The files have arrived at the service. The entry stays as a receipt.
+    func dropFiles(of item: InboxItem) {
+        for file in item.files { try? FileManager.default.removeItem(at: url(file, of: item.id)) }
+    }
+}
+
+/// The list 「待提交」. It belongs to the phone and not to a service, because an item is there before its place is chosen.
+@MainActor @Observable public final class Inbox {
+    public private(set) var items = [InboxItem]()
+    public private(set) var damaged = 0
+    public private(set) var problem: String?
+    /// Items that are on their way right now.
+    public private(set) var sending = Set<UUID>()
+
+    @ObservationIgnored public let folder: InboxFolder?
+
+    public init(folder: InboxFolder?) {
+        self.folder = folder
+        reload()
+    }
+
+    public var waiting: Int { items.filter { !$0.staysHere && $0.submission?.state != .sent }.count }
+
+    /// The extension may have added something.
+    public func reload() {
+        guard let folder else { return problem = "这个安装包不能与系统分享共用存储，收录暂时不可用。" }
+        (items, damaged) = folder.load()
+    }
+
+    @discardableResult public func add(title: String, address: String? = nil, text: String = "", remark: String = "",
+                                       files: [(name: String, data: Data)] = []) -> Bool {
+        guard let folder else { return false }
+        do {
+            _ = try folder.add(title: title, address: address, text: text, remark: remark, files: files)
+            problem = nil
+            reload()
+            return true
+        } catch {
+            problem = Self.message(error)
+            return false
+        }
+    }
+
+    /// Changes what is not on its way yet.
+    @discardableResult public func edit(_ id: UUID, _ change: (inout InboxItem) -> Void) -> Bool {
+        guard let item = items.first(where: { $0.id == id }), item.submission == nil, !sending.contains(id) else { return false }
+        var new = item
+        change(&new)
+        return new == item || save(new)
+    }
+
+    @discardableResult private func save(_ item: InboxItem) -> Bool {
+        guard let folder, let index = items.firstIndex(where: { $0.id == item.id }) else { return false }
+        do { try folder.save(item) } catch {
+            problem = Self.message(error)
+            return false
+        }
+        problem = nil
+        items[index] = item
+        return true
+    }
+
+    public func remove(_ id: UUID) {
+        guard let folder, !sending.contains(id) else { return }
+        do { try folder.remove(id) } catch { return problem = Self.message(error) }
+        items.removeAll { $0.id == id }
+    }
+
+    public static func message(_ error: Error) -> String {
+        switch error as? InboxFolder.Problem {
+        case .tooLarge: "文件合计超过 10 MB，没有存下。大文件请在 Mac 上收录。"
+        case .tooMany: "一次最多收录 32 个文件。"
+        case .empty: "没有可以收录的内容。"
+        default: "没有存进这台设备，请检查剩余空间后重试。"
+        }
+    }
+
+    // MARK: Sending
+
+    /// Whether this connection may finish what was asked before. Another person must never receive it.
+    public func belongs(_ item: InboxItem, to connection: Connection) -> Bool {
+        item.submission.map { $0.identity == connection.identity } ?? true
+    }
+
+    /// Sends one item that the person has just confirmed, or asks again about one without an answer.
+    public func submit(_ id: UUID, to connection: Connection, asEpisode: Bool = false, allowAudio: Bool = false) async -> Bool {
+        guard let folder, var item = items.first(where: { $0.id == id }), item.submission?.state != .sent, !sending.contains(id),
+              !connection.ended, connection.canWrite, belongs(item, to: connection) else { return false }
+        problem = nil
+        let first = item.submission == nil
+        var files = [WritingClient.Attachment]()
+        if item.submission == nil {
+            let content: InboxItem.Submission.Content
+            if asEpisode, let video = item.video {
+                content = .episode(video: video, allowAudio: allowAudio)
+            } else {
+                let labels = connection.info.library?.labels == true
+                let source = item.address.flatMap { URL(string: $0)?.host() } ?? ""
+                content = .document(id: item.id.uuidString.lowercased(), title: String(item.title.prefix(300)), body: item.body,
+                                    category: labels ? (item.address == nil ? "随手记" : "剪藏") : nil, source: labels ? String(source.prefix(200)) : nil)
+            }
+            item.submission = .init(identity: connection.identity, request: "phone-" + item.id.uuidString.lowercased(), content: content, state: .asked, at: Date())
+        }
+        guard let submission = item.submission else { return false }
+        if case .document = submission.content {
+            for file in item.files {
+                guard let data = folder.data(file, of: id) else {
+                    problem = "「\(file.name)」缺失或已损坏，没有提交。"
+                    return false
+                }
+                files.append(.init(name: file.name, data: data))
+            }
+        }
+        sending.insert(id)
+        defer { sending.remove(id) }
+        // Written down first. If the app ends now, the next attempt repeats this very request.
+        guard save(item) else { return false }
+        do {
+            switch submission.content {
+            case .document(let document, let title, let body, let category, let source):
+                try await connection.writer.create(id: document, request: submission.request, title: title, body: body,
+                                                   label: category.map { ($0, source ?? "") }, attachments: files)
+            case .episode(let video, let allowAudio):
+                item.submission?.task = try await connection.writer.submit(request: submission.request, video: video, allowAudio: allowAudio)
+            }
+            item.submission?.state = .sent
+            item.submission?.at = Date()
+            // Without this note the item would be asked again, which changes nothing on the service.
+            if save(item) { folder.dropFiles(of: item) }
+            return true
+        } catch {
+            if Self.wasNotStored(error, first: first) {
+                // Nothing was stored, so the item can be changed and sent anew.
+                item.submission = nil
+                save(item)
+                problem = Self.refusal(error)
+            } else {
+                problem = "没有收到答复，可能已经提交成功。请点「核对」，不会重复提交。"
+            }
+            await connection.session?.check(error, from: connection)
+            return false
+        }
+    }
+
+    /// A repeated request may be refused although the first one arrived, unless the service looked for the first one before it refused.
+    private static func wasNotStored(_ error: Error, first: Bool) -> Bool {
+        switch error as? ReadingProblem {
+        case .unreachable, .certificate: first
+        case .refused(let status, _): first ? status < 500 || status == 503 : [400, 413, 429].contains(status)
+        default: false
+        }
+    }
+
+    static func refusal(_ error: Error) -> String {
+        switch error as? ReadingProblem {
+        case .refused(413, _): "超过服务允许的大小，没有提交。"
+        case .refused(429, _): "提交次数或空间已用完，没有提交。"
+        case .refused(409, "episode_terms_changed"): "处理条件变了，没有提交。请重新核对。"
+        case .refused(503, _): "服务没有开启节目处理，没有提交。"
+        case .unreachable: "连不上服务，没有提交。内容还在这台设备上。"
+        default: "没有提交。" + MobileSession.message(error)
+        }
+    }
+}

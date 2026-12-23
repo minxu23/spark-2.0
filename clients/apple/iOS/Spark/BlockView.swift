@@ -42,7 +42,7 @@ struct BlockView: View {
         case .table(let header, let rows):
             TableView(header: header, rows: rows, path: place, page: page).padding(.bottom, gap)
         case .image(let alt, let source):
-            if let name = ArticleBlock.attachment(source), name.lowercased().hasSuffix(".pdf") {
+            if let name = ArticleBlock.attachment(source), !["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "bmp", "tif", "tiff", "svg", ""].contains(URL(filePath: name).pathExtension.lowercased()) {
                 Button { marking.file = .init(name: name) } label: {
                     Label { Text(verbatim: alt.isEmpty ? name : alt).multilineTextAlignment(.leading) } icon: { Image(.report) }
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

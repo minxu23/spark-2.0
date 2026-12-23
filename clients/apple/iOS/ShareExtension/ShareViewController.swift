@@ -1,0 +1,164 @@
+import SparkMobile
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// 「收录到 Spark」 in the system's share sheet. It stores on this phone and has no code that reaches a network.
+final class ShareViewController: UIViewController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let content = UIHostingController(rootView: ShareView(items: (extensionContext?.inputItems as? [NSExtensionItem]) ?? []) { [weak self] saved in
+            if saved {
+                self?.extensionContext?.completeRequest(returningItems: nil)
+            } else {
+                self?.extensionContext?.cancelRequest(withError: CocoaError(.userCancelled))
+            }
+        })
+        addChild(content)
+        content.view.frame = view.bounds
+        content.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(content.view)
+        content.didMove(toParent: self)
+    }
+}
+
+/// What another app hands over.
+private struct Shared {
+    var title = ""
+    var address: String?
+    var text = ""
+    var files = [(name: String, data: Data)]()
+    var missed = 0
+}
+
+private struct ShareView: View {
+    let items: [NSExtensionItem]
+    let done: (Bool) -> Void
+    @State private var shared: Shared?
+    @State private var title = ""
+    @State private var remark = ""
+    @State private var staysHere = false
+    @State private var problem: String?
+    @State private var saving = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let shared {
+                    Section {
+                        TextField("标题", text: $title, axis: .vertical).lineLimit(1...4)
+                        if let address = shared.address { Text(verbatim: address).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
+                        if !shared.text.isEmpty { Text(verbatim: shared.text).font(.callout).lineLimit(5) }
+                        ForEach(Array(shared.files.enumerated()), id: \.offset) { _, file in
+                            LabeledContent(file.name) { Text(Int64(file.data.count), format: .byteCount(style: .file)) }
+                        }
+                        if shared.missed > 0 { Text("有 \(shared.missed) 项没有读到，不会收录。").foregroundStyle(.red) }
+                    }
+                    Section("想放到哪里") {
+                        Picker("想放到哪里", selection: $staysHere) {
+                            Text("打开 Spark 后确认提交").tag(false)
+                            Text("只存在这台设备").tag(true)
+                        }
+                        .pickerStyle(.inline).labelsHidden()
+                    }
+                    Section {
+                        TextField("备注（可选）", text: $remark, axis: .vertical).lineLimit(1...6)
+                    } footer: {
+                        Text("现在只存在这台设备上，不上传。下次打开 Spark 时，核对内容和目标后再提交。")
+                    }
+                    if let problem { Section { Text(problem).foregroundStyle(.red) } }
+                } else {
+                    HStack { Spacer(); ProgressView("正在读取…"); Spacer() }
+                }
+            }
+            .navigationTitle("收录到 Spark").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { done(false) } }
+                ToolbarItem(placement: .confirmationAction) { Button("存下", action: save).disabled(shared == nil || saving) }
+            }
+        }
+        .typesettingLanguage(.init(languageCode: .chinese, script: .hanSimplified))
+        .task {
+            guard shared == nil else { return }
+            let new = await Self.read(items)
+            title = new.title
+            shared = new
+        }
+    }
+
+    private func save() {
+        guard let shared, !saving else { return }
+        saving = true
+        defer { saving = false }
+        guard let group = Bundle.main.object(forInfoDictionaryKey: "SparkAppGroup") as? String, let inbox = InboxFolder.shared(group: group) else {
+            problem = "这个安装包不能与 Spark 共用存储，没有存下。"
+            return
+        }
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            _ = try inbox.add(title: title.isEmpty ? shared.title : title, address: shared.address, text: shared.text,
+                              remark: remark.trimmingCharacters(in: .whitespacesAndNewlines), files: shared.files, staysHere: staysHere)
+            done(true)
+        } catch {
+            problem = Inbox.message(error)
+        }
+    }
+
+    private static func read(_ items: [NSExtensionItem]) async -> Shared {
+        var result = Shared(), size = 0
+        result.title = items.lazy.compactMap { $0.attributedTitle?.string ?? $0.attributedContentText?.string }.first { !$0.isEmpty } ?? ""
+        for provider in items.flatMap({ $0.attachments ?? [] }) {
+            // A file also offers itself as an address, so files come first.
+            if let type = provider.registeredContentTypes.first(where: { $0.conforms(to: .image) || $0.conforms(to: .pdf) })
+                ?? (provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+                    ? provider.registeredContentTypes.first { $0.conforms(to: .data) && !$0.conforms(to: .url) } : nil) {
+                if let file = await file(provider, type), size + file.data.count <= InboxFolder.maxBytes, result.files.count < InboxFolder.maxFiles {
+                    size += file.data.count
+                    result.files.append(file)
+                } else {
+                    result.missed += 1
+                }
+            } else if provider.canLoadObject(ofClass: URL.self), let url = await object(provider, URL.self), ["http", "https"].contains(url.scheme?.lowercased()) {
+                result.address = url.absoluteString
+            } else if provider.canLoadObject(ofClass: String.self), let text = await object(provider, String.self) {
+                let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if result.address == nil, let url = URL(string: words), ["http", "https"].contains(url.scheme?.lowercased()), url.host() != nil {
+                    result.address = words
+                } else if words != result.title {
+                    result.text += (result.text.isEmpty ? "" : "\n\n") + words
+                }
+            } else {
+                result.missed += 1
+            }
+        }
+        let first = result.text.split(separator: "\n").first.map { String($0.prefix(60)) }
+        if result.title.count > 120 {
+            // Some apps put the whole text where the title belongs.
+            if result.text.isEmpty { result.text = result.title }
+            result.title = String(result.title.split(separator: "\n").first?.prefix(60) ?? "")
+        }
+        if result.title.isEmpty { result.title = first ?? result.files.first?.name ?? result.address.flatMap { URL(string: $0)?.host() } ?? "未命名" }
+        if result.address == nil, result.files.isEmpty, result.text.isEmpty { result.text = result.title }
+        return result
+    }
+
+    private static func file(_ provider: NSItemProvider, _ type: UTType) async -> (name: String, data: Data)? {
+        let suggested = provider.suggestedName
+        return await withCheckedContinuation { done in
+            _ = provider.loadFileRepresentation(for: type) { url, _, _ in
+                // The file is gone when this closure ends. A large one would end the extension, so its size is asked first.
+                guard let url, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= InboxFolder.maxBytes,
+                      let data = try? Data(contentsOf: url) else { return done.resume(returning: nil) }
+                var name = suggested ?? url.lastPathComponent
+                if URL(filePath: name).pathExtension.isEmpty, !url.pathExtension.isEmpty { name += "." + url.pathExtension }
+                done.resume(returning: (name, data))
+            }
+        }
+    }
+
+    private static func object<T: _ObjectiveCBridgeable & Sendable>(_ provider: NSItemProvider, _ type: T.Type) async -> T?
+        where T._ObjectiveCType: NSItemProviderReading {
+        await withCheckedContinuation { done in
+            _ = provider.loadObject(ofClass: type) { value, _ in done.resume(returning: value) }
+        }
+    }
+}

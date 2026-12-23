@@ -25,6 +25,8 @@ import SparkCore
     public private(set) var resumed: Resumed?
     /// What only this phone has on a list.
     public private(set) var local = [ShelfFilter.Collected: [ShelfItem]]()
+    let identity: ReadingStore.Identity
+    let writer: WritingClient
     let token: String
     // A page is made while a screen draws itself, which must not count as a change.
     @ObservationIgnored var pages = [ShelfItem.Key: ReaderPage]()
@@ -39,8 +41,11 @@ import SparkCore
         public let moved: Date
     }
 
-    init(client: ReadingClient, token: String, info: Capabilities, service: ServiceMode, expires: Int, notes: URL? = nil) {
-        store = ReadingStore(folder: notes, identity: .init(service: service.rawValue, workspace: info.workspace, member: info.member))
+    init(client: ReadingClient, token: String, info: Capabilities, service: ServiceMode, expires: Int, notes: URL? = nil,
+         send: @escaping SparkTransport.Send = SparkTransport.send) {
+        identity = .init(service: service.rawValue, workspace: info.workspace, member: info.member)
+        store = ReadingStore(folder: notes, identity: identity)
+        writer = WritingClient(route: client.route, token: token, send: send)
         self.client = client
         self.token = token
         self.info = info
@@ -70,6 +75,8 @@ import SparkCore
     public var hasBrief: Bool { info.library?.brief == true }
     public var hasRecent: Bool { info.continuity?.supportsRecent == true }
     public var hasReviews: Bool { hasRecent && info.continuity?.supportsReview == true }
+    public var canWrite: Bool { !ended && info.isActive && [.owner, .member].contains(info.parsedRole) }
+    public var canSubmitEpisodes: Bool { canWrite && info.episode && info.taskExecution == true }
     public var hasTasks: Bool { info.taskExecution == true && info.parsedRole != .guest }
 
     /// The list of one place on the shelf. It keeps its search and its position while this connection lasts.
@@ -191,6 +198,35 @@ import SparkCore
             }
         }
         return parts.isEmpty ? "" : parts.joined(separator: "\n\n") + "\n"
+    }
+
+    public func offer(_ video: String, allowAudio: Bool) async throws -> WritingClient.EpisodeOffer {
+        try await writer.offer(video: video, allowAudio: allowAudio)
+    }
+
+    /// What the service allows for a task right now.
+    public func actions(on task: TaskItem) -> [WritingClient.TaskAction] {
+        guard canWrite, let actions = task.execution?.actions else { return [] }
+        return WritingClient.TaskAction.allCases.filter { actions.contains($0.rawValue) }
+    }
+
+    /// Returns what went wrong. The list is read again either way, because it knows what really happened.
+    public func act(_ action: WritingClient.TaskAction, on task: TaskItem) async -> String? {
+        var problem: String?
+        do {
+            try await writer.act(action, on: task.id)
+        } catch {
+            problem = switch error as? ReadingProblem {
+            case .lost: "没有收到答复。请看列表里的最新状态，再决定要不要重试。"
+            case .refused(409, _): "任务的状态刚刚变了，请看最新状态。"
+            case .refused(429, _): "今天的提交次数已用完。"
+            case .refused(503, _): "服务没有开启节目处理。"
+            default: MobileSession.message(error)
+            }
+            await session?.check(error, from: self)
+        }
+        await tasks.load()
+        return problem
     }
 
     /// The reading page of one item, with the place kept while this connection lasts.
@@ -402,7 +438,7 @@ public extension ShelfItem {
         let old = connection
         // The same person may have paired again, and the new connection reads this file.
         old?.store.flush()
-        let new = Connection(client: client, token: token, info: info, service: service, expires: status.expires, notes: notes)
+        let new = Connection(client: client, token: token, info: info, service: service, expires: status.expires, notes: notes, send: send)
         new.session = self
         if remember {
             remembers = store.save(.init(service: service, route: client.route, token: token))

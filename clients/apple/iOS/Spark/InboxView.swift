@@ -1,0 +1,275 @@
+import SparkCore
+import SparkMobile
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// 「待提交」: what was collected on this phone. Every item shows one state.
+struct InboxView: View {
+    let connection: Connection
+    @Environment(Inbox.self) private var inbox
+    @State private var checking: Checked?
+    @State private var removing: InboxItem?
+
+    private struct Checked: Identifiable { let id: UUID }
+
+    var body: some View {
+        let waiting = inbox.items.filter { !$0.staysHere && $0.submission?.state != .sent }
+        let here = inbox.items.filter { $0.staysHere && $0.submission == nil }, sent = inbox.items.filter { $0.submission?.state == .sent }
+        List {
+            if let problem = inbox.problem { Note(text: problem).plainRow() }
+            if inbox.damaged > 0 { Note(text: "有 \(inbox.damaged) 项暂时读不出来，内容仍在这台设备上。").plainRow() }
+            if inbox.items.isEmpty {
+                Note(text: "还没有待提交的内容。在其他 App 里点「分享」，选「收录到 Spark」，或在「今天」点＋。").plainRow()
+            }
+            part("等你核对", waiting)
+            part("只存在这台设备", here)
+            part("已提交", sent)
+        }
+        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper).ignoresSafeArea())
+        .navigationTitle("待提交").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !waiting.isEmpty || !here.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    ShareLink("导出全部文字", item: (waiting + here).map(\.exported).joined(separator: "\n---\n\n"))
+                }
+            }
+        }
+        .onAppear { inbox.reload() }
+        .refreshable { inbox.reload() }
+        .sheet(item: $checking) { SubmitView(connection: connection, id: $0.id).environment(inbox) }
+        .confirmationDialog("删除这一项？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible,
+                            presenting: removing) { item in
+            Button("删除", role: .destructive) { inbox.remove(item.id) }
+        } message: { item in
+            Text(item.submission?.state == .asked ? "它可能已经提交成功。删除后不能再核对，服务上的资料不受影响。"
+                 : item.submission?.state == .sent ? "只删除这条记录，服务上的资料不受影响。" : "它只存在这台设备上，删除后不能恢复。")
+        }
+    }
+
+    @ViewBuilder private func part(_ title: String, _ items: [InboxItem]) -> some View {
+        if !items.isEmpty {
+            Section {
+                ForEach(items) { item in
+                    Button { checking = .init(id: item.id) } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(verbatim: item.title).font(.rowTitle).foregroundStyle(Color.tone(.ink)).multilineTextAlignment(.leading)
+                            Text(state(item)).font(.meta).foregroundStyle(Color.tone(item.submission?.state == .asked ? .warm : .muted))
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .itemRow(item.id, selected: false)
+                    .swipeActions { Button("删除", role: .destructive) { removing = item } }
+                    .contextMenu { Button("删除", role: .destructive) { removing = item } }
+                }
+            } header: {
+                SectionTitle(title)
+            }
+        }
+    }
+
+    private func state(_ item: InboxItem) -> String {
+        if inbox.sending.contains(item.id) { return item.kindTitle + " · 正在提交" }
+        switch item.submission?.state {
+        case .sent: return item.kindTitle + " · " + (item.submission?.at.formatted(date: .abbreviated, time: .shortened) ?? "") + " 已提交"
+        case .asked: return item.kindTitle + " · 结果不明，点开核对"
+        case nil: return item.kindTitle + " · 已存本机"
+        }
+    }
+}
+
+/// Shows one item and where it goes, before anything leaves the phone.
+private struct SubmitView: View {
+    let connection: Connection
+    let id: UUID
+    @Environment(Inbox.self) private var inbox
+    @Environment(\.dismiss) private var dismiss
+    @State private var title = ""
+    @State private var remark = ""
+    @State private var text = ""
+    @State private var asEpisode = true
+    @State private var allowAudio = false
+    @State private var offer: WritingClient.EpisodeOffer?
+    @State private var problem: String?
+
+    private var item: InboxItem? { inbox.items.first { $0.id == id } }
+    private var episode: Bool { item?.video != nil && asEpisode && connection.canSubmitEpisodes }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let item {
+                    content(item).listRowBackground(Color.tone(.soft))
+                    if item.submission?.state != .sent { target(item).listRowBackground(Color.tone(.soft)) }
+                    if let problem = problem ?? inbox.problem { Section { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }.listRowBackground(Color.tone(.soft)) }
+                }
+            }
+            .scrollContentBackground(.hidden).background(Color.tone(.paper))
+            .navigationTitle(item?.kindTitle ?? "待提交").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { keep(); dismiss() } } }
+        }
+        .onAppear { (title, remark, text) = (item?.title ?? "", item?.remark ?? "", item?.text ?? "") }
+        .onDisappear(perform: keep)
+        .task(id: [episode, allowAudio]) { await ask() }
+    }
+
+    private func keep() {
+        inbox.edit(id) {
+            let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !title.isEmpty { $0.title = title }
+            $0.remark = remark.trimmingCharacters(in: .whitespacesAndNewlines)
+            if SparkText.hasVisibleText(text) || $0.address != nil || !$0.files.isEmpty { $0.text = text }
+        }
+    }
+
+    @ViewBuilder private func content(_ item: InboxItem) -> some View {
+        let fixed = item.submission != nil
+        Section {
+            TextField("标题", text: $title, axis: .vertical).disabled(fixed)
+            if let address = item.address { Text(verbatim: address).font(.meta).foregroundStyle(Color.tone(.muted)).textSelection(.enabled) }
+            if !item.text.isEmpty { TextField("内容", text: $text, axis: .vertical).lineLimit(1...14).disabled(fixed) }
+            ForEach(item.files, id: \.name) { file in
+                LabeledContent(file.name) { Text(Int64(file.size), format: .byteCount(style: .file)) }
+            }
+            if !fixed || !remark.isEmpty { TextField("备注（可选）", text: $remark, axis: .vertical).lineLimit(1...8).disabled(fixed) }
+        }
+        Section {
+            ShareLink("导出文字", item: item.exported)
+            if item.submission?.state != .sent, !item.files.isEmpty, let folder = inbox.folder {
+                ShareLink("导出文件", items: item.files.map { folder.url($0, of: item.id) })
+            }
+        }
+    }
+
+    @ViewBuilder private func target(_ item: InboxItem) -> some View {
+        let service = connection.service.title
+        if item.submission != nil {
+            Section {
+                Button("核对") { send() }.disabled(busy || !inbox.belongs(item, to: connection))
+            } footer: {
+                Text(inbox.belongs(item, to: connection) ? "上次没有收到 \(service) 的答复。核对会重发同一个请求，已经提交过的不会再提交一次。"
+                     : "这一项是用另一个账号提交的，请连接原来的账号后再核对。")
+            }
+        } else {
+            if item.video != nil, connection.canSubmitEpisodes {
+                Section {
+                    Picker("提交为", selection: $asEpisode) {
+                        Text("节目，整理成小结和文稿").tag(true)
+                        Text("链接，只存网址").tag(false)
+                    }
+                    if asEpisode { Toggle("没有字幕时，用音轨转写", isOn: $allowAudio).tint(Color.tone(.control)) }
+                } footer: {
+                    if asEpisode {
+                        if let offer {
+                            Text("在 \(service) 上处理，结果只有你能看，不产生模型费用。24 小时内还能提交 \(offer.remaining) 次。")
+                        } else if problem == nil {
+                            Text("正在向 \(service) 核对处理条件…")
+                        }
+                    }
+                }
+            }
+            Section {
+                Button("提交到 \(service)") { send() }.fontWeight(.semibold)
+                    .disabled(busy || !connection.canWrite || episode && (offer.map { !$0.isFreeAndPrivate || $0.remaining < 1 } ?? true))
+                if item.staysHere {
+                    Button("移到「等你核对」") { inbox.edit(id) { $0.staysHere = false } }
+                } else {
+                    Button("只存在这台设备") { keep(); inbox.edit(id) { $0.staysHere = true }; dismiss() }
+                }
+            } footer: {
+                Text(connection.canWrite ? (episode ? "" : "会新建一篇只有你能看的资料。" + (item.address != nil && item.text.isEmpty ? "只存链接，不抓取正文。" : ""))
+                     : "当前身份不能提交资料。")
+            }
+        }
+        if busy { Section { HStack { Spacer(); ProgressView("正在提交…"); Spacer() } } }
+    }
+
+    private var busy: Bool { inbox.sending.contains(id) }
+
+    private func ask() async {
+        (offer, problem) = (nil, nil)
+        guard episode, item?.submission == nil, let video = item?.video else { return }
+        do {
+            let new = try await connection.offer(video, allowAudio: allowAudio)
+            guard !Task.isCancelled else { return }
+            offer = new
+            if !new.isFreeAndPrivate { problem = "这个服务处理节目会产生费用、上传音频或让别人看到结果。手机上不能提交，请在电脑上操作。" }
+        } catch {
+            if !Task.isCancelled { problem = "没有问到处理条件，请检查网络后重新打开。" }
+        }
+    }
+
+    private func send() {
+        keep()
+        Task { if await inbox.submit(id, to: connection, asEpisode: episode, allowAudio: allowAudio) { dismiss() } }
+    }
+}
+
+/// ＋: a link, a note or files. They go to the same list as things shared from other apps.
+struct AddView: View {
+    let connection: Connection
+    @Environment(Inbox.self) private var inbox
+    @Environment(\.dismiss) private var dismiss
+    /// An unfinished note survives when the app is ended.
+    @AppStorage("inbox.draft") private var words = ""
+    @State private var picking = false
+    @State private var files = [URL]()
+    @State private var problem: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("写一条随手记，或贴一个链接", text: $words, axis: .vertical).lineLimit(5...16)
+                } footer: {
+                    Text(address == nil ? "没写完也会留在这里。" : "会作为链接收录。")
+                }
+                .listRowBackground(Color.tone(.soft))
+                Section {
+                    ForEach(files, id: \.self) { Text(verbatim: $0.lastPathComponent) }.onDelete { files.remove(atOffsets: $0) }
+                    Button("选择文件") { picking = true }
+                } footer: {
+                    Text("文件合计不超过 10 MB。")
+                }
+                .listRowBackground(Color.tone(.soft))
+                if let problem = problem ?? inbox.problem { Section { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }.listRowBackground(Color.tone(.soft)) }
+            }
+            .scrollContentBackground(.hidden).background(Color.tone(.paper))
+            .navigationTitle("收录").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("存下", action: save).disabled(trimmed.isEmpty && files.isEmpty) }
+            }
+            .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result { files += urls.filter { !files.contains($0) } }
+            }
+        }
+    }
+
+    private var trimmed: String { words.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var address: String? {
+        guard !trimmed.contains(where: \.isWhitespace), ArticleBlock.webAddress(trimmed) != nil else { return nil }
+        return trimmed
+    }
+
+    private func save() {
+        problem = nil
+        var read = [(name: String, data: Data)](), size = 0
+        for url in files {
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            size += bytes
+            guard size <= InboxFolder.maxBytes else { return problem = Inbox.message(InboxFolder.Problem.tooLarge) }
+            guard let data = try? Data(contentsOf: url) else { return problem = "「\(url.lastPathComponent)」读不出来，没有存下。" }
+            read.append((url.lastPathComponent, data))
+        }
+        let title = address.flatMap { URL(string: $0)?.host() } ?? trimmed.split(separator: "\n").first.map { String($0.prefix(60)) }
+            ?? read.first?.name ?? "未命名"
+        if inbox.add(title: title, address: address, text: address == nil ? trimmed : "", files: read) {
+            words = ""
+            dismiss()
+        }
+    }
+}

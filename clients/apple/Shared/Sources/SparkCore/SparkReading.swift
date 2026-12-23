@@ -148,7 +148,7 @@ public actor ReadingClient {
         return .init(idle: tried ? 30 : 8, total: total)
     }
 
-    private static func request(_ operation: String, at address: URL, bearer: String, payload: [String: Any]) throws -> URLRequest {
+    static func request(_ operation: String, at address: URL, bearer: String, payload: [String: Any]) throws -> URLRequest {
         var request = URLRequest(url: address.appending(path: "v1").appending(path: operation))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -160,7 +160,7 @@ public actor ReadingClient {
 
     private struct Refusal: Decodable { let error: String? }
 
-    private static func decode<T: Decodable>(_ data: Data, _ response: HTTPURLResponse) throws -> T {
+    static func decode<T: Decodable>(_ data: Data, _ response: HTTPURLResponse) throws -> T {
         guard response.statusCode == 200 else {
             let reason = data.count <= 4096 ? (try? JSONDecoder().decode(Refusal.self, from: data))?.error : nil
             throw ReadingProblem.refused(status: response.statusCode, reason: reason)

@@ -12,6 +12,10 @@
 		5A20A0000000000000000020 /* math.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = math.js; path = ../macOS/Sources/SparkMac/ReaderAssets/math.js; sourceTree = SOURCE_ROOT; };
 		5A20A0000000000000000022 /* math.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; name = math.css; path = ../macOS/Sources/SparkMac/ReaderAssets/math.css; sourceTree = SOURCE_ROOT; };
 		5A20A0000000000000000024 /* LICENSES.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = LICENSES.txt; path = ../macOS/Sources/SparkMac/ReaderAssets/LICENSES.txt; sourceTree = SOURCE_ROOT; };
+		5A20A0000000000000000030 /* SparkShare.appex in Embed */ = {isa = PBXBuildFile; fileRef = 5A20A0000000000000000031 /* SparkShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		5A20A0000000000000000032 /* SparkMobile in Frameworks */ = {isa = PBXBuildFile; productRef = 5A20A0000000000000000033 /* SparkMobile */; };
+		5A20A0000000000000000031 /* SparkShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SparkShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		5A20A0000000000000000034 /* ShareExtension */ = {isa = PBXFileSystemSynchronizedRootGroup; path = ShareExtension; sourceTree = "<group>"; };
 		5A20A0000000000000000003 /* Spark.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Spark.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5A20A0000000000000000004 /* Spark */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Spark; sourceTree = "<group>"; };
 		5A20A0000000000000000005 /* Config */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Config; sourceTree = "<group>"; };
@@ -28,6 +32,7 @@
 			children = (
 				5A20A0000000000000000005 /* Config */,
 				5A20A0000000000000000004 /* Spark */,
+				5A20A0000000000000000034 /* ShareExtension */,
 				5A20A0000000000000000026 /* Shared with the Mac */,
 				5A20A0000000000000000008 /* Products */,
 			);
@@ -47,6 +52,7 @@
 			isa = PBXGroup;
 			children = (
 				5A20A0000000000000000003 /* Spark.app */,
+				5A20A0000000000000000031 /* SparkShare.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -58,10 +64,12 @@
 				5A20A000000000000000000B /* Sources */,
 				5A20A0000000000000000006 /* Frameworks */,
 				5A20A000000000000000000C /* Resources */,
+				5A20A0000000000000000035 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				5A20A0000000000000000036 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				5A20A0000000000000000004 /* Spark */,
@@ -73,6 +81,74 @@
 			productName = Spark;
 			productReference = 5A20A0000000000000000003 /* Spark.app */;
 			productType = "com.apple.product-type.application";
+		};
+		5A20A0000000000000000037 /* SparkShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5A20A0000000000000000038;
+			buildPhases = (
+				5A20A0000000000000000039 /* Sources */,
+				5A20A000000000000000003A /* Frameworks */,
+				5A20A000000000000000003B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				5A20A0000000000000000034 /* ShareExtension */,
+			);
+			name = SparkShare;
+			packageProductDependencies = (
+				5A20A0000000000000000033 /* SparkMobile */,
+			);
+			productName = SparkShare;
+			productReference = 5A20A0000000000000000031 /* SparkShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		5A20A0000000000000000035 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				5A20A0000000000000000030 /* SparkShare.appex in Embed */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5A20A0000000000000000036 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 5A20A0000000000000000037 /* SparkShare */;
+			targetProxy = 5A20A000000000000000003C /* PBXContainerItemProxy */;
+		};
+		5A20A000000000000000003C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 5A20A000000000000000000D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5A20A0000000000000000037;
+			remoteInfo = SparkShare;
+		};
+		5A20A0000000000000000039 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5A20A000000000000000003A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5A20A0000000000000000032 /* SparkMobile in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5A20A000000000000000003B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
 		};
 		5A20A000000000000000000D /* Project object */ = {
 			isa = PBXProject;
@@ -98,6 +174,7 @@
 			projectRoot = "";
 			targets = (
 				5A20A0000000000000000009 /* Spark */,
+				5A20A0000000000000000037 /* SparkShare */,
 			);
 		};
 		5A20A000000000000000000C /* Resources */ = {
@@ -167,11 +244,46 @@
 			};
 			name = Release;
 		};
+		5A20A000000000000000003D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				INFOPLIST_FILE = Config/Share.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.minxu.spark2.beta.share;
+				PRODUCT_NAME = SparkShare;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		5A20A000000000000000003E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				INFOPLIST_FILE = Config/Share.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.minxu.spark2.beta.share;
+				PRODUCT_NAME = SparkShare;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
 		5A20A000000000000000000E = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				5A20A0000000000000000010 /* Debug */,
 				5A20A0000000000000000011 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5A20A0000000000000000038 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5A20A000000000000000003D /* Debug */,
+				5A20A000000000000000003E /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -188,6 +300,10 @@
 		5A20A000000000000000000F /* XCLocalSwiftPackageReference "../Shared" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = ../Shared;
+		};
+		5A20A0000000000000000033 /* SparkMobile */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SparkMobile;
 		};
 		5A20A0000000000000000002 /* SparkMobile */ = {
 			isa = XCSwiftPackageProductDependency;
