@@ -3722,7 +3722,7 @@ test("研究分析：编辑项目信息时保留 SEC 公司编号，常用指标
   assert.deepEqual(JSON.parse(JSON.stringify(vm.runInNewContext(source))), contract.metrics);
 });
 
-const shownReader = async (item, options = {}) => {
+const shownReader = async (item, options = {}, id = item.id) => {
   const saved = [];
   const app = page(fixture(), (op, body) => {
     if (options.answer?.(op, body)) return options.answer(op, body);
@@ -3732,7 +3732,7 @@ const shownReader = async (item, options = {}) => {
   });
   await app.connect();
   await app.click("view", "shelf");
-  await app.click(item.kind === "doc" ? "document" : "episode-reader", item.id);
+  await app.click(item?.kind === "job" ? "episode-reader" : "document", id);
   return { app, saved, text: index => app.$(`reader-p-${index}`).querySelector(".reader-text") };
 };
 
@@ -3768,6 +3768,53 @@ test("阅读页显示标题、链接、表格、列表和代码，段落编号�
   assert.match(text(9).textContent, /外部图[\s\S]*<img src=x onerror=alert\(1\)> 坏链接/);
   await app.click("reader-mark", "10");
   assert.deepEqual(saved.at(-1).marks, [{ section: "body", paragraph: 10, note: "" }]);
+});
+
+test("保存时发现资料已更新，查看最新版显示新的正文、图片和段落", async () => {
+  let doc = readingItem("doc", "d", { body: "旧的第一段\n\n![](<attachments/a.png>)" }), picture = "b2xk";
+  const { app, text } = await shownReader(null, { answer: (op, body) => op === "shelf" ? { items: [shelfItem("doc", "d")], next: null } :
+    op === "reader" ? doc : op === "read" ? { id: "d", rev: doc.rev, attachments: [{ name: "a.png", data: picture }] } :
+    op === "reading_save" ? body.rev === doc.rev ? { version: body.version + 1 } : { status: 409, body: { error: "conflict" } } : null }, "d");
+  const settle = async () => { for (let wait = 0; wait < 50; wait++) await new Promise(resolve => setImmediate(resolve)); };
+  await settle();
+  const before = text(1).querySelector("img").getAttribute("src");
+  doc = readingItem("doc", "d", { rev: "r2", body: "```\n新的第一段\n```\n\n![](<attachments/a.png>)\n\n新增一段" });
+  picture = "bmV3";
+  await app.click("reader-mark", "0");
+  await app.click("reader-reload");
+  await settle();
+  assert.equal(text(0).querySelector("pre code").textContent.trim(), "新的第一段");
+  assert.equal(text(2).textContent, "新增一段");
+  assert.notEqual(text(1).querySelector("img").getAttribute("src"), before);
+  assert.ok(!app.blobs.has(before));
+});
+
+test("Obsidian 写法的附件图片与普通写法一样显示", async () => {
+  const { text } = await shownReader(readingItem("doc", "d", { body: "![](<attachments/a b.png>)\n\n![[a b.png|封面]]" }), {
+    answer: op => op === "read" ? { id: "d", rev: "r1", attachments: [{ name: "a b.png", data: "YWJj" }] } : null });
+  for (let wait = 0; wait < 50 && !text(0).querySelector("img"); wait++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(text(0).querySelectorAll("img").length, 1);
+  assert.equal(text(1).querySelector("img")?.getAttribute("alt"), "封面");
+  assert.equal(text(1).querySelector("img").getAttribute("src"), text(0).querySelector("img").getAttribute("src"));
+});
+
+test("空行隔开的代码保留缩进，注释不显示，语言配对与 Mac 一致", async () => {
+  const code = await shownReader(readingItem("doc", "d", { body: "```py\ndef a():\n\n    return 1\n```\n\n甲 <!-- 私下\n\n隐藏\n\n收尾 --> 乙\n\n`<!--` 写法\n\n丙 <!-- 没有结束" }));
+  assert.match(code.text(1).querySelector("pre code").textContent, /^    return 1/);
+  assert.deepEqual([2, 3, 4, 5, 6].map(index => code.text(index).textContent.trim()), ["甲", "", "乙", "<!-- 写法", "丙 <!-- 没有结束"]);
+  assert.ok(code.app.$("reader-p-3").classList.contains("reader-away"));
+
+  const away = app => [...app.$("reader-scroll").querySelectorAll(".reader-paragraph")].flatMap((block, index) => block.classList.contains("reader-away") ? [index] : []);
+  // One list split by blank lines belongs to the one translation after it.
+  const list = await shownReader(readingItem("doc", "d", { body: "## 原文\n\nIntro text.\n\n> 介绍。\n\n- First point\n\n- Second point\n\n> 第一点\n> 第二点" }));
+  await list.app.click("reader-language", "zh");
+  assert.deepEqual(away(list.app), [1, 3, 4]);
+  // Footnotes are not untranslated paragraphs.
+  const notes = Array.from({ length: 7 }, (_, index) => `[^${index}]: English source ${index}`).join("\n\n");
+  const cited = await shownReader(readingItem("doc", "d", { body: `## 正文\n\nOne line.[^0]\n\n> 一行。\n\nTwo lines.\n\n> 两行。\n\n${notes}` }));
+  assert.equal(cited.app.$("reader-language").hidden, false);
+  await cited.app.click("reader-language", "zh");
+  assert.deepEqual(away(cited.app), [1, 3]);
 });
 
 test("加入复盘和研究的仍是原文，不是显示后的文字", async () => {

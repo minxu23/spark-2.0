@@ -16,6 +16,18 @@ struct InvestmentTests {
             "name": "云川半导体", "timezone": "Asia/Shanghai", "external": settings["external"] ?? false, "secrets": settings["secrets"] ?? []]))
     }
 
+    @Test func anOptionStoredInACompetitionProjectStillOpens() throws {
+        var project = Self.project("competition")
+        let kept = InvestmentRecord(type: "option", id: "o1", rev: 1, at: 1, author: "m1", seq: 2, data: ["name": "跟进降价"])
+        project.apply(InvestmentCommit(at: 1, items: [.init(record: kept)]))
+        #expect(project.current("option").map { $0.text("name") } == ["跟进降价"])
+        #expect(throws: InvestmentProblem.self) {
+            try project.stage([InvestmentChange("option", "o2", ["name": "跟进降价"])], author: "m1", members: ["m1"], now: 2) { _ in nil }
+        }
+        let removed = try project.stage([InvestmentChange("option", "o1", base: 1, nil)], author: "m1", members: ["m1"], now: 2) { _ in nil }
+        #expect(removed.first?.data == nil)
+    }
+
     private static func decode<T: Decodable>(_ value: InvestmentValue) throws -> T {
         try JSONDecoder().decode(T.self, from: JSONEncoder().encode(value))
     }

@@ -56,9 +56,12 @@ struct ShelfServiceSearchTests {
     }
 
     private func waitUntil(_ predicate: () async -> Bool) async throws {
+        // Counts turns, not only time: in a full run, window tests can hold the main actor for seconds.
         let deadline = ContinuousClock.now + .seconds(3)
-        while ContinuousClock.now < deadline {
+        var turns = 0
+        while ContinuousClock.now < deadline || turns < 100 {
             if await predicate() { return }
+            turns += 1
             try await Task.sleep(for: .milliseconds(10))
         }
         try #require(await predicate(), "合成搜索未进入预期状态")

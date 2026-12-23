@@ -1187,10 +1187,14 @@ async function verifyReview(build = false, background = false) {
   $("workspace-title").focus();
 }
 
+function releasePictures(reader) {
+  for (const url of reader.pictures?.values() ?? []) URL.revokeObjectURL(url);
+}
+
 function stopReading() {
   if (reading) {
     clearTimeout(reading.timer);
-    for (const url of reading.pictures?.values() ?? []) URL.revokeObjectURL(url);
+    releasePictures(reading);
   }
   reading = null;
 }
@@ -1209,7 +1213,8 @@ function clearReadingViews() {
   $("dialog").replaceChildren();
 }
 
-const paragraphs = text => (text ?? "").replace(/\r\n?/g, "\n").split(/\n[ \t]*\n+/).map(p => p.trim()).filter(Boolean);
+const passages = text => (text ?? "").replace(/\r\n?/g, "\n").split(/\n[ \t]*\n+/).filter(p => p.trim());
+const paragraphs = text => passages(text).map(p => p.trim());
 const hasVersion = version => typeof version === "string" || Number.isInteger(version);
 const markKey = (section, paragraph) => `${section}:${paragraph}`;
 const sameReadingVersion = (a, b) => a.rev === b.rev && a.version === b.version;
@@ -1438,6 +1443,9 @@ async function loadReader(reader) {
   reader.sections = null;
   reader.editing = null;
   reader.returning = false;
+  // The document may have changed. What was prepared for the last version must not stand in for the new one.
+  releasePictures(reader);
+  reader.pictures = reader.outlines = reader.shown = null;
   readerMessage("正在打开资料…");
   try {
     const { kind, id } = reader;
@@ -1546,7 +1554,7 @@ function readerHTML(reader, index) {
   const { section, sections } = reader;
   reader.outlines ??= {};
   reader.shown ??= {};
-  const outline = reader.outlines[section] ??= readerView.survey(sections[section]);
+  const outline = reader.outlines[section] ??= { ...readerView.survey(sections[section]), indented: passages(reader.data[section]) };
   const shown = reader.shown[section] ??= [];
   return shown[index] ??= readerView.html(sections[section], index, outline, reader.pictures);
 }
@@ -1669,13 +1677,15 @@ function showPanels(reader) {
 const pictureTypes = [[/\.jpe?g$/i, "image/jpeg"], [/\.png$/i, "image/png"], [/\.webp$/i, "image/webp"], [/\.gif$/i, "image/gif"]];
 const pictureAddress = (type, data) => URL.createObjectURL(new Blob([Uint8Array.from(atob(data), char => char.charCodeAt(0))], { type }));
 
+const showsPicture = text => /!\[[^\]\n]*\]\(<?attachments\/|!\[\[/.test(text);
+
 // The reading reply has no attachments, so an article with pictures is read once more.
 async function loadReaderPictures(reader) {
-  if (reader.kind !== "doc" || reader.pictures || !/!\[[^\]\n]*\]\(<?attachments\//.test(reader.data?.body ?? "")) return;
+  if (reader.kind !== "doc" || reader.pictures || !showsPicture(reader.data?.body ?? "")) return;
   const found = reader.pictures = new Map();
   try {
     const doc = await post("read", { id: reader.id });
-    if (reading !== reader || doc.rev !== reader.data?.rev || !Array.isArray(doc.attachments)) return;
+    if (reading !== reader || reader.pictures !== found || doc.rev !== reader.data?.rev || !Array.isArray(doc.attachments)) return;
     for (const { name, data } of doc.attachments) {
       const type = pictureTypes.find(([ending]) => ending.test(name))?.[1];
       if (type && typeof data === "string") found.set(name, pictureAddress(type, data));
@@ -1686,7 +1696,7 @@ async function loadReaderPictures(reader) {
   if (!$("reader-scroll")) return;
   keepPlace(reader, () => {
     for (const paragraph of $("reader-scroll").querySelectorAll("[data-paragraph]")) {
-      if (/attachments\//.test(reader.sections[reader.section][paragraph.dataset.paragraph])) {
+      if (showsPicture(reader.sections[reader.section][paragraph.dataset.paragraph])) {
         paragraph.querySelector(".reader-text").innerHTML = readerHTML(reader, Number(paragraph.dataset.paragraph));
       }
     }

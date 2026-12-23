@@ -162,6 +162,12 @@ def service(root, mode, *, initialize=False, execute=None, quota=DEFAULT_QUOTA):
                 thread.join()
 
 
+def deliver(stream, content):
+    # The time limit covers one write, so a large reply goes out in parts for people on a slow line.
+    for start in range(0, len(content), 65536):
+        stream.write(content[start:start + 65536])
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -205,7 +211,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; object-src 'none'; "
                          "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
         self.end_headers()
-        self.wfile.write(content)
+        deliver(self.wfile, content)
 
     def do_POST(self):
         try:
@@ -237,9 +243,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
-        # The time limit covers one write, so a large reply goes out in parts for people on a slow line.
-        for start in range(0, len(content), 65536):
-            self.wfile.write(content[start:start + 65536])
+        deliver(self.wfile, content)
 
 
 def listener(space, port, **options):

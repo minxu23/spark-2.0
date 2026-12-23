@@ -169,6 +169,17 @@ class TeamProjects(Base, unittest.TestCase):
             self.assertEqual(error.exception.reason, "invalid_request")
         self.reject("invalid_request", self.lead, "create", request=self.request(), kind="other", data={"name": "甲", "timezone": ZONE})
 
+    def test_an_option_stored_before_competition_projects_refused_them_still_opens(self):
+        project = self.create(kind="competition", name="封装行业对手")
+        kept = dict(type="option", id="o1", rev=1, at=1, author=self.lead_id, seq=2, data=dict(name="跟进降价"))
+        with mock.patch.object(rules.Project, "stage", return_value=[kept]):
+            self.write(self.lead, project, ("option", "o1", 0, kept["data"]))
+        self.assertEqual([item["data"] for item in self.lead("investment_get", id=project)["records"]], [kept["data"]])
+        with self.assertRaises(Problem):
+            self.write(self.lead, project, ("option", "o2", 0, kept["data"]))
+        self.write(self.lead, project, ("decision", "d1", 0, dict(kind="diary", action="respond", reason="对手降价", date="2026-11-01")))
+        self.write(self.lead, project, ("option", "o1", 1, None))
+
     def test_lead_leaves(self):
         project, personal = self.create(), self.create(kind="security")
         self.put(self.peer, "doc")
