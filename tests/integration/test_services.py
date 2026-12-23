@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 from unittest.mock import patch
 
 from packages.foundation.client import Connection, Replica, search
@@ -157,6 +158,21 @@ class Services(unittest.TestCase):
                     received += len(part)
                     time.sleep(0.015)
         self.assertGreater(received, size)
+
+    def test_tab_icon_follows_the_service(self):
+        web = Path(__file__).resolve().parents[2] / "clients/web"
+        for mode in ("team", "cloud"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
+                with service(Path(folder) / "state", mode, initialize=True) as session, listener(session.workspace, 0) as server:
+                    thread = threading.Thread(target=server.serve_forever)
+                    thread.start()
+                    try:
+                        with urllib.request.urlopen(f"http://127.0.0.1:{server.server_port}/icon.png") as response:
+                            self.assertEqual(response.headers["Content-Type"], "image/png")
+                            self.assertEqual(response.read(), (web / f"icon-{mode}.png").read_bytes())
+                    finally:
+                        server.shutdown()
+                        thread.join()
 
     def test_http(self):
         team = self.start()
