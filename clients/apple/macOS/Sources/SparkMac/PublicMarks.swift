@@ -49,6 +49,13 @@ extension ServiceConnection {
         try await call("public_marks", ["kind": kind, "id": id])
     }
 
+    /// The same revision of an opened document, in the paragraphs that public marks refer to.
+    func publicArticle(_ document: Document) async throws -> PersonalReader {
+        let item: PersonalReader = try await call("reader", ["kind": "doc", "id": document.id])
+        guard item.matches(.init(kind: "doc", id: document.id, rev: document.rev)) else { throw Failure(code: 409) }
+        return item
+    }
+
     func countPublicly(_ on: Bool, kind: String, id: String) async throws -> PublicMarks {
         try await call("public_count", ["kind": kind, "id": id, "count": on])
     }
@@ -275,6 +282,89 @@ struct PublicMarksPanel: View {
                 Button("退出这篇的人数统计") { model.count(false, reader, on: link) }.disabled(model.busy)
                     .publicSceneIdentifier("public.marks.leave", label: "退出人数统计")
             }
+        }
+    }
+}
+
+/// An article collected from the public directory, with what others marked beside its paragraphs.
+struct PublicArticleSheet: View {
+    let document: ServiceConnection.Document
+    let link: ServiceLink
+    @Environment(\.dismiss) private var dismiss
+    @State private var reader: PersonalReader?
+    @State private var model = PublicMarksModel()
+    @State private var failed = false
+    @State private var attempt = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(verbatim: document.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("返回") { dismiss() }.keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("public.sheet.back")
+            }
+            Text("已收录 · 仅自己可见").font(.callout).foregroundStyle(Theme.muted)
+                .publicSceneIdentifier("public.sheet.status", label: "已收录 · 仅自己可见")
+            if failed {
+                HStack {
+                    Text("公开划线暂时读取失败。").foregroundStyle(Theme.muted)
+                    Button("重试") { attempt += 1 }
+                }.font(.callout)
+            }
+            ScrollViewReader { proxy in
+                HStack(alignment: .top, spacing: 18) {
+                    ScrollView { text }
+                    if let reader, PublicMarksModel.available(reader, link) {
+                        Divider()
+                        ScrollView {
+                            PublicMarksPanel(model: model, reader: reader, link: link) { place in
+                                withAnimation { proxy.scrollTo(place, anchor: .top) }
+                            }
+                        }.frame(width: 220)
+                    }
+                }
+            }
+        }
+        .padding(26).frame(width: 760, height: 560)
+        .background(Theme.paper).foregroundStyle(Theme.ink)
+        .tint(PaletteSelection.app.value.controlColor)
+        .task(id: attempt) { await load() }
+        .onDisappear { model.reset() }
+    }
+
+    @ViewBuilder private var text: some View {
+        if let reader {
+            let lines = reader.lines("body")
+            LazyVStack(alignment: .leading, spacing: 14) {
+                ForEach(lines.indices, id: \.self) { index in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(verbatim: lines[index]).textSelection(.enabled).lineSpacing(4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let marks = model.marks, marks.places.contains(index) {
+                            PublicMarksBeside(marks: marks, paragraph: index)
+                                .publicSceneIdentifier("public.article.marks.\(index)", label: "公开划线")
+                        }
+                    }.id(index)
+                }
+            }
+        } else {
+            Text(verbatim: document.body ?? "").textSelection(.enabled).lineSpacing(4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func load() async {
+        guard link.info.canUsePublicMarks else { return }
+        failed = false
+        do {
+            let item = try await link.api.publicArticle(document)
+            try Task.checkCancellation()
+            reader = item
+            model.load(item, on: link)
+        } catch {
+            // The text that is already open stays readable.
+            if !Task.isCancelled { failed = true }
         }
     }
 }

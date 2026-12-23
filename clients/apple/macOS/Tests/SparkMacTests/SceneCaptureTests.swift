@@ -340,14 +340,16 @@ import WebKit
             }
             try await requireVisible("确认复盘范围", in: panel)
             try await requireVisible("处理位置", in: panel, scrollIfNeeded: true)
-            try await requireVisible("本机检索", in: panel)
-            try #require(try !visible("发送并问答", in: panel))
-            try await run.capture(id, panel, "确认复盘范围", "复盘范围默认停在本机检索。", variant: "local")
-            try await chooseMenuItem("云端模型 · OpenRouter", from: "本机检索", identifier: "处理位置", in: panel)
-            try await requireVisible("确认发送到 OpenRouter", in: panel, scrollIfNeeded: true)
+            // The button asks the cloud model, so the sheet starts there. Only 发送并问答 sends.
+            try await requireVisible("确认模型与发送范围", in: panel, scrollIfNeeded: true)
             try await requireVisible("发送并问答", in: panel)
             try #require(try !visible("在本机检索", in: panel))
-            try await run.capture(id, panel, "确认发送到 OpenRouter", "手动选择云端后可核对两篇合成资料的发送范围和费用。只取消。")
+            try await run.capture(id, panel, "确认模型与发送范围", "云端提问直接核对两篇合成资料的发送范围和费用。只取消。")
+            // Text recognition drops 的 from the full title.
+            try await chooseMenuItem("本机检索", from: "使用已配置", identifier: "处理位置", in: panel)
+            try await requireVisible("在本机检索", in: panel)
+            try #require(try !visible("发送并问答", in: panel))
+            try await run.capture(id, panel, "确认复盘范围", "也可改为本机检索。", variant: "local")
             // The menu uses a nested tracking loop. Cancel through the sheet's
             // bound Escape shortcut after that loop returns.
             let escape = try keyEvent("\u{1b}", code: 53, modifiers: [], in: panel)

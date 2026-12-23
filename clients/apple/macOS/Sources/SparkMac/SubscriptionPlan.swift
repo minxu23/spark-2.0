@@ -135,11 +135,12 @@ extension LibraryJobs {
         if !retry {resultScope="全部";presentedFeeds=feeds.map(\.id)}
         checkingBatch=feeds.count>1
         busy=true
+        checksOnly=true
         total=feeds.count
         completed=0
         importSummary=""
         task=Task {
-            defer {checkingBatch=false;checksPaused=false;busy=false;task=nil;currentFeed=nil;saveStatus()}
+            defer {checkingBatch=false;checksPaused=false;checksOnly=false;busy=false;task=nil;currentFeed=nil;saveStatus()}
             do {
                 var cursor=0
                 while cursor<feeds.count {
@@ -162,8 +163,9 @@ extension LibraryJobs {
                         currentFeed=feed.id
                         do {
                             let entries=try await read(feed,fresh)
-                            guard service.permits(library.location),workspace.jobs === self,!Task.isCancelled,
-                                  subscriptions.contains(feed) else {return}
+                            guard service.permits(library.location),workspace.jobs === self,!Task.isCancelled else {return}
+                            // Its group may change meanwhile. A source that was removed keeps no result.
+                            guard subscriptions.contains(where:{$0.id==feed.id && $0.url==feed.url}) else {completed+=1;continue}
                             let previous=results[feed.id] ?? []
                             let rows=try FeedResult.checking(entries,feed:feed,library:fresh,previous:previous,index:index)
                             let added=rows.pendingIDs.subtracting(previous.map(\.id)).count
@@ -184,7 +186,8 @@ extension LibraryJobs {
 
 extension LibraryJobs {
     func current(_ plan:SubscriptionPlan)->Bool {
-        let ids=Set(presentedFeeds)
+        // The page may show other sources while this plan runs.
+        let ids=Set(plan.feeds.map(\.id))
         return subscriptions.filter{ids.contains($0.id)}==plan.feeds && episodeTarget==plan.target &&
             (plan.dailyTarget == nil || plan.dailyTarget == target(.summary)) &&
             plan.feeds.allSatisfy{results[$0.id]==plan.rows[$0.id]}

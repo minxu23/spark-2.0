@@ -21,6 +21,26 @@ import SparkIngestion
 extension LibraryJobs {
     var hasServiceWork: Bool { busy || task != nil || translation.running }
 
+    /// Sources may change while the running task only checks them.
+    var canEditSources: Bool { !busy && task == nil || checksOnly }
+
+    /// A task that writes files works from the library as it was, and rescans when it ends.
+    var holdsLibrary: Bool { hasServiceWork && !(checksOnly && !translation.running) }
+
+    func waitUntilIdle() async {
+        while holdsLibrary {
+            await translation.waitForStop()
+            await task?.value
+            await Task.yield()
+            // Some callers own their own task and expose only the busy flag.
+            if busy && task == nil {
+                await withCheckedContinuation { continuation in
+                    withObservationTracking { _ = busy } onChange: { continuation.resume() }
+                }
+            }
+        }
+    }
+
     func accepts(_ location: LibraryLocation) -> Bool {
         !hasServiceWork && service.permits(location)
     }

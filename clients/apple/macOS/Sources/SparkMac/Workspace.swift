@@ -280,6 +280,30 @@ final class Workspace {
         history.removeAll { $0.articleID.map { !ids.contains($0) } ?? false }
         if let id = route.articleID, !ids.contains(id) { go(.library) }
     }
+    @ObservationIgnored private var unscannedSaves = 0
+
+    /// A file was added while a task held the library. Shows it once the task has ended.
+    func rescanWhenIdle() {
+        guard let jobs, let location = local?.location else { return }
+        unscannedSaves += 1
+        guard unscannedSaves == 1 else { return }
+        Task {
+            defer { unscannedSaves = 0 }
+            while true {
+                await jobs.waitUntilIdle()
+                guard self.jobs === jobs, jobs.service.permits(location), let current = local else { return }
+                let known = unscannedSaves
+                guard let fresh = try? await LocalLibrary.load(LocalLibrary.scan(location), replacing: current) else {
+                    jobs.log.insert("请刷新书架，查看刚保存的资料。", at: 0)
+                    return
+                }
+                guard self.jobs === jobs, jobs.service.permits(location) else { return }
+                if jobs.holdsLibrary || known != unscannedSaves { continue }
+                reload(fresh)
+                return
+            }
+        }
+    }
     func finishBrief() {
         briefRead = true
         go(.today)

@@ -16,9 +16,9 @@ import WebKit
     @Test func assistantExtractUsesOnlyThePassedArticle() {
         let article = Article(id: "synthetic", kind: "随手记", source: "样例", title: "标题", summary: "摘要",
                               sections: ["## 观察", "这份样例的箱子里有三颗球。", "另一个段落。"])
-        #expect(AssistantBox.excerpt(matching: "三颗球", in: article) == article.sections[1])
-        #expect(AssistantBox.excerpt(matching: "观察", in: article) == nil)
-        #expect(AssistantBox.excerpt(matching: "另一篇文章", in: article) == nil)
+        #expect(AssistantBox.excerpts(matching: "三颗球", in: article) == [article.sections[1]])
+        #expect(AssistantBox.excerpts(matching: "观察", in: article).isEmpty)
+        #expect(AssistantBox.excerpts(matching: "另一篇文章", in: article).isEmpty)
     }
 
     @Test func exampleQuestionOnlyFillsABlankDraft() {

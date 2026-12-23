@@ -23,6 +23,8 @@ struct ResearchDesk: View {
     @State private var scopePresentation: ScopePresentation?
     @State private var excluded = Set<String>()
     @State private var useCloud = false
+    /// The last choice made by a button or the picker. Materials that keep the cloud away do not change it.
+    @State private var wantsCloud = false
     @State private var includeHistory = false
     @State private var scopeError = ""
     private var current: ReviewTurn? { jobs.turns.first { $0.id == jobs.activeTurn } }
@@ -60,7 +62,7 @@ struct ResearchDesk: View {
     private func startReview(deepResearch: Bool = false) {
         let route = targets(deepResearch: deepResearch)
         if !route.isConfigured { settings = true }
-        else if route.usesCloud { showScope(deepResearch: deepResearch) }
+        else if route.usesCloud { showScope(deepResearch: deepResearch, asksCloud: true) }
         else { run(true, deepResearch: deepResearch) }
     }
     private var reviewContent: some View {
@@ -75,6 +77,8 @@ struct ResearchDesk: View {
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
     var body:some View {
+        // Only the scope sheet uses this. Without reading it here, the sheet opens with the value from before the button.
+        let _ = useCloud
         GeometryReader { geo in
             let layout = ReviewLayout(width: geo.size.width)
             VStack(alignment:.leading,spacing:0) {
@@ -478,12 +482,13 @@ struct ResearchDesk: View {
         )
     }
 
-    private func showScope(deepResearch: Bool = false) {
+    private func showScope(deepResearch: Bool = false, asksCloud: Bool = false) {
         let ids = Set(items.map(\.id))
         let approval = snapshot(ids: ids, attachHistory: followUp, deepResearch: deepResearch)
             ?? snapshot(ids: ids, attachHistory: false, deepResearch: deepResearch)
         excluded = []
-        useCloud = false
+        wantsCloud = asksCloud
+        useCloud = asksCloud && approval?.canSend == true
         includeHistory = false
         scopeError = ""
         scopePresentation = approval.map { ScopePresentation(snapshot: $0, deepResearch: deepResearch) }
@@ -503,11 +508,12 @@ struct ResearchDesk: View {
         return ReviewScopeSheet(materials: chosen, previewPayload: remote,
                                 remove: { excluded.insert($0) },
                                 cancel: { if scopePresentation?.id == presentation.id { scopePresentation = nil } }) {
-            Picker("处理位置", selection: $useCloud) {
+            Picker("处理位置", selection: Binding { useCloud } set: { useCloud = $0; wantsCloud = $0 }) {
                 Text("本机检索").tag(false)
                 if cloudAllowed { Text("使用已配置的模型").tag(true) }
             }.secondaryPicker()
-            .onChange(of: cloudAllowed) { if !cloudAllowed { useCloud = false } }
+            // Taking out the material that kept the cloud away restores the last choice.
+            .onChange(of: cloudAllowed) { useCloud = cloudAllowed && wantsCloud }
             if readOnly {
                 Text("请先排除仅允许阅读的资料。").foregroundStyle(Theme.muted)
             } else if localOnly {

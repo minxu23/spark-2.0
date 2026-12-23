@@ -461,7 +461,7 @@ struct InvestmentSidebar<Heading: View, Row: View>: View {
 
     var body: some View {
         let store = workspace.research
-        if !store.entries.isEmpty || !store.unreadable.isEmpty {
+        if store.available || !store.entries.isEmpty || !store.unreadable.isEmpty {
             heading()
             ForEach(store.active) { row($0) }
             if !store.archived.isEmpty {

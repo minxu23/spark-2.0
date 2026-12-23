@@ -160,6 +160,20 @@ extension Workspace {
         else { toggleInspector(.assistant) }
     }
 
+    func canAskInReview(_ article: Article) -> Bool {
+        isLocal && jobs != nil && ReviewPermission.forArticle(article, localLibrary: true) != .readOnly
+    }
+
+    /// Adds to a question that is already being written, and to the materials already chosen.
+    func askInReview(_ question: String, about article: Article) {
+        guard canAskInReview(article), let jobs, !jobs.review.pending else { return }
+        let draft = jobs.question.trimmingCharacters(in: .whitespacesAndNewlines)
+        jobs.question = draft.isEmpty || draft == question ? question : draft + "\n" + question
+        selection.insert(article.id)
+        discussionDraft = ""
+        go(.review)
+    }
+
     func saveSampleReview(_ answer: SampleReviewAnswer) {
         guard !isLocal else { return }
         let report = Article(id: "report-\(reports.count + 1)", kind: "报告", source: "示例复盘",
