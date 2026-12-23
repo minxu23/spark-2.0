@@ -25,6 +25,8 @@ final class PublicationComposer {
     /// Pictures offered with the copy. Positions identify them, because names may differ only in their encoding.
     private(set) var offered: [PublicationCopy.Attachment] = []
     private(set) var pictureStates: [Int: PictureState] = [:]
+    /// Attachments that the public text does not show, such as a picture in a private note. Older services do not tell.
+    private(set) var loose: Set<Int> = []
     private(set) var picked: Set<Int> = []
     private var loading: Task<Void, Never>?
     var isLoadingPictures: Bool { loading != nil }
@@ -68,6 +70,7 @@ final class PublicationComposer {
         loading?.cancel()
         loading = nil
         offered = []
+        loose = []
         pictureStates = [:]
         picked = []
     }
@@ -104,8 +107,8 @@ final class PublicationComposer {
                 catch {}
                 guard stamp == generation, draft.source == source else { return }
                 pictureStates[index] = state
-                // Pictures belong to the article, so they are published unless the author takes them out.
-                if case .ready = state, picked.count < pictureLimit { picked.insert(index) }
+                // Pictures in the text belong to the article, so they are published unless the author takes them out.
+                if case .ready = state, !loose.contains(index), picked.count < pictureLimit { picked.insert(index) }
             }
             loading = nil
         }
@@ -168,6 +171,10 @@ final class PublicationComposer {
         choices = nil
         step = .editing
         if link.info.canPublishPictures { offered = copy.pictures ?? [] }
+        if placed {
+            let shown = PublicPlaces.numbers(in: copy.text)
+            loose = Set(offered.indices.filter { !shown.contains($0 + 1) })
+        }
         loadPictures(on: link)
     }
 

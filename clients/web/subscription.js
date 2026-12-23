@@ -2085,9 +2085,12 @@ function prepareClip(id) {
       if (!Object.hasOwn(prepareErrors, error.message)) throw error;
       return notify(prepareErrors[error.message], true);
     }
+    const available = capabilities.publicationPictures === true && Array.isArray(draft.pictures) ? draft.pictures : [];
+    // Attachments that the public text does not show, such as a picture in a private note. Older services do not tell.
+    const shown = new Set(Array.from(draft.text.matchAll(pictureMarker), match => Number(match[1]) - 1));
+    const loose = new Set(placed ? available.flatMap(({ name }, index) => shown.has(index) ? [] : [name]) : []);
     compose({ kind: "clip", placed, title: draft.title, text: draft.text, url: draft.url, source: { id, rev: draft.rev },
-      notes: draft.notes, images: draft.images, localPaths: draft.localPaths,
-      available: capabilities.publicationPictures === true && Array.isArray(draft.pictures) ? draft.pictures : [] });
+      notes: draft.notes, images: draft.images, localPaths: draft.localPaths, available, loose });
   });
 }
 
@@ -2207,8 +2210,8 @@ async function loadPreviews(draft) {
     }
     if (composer !== draft) return url && URL.revokeObjectURL(url);
     draft.previews.set(name, url || null);
-    // Pictures belong to the article, so they are published unless the author takes them out.
-    if (url && draft.picked.size < pictureLimit()) draft.picked.add(name);
+    // Pictures in the text belong to the article, so they are published unless the author takes them out.
+    if (url && !draft.loose.has(name) && draft.picked.size < pictureLimit()) draft.picked.add(name);
     showPreviews();
   }
 }
@@ -2219,7 +2222,8 @@ function showPreviews() {
     const url = composer.previews.get(name);
     label.querySelector("input").disabled = !url;
     label.querySelector("input").checked = composer.picked.has(name);
-    label.querySelector("span").textContent = url === null ? `${name}（无法处理，不能公开）` : url ? name : `${name}（正在处理）`;
+    label.querySelector("span").textContent = url === null ? `${name}（无法处理，不能公开）` : !url ? `${name}（正在处理）` :
+      composer.loose.has(name) ? `${name}（正文没有引用）` : name;
     if (url) {
       const image = label.querySelector("img");
       if (image.getAttribute("src") !== url) image.src = url;
@@ -2238,7 +2242,7 @@ const picked = () => composer.available.map(({ name }) => name).filter(name => c
 function compose(fields) {
   if (composer && fields && !window.confirm("已有一条未发布的草稿，要用新内容替换吗？")) fields = null;
   if (fields) dropComposer();
-  if (!composer) composer = { available: [], picked: new Set(), previews: new Map(), kind: "annotation", title: "", text: "", url: "", nickname, request: crypto.randomUUID(),
+  if (!composer) composer = { available: [], loose: new Set(), picked: new Set(), previews: new Map(), kind: "annotation", title: "", text: "", url: "", nickname, request: crypto.randomUUID(),
     attempted: false, ...fields };
   if (composer.attempted) return previewPublication();
   const { kind, source, notes, images, localPaths, available, anchor } = composer;

@@ -3021,7 +3021,12 @@ test("公开的图片留在正文原位，取消的图片连同位置一起去�
   assert.deepEqual(sent(app, "publication_prepare"), [{ id: "d1", placed: true }]);
   const form = app.$("compose-form");
   const boxes = [...form.querySelectorAll('[name="picture"]')];
-  assert.ok(boxes.every(box => box.checked));
+  // 正文没有引用的图片不默认勾选，例如只在私人批注里出现的。
+  assert.deepEqual(boxes.map(box => Boolean(box.checked)), [true, true, false]);
+  assert.match(form.querySelector('[data-picture="2"]').textContent, /正文没有引用/);
+  assert.doesNotMatch(form.querySelector('[data-picture="1"]').textContent, /正文没有引用/);
+  boxes[2].checked = true;
+  await app.fire(boxes[2], "change");
   boxes[0].checked = false;
   await app.fire(boxes[0], "change");
   form.querySelector('[name="nickname"]').value = "昵称";
