@@ -113,9 +113,9 @@ final class ArticlePDF: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWi
     /// The reader draws Markdown pictures only, and its notice about a missing picture is no use to the person who gets the PDF.
     private func printable(_ text: String, from path: String) -> String {
         ArticlePicture.rewriting(text) { reference in
-            guard let found = LibraryAsset.resolve(reference.link, from: path), let asset = library.asset(found) else { return "" }
-            guard reference.written.hasPrefix("<") else { return nil }
-            return asset.mime.hasPrefix("image/") ? "![\(reference.label)](<\(reference.link)>)" : ""
+            guard let found = LibraryAsset.resolve(reference.link, from: path), let asset = library.asset(found),
+                  asset.mime.hasPrefix("image/") else { return "" }
+            return reference.written.hasPrefix("<") ? "![\(reference.label)](<\(reference.link)>)" : nil
         }
     }
 
