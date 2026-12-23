@@ -57,6 +57,10 @@ public struct DailyBrief: Codable, Sendable, Equatable {
     public let items: [ShelfItem]
     /// A finished brief that the person wrote or generated today.
     public let edition: ShelfItem?
+
+    public init(today: Int, total: Int, unread: Int, items: [ShelfItem], edition: ShelfItem?) {
+        (self.today, self.total, self.unread, self.items, self.edition) = (today, total, unread, items, edition)
+    }
 }
 
 public struct TaskItem: Codable, Sendable, Equatable, Identifiable {

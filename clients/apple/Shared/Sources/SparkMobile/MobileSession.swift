@@ -136,6 +136,8 @@ public extension ShelfItem {
     struct Key: Hashable, Sendable {
         public let kind: ResourceKind
         public let id: String
+
+        public init(kind: ResourceKind, id: String) { (self.kind, self.id) = (kind, id) }
     }
 
     var key: Key { Key(kind: kind, id: id) }
