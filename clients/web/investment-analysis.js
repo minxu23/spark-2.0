@@ -203,7 +203,7 @@ globalThis.createInvestmentAnalysis = page => {
           <td>${own.expected ? esc(page.amount(own.expected, metric(row.metric))) : "—"}${row.expected ? `<br><small>实际 ${esc(change(row.expected, row.metric))}</small>` : ""}</td>
           <td><strong>${esc(known(row.actual, row.metric))}</strong></td></tr>`; }).join("")}</tbody></table></div>
         ${entry.data.items.map(own => [own.question && `<p>要看的问题（${esc(metricName(own.metric))}）：${esc(own.question)}</p>`, own.guidance && `<p>公司的说法（${esc(metricName(own.metric))}）：${esc(own.guidance)}</p>`].filter(Boolean).join("")).join("")}</article>`;
-    }).join("") || nothing("财报发布前写下指引、自己的预期和要看的问题。保存后不能改，实际数值录入后自动对照。"));
+    }).join("") || nothing("数据发布前写下指引、自己的预期和要看的问题。保存后不能改，实际数值录入后自动对照。"));
   }
 
   function renderPromises() {
@@ -348,7 +348,7 @@ globalThis.createInvestmentAnalysis = page => {
       <p class="muted" data-method="cashflow">投入填负数，收回填正数。确实没有现金流的一年填 0。</p><p class="muted" data-method="dcf">填写每年的自由现金流。确实没有的一年填 0。</p>
       <div id="inv-inputs"></div>
       <p class="muted" data-method="dcf multiple">份数的单位要和金额对应，例如金额用亿元，份数就用亿份。</p>
-      <label data-method="multiple">可比公司<textarea name="peers" rows="3" placeholder="甲公司，18.5，2026-12-20 收盘">${esc((old.peers ?? []).map(peer => [peer.name, peer.multiple, peer.note].filter(Boolean).join("，")).join("\n"))}</textarea><small>每行一家：名称，倍数，来源和日期</small></label>
+      <label data-method="multiple">可比公司<textarea name="peers" rows="3" placeholder="甲公司，18.5，2026-12-20 数据">${esc((old.peers ?? []).map(peer => [peer.name, peer.multiple, peer.note].filter(Boolean).join("，")).join("\n"))}</textarea><small>每行一家：名称，倍数，来源和日期</small></label>
       ${fixed ? '<p class="muted">情景引用了项目里的数值，请在 Mac 上修改。这里保存时保持不变。</p>' : `<label>情景<textarea name="scenarios" rows="2" placeholder="审慎：现金流系数=85，折现率=12">${esc((old.scenarios ?? []).map(scenario =>
         `${scenario.name}：${scenario.changes.map(value => `${inputName(value.key, old.method)}=${value.value ?? ""}`).join("，")}`).join("\n"))}</textarea><small>每行一个，只写改动的部分。现金流系数 100 表示不变。</small></label>`}
       <fieldset data-method="cashflow dcf"><legend>敏感性（可不填）</legend><div class="inv-inline"><label>纵向<select name="row"></select></label>${line("rows", "纵向取值", old.sensitivity?.rows.join(", "), "8, 10, 12")}
