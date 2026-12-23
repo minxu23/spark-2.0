@@ -19,18 +19,37 @@ struct LibraryView: View {
             ReadingColumn(connection: connection, selection: selection)
         }
         .navigationSplitViewStyle(.balanced)
-        .task { if !list.loaded { await reload() } }
+        .task { if list.onlyToday, !list.loaded { await connection.refreshToday() } }
+        .reads(list.onlyToday ? nil : list)
         .onChange(of: phase) {
             guard phase == .active else { return }
             Task {
                 // Yesterday's brief must not stay under the title of today either.
-                if list.onlyToday, list.isYesterday() { await reload() }
+                if list.onlyToday, list.isYesterday() { await connection.refreshToday() }
             }
         }
     }
+}
 
-    private func reload() async {
-        if list.onlyToday { await connection.refreshToday() } else { await list.reload() }
+/// Reads the open list and searches it. This belongs around the columns:
+/// a column loses its tasks while a phone slides it over another one.
+private struct ListReading: ViewModifier {
+    let list: ShelfList?
+    @Environment(Place.self) private var place
+
+    private struct Wish: Equatable {
+        let list: ObjectIdentifier?
+        let search: String
+    }
+
+    func body(content: Content) -> some View {
+        content.task(id: Wish(list: list.map(ObjectIdentifier.init), search: place.search)) {
+            guard let list else { return }
+            let words = place.search.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !list.loaded || words != list.query || list.problem != nil else { return }
+            if !words.isEmpty, (try? await Task.sleep(for: .milliseconds(300))) == nil { return }
+            await list.reload(query: words)
+        }
     }
 }
 
@@ -82,12 +101,6 @@ struct ShelfListing: View {
                             placement: .navigationBarDrawer(displayMode: .always), prompt: list.base == ShelfFilter() ? "搜索标题和正文" : "在「\(title)」里搜索")
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-                .task(id: place.search) {
-                    let words = place.search.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard list.loaded || !words.isEmpty, words != list.query || list.problem != nil else { return }
-                    guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
-                    await list.reload(query: words)
-                }
         }
     }
 
@@ -172,6 +185,8 @@ struct ShelfListing: View {
 }
 
 extension View {
+    func reads(_ list: ShelfList?) -> some View { modifier(ListReading(list: list)) }
+
     /// On iPad the tabs sit above both columns, where the system would show its own white or black.
     @ViewBuilder func paperBehindTabs() -> some View {
         if #available(iOS 18, *) {

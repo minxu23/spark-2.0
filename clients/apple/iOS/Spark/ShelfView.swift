@@ -11,8 +11,6 @@ struct ShelfView: View {
     var body: some View {
         @Bindable var place = place
         let base = place.base ?? ShelfFilter(), list = connection.list(base)
-        // A phone keeps the list ready behind the overview. It reads only what was opened.
-        let wanted = width == .compact ? place.base : base
         NavigationSplitView {
             overview
                 .paperBehindTabs()
@@ -27,8 +25,8 @@ struct ShelfView: View {
             ReadingColumn(connection: connection, selection: place.shelf)
         }
         .navigationSplitViewStyle(.balanced)
-        // The list itself would lose its task while a phone slides it over the overview.
-        .task(id: wanted) { if wanted != nil, !list.loaded { await list.reload() } }
+        // A phone keeps the list ready behind the overview. It reads only what was opened.
+        .reads(place.base == nil && width == .compact ? nil : list)
         .task { if connection.facets.value == nil { await connection.facets.load() } }
         .onChange(of: place.base) { (place.shelf, place.search) = (nil, "") }
     }
