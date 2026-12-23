@@ -5,6 +5,9 @@ import SparkCore
 /// A list the service sends page by page, newest first.
 @MainActor @Observable public final class ShelfList {
     public let onlyToday: Bool
+    /// What this list always keeps to, such as one category.
+    public let base: ShelfFilter
+    public private(set) var filter: ShelfFilter
     public private(set) var items = [ShelfItem]()
     public private(set) var loading = false
     /// The first page has arrived, so an empty list means that there is nothing.
@@ -20,7 +23,11 @@ import SparkCore
     private var round = 0
     private var start = 0
 
-    init(onlyToday: Bool) { self.onlyToday = onlyToday }
+    init(onlyToday: Bool, base: ShelfFilter = ShelfFilter()) {
+        self.onlyToday = onlyToday
+        self.base = base
+        filter = base
+    }
 
     /// Local midnight, as the service only knows moments.
     static func midnight(_ now: Date = Date(), calendar: Calendar = .current) -> Int {
@@ -34,14 +41,26 @@ import SparkCore
         await load(query: wanted, after: "", start: onlyToday ? Self.midnight(now) : 0, round: round)
     }
 
+    /// Rows of the earlier choice leave at once, so they never stand under the new one.
+    public func choose(_ filter: ShelfFilter) async {
+        guard filter != self.filter else { return }
+        self.filter = filter
+        (items, next, loaded) = ([], nil, false)
+        await reload()
+    }
+
     public func loadMore() async {
         guard !loading, let next else { return }
         await load(query: query, after: next, start: start, round: round)
     }
 
+    public func isYesterday(_ now: Date = Date()) -> Bool {
+        onlyToday && loaded && start != Self.midnight(now)
+    }
+
     /// Yesterday's list must not stay under the title of today.
     public func refreshAfterMidnight(now: Date = Date()) async {
-        guard onlyToday, loaded, start != Self.midnight(now) else { return }
+        guard isYesterday(now) else { return }
         await reload(now: now)
     }
 
@@ -54,7 +73,7 @@ import SparkCore
         loading = true
         problem = nil
         do {
-            let page = try await connection.client.shelf(query: query, today: start, after: after)
+            let page = try await connection.client.shelf(query: query, today: start, after: after, filter: filter)
             guard round == self.round, !connection.ended else { return }
             if after.isEmpty {
                 items = []
@@ -62,6 +81,7 @@ import SparkCore
                 self.query = query
                 self.start = start
             }
+            connection.remember(page.items)
             var known = Set(items.map(\.key))
             items += page.items.filter { known.insert($0.key).inserted }
             // A repeated cursor would go round for ever.

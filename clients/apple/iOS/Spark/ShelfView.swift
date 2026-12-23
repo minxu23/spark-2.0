@@ -1,0 +1,145 @@
+import SparkCore
+import SparkMobile
+import SwiftUI
+
+/// The overview of the shelf, one of its parts, and the article. A phone shows them one after the other.
+struct ShelfView: View {
+    let connection: Connection
+    @Environment(Place.self) private var place
+    @Environment(\.horizontalSizeClass) private var width
+
+    var body: some View {
+        @Bindable var place = place
+        let base = place.base ?? ShelfFilter(), list = connection.list(base)
+        NavigationSplitView {
+            overview
+                .paperBehindTabs()
+                .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
+        } content: {
+            ShelfListing(connection: connection, list: list, title: base.title, selection: $place.shelf)
+                .id(base)
+                .paperBehindTabs()
+                .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 420)
+                .task(id: base) {
+                    // A phone keeps this column ready behind the overview. It reads only what was opened.
+                    if !list.loaded, place.base != nil || width != .compact { await list.reload() }
+                }
+        } detail: {
+            ReadingColumn(connection: connection, selection: place.shelf)
+        }
+        .navigationSplitViewStyle(.balanced)
+        .task { if connection.facets.value == nil { await connection.facets.load() } }
+        .onChange(of: place.base) { (place.shelf, place.search) = (nil, "") }
+    }
+
+    private var overview: some View {
+        @Bindable var place = place
+        return List(selection: $place.base) {
+            if let problem = connection.facets.problem {
+                Note(text: problem, action: ("重试", { Task { await connection.facets.load() } })).plainRow()
+            }
+            Section {
+                row(ShelfFilter(), count: connection.facets.value?.total)
+            }
+            if let facets = connection.facets.value {
+                Section {
+                    ForEach(facets.categories.filter { $0.name != "报告" }, id: \.name) { category in
+                        row(ShelfFilter(category: category.name.isEmpty ? ShelfFilter.uncategorized : category.name), count: category.count)
+                    }
+                } header: {
+                    SectionTitle("分类")
+                }
+                Section {
+                    if let lists = facets.lists, connection.hasLists {
+                        row(ShelfFilter(list: .starred), icon: .star, count: lists.starred)
+                        row(ShelfFilter(list: .later), icon: .later, count: lists.later)
+                        row(ShelfFilter(list: .notes), icon: .notes, count: lists.notes)
+                    }
+                    row(ShelfFilter(category: "报告"), icon: .report, count: facets.categories.first { $0.name == "报告" }?.count ?? 0)
+                } header: {
+                    SectionTitle("收藏")
+                }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Color(.paper).ignoresSafeArea())
+        .overlay { if connection.facets.loading, connection.facets.value == nil { ProgressView("正在读取…") } }
+        .refreshable { await connection.facets.load() }
+        .navigationTitle("书架")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { Button("搜索", image: .search, action: place.searchAll) }
+        }
+    }
+
+    private func row(_ filter: ShelfFilter, icon: ImageResource? = nil, count: Int?) -> some View {
+        let selected = (place.base ?? ShelfFilter()) == filter && width != .compact
+        return HStack(spacing: 12) {
+            if let icon { Image(icon).foregroundStyle(Color(.muted)).accessibilityHidden(true) }
+            Text(filter.title).font(.rowTitle).fontWeight(selected ? .bold : nil).foregroundStyle(Color(.ink))
+            Spacer()
+            if let count { Text(count, format: .number).font(.meta).foregroundStyle(Color(.muted)).monospacedDigit() }
+            if width == .compact {
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color(.muted)).accessibilityHidden(true)
+            }
+        }
+        .frame(minHeight: 28)
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+        .itemRow(filter, selected: selected)
+    }
+}
+
+extension ShelfFilter {
+    /// The name of a part of the shelf.
+    var title: String {
+        switch list {
+        case .starred: "星标"
+        case .later: "稍后再读"
+        case .notes: "我的笔记"
+        case .unread: "未读"
+        case .all: category.isEmpty ? "全部资料" : category == Self.uncategorized ? "未分类" : category
+        }
+    }
+}
+
+/// Narrows one part of the shelf: unread, mine or shared with me, and one source.
+struct ShelfChoices: View {
+    let connection: Connection
+    let list: ShelfList
+
+    private enum Choice: Hashable { case all, unread, mine, others }
+
+    private var chosen: Choice {
+        if list.filter.list == .unread { return .unread }
+        return switch list.filter.owned {
+        case .all: .all
+        case .mine: .mine
+        case .others: .others
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Chips(choices: [("全部", .all)] + (connection.hasLists && list.base.list == .all ? [("未读", .unread)] : [])
+                  + [("我的", .mine), ("共享给我", .others)], chosen: chosen) { choice in
+                var filter = list.filter
+                filter.list = choice == .unread ? .unread : list.base.list
+                filter.owned = choice == .mine ? .mine : choice == .others ? .others : .all
+                // Nobody sees where another person's material came from.
+                if choice == .others { filter.source = "" }
+                Task { await list.choose(filter) }
+            }
+            if let sources = connection.facets.value?.sources, !sources.isEmpty, chosen != .others {
+                Picker("来源", selection: Binding(get: { list.filter.source }, set: { source in
+                    var filter = list.filter
+                    filter.source = source
+                    Task { await list.choose(filter) }
+                })) {
+                    Text("全部来源").tag("")
+                    ForEach(sources, id: \.name) { Text(verbatim: $0.name).tag($0.name) }
+                }
+                .pickerStyle(.menu).font(.meta).frame(minHeight: 44).padding(.leading, -12)
+            }
+        }
+    }
+}

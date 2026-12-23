@@ -12,9 +12,19 @@ import SparkCore
     public let expires: Int
     public let today: ShelfList
     public let shelf: ShelfList
+    public let facets: Remote<ShelfFacets>
+    /// Counts from local midnight, so ask again after `today` moved on.
+    public let brief: Remote<DailyBrief>
+    public let reading: Remote<[ContinuityActivity]>
+    public let sessions: Remote<[ContinuityActivity]>
+    public let reports: ShelfList
+    public let tasks: Remote<[TaskItem]>
     let token: String
     // A page is made while a screen draws itself, which must not count as a change.
     @ObservationIgnored var pages = [ShelfItem.Key: ReaderPage]()
+    @ObservationIgnored private var known = [ShelfItem.Key: ShelfItem]()
+    @ObservationIgnored private var lists = [ShelfFilter: ShelfList]()
+    @ObservationIgnored private var reviews = [String: Remote<ReviewSession>]()
     var ended = false
     @ObservationIgnored weak var session: MobileSession?
 
@@ -27,8 +37,62 @@ import SparkCore
         route = client.route
         today = ShelfList(onlyToday: true)
         shelf = ShelfList(onlyToday: false)
+        reports = ShelfList(onlyToday: false, base: ShelfFilter(category: "报告"))
+        facets = Remote { try await $0.facets() }
+        brief = Remote { try await $0.brief(today: ShelfList.midnight()) }
+        reading = Remote { try await $0.recent(.reading, limit: 1) }
+        sessions = Remote { try await $0.recent(.review, limit: 20) }
+        tasks = Remote { try await $0.tasks() }
         today.connection = self
         shelf.connection = self
+        reports.connection = self
+        facets.connection = self
+        brief.connection = self
+        reading.connection = self
+        sessions.connection = self
+        tasks.connection = self
+    }
+
+    public var hasFilters: Bool { info.library?.filters == true }
+    public var hasLists: Bool { hasFilters && info.library?.lists == true }
+    public var hasBrief: Bool { info.library?.brief == true }
+    public var hasRecent: Bool { info.continuity?.supportsRecent == true }
+    public var hasReviews: Bool { hasRecent && info.continuity?.supportsReview == true }
+    public var hasTasks: Bool { info.taskExecution == true && info.parsedRole != .guest }
+
+    /// The list of one place on the shelf. It keeps its search and its position while this connection lasts.
+    public func list(_ base: ShelfFilter) -> ShelfList {
+        if base == ShelfFilter() { return shelf }
+        if let list = lists[base] { return list }
+        let list = ShelfList(onlyToday: false, base: base)
+        list.connection = self
+        lists[base] = list
+        return list
+    }
+
+    public func review(_ id: String) -> Remote<ReviewSession> {
+        if let review = reviews[id] { return review }
+        let review = Remote { try await $0.review(id) }
+        review.connection = self
+        reviews[id] = review
+        return review
+    }
+
+    func remember(_ items: [ShelfItem]) { for item in items { known[item.key] = item } }
+
+    /// Opens something that is named by another answer and may not be on any list.
+    public func page(kind: ResourceKind, id: String, title: String, updated: Int) -> ReaderPage {
+        let key = ShelfItem.Key(kind: kind, id: id)
+        return page(known[key] ?? ShelfItem(kind: kind, id: id, title: title, rev: 0, updated: updated))
+    }
+
+    /// Reads today's page again: the brief, where reading stopped, and the list.
+    public func refreshToday() async {
+        async let list: Void = today.reload()
+        async let brief: Void = hasBrief ? self.brief.load() : ()
+        async let reading: Void = hasRecent ? self.reading.load() : ()
+        async let facets: Void = hasFilters ? self.facets.load() : ()
+        _ = await (list, brief, reading, facets)
     }
 
     /// The reading page of one item, with the place kept while this connection lasts.
@@ -42,14 +106,25 @@ import SparkCore
     /// The page of an item that a list showed or that is already open.
     public func page(_ key: ShelfItem.Key) -> ReaderPage? {
         if let page = pages[key] { return page }
-        return (today.items + shelf.items).first { $0.key == key }.map(page)
+        let briefed = (brief.value?.items ?? []) + [brief.value?.edition].compactMap { $0 }
+        if let item = known[key] ?? briefed.first(where: { $0.key == key }) { return page(item) }
+        return reading.value?.first { $0.target == .resource(kind: key.kind, id: key.id) }.map {
+            page(kind: key.kind, id: key.id, title: $0.title, updated: $0.confirmedAt)
+        }
     }
 
     /// An item that was removed or is no longer shared leaves the lists too.
     func forget(_ key: ShelfItem.Key) {
-        today.remove(key)
-        shelf.remove(key)
+        known[key] = nil
+        for list in [today, shelf, reports] + lists.values { list.remove(key) }
+        brief.change {
+            DailyBrief(today: $0.today, total: $0.total, unread: $0.unread, items: $0.items.filter { $0.key != key },
+                       edition: $0.edition?.key == key ? nil : $0.edition)
+        }
+        reading.change { $0.filter { $0.target != .resource(kind: key.kind, id: key.id) } }
     }
+
+    func clear() { (pages, known, lists, reviews) = ([:], [:], [:], [:]) }
 
     public func expiresSoon(at now: Date = Date()) -> Bool {
         Double(expires) - now.timeIntervalSince1970 < 7 * 86_400
@@ -357,7 +432,7 @@ public extension ShelfItem {
             work = nil
         }
         connection?.ended = true
-        connection?.pages = [:]
+        connection?.clear()
         connection = nil
         restoring = false
         restoreProblem = nil

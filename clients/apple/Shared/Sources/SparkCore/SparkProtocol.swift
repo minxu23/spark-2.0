@@ -79,6 +79,7 @@ public struct Capabilities: Codable, Sendable, Equatable {
     public let deletionState: String?
     public let deletionDueAt: Int?
     public let continuity: ContinuityCapabilities?
+    public let library: LibraryCapabilities?
 
     public var parsedService: ServiceMode? { ServiceMode(rawValue: service) }
     public var parsedRole: ServiceRole? { ServiceRole(rawValue: role) }
@@ -117,6 +118,24 @@ public struct ShelfItem: Codable, Sendable, Equatable, Identifiable {
     public let title: String
     public let rev: Int
     public let updated: Int
+    // Services without `capabilities.library` leave out the rest.
+    public let owner: String?
+    public let shared: Bool?
+    public let category: String?
+    public let source: String?
+    public let summary: String?
+    public let read: Bool?
+    public let starred: Bool?
+    public let later: Bool?
+    public let notes: Int?
+
+    public init(kind: ResourceKind, id: String, title: String, rev: Int, updated: Int, owner: String? = nil, shared: Bool? = nil,
+                category: String? = nil, source: String? = nil, summary: String? = nil, read: Bool? = nil,
+                starred: Bool? = nil, later: Bool? = nil, notes: Int? = nil) {
+        (self.kind, self.id, self.title, self.rev, self.updated) = (kind, id, title, rev, updated)
+        (self.owner, self.shared, self.category, self.source, self.summary) = (owner, shared, category, source, summary)
+        (self.read, self.starred, self.later, self.notes) = (read, starred, later, notes)
+    }
 
     public var sourceRevision: SourceRevision { SourceRevision(rawValue: rev) }
 }

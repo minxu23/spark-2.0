@@ -1,0 +1,157 @@
+import SparkCore
+import SparkMobile
+import SwiftUI
+
+enum ReviewChoice: Hashable {
+    case session(String)
+    case report(ShelfItem.Key)
+}
+
+/// Discussions and reports made elsewhere. Asking stays hidden until AI questions open on phones.
+struct ReviewView: View {
+    let connection: Connection
+    @Environment(Place.self) private var place
+    @Environment(\.horizontalSizeClass) private var width
+
+    var body: some View {
+        NavigationSplitView {
+            listing
+                .paperBehindTabs()
+                .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 420)
+        } detail: {
+            switch place.review {
+            case .report(let key): ReadingColumn(connection: connection, selection: key)
+            case .session(let id):
+                NavigationStack { SessionView(connection: connection, review: connection.review(id)) }
+                    .id(id)
+                    .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
+            case nil:
+                ContentUnavailableView("选一次讨论或一篇报告", image: "TabReview")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.paper))
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+        .task { if !connection.reports.loaded, connection.sessions.value == nil { await load() } }
+    }
+
+    private var listing: some View {
+        @Bindable var place = place
+        let sessions = connection.sessions, reports = connection.reports
+        return List(selection: $place.review) {
+            if let problem = sessions.problem ?? reports.problem {
+                Note(text: problem, action: ("重试", { Task { await load() } })).plainRow()
+            }
+            if let items = sessions.value, !items.isEmpty {
+                Section {
+                    ForEach(items) { item in
+                        if let id = item.target.id {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(verbatim: item.title).font(.rowTitle).foregroundStyle(Color(.ink))
+                                Text(Date(timeIntervalSince1970: Double(item.confirmedAt)), format: .dateTime.year().month().day())
+                                    .font(.meta).foregroundStyle(Color(.muted))
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+                            .itemRow(ReviewChoice.session(id), selected: chosen(.session(id)))
+                        }
+                    }
+                } header: {
+                    SectionTitle("讨论")
+                }
+            }
+            if !reports.items.isEmpty {
+                Section {
+                    ForEach(reports.items, id: \.key) { item in
+                        ItemRow(item: item, style: .shelf, selected: chosen(.report(item.key)))
+                            .itemRow(ReviewChoice.report(item.key), selected: chosen(.report(item.key)))
+                    }
+                    if reports.hasMore, reports.problem == nil {
+                        HStack { Spacer(); ProgressView(); Spacer() }
+                            .plainRow().id(reports.items.count)
+                            .onAppear { Task { await reports.loadMore() } }
+                    }
+                } header: {
+                    SectionTitle("报告")
+                }
+            }
+            if !loading, sessions.problem == nil, reports.problem == nil, sessions.value?.isEmpty ?? true, reports.items.isEmpty {
+                Note(text: "还没有讨论和报告。在 Mac 上同步的讨论，以及传到 \(connection.service.title) 的报告，会显示在这里。").plainRow()
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Color(.paper).ignoresSafeArea())
+        .overlay { if loading, sessions.value == nil, reports.items.isEmpty { ProgressView("正在读取…") } }
+        .refreshable { await load() }
+        .navigationTitle("复盘")
+    }
+
+    private var loading: Bool { connection.sessions.loading || connection.reports.loading }
+
+    private func chosen(_ choice: ReviewChoice) -> Bool { place.review == choice && width != .compact }
+
+    private func load() async {
+        async let sessions: Void = connection.hasReviews ? connection.sessions.load() : ()
+        async let reports: Void = connection.hasFilters ? connection.reports.reload() : ()
+        _ = await (sessions, reports)
+    }
+}
+
+/// One discussion as it was synced, with the passages it quotes.
+private struct SessionView: View {
+    let connection: Connection
+    let review: Remote<ReviewSession>
+    @State private var opened: ReaderPage?
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                if let problem = review.problem {
+                    Note(text: problem, action: ("重试", { Task { await review.load() } }))
+                }
+                if let session = review.value {
+                    Text(verbatim: session.content.title).font(.pageTitle).accessibilityAddTraits(.isHeader)
+                    ForEach(session.content.messages) { message in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(message.role == .user ? "我" : "Spark").font(.meta.weight(.semibold)).foregroundStyle(Color(.muted))
+                            Text(verbatim: message.text).lineSpacing(6).textSelection(.enabled)
+                            ForEach(message.sourceIndices, id: \.self) { index in
+                                Button("原文 \(index + 1)") { open(session.sources[index]) }.frame(minHeight: 44)
+                                    .accessibilityHint("回到引用的段落")
+                            }
+                        }
+                    }
+                    Text("引用的原文").font(.headline).accessibilityAddTraits(.isHeader).padding(.top, 8)
+                    ForEach(Array(session.sources.enumerated()), id: \.offset) { index, source in
+                        Button { open(source) } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text("\(index + 1)").monospacedDigit().foregroundStyle(Color(.muted))
+                                Text(verbatim: source.quote).lineLimit(4).multilineTextAlignment(.leading)
+                                    .foregroundStyle(Color(.ink))
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("回到引用的段落")
+                    }
+                } else if review.loading {
+                    ProgressView("正在读取…").frame(maxWidth: .infinity)
+                }
+            }
+            .foregroundStyle(Color(.ink))
+            .frame(maxWidth: 666, alignment: .leading)
+            .padding(21)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Color(.paper))
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await review.load() }
+        .navigationDestination(item: $opened) { ReaderView(page: $0) }
+    }
+
+    private func open(_ source: ReviewSource) {
+        let page = connection.page(kind: source.kind, id: source.id, title: "", updated: 0)
+        page.jump(to: source)
+        opened = page
+    }
+}

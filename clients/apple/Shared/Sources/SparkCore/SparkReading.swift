@@ -121,7 +121,10 @@ public enum SparkTransport {
 /// and there is no way to name another one.
 public actor ReadingClient {
     enum Operation: String, CaseIterable {
-        case capabilities, shelf, reader, read
+        case capabilities, shelf, reader, read, brief, jobs
+        case facets = "shelf_facets"
+        case recent = "continuity_list"
+        case review = "review_get"
         case status = "pair_status"
         case leave = "pair_leave"
     }
@@ -268,8 +271,32 @@ public actor ReadingClient {
         return info
     }
 
-    public func shelf(query: String = "", today: Int = 0, after: String = "") async throws -> ShelfPage {
-        try await call(.shelf, ["query": query, "today": today, "after": after])
+    public func shelf(query: String = "", today: Int = 0, after: String = "",
+                      filter: ShelfFilter = ShelfFilter()) async throws -> ShelfPage {
+        try await call(.shelf, filter.payload.merging(["query": query, "today": today, "after": after]) { $1 })
+    }
+
+    public func facets() async throws -> ShelfFacets { try await call(.facets) }
+
+    public func brief(today: Int) async throws -> DailyBrief { try await call(.brief, ["today": today]) }
+
+    public func recent(_ type: ContinuityType, limit: Int) async throws -> [ContinuityActivity] {
+        let page: ContinuityPage = try await call(.recent, ["type": type.rawValue, "limit": limit])
+        return page.items
+    }
+
+    public func review(_ id: String) async throws -> ReviewSession {
+        let session: ReviewSession = try await call(.review, ["target": ["kind": "session", "id": id]])
+        guard session.version > 0, session.content.isValid(for: session.sources) else { throw ReadingProblem.unreadable }
+        return session
+    }
+
+    private struct Tasks: Decodable, Sendable { let items: [TaskItem] }
+
+    /// The newest hundred tasks of this account.
+    public func tasks() async throws -> [TaskItem] {
+        let page: Tasks = try await call(.jobs)
+        return page.items
     }
 
     public func reader(kind: ResourceKind, id: String) async throws -> ReaderDocument {

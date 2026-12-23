@@ -29,6 +29,18 @@ struct MineView: View {
                     LabeledContent("授权到期", value: expiry)
                 }
                 .listRowBackground(Color(.soft))
+                if connection.hasTasks {
+                    Section { NavigationLink { TasksView(connection: connection) } label: { Label("任务中心", image: "Tasks") } }
+                        .listRowBackground(Color(.soft))
+                }
+                if let expiry = Installation.expiry {
+                    Section {
+                        LabeledContent("这个版本可用到", value: expiry.formatted(date: .long, time: .shortened))
+                    } footer: {
+                        Text("到期前接上 Mac 重新安装，直接覆盖，不要先删除 App。")
+                    }
+                    .listRowBackground(Color(.soft))
+                }
                 Section {
                     Toggle("在这台设备上保持连接", isOn: Binding(get: { session.remembers }, set: session.setRemember))
                         .tint(Color(.control))

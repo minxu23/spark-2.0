@@ -63,10 +63,28 @@ def pair(code):
 def seed(session, count):
     data = picture()
     session("put", id="article", title="合成文章：手机怎样认出自己的电脑", body=ARTICLE, base=0, request="article",
+            category="剪藏", source="合成周刊",
             attachments=[dict(name="图.png", data=base64.b64encode(data).decode(), sha256=hashlib.sha256(data).hexdigest())])
     for i in range(count):
+        category = ("信息", "论文", "会议", "随手记", "")[i % 5]
         session("put", id=f"doc-{i:03d}", title=f"合成资料 {i:03d}", body=f"第 {i} 篇的正文。\n\n关键词 能源{i % 7}。",
-                base=0, request=f"doc-{i}")
+                base=0, request=f"doc-{i}", category=category, source=f"合成来源 {i % 3}" if category else "")
+    session("put", id="report", title="合成报告：本周复盘", body="这周的笔记里，有一个反复出现的问题。", base=0, request="report", category="报告")
+    for key, field in (("article", "starred"), ("doc-000", "later"), ("doc-001", "read")):
+        if key == "article" or count > 1:
+            target = dict(kind="doc", id=key)
+            session("personal_patch", target=target, sourceRev=session("reader", **target)["rev"], baseVersion=0,
+                    request="state-" + key, set={field: True})
+    page = session("reader", kind="doc", id="article")
+    session("reading_save", kind="doc", id="article", rev=page["rev"], version=page["version"], section="body", paragraph=2,
+            marks=[dict(section="body", paragraph=1, note="合成批注")])
+    # The quote is one paragraph as the service counts them.
+    session("review_save", target=dict(kind="session", id="review"), baseVersion=0, request="review",
+            sources=[dict(kind="doc", id="article", rev=page["rev"], section="body", paragraph=2,
+                          quote="> 这是一段引用，用来检查引用的样式。")],
+            content=dict(title="合成讨论：为什么核对指纹", messages=[
+                dict(id="q", role="user", text="为什么要核对指纹？", sourceIndices=[]),
+                dict(id="a", role="assistant", text="因为手机只认二维码里写明的那一张证书。", sourceIndices=[0])]))
     with session.workspace.transaction() as c:
         transcript = "\n\n".join(f"**主持人**：这是整理稿的第 {i} 段，内容是合成的，用来检查长文阅读。" for i in range(1, 61))
         c.execute("INSERT INTO jobs(id,owner,request,payload,state,transcript,summary,highlights,source,created) "

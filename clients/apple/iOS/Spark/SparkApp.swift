@@ -22,15 +22,24 @@ import SwiftUI
 
 /// Where the person is. It lives above the layout, so folding, rotating or resizing changes the layout and nothing else.
 @Observable final class Place {
-    enum Tab: Hashable { case today, shelf, mine }
+    enum Tab: Hashable { case today, shelf, review, mine }
 
     var tab = Tab.today
     var today: ShelfItem.Key?
     var shelf: ShelfItem.Key?
+    /// The open part of the shelf. Nothing is open when a phone shows the overview.
+    var base: ShelfFilter?
+    var review: ReviewChoice?
     var search = ""
     var searching = false
 
     func reset() {
         (tab, today, shelf, search, searching) = (.today, nil, nil, "", false)
+        (base, review) = (nil, nil)
+    }
+
+    /// Searches everything, wherever the person was.
+    func searchAll() {
+        (tab, base, shelf, searching) = (.shelf, ShelfFilter(), nil, true)
     }
 }

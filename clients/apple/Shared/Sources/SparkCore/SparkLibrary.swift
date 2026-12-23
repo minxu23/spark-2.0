@@ -1,0 +1,75 @@
+import Foundation
+
+/// What `contracts/api/书架列表与简报.md` describes. A missing or unknown version switches everything off.
+public struct LibraryCapabilities: Codable, Sendable, Equatable {
+    public let version: Int
+    public let labels, filters, lists, brief: Bool
+
+    private enum CodingKeys: String, CodingKey { case version, labels, filters, lists, brief }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try? decoder.container(keyedBy: CodingKeys.self)
+        let version = (try? fields?.decode(Int.self, forKey: .version)) ?? 0
+        func flag(_ key: CodingKeys) -> Bool { version == 1 && (try? fields?.decode(Bool.self, forKey: key)) == true }
+        self.version = version
+        (labels, filters, lists, brief) = (flag(.labels), flag(.filters), flag(.lists), flag(.brief))
+    }
+}
+
+public struct ShelfFilter: Hashable, Sendable {
+    public enum Owned: String, Sendable { case all = "", mine, others }
+    public enum Collected: String, Sendable { case all = "", starred, later, unread, notes }
+
+    /// The category name the service uses for materials without one.
+    public static let uncategorized = "none"
+
+    public var category: String
+    public var source: String
+    public var owned: Owned
+    public var list: Collected
+
+    public init(category: String = "", source: String = "", owned: Owned = .all, list: Collected = .all) {
+        (self.category, self.source, self.owned, self.list) = (category, source, owned, list)
+    }
+
+    /// Only what is chosen, because an older service would ignore a filter and send everything.
+    var payload: [String: Any] {
+        ["category": category, "source": source, "owned": owned.rawValue, "list": list.rawValue].filter { !$0.value.isEmpty }
+    }
+}
+
+public struct ShelfFacets: Codable, Sendable, Equatable {
+    public struct Count: Codable, Sendable, Equatable {
+        public let name: String
+        public let count: Int
+    }
+    public struct Lists: Codable, Sendable, Equatable {
+        public let starred, later, unread, notes: Int
+    }
+
+    public let total, mine: Int
+    public let categories, sources: [Count]
+    public let lists: Lists?
+}
+
+public struct DailyBrief: Codable, Sendable, Equatable {
+    public let today, total, unread: Int
+    public let items: [ShelfItem]
+    /// A finished brief that the person wrote or generated today.
+    public let edition: ShelfItem?
+}
+
+public struct TaskItem: Codable, Sendable, Equatable, Identifiable {
+    public struct Execution: Codable, Sendable, Equatable {
+        public let location, waitReason: String
+        public let actions: [String]
+    }
+
+    public let id, state, stage: String
+    public let created: Int
+    public let updated: Int?
+    public let title, video: String?
+    public let execution: Execution?
+
+    public var canRead: Bool { state == "done" && execution?.actions.contains("reader") == true }
+}

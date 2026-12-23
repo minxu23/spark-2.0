@@ -14,4 +14,4 @@ swift test --package-path clients/apple/Shared
 
 免费账号安装的版本 7 天后失效，重新运行一次即可。最多 3 台设备，每台最多 3 个这样安装的 App，Spark 1.0 也占一个。
 
-怎样连接 Team 见[使用说明](../../../docs/使用与迁移/基线版使用说明.md#用手机连接-team)。没有真机时，`tools/pairing-live.py` 可以启动一个只含合成资料的临时 Team，用来在模拟器里走完整个流程。
+怎样连接 Team 见[使用说明](../../../docs/使用与迁移/基线版使用说明.md#用手机连接-team)。没有真机时，`tools/pairing-live.py` 可以启动一个只含合成资料的临时 Team，用来在模拟器里走完整个流程，里面有分类、简报、讨论、报告和任务的样例。

@@ -69,10 +69,11 @@ struct ReaderView: View {
                 .font(.system(size: size, weight: .semibold)).lineSpacing(size * 0.2)
                 .accessibilityAddTraits(.isHeader)
                 .textSelection(.enabled)
-            Text([page.item.kind == .job ? "节目" : "文章",
+            Text([page.item.category.flatMap { $0.isEmpty ? nil : $0 } ?? (page.item.kind == .job ? "节目" : "文章"), page.item.source ?? "",
                   Date(timeIntervalSince1970: Double(page.document?.updated ?? page.item.updated)).formatted(date: .long, time: .omitted)]
-                .joined(separator: " · "))
+                .filter { !$0.isEmpty }.joined(separator: " · "))
                 .font(.meta).foregroundStyle(Color(.muted))
+            if page.lostQuote { Note(text: "原文已经改动，没有找到引用的那一段。") }
             if let problem = page.problem { Note(text: problem, action: ("重试", { Task { await page.open() } })) }
         }
         .foregroundStyle(Color(.ink))

@@ -13,8 +13,18 @@ struct RootView: View {
                 TabView(selection: $place.tab) {
                     LibraryView(connection: connection, list: connection.today, selection: $place.today)
                         .tabItem { Label("今天", image: "TabToday") }.tag(Place.Tab.today)
-                    LibraryView(connection: connection, list: connection.shelf, selection: $place.shelf)
-                        .tabItem { Label("书架", image: "TabShelf") }.tag(Place.Tab.shelf)
+                    Group {
+                        if connection.hasFilters {
+                            ShelfView(connection: connection)
+                        } else {
+                            LibraryView(connection: connection, list: connection.shelf, selection: $place.shelf)
+                        }
+                    }
+                    .tabItem { Label("书架", image: "TabShelf") }.tag(Place.Tab.shelf)
+                    if connection.hasReviews || connection.hasFilters {
+                        ReviewView(connection: connection)
+                            .tabItem { Label("复盘", image: "TabReview") }.tag(Place.Tab.review)
+                    }
                     MineView(connection: connection)
                         .tabItem { Label("我的", image: "TabMine") }.tag(Place.Tab.mine)
                 }

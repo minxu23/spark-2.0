@@ -23,6 +23,9 @@ actor FakeService {
     var shelfPages = [String: [String: Any]]()
     var documents = [String: [String: Any]]()
     var contents = [String: [String: Any]]()
+    /// Fields that a newer service adds to its capabilities, and its answers to other operations.
+    var abilities = [String: Any]()
+    var answers = [String: [String: Any]]()
     private(set) var calls = [Call]()
     var operations: [String] { calls.map(\.operation) }
 
@@ -64,8 +67,9 @@ actor FakeService {
             revoked.insert(bearer)
             return try reply(200, ["revoked": true])
         case "capabilities":
-            return try reply(200, ["version": 1, "workspace": "synthetic", "service": kind, "member": "owner", "role": "owner",
-                                   "paired": true, "episode": true, "remaining": 1, "reading": true])
+            let basic: [String: Any] = ["version": 1, "workspace": "synthetic", "service": kind, "member": "owner", "role": "owner",
+                                        "paired": true, "episode": true, "remaining": 1, "reading": true]
+            return try reply(200, basic.merging(abilities) { $1 })
         case "shelf":
             let key = (input["query"] as! String) + "|" + (input["after"] as! String)
             guard let page = shelfPages[key] else { return try reply(500, ["error": "internal"]) }
@@ -77,6 +81,7 @@ actor FakeService {
         case "read":
             guard let content = contents[input["id"] as! String] else { return try reply(404, ["error": "not_found"]) }
             return try reply(200, content)
+        case _ where answers[operation] != nil: return try reply(200, answers[operation]!)
         default: return try reply(500, ["error": "unexpected"])
         }
     }

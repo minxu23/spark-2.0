@@ -3,7 +3,10 @@ import Observation
 import SparkCore
 
 /// One open article or episode draft.
-@MainActor @Observable public final class ReaderPage {
+@MainActor @Observable public final class ReaderPage: Identifiable, Hashable {
+    public nonisolated static func == (one: ReaderPage, other: ReaderPage) -> Bool { one === other }
+    public nonisolated func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+
     public enum Pictures: Equatable { case none, loading, failed, ready }
 
     public let item: ShelfItem
@@ -46,6 +49,29 @@ import SparkCore
         }
     }
 
+    /// Opens at a passage that a review quotes. The number helps only while the text is the same.
+    public func jump(to source: ReviewSource) {
+        wanted = source
+        if document != nil { followWanted() }
+    }
+
+    @ObservationIgnored private var wanted: ReviewSource?
+    /// The quoted words are no longer in the text.
+    public private(set) var lostQuote = false
+
+    private func followWanted() {
+        guard let wanted, let document else { return }
+        self.wanted = nil
+        let paragraphs = SparkText.paragraphs(wanted.section == .body ? document.body : document.summary).map(SparkText.nfc)
+        let quote = SparkText.nfc(wanted.quote)
+        let found = paragraphs.indices.contains(wanted.paragraph) && paragraphs[wanted.paragraph] == quote
+            ? wanted.paragraph : paragraphs.firstIndex(of: quote)
+        lostQuote = found == nil
+        guard let found, sections.contains(wanted.section) else { return }
+        section = wanted.section
+        if let block = current.firstIndex(where: { $0.paragraph >= found }) { places[section] = block }
+    }
+
     public func show(_ section: ReadingSection) {
         guard sections.contains(section) else { return }
         self.section = section
@@ -59,7 +85,7 @@ import SparkCore
         defer { loading = false }
         do {
             let new = try await connection.client.reader(kind: item.kind, id: item.id)
-            guard new != document else { return }
+            guard new != document else { return followWanted() }
             let texts = [ReadingSection.summary: new.summary, .body: new.body]
             let parsed = await Task.detached { texts.mapValues { ArticleBlock.parse($0, title: new.title) } }.value
             guard !connection.ended else { return }
@@ -77,6 +103,7 @@ import SparkCore
             } else if !sections.contains(section) {
                 section = sections.first ?? .body
             }
+            followWanted()
         } catch {
             guard !(error is CancellationError), !Task.isCancelled else { return }
             await failed(error, connection)
