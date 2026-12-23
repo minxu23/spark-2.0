@@ -12,7 +12,7 @@ struct MineView: View {
         NavigationStack {
             Form {
                 if let notice = session.notice {
-                    Section { Text(notice) }.listRowBackground(Color(.soft))
+                    Section { Text(simplified: notice) }.listRowBackground(Color(.soft))
                 }
                 if connection.expiresSoon() {
                     Section {
@@ -52,7 +52,7 @@ struct MineView: View {
                 Text("服务会解除这台设备的授权。再次使用时需要重新配对，服务上的资料不受影响。")
             }
         }
-        .sheet(isPresented: $adding) { AddServiceView().environment(session).simplifiedChinese() }
+        .sheet(isPresented: $adding) { AddServiceView().environment(session) }
     }
 
     private var expiry: String {

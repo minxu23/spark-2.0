@@ -48,7 +48,7 @@ struct PairingView: View {
             waiting(status)
         case .failed(let message):
             Text("没有完成配对").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text(message)
+            Text(simplified: message)
             Button("知道了") { session.cancelPairing() }.buttonStyle(PrimaryButton())
         case nil:
             EmptyView()

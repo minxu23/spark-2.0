@@ -14,6 +14,7 @@ struct LibraryView: View {
     var body: some View {
         NavigationSplitView {
             listing
+                .paperBehindTabs()
                 .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 420)
         } detail: {
             if let selection, let page = connection.page(selection) {
@@ -88,7 +89,8 @@ struct LibraryView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Color(.paper))
+        // The keyboard has round corners, so the page colour reaches behind it.
+        .background(Color(.paper).ignoresSafeArea())
         .overlay { if list.loading, !list.loaded { ProgressView("正在读取…") } }
         .refreshable { await list.reload() }
     }
@@ -129,6 +131,15 @@ struct LibraryView: View {
 }
 
 private extension View {
+    /// On iPad the tabs sit above both columns, where the system would show its own white or black.
+    @ViewBuilder func paperBehindTabs() -> some View {
+        if #available(iOS 18, *) {
+            containerBackground(Color(.paper), for: .navigationSplitView)
+        } else {
+            self
+        }
+    }
+
     func plainRow() -> some View {
         listRowBackground(Color(.paper)).listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 8, leading: 21, bottom: 8, trailing: 21))
@@ -152,5 +163,6 @@ private struct ItemRow: View {
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
     }
 }

@@ -116,13 +116,14 @@ private struct PictureView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .frame(maxWidth: .infinity)
                     .accessibilityLabel(alt.isEmpty ? "图片" : alt)
-            } else if page.pictures == .loading || page.pictures == .none {
-                RoundedRectangle(cornerRadius: 6).fill(Color(.side)).frame(height: 160).overlay { ProgressView() }
-                    .accessibilityLabel("正在读取图片")
             } else if page.pictures == .failed {
                 Note(text: "图片没有取到。", action: ("重试", { Task { await page.loadPictures() } }))
-            } else if damaged || data == nil {
+            } else if damaged || page.pictures == .ready && data == nil {
                 Note(text: "这张图片缺失或已损坏\(alt.isEmpty ? "。" : "：\(alt)")")
+            } else {
+                // Also while decoding: a view without content would never start its task.
+                RoundedRectangle(cornerRadius: 6).fill(Color(.side)).frame(height: 160).overlay { ProgressView() }
+                    .accessibilityLabel("正在读取图片")
             }
         }
         .task(id: page.pictures) {

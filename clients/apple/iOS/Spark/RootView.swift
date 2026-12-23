@@ -24,15 +24,14 @@ struct RootView: View {
                 WelcomeView()
             }
         }
-        // The keyboard has round corners, so the page colour reaches behind it.
-        .background(Color(.paper).ignoresSafeArea())
+        .background(Color(.paper))
         .onChange(of: phase) {
             // Access may have ended while the app was away.
             if phase == .active { Task { await session.recheck() } }
         }
         .onChange(of: session.connection?.id) { place.reset() }
         .sheet(isPresented: Binding(get: { session.pairing != nil }, set: { if !$0 { session.cancelPairing() } })) {
-            PairingView().environment(session).simplifiedChinese()
+            PairingView().environment(session)
         }
     }
 }
@@ -74,7 +73,7 @@ struct WelcomeView: View {
         }
         .foregroundStyle(Color(.ink))
         .background(Color(.paper))
-        .sheet(isPresented: $adding) { AddServiceView().environment(session).simplifiedChinese() }
+        .sheet(isPresented: $adding) { AddServiceView().environment(session) }
     }
 
     private func step(_ number: Int, _ text: String) -> some View {

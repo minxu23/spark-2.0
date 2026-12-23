@@ -27,7 +27,7 @@ struct Note: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(text).fixedSize(horizontal: false, vertical: true)
+            Text(simplified: text).fixedSize(horizontal: false, vertical: true)
             if let action {
                 Button(action.title, action: action.run).foregroundStyle(Color(.accent)).fontWeight(.medium).frame(minHeight: 44)
             }
@@ -39,8 +39,17 @@ struct Note: View {
     }
 }
 
+extension Text {
+    /// A message made at run time. In a sheet the setting below does not reach it.
+    init(simplified text: String) {
+        var text = AttributedString(text)
+        text.languageIdentifier = "zh-Hans"
+        self.init(text)
+    }
+}
+
 extension View {
-    /// Simplified forms of the characters, whatever language the system uses. A sheet needs it again.
+    /// Simplified forms of the characters, whatever language the system uses.
     func simplifiedChinese() -> some View {
         typesettingLanguage(.init(languageCode: .chinese, script: .hanSimplified))
     }
