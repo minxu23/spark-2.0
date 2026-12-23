@@ -302,6 +302,10 @@ import Testing
         let before = page.jumps
         page.go(to: .body, block: page.outline[1].id)
         #expect(page.place == 2 && page.jumps == before + 1)
+        // Its headings leave with an article that was withdrawn.
+        await service.set { $0.documents["a"] = nil }
+        await page.open()
+        #expect(page.document == nil && page.outline.isEmpty)
     }
 }
 

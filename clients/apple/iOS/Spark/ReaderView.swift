@@ -47,8 +47,8 @@ struct ReaderView: View {
             .inspector(isPresented: Binding(get: { panel && wide }, set: { if wide { panel = $0 } })) {
                 NotesPanel(page: page) {}.environment(marking).inspectorColumnWidth(min: 300, ideal: 340, max: 390)
             }
-            // The inspector stands in a container of its own.
-            .background(paper)
+            // The inspector stands in a container of its own, which also leaves room for a keyboard.
+            .background { paper.ignoresSafeArea() }
             .paperBehindTabs(paper)
             .sheet(isPresented: Binding(get: { panel && !wide }, set: { if !wide { panel = $0 } })) {
                 NavigationStack {
@@ -101,11 +101,11 @@ struct ReaderView: View {
             let state = page.state, outline = page.outline
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { page.set(.starred, state.starred != true) } label: {
-                    Label { Text("星标") } icon: {
-                        Image(.star).padding(4)
-                            .background(Color.tone(state.starred == true ? .mark : .paper).opacity(state.starred == true ? 1 : 0), in: Circle())
-                    }
+                    // A Label loses the background of its icon in a toolbar.
+                    Image(.star).padding(4)
+                        .background(Color.tone(state.starred == true ? .mark : .paper).opacity(state.starred == true ? 1 : 0), in: Circle())
                 }
+                .accessibilityLabel("星标")
                 .accessibilityAddTraits(state.starred == true ? .isSelected : [])
                 Button("阅读与外观", systemImage: "textformat.size") { styling = true }
                 Button("笔记", image: .notes) { panel.toggle() }
@@ -114,7 +114,7 @@ struct ReaderView: View {
                     if page.sections.count > 1 { drafts.pickerStyle(.inline) }
                     if outline.count > 1 {
                         Menu("目录") {
-                            ForEach(outline, id: \.id) { heading in
+                            ForEach(outline) { heading in
                                 Button(String(repeating: "　", count: max(0, heading.level - (outline.map(\.level).min() ?? 1))) + heading.title) {
                                     page.go(to: page.section, block: heading.id)
                                 }

@@ -15,6 +15,8 @@ import SparkCore
     public private(set) var problem: String?
     public private(set) var section = ReadingSection.body
     public private(set) var blocks = [ReadingSection: [ArticleBlock]]()
+    /// Read together with the blocks. A long text has too many headings to read them again on every update of a view.
+    private var outlines = [ReadingSection: [Heading]]()
     public private(set) var pictures = Pictures.none
     /// The person asks for them, or the text shows them.
     public private(set) var files = [String: Data]()
@@ -136,8 +138,16 @@ import SparkCore
     }
 
     /// The headings of the current draft.
-    public var outline: [(id: Int, level: Int, title: String)] {
-        current.compactMap { if case .heading(let level, let text) = $0.kind { ($0.id, level, ArticleText.plain(text)) } else { nil } }
+    public var outline: [Heading] { outlines[section] ?? [] }
+
+    public struct Heading: Sendable, Identifiable {
+        public let id: Int
+        public let level: Int
+        public let title: String
+    }
+
+    private nonisolated static func headings(of blocks: [ArticleBlock]) -> [Heading] {
+        blocks.compactMap { if case .heading(let level, let text) = $0.kind { Heading(id: $0.id, level: level, title: ArticleText.plain(text)) } else { nil } }
     }
 
     /// The text of a footnote in the current draft.
@@ -162,9 +172,9 @@ import SparkCore
             guard new != document else { return followWanted() }
             let texts = [ReadingSection.summary: new.summary, .body: new.body]
             let highlights = connection.store.record(item.key).highlights
-            let (parsed, split, spots) = await Task.detached {
+            let (parsed, outlines, split, spots) = await Task.detached {
                 let parsed = texts.mapValues { ArticleBlock.parse($0, title: new.title) }
-                return (parsed, texts.mapValues(SparkText.paragraphs), Self.locate(highlights, in: parsed))
+                return (parsed, parsed.mapValues(Self.headings), texts.mapValues(SparkText.paragraphs), Self.locate(highlights, in: parsed))
             }.value
             guard !connection.ended else { return }
             let first = document == nil
@@ -176,7 +186,7 @@ import SparkCore
             let kept: [String: ReadingPlace] = first ? record.places : Dictionary(uniqueKeysWithValues: places.compactMap { section, index in
                 blocks[section].flatMap { $0.indices.contains(index) ? reading($0[index].paragraph, in: section) : nil }.map { (section.rawValue, $0) }
             })
-            (document, blocks, paragraphs, self.spots) = (new, parsed, split, spots)
+            (document, blocks, self.outlines, paragraphs, self.spots) = (new, parsed, outlines, split, spots)
             // One that was made while the text was being read again.
             if record.highlights != highlights { self.spots = Self.locate(record.highlights, in: parsed) }
             if changed { files = [:]; pictures = .none }
@@ -216,7 +226,7 @@ import SparkCore
     private func failed(_ error: Error, _ connection: Connection) async {
         if (error as? ReadingProblem)?.hidesContent == true {
             // Nothing of it may stay readable.
-            (document, blocks, files, pictures, places) = (nil, [:], [:], .none, [:])
+            (document, blocks, outlines, files, pictures, places) = (nil, [:], [:], [:], .none, [:])
             (paragraphs, spots) = ([:], [:])
             connection.store.dropQuotes(item.key)
             connection.forget(item.key)
