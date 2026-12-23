@@ -49,7 +49,10 @@ import Testing
 
     @Test func aQuestionGoesToReviewWithoutLosingWhatIsThere() async throws {
         let workspace = try await workspace()
-        let jobs = try #require(workspace.jobs)
+        let jobs = try #require(workspace.jobs), library = try #require(workspace.local)
+        try LibraryWriter.write(library.location, path: library.prefix + "随手记/合成资料.md",
+                                text: LibraryWriter.document("合成资料", kind: "随手记", source: "本机", body: "合成正文"))
+        workspace.reload(try await LocalLibrary.load(LocalLibrary.scan(library.location), replacing: library))
         let article = try #require(workspace.articles.first { workspace.canAskInReview($0) })
         workspace.selection = ["other"]
         jobs.question = "已写的问题"
