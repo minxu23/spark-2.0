@@ -170,6 +170,8 @@ import SparkCore
             let first = document == nil
             let changed = document.map { $0.rev != new.rev } ?? false
             let record = connection.store.record(item.key)
+            let follows = await otherDeviceMovedLater(new, record, connection)
+            guard !connection.ended else { return }
             // The same words, wherever an edit moved them.
             let kept: [String: ReadingPlace] = first ? record.places : Dictionary(uniqueKeysWithValues: places.compactMap { section, index in
                 blocks[section].flatMap { $0.indices.contains(index) ? reading($0[index].paragraph, in: section) : nil }.map { (section.rawValue, $0) }
@@ -180,17 +182,18 @@ import SparkCore
             if changed { files = [:]; pictures = .none }
             places = [:]
             for section in sections { if let place = kept[section.rawValue] { places[section] = block(place, in: section) } }
-            if first {
-                if let own = record.section, sections.contains(own), new.version <= record.seen {
+            if first || follows {
+                if !follows, let own = record.section, sections.contains(own) {
                     section = own
                 } else {
                     // Start where another device stopped.
                     section = sections.contains(new.section) ? new.section : sections.first ?? .body
                     if new.paragraph > 0, let block = current.firstIndex(where: { $0.paragraph >= new.paragraph }) {
                         places[section] = block
-                    } else if new.version > record.seen {
+                    } else if follows {
                         places[section] = nil
                     }
+                    if !first { jumps += 1 }
                 }
             } else if !sections.contains(section) {
                 section = sections.first ?? .body
@@ -200,6 +203,14 @@ import SparkCore
             guard !(error is CancellationError), !Task.isCancelled else { return }
             await failed(error, connection)
         }
+    }
+
+    /// The number of the service tells that another device moved, but not whether this phone went on after that.
+    private func otherDeviceMovedLater(_ new: ReaderDocument, _ record: ReadingRecord, _ connection: Connection) async -> Bool {
+        guard new.version > max(record.seen, document?.version ?? 0) else { return false }
+        guard let moved = record.moved, connection.hasRecent, let recent = try? await connection.client.recent(.reading, limit: 20),
+              let activity = recent.first(where: { $0.target == .resource(kind: item.kind, id: item.id) }) else { return true }
+        return Double(activity.confirmedAt) > moved.timeIntervalSince1970
     }
 
     private func failed(_ error: Error, _ connection: Connection) async {
@@ -259,7 +270,7 @@ import SparkCore
     public func setNote(_ id: UUID, _ text: String) {
         store?.change(item.key) {
             guard let index = $0.highlights.firstIndex(where: { $0.id == id }), $0.highlights[index].note != text else { return }
-            ($0.highlights[index].note, $0.highlights[index].updated) = (String(text.prefix(Highlight.noteLimit)), Date())
+            ($0.highlights[index].note, $0.highlights[index].updated) = (Highlight.fitting(text), Date())
         }
     }
 
@@ -277,7 +288,8 @@ import SparkCore
 
     /// The end of a draft came on the screen.
     public func reachedEnd() {
-        guard document != nil, record.read == nil, state.read != true else { return }
+        // The end of a summary says nothing about the text it sums up.
+        guard document != nil, section == sections.last, record.read == nil, state.read != true else { return }
         set(.read, true)
     }
 

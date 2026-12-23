@@ -7,17 +7,24 @@ struct ReaderView: View {
     @State private var top: Int?
     /// Until the page stands at its place, where it scrolls says nothing about what was read.
     @State private var placed = false
+    @State private var ending = false
+    /// The block the page last rested on. A new width moves the text before anyone hears of it, and the page with it.
+    @State private var rest: Int?
+    @State private var turns = 0
     /// How far below the top edge the block stands that the page is going to.
     @State private var offset: CGFloat?
     @State private var marking = Marking()
     @State private var panel = false
     @State private var styling = false
     @State private var listing = false
-    @State private var wide = false
+    @Environment(Place.self) private var place
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var system
     /// Percent, because the metric rounds to parts of a point.
     @ScaledMetric(relativeTo: .body) private var percent = 100.0
+
+    /// Whether the notes stand beside the text.
+    private var wide: Bool { place.wide }
 
     private var look: Look {
         let style = appearance.style
@@ -37,8 +44,6 @@ struct ReaderView: View {
             .toolbarBackground(paper, for: .navigationBar)
             .toolbarColorScheme(appearance.style.sheet == .theme ? nil : appearance.style.sheet.scheme(system), for: .navigationBar)
             .toolbar { tools }
-            // Beside the text only where that leaves enough room to read.
-            .onGeometryChange(for: Bool.self) { $0.size.width >= 900 } action: { wide = $0 }
             .inspector(isPresented: Binding(get: { panel && wide }, set: { if wide { panel = $0 } })) {
                 NotesPanel(page: page) {}.environment(marking).inspectorColumnWidth(min: 300, ideal: 340, max: 390)
             }
@@ -62,6 +67,8 @@ struct ReaderView: View {
                 }
                 .presentationDetents([.medium, .large]).presentationBackgroundInteraction(.enabled(upThrough: .medium))
             }
+            .onChange(of: panel && wide) { place.notesBeside = $1 }
+            .onDisappear { if panel { place.notesBeside = false } }
             .sheet(isPresented: $listing) { FilesView(page: page) }
             .sheet(item: $marking.footnote) { footnote in
                 FootnoteView(label: footnote.id, text: page.footnote(footnote.id))
@@ -94,10 +101,12 @@ struct ReaderView: View {
             let state = page.state, outline = page.outline
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { page.set(.starred, state.starred != true) } label: {
-                    Image(.star).padding(4)
-                        .background(Color.tone(state.starred == true ? .mark : .paper).opacity(state.starred == true ? 1 : 0), in: Circle())
+                    Label { Text("星标") } icon: {
+                        Image(.star).padding(4)
+                            .background(Color.tone(state.starred == true ? .mark : .paper).opacity(state.starred == true ? 1 : 0), in: Circle())
+                    }
                 }
-                .accessibilityLabel("星标").accessibilityAddTraits(state.starred == true ? .isSelected : [])
+                .accessibilityAddTraits(state.starred == true ? .isSelected : [])
                 Button("阅读与外观", systemImage: "textformat.size") { styling = true }
                 Button("笔记", image: .notes) { panel.toggle() }
                 Menu("更多", systemImage: "ellipsis.circle") {
@@ -136,7 +145,7 @@ struct ReaderView: View {
                             }
                         }
                 }
-                Color.clear.frame(height: 1).id(-2).onAppear { page.reachedEnd() }.accessibilityHidden(true)
+                Color.clear.frame(height: 1).id(-2).onAppear { ending = true }.onDisappear { ending = false }.accessibilityHidden(true)
             }
             .scrollTargetLayout()
             .frame(maxWidth: appearance.style.width)
@@ -147,7 +156,18 @@ struct ReaderView: View {
         // Each draft is its own scroll view, so changing to the other one keeps both places.
         .id(page.section)
         .opacity(placed ? 1 : 0)
-        .task(id: Landing(section: page.section, jumps: page.jumps, rev: page.document?.rev)) { await land() }
+        .task(id: Landing(section: page.section, jumps: page.jumps, rev: page.document?.rev, turns: turns)) { await land() }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in
+            guard let rest else { return }
+            page.placeID = rest
+            turns += 1
+        }
+        .task(id: Rest(top: top, placed: placed)) {
+            guard placed, let top, top != -2, (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
+            rest = top
+        }
+        // On its way to its place a page may pass the end.
+        .onChange(of: placed && ending) { if $1 { page.reachedEnd() } }
         .onChange(of: top) { if placed, top != -2 { page.placeID = top } }
         .task(id: page.document?.rev) { await page.loadPictures() }
     }
@@ -163,13 +183,19 @@ struct ReaderView: View {
         let section: ReadingSection
         let jumps: Int
         let rev: Int?
+        let turns: Int
+    }
+
+    private struct Rest: Equatable {
+        let top: Int?
+        let placed: Bool
     }
 
     /// Goes to the place of the page. A long text has only guessed heights where it was not shown yet, so one
     /// jump can miss by many screens. Each one measures more of the text; it is there once two agree.
     private func land() async {
         guard let place = page.placeID else { placed = true; return }
-        (placed, offset) = (false, nil)
+        (placed, offset, rest) = (false, nil, place)
         var last: CGFloat?
         for _ in 0..<12 {
             top = nil

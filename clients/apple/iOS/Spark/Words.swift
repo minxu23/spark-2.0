@@ -155,7 +155,10 @@ struct Drawing: Equatable {
                 style[.backgroundColor] = look.color(.side)
             }
             if run[HighlightAttribute.self] == true { style[.backgroundColor] = look.color(.mark) }
-            if let link = run.link { (style[.link], style[.foregroundColor]) = (link, look.color(.accent)) }
+            if let link = run.link {
+                style[.link] = link
+                if run[HighlightAttribute.self] == true { style[.underlineStyle] = NSUnderlineStyle.single.rawValue } else { style[.foregroundColor] = look.color(.accent) }
+            }
             if let label = run[FootnoteAttribute.self], let link = Self.link("footnote", label) {
                 style[.link] = link
                 style[.foregroundColor] = look.color(.accent)
@@ -167,7 +170,11 @@ struct Drawing: Equatable {
         }
         for mark in marks {
             guard let range = map.view(mark.range) else { continue }
-            result.addAttribute(.backgroundColor, value: look.color(.mark), range: range)
+            // The accent colour is too weak on this one in the dark, so a link inside shows by its line.
+            result.enumerateAttribute(.link, in: range) { link, part, _ in
+                if link != nil { result.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: part) }
+            }
+            result.addAttributes([.backgroundColor: look.color(.mark), .foregroundColor: color], range: range)
             if mark.noted {
                 result.addAttributes([.underlineStyle: NSUnderlineStyle.thick.rawValue, .underlineColor: look.color(.warm)], range: range)
             }

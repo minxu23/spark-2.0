@@ -171,7 +171,10 @@ struct ShelfListing: View {
 
     /// The rows of the service with the choices made on this phone.
     private var shown: [ShelfItem] {
-        list.items.filter { !connection.isHidden($0, on: list.base.list) }.map(connection.merged)
+        list.items.filter {
+            // What was just read under 未读 stays while it is open beside the list.
+            !connection.isHidden($0, on: list.base.list) && (chosen($0) || !connection.isHidden($0, on: list.filter.list))
+        }.map(connection.merged)
     }
 
     private var local: [ShelfItem] {

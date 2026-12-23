@@ -110,7 +110,7 @@ struct NoteEditor: View {
                 HStack {
                     if let problem = page.notesProblem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
                     Spacer()
-                    if text.count > Highlight.noteLimit - 200 { Text("\(text.count)/\(Highlight.noteLimit)").monospacedDigit() }
+                    if text.unicodeScalars.count > Highlight.noteLimit - 200 { Text("\(text.unicodeScalars.count)/\(Highlight.noteLimit)").monospacedDigit() }
                 }
                 .font(.meta).foregroundStyle(Color.tone(.muted))
             }

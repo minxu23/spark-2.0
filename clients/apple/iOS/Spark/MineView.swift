@@ -86,9 +86,10 @@ struct MineView: View {
                 Text("服务会解除这台设备的授权。再次使用时需要重新配对，服务上的资料不受影响。")
             }
             .confirmationDialog("删除这台设备上的笔记和进度？", isPresented: $erasing, titleVisibility: .visible) {
-                Button("删除 \(connection.store.noted) 篇的笔记和全部进度", role: .destructive) { connection.store.erase(); export = nil }
+                Button(connection.store.problem == nil ? "删除 \(connection.store.noted) 篇的笔记和全部进度" : "删除全部笔记和进度", role: .destructive) { connection.store.erase(); export = nil }
             } message: {
-                Text("删除后不能恢复。需要的话，先导出笔记。服务上的资料不受影响。")
+                Text(connection.store.problem == nil ? "删除后不能恢复。需要的话，先导出笔记。服务上的资料不受影响。"
+                     : "读不出来的笔记也会删掉，不能恢复。服务上的资料不受影响。")
             }
             .onChange(of: connection.store.stamp) { export = nil }
         }

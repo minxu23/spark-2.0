@@ -109,6 +109,114 @@ import Testing
         #expect(third.place == 1)
     }
 
+    @Test func anOpenPageFollowsTheDeviceThatMovedLast() async throws {
+        let service = FakeService()
+        func answer(_ version: Int, confirmed: Int) async {
+            await service.set {
+                $0.documents["a"] = Self.document("a", body: "一\n\n二\n\n三", paragraph: 1, version: version)
+                $0.pages["continuity_list"] = ["": ["items": [["activityID": "r", "type": "reading", "target": ["kind": "doc", "id": "a"], "title": "a",
+                                                               "stateVersion": version, "confirmedAt": confirmed] as [String: Any]], "next": NSNull()]]
+            }
+        }
+        await service.set {
+            $0.abilities = ["continuity": ["version": 1, "recent": true, "personal": true, "exactMarks": false, "review": true, "handoff": true]]
+        }
+        await answer(1, confirmed: 1)
+        let connection = try await self.connection(service), page = connection.page(.sample("a"))
+        await page.open()
+        page.place = 2
+        // Moved elsewhere before this phone went on: the number is higher, the time is not.
+        await answer(2, confirmed: 5)
+        await page.open()
+        #expect(page.place == 2)
+        let jumps = page.jumps
+        await answer(3, confirmed: Int(Date().timeIntervalSince1970) + 60)
+        await page.open()
+        #expect(page.place == 1 && page.jumps == jumps + 1)
+    }
+
+    @Test func readIsTakenBackForGood() async throws {
+        let service = FakeService()
+        await service.set {
+            $0.documents["a"] = Self.document("a", body: "一")
+            $0.documents["b"] = Self.document("b", body: "一\n\n二", section: "summary").merging(["summary": "小结"]) { $1 }
+        }
+        let connection = try await self.connection(service), page = connection.page(.sample("a"))
+        await page.open()
+        page.reachedEnd()
+        page.set(.read, false)
+        page.reachedEnd()
+        #expect(page.state.read == false && !connection.isHidden(.sample("a"), on: .unread))
+        page.set(.read, true)
+        #expect(connection.isHidden(.sample("a"), on: .unread))
+        let other = connection.page(.sample("b"))
+        await other.open()
+        #expect(other.section == .summary && other.sections.last == .body)
+        other.reachedEnd()
+        #expect(other.state.read != true)
+        other.show(.body)
+        other.reachedEnd()
+        #expect(other.state.read == true)
+    }
+
+    @Test func theNextUnfinishedArticleIsOffered() async throws {
+        let service = FakeService()
+        await service.set { for id in ["a", "b", "c"] { $0.documents[id] = Self.document(id, body: "一\n\n二") } }
+        let connection = try await self.connection(service)
+        for (id, place) in [("a", 1), ("b", 1), ("c", 1)] {
+            let page = connection.page(.sample(id))
+            await page.open()
+            page.place = place
+        }
+        connection.page(.sample("c")).place = 0
+        await service.set { $0.documents["b"] = nil }
+        await connection.refreshResumed()
+        #expect(connection.resumed?.item.id == "a")
+    }
+
+    @Test func aChoiceTheServiceKnowsIsCountedOnce() async throws {
+        let service = FakeService()
+        func list(starred: Bool) async {
+            await service.set {
+                $0.shelfPages["|"] = ["items": [["kind": "doc", "id": "b", "title": "b", "rev": 1, "updated": 9, "starred": starred]], "next": NSNull()]
+            }
+        }
+        await list(starred: false)
+        let connection = try await self.connection(service)
+        await connection.shelf.reload()
+        connection.page(connection.shelf.items[0]).set(.starred, true)
+        #expect(connection.count(.starred, service: 0) == 1)
+        await list(starred: true)
+        await connection.shelf.reload()
+        #expect(connection.count(.starred, service: 1) == 1)
+    }
+
+    @Test func quotesOfAnEarlierSpaceLeave() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "自己写的内容") }
+        let earlier = ReadingStore(folder: folder, identity: .init(service: "cloud", workspace: "x", member: "y"))
+        let page = try await connection(service).page(.sample("a"))
+        await page.open()
+        let id = try #require(page.highlight(0..<4, at: [0]))
+        page.setNote(id, "想法")
+        earlier.change(.init(kind: .doc, id: "z")) { $0.highlights = page.record.highlights }
+        earlier.flush()
+        #expect(stored.contains("自己写的"))
+        // Pairing here again keeps this person's quotes only.
+        let again = try await connection(service)
+        #expect(!stored.contains("自己写的") && stored.contains("想法"))
+        #expect(again.store.isEmpty)
+        held[0].saveNotes()
+        #expect(stored.contains("自己写的"))
+        ReadingStore.dropQuotes(in: folder)
+        #expect(!stored.contains("自己写的") && stored.contains("想法"))
+    }
+
+    @Test func aNoteIsCutWhereTheServiceCounts() {
+        let family = "👨‍👩‍👧‍👦"
+        #expect(Highlight.fitting(String(repeating: family, count: 2000)).unicodeScalars.count == 2000 && Highlight.fitting("短") == "短")
+    }
+
     @Test func choicesStandBeforeTheService() async throws {
         let service = FakeService()
         await service.set {
@@ -215,6 +323,14 @@ import Testing
         let seal = PassageSeal("乙丙")
         #expect(seal.places(in: Array("甲乙丙丁乙丙".unicodeScalars)) == [1, 4])
         #expect(seal.places(in: Array("乙".unicodeScalars)).isEmpty && PassageSeal("").places(in: Array("甲".unicodeScalars)).isEmpty)
+    }
+
+    @Test func sealsDoNotSpellOutShortPassages() throws {
+        let stored = String(decoding: try JSONEncoder().encode(PassageSeal("写")), as: UTF8.self)
+        #expect(!stored.contains(String(("写" as UnicodeScalar).value)))
+        // Two passages may share the hint, the digest still tells them apart.
+        let seals = (0x4E00..<0x4E00 + 600).compactMap(UnicodeScalar.init).map { PassageSeal(String($0)) }
+        #expect(Set(seals.map(\.hint)).count > 200 && Set(seals.map(\.digest)).count == 600)
     }
 
     @Test func listItemsAndCellsAreToldApart() {

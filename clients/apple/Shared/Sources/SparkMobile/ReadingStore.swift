@@ -59,7 +59,7 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     public private(set) var stamp = 0
 
     @ObservationIgnored private var records = [ShelfItem.Key: ReadingRecord]()
-    @ObservationIgnored private let identity: Identity
+    @ObservationIgnored let identity: Identity
     @ObservationIgnored private let file: URL?
     @ObservationIgnored private var loaded = false
     @ObservationIgnored private var dirty = false
@@ -138,7 +138,8 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
         let service = switch flag { case .read: item.read; case .starred: item.starred; case .later: item.later }
         change(item.key) {
             let was = $0[flag]?.was ?? service ?? false
-            $0[flag] = on == was ? nil : LocalFlag(value: on, was: was)
+            // Taking back 已读 is remembered, or the end of the text would set it again.
+            $0[flag] = on == was && flag != .read ? nil : LocalFlag(value: on, was: was)
         }
     }
 
@@ -167,6 +168,18 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     func dropQuotes(_ key: ShelfItem.Key? = nil) {
         for (each, record) in records where (key == nil || key == each) && record.highlights.contains(where: { $0.quote != nil }) {
             change(each) { for index in $0.highlights.indices { $0.highlights[index].quote = nil } }
+        }
+    }
+
+    /// The same for everyone whose access ended while nobody was connected, which leaves only their files.
+    static func dropQuotes(in folder: URL?, except current: Identity? = nil) {
+        guard let folder, let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return }
+        for file in files {
+            guard let data = try? Data(contentsOf: file), let contents = try? JSONDecoder().decode(Contents.self, from: data),
+                  contents.identity != current, file.lastPathComponent == contents.identity.file else { continue }
+            let store = ReadingStore(folder: folder, identity: contents.identity)
+            store.dropQuotes()
+            store.flush()
         }
     }
 

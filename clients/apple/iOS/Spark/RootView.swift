@@ -35,6 +35,7 @@ struct RootView: View {
             }
         }
         .background(Color.tone(.paper))
+        .onGeometryChange(for: Bool.self) { $0.size.width >= Place.threeColumns } action: { place.wide = $0 }
         .onChange(of: phase) {
             // Access may have ended while the app was away.
             if phase == .active { Task { await session.recheck() } }

@@ -8,7 +8,6 @@ struct ShelfView: View {
     @Environment(Place.self) private var place
     @Environment(\.horizontalSizeClass) private var width
     @State private var columns = NavigationSplitViewVisibility.automatic
-    @State private var upright = false
 
     var body: some View {
         @Bindable var place = place
@@ -30,19 +29,16 @@ struct ShelfView: View {
         // A phone keeps the list ready behind the overview. It reads only what was opened.
         .reads(place.base == nil && width == .compact ? nil : list, of: connection)
         .task { if connection.facets.value == nil { await connection.facets.load() } }
-        .background {
-            WindowShape { tall in
-                guard upright != tall || columns == .automatic else { return }
-                upright = tall
-                // The system's own choice hides the overview on its side, and the list as well when upright.
-                columns = tall ? .doubleColumn : .all
-            }
+        // The system's own choice hides the overview where all three fit, and the list as well where they do not.
+        .onChange(of: place.wide, initial: true) { columns = place.wide && !place.notesBeside ? .all : .doubleColumn }
+        .onChange(of: place.notesBeside) {
+            if place.tab == .shelf, place.wide { withAnimation { columns = place.notesBeside ? .doubleColumn : .all } }
         }
         .onChange(of: place.base) {
             // Every part of the shelf keeps its own search words.
             (place.shelf, place.search) = (nil, connection.list(place.base ?? ShelfFilter()).query)
-            // An upright iPad lays the overview over the list, so it leaves once something is chosen.
-            if upright, width != .compact { withAnimation { columns = .doubleColumn } }
+            // There the overview lies over the list, so it leaves once something is chosen.
+            if !place.wide, width != .compact { withAnimation { columns = .doubleColumn } }
         }
     }
 
@@ -172,37 +168,6 @@ struct ShelfChoices: View {
                     .font(.meta).foregroundStyle(Color.tone(.accent)).frame(minHeight: 44).contentShape(.rect)
                 }
             }
-        }
-    }
-}
-
-/// Tells whether the window is taller than wide. The keyboard takes room from the views, not from the window,
-/// so an upright iPad does not look wide while something is typed.
-private struct WindowShape: UIViewRepresentable {
-    let changed: (_ tall: Bool) -> Void
-
-    func makeUIView(context: Context) -> Probe {
-        let probe = Probe()
-        probe.isUserInteractionEnabled = false
-        probe.changed = changed
-        return probe
-    }
-
-    func updateUIView(_ probe: Probe, context: Context) { probe.changed = changed }
-
-    final class Probe: UIView {
-        var changed: ((Bool) -> Void)?
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            setNeedsLayout()
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            guard let size = window?.bounds.size else { return }
-            // SwiftUI may not change its state while it lays out.
-            DispatchQueue.main.async { [weak self] in self?.changed?(size.height > size.width) }
         }
     }
 }

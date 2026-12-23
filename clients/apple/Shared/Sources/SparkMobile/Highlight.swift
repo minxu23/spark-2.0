@@ -5,19 +5,22 @@ import SparkCore
 /// Recognizes a passage without keeping its words, so nothing of another person's text has to stay on this phone.
 public struct PassageSeal: Codable, Sendable, Equatable {
     public let length: Int
-    /// A quick sum that can move along a text. The digest decides.
-    let sum: UInt64
+    /// One byte of a quick sum that can move along a text. The digest decides. The whole sum would spell out
+    /// a short passage: that of one character is the character.
+    let hint: UInt8
     let digest: String
 
     private static let factor: UInt64 = 1_099_511_628_211
 
     init(_ scalars: some Collection<UnicodeScalar>) {
         length = scalars.count
-        sum = scalars.reduce(0) { $0 &* Self.factor &+ UInt64($1.value) }
+        hint = Self.hint(scalars.reduce(0) { $0 &* Self.factor &+ UInt64($1.value) })
         digest = Self.digest(scalars)
     }
 
     init(_ text: String) { self.init(Array(SparkText.nfc(text).unicodeScalars)) }
+
+    private static func hint(_ sum: UInt64) -> UInt8 { UInt8(truncatingIfNeeded: (sum &* 0x9E37_79B9_7F4A_7C15) >> 56) }
 
     private static func digest(_ scalars: some Collection<UnicodeScalar>) -> String {
         var text = String.UnicodeScalarView()
@@ -38,7 +41,7 @@ public struct PassageSeal: Codable, Sendable, Equatable {
             if start > 0 {
                 running = (running &- UInt64(scalars[start - 1].value) &* top) &* Self.factor &+ UInt64(scalars[start + length - 1].value)
             }
-            if running == sum, matches(scalars[start..<(start + length)]) { found.append(start) }
+            if Self.hint(running) == hint, matches(scalars[start..<(start + length)]) { found.append(start) }
         }
         return found
     }
@@ -46,8 +49,11 @@ public struct PassageSeal: Codable, Sendable, Equatable {
 
 /// Words the reader marked, with a note when there is one. It stays on this phone.
 public struct Highlight: Codable, Sendable, Equatable, Identifiable {
-    /// As many characters as the service takes for one note.
+    /// As many characters as the service takes for one note, which counts Unicode scalars.
     public static let noteLimit = 2000
+
+    /// The part of a note that fits.
+    static func fitting(_ note: String) -> String { String(String.UnicodeScalarView(note.unicodeScalars.prefix(noteLimit))) }
 
     public let id: UUID
     public let section: ReadingSection

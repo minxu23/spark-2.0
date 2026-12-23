@@ -41,18 +41,26 @@ import WebKit
     private func draw() async {
         defer { work = nil }
         if asked.count > 2000 { (asked, drawn) = (Set(waiting), [:]) }
-        guard let page = await ready() else {
-            // Another formula tries again.
-            asked.subtract(waiting)
-            return waiting = []
-        }
+        var losses = 0
         while !waiting.isEmpty {
+            guard losses < 3, let page = await ready() else {
+                // Another formula tries again.
+                asked.subtract(waiting)
+                return waiting = []
+            }
             // Every arrival lays the article out again, so several come together.
             let some = waiting.prefix(24)
             waiting.removeFirst(some.count)
             var new = [Key: Drawn]()
             for key in some { new[key] = await draw(key, on: page) }
             drawn.merge(new) { $1 }
+            // The system may end the page's process to win memory. Its formulas then need a new page.
+            if new.count < some.count, (try? await page.evaluateJavaScript("1")) == nil {
+                page.removeFromSuperview()
+                self.page = nil
+                waiting = some.filter { new[$0] == nil } + waiting
+                losses += 1
+            }
         }
     }
 
