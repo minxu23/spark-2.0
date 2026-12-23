@@ -30,9 +30,17 @@ struct ShelfView: View {
         // A phone keeps the list ready behind the overview. It reads only what was opened.
         .reads(place.base == nil && width == .compact ? nil : list)
         .task { if connection.facets.value == nil { await connection.facets.load() } }
-        .onGeometryChange(for: Bool.self) { $0.size.height > $0.size.width } action: { upright = $0 }
+        // Measured behind the keyboard, which would otherwise make an upright iPad look wide.
+        .background {
+            Color.clear.ignoresSafeArea().onGeometryChange(for: Bool.self) { $0.size.height > $0.size.width } action: {
+                upright = $0
+                // Turned on its side, all three columns fit again.
+                if !upright { columns = .automatic }
+            }
+        }
         .onChange(of: place.base) {
-            (place.shelf, place.search) = (nil, "")
+            // Every part of the shelf keeps its own search words.
+            (place.shelf, place.search) = (nil, connection.list(place.base ?? ShelfFilter()).query)
             // An upright iPad lays the overview over the list, so it leaves once something is chosen.
             if upright, width != .compact { withAnimation { columns = .doubleColumn } }
         }
