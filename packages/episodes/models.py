@@ -13,6 +13,7 @@ ENDPOINTS = {"openrouter": "https://openrouter.ai/api/v1/chat/completions", "ant
 PROVIDERS = (*ENDPOINTS, "compatible")
 MOST = 4 * 1024 * 1024
 WAIT = 300
+SHORTEST = 60   # seconds that an answer needs at least to be worth sending a request
 TRIES = 4
 _REASONS = {401: "model_key", 403: "model_key", 402: "model_credit", 400: "model_refused", 404: "model_refused", 413: "model_refused",
             422: "model_refused", 429: "model_limited"}
@@ -77,21 +78,25 @@ def _text(provider, content):
     return text
 
 
-def complete(choice, prompt, limit, post=None, sleep=time.sleep, wait=WAIT, once=False):
+def complete(choice, prompt, limit, post=None, sleep=time.sleep, wait=WAIT, once=False, end=None):
     """One answer as text. Waits and asks again when the provider is busy.
 
-    With `once`, a request that was sent and not answered is not repeated, because it may be billed again."""
+    With `once`, a request that was sent and not answered is not repeated, because it may be billed again.
+    After `end`, on the monotonic clock, nobody waits any more, so nothing is sent shortly before it."""
     provider, key = choice["provider"], choice["key"]
     headers = ({"x-api-key": key, "anthropic-version": "2023-06-01"} if provider == "anthropic"
                else {"Authorization": "Bearer " + key})
     room = "max_tokens"
     reason = "model_down"
     for turn in range(TRIES):
+        left = wait if end is None else min(wait, end - time.monotonic())
+        if end is not None and left < SHORTEST:
+            raise Failure(reason if turn else "model_slow")
         pause = 5 * 2 ** turn + random.random()
         body = json.dumps({"model": choice["model"], room: limit, "messages": [{"role": "user", "content": prompt}]},
                           ensure_ascii=False).encode()
         try:
-            status, answered, content = (post(address(choice), headers, body) if post else _post(address(choice), headers, body, wait))
+            status, answered, content = (post(address(choice), headers, body) if post else _post(address(choice), headers, body, left))
         except ValueError:
             # Not a public HTTPS address.
             raise Failure("model_refused") from None

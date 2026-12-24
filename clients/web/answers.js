@@ -20,7 +20,7 @@ globalThis.createAnswers = host => {
   const reports = new Map();  // What was saved as a report on this page, by its text and sources.
   let search = null;          // The paragraphs found by keywords.
   let ticket = 0;
-  const abandoned = new Set(); // Questions given up without a connection. The service may still be working on them.
+  const abandoned = new Map(); // By id, with the turn if this page asked it. Questions given up without a connection. The service may still be working on them.
 
   const available = () => host.capabilities()?.reviewAnswers === true;
   const model = () => { const terms = host.capabilities()?.episodeTerms; return terms?.paidModel === true && choice() ? terms.model : ""; };
@@ -33,7 +33,7 @@ globalThis.createAnswers = host => {
 
   function turns(content) {
     return content.messages.map((message, index) => `<article class="review-turn" data-role="${message.role}">
-      <h3>${message.role === "user" ? "我" : "助手"}</h3>
+      <h3 tabindex="-1">${message.role === "user" ? "我" : "助手"}</h3>
       ${message.role === "user" ? `<p class="review-words">${esc(message.text)}</p>` : `<div class="answer-text">${host.preview(message.text)}</div>`}
       ${message.role === "user" && !message.sourceIndices.length ? "" : `<div class="actions">
         ${message.sourceIndices.map(i => button("原段 " + (i + 1), "review-cite", i)).join("")}
@@ -130,18 +130,36 @@ globalThis.createAnswers = host => {
     step(asking);
   }
 
+  const same = (a, b) => JSON.stringify({ ...a, id: "" }) === JSON.stringify({ ...b, id: "" });
+
   async function step(turn) {
     const current = () => asking === turn;
+    if (!turn.sent && turn.unsure && Date.now() - turn.since > patient) {
+      // The service may have forgotten the question by now, and would ask it again.
+      abandoned.set(turn.body.id, turn);
+      return fail(turn, "一直连不上，已不再重试。" + paid);
+    }
     let wait = Date.now() - turn.since > 30000 ? 4000 : 1500;
     try {
       const { id } = turn.body;
-      if (!turn.sent) for (const old of abandoned) {
-        await post("review_stop", { id: old }).catch(error => { if (error.status !== 404) throw error; });
+      if (!turn.sent) for (const [old, before] of abandoned) {
+        const last = await post("review_stop", { id: old }).catch(error => { if (error.status !== 404) throw error; });
+        if (!current()) return;
         abandoned.delete(old);
+        // The same question was answered, and paid for, while nobody could collect it.
+        if (before && last?.state === "done" && same(before.body, turn.body)) return finish(turn, last);
         turn.patience = 8;
       }
       if (!current()) return;
-      let reply = turn.sent ? null : await post("review_ask", turn.body);
+      let reply = null;
+      if (!turn.sent && turn.stopping) {
+        reply = turn.unsure ? await post("review_stop", { id }).catch(error => { if (error.status !== 404) throw error; }) : null;
+        if (!current()) return;
+        if (!reply) return fail(turn, problems.stopped + (turn.unsure ? paid : ""));
+      } else if (!turn.sent) {
+        turn.unsure = true;
+        reply = await post("review_ask", turn.body);
+      }
       if (!current()) {
         // It was given up while it was on its way, so the first word to stop may have come too early.
         if (reply?.state === "running") host.tell("review_stop", { id });
@@ -161,23 +179,20 @@ globalThis.createAnswers = host => {
       if (!current()) return;
       if (error.status === 401) return host.lost();
       if (error.message === "answer_running" && turn.patience-- > 0) {
-        // The one before is being stopped at this moment.
+        // The one before is being stopped at this moment, and this one was not taken.
+        turn.unsure = false;
         turn.timer = setTimeout(() => step(turn), wait);
         return;
       }
       if (!host.offline(error)) {
         if (turn.sent && error.status === 404) return fail(turn, "服务器重新启动过，这次回答没有保留。" + paid);
         if (error.message === "answer_running" && error.running) {
-          abandoned.add(error.running);
+          abandoned.set(error.running, null);
           return fail(turn, "上一个问题还在回答，这个问题没有发出。再次发送会先停止上一个，它可能已产生费用。");
         }
         fail(turn, problems[error.message] ?? host.errorText(error));
         if (["revision_conflict", "not_found"].includes(error.message)) host.verify();
         return;
-      }
-      if (!turn.sent && Date.now() - turn.since > patient) {
-        abandoned.add(turn.body.id);
-        return fail(turn, "一直连不上，已不再重试。" + paid);
       }
       wait = Math.min(15000, 2000 * 2 ** turn.trouble);
       if (!turn.trouble++) host.rerender();
@@ -210,7 +225,7 @@ globalThis.createAnswers = host => {
       // Nobody answers. Waiting longer is the person's choice.
       const turn = asking;
       clearTimeout(turn.timer);
-      abandoned.add(turn.body.id);
+      abandoned.set(turn.body.id, turn);
       return fail(turn, "已不再等待。" + paid);
     }
     asking.stopping = true;
@@ -222,9 +237,17 @@ globalThis.createAnswers = host => {
     proposed = null;
     if (!asking) return;
     clearTimeout(asking.timer);
-    abandoned.add(asking.body.id);
+    abandoned.set(asking.body.id, asking);
     host.tell("review_stop", { id: asking.body.id });
     asking = null;
+  }
+
+  // A dialog that quotes articles must not outlive the right to read them.
+  function hide() {
+    proposed = writing = search = null;
+    if (!$("dialog").querySelector("#report-form, .answer-check, #find-form")) return;
+    $("dialog").close();
+    $("dialog").replaceChildren();
   }
 
   // ---- Reports
@@ -431,7 +454,8 @@ globalThis.createAnswers = host => {
   }
 
   return {
-    act, form, turns, drawn, drop, basisPanel, loadBasis,
+    act, form, turns, drawn, drop, hide,
+    found: () => search && $("find-results") ? search.found.filter(({ data }) => data.kind === "doc").map(({ data }) => data.id) : [], basisPanel, loadBasis,
     excerpt: () => saves() ? reportButton(host.reportKey(""), "excerpt-report") : "",
     asking: () => Boolean(asking), written: () => Boolean(question.trim()),
     isReport: reader => reader.kind === "doc" && reader.data?.labels?.category === "报告" && Boolean(host.capabilities()?.reports),

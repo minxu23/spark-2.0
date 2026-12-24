@@ -12,17 +12,26 @@ RULES = {
     "report": "写一份中文复盘报告，用 Markdown 小标题分节。概括发现、分歧和待核实事项。不写总标题。",
 }
 # Articles hold bracketed numbers of their own, such as footnotes. This form is not among them.
-LABEL = re.compile(r"[\[【［（(]\s*资料(\s*\d[\d\s,，、；;/和与及~～至到–—资料-]{0,80})[\]】］）)]")
+LABEL = re.compile(r"[\[【［（(]\s*资料(\s*\d[\d\s,，、；;/和与及~～至到–—资料-]{0,200})[\]】］）)]")
 BARE = re.compile(r"[\[【［](\s*\d{1,3}(?:\s*[,，、]\s*\d{1,3})*\s*)[\]】］]")
-WRONG = re.compile(r"[\[【［]\s*资料\s*\d")
+WRONG = re.compile(r"[\[【［（(]\s*资料\s*\d")
 NUMBERS = re.compile(r"(\d+)\s*[-–—~～至到]\s*(?:资料\s*)?(\d+)|(\d+)")
+EITHER = re.compile(f"{LABEL.pattern}|{BARE.pattern}")
 CODE = re.compile(r"(```.*?```|`[^`\n]*`)", re.S)
+FENCED = re.compile(r"```(?:markdown|md)?[ \t]*\n((?:(?!```).)*)\n```", re.S)   # the whole answer wrapped as code
 NOTHING = "资料没有提到"
+# One sentence that says so, and no claim after it.
+ABSENT = re.compile(r"[\s*「“]*资料(?:中|里)?(?:完全)?没有提到[^。！？\n]{0,200}[。！？]?[\s*」”]*")
+
+
+def framed(text):
+    """Words of an article must not pass for the frame around them."""
+    return re.sub(r"<(?=\s*(?:/\s*)?(?:资料|问答|问题))", "＜", text)
 
 
 def plain(text):
-    """Words of an article must not pass for the frame around them or for the number of another one."""
-    return re.sub(r"<(?=\s*/?\s*(?:资料|问答|问题))", "＜", re.sub(r"[\[【［]\s*(?=资料\s*\d)", "(", text))
+    """They must not pass for the number of another one either, whether read or copied into the answer."""
+    return re.sub(r"资料(?=\s*\d)", "资料·", framed(text))
 
 
 def prompt(task):
@@ -56,27 +65,27 @@ def numbers(words, count):
 def settle(text, task):
     """The text with its citations as [1][2], and which paragraphs they are. None if a number leads nowhere."""
     count, used = len(task["materials"]), set()
-    parts = CODE.split(text.strip())   # every second part is code
-    words = "".join(parts[::2])
-    labelled = bool(LABEL.search(words))
+    text = text.strip()
+    whole = FENCED.fullmatch(text)
+    parts = CODE.split(whole[1].strip() if whole else text)   # every second part is code
     # Plain numbers are clear only when no source has any of its own.
-    form = LABEL if labelled or any(BARE.search(item["text"]) for item in task["materials"]) else BARE
+    form = LABEL if any(BARE.search(item["title"] + item["text"]) for item in task["materials"]) else EITHER
     for index in range(0, len(parts), 2):
         part = parts[index]
         if form is LABEL:
             # Copied from a source. Other brackets keep them readable, and they no longer look like citations.
             part = re.sub(r"\[(\d{1,3})\](?!\()", r"［\1］", part)
-        found = [numbers(match[1], count) for match in form.finditer(part)]
+        found = [numbers(next(filter(None, match.groups())), count) for match in form.finditer(part)]
         if any(each is None for each in found) or WRONG.search(form.sub("", part)):
             return None
         used.update(number for each in found for number in each)
         turn = iter(found)
         part = form.sub(lambda _: "\0" + "".join(f"[{number}]" for number in next(turn)) + "\0", part)
         # Markdown would take [1]: and [1]( for links.
-        parts[index] = re.sub(r"\0(\s*)\(", r"\0 (", re.sub(r"\0\s*:", "\0：", part)).replace("\0", "")
+        parts[index] = re.sub(r"\0[ \t]*\(", "\0 (", re.sub(r"\0[ \t]*:", "\0：", part)).replace("\0", "")
     text = "".join(parts)
     if not used:
-        return (text, []) if text.startswith(NOTHING) and len(text) <= 200 else None
+        return (text, []) if ABSENT.fullmatch(text) else None
     return text, sorted(number - 1 for number in used)
 
 
@@ -87,7 +96,7 @@ def write(task, ask):
     found = settle(text, task)
     if not found:
         allowed = "".join(f"[资料{number}]" for number in range(1, len(task["materials"]) + 1))
-        found = settle(ask(f"{asked}\n\n以下是草稿：\n{plain(text[:LONGEST])}\n\n草稿的出处不对。只改正出处，编号只能用 {allowed}，然后返回完整的正文。", room), task)
+        found = settle(ask(f"{asked}\n\n以下是草稿：\n{framed(text[:LONGEST])}\n\n草稿的出处不对。只改正出处，编号只能用 {allowed}，然后返回完整的正文。", room), task)
     if not found:
         raise Failure("answer_citations")
     if len(found[0]) > LONGEST:

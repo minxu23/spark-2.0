@@ -65,6 +65,10 @@ def _state(entry):
     return result
 
 
+REASONS = ("model_key", "model_credit", "model_limited", "model_refused", "model_answer", "model_down", "model_slow",
+           "answer_citations")   # what a client has words for
+
+
 def _tidy(answers, now):
     for key in [key for key, entry in answers.items() if entry["ended"] and entry["ended"] + KEPT <= now]:
         del answers[key]
@@ -89,7 +93,7 @@ def _work(space, me, entry, task):
                     and all(type(i) is int and 0 <= i < len(task["materials"]) for i in indices))
             result = dict(state="done", text=text, sourceIndices=indices)
         else:
-            result = dict(state="failed", reason=str(reason))
+            result = dict(state="failed", reason=reason if reason in REASONS else "model_down")
     except Exception as problem:
         # Interrupted, out of time, or an answer that is none. Neither the question nor the key belongs into a log.
         late = isinstance(problem, Problem) and str(problem) == "interrupted"

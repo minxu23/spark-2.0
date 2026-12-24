@@ -144,7 +144,7 @@ def answer(task):
     # The service stops this stage after 15 minutes. Correcting the citations has to fit in as well.
     end = time.monotonic() + 840
     return answers.write(task, lambda prompt, limit: models.complete(
-        task["model"], prompt, limit, wait=max(1, min(600, end - time.monotonic())), once=True))
+        task["model"], prompt, limit, wait=600, once=True, end=end))
 
 
 STAGES = dict(collect=collect, transcribe=transcribe, summarize=summarize, test=test, answer=answer)
