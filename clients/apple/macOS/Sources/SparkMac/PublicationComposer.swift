@@ -272,6 +272,9 @@ final class PublicationComposer {
 @MainActor
 final class PublicationDrafts {
     private var composers: [UUID: PublicationComposer] = [:]
+    func unpublished(_ session: UUID?) -> Int {
+        composers.filter { (session == nil || $0.key == session) && $0.value.hasDraft }.count
+    }
 
     func composer(for link: ServiceLink) -> PublicationComposer {
         if let composer = composers[link.connectionSession] { return composer }

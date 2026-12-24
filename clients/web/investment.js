@@ -115,7 +115,7 @@ globalThis.createInvestment = host => {
   const usual = { "尽职调查": "enterprise", "竞争分析": "competition", "产业研究": "competition" };
   const forced = { task: { blocking: false }, observation: { confirmed: false } };
 
-  let list = null, project = null, tab = "overview", past = null, error = "", loading = false, sending = false;
+  let list = null, project = null, tab = "overview", past = null, error = "", loading = false, sending = false, stored = false;
   let agenda = [], orphans = [], candidates = null;
   let ticket = 0, form = null, lastRequest = null, tick = 0;
 
@@ -144,6 +144,7 @@ globalThis.createInvestment = host => {
     if (sending) return;
     const active = ticket;
     sending = true;
+    stored = false;
     notify();
     try {
       await work();
@@ -151,7 +152,10 @@ globalThis.createInvestment = host => {
       if (active !== ticket || problem.message === "closed") return;
       if (problem.status === 401 || problem.message === "access_denied") return disconnect("会话已失效或访问权限已撤销，请重新连接。", true);
       if (problem.message === "not_found" && project && await gone(project)) return lost();
-      const extra = await onError?.(problem);
+      // Only reading it back failed. Asking to save again would store the same thing twice.
+      if (stored) return notify("已保存，但没有读到最新内容。请稍后重新打开这个项目，不用再保存一次。", true);
+      // What is asked for here can fail as well. The first problem is still the one to tell.
+      const extra = await Promise.resolve(onError?.(problem)).catch(() => "");
       if (active === ticket) notify(explain(problem) + (extra ?? ""), true);
     } finally {
       if (active === ticket) sending = false;
@@ -174,6 +178,7 @@ globalThis.createInvestment = host => {
     if (lastRequest?.content !== content) lastRequest = { content, id: newID("r") };
     const result = await post("investment_" + operation, { ...data, request: lastRequest.id });
     lastRequest = null;
+    stored = true;
     return result;
   }
 
@@ -1053,7 +1058,8 @@ globalThis.createInvestment = host => {
   const purposes = { thesis: "支持或反驳一个判断", condition: "作为一个条件的证据", observation: "佐证一个数值", task: "回答一个待办", promise: "核对一条管理层承诺", background: "只作背景材料" };
 
   /** From a paragraph in the reader. Freezes the version on screen, then links it in the same write. */
-  async function capture({ kind, id, rev, title, section, paragraph, text }, resume) {
+  /** `begin` leaves the page the passage comes from, once there is a project to put it in. It says false when that page has gone. */
+  async function capture({ kind, id, rev, title, section, paragraph, text }, begin, resume) {
     if (!available()) return;
     let projects;
     await perform(async () => {
@@ -1063,6 +1069,7 @@ globalThis.createInvestment = host => {
     if (!projects.length) return notify("还没有可以编辑的研究项目。请先在「研究项目」里新建。", true);
     const choose = async projectID => {
       const next = await read(projectID);
+      if (!back && !begin()) return;
       close();
       project = next;
       back = resume;

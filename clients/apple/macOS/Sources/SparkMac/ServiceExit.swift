@@ -1,18 +1,37 @@
 import AppKit
+import SwiftUI
 
 @MainActor final class ServiceExit: NSObject, NSApplicationDelegate {
     static let jobs = NSHashTable<LibraryJobs>.weakObjects()
     static let research = NSHashTable<InvestmentStore>.weakObjects()
+    static let workspaces = NSHashTable<Workspace>.weakObjects()
+    /// Text typed into pages that are open now.
+    static var editing = [UUID: String]()
     private(set) static var isQuitting = false
     private var asking = false
     private var waitingForStop = false
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        terminationReply(currentJobs: { Self.jobs.allObjects }, confirmPause: confirmPause, willQuit: {
+        terminationReply(currentJobs: { Self.jobs.allObjects }, unsent: { Self.unsent }, confirmLoss: Self.confirmLoss, confirmPause: confirmPause, willQuit: {
             Self.isQuitting = true
         }, reply: {
             sender.reply(toApplicationShouldTerminate: true)
         })
+    }
+
+    /// Everything that is kept only in memory, in all windows.
+    private static var unsent: [String] {
+        let review = ReviewUnsaved.shared.count
+        return editing.values.sorted() + workspaces.allObjects.flatMap { $0.unsent() } + (review > 0 ? ["\(review) 段没有保存的复盘文字"] : [])
+    }
+
+    static func confirmLoss(_ unsent: [String]) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "有内容还没有保存或送出"
+        alert.informativeText = unsent.joined(separator: "\n") + "\n\n这些内容只在内存里，继续后会丢失。"
+        alert.addButton(withTitle: "返回处理")
+        alert.addButton(withTitle: "放弃并继续").hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     private func confirmPause() -> Bool {
@@ -30,17 +49,20 @@ import AppKit
         return alert.runModal() == .alertSecondButtonReturn
     }
 
-    func terminationReply(currentJobs: () -> [LibraryJobs], research: () -> [InvestmentStore] = { ServiceExit.research.allObjects }, confirmPause: () -> Bool,
+    func terminationReply(currentJobs: () -> [LibraryJobs], research: () -> [InvestmentStore] = { ServiceExit.research.allObjects },
+                          unsent: () -> [String] = { [] }, confirmLoss: ([String]) -> Bool = { _ in true }, confirmPause: () -> Bool,
                           willQuit: () -> Void = {},
                           reply: @escaping @MainActor () -> Void) -> NSApplication.TerminateReply {
         if waitingForStop { return .terminateLater }
         if asking { return .terminateCancel }
+        asking = true
+        defer { asking = false }
+        let losing = unsent()
+        guard losing.isEmpty || confirmLoss(losing) else { return .terminateCancel }
         guard currentJobs().contains(where: { $0.hasServiceWork || $0.review.pending }) || research().contains(where: { !$0.runs.isEmpty }) else {
             willQuit()
             return .terminateNow
         }
-        asking = true
-        defer { asking = false }
         guard confirmPause() else { return .terminateCancel }
         willQuit()
 
@@ -54,5 +76,89 @@ import AppKit
             reply()
         }
         return .terminateLater
+    }
+}
+
+/// Closing a window drops its workspace, so this asks first. SwiftUI's own dismissal dialog would also take over
+/// quitting and skip `applicationShouldTerminate`, therefore the window's delegate is wrapped instead.
+@MainActor final class WindowCloseGuard: NSObject, NSWindowDelegate {
+    /// Everything but the question goes on to the delegate SwiftUI had set.
+    nonisolated(unsafe) private weak var original: NSWindowDelegate?
+    var unsent: @MainActor () -> [String] = { [] }
+    var confirmLoss: @MainActor ([String]) -> Bool = ServiceExit.confirmLoss
+
+    func install(on window: NSWindow) {
+        guard window.delegate !== self else { return }
+        original = window.delegate
+        window.delegate = self
+    }
+
+    func remove(from window: NSWindow) {
+        if window.delegate === self { window.delegate = original }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        let losing = unsent()
+        guard losing.isEmpty || confirmLoss(losing) else { return false }
+        return original?.windowShouldClose?(sender) ?? true
+    }
+
+    nonisolated override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || original?.responds(to: selector) == true
+    }
+
+    nonisolated override func forwardingTarget(for selector: Selector!) -> Any? { original }
+}
+
+private struct AsksBeforeClosing: NSViewRepresentable {
+    let workspace: Workspace
+
+    final class Anchor: NSView {
+        let closing = WindowCloseGuard()
+
+        override func viewWillMove(toWindow next: NSWindow?) {
+            if let window, window !== next { closing.remove(from: window) }
+        }
+
+        override func viewDidMoveToWindow() {
+            guard let window else { return }
+            closing.install(on: window)
+            // SwiftUI may set its own delegate right after the content was placed.
+            Task { [weak self] in
+                guard let self, let window = self.window else { return }
+                closing.install(on: window)
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+
+    func updateNSView(_ view: Anchor, context: Context) {
+        view.closing.unsent = { [workspace] in workspace.unsent() }
+        if let window = view.window { view.closing.install(on: window) }
+    }
+}
+
+private struct KeepsUnsaved: ViewModifier {
+    let name: String
+    let edited: Bool
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: edited, initial: true) { ServiceExit.editing[id] = edited ? name : nil }
+            .onDisappear { ServiceExit.editing[id] = nil }
+    }
+}
+
+extension View {
+    /// Closing the window asks first while its workspace holds something that was not saved.
+    func asksBeforeClosing(_ workspace: Workspace) -> some View {
+        background(AsksBeforeClosing(workspace: workspace).accessibilityHidden(true))
+    }
+
+    /// Quitting asks first while this page holds something that was not saved.
+    func keepsUnsaved(_ name: String, when edited: Bool) -> some View {
+        modifier(KeepsUnsaved(name: name, edited: edited))
     }
 }

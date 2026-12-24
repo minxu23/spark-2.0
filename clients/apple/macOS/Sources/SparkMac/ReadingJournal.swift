@@ -25,6 +25,16 @@ struct LocalMark: Codable, Sendable, Identifiable {
     var documentDigest: String?
 }
 
+extension UserDefaults {
+    /// A value that cannot be read, such as one of a newer Spark, is replaced by the next save. The first one is kept aside.
+    func readable<Value: Decodable>(_ type: Value.Type, _ key: String) -> Value? {
+        guard let bytes = data(forKey: key) else { return nil }
+        if let value = try? JSONDecoder().decode(type, from: bytes) { return value }
+        if data(forKey: key + ".unreadable") == nil { set(bytes, forKey: key + ".unreadable") }
+        return nil
+    }
+}
+
 struct ReadingJournal {
     struct Row: Codable {
         var key: String
@@ -56,8 +66,7 @@ struct ReadingJournal {
         groupedArticleIDs = Set(bindings.values.lazy.filter(\.hasOwnedMultipleDrafts).map(\.id))
     }
     fileprivate static func loadBindings(_ key: String, defaults: UserDefaults?) -> [String:DocumentBinding] {
-        guard let data = defaults?.data(forKey: key + ".bindings") else { return [:] }
-        return (try? JSONDecoder().decode([String:DocumentBinding].self, from: data)) ?? [:]
+        defaults?.readable([String:DocumentBinding].self, key + ".bindings") ?? [:]
     }
     private var memoryMarks: [String:[LocalMark]] = [:]
     fileprivate static func digest(_ text: String) -> String {
@@ -67,9 +76,7 @@ struct ReadingJournal {
     init(_ location: LibraryLocation, defaults: UserDefaults?) {
         self.defaults = defaults
         key = "spark2.reading." + Self.digest(location.readingStorageID)
-        if let data = defaults?.data(forKey: key) {
-            rows = (try? JSONDecoder().decode([Row].self, from: data)) ?? []
-        }
+        rows = defaults?.readable([Row].self, key) ?? []
         pages = defaults?.dictionary(forKey: key + ".pages") as? [String:Int] ?? [:]
         flags = defaults?.dictionary(forKey: key + ".flags") as? [String:Bool] ?? [:]
         syncAliases()
