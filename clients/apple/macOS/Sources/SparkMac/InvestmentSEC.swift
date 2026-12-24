@@ -300,10 +300,13 @@ struct InvestmentImportSheet: View {
                     let own = entry.project.current("metric").filter {
                         $0.id != InvestmentFilings.metricID(series) && InvestmentFilings.fits(series, item.concept, $0)
                     }
+                    // Imported before, and perhaps given to a subject since.
+                    let made = entry.project.record("metric", InvestmentFilings.metricID(series)).map(entry.project.label)
+                    if own.isEmpty, let made { Text("放入「\(made)」").font(.callout).foregroundStyle(Theme.muted) }
                     if !own.isEmpty {
                         Picker("放入", selection: Binding(get: { target(item, entry) }, set: { targets[item.id] = $0 })) {
-                            Text("单独的指标").tag("")
-                            ForEach(own) { Text($0.text("name")).tag($0.id) }
+                            Text(made ?? "单独的指标").tag("")
+                            ForEach(own) { Text(entry.project.label($0)).tag($0.id) }
                         }.secondaryPicker().fixedSize()
                     }
                     ForEach(series.figures.prefix(periods), id: \.accessionAndEnd) { figure in

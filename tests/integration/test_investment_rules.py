@@ -15,8 +15,8 @@ def load(name):
     return json.loads((FOLDER / f"{name}.json").read_text("utf-8"))
 
 
-def project(kind="security", external=False, secrets=()):
-    return rules.Project(kind, "m1", zone="Asia/Shanghai", seq=1, external=external, secrets=secrets)
+def project(kind="security", external=False, secrets=(), named=()):
+    return rules.Project(kind, "m1", zone="Asia/Shanghai", seq=1, external=external, secrets=secrets, named={key: key for key in named})
 
 
 def write(target, changes, now, texts=None, author="m1"):
@@ -62,7 +62,7 @@ class InvestmentRules(unittest.TestCase):
 
     def test_scenarios(self):
         for scenario in load("scenarios")["scenarios"]:
-            target, texts, now = project(scenario["kind"], scenario.get("external", False), scenario.get("secrets", ())), {}, 100
+            target, texts, now = project(scenario["kind"], scenario.get("external", False), scenario.get("secrets", ()), scenario.get("named", ())), {}, 100
             for item in scenario.get("materials", []):
                 text = rules.freeze(item["text"])
                 texts[rules.digest(text)] = text

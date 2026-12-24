@@ -3676,6 +3676,161 @@ test("投委会材料：逐字列出反对意见，并说明和上一版的差�
   assert.equal(app.$("dialog").querySelector("i"), null);
 });
 
+const pairing = { ...reviewing, investment: { ...reviewing.investment, outlook: true } };
+const sides = [{ id: "s1", name: "甲<b>公司</b>", standing: "focus" }, { id: "s2", name: "乙公司" }];
+async function pairedPage(records, more = {}, subjects = sides) {
+  const base = reviewProject(more), own = sampleProject().project, project = { ...own, kind: "competition", ...more.project, data: { ...own.data, ...(subjects ? { subjects } : {}) } };
+  const app = page(fixture(), op => op === "capabilities" ? pairing : op === "investment_list" ? { items: [project], next: null }
+    : op === "investment_get" ? { ...base, project, records } : ["investment_write", "investment_project_save"].includes(op) ? { id: "p1", rev: 3, seq: 3, records: [], signals: [] } : null);
+  await app.connect();
+  await app.click("view", "research");
+  await app.click("inv-open", "p1");
+  return app;
+}
+const margin = (id, subject, more = {}) => noted("metric", id, { name: "毛利率", unit: "%", scope: "consolidated", span: "single", ...(subject ? { subject } : {}), ...more });
+const reading = (id, metric, n, value, more = {}) => noted("observation", id, { metric, kind: "actual", confirmed: true, value,
+  period: { type: "quarter", year: 2026, n, end: `2026-${["03-31", "06-30", "09-30", "12-31"][n - 1]}` }, ...more });
+
+test("对象对照：只列已确认的数值，期间不同时注明，不排名", async () => {
+  const outlook = noted("outlook", "u1", { title: "独立发展", subject: "s1", strength: "迁移成本高", upside: "占三成份额", downside: "投入全部损失" });
+  const app = await pairedPage([margin("m1", "s1"), margin("m2", "s2", { name: "毛利率 " }), margin("m3"), outlook,
+    reading("o1", "m1", 1, "40"), reading("o2", "m1", 3, "42"), reading("o3", "m1", 4, "99", { confirmed: false }), reading("o4", "m1", 4, "98", { kind: "forecast" }),
+    reading("o5", "m1", 4, "97", { scope: "parent" }), reading("o6", "m2", 2, "38")]);
+  await app.click("inv-tab", "metrics");
+  const table = [...app.document.querySelectorAll(".inv-scroll table")].find(item => item.textContent.includes("对比项"));
+  const rows = Object.fromEntries([...table.querySelectorAll("tbody tr")].map(row => [row.querySelector("th").textContent, [...row.querySelectorAll("td")].map(cell => cell.textContent)]));
+  assert.deepEqual(rows["毛利率期间不同，不能直接比较"], ["42%2026 年第 3 季度", "38%2026 年第 2 季度"]);
+  assert.deepEqual(rows["进展"], ["重点", "—"]);
+  assert.deepEqual(rows["最突出的强项"], ["迁移成本高", "没有写"]);
+  assert.equal(table.querySelector("b"), null);
+  // A metric says whose it is wherever it is chosen.
+  await app.click("inv-new", "observation|");
+  assert.deepEqual([...app.document.querySelector('#inv-form [name="metric"]').options].map(item => item.textContent), ["毛利率（甲<b>公司</b>）", "毛利率 （乙公司）", "毛利率"]);
+  await app.click("inv-subject-assign");
+  app.document.querySelector('#inv-form [name="assign0"]').value = "s2";
+  await app.fire(app.$("inv-form"), "submit");
+  assert.deepEqual([sentChange(app).id, sentChange(app).data.subject], ["m3", "s2"]);
+});
+
+test("对象对照：优先取各方都有的最近一期，截止日不同时注明", async () => {
+  const app = await pairedPage([margin("m1", "s1"), margin("m2", "s2"), reading("o1", "m1", 2, "40"), reading("o2", "m1", 3, "42"), reading("o3", "m2", 1, "36"),
+    reading("o4", "m2", 2, "38", { period: { type: "quarter", year: 2026, n: 2, end: "2026-08-31" } })]);
+  await app.click("inv-tab", "metrics");
+  assert.match(content(app), /毛利率截止日不同，不能直接比较 ?40%2026 年第 2 季度 · 截至 2026-06-30 · 更新的一期：2026 年第 3 季度 ?38%2026 年第 2 季度 · 截至 2026-08-31/);
+});
+
+test("对象对照：按对象找共同的一期，未披露不盖住能比的数值，同名同口径的指标会提示", async () => {
+  const year = { period: { type: "year", year: 2025, n: 1, end: "2025-12-31" } };
+  const strong = noted("outlook", "u1", { title: "较早", subject: "s1", strength: "认证最全", upside: "甲", downside: "乙" }), later = { ...noted("outlook", "u2", { title: "较新", subject: "s1", upside: "丙", downside: "丁" }), seq: 9 };
+  const app = await pairedPage([margin("m1", "s1"), margin("m2", "s1", { span: "cumulative" }), margin("m3", "s2"), strong, later,
+    reading("o1", "m1", 1, "40"), reading("o2", "m1", 2, "41"), reading("o3", "m2", 1, "39", year), reading("o4", "m3", 1, "36"), reading("o5", "m3", 3, undefined, { missing: "undisclosed" })]);
+  await app.click("inv-tab", "metrics");
+  assert.match(content(app), /40%2026 年第 1 季度 · 单期 · 更新的一期：2026 年第 2 季度/);
+  assert.match(content(app), /36%2026 年第 1 季度 · 单期 · 更新的一期：2026 年第 3 季度未披露/);
+  assert.match(content(app), /认证最全 ?取自最近写了这一项的一份「较早」，共 2 份/);
+  assert.doesNotMatch(content(app), /请核对/);
+  const twins = await pairedPage([margin("m1", "s1"), margin("m2", "s1"), margin("m3", "s2"), reading("o1", "m1", 1, "40"), reading("o2", "m2", 1, "44"), reading("o3", "m3", 1, "36")]);
+  await twins.click("inv-tab", "metrics");
+  assert.match(content(twins), /两个同名同口径的指标，数值不同，请核对/);
+});
+
+test("对象对照：看不到的数值不显示", async () => {
+  const app = await pairedPage([margin("m1", "s1"), margin("m2", "s2"), reading("o1", "m1", 1, "40"), reading("o2", "m2", 1, "38.66")], { locked: ["o2"] });
+  await app.click("inv-tab", "metrics");
+  assert.match(content(app), /依据的材料你无权查看/);
+  assert.doesNotMatch(content(app), /38\.66/);
+});
+
+test("管理对象：改名保留编号，旧对象补上编号，清空名称即移除", async () => {
+  const app = await pairedPage([margin("m1", "s1")], {}, [{ id: "s1", name: "甲", cik: "0000320193", class: "普通股" }, { name: "乙" }, { id: "s3", name: "丙" }]);
+  await app.click("inv-tab", "metrics");
+  await app.click("inv-subjects");
+  const blocks = () => [...app.document.querySelectorAll("#inv-form [data-subject]")], put = (index, name, value) => { blocks()[index].querySelector(`[name="${name}"]`).value = value; };
+  assert.equal(blocks().length, 4);
+  put(0, "name", "甲集团");
+  put(2, "name", "");
+  put(3, "market", "港股");
+  await app.fire(app.$("inv-form"), "submit");
+  assert.match(app.$("feedback").textContent + app.$("dialog").textContent, /没有名称/);
+  put(3, "name", "丁");
+  await app.click("inv-subject-row");
+  put(4, "name", "戊");
+  await app.fire(app.$("inv-form"), "submit");
+  const saved = app.calls.find(call => call.operation === "investment_project_save").body.data.subjects;
+  assert.deepEqual(saved.map(item => item.name), ["甲集团", "乙", "丁", "戊"]);
+  assert.deepEqual(saved[0], { id: "s1", name: "甲集团", class: "普通股" });
+  assert.equal(new Set(saved.map(item => item.id)).size, 4);
+  assert.ok(saved.every(item => /^[\w-]+$/.test(item.id)));
+  // The other form keeps the number too.
+  await app.click("inv-info");
+  app.document.querySelector('#inv-form [name="subject"]').value = "甲股份";
+  await app.fire(app.$("inv-form"), "submit");
+  assert.equal(app.calls.filter(call => call.operation === "investment_project_save").at(-1).body.data.subjects[0].id, "s1");
+});
+
+test("成败设想：两面都能写，决策材料显示提交时的版本", async () => {
+  const claim = noted("thesis", "t1", { statement: "需求持续", status: "pending", owner: "m1" });
+  const later = { ...claim, rev: 2, seq: 40, data: { ...claim.data, statement: "需求翻倍" } };
+  const outlook = noted("outlook", "u1", { title: "独立发展", upside: "占三成份额", downside: "投入全部损失", premises: ["t1"], subject: "s1" });
+  const memo = { ...noted("memo", "b1", { title: "第一版", request: "批准投入", snapshot: { records: [["outlook", "u1", 1], ["thesis", "t1", 1]], materials: [], subjects: [["s1", "甲厂"]] } }), seq: 30 };
+  const parts = { options: [], outlooks: [["outlook", "u1", 1]], valuations: [], assumptions: [], prerequisites: [], gaps: [], dissent: [], replies: [], waiting: [], changes: null };
+  const app = await pairedPage([claim, outlook, memo, later], { memos: { b1: parts }, project: { kind: "enterprise" } });
+  await app.click("inv-tab", "judgement");
+  assert.match(content(app), /要同时成立：「需求翻倍」（待验证）/);
+  await app.click("inv-new", "outlook|");
+  const put = (name, value) => { app.document.querySelector(`#inv-form [name="${name}"]`).value = value; };
+  put("title", "并入"); put("upside", "五年翻倍"); put("downside", "损失一半"); put("subject", "s2");
+  app.document.querySelector('#inv-form [data-many="premises"]').checked = true;
+  await app.fire(app.$("inv-form"), "submit");
+  assert.deepEqual(sentChange(app).data, { title: "并入", subject: "s2", upside: "五年翻倍", premises: ["t1"], downside: "损失一半" });
+  await app.click("inv-tab", "review");
+  await app.click("inv-memo", "b1");
+  assert.match(app.$("dialog").textContent, /成败设想独立发展（甲厂）\n做成了会怎样：占三成份额\n要同时成立：「需求持续」（待验证）\n最坏会怎样：投入全部损失/);
+  await app.click("inv-tab", "judgement");
+  await app.click("inv-history", "outlook:u1");
+  assert.doesNotMatch(app.$("dialog").textContent, /undefined|object Object|\bt1\b/);
+});
+
+test("访谈来源：同一次访谈的几段只算一次，缺的来源显示为零", async () => {
+  const from = (id, more) => noted("evidence", id, { ...cited.data, ...more }), base = reviewProject().materials[0];
+  const app = await pairedPage([from("e1", { informant: "customer" }), from("e2", { informant: "customer" }), from("e3", { informant: "customer", subject: "客户乙" }), from("e4", { material: "m2" }),
+    from("e5", { material: "gone", informant: "former" })], { materials: [base, { ...base, id: "m2", title: "访谈", category: "interview" }] });
+  await app.click("inv-tab", "judgement");
+  assert.match(content(app), /已买的客户 2 · 没买的客户 0 · 前员工 0 · 同行 0 · 专家 0 · 公司自己 0 · 未注明 1/);
+});
+
+test("新增指标时提示容易混淆的口径，旧服务不出现新内容", async () => {
+  const app = await pairedPage([margin("m1", "s1")]);
+  await app.click("inv-tab", "metrics");
+  await app.click("inv-new", "metric|");
+  const name = app.document.querySelector('#inv-form [name="name"]');
+  name.value = "季度 gmv";
+  await app.fire(name, "input");
+  assert.match(app.$("inv-definition").textContent, /不是公司的收入/);
+  await app.click("inv-starters");
+  const choice = app.document.querySelector('#inv-form [name="starterSubject"]');
+  assert.doesNotMatch(app.$("inv-picks").textContent, /毛利率/);
+  choice.value = "s2";
+  await app.fire(choice, "change");
+  assert.match(app.$("inv-picks").textContent, /毛利率/);
+  // This DOM doesn't derive the state of a box from its attribute.
+  for (const box of app.document.querySelectorAll("#inv-picks [checked]")) box.checked = true;
+  await app.fire(app.$("inv-form"), "submit");
+  const { changes } = app.calls.filter(call => call.operation === "investment_write").at(-1).body;
+  assert.ok(changes.length === 8 && changes.every(item => item.data.subject === "s2"));
+  const older = await reviewPage();
+  await older.click("inv-open", "p1");
+  await older.click("inv-tab", "metrics");
+  assert.doesNotMatch(content(older), /对象对照/);
+  await older.click("inv-new", "metric|");
+  assert.equal(older.document.querySelector('#inv-form [name="subject"]'), null);
+  await older.click("inv-tab", "judgement");
+  assert.doesNotMatch(content(older), /成败设想|访谈来源/);
+  await older.click("inv-edit", "evidence:e1");
+  const extra = older.document.querySelector('#inv-form [name="informant"]');
+  assert.ok(!extra || extra.closest("[hidden]"));
+});
+
 test("评审：显示引用时的证据，注明后来的改动和开启后补充的模型意见", async () => {
   const tally = { people: 1, models: 0, stances: { support: [0, 0], conditional: [0, 0], oppose: [1, 0], undecided: [0, 0] }, evidence: 1, sources: 1, late: ["o3"] };
   const early = { ...cited, seq: 1 }, moved = { ...cited, rev: 2, seq: 90, data: { ...cited.data, position: { section: "body", paragraph: 4 } } };
@@ -3973,6 +4128,8 @@ test("研究分析：编辑项目信息时保留 SEC 公司编号，常用指标
   const contract = JSON.parse(fs.readFileSync(path.join(__dirname, "../../contracts/schemas/investment/starters.json"), "utf8"));
   const source = /const starters = (\[[\s\S]*?\]);/.exec(research)[1];
   assert.deepEqual(JSON.parse(JSON.stringify(vm.runInNewContext(source))), contract.metrics);
+  const hints = /const definitions = (\[[\s\S]*?\n  \]);/.exec(research)[1];
+  assert.deepEqual(JSON.parse(JSON.stringify(vm.runInNewContext(hints))), contract.definitions);
 });
 
 const shownReader = async (item, options = {}, id = item.id) => {

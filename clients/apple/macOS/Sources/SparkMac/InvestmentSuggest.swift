@@ -26,6 +26,8 @@ enum InvestmentSuggest {
         let excerpts: [Excerpt]
         let theses: [InvestmentRecord]
         let metrics: [InvestmentRecord]
+        /// Whose metric it is, by its id. Two companies can have one of the same name.
+        var owners: [String: String] = [:]
         /// An older service does not know promises.
         var promises = true
 
@@ -37,7 +39,7 @@ enum InvestmentSuggest {
             }
             if !metrics.isEmpty {
                 parts.append("已有指标：\n" + metrics.enumerated().map {
-                    "[I\($0.offset + 1)] " + $0.element.text("name") + "，单位 " + $0.element.text("unit") + "，"
+                    "[I\($0.offset + 1)] " + $0.element.text("name") + (owners[$0.element.id].map { "（" + $0 + "）" } ?? "") + "，单位 " + $0.element.text("unit") + "，"
                         + InvestmentLabel.value("scope", $0.element.text("scope")) + InvestmentLabel.value("span", $0.element.text("span"))
                 }.joined(separator: "\n"))
             }
@@ -210,9 +212,12 @@ extension InvestmentStore {
         guard let project = entry(id)?.project, !chosen.isEmpty, refused(project, chosen, by: target).isEmpty else { return nil }
         let texts = chosen.compactMap { key in project.materials[key].flatMap { item in text(id, item).map { (item, $0) } } }
         guard texts.count == chosen.count else { return nil }
+        let metrics = Array(project.current("metric").suffix(30))
         return .init(project: id, target: target, excerpts: InvestmentSuggest.excerpts(texts),
                      theses: Array(project.current("thesis").filter { !["refuted", "retired"].contains($0.text("status")) }.suffix(15)),
-                     metrics: Array(project.current("metric").suffix(30)), promises: entry(id)?.analysis != false)
+                     metrics: metrics,
+                     owners: Dictionary(uniqueKeysWithValues: metrics.compactMap { item in item.data?["subject"]?.string.map { (item.id, project.subjectName($0)) } }),
+                     promises: entry(id)?.analysis != false)
     }
 
     /// Sends exactly what was shown, once. Permissions are checked again right before, by the service for its own projects.
@@ -383,7 +388,7 @@ struct InvestmentSuggestSheet: View {
                     ForEach(request.excerpts, id: \.material) { item in
                         Text(item.title + "：" + (item.text.count < item.total ? "发送前 \(item.text.count) 字，全文 \(item.total) 字" : "全文 \(item.total) 字")).font(.callout)
                     }
-                    Text("还会带上 \(request.theses.count) 条判断和 \(request.metrics.count) 个指标的名称。不会发送批注、决策和其他记录。").font(.callout)
+                    Text("还会带上 \(request.theses.count) 条判断和 \(request.metrics.count) 个指标的名称\(request.owners.isEmpty ? "" : "和所属对象")。不会发送批注、决策和其他记录。").font(.callout)
                     DisclosureGroup("查看将要发送的全部内容") {
                         ScrollView {
                             Text(request.instruction + "\n\n" + request.context).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)

@@ -13,6 +13,8 @@ struct InvestmentCapability: Decodable, Sendable {
     var competition: Bool?
     /// What kind of material each one is.
     var categories: Bool?
+    /// What could go right and wrong, who was interviewed, and subjects that records can name.
+    var outlook: Bool?
 }
 
 struct InvestmentParticipant: Decodable, Equatable, Identifiable, Sendable {

@@ -113,9 +113,11 @@ enum InvestmentMemoText {
                 + fields.compactMap { key, label in item.data?[key]?.string.map { "\n" + label + "：" + $0 } }.joined()
         }, empty: "尚未记录")
         add("战略依据", field("strategy"), empty: "尚未填写")
+        let then = project.frozen(memo), outlooks = parts.outlooks.map { project.outlookLines($0, then: then).joined(separator: "\n") }
+        add("成败设想", outlooks, empty: entry.outlook ? "尚未填写" : nil)
         add("关键假设", parts.assumptions.map { "「" + InvestmentLabel.value("status", $0.text("status")) + "」" + $0.text("statement") }, empty: "尚未记录")
         add("财务结果", parts.valuations.map { figures($0, project) }, empty: "没有测算")
-        add("最坏情景", field("worst"), empty: "尚未填写")
+        add("最坏情景", field("worst"), empty: outlooks.isEmpty ? "尚未填写" : "见上面的「成败设想」")
         add("前提条件和阻断项", parts.prerequisites.map { item in
             let state = item.text("kind") != "manual" ? "按数值或证据判断" : item.data?["met"]?.flag == true ? "已确认满足" : "尚未确认满足"
             return item.text("text") + "（" + state + (item.data?["blocking"]?.flag == true ? "，未满足时阻断决议" : "") + "）"

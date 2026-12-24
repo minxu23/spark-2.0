@@ -77,6 +77,8 @@ struct InvestmentCaptureSheet: View {
         .onChange(of: project) {
             pickOnlyThesis()
             cited = []
+            // It names a company of the project chosen before.
+            metric = metric.setting("subject", nil)
             viewers = nil
             model = entry?.defaultModel ?? store.defaultModel
         }
@@ -141,7 +143,7 @@ struct InvestmentCaptureSheet: View {
                 passage(material)
                 targetFields(entry)
                 InvestmentFields(type: "evidence", fields: InvestmentField.all("evidence", editing: false).filter {
-                    ["nature", "published"].contains($0.key) || purpose == .condition && ["subject", "verdict"].contains($0.key)
+                    ["nature", "informant", "published"].contains($0.key) || purpose == .condition && ["subject", "verdict"].contains($0.key)
                 }, draft: $evidence, entry: entry)
             }
             if existing != nil { Text("这一版已经在项目里，会直接引用。").font(.callout).foregroundStyle(Theme.muted) }
@@ -338,13 +340,16 @@ struct InvestmentCaptureSheet: View {
             var value = figure
             if newMetric || entry?.project.current("metric").isEmpty != false {
                 let key = InvestmentStore.newID("i")
-                result.append(.init("metric", key, metric.tidied))
+                // The subject may have been chosen while another project was selected.
+                let known = entry?.outlook == true && entry?.project.subjects.contains { $0.id == metric.text("subject") } == true
+                result.append(.init("metric", key, (known ? metric : metric.setting("subject", nil)).tidied))
                 value = value.setting("metric", .text(key))
             }
             result.append(.init("observation", id, value.tidied))
         default: break
         }
         let key = InvestmentStore.newID("e")
+        let evidence = entry?.outlook == true ? evidence : evidence.setting("informant", nil)
         result.append(.init("evidence", key, evidence.setting("material", .text(material)).setting("position", position).tidied))
         result.append(.init("link", InvestmentStore.newID("l"), [
             "evidence": .text(key), "target": ["type": .text(type), "id": .text(id)], "relation": purpose == .opposes ? "opposes" : "supports"
