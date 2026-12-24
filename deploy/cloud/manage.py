@@ -20,6 +20,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.request
 
 HERE = Path(__file__).resolve().parent
 USER = "spark-cloud"
@@ -29,6 +30,7 @@ DATA = Path("/var/lib/spark-cloud")
 STATE = DATA / "state"
 BACKUPS = Path("/var/backups/spark-cloud")
 SETTINGS = Path("/etc/spark-cloud.env")
+EPISODES = APP / "episodes"
 UNIT = Path("/etc/systemd/system/spark-cloud.service")
 BACKUP_UNIT = UNIT.with_name("spark-cloud-backup.service")
 BACKUP_TIMER = UNIT.with_name("spark-cloud-backup.timer")
@@ -39,6 +41,18 @@ WEBROOT = Path("/var/www/spark-cloud")
 DISK_RESERVE = 1024 * 1024 * 1024
 STATE_FILES = ("service.sqlite", "owner.token")
 DEFAULTS = {"SPARK_PORT": "18762", "SPARK_QUOTA": "100"}
+
+# Open models that recognize speech on this server. The checksums make sure that nobody exchanged them.
+MODELS_FROM = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
+MODELS = {
+    "parakeet-tdt-0.6b-v3": ("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+                             "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1"),
+    "qwen3-asr-0.6b": ("sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2",
+                       "393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96"),
+    "silero_vad.onnx": ("silero_vad.onnx", "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"),
+}
+# yt-dlp follows every change of YouTube, so it is always the latest one.
+TOOLS = ("yt-dlp[default,deno]", "sherpa-onnx==2.0.4", "numpy>=1.26,<3")
 
 
 class Failure(Exception):
@@ -468,9 +482,82 @@ def status(args):
     print("磁盘　　", f"剩余 {disk.free / 1073741824:.1f} GiB" + ("，即将写满，请尽快清理或扩容" if disk.free < disk.total / 10 else ""))
     saved = sorted(BACKUPS.glob("spark-cloud-*.tar.gz"), key=lambda path: path.stat().st_mtime)
     print("最近备份", time.strftime("%Y-%m-%d %H:%M", time.localtime(saved[-1].stat().st_mtime)) if saved else "还没有")
-    print("节目整理", "可用" if identity["episode"] else "不可用（需要 Mac 处理程序）")
+    speech = all((EPISODES / "models" / name).exists() for name in MODELS)
+    print("节目整理", "不可用，运行 spark-cloud episodes 安装" if not identity["episode"] else
+          "可用" if speech else "可用，但不能转写没有字幕的节目")
     domain = re.search(r"server_name (\S+);", NGINX.read_text()) if NGINX.exists() else None
     print("公网地址", f"https://{domain[1]}" if domain else "未配置，运行 spark-cloud https")
+
+
+def fetch_model(name, folder):
+    file, digest = MODELS[name]
+    print(f"正在下载转写模型 {name}…")
+    with tempfile.TemporaryDirectory(prefix=".new-", dir=folder) as tmp:
+        tmp = Path(tmp)
+        actual = hashlib.sha256()
+        with urllib.request.urlopen(MODELS_FROM + file, timeout=60) as source, open(tmp / file, "wb") as out:
+            while block := source.read(1 << 20):
+                actual.update(block)
+                out.write(block)
+        need(actual.hexdigest() == digest, f"下载的 {file} 与预期不符，没有安装。请重试。")
+        if name == file:
+            (tmp / file).rename(folder / name)
+            return
+        with tarfile.open(tmp / file) as tar:
+            # The checksum has just confirmed the contents. Early releases of Python 3.11 lack the filter.
+            tar.extractall(tmp / "out", **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
+        unpacked, = (tmp / "out").iterdir()
+        shutil.rmtree(unpacked / "test_wavs", ignore_errors=True)
+        unpacked.rename(folder / name)
+
+
+def episodes(args):
+    """Install or update what the service needs to process episodes on this server."""
+    if args.remove:
+        shutil.rmtree(EPISODES, ignore_errors=True)
+        start()
+        wait_ready(port(), CURRENT.resolve())
+        print("已移除节目处理工具。已经整理好的节目不受影响。")
+        return
+    need(shutil.which("ffmpeg") and shutil.which("ffprobe"), "请先安装 ffmpeg，例如 sudo apt install ffmpeg。")
+    folder = EPISODES / "models"
+    folder.mkdir(parents=True, exist_ok=True)
+    for leftover in (*folder.glob(".new-*"), *EPISODES.glob("venv-*")):
+        if leftover.resolve() != (EPISODES / "venv").resolve():
+            shutil.rmtree(leftover)
+    missing = [] if args.captions_only else [name for name in MODELS if not (folder / name).exists()]
+    room = 6 if missing else 2
+    need(shutil.disk_usage(EPISODES).free >= room * 1073741824, f"磁盘空间不足，{EPISODES} 至少需要 {room} GiB 可用空间。")
+    fresh = EPISODES / f"venv-{secrets.token_hex(4)}"
+    try:
+        print("正在安装字幕和转写工具…")
+        try:
+            run(sys.executable, "-m", "venv", fresh)
+        except subprocess.CalledProcessError:
+            raise Failure("Python 缺少 venv 模块。请先安装，例如 sudo apt install python3-venv。") from None
+        run(fresh / "bin/python", "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--no-cache-dir",
+            "--only-binary=:all:", *TOOLS)
+        run(fresh / "bin/python", "-c", "import yt_dlp, sherpa_onnx, numpy")
+        for name in missing:
+            fetch_model(name, folder)
+        # The service reads these files under another account.
+        run("chmod", "-R", "a+rX,go-w", EPISODES)
+        link = EPISODES / ".venv-new"
+        link.unlink(missing_ok=True)
+        link.symlink_to(fresh.name)
+        previous = (EPISODES / "venv").resolve()
+        link.replace(EPISODES / "venv")
+    except BaseException:
+        shutil.rmtree(fresh, ignore_errors=True)
+        raise
+    start()
+    wait_ready(port(), CURRENT.resolve())
+    if previous != EPISODES / "venv" and previous != fresh:
+        shutil.rmtree(previous, ignore_errors=True)
+    memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1073741824
+    if not args.captions_only and memory < 5:
+        print(f"注意：这台服务器有 {memory:.1f} GiB 内存，转写约需 3 GiB，可能因内存不够而失败。建议 8 GiB。")
+    print("这台服务器可以整理节目了。成员要在网页「我的 → 整理节目的模型」选择自己的模型，才会翻译和写小结。")
 
 
 def token(args):
@@ -666,6 +753,9 @@ def main():
     sub.add_argument("--allow-older", action="store_true", help="允许用旧版本打开新版本写过的数据")
     command("check", lambda args: check(HERE), "校验安装包并用临时数据试运行")
     command("status", status, "查看版本和运行状态")
+    sub = command("episodes", episodes, "安装或更新节目处理工具，服务会重启", True)
+    sub.add_argument("--captions-only", action="store_true", help="只取字幕，不下载转写模型")
+    sub.add_argument("--remove", action="store_true", help="移除节目处理工具")
     command("token", token, "显示管理员令牌")
     command("rotate-token", rotate_token, "更换管理员令牌，旧令牌立即失效", True)
     command("add-member", add_member, "新增成员并显示其访问令牌")

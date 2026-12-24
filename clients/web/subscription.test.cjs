@@ -4945,3 +4945,43 @@ test("广场只对所有者显示发布者编号", async () => {
   assert.match(cards[1], /由你发布/);
   assert.doesNotMatch(cards[2], /发布者/);
 });
+
+test("成员选择自己的模型，写小结前说明由谁收费，并带上看到的模型", async () => {
+  const free = { paidModel: false, modelCost: 0, audioUploadBytes: 0, result: "private" };
+  let model = "";
+  const job = { id: "job1", state: "done", stage: "summarize", revision: 1, canSummarize: true, transcript: "正文", summary: null,
+    execution: { location: "cloud", waitReason: "", actions: ["status", "reader"] } };
+  const app = page({ ...fixture(), service: "cloud" }, (op, body) => {
+    if (op === "capabilities") return { ...cloudMember, memberModels: true, episode: true, taskExecution: true, remaining: 5, quota: 10,
+      episodeTerms: model ? { ...free, paidModel: true, payer: "member", provider: "openrouter", model } : free };
+    if (op === "shelf") return { items: [], next: null };
+    if (op === "devices") return { items: [], requests: [] };
+    if (op === "model_settings") return { provider: "", model: "", base: "", automatic: false, saved: false };
+    if (op === "model_save") { model = body.model; return { ...body, key: undefined, saved: true }; }
+    if (op === "model_test") return { ok: false, reason: "model_credit" };
+    if (op === "jobs") return { items: [job] };
+    if (op === "status") return job;
+    if (op === "retry") return { ...job, state: "queued", canSummarize: false };
+  });
+  await app.connect();
+  await app.click("view", "profile");
+  assert.match(app.$("main-list").textContent, /还没有选模型/);
+  await app.click("model-edit");
+  const form = app.$("model-form"), field = name => form.querySelector(`[name="${name}"]`);
+  field("model").value = "some/model";
+  await app.fire(form, "submit");
+  assert.equal(callsFor(app, "model_save").length, 0);
+  field("key").value = "sk-secret-1";
+  await app.fire(form, "submit");
+  assert.deepEqual(callsFor(app, "model_save"), [{ provider: "openrouter", model: "some/model", base: "", automatic: false, key: "sk-secret-1" }]);
+  assert.match(app.$("main-list").textContent, /现在使用 some\/model/);
+  assert.doesNotMatch(app.$("main-list").textContent + app.$("dialog").textContent, /sk-secret/);
+  await app.click("model-test");
+  assert.match(app.$("feedback").textContent, /余额不足/);
+  await app.click("view", "jobs");
+  await app.click("job", "job1");
+  await app.click("prepare-retry", "job1");
+  assert.match(app.$("dialog").textContent, /由 some\/model 翻译和写小结，费用由模型服务商向你收取/);
+  await app.click("retry", "job1");
+  assert.deepEqual(callsFor(app, "retry"), [{ id: "job1", model: "some/model" }]);
+});

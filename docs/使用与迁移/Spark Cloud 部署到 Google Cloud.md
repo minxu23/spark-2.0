@@ -12,7 +12,7 @@
 
 | 系统 | 自带 Python | 在容器中测试的内容 | 安装依赖 |
 |---|---|---|---|
-| Ubuntu 24.04 LTS，推荐 | 3.12 | 安装、升级、备份、恢复、开启 HTTPS、申请测试证书 | `sudo apt install git python3 nginx certbot` |
+| Ubuntu 24.04 LTS，推荐 | 3.12 | 安装、升级、备份、恢复、开启 HTTPS、申请测试证书 | `sudo apt install git python3 python3-venv ffmpeg nginx certbot` |
 | Ubuntu 26.04 LTS | 3.14 | 同上，未申请证书 | 同上 |
 | Debian 12、13 | 3.11、3.13 | 同上，未申请证书 | 同上 |
 | Ubuntu 22.04 LTS | 3.10，太旧 | 装上 Python 3.11 后测过 | 同上，另装 `python3.11` |
@@ -42,7 +42,7 @@
 |---|---|
 | 外部 IP | 静态地址。临时地址在虚拟机停止后会变，域名会失效 |
 | 防火墙 | 对所有来源放行 TCP 80 和 443。不要放行 18762 |
-| 配置 | 建议从 2 GB 内存、30 GB 磁盘起步，之后按用量调整。空库时服务占用约 30 MB 内存 |
+| 配置 | 要转写没有字幕的节目，用 `e2-standard-2`（2 核、8 GB 内存）。只取字幕时 `e2-small`（2 GB）够用，也更便宜。磁盘从 30 GB 起步 |
 | 磁盘 | 使用永久性磁盘或 Hyperdisk。不能用本地 SSD，虚拟机停止后数据可能丢失，也不能用 Filestore 等网络盘 |
 | 服务账号 | 不需要。Spark Cloud 不调用 Google Cloud 接口，不附加服务账号可减少服务器被入侵后的影响 |
 
@@ -61,7 +61,7 @@ gcloud compute firewall-rules create spark-cloud-web \
     --source-ranges=0.0.0.0/0 --target-tags=spark-cloud
 
 gcloud compute instances create spark-cloud \
-    --zone=ZONE --machine-type=e2-small --address=SERVER_IP \
+    --zone=ZONE --machine-type=e2-standard-2 --address=SERVER_IP \
     --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud \
     --boot-disk-size=30GB --no-boot-disk-auto-delete \
     --tags=spark-cloud --no-service-account --no-scopes \
@@ -89,7 +89,7 @@ dig +short spark.example.com
 
 ```bash
 sudo apt update
-sudo apt install git python3 nginx certbot
+sudo apt install git python3 python3-venv ffmpeg nginx certbot
 
 git clone https://github.com/minxu23/spark-2.0.git
 cd spark-2.0
@@ -171,8 +171,8 @@ sudo ./install.sh
 
 ## 在 Google Cloud 上的限制
 
-**YouTube 频道可能更新失败。** YouTube 会限制来自云服务器的访问，有开发者报告[部署到 Google Cloud 后读取字幕被拦](https://dev.to/evanlin/avoiding-youtube-blocking-on-gcp-using-a-proxy-30f1)，1.0 的服务器也遇到过，它的做法是由获得授权的成员代取字幕，2.0 没有这个功能。频道更新能否正常，要装好后用实际频道试。被拦时程序会延长等待时间再试。其他来源不受影响。
+**YouTube 频道可能更新失败。** YouTube 会限制来自云服务器的访问，有开发者报告[部署到 Google Cloud 后读取字幕被拦](https://dev.to/evanlin/avoiding-youtube-blocking-on-gcp-using-a-proxy-30f1)，1.0 的服务器也遇到过，它的做法是由获得授权的成员代取字幕，2.0 正在做类似的功能。频道更新和取字幕能否正常，要装好后用实际频道试。被拦时程序会延长等待时间再试。其他来源不受影响。
 
-**不能整理节目。** 字幕、转写、译文和小结依赖 Mac 处理程序，没有 Linux 版本，`sudo spark-cloud status` 会显示「节目整理 不可用」。这与 YouTube 是否拦截无关，换服务器配置也不能解决。
+**整理节目要另装工具。** 安装 Spark Cloud 后运行 `sudo spark-cloud episodes`，见[整理节目](Spark%20Cloud%20服务器安装说明.md#整理节目)。YouTube 拦截这台服务器时，字幕和音频都取不到，换更大的机器不能解决。
 
 其余限制见[已知限制](Spark%20Cloud%20服务器安装说明.md#已知限制)。

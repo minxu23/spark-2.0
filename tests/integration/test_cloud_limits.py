@@ -87,7 +87,8 @@ class Storage(Cloud):
 
     def test_every_table_with_contents_of_a_member_is_counted(self):
         # A new table must be added to storage.py, or listed here with the reason why it need not be.
-        small = {"trash", "grants", "doc_texts", "report_access", "material_labels", "job_titles", "job_versions",  # one short row per item
+        small = {"trash", "grants", "doc_texts", "report_access", "material_labels", "job_titles", "job_versions",
+                 "job_audio", "job_models", "member_models",  # one short row per item
                  "members", "member_versions", "account_deletions", "invites", "retired_tokens", "devices", "pairing", "pair_requests",
                  "handoff_refs", "continuity_activities", "feed_rules", "feed_checks", "feed_single", "nicknames", "storage_limits",
                  "public_follows", "public_counting", "public_highlights", "public_suggestions",  # at most 20 suggestions at a time

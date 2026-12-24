@@ -9,50 +9,126 @@ import sqlite3
 import signal
 import time
 import subprocess
+import tempfile
 import threading
 from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler
+from queue import Empty, SimpleQueue
 from . import transport
 
+from packages.foundation.tasks import Stopped
 from packages.foundation.turns import Turns
 from packages.foundation.workspace import DEFAULT_QUOTA, Problem, Workspace, require
+
+PROJECT = Path(__file__).resolve().parents[1]
+
+
+# How long one step may take. Recognition runs at about the speed of speech.
+LIMITS = {"collect": 3600, "transcribe": 14 * 3600, "summarize": 4 * 3600, "test": 55}
+
+
+class ProcessWorker:
+    """Runs every task in a process of its own, which can be stopped with everything it started."""
+
+    def __init__(self, command, env, own_models=False):
+        self.command, self.env, self.own_models = command, env, own_models
+        # Captions wait for YouTube, recognition for the processor, summaries for a model. None holds up the others.
+        self.lanes = ("collect", "transcribe", "summarize", "summarize") if own_models else (None,)
+        self.stopping = threading.Event()
+
+    def __call__(self, payload):
+        return self.run(payload, lambda: False)
+
+    def run(self, payload, cancelled, note=None):
+        require(not cancelled(), 409, "cancelled")
+        data = json.dumps(payload, ensure_ascii=False).encode()
+        # Killing a process leaves its files behind, so they lie in a folder of this side.
+        with ExitStack() as stack:
+            folder = stack.enter_context(tempfile.TemporaryDirectory(prefix="spark-episode-")) if self.own_models else None
+            return self._run(data, payload["stage"], cancelled, note, dict(self.env, TMPDIR=folder) if folder else self.env)
+
+    def _run(self, data, stage, cancelled, note, env):
+        deadline = time.monotonic() + (LIMITS[stage] if self.own_models else 3600)
+        lines, last = SimpleQueue(), b""
+        with subprocess.Popen(self.command, env=env, cwd=PROJECT if self.own_models else None,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=None if self.own_models else subprocess.DEVNULL, start_new_session=True) as process:
+            def feed():
+                try:
+                    with process.stdin as pipe:
+                        pipe.write(data)
+                except OSError:
+                    pass  # The process ended early. Its exit status tells the rest.
+
+            def listen():
+                for line in process.stdout:
+                    lines.put(line)
+                lines.put(None)
+            helpers = [threading.Thread(target=work, daemon=True) for work in (feed, listen)]
+            for helper in helpers:
+                helper.start()
+            checked = time.monotonic()
+            try:
+                while True:
+                    try:
+                        line = lines.get(timeout=0.25)
+                    except Empty:
+                        line = b""
+                    if line is None:
+                        break
+                    if line and self.own_models:
+                        said = json.loads(line)
+                        if "result" in said:
+                            last = line
+                        elif note:
+                            note(said)
+                    else:
+                        last = line or last
+                    if self.stopping.is_set() and lines.empty():
+                        raise Stopped
+                    now = time.monotonic()
+                    require(now < deadline, 409, "interrupted")
+                    if now >= checked + 0.25 * len(self.lanes):
+                        checked = now
+                        require(not cancelled(), 409, "interrupted")
+            finally:
+                if process.poll() is None:
+                    try:
+                        # A process that has closed its output is about to end by itself.
+                        if line is not None:
+                            os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait()
+                for helper in helpers:
+                    helper.join()
+            require(process.returncode == 0)
+            result = json.loads(last)
+            return result["result"] if self.own_models else result
+
+
+def environment(*names):
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", *names) if k in os.environ}
+    env["SPARK_NO_BROWSER"] = "1"
+    return env
 
 
 def worker(binary):
     binary = Path(binary).resolve(strict=True)
     require(binary.is_file() and os.access(binary, os.X_OK))
-    env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "SPARK_EPISODE_MODEL") if k in os.environ}
-    env["SPARK_NO_BROWSER"] = "1"
+    return ProcessWorker([binary, "--episode-worker"], environment("SPARK_EPISODE_MODEL"))
 
-    class ProcessWorker:
-        def __call__(self, payload):
-            return self.run(payload, lambda: False)
 
-        def run(self, payload, cancelled):
-            require(not cancelled(), 409, "cancelled")
-            data = json.dumps(payload, ensure_ascii=False).encode()
-            deadline = time.monotonic() + 3600
-            with subprocess.Popen([binary, "--episode-worker"], env=env,
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, start_new_session=True) as process:
-                try:
-                    while True:
-                        try:
-                            output, _ = process.communicate(data, timeout=0.25)
-                            break
-                        except subprocess.TimeoutExpired:
-                            data = None
-                            require(not cancelled() and time.monotonic() < deadline, 409, "interrupted")
-                finally:
-                    if process.poll() is None:
-                        try:
-                            os.killpg(process.pid, signal.SIGKILL)
-                        except ProcessLookupError:
-                            pass
-                        process.wait()
-                require(process.returncode == 0)
-                return json.loads(output)
-    return ProcessWorker()
+def episodes(folder):
+    """The worker for Linux servers, once its tools are installed. Without them the service runs as before."""
+    folder = Path(folder)
+    python = folder / "venv/bin/python"
+    if not os.access(python, os.X_OK):
+        return None
+    env = environment()
+    env.update(PATH=f"{folder}/venv/bin:{env.get('PATH', os.defpath)}", PYTHONPATH=str(PROJECT), PYTHONDONTWRITEBYTECODE="1",
+               PYTHONIOENCODING="utf-8", SPARK_EPISODE_MODELS=str(folder / "models"))
+    return ProcessWorker([python, "-m", "packages.episodes"], env, own_models=True)
 
 
 class Session:
@@ -129,25 +205,28 @@ def service(root, mode, *, initialize=False, execute=None, quota=DEFAULT_QUOTA):
         secret = key.read_text()
         identity = space.call("capabilities", secret, {})
         require(identity["role"] == "owner" and not identity["paired"], 403, "owner_primary_required")
+        space.worker, space.own_models = execute, getattr(execute, "own_models", False)
+        lanes = getattr(execute, "lanes", (None,)) if execute else ()
         space.recover()
         stop = threading.Event()
 
-        def consume():
+        def consume(lane):
             while not stop.is_set():
+                claimed = []
                 try:
-                    if not space.step(execute):
-                        stop.wait(0.25)
+                    if not space.step(execute, lane, claimed):
+                        stop.wait(0.25 * len(lanes))
                 except sqlite3.Error:
-                    # This process holds the workspace lock and has only one consumer.
+                    # This process holds the workspace lock, and nobody else works on what this consumer took.
                     while not stop.wait(0.5):
                         try:
-                            space.recover()
+                            space.recover(claimed)
                             break
                         except sqlite3.Error:
                             continue
 
-        thread = threading.Thread(target=consume, daemon=True)
-        if execute:
+        threads = [threading.Thread(target=consume, args=(lane,), daemon=True) for lane in lanes]
+        for thread in threads:
             thread.start()
         from packages.foundation import automation
         scheduler = automation.start(space, stop) if mode in ("team","cloud") else None
@@ -159,7 +238,10 @@ def service(root, mode, *, initialize=False, execute=None, quota=DEFAULT_QUOTA):
             stop.set()
             if scheduler:
                 scheduler.join()
-            if execute:
+            if space.own_models:
+                # The work goes on after the next start, and what was already answered is saved.
+                execute.stopping.set()
+            for thread in threads:
                 thread.join()
 
 
@@ -328,12 +410,13 @@ def main(mode):
                         help="Team only: also accept phones on the local network, over HTTPS on this port")
     parser.add_argument("--quota", type=int, default=DEFAULT_QUOTA)
     parser.add_argument("--worker")
+    parser.add_argument("--episodes", metavar="FOLDER", help="tools that let a Linux server process episodes; ignored until installed")
     args = parser.parse_args()
     if args.rotate_owner:
         return rotate_owner(args.state, mode)
     if args.settle_restore:
         return settle_restore(args.state, mode, args.settle_restore)
-    execute = worker(args.worker) if args.worker else None
+    execute = worker(args.worker) if args.worker else episodes(args.episodes) if args.episodes else None
     with service(args.state, mode, initialize=args.init, execute=execute, quota=args.quota) as session:
         with listener(session.workspace, args.port, host=args.host, cert=args.cert, key=args.key) as server:
             print(mode, server.server_address, flush=True)

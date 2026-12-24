@@ -1,0 +1,413 @@
+"""Episodes on a Linux server: the worker, its lanes, and the model that each member chose."""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from packages.episodes import captions, edition, models, notes, speech
+from packages.episodes.captions import Failure
+from packages.foundation import member_models, tasks
+from packages.foundation.workspace import Problem, Workspace, fingerprint
+from servers.service import ProcessWorker
+
+SWIFT = Path(__file__).parents[2] / "clients/apple/macOS/Sources/SparkMac/PodcastEdition.swift"
+OWNER = "owner-token-" + "x" * 32
+KEY = "sk-member-secret-0001"
+CHOICE = dict(provider="openrouter", model="some/model", base="", automatic=False, key=KEY)
+WORDS = "First we ship the product. Then we listen."
+CAPTION = f"WEBVTT\n\n00:00:01.000 --> 00:00:09.000\n{WORDS}\n".encode()
+
+
+def collected(source="youtube", words=WORDS, raw=CAPTION, form="vtt"):
+    return dict(source=source, transcript=words, highlights="ship", duration=9, starts=[1],
+                rawTranscriptBase64=base64.b64encode(raw).decode(), rawTranscriptFormat=form,
+                rawTranscriptSHA256=hashlib.sha256(raw).hexdigest())
+
+
+class Worker:
+    """Stands in for the process. Answers are functions of the task, and every task is remembered."""
+
+    def __init__(self, **stages):
+        self.stages, self.seen = stages, []
+
+    def run(self, task, cancelled, note=lambda line: None):
+        self.seen.append(task)
+        answer = self.stages[task["stage"]]
+        return answer(task, note) if callable(answer) else answer
+
+
+class Server(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.space = Workspace(self.root / "w.sqlite", "cloud", owner=OWNER, quota=20, enabled=True)
+        self.space.own_models = True
+        self.alice, self.bob = self.join(), self.join()
+
+    def join(self):
+        return self.space.call("join", self.space.call("invite", OWNER, {"role": "member"})["invitation"], {})["token"]
+
+    def call(self, token, op, **data):
+        return self.space.call(op, token, data)
+
+    def choose(self, token, **changes):
+        return self.call(token, "model_save", **{**CHOICE, **changes})
+
+    def submit(self, token, video="abcdefghijk", audio=True, request="r"):
+        terms = self.call(token, "capabilities")["episodeTerms"]
+        return self.call(token, "submit", video=video, allowAudio=audio, request=request,
+                         **({"model": terms["model"]} if terms["paidModel"] else {}))["id"]
+
+    def call_member(self, c):
+        return c.execute("SELECT member FROM member_models").fetchone()[0]
+
+    def refused(self, code, token, op, **data):
+        with self.assertRaises(Problem) as caught:
+            self.call(token, op, **data)
+        self.assertEqual(str(caught.exception), code)
+
+    def translated(self, task, note=None):
+        return dict(summary="**先发布。**", transcript=task["transcript"] + "\n\n> 先发布，再倾听。")
+
+
+class Models(Server):
+    def test_key_is_never_shown_stored_in_the_database_or_shared(self):
+        shown = self.choose(self.alice)
+        self.assertEqual(shown, dict(provider="openrouter", model="some/model", base="", automatic=False, saved=True))
+        self.assertNotIn(KEY, json.dumps([self.call(self.alice, op) for op in ("model_settings", "capabilities", "account_export")]))
+        for path in self.root.glob("w.sqlite*"):
+            self.assertNotIn(KEY.encode(), path.read_bytes())
+        key, = (self.root / "model-keys").iterdir()
+        self.assertEqual((json.loads(key.read_text())["key"], key.stat().st_mode & 0o777), (KEY, 0o600))
+        self.assertFalse(self.call(self.bob, "model_settings")["saved"])
+
+    def test_nothing_is_chosen_for_the_member(self):
+        self.assertEqual(self.call(self.alice, "model_settings")["model"], "")
+        terms = self.call(self.alice, "preview", video="abcdefghijk", allowAudio=True)
+        self.assertIs(terms["paidModel"], False)
+        self.choose(self.alice)
+        terms = self.call(self.alice, "preview", video="abcdefghijk", allowAudio=True)
+        self.assertEqual((terms["paidModel"], terms["payer"], terms["model"], terms["modelCost"]), (True, "member", "some/model", 0))
+
+    def test_a_key_stays_with_the_service_it_was_entered_for(self):
+        self.choose(self.alice)
+        change = {name: value for name, value in CHOICE.items() if name != "key"}
+        self.call(self.alice, "model_save", **{**change, "model": "other/model"})
+        self.refused("key_required", self.alice, "model_save", **{**change, "provider": "anthropic"})
+        self.refused("key_required", self.alice, "model_save", **{**change, "provider": "compatible", "base": "https://example.com/v1"})
+
+    def test_addresses_inside_the_server_are_refused(self):
+        for base in ("http://example.com/v1", "https://127.0.0.1/v1", "https://169.254.169.254/latest", "https://localhost/v1",
+                     "https://a:b@example.com/v1", "https://example.com/v1?x=1"):
+            with self.subTest(base):
+                self.refused("invalid_address", self.alice, "model_save", **{**CHOICE, "provider": "compatible", "base": base})
+        with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("10.0.0.5", 443))]):
+            with self.assertRaises(Failure) as caught:
+                models.complete(dict(CHOICE, provider="compatible", base="https://inside.example.com/v1"), "x", 10, sleep=lambda _: None)
+        self.assertEqual(caught.exception.reason, "model_refused")
+
+    def test_a_key_that_was_saved_without_its_row_is_not_used(self):
+        self.choose(self.alice)
+        member = self.call(self.alice, "capabilities")["member"]
+        member_models._store(self.space, member, provider="anthropic", base="", key="sk-for-another")
+        self.assertFalse(self.call(self.alice, "model_settings")["saved"])
+        with self.space.transaction() as c:
+            self.assertIsNone(member_models.chosen(self.space, c, member))
+
+    def test_leaving_removes_the_key(self):
+        self.choose(self.alice)
+        self.call(self.alice, "account_delete_request", primaryToken=self.alice, confirm=True)
+        self.assertEqual(list((self.root / "model-keys").iterdir()), [])
+
+    def test_guests_devices_and_removed_members(self):
+        guest = self.space.call("join", self.space.call("invite", OWNER, {"role": "guest"})["invitation"], {})["token"]
+        self.refused("read_only", guest, "model_settings")
+        paired = self.call(self.call(self.alice, "pair")["pairing"], "redeem", label="phone")["token"]
+        with self.assertRaises(Problem):
+            self.choose(paired)
+        self.choose(self.alice)
+        self.space.call("revoke", OWNER, {"id": self.call(self.alice, "capabilities")["member"]})
+        self.assertEqual(list((self.root / "model-keys").iterdir()), [])
+
+
+class Tasks(Server):
+    def test_from_captions_to_a_translated_edition(self):
+        self.choose(self.alice)
+        key = self.submit(self.alice)
+        worker = Worker(collect=collected(), summarize=self.translated)
+        while self.space.step(worker):
+            pass
+        done = self.call(self.alice, "status", id=key)
+        self.assertEqual((done["state"], done["summary"]), ("done", "**先发布。**"))
+        self.assertEqual(done["transcript"], WORDS + "\n\n> 先发布，再倾听。")
+        self.assertEqual([task["stage"] for task in worker.seen], ["collect", "summarize"])
+        self.assertNotIn("model", worker.seen[0])
+        self.assertEqual((worker.seen[1]["model"]["key"], worker.seen[1]["starts"], worker.seen[1]["duration"]), (KEY, [1], 9))
+
+    def test_without_a_model_the_manuscript_is_kept_and_can_be_finished_later(self):
+        key = self.submit(self.alice)
+        worker = Worker(collect=collected(), summarize=self.translated)
+        while self.space.step(worker):
+            pass
+        item = self.call(self.alice, "status", id=key)
+        self.assertEqual((item["state"], item["transcript"], len(worker.seen)), ("done", WORDS, 1))
+        self.assertFalse(item["canSummarize"])
+        self.choose(self.alice)
+        item = self.call(self.alice, "status", id=key)
+        self.assertTrue(item["canSummarize"] and self.call(self.alice, "jobs")["items"][0]["canSummarize"])
+        self.assertNotIn("retry", item["execution"]["actions"])
+        self.refused("terms_changed", self.alice, "retry", id=key)
+        self.refused("terms_changed", self.alice, "retry", id=key, model="another/model")
+        self.call(self.alice, "retry", id=key, model="some/model")
+        self.assertEqual(self.call(self.alice, "cancel", id=key)["transcript"], WORDS)
+        self.call(self.alice, "retry", id=key, model="some/model")
+        while self.space.step(worker):
+            pass
+        self.assertTrue(self.call(self.alice, "status", id=key)["summary"])
+        self.assertEqual(worker.seen[-1]["stage"], "summarize")
+        self.refused("not_retryable", self.alice, "retry", id=key, model="some/model")
+
+    def test_another_model_needs_a_new_agreement(self):
+        self.choose(self.alice)
+        key = self.submit(self.alice)
+        self.choose(self.alice, model="dearer/model")
+        worker = Worker(collect=collected(), summarize=self.translated)
+        while self.space.step(worker):
+            pass
+        self.assertEqual([task["stage"] for task in worker.seen], ["collect"])
+        self.assertEqual(self.call(self.alice, "status", id=key)["state"], "done")
+
+    def test_automatic_episodes_need_their_own_permission(self):
+        for automatic, stages in ((False, ["collect"]), (True, ["collect", "summarize"])):
+            with self.subTest(automatic):
+                self.choose(self.alice, automatic=automatic)
+                worker = Worker(collect=collected(), summarize=self.translated)
+                with self.space.transaction() as c:
+                    model = tasks.automatic_model(self.space, c, self.call_member(c))
+                    self.space.job(c, "submit", self.call_member(c), dict(video="abcdefghijk", allowAudio=False,
+                                   request=f"auto-{automatic}", model=model), int(time.time()))
+                while self.space.step(worker):
+                    pass
+                self.assertEqual([task["stage"] for task in worker.seen], stages)
+
+    def test_failed_summary_keeps_manuscript_and_paid_steps(self):
+        self.choose(self.alice)
+        key = self.submit(self.alice)
+
+        def broke(task, note):
+            note({"step": "a" * 64, "value": "paid"})
+            return dict(error="model_credit")
+        worker = Worker(collect=collected(), summarize=broke)
+        while self.space.step(worker):
+            pass
+        item = self.call(self.alice, "status", id=key)
+        self.assertEqual((item["state"], item["transcript"], item["execution"]["waitReason"]), ("done", WORDS, "model_credit"))
+        self.call(self.alice, "retry", id=key, model="some/model")
+        worker.stages["summarize"] = self.translated
+        while self.space.step(worker):
+            pass
+        self.assertEqual(worker.seen[-1]["steps"], {"a" * 64: "paid"})
+        with self.space.transaction() as c:
+            self.assertEqual(c.execute("SELECT count(*) FROM job_steps").fetchone()[0], 0)
+
+    def test_a_worker_cannot_change_the_manuscript(self):
+        self.choose(self.alice)
+        for number, text in enumerate(("Something else.", WORDS + "\n\nadded", "> 只有译文")):
+            key = self.submit(self.alice, request=str(number))
+            worker = Worker(collect=collected(), summarize=lambda task, note: dict(summary="小结", transcript=text))
+            while self.space.step(worker):
+                pass
+            item = self.call(self.alice, "status", id=key)
+            self.assertEqual((item["transcript"], item["execution"]["waitReason"]), (WORDS, "stage_failed"))
+
+    def test_recognition_waits_in_its_own_lane_and_only_when_allowed(self):
+        worker = Worker(collect=dict(error="no_captions"), transcribe=collected("local_asr", raw=WORDS.encode(), form="txt"))
+        silent = self.submit(self.alice, audio=False, request="1")
+        spoken = self.submit(self.alice, request="2")
+        while self.space.step(worker, "collect"):
+            pass
+        self.assertEqual(self.call(self.alice, "status", id=silent)["error"], "no_captions")
+        self.assertEqual(self.call(self.alice, "status", id=spoken)["state"], "queued")
+        self.assertFalse(self.space.step(worker, "summarize"))
+        self.assertTrue(self.space.step(worker, "transcribe"))
+        self.space.step(worker, "summarize")
+        self.assertEqual(self.call(self.alice, "status", id=spoken)["state"], "done")
+
+    def test_members_take_turns(self):
+        first = [self.submit(self.alice, request=str(number)) for number in range(4)]
+        last = self.submit(self.bob)
+        with self.space.transaction() as c:
+            c.executemany("UPDATE jobs SET created=? WHERE id=?", [(place, key) for place, key in enumerate([*first, last])])
+        order = []
+        for _ in range(5):
+            claimed = []
+            self.space.step(Worker(collect=dict(error="unavailable")), "collect", claimed)
+            order += claimed
+        self.assertEqual(order.index(last), 1)
+        self.assertEqual({*order}, {*first, last})
+
+    def test_restart_continues_without_paying_twice(self):
+        self.choose(self.alice)
+        key = self.submit(self.alice)
+
+        def stop(task, note):
+            note({"step": "b" * 64, "value": "paid"})
+            raise tasks.Stopped
+        worker = Worker(collect=collected(), summarize=stop)
+        self.space.step(worker)
+        self.space.step(worker)
+        self.assertEqual(self.call(self.alice, "status", id=key)["state"], "running")
+        self.space.recover()
+        self.assertEqual(self.call(self.alice, "status", id=key)["state"], "queued")
+        worker.stages["summarize"] = self.translated
+        self.space.step(worker)
+        self.assertEqual(worker.seen[-1]["steps"], {"b" * 64: "paid"})
+
+    def test_marks_follow_their_paragraph(self):
+        from packages.foundation.reading import content_key, normalized
+        old, new = "One.\n\nTwo.", "One.\n\n> 一。\n\nTwo.\n\n> 二。"
+        place = dict(section="body", paragraph=1)
+        with self.space.transaction() as c:
+            c.execute("INSERT INTO reading_state VALUES('m','job','j',?,3,?)",
+                      (content_key(normalized(old), ""), json.dumps(dict(place, marks=[dict(place)]))))
+            tasks._move_marks(c, "m", "j", old, dict(transcript=new, summary="小结"))
+            row = c.execute("SELECT state FROM reading_state WHERE content=?",
+                            (content_key(normalized(new), normalized("小结")),)).fetchone()
+        state = json.loads(row[0])
+        self.assertEqual((state["paragraph"], state["marks"][0]["paragraph"]), (2, 2))
+        self.assertEqual(tasks.original_text(new), old)
+
+
+class Process(unittest.TestCase):
+    def worker(self, code):
+        return ProcessWorker([sys.executable, "-c", code], dict(os.environ), own_models=True)
+
+    def test_steps_then_result(self):
+        seen = []
+        worker = self.worker("import json,sys; t=json.load(sys.stdin); print(json.dumps({'progress':'一'})); "
+                             "print(json.dumps({'result':{'size':len(t['transcript'])}}))")
+        self.assertEqual(worker.run(dict(stage="summarize", transcript="x" * 3_000_000), lambda: False, seen.append), {"size": 3_000_000})
+        self.assertEqual(seen, [{"progress": "一"}])
+
+    def test_a_stop_keeps_steps_and_leaves_no_files(self):
+        seen, before = [], set(Path(tempfile.gettempdir()).glob("spark-episode-*"))
+        worker = self.worker("import json,os,time; open(os.environ['TMPDIR']+'/audio','w'); "
+                             "print(json.dumps({'step':'a','value':'paid'}), flush=True); time.sleep(60)")
+        threading.Timer(1, worker.stopping.set).start()
+        with self.assertRaises(tasks.Stopped):
+            worker.run(dict(stage="summarize"), lambda: False, seen.append)
+        self.assertEqual(seen, [{"step": "a", "value": "paid"}])
+        self.assertEqual(set(Path(tempfile.gettempdir()).glob("spark-episode-*")), before)
+
+    def test_cancel_and_stop_end_the_process(self):
+        worker = self.worker("import time; time.sleep(60)")
+        begun = time.monotonic()
+        with self.assertRaises(Problem):
+            worker.run(dict(stage="collect"), lambda: time.monotonic() > begun + 0.5)
+        threading.Timer(0.5, worker.stopping.set).start()
+        with self.assertRaises(tasks.Stopped):
+            worker.run(dict(stage="collect"), lambda: False)
+        self.assertLess(time.monotonic() - begun, 20)
+
+
+class Edition(unittest.TestCase):
+    def test_wording_is_that_of_the_mac(self):
+        # \( ) marks the places where the Mac fills in a value.
+        source = SWIFT.read_text()
+        for text in (edition.TRANSLATE, edition.CONDENSE, *edition.OVERVIEW.split("\n")[2].split("COUNT")):
+            with self.subTest(text[:20]):
+                self.assertIn(text.strip(), source)
+        for part in edition.CHAPTER.split('"points":["要点"]')[1].split("}。", 1)[1].split("只返回")[:1]:
+            self.assertIn(part, source)
+
+    def answer(self, prompt, limit):
+        if prompt.startswith("逐句完整翻译"):
+            part = json.loads(prompt.split("以下是待处理材料。\n", 1)[1])
+            return json.dumps({key: "译文" * len(value) for key, value in part.items()}, ensure_ascii=False)
+        if prompt.startswith("用中文整理"):
+            return '```json\n{"title":"第一章","points":["要点一","要点二"]}\n```'
+        return json.dumps(dict(tldr="一句结论", guests=[], topics=["产品"], points=["要点"], views=["观点"], predictions=[]), ensure_ascii=False)
+
+    def test_page_and_saved_steps(self):
+        blocks, saved, asked = ["We ship the product.", "Then we listen."], {}, []
+
+        def ask(prompt, limit):
+            asked.append(prompt)
+            return self.answer(prompt, limit)
+        first = edition.write(blocks, ask, "m", keep=saved.__setitem__, link=lambda number: "[0:01](x)")
+        self.assertIn("**一句结论**", first[0])
+        self.assertIn("#### [0:01](x) 第一章", first[0])
+        self.assertEqual(tasks.original_text(first[1]), "\n\n".join(blocks))
+        paid = len(asked)
+        self.assertEqual(edition.write(blocks, ask, "m", saved=saved, link=lambda number: "[0:01](x)"), first)
+        self.assertEqual(len(asked), paid)
+
+    def test_wrong_answers_are_not_accepted(self):
+        with self.assertRaises(Failure) as caught:
+            edition.write(["We ship the product."], lambda prompt, limit: "sorry", "m")
+        self.assertEqual(caught.exception.reason, "model_answer")
+
+    def test_statuses(self):
+        for status, reason in ((401, "model_key"), (402, "model_credit"), (404, "model_refused"), (429, "model_limited"), (503, "model_down")):
+            with self.subTest(status), self.assertRaises(Failure) as caught:
+                models.complete(CHOICE, "x", 10, post=lambda *_: (status, {}, b""), sleep=lambda _: None)
+            self.assertEqual(caught.exception.reason, reason)
+
+
+    def test_newer_models_of_openai(self):
+        def post(url, headers, body):
+            if "max_completion_tokens" in json.loads(body):
+                return 200, {}, json.dumps({"choices": [{"message": {"content": "好"}}]}).encode()
+            return 400, {}, b"Use 'max_completion_tokens' instead."
+        choice = dict(CHOICE, provider="compatible", base="https://1.1.1.1/v1")
+        self.assertEqual(models.complete(choice, "x", 10, post=post, sleep=lambda _: None), "好")
+
+    def test_languages_for_the_fast_recognizer(self):
+        for text, fast in (("So the thing that we have to do is ship it and then listen to the people", True),
+                           ("Selamat datang di podcast kami hari ini kita akan bicara tentang apa yang terjadi", False),
+                           ("Bu bölümde çok önemli bir konu var ve ben bunu anlatmak için geldim", False),
+                           ("Heute sprechen wir über die Frage ob das nicht auch einfacher geht und ist", True),
+                           ("今天我们聊一聊产品", False)):
+            with self.subTest(text):
+                self.assertIs(speech.european(text), fast)
+
+
+class Captions(unittest.TestCase):
+    def info(self, **changes):
+        return {**dict(subtitles={}, automatic_captions={}, formats=[1], live_status="not_live", availability="public", language="en"), **changes}
+
+    def test_tracks(self):
+        track = [{"ext": "vtt"}]
+        self.assertEqual(captions.select(self.info(subtitles={"en": track}, automatic_captions={"en-orig": track})), ("en", True, "vtt"))
+        self.assertEqual(captions.select(self.info(automatic_captions={"en-orig": track, "zh-Hans": track}))[0], "en-orig")
+        for changes, reason in (({}, "no_captions"), (dict(availability=None), "stage_failed"), (dict(formats=[]), "stage_failed"),
+                                (dict(availability="needs_auth"), "youtube_access"), (dict(subtitles=None), "stage_failed")):
+            with self.subTest(changes), self.assertRaises(Failure) as caught:
+                captions.select(self.info(**changes))
+            self.assertEqual(caught.exception.reason, reason)
+
+    def test_refusals(self):
+        self.assertEqual(captions.classify("ERROR: HTTP Error 429: Too Many Requests"), ("youtube_limited", True))
+        self.assertEqual(captions.classify("Sign in to confirm you’re not a bot"), ("youtube_access", True))
+        self.assertEqual(captions.classify("Private video"), ("youtube_access", False))
+        self.assertEqual(captions.classify("abc429def"), ("stage_failed", False))
+
+    def test_words_times_and_missing_end(self):
+        lines, starts, last = captions.parse(CAPTION + b"\n00:00:09.000 --> 00:00:12.000\n<v Ann>Yes.</v>\n", "vtt")
+        self.assertEqual((lines, starts, last), ([WORDS, "&gt;&gt; Ann: Yes."], [1, 9], 12))
+        self.assertTrue(captions.incomplete(100, 1000))
+        self.assertFalse(captions.incomplete(950, 1000))
+        blocks, _ = notes.paragraphs("你好。今天聊产品。>> 好的。")
+        self.assertEqual(blocks, ["你好。今天聊产品。", "好的。"])
+
+
+if __name__ == "__main__":
+    unittest.main()

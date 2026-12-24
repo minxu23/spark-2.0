@@ -29,6 +29,8 @@ def sources():
     yield PROJECT / "servers/cloud/__main__.py", "runtime/servers/cloud/__main__.py"
     for path in sorted((PROJECT / "packages/foundation").glob("*.py")):
         yield path, "runtime/packages/foundation/" + path.name
+    for path in sorted((PROJECT / "packages/episodes").glob("*.py")):
+        yield path, "runtime/packages/episodes/" + path.name
     yield PROJECT / RULES, "runtime/" + RULES
     for name in WEB:
         yield PROJECT / "clients/web" / name, "runtime/clients/web/" + name
