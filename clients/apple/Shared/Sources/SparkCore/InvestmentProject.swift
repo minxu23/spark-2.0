@@ -476,6 +476,9 @@ public struct InvestmentProject: Sendable {
             return
         }
         let lead = author == info.lead
+        if ["metric", "outlook"].contains(record.type), let subject = data["subject"]?.string {
+            guard InvestmentSchema.subjectIDs(info.data).contains(subject) else { throw InvestmentSchema.bad("subject") }
+        }
         switch record.type {
         case "thesis":
             if before != nil {
