@@ -43,6 +43,8 @@ _PARTS = (
     ("assets", "doc", ("body",), "SELECT id FROM docs WHERE owner=:me"),
     ("reports", "id", ("sources",), "SELECT id FROM docs WHERE owner=:me"),
     ("job_captions", "job", ("body",), "SELECT id FROM jobs WHERE owner=:me"),
+    ("job_steps", "job", ("key", "value"), "SELECT id FROM jobs WHERE owner=:me"),
+    ("job_media", "job", ("starts",), "SELECT id FROM jobs WHERE owner=:me"),
     ("publication_pictures", "publication", ("body",), "SELECT id FROM publications WHERE author=:me"),
     ("feed_items", "source", ("guid", "title", "url", "published"),
      "SELECT id FROM subscription_sources WHERE owner=:me UNION SELECT source FROM feed_single WHERE owner=:me"),

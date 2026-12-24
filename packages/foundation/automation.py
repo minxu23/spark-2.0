@@ -62,6 +62,7 @@ def due(db, now, served=None, source=None, youtube=None):
 
 def enqueue(space, db, rule, now, before):
     owner, source = rule["owner"], rule["source"]
+    from .tasks import automatic_model
     if not space.enabled:
         return "disabled", 0
     picked = []
@@ -75,7 +76,7 @@ def enqueue(space, db, rule, now, before):
     remaining = space.remaining(db,owner,now)
     for item in picked[:remaining]:
         job = space.job(db,"submit",owner,dict(video=item["video"],request="auto-"+uid(),
-                                               allowAudio=False),now)
+                                               allowAudio=False,model=automatic_model(space,db,owner)),now)
         db.execute("INSERT INTO job_titles(job,title) VALUES(?,?)",(job["id"],item["title"]))
         label_feed(db,"job",job["id"],source)
     return ("quota" if len(picked)>remaining else "queued" if picked else "checked",
