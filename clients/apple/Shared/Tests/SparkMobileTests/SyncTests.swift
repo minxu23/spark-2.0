@@ -425,11 +425,15 @@ private actor PersonalService {
         #expect(page.document?.body.hasPrefix("第一段") == true && page.offlineSince != nil && page.problem == nil)
         _ = page.highlight(0..<3, at: [1])
         #expect(page.record.highlights.count == 1)
+        await later.today.reload()
+        #expect(later.today.problem != nil)
 
         // Back on the network the page stays, and the note follows.
+        await service.base.set { $0.shelfPages["|"] = ["items": [["kind": "doc", "id": "a", "title": "a", "rev": 1, "updated": 9]], "next": NSNull()] }
         await service.set { $0.away = false }
         await session.recheck()
         #expect(session.connection === later && !later.unconfirmed)
+        #expect(later.today.problem == nil && later.today.items.map(\.id) == ["a"])
         await open(page)
         #expect(page.offlineSince == nil)
         #expect(await until { await service.get { $0.marks.count } == 1 })
@@ -657,5 +661,23 @@ private actor PersonalService {
         #expect(await until { !page.record.waits })
         #expect(page.record.highlights.count == 1 && page.record.highlights.first?.quote == nil)
         #expect(page.spots.first?.value.quote == "第二段")
+    }
+
+    @Test func aHighlightPutBackIsOnTheServiceAgain() async throws {
+        let service = PersonalService(), page = try await phone(service).page(.sample("a"))
+        await open(page)
+        let id = try #require(page.highlight(0..<3, at: [1]))
+        page.setNote(id, "想法")
+        #expect(await until { !page.record.waits })
+        // At once, before the service heard of the removal.
+        page.putBack(try #require(page.removeHighlight(id)))
+        #expect(await until { !page.record.waits })
+        #expect(page.record.removed == nil && page.spots[id]?.path == [1])
+        // Later, when it is gone there.
+        let old = try #require(page.removeHighlight(id))
+        #expect(await until { await service.get { $0.marks.isEmpty } })
+        page.putBack(old)
+        #expect(await until { !page.record.waits })
+        #expect(await service.get { $0.marks[id.uuidString]?["note"] as? String } == "想法")
     }
 }

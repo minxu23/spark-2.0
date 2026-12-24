@@ -13,6 +13,7 @@ struct EditorView: View {
     @State private var discarding = false
     @State private var comparing = false
     @State private var deleting = false
+    @State private var dropping = false
 
     var body: some View {
         NavigationStack {
@@ -50,6 +51,9 @@ struct EditorView: View {
             } message: {
                 Text("这篇正在共享给其他人。保存后他们就看不到了，手机上不能重新共享，要回到 Mac 或网页版再共享一次。")
             }
+            .confirmationDialog("丢掉没保存的修改？", isPresented: $dropping, titleVisibility: .visible) {
+                Button("丢掉", role: .destructive) { editor.dropDraft() }
+            } message: { Text("不能恢复。") }
             .confirmationDialog("还有没保存的修改", isPresented: $discarding, titleVisibility: .visible) {
                 Button("先留在这台设备上") { editor.keep(); dismiss() }
                 Button("放弃修改", role: .destructive) { editor.discard(); dismiss() }
@@ -87,6 +91,9 @@ struct EditorView: View {
         VStack(alignment: .leading, spacing: 12) {
             if let problem = editor.draftProblem { Note(text: problem) }
             if let problem = editor.problem { Note(text: problem) }
+            if editor.isResumed {
+                Note(text: "接着上次没保存的修改。", action: ("丢掉这些修改，回到已保存的版本", { dropping = true }))
+            }
             if editor.isOrphan {
                 Note(text: "这篇已在废纸篓里，或者已经删除。没保存的修改还在" + (editor.isReport ? "，恢复后可以接着改。" : "，可以另存为一篇新的。"),
                      action: editor.isReport ? nil : ("另存为副本", { Task { await editor.saveCopy() } }))

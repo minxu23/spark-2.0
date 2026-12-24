@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS investment_materials(
   origin TEXT NOT NULL, published TEXT NOT NULL, added INTEGER NOT NULL,
   model TEXT NOT NULL, export INTEGER NOT NULL, withdrawn INTEGER NOT NULL DEFAULT 0,
   seq INTEGER NOT NULL, file TEXT NOT NULL DEFAULT '', viewers TEXT NOT NULL DEFAULT '',
-  excerpts TEXT NOT NULL DEFAULT '', PRIMARY KEY(project, id));
+  excerpts TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT '', PRIMARY KEY(project, id));
 CREATE TABLE IF NOT EXISTS investment_texts(
   project TEXT NOT NULL, digest TEXT NOT NULL, body TEXT NOT NULL, summary TEXT NOT NULL,
   PRIMARY KEY(project, digest));
@@ -57,11 +57,18 @@ CREATE TABLE IF NOT EXISTS investment_receipts(
 MAX_PROJECTS = 200
 MAX_PARTICIPANTS = 50
 MAX_UPDATES = 500
+# All versions of all records, in characters. Every write reads them, while everybody else waits.
+MAX_HISTORY = 32 * 1024 * 1024
 MAX_EXPORT = 8 * 1024 * 1024
 PAGE_BYTES = 4 * 1024 * 1024
 DUTIES = {"sponsor", "researcher", "reviewer", "recorder"}
 # Only the first kind is private to its lead. A competition project has a diary without trades, and no resolution.
 KINDS = ("security", "enterprise", "competition")
+# What a material is, chosen by the person or suggested by the client. Empty means nobody has said.
+CATEGORIES = ("disclosure", "research", "news", "interview", "policy", "technical", "data", "other")
+# The largest version number a client may name, and the last moment that every time zone can show as a date.
+MAX_SEQ = 1 << 53
+MAX_MOMENT = 253_370_764_800
 LEVELS = {"none": 0, "local": 1, "external": 2}
 # What Today needs. Loading only this keeps it fast with many projects.
 AGENDA = ("thesis", "condition", "task", "event", "decision", "signal", "promise", "variance", "round", "opinion")
@@ -70,9 +77,9 @@ NOT_EXPORTED = "依据的材料不允许导出"
 
 
 def initialize(c):
-    """Older databases have no column for who may see a material, or for what is kept of a withdrawn one."""
+    """Older databases have no column for who may see a material, what is kept of a withdrawn one, or its category."""
     known = {row[1] for row in c.execute("PRAGMA table_info(investment_materials)")}
-    for name in ("viewers", "excerpts"):
+    for name in ("viewers", "excerpts", "category"):
         if name not in known:
             c.execute(f"ALTER TABLE investment_materials ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
 
@@ -80,8 +87,9 @@ def initialize(c):
 def capabilities(available, mode):
     # `analysis` covers what stage 19B added: valuations, expectations, plans, promises and investigations.
     # `review` covers stage 19C: rounds, opinions, memos, who may see a material, and lessons across projects.
+    # `categories` says that a material can carry what kind of document it is.
     # `excerpts` says that quoted passages can stay when a material is withdrawn.
-    return dict(version=1, projects=available, analysis=available, review=available, excerpts=available, competition=available, participants=available and mode == "team", tracking=available)
+    return dict(version=1, projects=available, analysis=available, review=available, excerpts=available, categories=available, competition=available, participants=available and mode == "team", tracking=available)
 
 
 def limit(ok):
@@ -150,8 +158,9 @@ def material(row):
     value = dict(row)
     del value["project"]
     value.update(sourceRev=value.pop("source_rev"), export=bool(value["export"]))
-    if not value["file"]:
-        del value["file"]
+    for key in ("file", "category"):
+        if not value[key]:
+            del value[key]
     viewers, excerpts = value.pop("viewers"), value.pop("excerpts")
     if excerpts:
         value["excerpts"] = json.loads(excerpts)
@@ -277,6 +286,11 @@ def store(c, project, records):
          None if item["data"] is None else rules.compact(item["data"])) for item in records])
 
 
+def stored(c, project):
+    """A version takes room even when it only says that something was deleted."""
+    return c.execute("SELECT COALESCE(SUM(LENGTH(COALESCE(data,''))+200),0) FROM investment_records WHERE project=?", (project,)).fetchone()[0]
+
+
 def advance(c, project, rev, now):
     c.execute("UPDATE investment_projects SET rev=?,updated=? WHERE id=?", (rev, now, project))
 
@@ -350,8 +364,8 @@ def get(c, me, data, now):
     row = participant(c, me, data)
     since, after = data.get("since", 0), data.get("after", 0)
     need(isinstance(data.get("view", ""), str), "view")
-    need(type(since) is int and since >= 0, "since")
-    need(type(after) is int and after >= 0, "after")
+    need(type(since) is int and 0 <= since <= MAX_SEQ, "since")
+    need(type(after) is int and 0 <= after <= MAX_SEQ, "after")
     view = View(load(c, row), me, now) if is_restricted(c, row["id"]) else None
     token = view.token() if view else ""
     # Something older looks different now, so the client starts over.
@@ -400,9 +414,9 @@ def original(c, me, item):
 def derived(target, now, me, full):
     """Computed for clients that don't carry the rules themselves. Whether something is fulfilled or blocks a decision
     is the same for everyone, so that comes from the full project."""
-    conditions = {}
+    conditions, actual = {}, target.actual()
     for item in target.current("condition"):
-        outcome, window, subjects = target.evaluate(item)
+        outcome, window, subjects = target.evaluate(item, actual)
         conditions[item["id"]] = dict(outcome=outcome, window=window, subjects=subjects, fulfilled=full.fulfilled(full.record("condition", item["id"])))
     independent = {}
     for link in target.current("link"):
@@ -433,13 +447,13 @@ def history(c, me, data, now):
     view = View(load(c, row), me, now) if is_restricted(c, row["id"]) else None
     seen = lambda items: [item for item in map(view.record, items) if item] if view else items
     if "at" not in data:
-        need(data.get("type") in rules.RECORD_TYPES, "type")
+        need(isinstance(data.get("type"), str) and data["type"] in rules.RECORD_TYPES, "type")
         found = c.execute("SELECT * FROM investment_records WHERE project=? AND type=? AND id=? ORDER BY rev",
                           (row["id"], data["type"], string(data, "record")))
         return dict(records=seen([record(item) for item in found]))
     moment, after = data["at"], data.get("after", 0)
-    need(type(moment) is int and 0 <= moment < 1 << 40, "at")
-    need(type(after) is int and after >= 0, "after")
+    need(type(moment) is int and 0 <= moment <= MAX_MOMENT, "at")
+    need(type(after) is int and 0 <= after <= MAX_SEQ, "after")
     records, following = page(c.execute("""SELECT r.* FROM investment_records r JOIN (
         SELECT type,id,MAX(rev) AS rev FROM investment_records WHERE project=? AND at<=? GROUP BY type,id) last
         ON r.type=last.type AND r.id=last.id AND r.rev=last.rev
@@ -572,6 +586,7 @@ def write(c, me, data, now, mode):
             resolutions(target, people, me, data["changes"])
             records = target.stage(data["changes"], me, {item["member"] for item in people if item["active"]}, now,
                                    lambda item: frozen(c, row["id"], item["digest"]))
+            limit(stored(c, row["id"]) + sum(len(rules.compact(item["data"])) for item in records) <= MAX_HISTORY)
             store(c, row["id"], records)
             for item in records:
                 target.add(item)
@@ -637,9 +652,10 @@ def resolutions(target, people, me, changes):
 
 def add_material(c, me, row, target, data, now, mode):
     need(type(data) is dict, "material")
-    fields(data, ("id",), ("source", "text", "summary", "kind", "title", "origin", "published", "file", "model", "export", "viewers"))
+    fields(data, ("id",), ("source", "text", "summary", "kind", "title", "origin", "published", "file", "model", "export", "viewers", "category"))
     need(rules.is_id(data["id"]), "material")
     viewers = audience(c, row, data, mode)
+    category = categorized(data)
     value = from_source(c, me, data, now) if "source" in data else from_text(data)
     text = value.pop("text")
     need(rules.has_text(text), "text")
@@ -672,12 +688,18 @@ def add_material(c, me, row, target, data, now, mode):
         body, _, brief = text.partition(rules.SEPARATOR)
         c.execute("INSERT INTO investment_texts VALUES(?,?,?,?)", (row["id"], digest, body, brief))
     target.seq += 1
-    c.execute("INSERT INTO investment_materials VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,'')", (
+    c.execute("INSERT INTO investment_materials VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,'',?)", (
         row["id"], data["id"], me, value["kind"], resource, value["rev"], digest, value["title"], value["origin"],
-        value["published"], now, model, data.get("export", False), target.seq, value["file"], json.dumps(viewers) if viewers else ""))
+        value["published"], now, model, data.get("export", False), target.seq, value["file"], json.dumps(viewers) if viewers else "", category))
     target.materials[data["id"]] = material(c.execute(
         "SELECT * FROM investment_materials WHERE project=? AND id=?", (row["id"], data["id"])).fetchone())
     return data["id"]
+
+
+def categorized(data):
+    value = data.get("category", "")
+    need(isinstance(value, str) and (not value or value in CATEGORIES), "category")
+    return value
 
 
 def audience(c, row, data, mode):
@@ -694,7 +716,7 @@ def from_source(c, me, data, now):
     """Copies the caller's own document or programme, so the client never uploads it again."""
     from . import reading
     source = data["source"]
-    fields(data, ("id", "source"), ("model", "export", "viewers"))
+    fields(data, ("id", "source"), ("model", "export", "viewers", "category"))
     need(type(source) is dict and set(source) == {"kind", "id", "rev"}, "source")
     c.create_function("doc_hash", 1, fingerprint)
     c.create_function("has_text", 1, reading.has_text)
@@ -725,7 +747,7 @@ def clean_title(title):
 
 def from_text(data):
     """Text the client extracted or the person typed. The service can't compare it with an original."""
-    fields(data, ("id", "text", "title", "kind"), ("summary", "origin", "published", "file", "model", "export", "viewers"))
+    fields(data, ("id", "text", "title", "kind"), ("summary", "origin", "published", "file", "model", "export", "viewers", "category"))
     need(data["kind"] in ("manual", "pdf", "document", "transcript"), "kind")
     for key in ("text", "title", "summary", "origin", "published", "file"):
         need(isinstance(data.get(key, ""), str), key)
@@ -756,7 +778,7 @@ def material_read(c, me, data):
 
 def material_save(c, me, data, now, mode):
     """Only the person who put a material in decides about models, export and who may see it."""
-    fields(data, ("id", "material", "request", "model", "export"), ("viewers",))
+    fields(data, ("id", "material", "request", "model", "export"), ("viewers", "category"))
     row = participant(c, me, data, edit=True)
     item = one_material(c, row["id"], data)
     visible(c, row, me, item)
@@ -771,14 +793,15 @@ def material_save(c, me, data, now, mode):
         viewers = audience(c, row, dict(viewers=kept), mode) or (viewers if value else [])
     need(isinstance(data["model"], str) and data["model"] in LEVELS, "model")
     need(type(data["export"]) is bool, "export")
+    category = categorized(data) if "category" in data else item["category"]
     require(data["model"] == "none" or not rules.closed(item["origin"]), 409, "source_closed")
 
     def work():
         require(not item["withdrawn"], 404, "material_withdrawn")
         require(row["state"] == "active", 409, "archived")
         rev = row["rev"] + 1
-        c.execute("UPDATE investment_materials SET model=?,export=?,viewers=?,seq=? WHERE project=? AND id=?",
-                  (data["model"], data["export"], json.dumps(viewers) if viewers else "", rev, row["id"], item["id"]))
+        c.execute("UPDATE investment_materials SET model=?,export=?,viewers=?,category=?,seq=? WHERE project=? AND id=?",
+                  (data["model"], data["export"], json.dumps(viewers) if viewers else "", category, rev, row["id"], item["id"]))
         advance(c, row["id"], rev, now)
         emit(c, me, "investment_material_save", fingerprint(row["id"]), at=now)
         return dict(id=row["id"], rev=rev)
@@ -1084,7 +1107,7 @@ def memo_export(c, me, data, now):
     """Clients write a memo to a file themselves. Asking first checks access once more and leaves a trace."""
     fields(data, ("id", "memo"))
     row = participant(c, me, data)
-    target = load(c, row)
+    target = View(load(c, row), me, now).target
     memo = target.record("memo", string(data, "memo"))
     require(memo, 404, "not_found")
     emit(c, me, "investment_memo_export", fingerprint(row["id"]), at=now)

@@ -29,7 +29,7 @@ actor FakeService {
     /// Answers by operation and cursor.
     var pages = [String: [String: [String: Any]]]()
     /// Operations that arrive while their reply does not, and operations that the service refuses.
-    var lost = Set<String>(), refusals = [String: (Int, String)]()
+    var lost = Set<String>(), slow = Set<String>(), refusals = [String: (Int, String)]()
     private(set) var calls = [Call]()
     var operations: [String] { calls.map(\.operation) }
 
@@ -61,6 +61,7 @@ actor FakeService {
         }
         guard known.contains(bearer), !revoked.contains(bearer) else { return try reply(403, ["error": "access_denied"]) }
         if let closed { return try reply(403, ["error": operation == "pair_status" ? "access_denied" : closed]) }
+        if slow.contains(operation) { try await Task.sleep(for: .milliseconds(50)) }
         if lost.contains(operation) { throw ReadingProblem.lost }
         if let refusal = refusals[operation] { return try reply(refusal.0, ["error": refusal.1]) }
         let state = bearer == waitingOnly ? "waiting" : state

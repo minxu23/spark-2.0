@@ -294,6 +294,11 @@ import SparkCore
                          later: chosen(record.later, item.later), notes: item.notes)
     }
 
+    public func set(_ flag: ReadingFlag, _ on: Bool, of item: ShelfItem) {
+        guard !ended else { return }
+        store.set(flag, on, of: listed(item))
+    }
+
     /// Whether this phone took an item off a list that the service still shows it on.
     public func isHidden(_ item: ShelfItem, on list: ShelfFilter.Collected) -> Bool {
         let record = store.record(item.key)
@@ -863,6 +868,9 @@ public extension ShelfItem {
                 connection.unconfirmed = false
                 await connection.sync.resume()
                 await followHandoff()
+                // These were asked for without a network. A list that is asking right now came here by itself.
+                for list in [connection.today, connection.shelf] where list.problem != nil && !list.loading { await list.reload() }
+                if connection.brief.problem != nil || connection.facets.problem != nil || connection.reading.problem != nil { await connection.refreshToday() }
             } else {
                 // The role or the abilities changed, so the screens start anew.
                 try await finish(connection.client, token: connection.token, service: connection.service, status: status, remember: true)

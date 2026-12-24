@@ -30,6 +30,19 @@ extension EnvironmentValues {
     struct Note: Identifiable { let id: UUID }
     struct Footnote: Identifiable { let id: String }
 
+    struct Undo: Identifiable {
+        let id = UUID()
+        let highlight: UUID
+        /// Nil for one that was just made.
+        var removed: Highlight?
+    }
+
+    /// Takes a highlight away and offers to bring it back.
+    @MainActor func remove(_ highlight: UUID, from page: ReaderPage) {
+        if let old = page.removeHighlight(highlight) { undo = Undo(highlight: highlight, removed: old) }
+    }
+
+    var undo: Undo?
     var note: Note?
     var footnote: Footnote?
     var file: File?
@@ -66,8 +79,9 @@ struct Words: View {
     private var scale: Double { Drawing.scale(role, look) }
 
     private func mark(_ range: Range<Int>, _ note: Bool) -> Bool {
+        let known = Set(page.record.highlights.map(\.id))
         guard let id = page.highlight(range, at: path) else { return false }
-        if note { marking.note = .init(id: id) }
+        if note { marking.note = .init(id: id) } else if !known.contains(id) { marking.undo = .init(highlight: id) }
         return true
     }
 

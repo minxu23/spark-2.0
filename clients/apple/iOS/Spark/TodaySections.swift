@@ -24,6 +24,7 @@ struct TodaySections: View {
             Section {
                 ForEach([brief.edition].compactMap { $0 } + brief.items, id: \.key) { item in
                     ItemRow(item: connection.merged(item), style: .brief, selected: chosen(item.key)).itemRow(item.key, selected: chosen(item.key))
+                        .modifier(ItemActions(connection: connection, item: connection.merged(item)))
                 }
             } header: {
                 SectionTitle("今日简报", detail: brief.items.isEmpty ? "" : "未读 \(brief.unread) 篇，选出 \(brief.items.count) 篇")

@@ -20,6 +20,8 @@ import SparkCore
     public private(set) var isReport = false
     /// Its text must not be shown, but the person may delete it.
     public private(set) var isLocked = false
+    /// The words on the screen are those of an earlier time that were not saved.
+    public private(set) var isResumed = false
     /// The request went out, but no answer came.
     public private(set) var uncertain = false
     /// Saved. Holds the article to show, which is a new one after `saveCopy`.
@@ -71,6 +73,7 @@ import SparkCore
             (base, sent, origin, copy) = (draft?.base ?? now.rev, draft?.sent, draft?.origin, draft?.copy)
             compare(with: now)
             ready = true
+            isResumed = draft != nil && conflict == nil && isChanged
         } catch {
             if case .refused(404, _) = error as? ReadingProblem, rescue(nil, connection) { return }
             problem = MobileSession.message(error)
@@ -215,6 +218,14 @@ import SparkCore
             problem = "没有另存。" + MobileSession.message(error)
             await connection.session?.check(error, from: connection)
         }
+    }
+
+    /// Leaves the words of an earlier time for the stored ones.
+    public func dropDraft() {
+        guard let original, conflict == nil, !saving, !isOrphan else { return }
+        fill(original)
+        (isResumed, sent, copy) = (false, nil, nil)
+        keep()
     }
 
     /// Goes on from the stored version with the words of this phone.
