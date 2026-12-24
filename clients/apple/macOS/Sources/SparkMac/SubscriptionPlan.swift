@@ -41,9 +41,10 @@ extension FeedResult {
             let known=path != nil || record?.ok==true || moved.contains(entry.identity) || index.known(entry,feed:feed)
             if !known && record?.noContent==true {continue}
             let key=entry.identityHash(feed)
-            var row=FeedResult(entry,path:path ?? key,status:known ? .known:.pending)
+            let shown=feed.withoutKeys(entry)
+            var row=FeedResult(shown,path:path ?? key,status:known ? .known:.pending)
             row.subscriptionKey=key
-            row.link=entry.link
+            row.link=shown.link
             let ids=entry.ids(for:feed).union([record?.id].compactMap{$0})
             row.ignoreID=record?.id ?? entry.identity
             row.aliases=ids.sorted()
@@ -112,7 +113,7 @@ struct SubscriptionPlan:Equatable {
             let captions=items.filter{$0.vtt != nil}.count
             if !feed.isYouTube, feed.kind=="播客", mode == .subtitles, captions>0 {
                 let model=target.provider == .local ? target.model : "请切换到本机模型"
-                let hosts=[feed.url.host,feed.mediaHost].compactMap{$0}.joined(separator:"、")
+                let hosts=([feed.url.host].compactMap{$0}+feed.mediaHosts).joined(separator:"、")
                 return "\(feed.title) · \(items.count) 篇 · 下载 \(captions) 份 VTT（仅 \(hosts)）· 本机分段小结 \(model) · 不下载音频 · 忽略 \(skipped.count) · 恢复 \(restored.count)"
             }
             let missing=feed.isYouTube ? items.count:0

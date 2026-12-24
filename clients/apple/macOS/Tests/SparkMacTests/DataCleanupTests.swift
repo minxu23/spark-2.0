@@ -108,6 +108,24 @@ struct DataCleanupTests {
         #expect(try await DataCleanup.scan(location, now: later).unused.isEmpty)
     }
 
+    @Test func mergedLinksMeanTheKeptPictureAndStoppingIsReported() async throws {
+        let location = try library([
+            "Spark/剪藏/甲.md": "![](two.png)\n",
+            "Spark/剪藏/乙.md": "![](attachments/image.png)\n![](attachments/image.png)\n",
+            "Spark/论文/丙.md": "![](attachments/image.png)\n",
+            "Spark/剪藏/attachments/two.png": "same", "Spark/剪藏/attachments/image.png": "same", "Spark/论文/attachments/image.png": "other",
+        ])
+        let scan = try await DataCleanup.scan(location, now: later), bin = try bin(), later = later
+        let group = try #require(scan.copies.first)
+        #expect(group.kept.path == "Spark/剪藏/attachments/image.png")
+        let report = try await Task {
+            try await DataCleanup.clean(location, seen: scan, pictures: [], copies: [group.id], now: later,
+                                        permits: { withUnsafeCurrentTask { $0?.cancel() }; return true }, trash: bin)
+        }.value
+        #expect(report.rewritten == 1 && report.moved.isEmpty && report.skipped.map(\.path) == ["Spark/剪藏/attachments/two.png"])
+        #expect(try LibraryWriter.latest(location, path: "Spark/剪藏/甲.md") == "![](attachments/image.png)\n")
+    }
+
     @Test func historyIsKeptForEachLibrary() throws {
         let defaults = try #require(UserDefaults(suiteName: testSuite("Cleanup-\(UUID())")))
         let first = CleanupHistory(try library([:]), defaults: defaults), second = CleanupHistory(try library([:]), defaults: defaults)

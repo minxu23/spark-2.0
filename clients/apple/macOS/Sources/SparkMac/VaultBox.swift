@@ -48,6 +48,16 @@ struct VaultBox: Equatable, Sendable {
         folder = found
     }
 
+    /// Where plain copies must not go: the vault, and the library around it that 1.0 indexes and syncs.
+    var surroundings: [URL] {
+        guard folder.lastPathComponent == Self.folderName else { return [folder] }
+        let parent = folder.deletingLastPathComponent()
+        guard parent.lastPathComponent == "Spark" else { return [parent] }
+        let root = parent.deletingLastPathComponent()
+        // A library placed right in the home folder would otherwise rule out every place.
+        return root.path == NSHomeDirectory() ? [parent, root.appendingPathComponent("output", isDirectory: true)] : [root]
+    }
+
     private struct Header: Decodable {
         struct Derivation: Decodable { let algorithm: String, iterations: Int, salt: Data }
         struct Wrapped: Decodable { let nonce: Data, ciphertext: Data, tag: Data }
@@ -183,11 +193,12 @@ struct VaultItem: Sendable, Identifiable {
     }
 
     /// Writes the original files into a new folder. An existing file is never replaced.
-    func export(to parent: URL, outside library: URL?) throws -> URL {
+    func export(to parent: URL, outside libraries: [URL]) throws -> URL {
         guard let canonical = realpath(parent.path, nil) else { throw LibraryIssue.unavailable }
         defer { free(canonical) }
         let place = URL(fileURLWithPath: String(cString: canonical), isDirectory: true)
-        if let library, let root = realpath(library.path, nil) {
+        for library in libraries {
+            guard let root = realpath(library.path, nil) else { continue }
             defer { free(root) }
             let inside = URL(fileURLWithPath: String(cString: root), isDirectory: true).pathComponents
             guard !place.pathComponents.starts(with: inside) else {

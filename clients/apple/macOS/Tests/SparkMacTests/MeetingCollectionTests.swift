@@ -130,12 +130,48 @@ struct MeetingCollectionTests {
 
         // A second one replaces the first, and an edited one stays.
         let library = try #require(workspace.local)
-        #expect(try MeetingSummary.store({ _ in "新" }, name: "示例大会 2026", folder: "Spark/会议/示例大会 2026", library: library) { _ in true } == path)
+        #expect(try summary.store({ _ in "新" }, folder: "Spark/会议/示例大会 2026", library: library) { _ in true } == path)
         let second = try LibraryWriter.latest(location, path: path)
         #expect(MeetingSummary.untouched(second))
         try LibraryWriter.write(location, path: path, text: second + "\n我的补充\n", expected: second)
-        #expect(try MeetingSummary.store({ _ in "再新" }, name: "示例大会 2026", folder: "Spark/会议/示例大会 2026", library: library) { _ in true }.hasSuffix("大会总结 2.md"))
+        #expect(try summary.store({ _ in "再新" }, folder: "Spark/会议/示例大会 2026", library: library) { _ in true }.hasSuffix("大会总结 2.md"))
         #expect(try LibraryWriter.latest(location, path: path).contains("我的补充"))
+    }
+
+    @Test func pastedPassagesKeepTheirLinks() {
+        let text = "上午 https://youtu.be/aaaaaaaaaa1，下午 https://youtu.be/aaaaaaaaaa2。 See https://youtu.be/aaaaaaaaaa3. (https://youtu.be/aaaaaaaaaa4) https://youtu.be/short"
+        #expect(MeetingSource.links(text).map { String($0.absoluteString.suffix(1)) } == ["1", "2", "3", "4"])
+        #expect(MeetingSource.unread(text) == ["https://youtu.be/short"])
+    }
+
+    @Test func longTitlesLeaveRoomForTheSummaries() {
+        let topics = (0..<40).map { MeetingSummary.Topic(id: "\($0)", title: String(repeating: "t", count: 140), path: "a.md", material: String(repeating: "s", count: 500)) }
+        let material = MeetingSummary(name: "会", topics: topics).material(4200)
+        #expect(material.count <= 4200 && material.count(where: { $0 == "s" }) >= 40 * 40)
+    }
+
+    @Test func oneCollectionIsOneMeetingOnTheShelf() async throws {
+        let (workspace, jobs, _) = try await workspace()
+        let source = try #require(URL(string: "https://www.youtube.com/playlist?list=PL0123456789"))
+        func collect(_ topics: [MeetingTopic]) async {
+            jobs.collectMeeting(topics, name: "GTC: 示例", source: source, mode: .link, workspace: workspace, approval: nil)
+            await jobs.task?.value
+        }
+        await collect([.init(id: "aaaaaaaaaa1", title: "Alpha", place: .init(order: 1, day: "2025-06-01")), .init(id: "aaaaaaaaaa2", title: "No place")])
+        await collect([.init(id: "aaaaaaaaaa3", title: "Next year", place: .init(order: 1, day: "2026-06-01"))])
+        let meetings = Meeting.grouped(workspace.articles)
+        #expect(Set(meetings.map(\.year)) == ["2025", "2026"] && meetings.map(\.articles.count).sorted() == [1, 2])
+
+        let library = try #require(workspace.local), article = try #require(meetings.first { $0.year == "2025" }?.articles.first)
+        let folder = "Spark/会议/共用"
+        var paths = [String]()
+        for year in ["2025", "2026"] {
+            let summary = MeetingSummary(name: "GTC: 示例", topics: [], series: article.seriesName, year: year)
+            paths.append(try summary.store({ _ in year }, folder: folder, library: library) { _ in true })
+        }
+        #expect(paths == [folder + "/大会总结 2025.md", folder + "/大会总结 2026.md"])
+        let fresh = try await LocalLibrary.load(LocalLibrary.scan(library.location))
+        #expect(fresh.articles.first { $0.documents.first?.path == paths[0] }?.edition == article.edition)
     }
 
     @Test func incompleteAnswersAreRefused() throws {

@@ -26,9 +26,18 @@ enum MeetingCollection {
     }
 }
 
+extension MeetingCollection {
+    /// The year that every session of a collection gets, so that they stay one meeting on the shelf. Empty when the name has it.
+    static func year(_ topics: [MeetingTopic], name: String, known: String) -> String {
+        guard name.firstMatch(of: /(?:19|20)[0-9]{2}/) == nil else { return "" }
+        let years = topics.compactMap { $0.place?.day.firstMatch(of: /(?:19|20)[0-9]{2}/).map { String($0.0) } }
+        return Dictionary(grouping: years) { $0 }.max { ($0.value.count, $1.key) < ($1.value.count, $0.key) }?.key ?? known
+    }
+}
+
 extension LibraryJobs {
     /// Collects the chosen sessions of one meeting. `approval` is the model the person agreed to send the texts to.
-    func collectMeeting(_ topics: [MeetingTopic], name: String, source: URL, mode: EpisodeMode, workspace: Workspace, approval: ModelConnection?,
+    func collectMeeting(_ topics: [MeetingTopic], name: String, year known: String = "", source: URL, mode: EpisodeMode, workspace: Workspace, approval: ModelConnection?,
                         done: @escaping @MainActor (_ failures: [String: String], _ collected: Set<String>) -> Void = { _, _ in },
                         subtitles: @escaping @Sendable (URL) async throws -> CaptionTimeline = OfflineCapture.timedSubtitles,
                         video: @escaping @Sendable (URL) async throws -> OfflineCapture.Asset = OfflineCapture.video) {
@@ -38,6 +47,7 @@ extension LibraryJobs {
         guard cloud == approval else { importSummary = "模型已变化，请重新确认。"; return }
         guard cloud?.model.isEmpty != true else { importSummary = "请在「我的 → 助手与模型」填写节目整理的模型名称。"; return }
         let feed = Subscription.meeting(name, source: source)
+        let year = MeetingCollection.year(topics, name: name, known: known), dated = year.isEmpty ? "" : "year: \(year)\n"
         busy = true
         importSummary = ""
         importProgress = "正在核对资料库…"
@@ -66,7 +76,7 @@ extension LibraryJobs {
                     importProgress = "正在收录" + suffix
                     var reason: String?
                     do {
-                        let complete = try await EpisodeWriter.save(row, feed: feed, library: fresh, mode: mode, extraFields: topic.place?.fields ?? "",
+                        let complete = try await EpisodeWriter.save(row, feed: feed, library: fresh, mode: mode, extraFields: dated + (topic.place?.fields ?? ""),
                             localModel: episode.provider == .local ? episode.model : "", translationRoot: root, approvedCloud: cloud,
                             checkPodcastWrite: {
                                 guard self.target(.episode) == episode else { throw LibraryIssue.changed }
@@ -107,6 +117,8 @@ struct MeetingSummary: Sendable {
 
     let name: String
     let topics: [Topic]
+    /// What the shelf goes by, so that the summary stands with its sessions.
+    var series = "", year = ""
 
     static let mark = "spark_meeting_summary"
 
@@ -135,7 +147,9 @@ struct MeetingSummary: Sendable {
 
     /// The same words are sent for both questions.
     func material(_ limit: Int) -> String {
-        let heads = topics.enumerated().map { "【\($0.offset + 1)】" + $0.element.title.prefix(120) + "\n" }
+        // Long titles may not take the room of the summaries.
+        let title = min(120, max(8, limit / max(1, topics.count) * 2 / 5))
+        let heads = topics.enumerated().map { "【\($0.offset + 1)】" + $0.element.title.prefix(title) + "\n" }
         let room = max(0, limit - heads.reduce(0) { $0 + $1.count + 1 }) / max(1, topics.count)
         return zip(heads, topics).map { $0 + $1.material.prefix(room) }.joined(separator: "\n")
     }
@@ -226,9 +240,10 @@ struct MeetingSummary: Sendable {
         return (seal.map(String.init), text[end.upperBound...])
     }
 
-    static func file(_ title: String, name: String, body: String) -> String {
+    func file(_ title: String, body: String) -> String {
         let text = LibraryWriter.document(title, kind: "会议", source: name, body: body)
-        return "---\nagenda_order: 0\n\(mark): \(LibraryWriter.hash(String(split(text).body)))\n" + text.dropFirst(4)
+        let family = series.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return "---\nagenda_order: 0\n" + (family.isEmpty ? "" : "series: \(family)\n") + (year.isEmpty ? "" : "year: \(year)\n") + "\(Self.mark): \(LibraryWriter.hash(String(Self.split(text).body)))\n" + text.dropFirst(4)
     }
 
     /// True while nobody changed the text after it was made.
@@ -238,17 +253,19 @@ struct MeetingSummary: Sendable {
     }
 
     /// Replaces an untouched summary. One with changes stays, and the new one goes beside it.
-    static func store(_ body: (String) throws -> String, name: String, folder: String, library: LocalLibrary, replace: (String) -> Bool) throws -> String {
+    func store(_ body: (String) throws -> String, folder: String, library: LocalLibrary, replace: (String) -> Bool) throws -> String {
+        // Several years of a meeting may share one folder.
+        let base = "大会总结" + (year.isEmpty || name.contains(year) ? "" : " " + year)
         for number in 1...50 {
-            let title = "大会总结" + (number == 1 ? "" : " \(number)"), path = folder + "/" + title + ".md"
+            let title = base + (number == 1 ? "" : " \(number)"), path = folder + "/" + title + ".md"
             let full = library.location.folder.appendingPathComponent(path).path
             if !FileManager.default.fileExists(atPath: full) {
-                try LibraryWriter.write(library.location, path: path, text: file(name + " " + title, name: name, body: body(path)))
+                try LibraryWriter.write(library.location, path: path, text: file(name + " " + title, body: body(path)))
                 return path
             }
             let old = try LibraryWriter.latest(library.location, path: path)
-            guard untouched(old), replace(path) else { continue }
-            try LibraryWriter.write(library.location, path: path, text: file(name + " " + title, name: name, body: body(path)), expected: old)
+            guard Self.untouched(old), replace(path) else { continue }
+            try LibraryWriter.write(library.location, path: path, text: file(name + " " + title, body: body(path)), expected: old)
             return path
         }
         throw LibraryWriter.Failure("这场会议已有太多份大会总结，请先整理。")
@@ -303,8 +320,8 @@ extension LibraryJobs {
                 guard folderHandle >= 0 else { throw LibraryIssue.changed }
                 defer { close(folderHandle) }
                 guard flock(folderHandle, LOCK_EX | LOCK_NB) == 0 else { throw LibraryWriter.Failure("资料库正在更新，请稍后重试。") }
-                let path = try MeetingSummary.store({ try summary.markdown(result.0, result.1, at: $0, model: target.description) },
-                    name: summary.name, folder: folder, library: library, replace: { (try? self.checkPodcastWrite(workspace, location: library.location, path: $0)) != nil })
+                let path = try summary.store({ try summary.markdown(result.0, result.1, at: $0, model: target.description) },
+                    folder: folder, library: library, replace: { (try? self.checkPodcastWrite(workspace, location: library.location, path: $0)) != nil })
                 saved = true
                 importSummary = "已保存 " + (path as NSString).lastPathComponent
                 let fresh = try await LocalLibrary.load(LocalLibrary.scan(library.location), replacing: library)

@@ -222,7 +222,9 @@ struct CleanupPanel: View {
                 scan = nil
                 chosen = []
                 merging = []
-                let fresh = try await LocalLibrary.load(LocalLibrary.scan(location), replacing: library)
+                // Also after stopping, because texts may have changed.
+                let location = location
+                let fresh = try await Task { try await LocalLibrary.load(LocalLibrary.scan(location), replacing: library) }.value
                 if workspace.jobs === jobs { workspace.reload(fresh) }
             } catch is CancellationError { message = "已停止。请重新扫描查看现状。" } catch {
                 message = (message.isEmpty ? "清理没有完成。" : message) + error.localizedDescription

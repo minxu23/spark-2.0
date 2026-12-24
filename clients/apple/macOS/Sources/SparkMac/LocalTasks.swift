@@ -362,15 +362,21 @@ enum LocalTasks {
         var remaining=250_000_000
         for item in entriesToSave where remaining>0 && !item.enclosure.isEmpty {
             try checkAuthorization()
-            guard let url=URL(string:item.enclosure,relativeTo:feed.url)?.absoluteURL,
-                  feed.allowsMedia(url) else {continue}
+            guard let url=URL(string:item.enclosure,relativeTo:feed.url)?.absoluteURL,valid(url),
+                  feed.allowsMedia(url) || !feed.mediaHosts.isEmpty else {continue}
             guard let path=pathsByKey[item.identityHash(feed)] ?? lookup.savedPath(item,feed:feed,library:library) else {continue}
             if !Set(feed.ignored ?? []).isDisjoint(with:item.ids(for:feed)) {continue}
             let (dir,name)=try LibraryWriter.directory(library.location,path,create:false)
             defer {try? dir.close()}
             let bytes=try LibraryWriter.read(dir.fileDescriptor,name)
             guard let original=String(data:bytes,encoding:.utf8),original.hasPrefix("---\n"),
-                  original.contains("[媒体](<"+url.absoluteString+">)") || (feed.isPrivate && original.contains("\nspark_media: private\n")),!original.contains("\naudio_file:") else { continue }
+                  original.contains("[媒体](<"+url.absoluteString+">)") || original.contains("\nspark_media: private\n"),!original.contains("\naudio_file:") else { continue }
+            guard feed.allowsMedia(url) else {
+                // Domains were entered, but not this one. Skipping it silently would look like success.
+                failures+=1
+                reason=reason ?? "音频放在 \(url.host ?? "其他网站")，请把它加到音频托管域名。"
+                continue
+            }
             try checkAuthorization()
             let row=reported.firstIndex(where:{$0.path==path}) ?? reported.endIndex
             if row==reported.endIndex {

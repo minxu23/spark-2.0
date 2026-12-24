@@ -320,16 +320,16 @@ private struct SubscriptionLine:View {
                 guard let host=SubscriptionDesk.mediaHost(hostDraft),let i=jobs.subscriptions.firstIndex(where:{$0.id==feed.id}) else {return}
                 jobs.subscriptions[i].mediaHost=host
             }.disabled(SubscriptionDesk.mediaHost(hostDraft)==nil)
-        } message:{Text("音频和订阅地址不在同一个网站时填写。留空表示只从订阅地址所在的网站下载。")}
+        } message:{Text("音频和订阅地址不在同一个网站时填写，有多个就用逗号隔开。留空表示只从订阅地址所在的网站下载。")}
         .onHover{hover=$0}
     }
 }
 
 extension SubscriptionDesk {
-    /// Empty is allowed. Nil when the text is not a domain.
+    /// One or more domains. Empty is allowed. Nil when a part is not a domain.
     static func mediaHost(_ text:String)->String? {
-        let host=text.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
-        return host.isEmpty || host.wholeMatch(of:/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,63}/) != nil ? host:nil
+        let hosts=text.lowercased().split{",，、;； \t\n".contains($0)}.map(String.init)
+        return hosts.allSatisfy{$0.wholeMatch(of:/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,63}/) != nil} ? hosts.joined(separator:","):nil
     }
 }
 
@@ -378,7 +378,7 @@ private struct AddSubscription:View {
             if kind=="信息" {TextField("信息分组（可选）",text:$group)}
             TextField("HTTPS 订阅地址",text:$address)
             if kind != "信息" && format=="rss" {
-                TextField("可选的音频托管域名",text:$host)
+                TextField("可选的音频托管域名，多个用逗号隔开",text:$host)
             }
             if let url=URL(string:address.trimmingCharacters(in:.whitespacesAndNewlines)) {
                 if url.user != nil || url.password != nil {

@@ -72,6 +72,44 @@ struct PrivateFeedTests {
         }
     }
 
+    @Test func shortKeysAndEscapedLinksAreFoundToo() throws {
+        func entry(_ link: String, _ body: String = "") -> FeedParser.Entry { .init(title: "一期", link: link, body: body, key: "ep") }
+        let short = try feed("https://host.invalid/feed/private/AbC123xyz9.rss")
+        let shown = short.withoutKeys(entry("https://host.invalid/feed/private/AbC123xyz9/ep/1",
+                                            "https://host.invalid/x?a=1&amp;token=Zz9 https://www.host.invalid/open"))
+        #expect(shown.link.isEmpty && !shown.body.contains("Zz9") && shown.body.contains("https://www.host.invalid/open"))
+        var chosen = try feed("https://host.invalid/f/membersonly/feed.rss")
+        chosen.privateFeed = true
+        let words = chosen.withoutKeys(entry("https://host.invalid/f/membersonly/1", "membersonly 是普通的词"))
+        #expect(words.link.isEmpty && words.body == "membersonly 是普通的词")
+        #expect(chosen.withoutKeys(entry("https://host.invalid/ep/1")).link == "https://host.invalid/ep/1")
+    }
+
+    @Test @MainActor func waitingRowsHoldNoKeyAndLaterChangesStillAddAudio() async throws {
+        var feed = try feed("https://feeds.example.invalid/show.rss?token=sampleKey0123456789")
+        feed.mediaHost = SubscriptionDesk.mediaHost("cdn.example.invalid，media.example.invalid")
+        #expect(feed.mediaHosts == ["cdn.example.invalid", "media.example.invalid"] && SubscriptionDesk.mediaHost("a.com, nonsense") == nil)
+        let location = try LibraryLocation(WorkflowTests().root())
+        let library = try await LocalLibrary.load(LocalLibrary.scan(location)), entries = try FeedParser().parse(xml, source: feed.url)
+        let rows = try FeedResult.discover(entries, feed: feed, library: library, previous: [], index: EpisodeIndex(library))
+        #expect(rows.count == 1 && rows.allSatisfy { $0.link?.contains(key) != true })
+        let path = try LocalTasks.storeResults(feed, library: library, entries: entries, index: EpisodeIndex(library))[0].path
+
+        feed.privateFeed = false
+        let next = try await LocalLibrary.load(LocalLibrary.scan(location))
+        _ = try await LocalTasks.update(feed, library: next, read: { _, _ in entries }, fetch: { _, _, _ in .init(data: Data([1, 2, 3]), ext: "mp3") })
+        #expect(try LibraryWriter.latest(location, path: path).contains("\naudio_file:"))
+    }
+
+    @Test @MainActor func audioFromAnotherPlaceIsReported() async throws {
+        let feed = try feed(), location = try LibraryLocation(WorkflowTests().root())
+        let library = try await LocalLibrary.load(LocalLibrary.scan(location))
+        let entries = [FeedParser.Entry(title: "一期", key: "ep-9", enclosure: "https://traffic.example.invalid/9.mp3")]
+        await #expect(throws: LibraryWriter.Failure.self) {
+            _ = try await LocalTasks.update(feed, library: library, read: { _, _ in entries }, fetch: { _, _, _ in throw URLError(.badURL) })
+        }
+    }
+
     @Test func publicFeedsKeepTheirLinks() async throws {
         let feed = try feed("https://feeds.example.invalid/show.rss"), location = try LibraryLocation(WorkflowTests().root())
         let library = try await LocalLibrary.load(LocalLibrary.scan(location))

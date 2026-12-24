@@ -10,7 +10,7 @@ struct MeetingButton: View {
             .font(.system(size: 12)).accessibilityIdentifier("meeting.collect")
             .sheet(isPresented: $shown) {
                 if let jobs = workspace.jobs {
-                    MeetingSheet(workspace: workspace, jobs: jobs, name: articles.first.map { Meeting.Classification($0).name } ?? "")
+                    MeetingSheet(workspace: workspace, jobs: jobs, year: articles.first?.eventYear ?? "", name: articles.first.map { Meeting.Classification($0).name } ?? "")
                 }
             }
     }
@@ -34,6 +34,8 @@ struct MeetingSummaryButton: View {
 struct MeetingSheet: View {
     let workspace: Workspace
     let jobs: LibraryJobs
+    /// Of the meeting on the shelf that gets more sessions.
+    let year: String
     @State var name: String
     @State private var text = ""
     @State private var agenda = ""
@@ -163,6 +165,7 @@ struct MeetingSheet: View {
                         found.problems.append(error.localizedDescription)
                     }
                 }
+                found.problems += MeetingSource.unread(text).map { $0 + " 不是能识别的 YouTube 视频或播放列表链接。" }
                 try Task.checkCancellation()
                 guard !found.topics.isEmpty else { throw LibraryWriter.Failure("没有找到可以收录的视频。") }
                 origin = first
@@ -184,7 +187,7 @@ struct MeetingSheet: View {
     private func collect() {
         guard let source, let origin else { return }
         failures = [:]
-        jobs.collectMeeting(source.topics.filter { chosen.contains($0.id) }, name: title, source: origin, mode: mode, workspace: workspace,
+        jobs.collectMeeting(source.topics.filter { chosen.contains($0.id) }, name: title, year: year, source: origin, mode: mode, workspace: workspace,
                             approval: target) { problems, collected in
             failures = problems
             chosen.subtract(collected)
@@ -197,6 +200,7 @@ struct MeetingSummarySheet: View {
     let workspace: Workspace
     let jobs: LibraryJobs
     let name: String
+    private let series: String, year: String
     private let topics: [MeetingSummary.Topic]
     private let missing: Int
     @State private var chosen: Set<String>
@@ -207,6 +211,8 @@ struct MeetingSummarySheet: View {
         self.workspace = workspace
         self.jobs = jobs
         name = articles.first.map { Meeting.Classification($0).name } ?? "会议"
+        series = articles.first?.seriesName ?? ""
+        year = articles.first?.eventYear ?? ""
         let sessions = articles.filter { !MeetingSummary.isSummary($0) }
             .sorted { (workspace.catalog.order[$0.id] ?? .max) < (workspace.catalog.order[$1.id] ?? .max) }
         topics = sessions.compactMap(MeetingSummary.topic)
@@ -243,7 +249,7 @@ struct MeetingSummarySheet: View {
                 if jobs.busy { Button("停止") { jobs.task?.cancel() } }
                 else {
                     Button(target.provider == .local ? "生成" : "发送并生成") {
-                        jobs.summarizeMeeting(.init(name: name, topics: topics.filter { chosen.contains($0.id) }), workspace: workspace,
+                        jobs.summarizeMeeting(.init(name: name, topics: topics.filter { chosen.contains($0.id) }, series: series, year: year), workspace: workspace,
                                               approval: target.provider == .local ? nil : target, done: { saved in if saved { dismiss() } })
                     }
                     .buttonStyle(.borderedProminent).disabled(chosen.count < 2 || chosen.count > room.topics)

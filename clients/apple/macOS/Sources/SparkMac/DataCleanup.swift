@@ -406,7 +406,15 @@ enum DataCleanup {
                 report.skipped.append(.init(path: group.kept.path, reason: "合并中断：" + error.localizedDescription))
             }
         }
-        if !groups.isEmpty { fresh = try await scan(location, also: folders, now: now) }
+        if !groups.isEmpty {
+            do { fresh = try await scan(location, also: folders, now: now) } catch {
+                // Texts may have changed already, so what was done still has to be reported.
+                for path in groups.flatMap({ $0.others.map(\.path) }) + pictures.sorted() {
+                    report.skipped.append(.init(path: path, reason: "复查没有完成，没有移走"))
+                }
+                return report
+            }
+        }
         for group in groups {
             // Only a copy that no text mentions any more may go.
             for other in group.others { if let free = fresh.unused.first(where: { $0 == other }) { targets.append(free) } }
@@ -426,7 +434,7 @@ enum DataCleanup {
             let file = openat(root, picture.path, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
             defer { if file >= 0 { close(file) } }
             guard file >= 0, fstat(file, &info) == 0, UInt64(info.st_ino) == picture.inode, info.st_size == picture.size,
-                  try LibraryLocation(location.folder) == location else {
+                  (try? LibraryLocation(location.folder)) == location else {
                 report.skipped.append(.init(path: picture.path, reason: "文件已变化，没有移走"))
                 continue
             }
@@ -447,10 +455,21 @@ enum DataCleanup {
         for link in links(text, in: path).filter(\.markdown).sorted(by: { $0.range.lowerBound > $1.range.lowerBound }) {
             guard let found = resolve(link.target, from: path, pictures: pictures, names: names), others.contains(found) else { continue }
             let folder = link.target.lastIndex(of: "/").map { String(link.target[...$0]) } ?? ""
-            result.replaceSubrange(link.range, with: folder + address(group.kept.name))
+            // The same way of writing the link may mean another picture with the new name.
+            let target = [folder + address(group.kept.name), relative(group.kept.path, from: path)].first {
+                resolve($0, from: path, pictures: pictures, names: names) == group.kept.path
+            }
+            guard let target else { throw LibraryWriter.Failure("新的图片链接不能确定指向哪一张。") }
+            result.replaceSubrange(link.range, with: target)
         }
         guard result != text else { return false }
         return try LibraryWriter.write(location, path: path, text: result, expected: text)
+    }
+
+    private static func relative(_ path: String, from source: String) -> String {
+        var to = path.split(separator: "/").map(String.init), from = source.split(separator: "/").dropLast().map(String.init)
+        while let left = to.first, to.count > 1, left == from.first { to.removeFirst(); from.removeFirst() }
+        return (from.map { _ in ".." } + to.map(address)).joined(separator: "/")
     }
 
     /// Safe both in `(…)` and in `(<…>)`.

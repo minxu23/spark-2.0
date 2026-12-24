@@ -38,6 +38,8 @@ final class VaultSession {
     var message = ""
 
     @ObservationIgnored private var key: SymmetricKey?
+    /// The article asked for last. A slower one before it may not take its place.
+    @ObservationIgnored private var wanted: String?
     @ObservationIgnored private var used = ContinuousClock.now
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private let now: () -> ContinuousClock.Instant
@@ -111,12 +113,13 @@ final class VaultSession {
         guard let box, let key else { return }
         touch()
         message = ""
+        wanted = id
         do {
             let opened = try await Task.detached(priority: .userInitiated) { try box.open(id, key: key) }.value
-            guard self.key != nil, self.box == box else { return }
+            guard self.key != nil, self.box == box, wanted == id else { return }
             item = opened
         } catch {
-            guard self.key != nil else { return }
+            guard self.key != nil, wanted == id else { return }
             item = nil
             message = error.localizedDescription
         }
@@ -134,6 +137,7 @@ final class VaultSession {
         work?.cancel()
         work = nil
         key = nil
+        wanted = nil
         unlocked = false
         items = []
         item = nil

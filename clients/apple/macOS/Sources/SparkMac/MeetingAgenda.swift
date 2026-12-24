@@ -299,19 +299,34 @@ struct MeetingSource: Sendable {
     /// Playlists and videos in the order of the text.
     static func links(_ text: String) -> [URL] {
         var seen = Set<String>()
-        return text.matches(of: /https:\/\/[^\s<>"'（）)【】「」，。、；]+/).compactMap { match in
-            guard let url = URL(string: String(match.0)), LocalTasks.valid(url), YouTubeGate.handles(url),
-                  let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
-            // A video opened from a playlist means the video.
-            if let video = EpisodeIndex.video(url.absoluteString) {
-                return seen.insert(video).inserted ? URL(string: "https://www.youtube.com/watch?v=" + video) : nil
-            }
-            if parts.path == "/playlist", let list = parts.queryItems?.first(where: { $0.name == "list" })?.value,
-               list.wholeMatch(of: /[A-Za-z0-9_-]{10,80}/) != nil {
-                return seen.insert(list).inserted ? URL(string: "https://www.youtube.com/playlist?list=" + list) : nil
-            }
-            return nil
+        return addresses(text).compactMap { address in
+            guard let url = recording(address) else { return nil }
+            return seen.insert(url.absoluteString).inserted ? url : nil
         }
+    }
+
+    /// Addresses at YouTube that are neither a video nor a playlist, or were cut off.
+    static func unread(_ text: String) -> [String] {
+        addresses(text).filter { address in URL(string: address).map(YouTubeGate.handles) == true && recording(address) == nil }
+    }
+
+    /// Without the punctuation that ends the sentence.
+    private static func addresses(_ text: String) -> [String] {
+        text.matches(of: /https:\/\/[^\s<>"'（）()【】「」《》“”，。、；：！？]+/).map { String($0.0).replacing(/[.,;:!?]+$/, with: "") }
+    }
+
+    private static func recording(_ address: String) -> URL? {
+        guard let url = URL(string: address), LocalTasks.valid(url), YouTubeGate.handles(url),
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        // A video opened from a playlist means the video.
+        if let video = EpisodeIndex.video(url.absoluteString) {
+            return URL(string: "https://www.youtube.com/watch?v=" + video)
+        }
+        if parts.path == "/playlist", let list = parts.queryItems?.first(where: { $0.name == "list" })?.value,
+           list.wholeMatch(of: /[A-Za-z0-9_-]{10,80}/) != nil {
+            return URL(string: "https://www.youtube.com/playlist?list=" + list)
+        }
+        return nil
     }
 
     static let limit = 500

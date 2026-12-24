@@ -10,12 +10,21 @@ extension Subscription {
         return parts.queryItems?.contains(where: names) == true || pathParts(parts).contains { $0.lowercased() == "private" || isLong($0) }
     }
 
-    /// The parts of the address that nobody else may see.
-    private var secrets: [String] {
-        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return [] }
-        let values = (parts.queryItems ?? []).filter { Self.names($0) || ($0.value ?? "").count >= 16 }.compactMap(\.value)
-        let path = Self.pathParts(parts).filter { Self.isLong($0) || UUID(uuidString: $0) != nil }
-        return (values + path).filter { $0.count >= 6 }
+    /// The parts of the address that nobody else may see. `sure` ones are taken out of any text, the others,
+    /// which may be ordinary words, only make a link private.
+    private var secrets: (sure: [String], likely: [String]) {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return ([], []) }
+        func mixed(_ text: String) -> Bool { text.count >= 6 && text.contains(where: \.isNumber) && text.contains(where: \.isLetter) }
+        let path = Self.pathParts(parts)
+        var sure = (parts.queryItems ?? []).filter { Self.names($0) || ($0.value ?? "").count >= 16 || mixed($0.value ?? "") }.compactMap(\.value)
+        sure += path.filter { Self.isLong($0) || UUID(uuidString: $0) != nil }
+        var likely = path.filter { mixed($0) && !$0.contains("-") }
+        for (word, next) in zip(path, path.dropFirst()) where word.lowercased() == "private" { likely.append(next) }
+        if sure.isEmpty, likely.isEmpty {
+            // A person said that it is private, so some part has to be the key.
+            likely = path.filter { $0.count >= 6 && !["podcast", "podcasts", "member", "members", "subscriber", "episodes"].contains($0.lowercased()) }
+        }
+        return (sure.filter { $0.count >= 6 }, likely.filter { $0.count >= 4 })
     }
 
     private static func names(_ item: URLQueryItem) -> Bool {
@@ -37,17 +46,22 @@ extension Subscription {
     func withoutKeys(_ entry: FeedParser.Entry) -> FeedParser.Entry {
         guard isPrivate else { return entry }
         let secrets = secrets
-        func holds(_ text: String) -> Bool { secrets.contains { text.contains($0) || text.removingPercentEncoding?.contains($0) == true } }
+        /// Show notes are HTML, so a link in them may be escaped.
+        func holds(_ link: String) -> Bool {
+            let plain = DataCleanup.Escapes.entities(link), forms = [link, plain, plain.removingPercentEncoding ?? plain]
+            return forms.contains { form in (secrets.sure + secrets.likely).contains { form.contains($0) } }
+                || URLComponents(string: plain)?.queryItems?.contains(where: Self.names) == true
+        }
         var result = entry
-        if holds(entry.link) || URLComponents(string: entry.link)?.queryItems?.contains(where: Self.names) == true || entry.link == entry.enclosure {
+        if holds(entry.link) || entry.link == entry.enclosure {
             result.link = ""
         }
         // Show notes repeat the personal links of the member as well.
         result.body = entry.body.replacing(/https?:\/\/[^\s<>"')）\]]+/) { match in
             let link = String(match.0)
-            return holds(link) || URLComponents(string: link)?.queryItems?.contains(where: Self.names) == true ? "［私人链接］" : link
+            return holds(link) ? "［私人链接］" : link
         }
-        for secret in secrets {
+        for secret in secrets.sure {
             result.title = result.title.replacing(secret, with: "…")
             result.body = result.body.replacing(secret, with: "…")
         }
@@ -55,10 +69,13 @@ extension Subscription {
         return result
     }
 
+    /// The other places that audio may come from, which a person entered with commas between them.
+    var mediaHosts: [String] { (mediaHost ?? "").lowercased().split(separator: ",").map(String.init) }
+
     /// Where the audio of this feed may come from.
     func allowsMedia(_ url: URL) -> Bool {
         guard LocalTasks.valid(url), let host = url.host?.lowercased() else { return false }
-        return host == self.url.host?.lowercased() && url.port == self.url.port || host == mediaHost && (url.port == nil || url.port == 443)
+        return host == self.url.host?.lowercased() && url.port == self.url.port || mediaHosts.contains(host) && (url.port == nil || url.port == 443)
     }
 }
 
@@ -77,7 +94,7 @@ extension LocalTasks {
             do { return try await fetch(place, "audio/", limit) } catch let moved as MediaMoved {
                 guard feed.allowsMedia(moved.url) else {
                     // Without the rest of the address, which may hold a key.
-                    throw LibraryWriter.Failure("音频放在 \(moved.url.host ?? "其他网站")，请在这个订阅的菜单里把它设为音频托管域名。")
+                    throw LibraryWriter.Failure("音频放在 \(moved.url.host ?? "其他网站")，请在这个订阅的菜单里把它加到音频托管域名。")
                 }
                 place = moved.url
             }

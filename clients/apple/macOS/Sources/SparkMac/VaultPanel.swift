@@ -12,6 +12,7 @@ struct VaultPanel: View {
     @State private var showsPDF = false
     @State private var exported: URL?
     @State private var monitor: Any?
+    @State private var picker: NSOpenPanel?
     @FocusState private var typing: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(ReaderPreferences.self) private var prefs
@@ -60,6 +61,8 @@ struct VaultPanel: View {
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in session.lock() }
         .onReceive(DistributedNotificationCenter.default().publisher(for: .init("com.apple.screenIsLocked"))) { _ in session.lock() }
         .onChange(of: session.unlocked) {
+            // A folder panel left open must not outlive the lock.
+            picker?.cancel(nil)
             selection = nil
             exported = nil
             showsPDF = false
@@ -171,9 +174,17 @@ struct VaultPanel: View {
         panel.canCreateDirectories = true
         panel.prompt = "导出到这里"
         panel.message = "导出的正文、附件、备注和摘录没有加密。保险箱里的原件保留不动。"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        picker = panel
+        let answer = panel.runModal()
+        picker = nil
+        guard answer == .OK, let url = panel.url else { return }
+        // The vault may have locked while the panel was open.
+        guard session.unlocked, session.item?.id == item.id else {
+            session.message = "保险箱已锁定，没有导出。"
+            return
+        }
         session.message = ""
-        do { exported = try item.export(to: url, outside: library) } catch { session.message = error.localizedDescription }
+        do { exported = try item.export(to: url, outside: [library].compactMap { $0 } + (session.box?.surroundings ?? [])) } catch { session.message = error.localizedDescription }
     }
 }
 
