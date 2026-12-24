@@ -197,9 +197,15 @@ globalThis.createReaderText = () => {
     return content;
   }
 
-  // `pictures` maps the names of the loaded attachments to their addresses. `outline.indented` holds the
-  // paragraphs with the spaces they start with, which only matter inside a code block.
+  // `outline.indented` holds the paragraphs with the spaces they start with, which only matter inside a code block.
+  const written = (paragraphs, index, outline) => (outline.blocks[index][0] && outline.indented || paragraphs)[index];
+
+  // `pictures` maps the names of the loaded attachments to their addresses.
   function html(paragraphs, index, outline, pictures) {
+    return markup(written(paragraphs, index, outline), index, outline, pictures);
+  }
+
+  function markup(source, index, outline, pictures) {
     const picture = (address, alt) => {
       if (web(address)) return external(address, `［图片：${alt || "外部图片"}，在新标签页打开］`);
       let name = address.replace(/^attachments\//, "");
@@ -212,7 +218,6 @@ globalThis.createReaderText = () => {
       return image;
     };
     const [before, after, commented, comment] = outline.blocks[index];
-    let source = (before && outline.indented || paragraphs)[index];
     if (commented) source = "<!--" + source;
     if (comment) source += "-->";
     if (before) source = before + "\n" + source;
@@ -222,6 +227,13 @@ globalThis.createReaderText = () => {
     const box = make("div");
     box.append(build(source, { notes: outline.notes, picture }));
     return box.innerHTML.trim();
+  }
+
+  // The words of a source as the screen shows them.
+  function text(source, index, outline, pictures) {
+    const box = document.createElement("template");
+    box.innerHTML = markup(source, index, outline, pictures);
+    return Array.from(box.content.childNodes, node => node.textContent).join("");
   }
 
   // The rules of the Mac reader (translations in reader.js): an English block followed by its Chinese quote is a pair.
@@ -259,5 +271,5 @@ globalThis.createReaderText = () => {
     return found;
   }
 
-  return { languages, ranges, choices, defaults, checked, load, save, apply, survey, html, pairs };
+  return { languages, ranges, choices, defaults, checked, load, save, apply, survey, written, html, text, pairs };
 };

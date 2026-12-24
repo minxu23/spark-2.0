@@ -8,7 +8,7 @@ const { parseHTML } = require("linkedom");
 
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 const code = fs.readFileSync(path.join(__dirname, "subscription.js"), "utf8");
-const research = ["markdown.js", "reader-text.js", "pairing.js", "access.js", "investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
+const research = ["markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
 
 const execution = actions => ({ location: "team", waitReason: "", actions: ["status", ...actions] });
 const freeTerms = { result: "private", paidModel: false, modelCost: 0, audioUploadBytes: 0 };
@@ -4567,6 +4567,283 @@ test("研究项目：界面不用证券投资的说法", () => {
     const lines = fs.readFileSync(path.join(__dirname, name), "utf8").split("\n").filter(line => words.test(line) && !line.includes("topicName = "));
     assert.deepEqual(lines, [], name);
   }
+});
+
+const markedBody = ["  第一段，先列出两项**安排**。", "- 甲事项\n- 乙事项", "Cafe\u0301 今天开门。", "最后一段，值得留意。"].join("\n\n");
+const phoneMark = { section: "body", state: "current", paragraph: 0, start: 9, end: 17, quote: "两项**安排**", note: "手机上写的", updatedAt: 1766540000 };
+
+// A service that keeps exact marks, with the phone as the other device.
+function markedReader({ exactMarks = true, marks = { m1: phoneMark }, body = markedBody } = {}) {
+  const item = readingItem("doc", "marked-doc", { rev: 4, version: 1, body });
+  const state = { item, version: 2, marks: structuredClone(marks), error: null, lose: false, denied: false, receipts: new Map() };
+  const app = page(fixture(), (op, sent) => {
+    if (op === "capabilities") return { version: 1, subscriptionSources: true, service: "team", role: "member", workspace: "w",
+      member: "me", paired: false, continuity: { version: 1, personal: true, exactMarks } };
+    if (op === "shelf") return { items: [item], next: null };
+    if (op === "reader") return item;
+    if (op === "versions") return { [item.id]: item.rev };
+    if (op === "reading_save") return { version: ++item.version };
+    if (op === "personal_get") return { version: state.version, rev: item.rev, fields: Object.keys(state.marks).length ? { marksByID: state.marks } : {} };
+    if (op !== "personal_patch") return;
+    if (state.denied) return { status: 404, body: { error: "not_found" } };
+    if (state.error) return { status: state.error, body: { error: state.reason ?? "fixture_error" } };
+    if (!state.receipts.has(sent.request)) {
+      if (sent.baseVersion !== state.version || sent.sourceRev !== item.rev) return { status: 409, body: { error: "revision_conflict" } };
+      for (const path of sent.remove ?? []) delete state.marks[path.replace("marksByID.", "")];
+      for (const [id, mark] of Object.entries(sent.set?.marksByID ?? {})) {
+        if (!mark.quote && !state.marks[id]) return { status: 409, body: { error: "revision_conflict" } };
+        state.marks[id] = { state: "current", ...state.marks[id], ...mark, updatedAt: 1766540001 };
+      }
+      state.receipts.set(sent.request, { version: ++state.version, confirmedAt: 1 });
+    }
+    if (state.lose) throw new TypeError("connection lost");
+    return state.receipts.get(sent.request);
+  });
+  const open = async () => { await app.connect(); await app.click("view", "shelf"); await app.click("document", item.id); };
+  // Selects the first piece of text that contains the words.
+  const select = async (words, from = 0, to = from) => {
+    const find = (index, end) => {
+      const nodes = [], visit = node => { if (node.nodeType === 3) nodes.push(node); else [...node.childNodes].forEach(visit); };
+      visit(app.$(`reader-p-${index}`).querySelector(".reader-text"));
+      const word = Array.isArray(words) ? words[end ? 1 : 0] : words, node = nodes.find(each => each.data.includes(word));
+      return [node, node.data.indexOf(word) + (end ? word.length : 0)];
+    };
+    const [[startContainer, startOffset], [endContainer, endOffset]] = [find(from, false), find(to, true)];
+    app.document.getSelection = () => ({ isCollapsed: false, rangeCount: 1, removeAllRanges() { app.document.getSelection = () => null; },
+      getRangeAt: () => ({ startContainer, startOffset, endContainer, endOffset }) });
+    await app.fire(app.document, "selectionchange");
+    await app.flushTimers();
+    assert.equal(app.$("exact-bar").hidden, false);
+  };
+  const write = async text => { app.$("exact-note").value = text; await app.fire(app.$("exact-note"), "input"); };
+  const painted = id => app.document.querySelectorAll(`#reader-scroll [data-exact="${id}"]`).map(piece => piece.textContent).join("");
+  const patches = () => callsFor(app, "personal_patch");
+  return { app, state, open, select, write, painted, patches, save: () => app.fire(app.$("exact-form"), "submit") };
+}
+
+test("精确划线：显示手机的划线和笔记，列表能定位", async () => {
+  const { app, open, painted } = markedReader();
+  await open();
+  assert.equal(painted("m1"), "两项安排");
+  assert.match(app.$("reader-p-0").querySelector("[data-exact-notes]").textContent, /两项安排\s*手机上写的/);
+  assert.equal(app.$("reader-marks-toggle").textContent, "划线 1");
+  await app.click("reader-panel", "marks");
+  assert.equal(app.$("reader-marks").hidden, false);
+  await app.click("exact-go", "m1");
+  assert.equal(painted("m1"), "两项安排");
+});
+
+test("精确划线：选中的文字换算成 Markdown 原文的位置，跨段每段一条", async () => {
+  const { app, state, open, select, painted } = markedReader({ marks: {} });
+  await open();
+  const added = async work => {
+    const before = new Set(Object.keys(state.marks));
+    await work();
+    await app.click("exact-mark");
+    return Object.entries(state.marks).filter(([id]) => !before.has(id));
+  };
+  const places = marks => marks.map(([, { paragraph, start, end, quote, note }]) => ({ paragraph, start, end, quote, note }));
+  let marks = await added(() => select(["两项", "安排"]));
+  assert.deepEqual(places(marks), [{ paragraph: 0, start: 9, end: 17, quote: "两项**安排**", note: "" }]);
+  assert.equal(painted(marks[0][0]), "两项安排");
+  // The spaces before a paragraph count, and a decomposed letter counts once.
+  marks = await added(() => select("今天", 2));
+  assert.deepEqual(places(marks), [{ paragraph: 2, start: 5, end: 7, quote: "今天", note: "" }]);
+  marks = await added(() => select(["乙事项", "最后一段"], 1, 3));
+  assert.deepEqual(places(marks), [
+    { paragraph: 1, start: 8, end: 11, quote: "乙事项", note: "" },
+    { paragraph: 2, start: 0, end: 10, quote: "Café 今天开门。", note: "" },
+    { paragraph: 3, start: 0, end: 4, quote: "最后一段", note: "" }
+  ]);
+  assert.equal(app.$("reader-marks-toggle").textContent, "划线 5");
+});
+
+test("精确划线：写笔记、改笔记和删除都写回服务，与个人状态共用版本", async () => {
+  const { app, state, open, select, write, save, patches, painted } = markedReader();
+  await open();
+  await select("值得", 3);
+  await app.click("exact-write");
+  await write("  网页写的  ");
+  await save();
+  const [id] = Object.keys(state.marks).filter(key => key !== "m1");
+  assert.equal(state.marks[id].note, "网页写的");
+  assert.deepEqual(patches().at(-1).set, { marksByID: { [id]: { note: "网页写的" } } });
+  app.$("reader-personal-starred").checked = true;
+  await app.fire(app.$("reader-personal-form"), "submit");
+  assert.equal(patches().at(-1).baseVersion, 4);
+  let asked = 0;
+  app.confirmWith(() => { asked++; return true; });
+  await app.click("exact-remove", "m1");
+  assert.equal(asked, 1);
+  assert.deepEqual(patches().at(-1).remove, ["marksByID.m1"]);
+  assert.equal(patches().at(-1).baseVersion, 5);
+  assert.equal(painted("m1"), "");
+  assert.deepEqual(Object.keys(state.marks), [id]);
+});
+
+test("精确划线：两边都改过的笔记两份都留，别处改过的不删除，别处删除的可以恢复", async () => {
+  const { app, state, open, write, save } = markedReader();
+  await open();
+  const elsewhere = change => { change(state.marks); state.version++; };
+  await app.click("exact-edit", "m1");
+  await write("网页改的");
+  elsewhere(marks => { marks.m1.note = "手机又改了"; });
+  await save();
+  assert.deepEqual(Object.values(state.marks).map(mark => [mark.start, mark.note]), [[9, "手机又改了"], [9, "网页改的"]]);
+  assert.match(app.$("exact-status").textContent, /两份都留着/);
+  app.confirmWith(() => true);
+  elsewhere(marks => { marks.m1.note = "手机第三次改"; });
+  await app.click("exact-remove", "m1");
+  assert.equal(state.marks.m1.note, "手机第三次改");
+  assert.match(app.$("exact-status").textContent, /没有删除/);
+  await app.click("exact-edit", "m1");
+  await write("还想写");
+  elsewhere(marks => { delete marks.m1; });
+  await save();
+  assert.deepEqual([state.marks.m1.quote, state.marks.m1.note], ["两项**安排**", "还想写"]);
+});
+
+test("精确划线：没有保存的内容留着，关闭后再打开会补发，丢了回执不会重复", async () => {
+  const { app, state, open, select, painted, patches } = markedReader({ marks: {} });
+  await open();
+  state.error = 503;
+  await select("值得", 3);
+  await app.click("exact-mark");
+  assert.match(app.$("reader-marks-toggle").textContent, /划线 1 · 未保存/);
+  assert.deepEqual(state.marks, {});
+  await app.click("close");
+  assert.equal(app.$("dialog").open, false);
+  state.error = null;
+  state.lose = true;
+  await app.click("document", state.item.id);
+  assert.equal(Object.keys(state.marks).length, 1);
+  assert.match(app.$("reader-marks-toggle").textContent, /未保存/);
+  state.lose = false;
+  await app.click("exact-retry");
+  assert.equal(app.$("reader-marks-toggle").textContent, "划线 1");
+  assert.equal(Object.keys(state.marks).length, 1);
+  assert.equal(patches().at(-1).request, patches().at(-2).request);
+  assert.equal(painted(Object.keys(state.marks)[0]), "值得");
+});
+
+test("精确划线：原文改过的位置由本人确认，找不到的列为待核对，仍可改笔记", async () => {
+  const { app, state, open, write, save, painted, patches } = markedReader({ marks: {
+    m1: { ...phoneMark, state: "moved" }, gone: { section: "body", state: "changed", quote: "删掉的话", note: "旧笔记", updatedAt: 1 }
+  } });
+  await open();
+  assert.equal(app.$("reader-marks-toggle").textContent, "划线 2 · 待核对 2");
+  assert.equal(painted("m1"), "两项安排");
+  await app.click("exact-confirm", "m1");
+  assert.deepEqual(patches().at(-1).set.marksByID.m1, { section: "body", paragraph: 0, start: 9, end: 17, quote: "两项**安排**", note: "手机上写的" });
+  assert.equal(app.$("reader-marks-toggle").textContent, "划线 2 · 待核对 1");
+  await app.click("exact-edit", "gone");
+  await write("改过的旧笔记");
+  await save();
+  assert.deepEqual(patches().at(-1).set, { marksByID: { gone: { note: "改过的旧笔记" } } });
+  assert.match(app.$("reader-marks").textContent, /待核对：原文已经改动/);
+});
+
+test("精确划线：正文在别处更新后不用旧位置，没保存的文字可以复制", async () => {
+  const { app, state, open, select, painted } = markedReader();
+  await open();
+  state.item.rev = 5;
+  state.item.body = "新的正文。";
+  await select("值得", 3);
+  await app.click("exact-mark");
+  assert.equal(painted("m1"), "");
+  assert.match(app.$("exact-status").textContent, /重新打开/);
+  assert.equal(app.$("reader-marks").querySelector("[data-exact-kept]").value, "值得");
+  await app.click("reader-reload");
+  assert.match(app.$("reader-scroll").textContent, /新的正文/);
+  assert.equal(app.$("reader-marks").querySelector("[data-exact-kept]").value, "值得");
+});
+
+test("精确划线：失去权限时一起清除，旧服务不显示", async () => {
+  const { app, state, open, select } = markedReader();
+  await open();
+  state.denied = true;
+  await select("值得", 3);
+  await app.click("exact-mark");
+  assert.doesNotMatch(app.$("dialog").textContent, /值得|两项|手机上写的/);
+  const old = markedReader({ exactMarks: false });
+  await old.open();
+  assert.equal(old.app.$("reader-marks-toggle").hidden, true);
+  assert.equal(old.painted("m1"), "");
+});
+
+test("精确划线：另一台设备的改动在回到页面时出现，正在写的笔记不受影响", async () => {
+  const { app, state, open, write, painted } = markedReader();
+  await open();
+  state.marks.m2 = { ...phoneMark, paragraph: 3, start: 5, end: 9, quote: "值得留意", note: "" };
+  state.version++;
+  await app.fire(app.document, "visibilitychange");
+  assert.equal(painted("m2"), "值得留意");
+  await app.click("exact-edit", "m1");
+  await write("写到一半");
+  delete state.marks.m2;
+  state.version++;
+  await app.fire(app.document, "visibilitychange");
+  assert.equal(app.$("exact-note").value, "写到一半");
+  assert.equal(painted("m2"), "值得留意");
+});
+
+test("精确划线：没发出的笔记接着改，仍是同一条", async () => {
+  const { app, state, open, write, save } = markedReader();
+  await open();
+  state.error = 503;
+  for (const words of ["第一稿", "第二稿"]) {
+    await app.click("exact-edit", "m1");
+    await write(words);
+    await save();
+  }
+  state.error = null;
+  await app.click("exact-retry");
+  assert.deepEqual(Object.entries(state.marks).map(([id, mark]) => [id, mark.note]), [["m1", "第二稿"]]);
+  assert.doesNotMatch(app.$("exact-status").textContent, /另一台设备/);
+});
+
+test("精确划线：存储空间满时说明原因，写的字留着", async () => {
+  const { app, state, open, write, save } = markedReader();
+  await open();
+  state.error = 413;
+  state.reason = "storage_limit";
+  await app.click("exact-edit", "m1");
+  await write("写不下了");
+  await save();
+  assert.match(app.$("exact-status").textContent, /存储空间已满/);
+  assert.match(app.$("reader-marks").querySelector("[data-exact-kept]").value, /写不下了/);
+});
+
+test("精确划线：打开末尾有空行的笔记不算改动", async () => {
+  const { app, open, save, patches } = markedReader({ marks: { m1: { ...phoneMark, note: "手机上写的\n" } } });
+  await open();
+  await app.click("exact-edit", "m1");
+  assert.equal(app.$("reader-marks-toggle").textContent, "划线 1");
+  await save();
+  assert.equal(patches().length, 0);
+});
+
+test("精确划线：选区停在下一段开头时，不划下一段", async () => {
+  const { app, state, open, select } = markedReader({ marks: {} });
+  await open();
+  await select("值得", 3);
+  const box = app.$("reader-p-2").querySelector(".reader-text");
+  const range = { startContainer: box, startOffset: 0, endContainer: app.$("reader-p-3"), endOffset: 0 };
+  app.document.getSelection = () => ({ isCollapsed: false, rangeCount: 1, removeAllRanges() {}, getRangeAt: () => range });
+  await app.fire(app.document, "selectionchange");
+  await app.flushTimers();
+  await app.click("exact-mark");
+  assert.deepEqual(Object.values(state.marks).map(mark => mark.paragraph), [2]);
+});
+
+test("精确划线：一段里划了很多条以后，还能继续划", () => {
+  const part = { addEventListener() {} }, context = vm.createContext({ document: part });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "exact-marks.js"), "utf8"), context);
+  const line = "这里有**重点**和[链接](https://example.com/a/long/address)。", shown = "这里有重点和链接。".length;
+  const map = context.createExactMarks({ $: () => part, button: () => "" })
+    .sourceMap(line.repeat(120), text => text.replace(/\*\*|\]\([^)]*\)|\[/g, ""));
+  const missed = Array.from({ length: 120 }, (_, i) => i).filter(i => !map.toSource(i * shown + 1, i * shown + 6));
+  assert.deepEqual(missed, []);
 });
 
 test("Cloud 所有者看到用量和昵称，能更改上限、判定昵称归属，Team 没有这些操作", async () => {

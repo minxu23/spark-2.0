@@ -62,52 +62,12 @@ extension ReaderPage {
 
     // MARK: Joining both sides
 
-    /// The texts of one paragraph with the way into its Markdown.
-    private struct Paragraphs {
-        let texts: [ReadingSection: [String]]
-        let passages: [ReadingSection: [Int: [Passage]]]
-        private var maps = [ReadingSection: [Int: SourceMap?]]()
-
-        init(_ texts: [ReadingSection: [String]], _ blocks: [ReadingSection: [ArticleBlock]]) {
-            self.texts = texts
-            passages = blocks.mapValues { Dictionary(grouping: Passage.all(in: $0), by: \.paragraph) }
-        }
-
-        mutating func map(_ section: ReadingSection, _ paragraph: Int) -> (map: SourceMap, passages: [Passage])? {
-            guard let passages = passages[section]?[paragraph] else { return nil }
-            if let known = maps[section]?[paragraph] { return known.map { ($0, passages) } }
-            let map = texts[section].flatMap { $0.indices.contains(paragraph) ? SourceMap(paragraph: $0[paragraph], texts: passages.map(\.source)) : nil }
-            maps[section, default: [:]][paragraph] = .some(map)
-            return map.map { ($0, passages) }
-        }
-    }
-
-    private nonisolated static func shown(_ marks: [String: ExactMark], _ texts: [ReadingSection: [String]],
-                                          _ blocks: [ReadingSection: [ArticleBlock]]) -> [String: Spot] {
-        var paragraphs = Paragraphs(texts, blocks), result = [String: Spot]()
-        for (name, mark) in marks {
-            guard let range = mark.range, let number = mark.paragraph, let (map, passages) = paragraphs.map(mark.section, number) else { continue }
-            let spots = map.shown(range).compactMap { leaf, range -> Spot? in
-                guard passages.indices.contains(leaf) else { return nil }
-                let words = Array(ArticleText.plain(passages[leaf].source).unicodeScalars)
-                guard range.upperBound <= words.count else { return nil }
-                var text = String.UnicodeScalarView()
-                text.append(contentsOf: words[range])
-                return Spot(path: passages[leaf].path, range: range, quote: String(text), leaf: leaf)
-            }
-            guard var first = spots.first else { continue }
-            first.more = Array(spots.dropFirst())
-            result[name] = first
-        }
-        return result
-    }
-
     /// Takes over what the service has. False when the text changed meanwhile.
     func join(_ state: PersonalState) async -> Bool {
         guard let connection, let document, let store else { return false }
         let erasures = store.erasures, takesMarks = connection.info.continuity?.supportsExactMarks == true
         let marks = takesMarks ? state.fields.marksByID ?? [:] : [:], (texts, blocks) = (paragraphs, blocks)
-        let found = await marks.isEmpty ? [:] : Task.detached { Self.shown(marks, texts, blocks) }.value
+        let found = await marks.isEmpty ? [:] : Task.detached { MarkPlaces(texts, blocks).shown(marks) }.value
         guard !connection.ended, self.document?.rev == document.rev else { return false }
         let own = keepsWords(document, connection), listed = connection.listed(item)
         guard store.erasures == erasures else { return false }
@@ -244,17 +204,12 @@ extension ReaderPage {
 
     private nonisolated static func sources(_ highlights: [Highlight], _ spots: [UUID: Spot], _ texts: [ReadingSection: [String]],
                                             _ blocks: [ReadingSection: [ArticleBlock]]) -> [UUID: WritingClient.Patch.Mark] {
-        var paragraphs = Paragraphs(texts, blocks), result = [UUID: WritingClient.Patch.Mark]()
+        let places = MarkPlaces(texts, blocks)
+        var maps = MarkPlaces.Maps(), result = [UUID: WritingClient.Patch.Mark]()
         for highlight in highlights {
             guard let spot = spots[highlight.id],
-                  let number = paragraphs.passages[highlight.section]?.first(where: { $0.value.contains { $0.path == spot.path } })?.key,
-                  let (map, passages) = paragraphs.map(highlight.section, number) else { continue }
-            let ranges = spot.all.compactMap { part in
-                passages.firstIndex { $0.path == part.path }.flatMap { map.source(leaf: $0, part.range)?.range }
-            }
-            guard ranges.count == spot.all.count, let low = ranges.map(\.lowerBound).min(), let high = ranges.map(\.upperBound).max(),
-                  let quote = map.quote(low..<high) else { continue }
-            result[highlight.id] = .init(section: highlight.section, paragraph: number, range: low..<high, quote: quote, note: highlight.note)
+                  let found = places.source(highlight.section, spot.all.map { ($0.path, $0.range) }, &maps) else { continue }
+            result[highlight.id] = .init(section: highlight.section, paragraph: found.paragraph, range: found.range, quote: found.quote, note: highlight.note)
         }
         return result
     }

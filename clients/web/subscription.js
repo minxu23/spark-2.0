@@ -29,6 +29,7 @@ const option = (value, name) => `<option value="${esc(value)}">${esc(name)}</opt
 let capabilities = null;
 let research = null;
 let access = null;
+let exact = null;
 const readingViews = new Set(["today", "shelf", "review"]);
 const workbenchViews = new Map([["inbox", "待处理"], ["overview", "工作概览"], ["sources", "管理来源"],
   ["jobs", "任务中心"], ["results", "成果"], ["research", "研究项目"], ["members", "成员管理"]]);
@@ -1265,6 +1266,7 @@ function clearReadingViews() {
   documentAccess = { generation: 0, unavailable: new Map() };
   readingDrafts.clear();
   personalDrafts.clear();
+  exact.forget();
   $("shelf-query").value = "";
   if (!reading) return;
   stopReading();
@@ -1418,7 +1420,8 @@ async function loadPersonal(reader, message = "") {
   reader.personal = state;
   renderPersonal(reader);
   try {
-    const { version, fields } = await post("personal_get", { target });
+    const reply = await post("personal_get", { target });
+    const { version, fields } = reply;
     if (!await checkPersonalIdentity(reader, state)) return;
     if (!Number.isSafeInteger(version) || version < 0 || !fields || typeof fields !== "object" || Array.isArray(fields) ||
         Object.keys(personalFlags).some(key => Object.hasOwn(fields, key) && typeof fields[key] !== "boolean") ||
@@ -1427,6 +1430,7 @@ async function loadPersonal(reader, message = "") {
       throw new APIError(502, "个人状态格式不匹配");
     }
     const values = Object.fromEntries(Object.keys(personalFlags).map(key => [key, fields[key] === true]));
+    exact.adopt(reader, reply);
     state.version = version;
     state.fields = { ...values, tags: fields.tags ?? [], remark: fields.remark ?? "" };
     restorePersonal(reader, state);
@@ -1445,6 +1449,9 @@ async function loadPersonal(reader, message = "") {
 async function savePersonal(reader) {
   const state = reader?.personal;
   if (!state?.draft || state.busy || reader.returning || !personalScope(reader, state)) return false;
+  // Both count on the same version.
+  await exact.idle(reader);
+  if (state.busy || reader.returning || !personalScope(reader, state)) return false;
   updatePersonalDraft(reader, state);
   const { values, set, remove, dirty } = personalChanges(state);
   if (!validTags(values.tags) || [...values.remark].length > 4000) {
@@ -1464,6 +1471,7 @@ async function savePersonal(reader) {
     const { version } = await post("personal_patch", { ...payload, request: state.pending.request });
     if (!await checkPersonalIdentity(reader, state)) return false;
     if (!Number.isSafeInteger(version) || version <= payload.baseVersion) throw new APIError(502, "个人状态保存回执格式不匹配");
+    exact.advance(reader, payload.baseVersion, version);
     state.version = version;
     state.fields = values;
     state.draft.tags = values.tags.join("\n");
@@ -1505,7 +1513,7 @@ async function loadReader(reader) {
   reader.returning = false;
   // The document may have changed. What was prepared for the last version must not stand in for the new one.
   releasePictures(reader);
-  reader.pictures = reader.outlines = reader.shown = null;
+  reader.pictures = reader.outlines = reader.shown = reader.exactMaps = reader.exactDrawn = null;
   readerMessage("正在打开资料…");
   try {
     const { kind, id } = reader;
@@ -1611,11 +1619,15 @@ const readerView = globalThis.createReaderText();
 const layout = readerView.load();
 readerView.apply(layout, document.documentElement.style);
 
+function outlineOf(reader, section) {
+  reader.outlines ??= {};
+  return reader.outlines[section] ??= { ...readerView.survey(reader.sections[section]), indented: passages(reader.data[section]) };
+}
+
 function readerHTML(reader, index) {
   const { section, sections } = reader;
-  reader.outlines ??= {};
   reader.shown ??= {};
-  const outline = reader.outlines[section] ??= { ...readerView.survey(sections[section]), indented: passages(reader.data[section]) };
+  const outline = outlineOf(reader, section);
   const shown = reader.shown[section] ??= [];
   return shown[index] ??= readerView.html(sections[section], index, outline, reader.pictures);
 }
@@ -1722,7 +1734,8 @@ function showPanels(reader) {
   const available = Boolean(reader.personal);
   if (!available && reader.panel === "personal") reader.panel = null;
   if (!access.shares(reader) && reader.panel === "share") reader.panel = null;
-  for (const [name, id] of [["layout", "reader-layout"], ["personal", "reader-personal"], ["share", "reader-share"]]) {
+  if (!exact.available(reader) && reader.panel === "marks") reader.panel = null;
+  for (const [name, id] of [["marks", "reader-marks"], ["layout", "reader-layout"], ["personal", "reader-personal"], ["share", "reader-share"]]) {
     const control = $(`${id}-toggle`);
     if (!control) return;
     $(id).hidden = reader.panel !== name;
@@ -1763,6 +1776,7 @@ async function loadReaderPictures(reader) {
         paragraph.querySelector(".reader-text").innerHTML = readerHTML(reader, Number(paragraph.dataset.paragraph));
       }
     }
+    exact.redraw(reader);
     showLanguage(reader);
   });
 }
@@ -1785,6 +1799,7 @@ function renderReader(reader, focusAction) {
     return `<div class="reader-paragraph" id="reader-p-${index}" data-paragraph="${index}">
       <div class="reader-text${mark ? " underlined" : ""}">${readerHTML(reader, index)}</div>
       ${mark?.note && !editingHere ? `<p class="reader-note">${esc(mark.note)}</p>` : ""}
+      <div data-exact-notes></div>
       <div class="public-beside" data-beside="${index}"></div>
       <details class="paragraph-menu" name="paragraph-actions"${editingHere || draft || focusAction?.[1] === index ? " open" : ""}>
       <summary aria-label="第 ${index + 1} 段操作" title="划线、批注或设为进度">···</summary>
@@ -1809,17 +1824,20 @@ function renderReader(reader, focusAction) {
         `<button type="button" data-action="reader-language" data-value="${value}">${name}</button>`).join("")}</div>
       <p id="reader-progress" class="muted"></p>
       <div class="actions reader-more">${original}
+        <button type="button" id="reader-marks-toggle" data-action="reader-panel" data-value="marks" aria-controls="reader-marks" hidden></button>
         <button type="button" id="reader-personal-toggle" data-action="reader-panel" data-value="personal" aria-controls="reader-personal" hidden></button>
         <button type="button" id="reader-share-toggle" data-action="reader-panel" data-value="share" aria-controls="reader-share" hidden>共享</button>
         <button type="button" id="reader-layout-toggle" data-action="reader-panel" data-value="layout" aria-controls="reader-layout">版式</button></div></div>
     ${layoutPanel()}
+    <section id="reader-marks" class="reader-panel" aria-label="划线与笔记" hidden></section>
     <section id="reader-personal" class="reader-panel" aria-label="个人状态" hidden></section>
     <section id="reader-share" class="reader-panel" aria-label="共享" hidden></section>
     <div id="reader-public"></div>
     ${reader.draft.copies.length ? draftCopies(reader) : ""}
     <div id="reader-scroll" tabindex="0" role="region" aria-label="${sectionName(kind, section)}">
       ${content || '<p class="empty muted">暂无可阅读内容。</p>'}
-    </div></div>`, button("返回列表", "close"));
+    </div>${exact.bar}</div>`, button("返回列表", "close"));
+  exact.render(reader);
   renderPersonal(reader);
   access.renderShare(reader);
   showLayout();
@@ -1855,6 +1873,7 @@ function updateReaderProgress(reader) {
 function trackReadingScroll(reader, pane) {
   if (reading !== reader || reader.returning || pane !== $("reader-scroll") || pane.scrollTop === reader.scrollTop) return;
   reader.scrollTop = pane.scrollTop;
+  exact.hideBar();
   const top = pane.getBoundingClientRect().top;
   const visible = [...pane.querySelectorAll("[data-paragraph]")].find(block => !outOfSight(block) && block.getBoundingClientRect().bottom > top + 1);
   if (visible) setReadingPosition(reader, Number(visible.dataset.paragraph));
@@ -3485,7 +3504,7 @@ access = globalThis.createAccess({
   rerender: render, unsaved: () => hasUnsaved(), isToken: value => value === token,
   current: reader => reading === reader && Boolean(reader.data) && $("dialog").open,
   settled: reader => reader.editing === null && !draftEntries(reader).length && !reader.draft.pending &&
-    !reader.draft.edits.size && !personalDrafts.has(reader.key),
+    !reader.draft.edits.size && !personalDrafts.has(reader.key) && exact.resting(reader),
   reading: () => reading, lost: () => disconnect("会话已失效，请重新连接。", true),
   hold: holdReader, reopen: reopenShared, reconnect: connect,
   // Only the token stays. Everything read or written on this page is cleared.
@@ -3495,6 +3514,36 @@ access = globalThis.createAccess({
     token = held;
     $("disconnect").hidden = false;
     access.suspend(state);
+  }
+});
+
+exact = globalThis.createExactMarks({
+  $, esc, button, notify, post, fail: (status, message) => new APIError(status, message),
+  available: () => hasContinuity("exactMarks"), reading: () => reading,
+  verified: async () => {
+    const current = session, caps = await post("capabilities");
+    return current === session && adoptCapabilities(caps);
+  },
+  lost: (entry, error) => {
+    if (error.status === 401) disconnect("会话已失效，请重新连接。", true);
+    else discardUnavailableReading(entry.kind, new Set([entry.id]));
+  },
+  // The paragraph as it is shown, and as the service counts its characters.
+  paragraph: (reader, section, index) => {
+    const whole = passages(reader.data[section]), outline = outlineOf(reader, section);
+    return { whole: whole[index], source: readerView.written(reader.sections[section], index, outline),
+      show: source => readerView.text(source, index, outline, reader.pictures) };
+  },
+  plain: quote => readerView.text(quote, 0, readerView.survey([quote])).trim(),
+  advance: (entry, from, to) => { if (reading?.key === entry.key && reading.personal?.version === from) reading.personal.version = to; },
+  hidden: outOfSight, keepPlace, language: showLanguage,
+  restore: (reader, index, box) => { box.innerHTML = readerHTML(reader, index); },
+  go: (reader, section, paragraph) => {
+    reader.editing = null;
+    reader.section = section;
+    setReadingPosition(reader, paragraph);
+    renderReader(reader);
+    saveReading(reader);
   }
 });
 
@@ -3648,9 +3697,9 @@ $("issued-enter").addEventListener("click", () => {
   connect();
 });
 
-const hasUnsaved = () => composer !== null || research?.dirty() || reviewDirty() || personalDrafts.size > 0 || readingDrafts.size > 0;
+const hasUnsaved = () => composer !== null || research?.dirty() || reviewDirty() || personalDrafts.size > 0 || readingDrafts.size > 0 || exact.unsaved();
 function leaveSession() {
-  if (hasUnsaved() && !window.confirm("有未保存的批注、个人状态、复盘草稿或未发布的内容，断开后会清空。仍要断开？")) return;
+  if (hasUnsaved() && !window.confirm("有未保存的划线、批注、个人状态、复盘草稿或未发布的内容，断开后会清空。仍要断开？")) return;
   disconnect();
 }
 $("disconnect").addEventListener("click", leaveSession);
@@ -3669,6 +3718,7 @@ function discardUnavailableReading(kind, ids) {
   for (const id of ids) {
     readingDrafts.delete(readingKey(kind, id));
     personalDrafts.delete(readingKey(kind, id));
+    exact.forget(readingKey(kind, id));
   }
   if (reading?.kind === kind && ids.has(reading.id)) {
     const { id, key, opener } = reading;
@@ -3756,8 +3806,25 @@ async function verifyAccess() {
   }
 }
 setInterval(verifyAccess, 5000);
+
+// Marks and states of another device appear while the article stays open.
+async function refreshMarks() {
+  const reader = reading, state = reader?.personal;
+  if (document.hidden || busy || !state?.draft || state.busy || reader.returning || !hasContinuity("exactMarks") ||
+      !personalScope(reader, state) || !exact.resting(reader)) return;
+  try {
+    const reply = await post("personal_get", { target: { kind: reader.kind, id: reader.id } });
+    if (!personalScope(reader, state) || state.busy || !exact.resting(reader) || reply?.version === exact.version(reader)) return;
+    // The form keeps what stands in it. Saving it compares both sides.
+    if (reader.panel === "personal" || personalDrafts.has(reader.key)) exact.adopt(reader, reply);
+    else await loadPersonal(reader);
+  } catch { /* The next check of the access reports a lost connection or right. */ }
+}
+setInterval(refreshMarks, 30000);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && reviewAlive()) verifyAccess();
+  if (document.hidden || !reviewAlive()) return;
+  verifyAccess();
+  refreshMarks();
 });
 window.addEventListener("pagehide", () => disconnect());
 $("theme").addEventListener("change", event => { document.documentElement.dataset.theme = event.target.value; });
@@ -3883,6 +3950,7 @@ $("dialog").addEventListener("close", () => {
   if ($("dialog").open) return;
   const reader = reading;
   stopReading();
+  if (reader) exact.closed(reader);
   research?.closed();
   activeJob = null;
   pendingBatch = pendingSchedule = null;
@@ -3973,7 +4041,7 @@ document.addEventListener("click", event => {
   const { action, value } = control.dataset;
   const item = getItem(value);
   const source = getSource(value);
-  if (publicAction(action, value) || access.act(action, value) || research?.act(action, value)) return;
+  if (publicAction(action, value) || access.act(action, value) || exact.act(action, value) || research?.act(action, value)) return;
   switch (action) {
     case "profile-disconnect": leaveSession(); return;
     case "profile-refresh":
