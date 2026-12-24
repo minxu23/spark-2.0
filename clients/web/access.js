@@ -614,5 +614,5 @@ globalThis.createAccess = host => {
     $("credentials").hidden = false;
   }
 
-  return { manages, enter, leave, renderMembers, shares, openShare, renderShare, share, renderModel, renderRelays, renderAccount, suspend, act, reset };
+  return { secret: () => issued !== null || relayKey !== "", manages, enter, leave, renderMembers, shares, openShare, renderShare, share, renderModel, renderRelays, renderAccount, suspend, act, reset };
 };
