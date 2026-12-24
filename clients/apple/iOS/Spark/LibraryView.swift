@@ -160,7 +160,6 @@ struct ShelfListing: View {
     @ViewBuilder var body: some View {
         if list.onlyToday {
             rows
-                .sheet(isPresented: $adding) { AddView(connection: connection) }
                 .navigationTitle("今天")
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -183,6 +182,8 @@ struct ShelfListing: View {
         }
     }
 
+    private var isNotes: Bool { !list.onlyToday && list.query.isEmpty && list.filter.category == "随手记" }
+
     private var rows: some View {
         List(selection: $selection) {
             if list.onlyToday { ExpiryNote(); SyncQuestion(connection: connection); LibrarySyncQuestion() }
@@ -197,6 +198,7 @@ struct ShelfListing: View {
                     if list.onlyToday { CategoryChips(connection: connection, list: list).plainRow() }
                     else { ShelfChoices(connection: connection, list: list).plainRow() }
                 }
+                if isNotes { Button("写一条") { adding = true }.buttonStyle(RoomyButton()).fontWeight(.medium).plainRow() }
                 if let problem = list.problem {
                     Note(text: problem, action: ("重试", { Task { await retry() } })).plainRow()
                 } else if list.onlyToday, let problem = connection.facets.problem ?? connection.reading.problem {
@@ -241,6 +243,7 @@ struct ShelfListing: View {
                 }
             }
         }
+        .sheet(isPresented: $adding) { AddView(connection: connection, writes: isNotes) }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         // The keyboard has round corners, so the page colour reaches behind it.

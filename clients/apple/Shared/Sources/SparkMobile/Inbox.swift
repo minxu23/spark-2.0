@@ -48,6 +48,8 @@ public struct InboxItem: Codable, Sendable, Equatable, Identifiable {
     public internal(set) var submission: Submission?
     /// It was stored while no service was there, and the share sheet said that it goes into the library of this phone.
     var goesToLibrary: Bool?
+    /// The person wants to find it under 「稍后再读」. Nil in the files of earlier versions.
+    public var later: Bool?
 
     public enum Place: Sendable { case waiting, here, sent }
 
@@ -174,7 +176,7 @@ public struct InboxFolder: Sendable {
 
     /// Writes everything beside the inbox and moves it in at the end, so an item is there completely or not at all.
     public func add(title: String, address: String? = nil, text: String = "", remark: String = "",
-                    files: [(name: String, data: Data)] = [], staysHere: Bool = false) throws -> InboxItem {
+                    files: [(name: String, data: Data)] = [], staysHere: Bool = false, later: Bool = false) throws -> InboxItem {
         guard files.count <= Self.maxFiles else { throw Problem.tooMany }
         guard files.reduce(0, { $0 + $1.data.count }) <= Self.maxBytes else { throw Problem.tooLarge }
         guard address != nil || SparkText.hasVisibleText(text) || !files.isEmpty else { throw Problem.empty }
@@ -182,7 +184,7 @@ public struct InboxFolder: Sendable {
         var item = InboxItem(title: title, address: address, text: text, remark: remark, files: zip(names, files).map {
             .init(name: $0, size: $1.data.count, digest: SparkTransport.fingerprint($1.data))
         }, staysHere: staysHere)
-        item.goesToLibrary = goesToLibrary
+        (item.goesToLibrary, item.later) = (goesToLibrary, later ? true : nil)
         let making = root.appending(path: "." + item.id.uuidString)
         do {
             try FileManager.default.createDirectory(at: making, withIntermediateDirectories: true)
@@ -392,6 +394,9 @@ public struct InboxFolder: Sendable {
             (item.text, item.remark) = ("", "")
             if case .document(let id, let title, _, let category, let source) = submission.content {
                 item.submission = .init(identity: submission.identity, place: submission.place, request: submission.request, content: .document(id: id, title: title, body: "", category: category, source: source), state: .sent, at: Date())
+            }
+            if item.later == true, case .document(let id, let title, _, _, _) = submission.content {
+                connection.set(.later, true, of: ShelfItem(kind: .doc, id: id, title: title, rev: 1, updated: Int(Date().timeIntervalSince1970)))
             }
             // Without this note the item would be asked again, which changes nothing on the service.
             if save(item) { folder.dropFiles(of: item) }

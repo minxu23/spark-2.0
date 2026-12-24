@@ -72,7 +72,13 @@ extension MobileSession {
             }
             files.append(data)
         }
-        do { try await library.collect(item, files: files) } catch {
+        do {
+            let new = try await library.collect(item, files: files)
+            if item.later == true {
+                openLibrary()
+                local?.set(.later, true, of: ShelfItem(kind: .doc, id: new, title: item.title, rev: 1, updated: Int(item.created.timeIntervalSince1970)))
+            }
+        } catch {
             inbox.report(Self.message(error))
             return false
         }

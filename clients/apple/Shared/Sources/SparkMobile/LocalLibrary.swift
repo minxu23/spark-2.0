@@ -230,16 +230,16 @@ public actor LocalLibrary {
 
     /// Takes in something that was collected on this phone. The same item again is there already.
     /// One that was changed after it came here, such as when Spark was ended before it left the inbox, becomes another article.
-    func collect(_ item: InboxItem, files: [Data]) throws {
+    @discardableResult func collect(_ item: InboxItem, files: [Data]) throws -> String {
         try load()
         var id = item.id.uuidString.lowercased()
         let words = Self.digest(item.title, item.body)
         if let known = entries[id] {
             // An entry of an earlier version does not say what it was made of.
-            if let collected = known.collected { if collected == words { return } } else if known.title == String(item.title.prefix(300)), (try? text(known)) == item.body { return }
+            if let collected = known.collected { if collected == words { return id } } else if known.title == String(item.title.prefix(300)), (try? text(known)) == item.body { return id }
             // The same name every time, because the item may come again.
             id = Self.name(of: id + words)
-            if entries[id] != nil { return }
+            if entries[id] != nil { return id }
         }
         let page = item.address.flatMap { item.text.isEmpty && item.video == nil ? $0 : nil }
         let body = item.body
@@ -248,6 +248,7 @@ public actor LocalLibrary {
                           summary: Self.excerpt(body), files: item.files.map { .init(name: $0.name, digest: $0.digest, size: $0.size) },
                           page: page.map { .waiting($0) }, link: item.address, collected: words)
         try create(entry, body: body, files: files)
+        return id
     }
 
     /// Takes in what a subscription brought. Nil when it is there already.

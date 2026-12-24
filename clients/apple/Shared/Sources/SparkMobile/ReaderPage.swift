@@ -414,6 +414,29 @@ import SparkCore
         }
     }
 
+    /// In the order of the text. What was not found again comes last.
+    public var highlightsInOrder: [Highlight] {
+        func order(_ highlight: Highlight) -> [Int] {
+            guard let spot = spots[highlight.id] else { return [2] }
+            return [highlight.section == .summary ? 0 : 1] + spot.path + [spot.range.lowerBound]
+        }
+        return record.highlights.sorted { order($0).lexicographicallyPrecedes(order($1)) }
+    }
+
+    /// All notes of this article as Markdown, to copy or to give to another app. Empty when there are none.
+    public var notesText: String {
+        var parts = [String]()
+        func add(_ quote: String?, _ note: String) {
+            if let quote { parts.append("> " + quote.replacing("\n", with: "\n> ")) }
+            if !note.isEmpty { parts.append(note) }
+        }
+        if !record.reflection.isEmpty { parts.append(record.reflection) }
+        for highlight in highlightsInOrder { add(spots[highlight.id]?.quote ?? highlight.quote, highlight.note) }
+        for mark in document?.marks ?? [] { add(quote(of: mark), mark.note) }
+        guard !parts.isEmpty else { return "" }
+        return (["# " + (document?.title ?? item.title)] + parts + (original.map { ["原网页：\($0.absoluteString)"] } ?? [])).joined(separator: "\n\n") + "\n"
+    }
+
     /// Marks a range of the characters on the screen. The same range again gives the highlight that is there.
     @discardableResult public func highlight(_ range: Range<Int>, at path: [Int]) -> UUID? {
         if let same = highlights(at: path).first(where: { $0.range == range }) { return same.highlight.id }
