@@ -44,13 +44,18 @@ public struct EpisodeTerms: Codable, Sendable, Equatable {
     public let modelCost: Int
     public let audioUploadBytes: Int
     public let result: String
+    public let payer, model: String?
 
-    public init(paidModel: Bool, modelCost: Int, audioUploadBytes: Int, result: String) {
+    public init(paidModel: Bool, modelCost: Int, audioUploadBytes: Int, result: String, payer: String? = nil, model: String? = nil) {
+        (self.payer, self.model) = (payer, model)
         self.paidModel = paidModel
         self.modelCost = modelCost
         self.audioUploadBytes = audioUploadBytes
         self.result = result
     }
+
+    /// The model that the person chose and pays for directly.
+    public var ownModel: String? { paidModel && payer == "member" && model?.isEmpty == false ? model : nil }
 
     public var isLocalFreePrivate: Bool {
         !paidModel && modelCost == 0 && audioUploadBytes == 0 && result == "private"

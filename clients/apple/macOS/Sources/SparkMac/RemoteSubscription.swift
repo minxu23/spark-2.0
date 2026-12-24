@@ -22,6 +22,12 @@ struct RemoteSubscription: Decodable, Sendable {
   }
   struct Item: Decodable, Identifiable, Sendable {
     let id, source, title, url, published, video, state, job, document: String
+    /// Only a service that can fetch from ordinary podcasts sends these.
+    var audio: Bool? = nil
+    var captions: Bool? = nil
+    var mayListen: Bool { !video.isEmpty || audio == true }
+    /// Without permission to listen, a podcast that publishes no transcript gives the text of its page.
+    func isEpisode(listening: Bool) -> Bool { !video.isEmpty || captions == true || (audio == true && listening) }
     var actionable: Bool { ["failed", "new", "backlog", "unknown"].contains(state) }
   }
   let sources: [Source]
@@ -71,11 +77,15 @@ struct RemoteSubscription: Decodable, Sendable {
     let paidModel: Bool?
     let modelCost, audioUploadBytes: Int?
     let result: String?
+    var payer: String? = nil
+
+    /// The model that the member chose and pays for directly.
+    var ownModel: String? { paidModel == true && payer == "member" && !model.isEmpty ? model : nil }
 
     func permits(videos: Int) -> Bool {
       if videos == 0 { return (expectedCalls ?? 0) == 0 }
       return expectedCalls == videos && remaining >= Double(videos) && remaining.rounded() == remaining
-        && paidModel == false && modelCost == 0 && audioUploadBytes == 0 && result == "private"
+        && (paidModel == false || ownModel != nil) && modelCost == 0 && audioUploadBytes == 0 && result == "private"
     }
     let remaining: Double
     let allowAudio: Bool
@@ -310,14 +320,14 @@ final class RemoteSubscriptionModel {
   func plan(_ link: ServiceLink, box: Box) async throws {
     let selected = choices.ids(.select)
     let audio =
-      choices.audio && box.items.contains { !$0.video.isEmpty && choices.actions[$0.id] == .select }
+      choices.audio && box.items.contains { $0.mayListen && choices.actions[$0.id] == .select }
     let value: Box.Preview = try await link.api.call(
       "subscription_plan",
       [
         "version": box.version, "selected": selected, "ignore": choices.ids(.ignore),
-        "restore": choices.ids(.restore), "allowAudio": audio,
+        "restore": choices.ids(.restore), "allowAudio": audio, "podcasts": true,
       ])
-    let videos = box.items.filter { !$0.video.isEmpty && choices.actions[$0.id] == .select }.count
+    let videos = box.items.filter { $0.isEpisode(listening: audio) && choices.actions[$0.id] == .select }.count
     guard value.permits(videos: videos), videos <= (episodeQuota ?? 0),
       value.service == box.service, value.allowAudio == audio, value.count == selected.count,
       !value.plan.isEmpty

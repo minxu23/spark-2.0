@@ -36,6 +36,22 @@ struct SinglePreviewCostTests {
         }
     }
 
+    @Test func acceptsOnlyTheModelThatTheMemberPaysFor() {
+        var fields = payload
+        fields["paidModel"] = true
+        fields["model"] = "some/model"
+        #expect(!allowed(fields))
+        fields["payer"] = "service"
+        #expect(!allowed(fields))
+        fields["payer"] = "member"
+        #expect(allowed(fields))
+        fields["model"] = ""
+        #expect(!allowed(fields))
+        fields["model"] = "some/model"
+        fields["modelCost"] = 1
+        #expect(!allowed(fields))
+    }
+
     @Test func requiresMatchingCaptionPolicy() {
         var fields = payload
         fields["policy"] = "captions_then_confirmed_absence"
