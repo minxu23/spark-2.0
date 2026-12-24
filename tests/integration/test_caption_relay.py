@@ -21,6 +21,10 @@ PROJECT = Path(__file__).resolve().parents[2]
 
 
 class Relay(test_cloud_episodes.Server):
+    def setUp(self):
+        super().setUp()
+        self.space.turned_away = time.time()
+
     def add(self, token=OWNER):
         return self.call(token, "relay_add", label="Mac mini")["key"]
 
@@ -65,6 +69,40 @@ class Relay(test_cloud_episodes.Server):
         # YouTube has refused the server, so only the relay can help, whenever it comes back.
         self.assertEqual((self.status(key)["state"], self.status(key)["execution"]["waitReason"]), ("queued", "relay_offline"))
         self.assertTrue(self.call(relay, "relay_claim")["id"])
+
+    def test_the_server_goes_first_until_youtube_refuses_it(self):
+        self.space.turned_away = 0
+        relay = self.add()
+        self.call(relay, "relay_claim")
+        first = self.submit(self.alice)
+        self.work(Worker(collect=collected()))
+        self.assertEqual((self.status(first)["state"], self.call(relay, "relay_claim")), ("done", {}))
+        self.submit(self.alice, video="bbbbbbbbbbb", request="2")
+        worker = Worker(collect=dict(error="youtube_access", refused=True))
+        self.work(worker)
+        self.submit(self.alice, video="ccccccccccc", request="3")
+        self.work(worker)
+        self.assertEqual(len(worker.seen), 1)
+        self.assertEqual(sorted(self.call(relay, "relay_claim")["video"] for _ in range(2)), ["bbbbbbbbbbb", "ccccccccccc"])
+        self.later(3660)
+        self.call(relay, "relay_check")
+        self.submit(self.alice, video="ddddddddddd", request="4")
+        self.work(worker)
+        self.assertEqual(worker.seen[-1]["video"], "ddddddddddd")
+
+    def test_the_server_tries_again_when_the_relay_is_refused_too(self):
+        relay = self.add()
+        self.call(relay, "relay_claim")
+        key = self.submit(self.alice)
+        worker = Worker(collect=collected())
+        self.work(worker)
+        self.bring(relay, self.call(relay, "relay_claim")["id"], error="youtube_access", refused=True)
+        self.work(worker)
+        self.assertEqual((worker.seen, self.status(key)["state"]), ([], "queued"))
+        self.later(3660)
+        self.call(relay, "relay_check")
+        self.work(worker)
+        self.assertEqual(self.status(key)["state"], "done")
 
     def test_a_relay_that_disappears_gives_the_task_back(self):
         relay = self.add()

@@ -471,7 +471,7 @@ struct LibraryTools:View {
 
 extension Workspace {
     var showsEmptyLibrary: Bool {
-        isLocal && articles.isEmpty && route.space == .library && route.articleID == nil &&
+        isLocal && articles.isEmpty && route.space == .library && route.articleID == nil && route.project == nil &&
             libraryScope == "全部" && shelfQuery.isEmpty && place == "全部" && ownership == "全部"
     }
 }

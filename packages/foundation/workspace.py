@@ -105,6 +105,8 @@ class Workspace:
         self.enabled = enabled
         # The worker of a Linux server asks the model of each member. The Mac's worker uses a local one for everybody.
         self.own_models, self.listening, self.worker, self.progress, self.served = False, True, None, {}, {}
+        # When YouTube last refused this server.
+        self.turned_away = 0
         require(mode in ("local","team", "cloud") and quota > 0)
         self.path, self.mode, self.quota = path, mode, quota
         self.turns, self.callers = Turns(), {}

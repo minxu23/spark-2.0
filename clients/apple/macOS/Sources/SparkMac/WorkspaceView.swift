@@ -185,6 +185,7 @@ struct WorkspaceView: View {
         .task(id: [workspace.local?.generation] + workspace.services.map(\.connectionSession)) { await workspace.research.load() }
         .sheet(isPresented: $showCapture) { captureSheet }
         .onDisappear { workspace.catalog.audio.close() }
+        .modifier(VaultGuard(session: workspace.vault))
         .task(id:ObjectIdentifier(workspace)) {
             guard let jobs = workspace.jobs else { return }
             defer { jobs.task?.cancel() }
@@ -296,6 +297,9 @@ struct WorkspaceView: View {
                 Menu {
                     ForEach(Space.allCases, id: \.self) { space in
                         Button(space.rawValue, systemImage: space.symbol) { workspace.go(space) }
+                    }
+                    if workspace.vault?.box != nil {
+                        Button("保险箱", systemImage: "lock") { workspace.open(project: VaultPanel.route, fresh: true) }
                     }
                 } label: {
                     ToolbarIcon(symbol: "sidebar.left").frame(width: 36, height: 36)
@@ -544,6 +548,13 @@ struct WorkspaceView: View {
                     sidebarHeading("个人收藏")
                     collection("稍后再读", symbol: "bookmark")
                     collection("星标", symbol: "star")
+                    if let vault = workspace.vault, vault.box != nil {
+                        navigation("保险箱", systemImage: vault.unlocked ? "lock.open" : "lock",
+                                   selected: workspace.route.project == VaultPanel.route,
+                                   status: vault.unlocked ? "已解锁" : "已锁定") {
+                            workspace.open(project: VaultPanel.route, fresh: true)
+                        }
+                    }
                     collection("我的笔记", symbol: "note.text")
                     if workspace.isLocal { collection("最近阅读", symbol: "clock") }
                     if !workspace.isLocal { collection("主题", symbol: "number") }
@@ -678,6 +689,9 @@ struct WorkspaceView: View {
                 management(route).id(route.isPublic ? .subscriptions : route)
             } else if workspace.route.project == InvestmentPortfolioPage.route {
                 InvestmentPortfolioPage(workspace: workspace)
+            } else if workspace.route.project == VaultPanel.route {
+                VaultPanel(library: workspace.local?.location.folder, session: workspace.vault, isPage: true)
+                    .id(ObjectIdentifier(workspace))
             } else if let project = workspace.route.project {
                 InvestmentPage(workspace: workspace, id: project).id(project)
             } else {
