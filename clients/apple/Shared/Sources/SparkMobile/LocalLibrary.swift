@@ -504,21 +504,26 @@ public actor LocalLibrary {
     enum Rewriting: Equatable { case written(title: String, rev: Int), gone, changedMeanwhile }
 
     /// Changes the text of an article below its facts and its summary.
-    /// Neither a translation nor an answer makes an article newer.
+    /// Neither a translation nor an answer makes an article newer. But the person worked on it, so it is synchronised and never replaced without a copy.
     func rewrite(_ id: String, _ old: String, to new: String) throws -> Rewriting {
         try load()
         guard let entry = entries[id], !entry.archived else { return .gone }
         let body = try text(entry)
         guard !old.isEmpty, let range = body.range(of: old, options: .backwards) else { return .changedMeanwhile }
-        let changed = try replace(entry, title: entry.title, body: body.replacingCharacters(in: range, with: new)) { ($0.updated, $0.summary) = (entry.updated, entry.summary) }
+        let changed = try replace(entry, title: entry.title, body: body.replacingCharacters(in: range, with: new)) { ($0.updated, $0.summary, $0.request) = (entry.updated, entry.summary, Self.worked(entry)) }
         return .written(title: changed.title, rev: changed.rev)
     }
 
-    /// Adds answers to the end of an article.
-    func append(_ turns: [FollowUp.Turn], to id: String) throws -> (title: String, rev: Int)? {
+    private static func worked(_ entry: Entry) -> String { entry.request.isEmpty ? "model" : entry.request }
+
+    /// Adds answers to the end of an article. Those made of the words of an account must not reach another one.
+    func append(_ turns: [FollowUp.Turn], to id: String, accounts: Set<String>) throws -> (title: String, rev: Int)? {
         try load()
         guard let entry = entries[id], !entry.archived else { return nil }
-        let changed = try replace(entry, title: entry.title, body: FollowUp.appending(try text(entry), turns)) { ($0.updated, $0.summary) = (entry.updated, entry.summary) }
+        let changed = try replace(entry, title: entry.title, body: FollowUp.appending(try text(entry), turns)) {
+            ($0.updated, $0.summary, $0.request) = (entry.updated, entry.summary, Self.worked(entry))
+            $0.origin = Self.origin(accounts.union([entry.origin].compactMap { $0 }))
+        }
         return (changed.title, changed.rev)
     }
 
@@ -598,6 +603,14 @@ public actor LocalLibrary {
     }
 
     func forget(answer question: String, for id: String) { try? FileManager.default.removeItem(at: folder(id).appending(path: "Answers").appending(path: question)) }
+
+    func forget(_ question: String, for desk: Desk) { try? FileManager.default.removeItem(at: place(desk).appending(path: "Answers").appending(path: question)) }
+
+    /// Reports that nobody waits for any more. At once, because the next one may begin right after.
+    nonisolated func forgetReports(but wanted: Set<String>) {
+        let reports = root.appending(path: "Reports")
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: reports.path)) ?? [] where !wanted.contains(name) { try? FileManager.default.removeItem(at: reports.appending(path: name)) }
+    }
 
     func forgetAnswers(for desk: Desk) {
         if case .article = desk { try? FileManager.default.removeItem(at: place(desk).appending(path: "Answers")) } else { try? FileManager.default.removeItem(at: place(desk)) }

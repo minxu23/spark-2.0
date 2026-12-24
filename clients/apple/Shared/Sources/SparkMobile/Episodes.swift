@@ -125,6 +125,8 @@ import SparkCore
         for index in jobs.indices where jobs[index].state == .running { (jobs[index].state, jobs[index].words) = (.waiting, "上次被打断，接着做") }
         loaded = true
         if !assistant.isAutomatic { dropAutomatic() }
+        // The app may have ended before a report that was stopped was thrown away.
+        library.forgetReports(but: Set(jobs.filter(\.isReview).map(\.id)))
         return true
     }
 
@@ -280,7 +282,7 @@ import SparkCore
         if job(id)?.state == .running { current?.cancel() }
         if job(id)?.lacksTranslation == true { lacking.insert(id) }
         // Nobody can start a report again that has left the list.
-        if job(id)?.isReview == true { forget([id]) }
+        if let job = job(id), job.isReview { forget([id], after: job.state == .running ? current : nil) }
         jobs.removeAll { $0.id == id }
         write()
     }
@@ -292,7 +294,13 @@ import SparkCore
         write()
     }
 
-    private func forget(_ reports: [String]) { Task { [library] in for id in reports { await library.forgetAnswers(for: .report(id)) } } }
+    /// Only after its work has ended, which may still be writing.
+    private func forget(_ reports: [String], after work: Task<String, any Error>? = nil) {
+        Task { [library] in
+            _ = await work?.result
+            for id in reports { await library.forgetAnswers(for: .report(id)) }
+        }
+    }
 
     public func goOn() {
         halt = nil
@@ -562,7 +570,7 @@ import SparkCore
 
     /// Asks the model, and takes the answer of an earlier attempt where there is one. A question that comes twice
     /// in one attempt wants another answer.
-    private nonisolated static func question(_ prompt: String, _ client: ModelClient) -> String {
+    nonisolated static func question(_ prompt: String, _ client: ModelClient) -> String {
         SparkTransport.fingerprint(Data((client.choice.title + client.choice.base + "\n" + prompt).utf8))
     }
 
@@ -579,7 +587,10 @@ import SparkCore
             if case .article(let id) = desk, await !library.isKept(id) { throw Gone() }
             guard await self?.assistant.choice == client.choice else { throw ModelClient.Failure("模型或密钥刚刚改过，请重试。", isRefusal: true) }
             let answer = try await client.complete(prompt, limit: limit, timeout: timeout)
-            if !answer.isEmpty { try await library.store(answer, as: question, for: desk) }
+            if !answer.isEmpty {
+                // An answer to a question goes on the screen, also when there is no room for it.
+                if case .questions = desk { try? await library.store(answer, as: question, for: desk) } else { try await library.store(answer, as: question, for: desk) }
+            }
             if case .article(let id) = desk { await self?.answered(id) } else if case .report(let id) = desk { await self?.answered(id) }
             return answer
         }

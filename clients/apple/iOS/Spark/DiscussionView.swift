@@ -9,6 +9,7 @@ struct DiscussionView: View {
     @State private var choosing = false
     @State private var opened: ReaderPage?
     @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var still
 
     private var isLibrary: Bool { discussion.subject == .library }
 
@@ -38,8 +39,14 @@ struct DiscussionView: View {
                 .font(.callout)
                 .frame(maxWidth: 666, alignment: .leading).padding(21).frame(maxWidth: .infinity)
             }
-            .onChange(of: discussion.turns.count) { if let last = discussion.turns.last { withAnimation { reader.scrollTo(last.id, anchor: .top) } } }
-            .onChange(of: discussion.asking) { if $1 != nil { withAnimation { reader.scrollTo("status", anchor: .bottom) } } }
+            .onChange(of: discussion.turns.count) {
+                guard $1 > $0, let last = discussion.turns.last else { return }
+                withAnimation(still ? nil : .default) { reader.scrollTo(last.id, anchor: .top) }
+            }
+            .onChange(of: discussion.asking) { if $1 != nil { showStatus(reader) } }
+            // What became of a tap stands below a long answer.
+            .onChange(of: discussion.news) { showStatus(reader) }
+            .onAppear { if let last = discussion.turns.last { reader.scrollTo(last.id, anchor: .top) } }
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Color.tone(.paper).ignoresSafeArea())
@@ -64,8 +71,10 @@ struct DiscussionView: View {
         .task { await discussion.load() }
     }
 
+    private func showStatus(_ reader: ScrollViewProxy) { withAnimation(still ? nil : .default) { reader.scrollTo("status", anchor: .bottom) } }
+
     private var hint: String {
-        isLibrary ? "在资料库里找相关的内容，再回答。回答里的 [编号] 对应下面列出的出处，点出处打开原文。每个问题会问两次模型：先定检索词，再根据找到的内容回答，最多用 \(Discussion.mostTexts) 篇的片段；问「有哪些」时，最多用 \(Discussion.mostTitles) 篇的标题、来源和开头一句。片段里可能有你的划线和笔记。对话只存在这台设备上。"
+        isLibrary ? "在资料库里找相关的内容，再回答。回答里的 [编号] 对应下面列出的出处，点出处打开原文。每个问题会问两次模型：先定检索词，再根据找到的内容回答，最多用 \(Discussion.mostTexts) 篇的片段；问「有哪些」时，最多用 \(Discussion.mostTitles) 篇的标题、来源和一句摘要。片段里可能有你的划线和笔记，之前的问答也可能带上。对话只存在这台设备上。"
             : "根据这一篇的内容回答。每个问题都会把正文发给模型，也可能带上之前的问答；对复盘追问时，还会带上它用到的原文。对话只存在这台设备上，点「存进本文」才写到文章末尾。"
     }
 
@@ -94,7 +103,7 @@ struct DiscussionView: View {
         let end = { if time != .invalid { app.endBackgroundTask(time); time = .invalid } }
         time = app.beginBackgroundTask(expirationHandler: end)
         Task {
-            await discussion.ask(discussion.draft)
+            if await discussion.ask(discussion.draft) { AccessibilityNotification.Announcement("回答写好了").post() } else if let problem = discussion.problem { AccessibilityNotification.Announcement(problem).post() }
             end()
         }
     }

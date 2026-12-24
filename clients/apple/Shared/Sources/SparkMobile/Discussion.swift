@@ -23,6 +23,8 @@ import Observation
         public let remark: String
         /// Whose words the model saw, also in articles that the answer does not name.
         var accounts = Set<String>()
+        /// The model that answered, and its name with that of its provider.
+        var model = "", writer = ""
     }
 
     private struct Saved: Codable {
@@ -41,7 +43,9 @@ import Observation
     public private(set) var asking: String?
     public private(set) var isKeeping = false
     public private(set) var status = ""
-    public private(set) var problem: String?
+    public private(set) var problem: String? { didSet { if problem != nil { news += 1 } } }
+    /// Grows with every message, so that the page shows it.
+    public private(set) var news = 0
     /// What the person is writing. A question without an answer stays here, also when its page was left.
     public var draft = ""
     /// The report that was made last.
@@ -96,13 +100,16 @@ import Observation
         let task = Task {
             await load()
             do {
-                turns.append(try await answer(question))
+                var turn = try await answer(question)
+                // Earlier answers were a part of the question.
+                turn.accounts.formUnion(turns.flatMap(\.accounts))
+                turns.append(turn)
                 if await !write() { problem = "回答没有存下来，离开前先复制。请检查剩余空间。" }
                 (asking, status) = (nil, "")
                 if draft.trimmingCharacters(in: .whitespacesAndNewlines) == question { draft = "" }
                 return true
             } catch {
-                (asking, status, problem) = (nil, "", Task.isCancelled ? nil : Episodes.words(for: error))
+                (asking, status, problem) = (nil, "", Task.isCancelled ? nil : (error as? ModelClient.Interrupted).map { _ in "网络断了，没有收到回答。问题还在输入框里，连上后请再发一次。" } ?? Episodes.words(for: error))
                 return false
             }
         }
@@ -119,11 +126,12 @@ import Observation
             guard let entry = try await library.entry(id), !entry.archived else { throw ModelClient.Failure("这篇已经不在资料库里。") }
             let (text, isShortened) = try await library.readable(id)
             guard !text.isEmpty else { throw ModelClient.Failure("这篇还没有正文，没法追问。") }
-            let part = String(text.prefix(EpisodePrompt.most))
+            let part = String(text.prefix(EpisodePrompt.most)), accounts = try await library.accounts(of: [id] + (entry.sources ?? []), [:])
             let answer = try await complete(FollowUp.prompt(title: entry.title, text: part, question: question, history: history, isPaper: entry.category == "论文"), 3000, 600)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             return Turn(question: question, answer: answer.isEmpty ? FollowUp.nothing : answer, sources: [], cited: [],
-                        remark: part.count < text.count ? "这篇太长，只把前 \(max(1, part.count * 100 / text.count))% 交给了模型。" : isShortened ? "用到的原文里，太长的只把前面一部分交给了模型。" : "")
+                        remark: part.count < text.count ? "这篇太长，只把前 \(max(1, part.count * 100 / text.count))% 交给了模型。" : isShortened ? "用到的原文里，太长的只把前面一部分交给了模型。" : "",
+                        accounts: accounts, model: client.choice.model, writer: client.choice.title)
         case .library:
             status = "正在想检索词…"
             let raw = try await complete(DiscussPrompt.queryPrompt(question: question, history: history, today: LibraryText.day(.now)), 300, 180)
@@ -150,7 +158,7 @@ import Observation
             guard !text.isEmpty else { throw ModelClient.Failure("模型没有写出内容，请重试。") }
             let cited = LibraryQuestions.cited(text, found)
             return Turn(question: question, answer: text, sources: cited.map { Source(id: $0.path, number: $0.n, title: $0.title, about: ($0.source == $0.kind ? [$0.kind, $0.date] : [$0.source, $0.kind, $0.date]).joined(separator: " · ")) },
-                        cited: cited, remark: "", accounts: accounts)
+                        cited: cited, remark: "", accounts: accounts, model: client.choice.model, writer: client.choice.title)
         }
     }
 
@@ -163,20 +171,24 @@ import Observation
         do {
             switch subject {
             case .article(let id):
-                guard let new = try await library.append(turns[kept...].map { .init(q: $0.question, a: $0.answer) }, to: id) else { throw ModelClient.Failure("这篇已经不在资料库里。") }
+                guard let new = try await library.append(turns[kept...].map { .init(q: $0.question, a: $0.answer) }, to: id, accounts: Set(turns[kept...].flatMap(\.accounts))) else { throw ModelClient.Failure("这篇已经不在资料库里。") }
                 await local?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
                 status = "已存进本文末尾的「追问」。"
             case .library:
+                var models = Set<String>()
+                let model = turns.map(\.model).filter { !$0.isEmpty && models.insert($0).inserted }.joined(separator: "、")
                 let made = DiscussPrompt.document(turns: turns.map { .init(q: $0.question, a: $0.answer, sources: $0.cited) }, tag: "",
-                                                  generated: Review.stamp(assistant.choice?.model ?? "模型"))
+                                                  generated: Review.stamp(model.isEmpty ? "模型" : model))
                 var known = Set<String>()
-                let id = Review.newID, body = made.meta.map { "- " + $0 }.joined(separator: "\n") + "\n\n" + made.body
-                let new = try await library.report(id, title: made.title, body: body, summary: ArticleText.plain(turns[0].answer).replacing(/\s+/, with: " "), writer: assistant.choice?.title ?? "",
+                // The same conversation again is the same report, also when the app ended before it knew that it was kept.
+                let id = "report-" + turns[count - 1].id.uuidString.lowercased(), body = made.meta.map { "- " + $0 }.joined(separator: "\n") + "\n\n" + made.body
+                let new = try await library.report(id, title: made.title, body: body, summary: ArticleText.plain(turns[0].answer).replacing(/\s+/, with: " "), writer: turns.last { !$0.writer.isEmpty }?.writer ?? "",
                                                    sources: turns.flatMap(\.sources).map(\.id).filter { known.insert($0).inserted }, accounts: Set(turns.flatMap(\.accounts)))
                 await local?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
                 (status, report) = ("已存成一篇复盘。", id)
             }
             kept = count
+            news += 1
             await write()
         } catch { problem = "没有存上：" + Episodes.words(for: error) }
     }

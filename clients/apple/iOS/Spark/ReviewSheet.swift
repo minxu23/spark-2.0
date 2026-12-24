@@ -48,10 +48,14 @@ struct ReviewSheet: View {
     @State private var topic = ""
     @State private var months = 6
     @State private var outlook: Review.Outlook?
+    /// What the outlook was made for.
+    @State private var counted: [Int]?
     @State private var choosing = false
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
 
+    /// All that the numbers depend on. Of the topic only whether there is one, because nobody searches before 「开始」.
+    private var key: [Int] { [days, months, topic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0 : 1] }
     private var review: Review { Review(wish.kind, days: days, topic: topic, months: months, articles: wish.articles) }
 
     var body: some View {
@@ -92,12 +96,12 @@ struct ReviewSheet: View {
                         dismiss()
                         begun()
                     }
-                    .disabled(outlook == nil || outlook?.problem != nil || episodes.assistant.choice == nil)
+                    .disabled(outlook == nil || counted != key || outlook?.problem != nil || episodes.assistant.choice == nil)
                 }
             }
-            .task(id: "\(days) \(months) \(topic)") {
-                let new = await episodes.outlook(review)
-                if !Task.isCancelled { outlook = new }
+            .task(id: key) {
+                let key = key, new = await episodes.outlook(review)
+                if !Task.isCancelled { (outlook, counted) = (new, key) }
             }
             .onAppear {
                 if wish.kind == .clips, days == 7 { days = 30 }
@@ -126,7 +130,7 @@ struct ReviewSheet: View {
         guard let outlook, outlook.problem == nil, let model = episodes.assistant.choice?.model else { return nil }
         let what = switch wish.kind {
         case .reading, .clips: "会把这 \(outlook.articles) 篇的标题、小结或开头，还有你的读后感、划线和笔记（每篇最多 12 处）发给 \(model)，问 1 次。"
-        case .picked: "会把这 \(outlook.articles) 篇的正文，还有你的读后感、划线和笔记（每篇最多 12 处）发给 \(model)，问 1 次。太长的只取前面一部分。"
+        case .picked: "会把这 \(outlook.articles) 篇的正文，还有你的读后感、划线和笔记（每篇最多 12 处）发给 \(model)，问 1 次。太长的只取前面一部分。" + (outlook.articles < wish.articles.count ? "其余的没有正文，或者是报告、简报，不用。" : "")
         case .topic: "在 \(outlook.articles) 篇里检索。先把提到这个主题的几段文字发给 \(model) 弄清含义，再请它判断最多 \(Review.mostScreened) 篇的标题和片段是否相关，最后用最多 \(Review.mostOnTopic) 篇的小结或开头写。最多问 \(outlook.questions) 次。"
         case .claims: topic.trimmingCharacters(in: .whitespaces).isEmpty ? "会把 \(outlook.articles) 篇的小结发给 \(model)，最多问 \(outlook.questions) 次。"
             : "在 \(outlook.articles) 篇里检索。先把提到这个主题的几段文字发给 \(model) 弄清含义，再请它判断最多 \(Review.mostScreened) 篇的标题和片段是否相关，最后用找到的小结写。最多问 \(outlook.questions) 次。"
@@ -139,12 +143,15 @@ struct ReviewSheet: View {
 struct ReviewTiles: View {
     let choose: (ReviewWish) -> Void
     let discuss: () -> Void
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         VStack(spacing: 10) {
-            Grid(horizontalSpacing: 10, verticalSpacing: 10) {
-                GridRow { tile(.reading); tile(.clips) }
-                GridRow { tile(.topic); tile(.claims) }
+            if size.isAccessibilitySize { tile(.reading); tile(.clips); tile(.topic); tile(.claims) } else {
+                Grid(horizontalSpacing: 10, verticalSpacing: 10) {
+                    GridRow { tile(.reading); tile(.clips) }
+                    GridRow { tile(.topic); tile(.claims) }
+                }
             }
             Button(action: discuss) {
                 HStack(spacing: 10) {
@@ -196,8 +203,9 @@ struct ReviewJobRow: View {
                 Text(simplified: job.words).font(.meta).foregroundStyle(Color.tone(job.state == .failed ? .warm : .muted)).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 18) {
-                if job.state == .failed { Button("重试") { episodes.retry(job.id) } }
+                // This one keeps its place, or the second of two quick taps on the other would throw the work away.
                 Button(job.isOpen ? "停止" : "移除") { episodes.remove(job.id) }
+                if job.state == .failed { Button("重试") { episodes.retry(job.id) } }
             }
             .buttonStyle(RoomyButton()).font(.callout)
         }

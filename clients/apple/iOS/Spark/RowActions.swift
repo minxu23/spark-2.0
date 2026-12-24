@@ -38,6 +38,8 @@ struct ItemActions: ViewModifier {
     let connection: Connection
     let item: ShelfItem
     var work: RowWork?
+    /// Whether several rows can be chosen here and sources fold.
+    var choosesMany = true
 
     func body(content: Content) -> some View {
         let starred = item.starred == true, later = item.later == true, read = item.read == true
@@ -56,10 +58,10 @@ struct ItemActions: ViewModifier {
                 Button(read ? "标为未读" : "标为已读") { connection.set(.read, !read, of: item) }
                 if let work {
                     Button("分享…") { work.share(item, of: connection) }
-                    Button("选择多篇") { work.picked = [item.key] }
+                    if choosesMany { Button("选择多篇") { work.picked = [item.key] } }
                     if connection.canArchive(item) { Button("移到废纸篓", role: .destructive) { work.discarding = [item] } }
                 }
-                if let source = item.source, !source.isEmpty { Button("把「\(source)」折成一行") { connection.folded.set(source, true) } }
+                if choosesMany, let source = item.source, !source.isEmpty { Button("把「\(source)」折成一行") { connection.folded.set(source, true) } }
             }
     }
 }
@@ -89,7 +91,8 @@ struct RowQuestions: ViewModifier {
                 if let episodes = session.episodes {
                     ReviewSheet(wish: wish, episodes: episodes) {
                         work.picked = nil
-                        place.tab = .review
+                        // An open report would hide the one that is being written.
+                        (place.tab, place.review) = (.review, nil)
                     }
                 }
             }

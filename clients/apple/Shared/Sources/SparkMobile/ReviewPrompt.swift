@@ -263,7 +263,7 @@ enum ReviewPrompt {
     /// 模型第一行写的 TITLE: 标题拆出来
     static func splitTitle(_ raw: String) -> (title: String, body: String) {
         let s = raw + "\n"
-        guard let r = s.range(of: #"^\s*\**TITLE\**\s*[:：]\s*.+?\s*\n"#, options: [.regularExpression, .caseInsensitive]) else { return ("", raw) }
+        guard let r = s.range(of: #"^\s*\**TITLE\**[ \t]*[:：][^\n]*\n"#, options: [.regularExpression, .caseInsensitive]) else { return ("", raw) }
         let line = String(s[r]).trimmingCharacters(in: .whitespacesAndNewlines)
         let title = line.drop { $0 != ":" && $0 != "：" }.dropFirst().trimmingCharacters(in: CharacterSet(charactersIn: " *《》\"「」"))
         return (String(title.prefix(40)), String(s[r.upperBound...]))

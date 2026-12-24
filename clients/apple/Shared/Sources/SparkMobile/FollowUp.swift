@@ -57,9 +57,11 @@ enum FollowUp {
         return lines.joined(separator: "\n")
     }
 
+    /// Answers that stand there already are not added again, such as after the app ended while it kept them.
     static func appending(_ text: String, _ turns: [Turn]) -> String {
-        let blocks = turns.map { "### \(DiscussPrompt.flat($0.q))\n\n\(answer($0.a))" }.joined(separator: "\n\n")
-        let text = text.trimmingCharacters(in: .newlines)
-        return text + (start(text) == nil ? "\n\n## \(heading)\n\n" : "\n\n") + blocks + "\n"
+        let text = text.trimmingCharacters(in: .newlines), known = start(text).map { text[$0...] }
+        let blocks = turns.map { "### \(DiscussPrompt.flat($0.q))\n\n\(answer($0.a))" }.filter { known?.contains($0) != true }.joined(separator: "\n\n")
+        guard !blocks.isEmpty else { return text + "\n" }
+        return text + (known == nil ? "\n\n## \(heading)\n\n" : "\n\n") + blocks + "\n"
     }
 }

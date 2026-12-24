@@ -33,7 +33,9 @@ struct LibraryText: Sendable {
     var compact: String { day.replacing("-", with: "") }
 
     /// Nil when it was deleted meanwhile. On a locked phone nothing can be read, and a report must not be made of nothing.
-    private func body() throws -> String? {
+    private func body() throws -> String? { try stored().map { $0.utf8.contains(13) ? $0.replacing("\r\n", with: "\n") : $0 } }
+
+    private func stored() throws -> String? {
         for _ in 0..<2 {
             do { return try String(contentsOf: folder.appending(path: LocalLibrary.body(rev)), encoding: .utf8) } catch CocoaError.fileReadNoSuchFile {} catch { throw LocalLibrary.Problem.closed }
             // It was changed since the list was made.
@@ -43,7 +45,8 @@ struct LibraryText: Sendable {
         return nil
     }
 
-    private static func withoutPictures(_ text: String) -> String { RX.sub(#"!\[[^\]]*\]\([^)]*\)"#, "", text) }
+    /// Hostile text may begin thousands of pictures and end none, so nothing here looks past the next beginning.
+    private static func withoutPictures(_ text: String) -> String { RX.sub(#"!\[[^\[\]\n]*\]\((?:<[^<>\n]*>)?[^()\n]*\)"#, "", text) }
 
     /// Everything that can be found in it, with its summary and its edited text. Questions that were answered before are no source.
     func whole(_ most: Int = most) throws -> String? {
@@ -105,13 +108,15 @@ extension LocalLibrary {
         Set(try articles.compactMap { try entry($0)?.origin } + articles.flatMap { states[$0]?.accounts ?? [] })
     }
 
+    /// Words of one account must not reach another one. Those of two accounts stay on this phone.
+    static func origin(_ accounts: Set<String>) -> String? { accounts.count > 1 ? "several" : accounts.first }
+
     /// Stores a finished report. The same one again changes nothing.
     func report(_ id: String, title: String, body: String, summary: String, writer: String, sources: [String], accounts: Set<String>) throws -> (title: String, rev: Int) {
         if let known = try entry(id) { return (known.title, known.rev) }
         let now = Int(Date().timeIntervalSince1970)
         var new = Entry(id: id, title: String(title.prefix(300)), rev: 1, created: now, updated: now, category: "报告", source: "复盘", summary: String(summary.prefix(160)))
-        // Words of one account must not reach another one. Those of two accounts stay on this phone.
-        (new.writer, new.sources, new.origin) = (writer, sources, accounts.count > 1 ? "several" : accounts.first)
+        (new.writer, new.sources, new.origin) = (writer, sources, Self.origin(accounts))
         try create(new, body: body, files: [])
         return (new.title, 1)
     }

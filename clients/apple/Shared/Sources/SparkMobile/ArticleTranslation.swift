@@ -47,7 +47,7 @@ enum ArticleTranslation {
         return has(own, "[a-z]") && [piece.source, piece.marker + piece.source].map(letters).contains(own)
     }
 
-    /// The text in parts that make up the whole of it again when they are joined.
+    /// The text in parts that make up the whole of it again when they are joined, except that every line ends in the same way.
     static func pieces(_ text: String) -> [Piece] {
         var pieces = [Piece](), block = [Substring](), fence: String?
         func close(_ gap: String) {
@@ -76,6 +76,8 @@ enum ArticleTranslation {
             }
             pieces.append(piece)
         }
+        // Swift takes the two marks at the end of a line of Windows for one letter.
+        let text = text.utf8.contains(13) ? text.replacing("\r\n", with: "\n") : text
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
         for (index, line) in lines.enumerated() {
             let bare = line.trimmingCharacters(in: .whitespaces), ends = index + 1 < lines.count
@@ -86,7 +88,8 @@ enum ArticleTranslation {
             }
             if bare.hasPrefix("```") || bare.hasPrefix("~~~"), !bare.dropFirst(3).contains("```") {
                 if !block.isEmpty { close("\n") }
-                fence = String(bare.prefix(3))
+                // Only as many marks end it, so that code can show shorter ones.
+                fence = String(bare.prefix { $0 == bare.first })
                 block = [line]
             } else if bare.isEmpty {
                 // The line break before it belongs to the gap.

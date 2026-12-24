@@ -61,8 +61,28 @@ import Testing
 
     @Test func theTextComesBackWhole() {
         for text in [Self.english, "", "\n\n", "a b\nc d\n\n\n1. one two\n2. three four\n\nend of it", "```\nopen fence\n\nmore", "> quoted words here\n\nplain words here", "Windows words\r\n\r\nmore words"] {
-            #expect(ArticleTranslation.pieces(text).map { $0.original + $0.gap }.joined() == text)
+            #expect(ArticleTranslation.pieces(text).map { $0.original + $0.gap }.joined() == text.replacing("\r\n", with: "\n"))
         }
+    }
+
+    @Test func linesOfWindowsAndLongFencesAreUnderstood() {
+        #expect(ArticleTranslation.missing("Windows words here\r\n\r\nmore words here\r\n\r\nand the last ones") == 3)
+        #expect(ArticleTranslation.missing("Words above it\n\n````\n```\nlet code = stays the same\n```\nmore code of it\n````\n\nWords below it") == 2)
+    }
+
+    /// The person marked something before, and it still stands on its own words afterwards.
+    @Test func highlightsStayOnTheirWordsWhenATranslationComes() async throws {
+        world.answers(Self.translated)
+        let session = try session(), episodes = try #require(session.episodes)
+        let id = try await add(session, "a", "A quiet morning", Self.english)
+        let page = try #require(session.local).page(kind: .doc, id: id, title: "", updated: 0)
+        await page.open()
+        let last = try #require(Passage.all(in: page.current).last), mark = try #require(page.highlight(4..<18, at: last.path)), quote = page.spots[mark]?.quote
+        episodes.translate(id, title: "")
+        await episodes.finished()
+        await page.open()
+        #expect(try await body(session, id).contains("这是译文"))
+        #expect(quote == "last paragraph" && page.spots[mark]?.quote == quote && page.spots[mark]?.path != last.path, "\(String(describing: page.spots[mark]))")
     }
 
     @Test func anArticleIsTranslatedOnceAndCanBeTakenApartAgain() async throws {
@@ -116,7 +136,7 @@ import Testing
         let id = try await add(session, "a", "A quiet morning", long)
         episodes.translate(id, title: "")
         await episodes.finished()
-        _ = try await session.library!.append([.init(q: "为什么？", a: "## 因为\n\n安静。")], to: id)
+        _ = try await session.library!.append([.init(q: "为什么？", a: "## 因为\n\n安静。")], to: id, accounts: [])
         #expect(episodes.offers[id]?.canSum == true)
         episodes.start(id, title: "")
         await episodes.finished()
@@ -125,7 +145,7 @@ import Testing
         let text = try await body(session, id)
         #expect(text.contains("## 小结") && text.contains("## 追问\n\n### 为什么？\n\n#### 因为") && ArticleTranslation.missing(text) == 0)
         #expect(text.components(separatedBy: "## 追问").count == 2)
-        _ = try await session.library!.append([.init(q: "还有呢？", a: "```\nopen")], to: id)
+        _ = try await session.library!.append([.init(q: "还有呢？", a: "```\nopen")], to: id, accounts: [])
         let more = try await body(session, id)
         #expect(more.components(separatedBy: "## 追问").count == 2 && more.hasSuffix("### 还有呢？\n\n```\nopen\n```\n"))
     }
@@ -204,12 +224,43 @@ import Testing
         func next() -> Int { lock.withLock { count += 1; return count } }
     }
 
+    @Test func anAnswerWithoutATextIsAskedForAgain() async throws {
+        world.answers { _ in "TITLE: 只有标题" }
+        let session = try session(), episodes = try #require(session.episodes)
+        for id in ["a", "b"] { try await add(session, id, "标题 " + id, String(repeating: "早晨要留白。", count: 40)) }
+        episodes.start(Review(.picked, articles: ["a", "b"]))
+        await episodes.finished()
+        let id = try #require(episodes.jobs.first?.id)
+        #expect(episodes.job(id)?.state == .failed)
+        world.answers { _ in "TITLE:\n## 这几篇在讲什么\n都说要留白。" }
+        episodes.retry(id)
+        await episodes.finished()
+        #expect(episodes.job(id)?.state == .done && world.asked.count == 2)
+        #expect(try await body(session, id).contains("## 这几篇在讲什么"))
+    }
+
+    @Test func claimsNeedSomethingThatCameLater() async throws {
+        let session = try session(), episodes = try #require(session.episodes)
+        try await add(session, "a", "旧的", "早晨会越来越长。", daysAgo: 300, writer: "x", tldr: "一句话")
+        #expect(await episodes.outlook(Review(.claims)).problem?.contains("没有可以对照的") == true)
+        try await add(session, "b", "新的", "早晨变长了。", writer: "x", tldr: "一句话")
+        #expect(await episodes.outlook(Review(.claims)).problem == nil)
+    }
+
+    /// Text from outside may begin many pictures and end none.
+    @Test(.timeLimit(.minutes(1))) func hostileTextIsReadQuickly() async throws {
+        let session = try session()
+        try await add(session, "a", "怪文", String(repeating: "![", count: 150_000) + String(repeating: "![a](", count: 50_000) + " ![图](<attachments/a (1).png>)尾巴")
+        let begun = Date(), text = try #require(try await session.library!.texts().first), whole = try text.whole(.max)
+        #expect(whole?.hasSuffix("尾巴") == true && whole?.contains("attachments") == false && Date().timeIntervalSince(begun) < 5)
+    }
+
     @Test func aTopicIsAlsoFoundByTheTitleAlone() async throws {
         let session = try session()
         try await add(session, "a", "小城的旧书店", "说的是一条街。")
         try await add(session, "b", "别的事", "说说晚饭。")
         let texts = try await session.library!.texts()
-        let sought = TopicSearch.Sought(meaning: "", terms: [.init(word: "书店", weight: 3)], remark: "")
+        let sought = TopicSearch.Sought(meaning: "", terms: [.init(word: "书店", weight: 3)], remark: "", sampled: [])
         #expect(try TopicSearch.candidates(sought, in: texts).map(\.id) == ["a"])
     }
 
@@ -322,6 +373,25 @@ import Testing
         #expect(try await body(next, id).components(separatedBy: "### 为什么？").count == 2)
         await again.clear()
         #expect(again.turns.isEmpty && !FileManager.default.fileExists(atPath: root.appending(path: "Local/Questions/a").path))
+    }
+
+    /// The app may end after the article was written and before it knows that.
+    @Test func answersAreKeptOnce() {
+        let turns = [FollowUp.Turn(q: "为什么？", a: "安静。"), .init(q: "还有呢？", a: "没有了。")]
+        let once = FollowUp.appending("正文", [turns[0]])
+        #expect(FollowUp.appending(once, turns) == FollowUp.appending("正文", turns))
+    }
+
+    /// A report of the person's own can stand on an article that has the words of an account by now.
+    @Test func answersMadeOfAnAccountsWordsBelongToIt() async throws {
+        world.answers { _ in "因为早晨安静。" }
+        let session = try session(), episodes = try #require(session.episodes), library = try #require(session.library)
+        try await add(session, "x", "来源", String(repeating: "早晨要留白。", count: 80), origin: "one")
+        _ = try await library.report("report-r", title: "我的复盘", body: "正文", summary: "", writer: "m", sources: ["x"], accounts: [])
+        let talk = episodes.discussion(.article("report-r"))
+        #expect(await talk.ask("为什么？"))
+        await talk.keep()
+        #expect(try await library.entry("report-r")?.origin == "one")
     }
 
     @Test func aQuestionThatFailsIsNotLostAndCostsNothingMore() async throws {

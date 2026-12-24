@@ -20,7 +20,7 @@ import UIKit
             }
         }
         guard isRegistered else { return }
-        let request = BGContinuedProcessingTaskRequest(identifier: name, title: "整理节目", subtitle: episodes.running?.title ?? "")
+        let request = BGContinuedProcessingTaskRequest(identifier: name, title: episodes.running?.title ?? "整理", subtitle: episodes.running?.words ?? "")
         request.strategy = .fail
         isAsked = (try? BGTaskScheduler.shared.submit(request)) != nil
     }

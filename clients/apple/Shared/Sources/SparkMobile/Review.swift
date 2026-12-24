@@ -61,6 +61,8 @@ public struct Review: Codable, Sendable, Equatable {
         let lead: String
         let sources: [String]
         let names: [String]
+        /// More articles whose words may be in the report, although it was not made of them.
+        let seen: [String]
     }
 
     private var since: Date { begun.addingTimeInterval(-Double(days) * 86_400) }
@@ -92,8 +94,9 @@ public struct Review: Codable, Sendable, Equatable {
     /// The day that divides the claims from what came later.
     private var cutoff: String { LibraryText.day(begun.addingTimeInterval(-Double(months) * 30 * 86_400)) }
     /// Only of a summary can claims be taken, and only it tells in short what came later.
+    private var nothingNew: String { "最近 \(months) 个月\(topic.isEmpty ? "" : "跟「\(topic)」相关、")写过小结的内容一篇都没有，没有可以对照的。" }
     private func claimed(_ texts: [LibraryText]) -> (old: [LibraryText], new: [LibraryText]) {
-        let dated = texts.filter(\.isSummarized).sorted { ($0.day, $0.id) > ($1.day, $1.id) }
+        let cutoff = cutoff, dated = texts.filter(\.isSummarized).sorted { ($0.day, $0.id) > ($1.day, $1.id) }
         return (Array(dated.filter { $0.day < cutoff }.prefix(ReviewPrompt.maxOldItems)), Array(dated.filter { $0.day >= cutoff }.prefix(ReviewPrompt.maxNewItems)))
     }
 
@@ -113,7 +116,7 @@ public struct Review: Codable, Sendable, Equatable {
         case .claims:
             guard topic.isEmpty else { return Outlook(articles: texts.count, questions: 7, problem: texts.isEmpty ? "资料库里还没有文章。" : nil) }
             let (old, new) = claimed(texts)
-            return Outlook(articles: old.count + new.count, questions: 2, problem: old.isEmpty ? "\(months) 个月以前写过小结的内容一篇都没有，没有可检验的判断。" : nil)
+            return Outlook(articles: old.count + new.count, questions: 2, problem: !old.isEmpty && new.isEmpty ? nothingNew : old.isEmpty ? "\(months) 个月以前写过小结的内容一篇都没有，没有可检验的判断。" : nil)
         }
     }
 
@@ -123,8 +126,8 @@ public struct Review: Codable, Sendable, Equatable {
         try texts.compactMap { try $0.item(states[$0.id], withText: withText) }
     }
 
-    private func draft(_ prompt: String, prefix: String, title: String? = nil, titled: [String] = [], facts: [String], lead: String, _ items: [ReviewPrompt.Item]) -> Draft {
-        Draft(prompt: prompt, prefix: prefix, title: title ?? prefix + period, titled: titled, facts: facts, lead: lead, sources: items.map(\.id), names: items.map(ReviewPrompt.source))
+    private func draft(_ prompt: String, prefix: String, title: String? = nil, titled: [String] = [], facts: [String], lead: String, seen: [String] = [], _ items: [ReviewPrompt.Item]) -> Draft {
+        Draft(prompt: prompt, prefix: prefix, title: title ?? prefix + period, titled: titled, facts: facts, lead: lead, sources: items.map(\.id), names: items.map(ReviewPrompt.source), seen: seen)
     }
 
     private static func used(_ count: Int, of all: Int) -> String { count < all ? "，用了其中 \(count) 篇" : "" }
@@ -134,7 +137,7 @@ public struct Review: Codable, Sendable, Equatable {
         if let problem = outlook(texts, states).problem { throw Nothing(problem) }
         switch kind {
         case .reading:
-            let all = read(texts, states), items = try items(Array(all.prefix(ReviewPrompt.maxReadItems)), states), known = Set(all.map(\.id))
+            let all = read(texts, states), items = try items(Array(all.suffix(ReviewPrompt.maxReadItems)), states), known = Set(all.map(\.id))
             let first = LibraryText.day(since), unread = texts.count { $0.collected >= first && !known.contains($0.id) }
             return draft(ReviewPrompt.reading(items, total: all.count, period: period), prefix: "阅读复盘：", titled: ["时间范围：\(period)"],
                          facts: ["读了 \(all.count) 篇\(Self.used(items.count, of: all.count))；这段时间新进来但没读的 \(unread) 篇"], lead: ReviewLead.reading(period: period, readTotal: all.count, unreadTotal: unread), items)
@@ -148,21 +151,24 @@ public struct Review: Codable, Sendable, Equatable {
             return draft(ReviewPrompt.picked(items), prefix: "综合小结：", title: ReviewPrompt.pickedTitle(items[0].title, count: items.count),
                          facts: ["选了 \(items.count) 篇"], lead: ReviewLead.picked(count: items.count, written: written), items)
         case .topic:
-            let (found, remark) = try await search(texts, ask, keep, tell), items = try items(Array(found.prefix(ReviewPrompt.maxTopicItems)), states)
+            let (found, sought) = try await search(texts, ask, keep, tell), remark = sought.remark, items = try items(Array(found.prefix(ReviewPrompt.maxTopicItems)), states)
             guard items.count >= 3 else { throw Nothing(items.isEmpty ? "资料库里没有找到跟「\(topic)」相关的内容。" : "资料库里跟「\(topic)」相关的内容只有 \(items.count) 篇，不够复盘。") }
             await tell("正在用 \(items.count) 篇写来龙去脉")
             let dates = items.map(\.date).filter { !$0.isEmpty }.sorted()
             let span = dates.isEmpty ? "日期不详" : "\(ReviewPrompt.fmtDate(dates[0])) 到 \(ReviewPrompt.fmtDate(dates[dates.count - 1]))"
             return draft(ReviewPrompt.topic(topic, items), prefix: "来龙去脉：", title: title, titled: ["检索的主题：\(topic)"],
                          facts: ["材料 \(items.count) 篇，时间跨度 \(ReviewLead.zhSpan(span))"] + (remark.isEmpty ? [] : [remark]),
-                         lead: ReviewLead.topic(topic, count: items.count, span: span, written: written), items)
+                         lead: ReviewLead.topic(topic, count: items.count, span: span, written: written), seen: sought.sampled, items)
         case .claims:
-            struct Sides: Codable { let old, new: [ReviewPrompt.Item]; let remark: String }
+            struct Sides: Codable { let old, new: [ReviewPrompt.Item]; let remark: String; let seen: [String] }
             let sides = try await keep("sides") {
-                let (found, remark) = topic.isEmpty ? (texts, "") : try await search(texts, ask, keep, tell), (old, new) = claimed(found)
-                return Sides(old: try items(old, states), new: try items(new, states), remark: remark)
+                let result = topic.isEmpty ? nil : try await search(texts, ask, keep, tell), (old, new) = claimed(result?.found ?? texts)
+                return Sides(old: try items(old, states), new: try items(new, states), remark: result?.sought.remark ?? "", seen: result?.sought.sampled ?? [])
             }
             guard !sides.old.isEmpty else { throw Nothing("\(months) 个月以前\(topic.isEmpty ? "" : "跟「\(topic)」相关、")写过小结的内容一篇都没有，没有可检验的判断。") }
+            guard !sides.new.isEmpty else { throw Nothing(nothingNew) }
+            // Before the first of two long questions, because an article may be gone after it.
+            _ = try await keep.accounts(of: (sides.old + sides.new).map(\.id) + sides.seen, states)
             await tell("正在从 \(sides.old.count) 篇较早的内容里摘判断")
             let claims = ReviewPrompt.claims(in: try await ask(ReviewPrompt.extraction(sides.old, topic), 6000, 600), of: sides.old)
             guard !claims.isEmpty else { throw Nothing("较早的内容里没有摘出能检验的判断或预测。") }
@@ -170,12 +176,12 @@ public struct Review: Codable, Sendable, Equatable {
             let day = ReviewLead.zhCompact(cutoff.replacing("-", with: ""))
             return draft(ReviewPrompt.verdict(claims, sides.new, topic), prefix: "", title: title,
                          facts: ["判断取自 \(day) 以前的 \(sides.old.count) 篇，对照之后的 \(sides.new.count) 篇，共 \(claims.count) 条"] + (sides.remark.isEmpty ? [] : [sides.remark]),
-                         lead: ReviewLead.claims(topic, cutoff: day, old: sides.old.count, new: sides.new.count, claims: claims.count, written: written), sides.old + sides.new)
+                         lead: ReviewLead.claims(topic, cutoff: day, old: sides.old.count, new: sides.new.count, claims: claims.count, written: written), seen: sides.seen, sides.old + sides.new)
         }
     }
 
     /// The articles about the topic, the best ones first.
-    private func search(_ texts: [LibraryText], _ ask: @escaping SpeechScript.Ask, _ keep: Keeper, _ tell: (String) async -> Void) async throws -> (found: [LibraryText], remark: String) {
+    private func search(_ texts: [LibraryText], _ ask: @escaping SpeechScript.Ask, _ keep: Keeper, _ tell: (String) async -> Void) async throws -> (found: [LibraryText], sought: TopicSearch.Sought) {
         await tell("正在看主题在资料库里怎么用")
         let sought = try await keep("sought") { try await TopicSearch.seek(topic, in: texts, now: begun, ask: ask) }
         await tell("正在检索 \(texts.count) 篇")
@@ -183,7 +189,7 @@ public struct Review: Codable, Sendable, Equatable {
         await tell("正在判断 \(all.count) 篇的相关度")
         let good = try await TopicSearch.screen(topic, all, meaning: sought.meaning, ask: ask).filter { $0.relevance >= 2 }
         let known = Dictionary(texts.map { ($0.id, $0) }) { first, _ in first }
-        return (good.compactMap { known[$0.id] }, sought.remark)
+        return (good.compactMap { known[$0.id] }, sought)
     }
 
     /// Keeps what a step chose, so that the same questions follow after an interruption although the library went on.
@@ -194,8 +200,14 @@ public struct Review: Codable, Sendable, Equatable {
         func callAsFunction<Value: Codable & Sendable>(_ name: String, _ make: @Sendable () async throws -> Value) async throws -> Value {
             if let text = await library.answer(name, for: desk), let value = try? JSONDecoder().decode(Value.self, from: Data(text.utf8)) { return value }
             let value = try await make()
+            // Who stopped it wants nothing of it to stay.
+            try Task.checkCancellation()
             try await library.store(String(decoding: JSONEncoder().encode(value), as: UTF8.self), as: name, for: desk)
             return value
+        }
+
+        func accounts(of articles: [String], _ states: [String: LocalLibrary.State]) async throws -> Set<String> {
+            try await self("accounts") { [library] in try await library.accounts(of: articles, states) }
         }
     }
 }
@@ -205,7 +217,8 @@ extension Episodes {
 
     public func outlook(_ review: Review) async -> Review.Outlook {
         guard let texts = try? await library.texts() else { return .init(articles: 0, questions: 0, problem: LocalLibrary.Problem.closed.localizedDescription) }
-        return review.outlook(texts, states)
+        let states = states
+        return await Task.detached { review.outlook(texts, states) }.value
     }
 
     /// Puts a report on the list. It has its name from the beginning, so it is written once however often the work is interrupted.
@@ -235,10 +248,12 @@ extension Episodes {
                 throw error
             }
             // Now, because an article may be gone when the answer comes.
-            let accounts = try await keep("accounts") { [library] in try await library.accounts(of: draft.sources, states) }
+            let accounts = try await keep.accounts(of: draft.sources + draft.seen, states)
             step(id, "正在用 \(draft.sources.count) 篇写复盘")
             let (title, text) = review.kind == .claims ? ("", try await ask(draft.prompt, 8000, 1200)) : ReviewPrompt.splitTitle(try await ask(draft.prompt, 8000, 1200))
             let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Another try has to ask again.
+            if answer.isEmpty { await library.forget(Episodes.question(draft.prompt, client), for: desk) }
             guard !answer.isEmpty else { throw ModelClient.Failure("模型没有写出内容，请重试。") }
             try Task.checkCancellation()
             // The person may have taken it off the list during the last answer.

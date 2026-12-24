@@ -62,7 +62,7 @@ struct ReviewView: View {
                 ReviewTiles { wish = $0 } discuss: { place.review = .discussion }.plainRow()
                 if let halt = episodes.halt, !writing.isEmpty { Note(text: halt, action: ("继续", episodes.goOn)).plainRow() }
                 if !writing.isEmpty {
-                    Section { ForEach(writing) { ReviewJobRow(job: $0, episodes: episodes).plainRow() } } header: { SectionTitle("正在写") }
+                    Section { ForEach(writing) { ReviewJobRow(job: $0, episodes: episodes).plainRow() } } header: { SectionTitle(writing.contains(where: \.isOpen) ? "正在写" : "没有写成") }
                 }
             }
             if let problem = sessions.problem ?? reports.problem {
@@ -91,7 +91,7 @@ struct ReviewView: View {
                     ForEach(reports.items, id: \.key) { item in
                         ItemRow(item: item, style: .shelf, selected: chosen(.report(item.key)))
                             .itemRow(ReviewChoice.report(item.key), selected: chosen(.report(item.key)))
-                            .modifier(ItemActions(connection: connection, item: item, work: work))
+                            .modifier(ItemActions(connection: connection, item: item, work: work, choosesMany: false))
                     }
                     if reports.hasMore, reports.problem == nil {
                         HStack { Spacer(); ProgressView(); Spacer() }

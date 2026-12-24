@@ -340,6 +340,20 @@ private actor ArticleService {
         #expect(await service.articles[id]?.starred == true)
     }
 
+    /// Whoever had one translated or kept answers in it worked on it.
+    @Test func subscriptionsWithATranslationOrAnswersGoThere() async throws {
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        let feed = Feed(title: "某刊", kind: "信息", address: "https://example.org/feed", start: 1)
+        var ids = [String]()
+        for key in ["1", "2"] { ids.append(try #require(try await library.take(FeedItem(title: "新文 " + key, link: "https://example.org/" + key, text: "正文", key: key), of: feed, at: Date()))) }
+        await start(sync)
+        #expect(await service.articles.isEmpty)
+        #expect(try await library.rewrite(ids[0], "正文", to: "正文\n\n> 译文") != .gone)
+        _ = try await library.append([.init(q: "问", a: "答")], to: ids[1], accounts: [])
+        await sync.run(whole: true)
+        #expect(await Set(service.articles.keys) == Set(ids))
+    }
+
     @Test func articlesOfOneAccountDoNotGoToAnother() async throws {
         await service.set { $0.articles["a"] = .init(title: "甲", body: "一") }
         let (session, sync) = try await connected()

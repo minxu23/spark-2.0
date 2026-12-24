@@ -94,6 +94,8 @@ enum TopicSearch {
         let terms: [Term]
         /// Says so when the topic can mean several things.
         let remark: String
+        /// The articles whose words the names of the meanings may repeat.
+        let sampled: [String]
     }
 
     // MARK: 第一步：关键词扩展
@@ -112,7 +114,7 @@ enum TopicSearch {
         }
     }
 
-    struct Sample { var text: String; var date: String; var folder: String; var recent: Bool }
+    struct Sample { var id: String; var text: String; var date: String; var folder: String; var recent: Bool }
     struct Contexts { var samples: [Sample]; var recentHits: Int; var olderHits: Int }
 
     /// 主题词原样出现的笔记，分近期 / 较早两层各抽一半片段（同 collect_contexts）
@@ -135,7 +137,7 @@ enum TopicSearch {
             let u = Array(text.unicodeScalars)
             let start = min(u.count, max(0, at - contextWidth / 2))
             let piece = String(String.UnicodeScalarView(u[start..<min(u.count, start + contextWidth)]))
-            let s = Sample(text: RX.sub(#"\s+"#, " ", piece).trimmingCharacters(in: .whitespaces), date: day, folder: n.kind + "/" + n.source, recent: false)
+            let s = Sample(id: n.id, text: RX.sub(#"\s+"#, " ", piece).trimmingCharacters(in: .whitespaces), date: day, folder: n.kind + "/" + n.source, recent: false)
             let key = RX.sub(#"\s+"#, "", n.title).lowercased()
             if !day.isEmpty && day >= cut { recent.append((s, key)) } else { older.append((s, key)) }
         }
@@ -379,12 +381,12 @@ enum TopicSearch {
     // MARK: 编排
 
     @concurrent static func seek(_ topic: String, in notes: [LibraryText], now: Date, ask: SpeechScript.Ask) async throws -> Sought {
-        let a = try await analyze(topic, try collectContexts(topic, notes, now: now), ask: ask)
+        let contexts = try collectContexts(topic, notes, now: now), a = try await analyze(topic, contexts, ask: ask)
         // Nobody is asked here, so the one that the library uses most is taken. Spark 1.0 takes the first one on a phone.
         let most = a.senses.dropFirst().reduce(a.senses[0]) { recentWeight * Double($1.estRecent) + Double($1.estOlder) > recentWeight * Double($0.estRecent) + Double($0.estOlder) ? $1 : $0 }
         let chosen = a.senses.first { $0.key == a.chosen } ?? most
         return Sought(meaning: chosen.meaning, terms: chosen.terms.map { .init(word: $0.0, weight: $0.1) },
-                      remark: a.senses.count > 1 ? "「\(topic)」有几种含义（\(a.senses.map(\.label).joined(separator: "、"))），按「\(chosen.label)」检索" : "")
+                      remark: a.senses.count > 1 ? "「\(topic)」有几种含义（\(a.senses.map(\.label).joined(separator: "、"))），按「\(chosen.label)」检索" : "", sampled: a.senses.count > 1 ? contexts.samples.map(\.id) : [])
     }
 
     /// The best ones by their words. An article that was collected twice counts once.
