@@ -108,6 +108,28 @@ struct SectionTitle: View {
     }
 }
 
+/// A title that opens and closes what stands under it.
+struct FoldingTitle: View {
+    let title, detail: String
+    let isOpen: Bool
+    let turn: () -> Void
+
+    init(_ title: String, detail: String, isOpen: Bool, turn: @escaping () -> Void) { (self.title, self.detail, self.isOpen, self.turn) = (title, detail, isOpen, turn) }
+
+    var body: some View {
+        Button(action: turn) {
+            HStack {
+                SectionTitle(title, detail: detail)
+                Image(systemName: "chevron.right").imageScale(.small).foregroundStyle(Color.tone(.muted))
+                    .rotationEffect(.degrees(isOpen ? 90 : 0)).accessibilityHidden(true)
+            }
+            .frame(minHeight: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain).accessibilityValue(isOpen ? "已展开" : "已收起").accessibilityHint(isOpen ? "收起" : "展开")
+        .listRowInsets(EdgeInsets(top: 0, leading: 21, bottom: 0, trailing: 21))
+    }
+}
+
 /// Choices in one line that scrolls when the text is large.
 struct Chips<Value: Hashable>: View {
     let choices: [(title: String, value: Value)]

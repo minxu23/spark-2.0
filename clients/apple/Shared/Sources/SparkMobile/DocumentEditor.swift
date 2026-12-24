@@ -337,8 +337,15 @@ extension Connection {
     /// Reads the trash again.
     public func loadTrash() async { await trash.load() }
 
-    /// Returns what went wrong. After a lost reply the article itself tells what happened.
+    /// Returns what went wrong.
     public func setArchived(_ archived: Bool, id: String, rev: Int) async -> String? {
+        if let problem = await move(archived, id: id, rev: rev) { return problem }
+        await refreshLists()
+        return nil
+    }
+
+    /// The lists are still to be read again. After a lost reply the article itself tells what happened.
+    func move(_ archived: Bool, id: String, rev: Int) async -> String? {
         guard canWrite else { return "当前身份不能这样做。" }
         let key = ShelfItem.Key(kind: .doc, id: id)
         do {
@@ -361,7 +368,6 @@ extension Connection {
         } else {
             trash.change { $0.filter { $0.id != id } }
         }
-        await refreshLists()
         return nil
     }
 

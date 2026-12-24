@@ -13,11 +13,11 @@ import Testing
         return try #require(session.connection)
     }
 
-    private nonisolated static func row(_ id: String, kind: String = "doc", updated: Int = 9) -> [String: Any] {
+    nonisolated static func row(_ id: String, kind: String = "doc", updated: Int = 9) -> [String: Any] {
         ["kind": kind, "id": id, "title": id, "rev": 1, "updated": updated]
     }
 
-    private nonisolated static func document(_ id: String, kind: String = "doc", rev: Int = 1, body: String, summary: String = "",
+    nonisolated static func document(_ id: String, kind: String = "doc", rev: Int = 1, body: String, summary: String = "",
                                              section: String = "body", paragraph: Int = 0) -> [String: Any] {
         ["kind": kind, "id": id, "title": id, "rev": rev, "updated": 9, "body": body, "summary": summary, "section": section,
          "paragraph": paragraph, "marks": [], "version": 0]
@@ -54,7 +54,7 @@ import Testing
         #expect(session.connection != nil)
     }
 
-    @Test func todayStartsAtLocalMidnightAndMovesOn() async throws {
+    @Test func todayShowsAWeekFromLocalMidnightAndMovesOn() async throws {
         let service = FakeService()
         await service.set { $0.shelfPages["|"] = ["items": [], "next": NSNull()] }
         let list = try await connection(service).today
@@ -65,8 +65,8 @@ import Testing
         let starts = await service.calls.filter { $0.operation == "shelf" }.map {
             ((try! JSONSerialization.jsonObject(with: $0.body)) as! [String: Any])["today"] as! Int
         }
-        #expect(starts.count == 2 && starts[0] == ShelfList.midnight(now))
-        #expect(starts[1] == ShelfList.midnight(now.addingTimeInterval(86_400)) && starts[1] > starts[0])
+        #expect(starts.count == 2 && starts[0] == ShelfList.midnight(now.addingTimeInterval(-6 * 86_400)))
+        #expect(starts[1] == ShelfList.midnight(now.addingTimeInterval(-5 * 86_400)) && starts[1] > starts[0])
     }
 
     @Test(arguments: [false, true], [403, 404]) func withdrawnArticleDisappears(whilePicturesLoad: Bool, status: Int) async throws {

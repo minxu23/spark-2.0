@@ -66,6 +66,8 @@ struct ServicePanel: View {
     @State private var batchMode = false
     @State private var batchSelection = Set<String>()
     @State private var showTaskForm = false
+    /// A request that was sent and not answered yet.
+    @State private var unconfirmed: String?
     @State private var workSection: RemoteWorkSection = .overview
     @State private var overviewInbox: RemoteSubscription?
     @State private var subscriptionScope: RemoteSubscriptionScope = .all
@@ -74,7 +76,7 @@ struct ServicePanel: View {
         let session: UUID
         let batch: RemoteJobBatch
         let remaining: Int
-        let model: String?
+        let model, provider: String?
     }
 
     private struct JobConfirmation {
@@ -82,7 +84,7 @@ struct ServicePanel: View {
         let id: String
         let action: ServiceConnection.Job.Action
         let remaining: Int
-        let model: String?
+        let model, provider: String?
     }
     @State private var draft = ""
     @State private var detailDraftSession: UUID?
@@ -1360,8 +1362,10 @@ struct ServicePanel: View {
         }
     }
 
+    private static let unansweredSubmit = "上次提交的结果未确认，请先刷新任务核对，再重新预览。"
+
     private static func price(_ model: String?) -> String {
-        model.map { "翻译和小结用你选的 \($0)，费用由模型服务商向你收取。" } ?? ""
+        model.map(ServiceConnection.EpisodeTerms.note) ?? ""
     }
 
     private func selectWorkSection(_ section: RemoteWorkSection) {
@@ -1415,7 +1419,7 @@ struct ServicePanel: View {
                 Text("授权额度剩余 \(plan.remaining) 次").font(.callout).foregroundStyle(Theme.muted)
                 let permitted = plan.permits(service:link.info.service, video:EpisodeIndex.video(video), audio:audio)
                 if permitted {
-                    Label(plan.ownModel.map { "私人结果，不上传音频。翻译和小结用你选的 \($0)，费用由模型服务商向你收取。" }
+                    Label(plan.ownModel.map { "私人结果，不上传音频。" + Self.price($0) }
                             ?? "私人结果，不调用付费模型，模型费为零，不上传音频。服务端下载量未知。",
                           systemImage:"exclamationmark.triangle")
                         .font(.callout).foregroundStyle(Theme.gold)
@@ -1429,21 +1433,41 @@ struct ServicePanel: View {
                         let currentInfo = try await checkedTaskInfo(link)
                         guard currentInfo.canSubmitJob, currentInfo.remaining > 0 else {
                             preview = nil
-                            message = "节目处理条件或额度已变化，请更新服务并重新预览。"
+                            message = unconfirmed == request ? Self.unansweredSubmit : "节目处理条件或额度已变化，请更新服务并重新预览。"
                             return
                         }
                         guard isCurrentTasks(link), preview == plan,
                             plan.permits(service:link.info.service, video:EpisodeIndex.video(video), audio:audio)
                         else { return }
+                        guard currentInfo.episodeTerms?.still(plan.ownModel, from:plan.provider) == true else {
+                            preview = nil
+                            message = ServiceConnection.EpisodeTerms.changed + (unconfirmed == request
+                                ? "。" + Self.unansweredSubmit : "，这次没有提交。请重新预览后再确认。")
+                            return
+                        }
                         var payload:[String:Any] = ["request":request,"video":plan.video,"allowAudio":plan.allowAudio]
                         if let model = plan.ownModel { payload["model"] = model }
-                        let job:ServiceConnection.Job = try await link.api.call("submit",payload)
+                        let job:ServiceConnection.Job
+                        unconfirmed = request
+                        do { job = try await link.api.call("submit",payload) }
+                        catch let error as ServiceConnection.Failure {
+                            // The service may have made the task before the answer was lost on the way.
+                            if error.code >= 500, error.reason != "worker_disabled" { throw URLError(.badServerResponse) }
+                            unconfirmed = nil
+                            // The question on screen names the old model.
+                            if error.modelChanged, preview == plan { preview = nil }
+                            throw error
+                        }
+                        unconfirmed = nil
                         guard isCurrentTasks(link) else { return }
                         taskInfo = currentInfo
                         taskSession = link.connectionSession
                         showJob(job)
                         if !jobs.contains(where: { $0.id == job.id }) { jobs.insert(job, at: 0) }
-                        preview = nil; message = "服务已接收任务 " + job.id
+                        preview = nil
+                        // The same request returns the task that it made before, whatever became of it.
+                        message = ["queued", "running"].contains(job.state) ? "服务已接收任务 " + job.id
+                            : "这个节目已有任务（\(job.progressLabel)），没有新建。请在任务记录里查看或重试。"
                     }
                 }.buttonStyle(.borderedProminent)
                     .disabled(!permitted)
@@ -1575,7 +1599,10 @@ struct ServicePanel: View {
             } catch {
                 guard isCurrentTasks(link) else { return }
                 clearJobs()
-                switch (error as? ServiceConnection.Failure)?.code {
+                let failure = error as? ServiceConnection.Failure
+                switch failure?.code {
+                case 409 where failure?.modelChanged == true:
+                    message = ServiceConnection.EpisodeTerms.changed + "，请刷新任务后重新确认。"
                 case 404, 409:
                     message = "任务状态已变化，请刷新核对。"
                 case 401, 403, 429, 503:
@@ -1668,7 +1695,7 @@ struct ServicePanel: View {
                         runJob(link) { fresh in
                             try checkBatchPermission(batch, info: fresh)
                             batchPlan = BatchConfirmation(session: link.connectionSession, batch: batch,
-                                                          remaining: fresh.remaining, model: fresh.episodeTerms?.ownModel)
+                                                          remaining: fresh.remaining, model: fresh.episodeTerms?.ownModel, provider: fresh.episodeTerms?.provider)
                         }
                     } else {
                         executeBatch(batch, on: link)
@@ -1681,7 +1708,7 @@ struct ServicePanel: View {
     private func executeBatch(_ batch: RemoteJobBatch, on link: ServiceLink, confirmed: BatchConfirmation? = nil) {
         runJob(link) { info in
             try checkBatchPermission(batch, info: info)
-            if batch.action == .retry, info.episodeTerms?.ownModel != confirmed?.model {
+            if batch.action == .retry, info.episodeTerms?.still(confirmed?.model, from: confirmed?.provider) != true {
                 message = "你选的模型已变化，请重新确认。"
                 return
             }
@@ -1774,9 +1801,9 @@ struct ServicePanel: View {
             }
             guard action != .status else { return }
             // A model that was changed after the question needs a new answer.
-            if action.requiresConfirmation, confirmed == nil || action == .retry && confirmed?.model != info.episodeTerms?.ownModel {
+            if action.requiresConfirmation, confirmed == nil || action == .retry && info.episodeTerms?.still(confirmed?.model, from: confirmed?.provider) != true {
                 retryPlan = JobConfirmation(session: link.connectionSession, id: id, action: action,
-                                            remaining: info.remaining, model: info.episodeTerms?.ownModel)
+                                            remaining: info.remaining, model: info.episodeTerms?.ownModel, provider: info.episodeTerms?.provider)
                 return
             }
             let updated = try await link.api.applyJobAction(action, to: currentJob, info: info, confirmed: confirmed != nil)
