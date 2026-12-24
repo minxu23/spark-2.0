@@ -304,6 +304,8 @@ private struct InvestmentReviewSheet: View {
                     : theses.first { $0.data?.strings("conditions").contains(signal.text("condition")) == true }?.id
                         ?? theses.first?.id ?? (entry.project.info.enterprise ? "" : Self.diary)
             }
+            .interactiveDismissDisabled(SparkText.hasVisibleText(reason))
+            .keepsUnsaved("没有保存的复核理由", when: SparkText.hasVisibleText(reason))
             .onChange(of: target) { status = bases[target]?.text("status") ?? ""; next = bases[target]?.text("nextReview") ?? "" }
             .sheet(item: $source) { evidence in
                 InvestmentReader(workspace: workspace, entry: entry, material: records.materials[evidence.text("material")], evidence: evidence)
@@ -808,5 +810,7 @@ private struct InvestmentManualForm: View {
                 }
             }.keyboardShortcut(.defaultAction).disabled(saving || link == nil || !SparkText.hasVisibleText(title) || !SparkText.hasVisibleText(text))
         }
+        .interactiveDismissDisabled(SparkText.hasVisibleText(text))
+        .keepsUnsaved("没有放入项目的材料", when: SparkText.hasVisibleText(text))
     }
 }

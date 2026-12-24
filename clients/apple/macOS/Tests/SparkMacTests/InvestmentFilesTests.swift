@@ -108,6 +108,53 @@ struct InvestmentFilesTests {
         #expect(again.damaged == 1 && again.project.record("thesis", "t1")?.rev == 2)
     }
 
+    @Test func aProjectOfANewerVersionIsLeftAlone() throws {
+        let root = try Self.library()
+        defer { try? FileManager.default.removeItem(at: root.folder) }
+        let files = InvestmentFiles(root, prefix: "Spark/")
+        let id = try files.create(Self.info, at: 100).id, other = try files.create(Self.info, at: 100).id
+        let handle = try FileHandle(forWritingTo: log(files, id))
+        try handle.seekToEnd()
+        // Its lines may hold something this version can't decode at all.
+        try handle.write(contentsOf: Data("{\"version\":2,\"entries\":{}}\n".utf8))
+        try handle.close()
+        let before = try Data(contentsOf: log(files, id))
+        #expect(throws: LibraryWriter.Failure.self) { try Self.write(files, id, [Self.thesis("甲")], at: 101) }
+        #expect(try Data(contentsOf: log(files, id)) == before)
+        let found = try files.list()
+        #expect(found.folders.map(\.id) == [other] && found.unreadable[id] != nil)
+    }
+
+    @Test func oneClosedFolderHidesNoOtherProject() throws {
+        let root = try Self.library()
+        defer { try? FileManager.default.removeItem(at: root.folder) }
+        let files = InvestmentFiles(root, prefix: "Spark/")
+        let id = try files.create(Self.info, at: 100).id, closed = try files.create(Self.info, at: 100).id
+        let folder = log(files, closed).deletingLastPathComponent().path
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder) }
+        let found = try files.list()
+        #expect(found.folders.map(\.id) == [id] && found.unreadable[closed] != nil)
+    }
+
+    @Test func oneLockedProjectKeepsNoNewsFromTheOthers() throws {
+        let root = try Self.library()
+        defer { try? FileManager.default.removeItem(at: root.folder) }
+        let files = InvestmentFiles(root, prefix: "Spark/")
+        let ids = try (0..<2).map { _ in try files.create(Self.info, at: 100).id }.sorted()
+        for id in ids {
+            _ = try files.change(id, at: 101) { _, _ in
+                .init(items: [.init(track: InvestmentTrack(source: "s", name: "来源", keywords: [], since: 101, enabled: true, known: []))])
+            }
+        }
+        // The first one in order can be read but not written.
+        try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: log(files, ids[0]).path)
+        let item = InvestmentFeed.Item(key: "k", title: "新条目", url: "https://example.com/k", published: "2026-12-23")
+        #expect(throws: LibraryWriter.Failure.self) { try files.track([InvestmentFeed(source: "s", items: [item])], at: 102) }
+        #expect(try files.load(ids[0]).project.updates.isEmpty)
+        #expect(try files.load(ids[1]).project.updates["k"] != nil)
+    }
+
     @Test func copiesFromAnotherDeviceAreReadTogether() throws {
         let root = try Self.library()
         defer { try? FileManager.default.removeItem(at: root.folder) }

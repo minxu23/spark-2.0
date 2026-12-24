@@ -71,9 +71,12 @@ struct InvestmentFiles: Sendable {
         for name in try FileManager.default.contentsOfDirectory(atPath: base.path).sorted() where !LocalLibrary.excluded(name) {
             try Task.checkCancellation()
             let directory = base.appendingPathComponent(name, isDirectory: true)
-            guard lstat(directory.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
-                  try FileManager.default.contentsOfDirectory(atPath: directory.path).contains(where: Self.isLog) else { continue }
-            do { folders.append(try load(name)) }
+            guard lstat(directory.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { continue }
+            // One folder that can't be opened must not hide the other projects.
+            do {
+                guard try FileManager.default.contentsOfDirectory(atPath: directory.path).contains(where: Self.isLog) else { continue }
+                folders.append(try load(name))
+            }
             catch is CancellationError { throw CancellationError() }
             catch { unreadable[name] = error.localizedDescription }
         }
@@ -100,13 +103,16 @@ struct InvestmentFiles: Sendable {
         var damaged = 0
         var torn = false
         let decoder = JSONDecoder()
+        struct Version: Decodable { let version: Int }
         for name in names.sorted() {
             let data = try LibraryWriter.read(directory.fileDescriptor, name, limit: Self.logBytes)
             for line in data.split(separator: 0x0A) {
-                guard let commit = try? decoder.decode(InvestmentCommit.self, from: line) else { damaged += 1; continue }
-                guard commit.version == 1 else {
+                let commit = try? decoder.decode(InvestmentCommit.self, from: line)
+                // A newer version may have changed what a line holds, so that it can't be decoded as a commit.
+                guard (commit?.version ?? (try? decoder.decode(Version.self, from: line).version) ?? 1) == 1 else {
                     throw LibraryWriter.Failure("这个项目由更新版本的 Spark 写入，请更新后再打开。")
                 }
+                guard let commit else { damaged += 1; continue }
                 commits.append(commit)
             }
             if name == Self.log, let last = data.last, last != 0x0A { torn = true }

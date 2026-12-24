@@ -387,9 +387,19 @@ struct InvestmentOpinionForm: View {
                         .disabled(saving || !filled || stance.isEmpty)
                 }
                 .interactiveDismissDisabled()
+                .keepsUnsaved("没有保存的评审意见", when: filled)
                 .onAppear { restore(entry) }
             } else {
-                InvestmentFrame("写评审意见") { Text("这一轮已经开启、取消，或者你已经提交过意见。") }
+                InvestmentFrame("写评审意见") {
+                    Text("这一轮已经开启、取消，或者你已经提交过意见。")
+                    // The round may have ended while the person was writing.
+                    if filled {
+                        Text("没有提交的内容还在下面，可以复制到别处。").foregroundStyle(Theme.muted)
+                        Text(rows.map(\.text).filter(SparkText.hasVisibleText).joined(separator: "\n\n")).textSelection(.enabled)
+                            .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.soft, in: .rect(cornerRadius: 8))
+                    }
+                }
+                .interactiveDismissDisabled(filled)
             }
         }
     }
@@ -480,7 +490,7 @@ struct InvestmentReplyForm: View {
                         catch { self.error = InvestmentMessage.text(error, store.entry(project)?.project) }
                     }
                 }.keyboardShortcut(.defaultAction).disabled(saving || evidence.isEmpty || !SparkText.hasVisibleText(text))
-            }.interactiveDismissDisabled()
+            }.interactiveDismissDisabled().keepsUnsaved("没有保存的回应", when: SparkText.hasVisibleText(text))
         }
     }
 }
@@ -577,6 +587,7 @@ struct InvestmentMemoForm: View {
     let store: InvestmentStore
     let entry: InvestmentStore.Entry
     @State private var draft: InvestmentValue
+    @State private var opened: InvestmentValue
     @State private var error = ""
     @State private var saving = false
     @State private var key = InvestmentStore.newID("b")
@@ -590,6 +601,7 @@ struct InvestmentMemoForm: View {
         var data = entry.project.current("memo").last?.data.map(InvestmentSchema.sent) ?? ["title": "", "request": ""]
         if let option = data["option"]?.string, entry.project.record("option", option) == nil { data = data.setting("option", nil) }
         _draft = State(initialValue: data)
+        _opened = State(initialValue: data)
     }
 
     var body: some View {
@@ -610,7 +622,7 @@ struct InvestmentMemoForm: View {
                 }
             }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(prefs.control)
                 .disabled(saving || !SparkText.hasVisibleText(draft.text("title")) || !SparkText.hasVisibleText(draft.text("request")))
-        }.interactiveDismissDisabled()
+        }.interactiveDismissDisabled().keepsUnsaved("没有提交的决策材料", when: draft != opened)
     }
 }
 
