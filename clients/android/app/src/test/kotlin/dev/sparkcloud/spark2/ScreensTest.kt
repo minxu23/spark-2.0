@@ -27,6 +27,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.sparkcloud.spark2.core.Clip
+import dev.sparkcloud.spark2.core.ModelChoice
+import dev.sparkcloud.spark2.core.ModelKeys
 import dev.sparkcloud.spark2.core.NamedFile
 import dev.sparkcloud.spark2.core.ShelfItem
 import dev.sparkcloud.spark2.core.ResourceKind
@@ -43,10 +45,19 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+/** The real app, with keys in memory because there is no key store here. */
+class TrialApp : SparkApp() {
+    override val keys = object : ModelKeys {
+        private val all = mutableMapOf<String, String>()
+        override fun key(name: String) = all[name]
+        override fun set(name: String, key: String): Boolean { if (key.isEmpty()) all.remove(name) else all[name] = key; return true }
+    }
+}
+
 /** The real screens over a real library, in a window of the size of a phone. With `SPARK_SHOTS` every step leaves a picture there. */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(qualifiers = "zh-rCN-w390dp-h844dp-xhdpi")
+@Config(application = TrialApp::class, qualifiers = "zh-rCN-w390dp-h844dp-xhdpi")
 class ScreensTest {
     @get:Rule val screen = createAndroidComposeRule<MainActivity>(StandardTestDispatcher())
     private val app get() = ApplicationProvider.getApplicationContext<SparkApp>()
@@ -372,5 +383,93 @@ let x = 1
         shot("45-question")
         screen.onAllNodesWithText("移到废纸篓").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
         waitFor("这里还没有资料")
+    }
+
+    private val long = "这一段写得足够长，才值得写小结。".repeat(40)
+
+    @Test fun aModelIsChosenBeforeTheFirstSummary() {
+        start()
+        collect("长文章", long)
+        waitFor("长文章")
+        screen.onNodeWithText("长文章").performClick()
+        waitFor("写小结")
+        shot("50-can-sum")
+        screen.onNodeWithText("写小结").performClick()
+        waitFor("默认模型")
+        shot("51-assistant")
+        // No other service is asked in a test.
+        screen.onNodeWithText("OpenAI 兼容接口").performClick()
+        screen.onNode(hasSetTextAction() and hasText("接口地址", substring = true)).performTextInput("http://model.example.com/v1")
+        screen.onNode(hasSetTextAction() and hasText("密钥")).performTextInput("sk-trial")
+        screen.onNode(hasSetTextAction() and hasText("模型名")).performScrollTo().performTextInput("trial-model")
+        screen.onNodeWithText("保存").performClick()
+        waitFor("接口地址要以 https:// 开头")
+        shot("52-refused")
+        screen.onNode(hasSetTextAction() and hasText("http://model", substring = true)).performTextReplacement("https://model.invalid/v1")
+        screen.onNodeWithText("保存").performClick()
+        waitFor("默认模型", gone = true)
+        // The wish goes on by itself, and nobody answers there.
+        wait { app.session.episodes!!.state.value.jobs.singleOrNull()?.title == "长文章" }
+        assertEquals("trial-model", app.session.episodes!!.assistant.state.value.choice?.model)
+        shot("53-working")
+        screen.onNodeWithContentDescription("返回").performClick()
+        screen.onNodeWithText("我的").performClick()
+        waitFor("整理任务")
+        shot("54-mine")
+        screen.onNodeWithText("整理任务").performClick()
+        waitFor("长文章")
+        shot("55-jobs")
+        screen.onNodeWithText("长文章").performClick()
+        wait { texts().any { "这一段写得足够长" in it.text } }
+    }
+
+    @Test fun workThatStoppedIsToldAndItsWordsAreShown() {
+        val id = "11111111-1111-4111-8111-111111111111"
+        val folder = File(app.filesDir, "Library/Documents/$id").apply { mkdirs() }
+        File(folder, "entry.json").writeText("""{"id":"$id","title":"第一期节目","rev":1,"created":1798000000,"updated":1798000000,"category":"播客","source":"节目","audio":"https://cdn.example.com/1.mp3","seconds":1800,"hasWords":true}""")
+        File(folder, "body-1.md").writeText("简介。")
+        File(folder, "words.json").writeText("""{"parts":[{"at":0,"text":"大家好，欢迎收听。","speaker":"主持人"},{"at":65,"text":"谢谢邀请。","speaker":"嘉宾"},{"at":3700.5,"text":"我们下期再见。","speaker":"主持人"}],"language":"zh-Hans","origin":"published"}""")
+        File(app.filesDir, "Library/jobs.json").writeText("""{"jobs":[{"id":"$id","title":"第一期节目","wish":"a","step":"failed","words":"这一期没有字幕或文字稿。可以下载音频，在这台设备上转写。","isWordless":true,"changed":1798000000},
+            {"id":"x","title":"第二期节目","wish":"b","step":"waiting","words":"在排队","isAutomatic":true},{"id":"y","title":"第三期节目","wish":"c","step":"done","words":"已写好小结和整理稿","changed":1798000000}],"halt":"连续 3 篇没有做成，先停下了。密钥不对。"}""")
+        start()
+        waitFor("先停下了")
+        shot("56-today-halt")
+        screen.onNodeWithText("先停下了", substring = true).performClick()
+        waitFor("第三期节目")
+        shot("57-jobs-halt")
+        screen.onNodeWithText("第一期节目").performClick()
+        wait { texts().any { "简介" in it.text } }
+        waitFor("可以下载音频")
+        screen.onNodeWithText("转写").performClick()
+        waitFor("音频大约 30 MB")
+        shot("58-listen")
+        screen.onNodeWithText("取消").performClick()
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        waitFor("文字记录")
+        screen.onNodeWithText("文字记录").performClick()
+        waitFor("我们下期再见")
+        waitFor("1:01:40")
+        shot("59-words")
+    }
+
+    @Test fun severalArticlesArePlannedBeforeAnythingIsSent() {
+        start()
+        val assistant = app.session.episodes!!.assistant
+        screen.runOnUiThread { assertEquals(null, assistant.save(ModelChoice(ModelChoice.Provider.COMPATIBLE, "trial-model", "https://model.invalid/v1"), "sk-trial")) }
+        collect("长文章", long)
+        collect("短文章", "只有一句。")
+        screen.onNodeWithText("书架").performClick()
+        waitFor("全部资料")
+        screen.onNodeWithText("全部资料").performClick()
+        waitFor("长文章")
+        screen.onNodeWithContentDescription("列表操作").performClick()
+        screen.onNodeWithText("选择多篇").performClick()
+        screen.onNodeWithText("全选").performClick()
+        screen.onNodeWithText("处理").performClick()
+        screen.onNodeWithText("整理…").performClick()
+        waitFor("整理 1 篇？")
+        waitFor("1 篇正文太短")
+        shot("60-plan")
+        assertEquals(0, app.session.episodes!!.state.value.jobs.size)
     }
 }

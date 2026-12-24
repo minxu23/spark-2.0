@@ -392,7 +392,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
             problem?.let { words -> _state.update { it.copy(problem = words) } }
             val begin = if (isStopped) "已停止。" else if (isOffline) "没有网络，连上后再检查。" else if (problem != null) "空间不足，新内容没有存完。" else ""
             val name = if (asked.size == 1 && state.value.feeds.size > 1) "「${asked[0].title}」" else ""
-            tell(begin + if ((isOffline || isStopped || problem != null) && new == 0) "" else name + summary(new, left, failed, asked.size))
+            tell(begin + if ((isOffline || isStopped || problem != null) && new == 0) "" else if (failed.size == asked.size && asked.size == 1) "没有打开「${asked[0].title}」。" else name + summary(new, left, failed, asked.size))
             if (new > 0) finish()
         }
     }

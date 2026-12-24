@@ -36,7 +36,7 @@ data class Feed internal constructor(
     internal val start: Int,
     /** Unix seconds, as all moments here. */
     val checked: Long? = null,
-    internal val attempted: Long? = null,
+    val attempted: Long? = null,
     val failure: String? = null,
     /** When something new came last. */
     val arrived: Long? = null,

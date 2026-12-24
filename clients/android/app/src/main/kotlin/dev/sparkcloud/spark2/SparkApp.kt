@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import dev.sparkcloud.spark2.core.HttpsTransport
 import dev.sparkcloud.spark2.core.LocalLibrary
 import dev.sparkcloud.spark2.core.MobileSession
+import dev.sparkcloud.spark2.core.ModelKeys
 import dev.sparkcloud.spark2.core.NoteDraft
 import dev.sparkcloud.spark2.core.Standalone
 import java.io.File
@@ -17,13 +18,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
-class SparkApp : Application() {
+open class SparkApp : Application() {
     private val root by lazy { File(filesDir, "Library") }
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    protected open val keys: ModelKeys by lazy { KeystoreKeys(this) }
 
     /** Belongs to the process, so that turning the phone or closing the window does not end a pairing or the reading of a page. */
     val session by lazy {
-        MobileSession(KeystoreStore(this), HttpsTransport(), CoroutineScope(SupervisorJob() + Dispatchers.Main), notes = File(filesDir, "Reading"),
-                      standalone = PageCapture(this).let { capture -> Standalone(LocalLibrary(root), capture, Pictures) { capture.isOffline } })
+        MobileSession(KeystoreStore(this), HttpsTransport(), scope, notes = File(filesDir, "Reading"),
+                      standalone = PageCapture(this).let { capture -> Standalone(LocalLibrary(root), capture, Pictures, keys, listener(this) { capture.isOffline }) { capture.isOffline } })
+            .also { WorkService.follow(this, it) }
     }
     val look by lazy { ListLook(getSharedPreferences("look", MODE_PRIVATE)) }
     val note by lazy { NoteDraft(root) }

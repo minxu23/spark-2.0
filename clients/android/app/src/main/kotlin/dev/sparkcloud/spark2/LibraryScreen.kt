@@ -111,6 +111,7 @@ fun TodayScreen(connection: Connection, place: Place, covered: Boolean) {
             Note(if (connection.isLocal) "最近一周还没有新内容。点右上角的加号存一个网页或写一条随手记，也可以在其他应用里分享到 Spark。" else "最近一周还没有更新的资料。", "看全部资料") { place.open(ShelfFilter()) }
         }, show = { place.today = it.key }) {
             if (connection.isLocal) session.subscriptions?.let { item("feeds") { FeedStatus(it) { place.over = Place.Over.Feeds } } }
+            if (connection.isLocal) session.episodes?.let { item("episodes") { EpisodeStatus(it) { place.over = Place.Over.Jobs } } }
             if (hasBrief) {
                 item("brief") { SectionTitle("今日简报", "未读 ${brief.value?.unread} 篇") }
                 items(picked, { "brief ${it.key}" }) { ItemRow(connection, it) { place.today = it.key } }

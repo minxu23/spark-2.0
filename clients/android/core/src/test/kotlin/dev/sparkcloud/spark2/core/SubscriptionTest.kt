@@ -197,7 +197,7 @@ class SubscriptionTest {
         web.clear()
         feeds.check()
         assertEquals("地址已经失效（404）。", feeds.now.failed.single().failure)
-        assertEquals("1 个来源没有打开：海边 & 书房。", feeds.now.result)
+        assertEquals("没有打开「海边 & 书房」。", feeds.now.result)
         assertEquals(2, session.titles().size)
         web[FEED] = rss(listOf("c" to 3))
         feeds.check()

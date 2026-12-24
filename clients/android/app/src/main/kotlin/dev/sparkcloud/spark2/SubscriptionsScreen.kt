@@ -78,12 +78,7 @@ fun FeedStatus(subscriptions: Subscriptions, open: () -> Unit) {
     val state by subscriptions.state.collectAsStateWithLifecycle()
     LaunchedEffect(subscriptions) { subscriptions.open() }
     if (state.feeds.isEmpty() && state.problem == null) return
-    Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().clickable(onClickLabel = "打开订阅", role = Role.Button, onClick = open).heightIn(min = 48.dp).padding(horizontal = 21.dp, vertical = 6.dp),
-        Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        if (state.progress != null) CircularProgressIndicator(Modifier.size(16.dp), color = Spark.colors.control, strokeWidth = 2.dp)
-        Text(state.problem ?: state.status, Modifier.weight(1f), color = if (state.problem == null) Spark.colors.muted else Spark.colors.warm, style = Spark.meta)
-        Icon(painterResource(R.drawable.chevron), null, Modifier.size(18.dp), Spark.colors.muted)
-    }
+    StatusLine(state.problem ?: state.status, state.progress != null, state.problem != null, "打开订阅", open)
 }
 
 private val Subscriptions.State.status: String
@@ -232,7 +227,7 @@ private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, sta
             close()
         }
     })) {
-        Meta(feed.failure ?: feed.checked?.let { agoText(it) + "检查过。" } ?: "还没有检查。")
+        Meta((feed.attempted ?: feed.checked)?.let { agoText(it) + "检查过。" + feed.failure.orEmpty() } ?: "还没有检查。")
         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             PlainButton("看它的文章", if (isSame) Spark.colors.accent else Spark.colors.muted) { if (isSame) open(feed) }
             PlainButton("现在检查", if (state.progress == null) Spark.colors.accent else Spark.colors.muted) { if (state.progress == null) session.work { subscriptions.check(setOf(feed.id)) } }

@@ -207,6 +207,6 @@ fun interface Listener {
     /** The words are shown to the person. */
     class Refused(message: String) : Exception(message)
 
-    /** Loads the audio, listens, and takes the file away again. [tell] says how far it is, from any thread. */
+    /** Loads the audio, listens, and takes the file away again. The parts may be as short as they come. [tell] says how far it is, from any thread. */
     suspend fun hear(audio: String, language: String, tell: (String) -> Unit): List<Transcript.Part>
 }

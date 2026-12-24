@@ -70,6 +70,10 @@ class Place {
         data object Add : Over
         data object Trash : Over
         data object Feeds : Over
+        data object Jobs : Over
+        /** [then] is what the person wanted to do when the model was missing. */
+        class Assistant(val then: (() -> Unit)? = null) : Over
+        class Words(val page: ReaderPage, val part: Int? = null) : Over
         data class Edit(val id: String) : Over
         class Mark(val page: ReaderPage, val id: String, val isNew: Boolean = false) : Over
         class Notes(val page: ReaderPage) : Over
@@ -103,8 +107,10 @@ class Place {
             Over.Add -> box.putString("over", "add")
             Over.Trash -> box.putString("over", "trash")
             Over.Feeds -> box.putString("over", "feeds")
+            Over.Jobs -> box.putString("over", "jobs")
+            is Over.Assistant -> box.putString("over", "assistant")
             is Over.Edit -> { box.putString("over", "edit"); box.putString("id", now.id) }
-            is Over.Mark, is Over.Notes, null -> Unit
+            is Over.Mark, is Over.Notes, is Over.Words, null -> Unit
         }
     }
 
@@ -115,7 +121,7 @@ class Place {
         shelf = key("shelf")
         part = box.getStringArray("part")?.let { (category, source, list) -> ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)) }
         search = box.getString("search").orEmpty()
-        over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "edit" -> box.getString("id")?.let(Over::Edit); else -> null }
+        over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); else -> null }
     }
 
     /** The first row of each list when it was last shown. */
@@ -125,6 +131,12 @@ class Place {
     val closed = mutableStateMapOf<ShelfList, Set<String>>()
 
     fun rows(part: ShelfFilter) = rows.getOrPut(part) { LazyListState() }
+
+    /** Opens an article from a page that lies over the lists. */
+    fun show(key: ShelfItem.Key) {
+        over = null
+        if (tab == Tab.TODAY) today = key else { tab = Tab.SHELF; shelf = key }
+    }
 
     fun open(filter: ShelfFilter?, search: Boolean = false) {
         if (filter != part) this.search = ""
@@ -197,12 +209,16 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
             Place.Over.Add -> AddScreen(connection, place, note)
             Place.Over.Trash -> TrashScreen(connection, place)
             Place.Over.Feeds -> session.subscriptions?.let { SubscriptionsScreen(session, it, place) }
+            Place.Over.Jobs -> session.episodes?.let { JobsScreen(it, place) { place.over = null } }
+            is Place.Over.Assistant -> session.episodes?.let { episodes ->
+                AssistantScreen(episodes.assistant, { over.then?.let { then -> place.over = null; then() } }) { place.over = null }
+            }
+            is Place.Over.Words -> session.episodes?.let { WordsScreen(over.page, it, over.part) { place.over = null } }
             is Place.Over.Edit -> EditorScreen(connection, over.id, { saved ->
                 place.over = null
                 if (saved != over.id) {
                     // The copy has the words of the person, so it is the one to show.
-                    val key = ShelfItem.Key(ResourceKind.DOC, saved)
-                    if (place.tab == Place.Tab.TODAY) place.today = key else place.shelf = key
+                    place.show(ShelfItem.Key(ResourceKind.DOC, saved))
                     tell(context, "已另存为新的一篇")
                 }
             }) { place.over = null }

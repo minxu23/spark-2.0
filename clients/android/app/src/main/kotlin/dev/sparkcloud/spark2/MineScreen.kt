@@ -61,6 +61,8 @@ private fun LibraryPanel(connection: Connection, place: Place) {
         if ((size?.damaged ?: 0) > 0) Text("有 ${size?.damaged} 篇暂时读不出来，内容仍在这台手机上。")
         Meta("只存在这台手机上，不会备份。卸载 Spark 会一起删除。")
         PlainButton("订阅") { place.over = Place.Over.Feeds }
+        PlainButton("助手与模型") { place.over = Place.Over.Assistant() }
+        PlainButton("整理任务") { place.over = Place.Over.Jobs }
         PlainButton("废纸篓") { place.over = Place.Over.Trash }
     }
 }
@@ -81,7 +83,7 @@ private fun ServicePanel(session: MobileSession, service: Connection, isShown: B
         Fact("身份", service.info.roleTitle)
         Fact("授权到期", expiry)
         Meta("这个版本里，服务上的资料只能阅读。")
-        Toggle("在这台设备上保持连接", "打开后，凭据加密存在这台设备上，不会备份或转移到其他手机。服务上的文章不会保存在手机上。", remembers, session::setRemember)
+        Toggle("在这台设备上保持连接", "打开后，凭据加密存在这台设备上，不会备份或转移到其他手机。服务上的文章不会保存在手机上。", remembers, change = session::setRemember)
         PlainButton("连接其他服务", run = add)
         PlainButton("断开连接", Spark.colors.warm) { leaving = true }
     }

@@ -435,7 +435,7 @@ class Episodes internal constructor(
             if (listener == null) throw ModelClient.Failure("这台设备不能在本机转写。")
             val parts = listener.hear(material.audio, job.listens) { words -> session.work { if (job(id)?.wish == job.wish) step(id, words) } }
             if (parts.sumOf { it.text.length } < 50) throw ModelClient.Failure("音频里没有听出文字。请核对选的语言。")
-            return keep(Transcript(parts, job.listens, Transcript.Origin.HEARD), id)
+            return keep(Transcript(Transcript.parts(parts.map { Transcript.Line(it.at, it.text) }), job.listens, Transcript.Origin.HEARD), id)
         }
         library.words(id)?.let { return it }
         var refusal: Exception? = null
