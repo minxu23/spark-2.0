@@ -38,7 +38,7 @@ extension Connection {
             let document = try await client.reader(kind: item.kind, id: item.id)
             if let url = ReaderPage.original(of: document) { return .page(url) }
             // The words of a publisher are not the person's own either.
-            guard isLocal, await session?.library?.isSubscribed(item.id) == false else { return .problem("这篇没有原网页，不能分享。") }
+            guard isLocal, try await session?.library?.isPublished(item.id) == false else { return .problem("这篇没有原网页，不能分享。") }
             let text = document.body.trimmingCharacters(in: .whitespacesAndNewlines)
             return .text(document.title + "\n\n" + (text.count > 20_000 ? text.prefix(20_000) + "…" : text))
         } catch {

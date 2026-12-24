@@ -176,6 +176,7 @@ import SparkCore
     private func followSought() {
         guard let (words, hit) = sought, !words.text.isEmpty else { return }
         sought = nil
+        seeking?.cancel()
         switch hit?.place {
         case .transcript: aside = .words(hit?.part ?? 0)
         case .reflection: aside = .notes
@@ -184,11 +185,11 @@ import SparkCore
             go(to: highlight.section, block: spot.path[0])
         case .body, nil:
             // Only the title may have them, and then the article opens where it was left. To know that, all of it is read.
-            let parts = sections.map { ($0, blocks[$0] ?? []) }, rev = document?.rev, jumps = jumps
+            let parts = sections.map { ($0, blocks[$0] ?? []) }, rev = document?.rev, jumps = jumps, section = section
             seeking = Task {
                 let found = await Task.detached { parts.lazy.compactMap { part in part.1.first { $0.holds(words) }.map { (part.0, $0.id) } }.first }.value
                 // The person went elsewhere meanwhile, or the text is another one.
-                guard let found, document?.rev == rev, self.jumps == jumps else { return }
+                guard let found, !Task.isCancelled, document?.rev == rev, self.jumps == jumps, self.section == section else { return }
                 go(to: found.0, block: found.1)
             }
         }

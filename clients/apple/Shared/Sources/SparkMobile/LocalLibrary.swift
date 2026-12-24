@@ -415,8 +415,12 @@ public actor LocalLibrary {
     /// False for what is deleted or lies in the trash.
     func isKept(_ id: String) -> Bool { entries[id]?.archived == false }
 
-    /// Whether a source brought it, and not the person.
-    func isSubscribed(_ id: String) -> Bool { entries[id]?.feed != nil }
+    /// Whether a publisher wrote it, and not the person. An episode that came from another device has lost its subscription.
+    func isPublished(_ id: String) throws -> Bool {
+        try load()
+        guard let entry = entries[id] else { return true }
+        return entry.feed != nil || entry.audio != nil || entry.video != nil || ["播客", "会议"].contains(entry.category)
+    }
 
     func feed(of id: String) throws -> UUID? {
         try load()
