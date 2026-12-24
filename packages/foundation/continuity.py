@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS personal_state(
     fields TEXT NOT NULL,
     confirmed_at INTEGER NOT NULL,
     PRIMARY KEY(member, kind, resource));
+CREATE TABLE IF NOT EXISTS restores(id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS personal_writes(
     member TEXT NOT NULL,
     request TEXT NOT NULL,
@@ -307,10 +308,15 @@ def _personal_get(db, user, data, now):
     marks = exact_marks.load(db, me, item)
     if marks:
         fields["marksByID"] = marks
+    # Versions count on from the backup after a restore, so they cannot tell a client that newer work is missing.
+    restored = db.execute("SELECT id FROM restores ORDER BY rowid DESC LIMIT 1").fetchone()
     return {
         "version": row["version"] if row else 0,
         "sourceRev": row["source_rev"] if row else item["rev"],
+        # The revision that the positions of the marks belong to.
+        "rev": item["rev"],
         "fields": fields,
+        **({"restored": restored["id"]} if restored else {}),
     }
 
 

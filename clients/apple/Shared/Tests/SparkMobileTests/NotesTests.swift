@@ -54,6 +54,20 @@ import Testing
         #expect(await service.operations.allSatisfy { ["redeem", "pair_status", "capabilities", "reader", "pair_leave"].contains($0) })
     }
 
+    /// SwiftUI can show the same page twice in a row and cancel the task of the first.
+    @Test func aScreenThatGoesAwayLeavesNoEndlessWait() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "第一段"); $0.slow = ["reader"] }
+        let page = try await connection(service).page(.sample("a"))
+        let first = Task { await page.open() }
+        _ = await until { page.loading }
+        first.cancel()
+        await page.open()
+        #expect(page.document?.body == "第一段")
+        #expect(!page.loading && page.problem == nil)
+        #expect(await service.operations.count { $0 == "reader" } == 1)
+    }
+
     @Test func wordsThatAreGoneLeaveTheNote() async throws {
         let service = FakeService()
         await service.set { $0.documents["a"] = Self.document("a", body: "甲乙丙丁") }

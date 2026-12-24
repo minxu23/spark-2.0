@@ -305,6 +305,8 @@ class Hardening(unittest.TestCase):
                            nickname="n", confirm=True)["id"] for i in range(3)]
         lost, phone = (self.space.call("redeem", self.call(self.alice, "pair")["pairing"], dict(label="p")) for _ in range(2))
         unused = self.owner("invite", role="member")["invitation"]
+        target = dict(kind="doc", id="kept")
+        self.assertNotIn("restored", self.call(self.alice, "personal_get", target=target))
         with self.space.transaction() as c:
             backup = self.root / "backup.sqlite"
             shutil.copy(self.root / "state/service.sqlite", backup)
@@ -325,6 +327,8 @@ class Hardening(unittest.TestCase):
         self.assertEqual(result, dict(same=True, removed=0))
 
         self.open()
+        # Clients learn from this that what they synced since the backup is missing.
+        self.assertEqual(len(self.call(self.alice, "personal_get", target=target)["restored"]), 32)
         self.refused(403, "access_denied", self.call, self.bob, "capabilities")
         self.assertEqual(self.space.call("capabilities", replacement, {})["member"], self.bob["id"])
         self.refused(403, "access_denied", self.call, lost, "capabilities")

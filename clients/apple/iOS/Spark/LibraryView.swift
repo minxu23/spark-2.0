@@ -109,7 +109,8 @@ struct ReadingColumn: View {
 
     var body: some View {
         if let selection, let page = connection.page(selection) {
-            ReaderView(page: page)
+            // An article opens others on top of itself. Without a stack of its own the column would ignore that.
+            NavigationStack { ReaderView(page: page) }
                 .id(selection)
                 .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
         } else {
@@ -160,7 +161,7 @@ struct ShelfListing: View {
 
     private var rows: some View {
         List(selection: $selection) {
-            if list.onlyToday { ExpiryNote() }
+            if list.onlyToday { ExpiryNote(); SyncQuestion(connection: connection) }
             if list.onlyToday, connection.hasFilters {
                 header.plainRow()
                 TodaySections(connection: connection, marks: marks, selection: selection)
@@ -179,7 +180,7 @@ struct ShelfListing: View {
                 ForEach(shown, id: \.key) { item in
                     ItemRow(item: item, style: !connection.hasFilters ? .plain : list.onlyToday ? .today : .shelf,
                             selected: chosen(item))
-                        .itemRow(item.key, selected: chosen(item))
+                        .itemRow(item.key, selected: chosen(item)).modifier(ItemActions(connection: connection, item: item))
                 }
                 if list.hasMore, list.problem == nil {
                     HStack { Spacer(); ProgressView(); Spacer() }
@@ -190,13 +191,27 @@ struct ShelfListing: View {
             } header: {
                 if list.onlyToday, connection.hasFilters { SectionTitle("最新更新") } else { header }
             }
+            if list.problem != nil, !connection.offline.entries.isEmpty {
+                Section {
+                    ForEach(connection.offline.entries, id: \.key) { entry in
+                        let chosen = marks && selection == entry.key
+                        Text(verbatim: entry.title).font(.rowTitle).fontWeight(chosen ? .bold : nil).foregroundStyle(Color.tone(.ink))
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .accessibilityAddTraits(.isButton)
+                            .itemRow(entry.key, selected: chosen)
+                    }
+                } header: {
+                    SectionTitle("离线可读")
+                }
+            }
             if !local.isEmpty {
                 Section {
                     ForEach(local, id: \.key) { item in
                         ItemRow(item: item, style: .shelf, selected: chosen(item)).itemRow(item.key, selected: chosen(item))
+                            .modifier(ItemActions(connection: connection, item: item))
                     }
                 } header: {
-                    SectionTitle("只在这台设备上")
+                    SectionTitle(connection.sync.isOn ? "刚在这台设备上加入" : "只在这台设备上")
                 }
             }
         }

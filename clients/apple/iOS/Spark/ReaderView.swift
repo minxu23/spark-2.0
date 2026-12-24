@@ -19,6 +19,13 @@ struct ReaderView: View {
     @State private var home: Place.Tab?
     @State private var styling = false
     @State private var listing = false
+    @State private var citing = false
+    @State private var editor: DocumentEditor?
+    @State private var archiving = false
+    @State private var archiveProblem: String?
+    @Environment(\.dismiss) private var dismiss
+    /// An article that this report quotes.
+    @State private var cited: ReaderPage?
     @Environment(Place.self) private var place
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var system
@@ -52,14 +59,15 @@ struct ReaderView: View {
             .sheet(isPresented: Binding(get: { panel && !roomy }, set: { if !roomy { panel = $0 } })) {
                 NavigationStack {
                     NotesPanel(page: page) { panel = false }.environment(marking)
+                        .modifier(UndoBar(page: page, marking: marking))
                         // Beside the text it would name the article's own bar.
                         .navigationTitle("笔记").navigationBarTitleDisplayMode(.inline)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { panel = false } } }
                 }
                 .presentationDetents([.medium, .large])
-                .sheet(item: Binding(get: { roomy ? nil : marking.note }, set: { marking.note = $0 })) { NoteEditor(page: page, id: $0.id) }
+                .sheet(item: Binding(get: { roomy ? nil : marking.note }, set: { marking.note = $0 })) { NoteEditor(page: page, id: $0.id, marking: marking) }
             }
-            .sheet(item: Binding(get: { panel && !roomy ? nil : marking.note }, set: { marking.note = $0 })) { NoteEditor(page: page, id: $0.id) }
+            .sheet(item: Binding(get: { panel && !roomy ? nil : marking.note }, set: { marking.note = $0 })) { NoteEditor(page: page, id: $0.id, marking: marking) }
             .sheet(isPresented: $styling) {
                 NavigationStack {
                     StyleView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { styling = false } } }
@@ -68,16 +76,41 @@ struct ReaderView: View {
             }
             .onChange(of: panel && roomy) { takeRoom($1) }
             .onAppear {
+                page.isOpen = true
                 if home == nil { home = place.tab }
                 takeRoom(panel && roomy)
             }
-            .onDisappear { takeRoom(false) }
+            .onDisappear {
+                takeRoom(false)
+                page.isOpen = false
+                Task { await page.leave() }
+            }
             .sheet(isPresented: $listing) { FilesView(page: page) }
+            .sheet(isPresented: $citing) {
+                OriginView(page: page) { chosen in
+                    citing = false
+                    cited = chosen
+                }
+            }
+            .navigationDestination(item: $cited) { ReaderView(page: $0) }
+            .sheet(item: $editor) { editor in
+                EditorView(editor: editor) { key in
+                    // A copy opens on top of the article it came from.
+                    if key != page.item.key { cited = page.sibling(key) }
+                }
+            }
+            .confirmationDialog("移到废纸篓？", isPresented: $archiving, titleVisibility: .visible) {
+                Button("移到废纸篓", role: .destructive, action: archive)
+            } message: {
+                Text(page.isShared ? "所有设备上都不再显示，共享也会停止。以后恢复，要在 Mac 或网页版重新共享。" : "所有设备上都不再显示。可以在书架底部的废纸篓里恢复。")
+                    + Text(page.hasDraft ? "没保存的修改会留在「我的」里。" : "")
+            }
             .sheet(item: $marking.footnote) { footnote in
                 FootnoteView(label: footnote.id, text: page.footnote(footnote.id))
             }
             .fullScreenCover(item: $marking.file) { FileCover(page: page, name: $0.name) }
             .task { await page.open() }
+            .handsOver(page.document == nil ? nil : page.item.kind.rawValue + page.item.id) { [page] in await page.handOver() }
             .task {
                 FontShelf.shared.prepare(appearance.style.body)
                 FontShelf.shared.prepare(appearance.style.heading)
@@ -85,6 +118,14 @@ struct ReaderView: View {
             .onChange(of: phase) {
                 if phase == .active { Task { await page.open() } }
             }
+    }
+
+    private func archive() {
+        Task {
+            archiveProblem = await page.archive()
+            guard archiveProblem == nil else { return }
+            if !place.close(page.item.key) { dismiss() }
+        }
     }
 
     private func takeRoom(_ take: Bool) {
@@ -108,6 +149,9 @@ struct ReaderView: View {
     @ViewBuilder private var content: some View {
         if page.document != nil {
             article
+                .modifier(UndoBar(page: page, marking: marking))
+                // Below the text, because reading goes on in the middle of it and a bar above would move the lines.
+                .safeAreaInset(edge: .bottom, spacing: 0) { if let since = page.offlineSince { offline(since) } }
         } else if let problem = page.problem {
             ScrollView {
                 Note(text: problem, action: ("重试", { Task { await page.open() } })).padding(21)
@@ -145,6 +189,10 @@ struct ReaderView: View {
                     Toggle("稍后再读", isOn: Binding(get: { state.later == true }, set: { page.set(.later, $0) }))
                     Toggle("已读", isOn: Binding(get: { state.read == true }, set: { page.set(.read, $0) }))
                     if page.item.kind == .doc { Button("附件") { listing = true } }
+                    if page.canEdit {
+                        Button("编辑标题和正文") { editor = page.editor() }
+                        Button("移到废纸篓", role: .destructive) { archiving = true }
+                    }
                     if let original = page.original {
                         Link(page.item.kind == .job ? "在浏览器打开视频" : "在浏览器打开原网页", destination: original)
                     }
@@ -171,6 +219,8 @@ struct ReaderView: View {
                         .modifier(reports(block.id))
                 }
                 Color.clear.frame(height: 1).id(-2).onAppear { ending = true }.onDisappear { ending = false }.accessibilityHidden(true)
+                // The end of a summary is not the end of the article.
+                if page.section == page.sections.last { ReadingEnd(page: page) { panel = true }.id(-3) }
             }
             .scrollTargetLayout()
             .frame(maxWidth: appearance.style.width)
@@ -194,6 +244,17 @@ struct ReaderView: View {
         .task(id: page.document?.rev) { await page.loadPictures() }
     }
 
+    private func offline(_ since: Date) -> some View {
+        HStack(spacing: 12) {
+            Text("连不上服务。这是\(since.formatted(.relative(presentation: .named)))存在这台设备上的版本。")
+                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            Button("重试") { Task { await page.open() } }.buttonStyle(RoomyButton()).fontWeight(.medium).disabled(page.loading)
+        }
+        .font(.callout).foregroundStyle(Color.tone(.ink))
+        .padding(.horizontal, 21).padding(.vertical, 6)
+        .background(Color.tone(.soft))
+    }
+
     private var drafts: some View {
         Picker("稿件", selection: Binding(get: { page.section }, set: page.show)) {
             ForEach(page.sections, id: \.self) { Text($0.title(page.item.kind)).tag($0) }
@@ -215,6 +276,7 @@ struct ReaderView: View {
     private final class Position {
         /// The last place the page went to. What is seen before it goes to the next one says nothing.
         var landing: Landing?
+        /// Only set while the page goes somewhere.
         var top: Int?
         /// The block the page last rested on. A new width moves the text before anyone hears of it, and the page with it.
         var rest: Int?
@@ -224,7 +286,9 @@ struct ReaderView: View {
     private var followed: Binding<Int?> {
         _ = moves
         let section = page.section
-        return Binding { position.landing?.section == section ? position.top : nil } set: { if position.landing?.section == section { position.top = $0 } }
+        // What the system writes here is not kept. It names the next block while the end of this one is still in view,
+        // and the next update of the page would move the text there.
+        return Binding { position.landing?.section == section ? position.top : nil } set: { _ in }
     }
 
     private func reports(_ block: Int) -> FirstVisible {
@@ -265,6 +329,8 @@ struct ReaderView: View {
             if let offset, let last, abs(offset - last) < 1 { break }
             last = offset
         }
+        // The text is there. Nothing holds it from now on.
+        move(to: nil)
         placed = true
     }
 
@@ -284,12 +350,62 @@ struct ReaderView: View {
             if page.sections.count > 1 {
                 drafts.pickerStyle(.segmented).fixedSize()
             }
+            if let origin = page.origin, !origin.sources.isEmpty || origin.previous != nil {
+                Button(origin.sources.isEmpty ? "上一版" : "引用的原文 \(origin.sources.count) 处") { citing = true }.buttonStyle(RoomyButton()).font(.callout)
+            }
+            if page.canEdit, page.hasDraft { Note(text: "这篇有没保存的修改。", action: ("接着改", { editor = page.editor() })) }
+            if let archiveProblem { Note(text: archiveProblem) }
             if page.lostQuote { Note(text: "原文已经改动，没有找到引用的那一段。") }
             if let problem = page.problem { Note(text: problem, action: ("重试", { Task { await page.open() } })) }
             if let problem = page.notesProblem { Note(text: problem) }
         }
         .foregroundStyle(Color.tone(.ink))
         .padding(.top, 16).padding(.bottom, 24)
+    }
+}
+
+/// The passages a report quotes, by the numbers in its text.
+private struct OriginView: View {
+    let page: ReaderPage
+    let open: (ReaderPage) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(Array((page.origin?.sources ?? []).enumerated()), id: \.offset) { index, source in
+                    Button { if let page = page.page(of: source) { open(page) } } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text("\(index + 1)").monospacedDigit().foregroundStyle(Color.tone(.muted))
+                            VStack(alignment: .leading, spacing: 5) {
+                                if let title = source.title { Text(verbatim: title).font(.rowTitle).foregroundStyle(Color.tone(.ink)) }
+                                if let quote = source.quote { Text(verbatim: ArticleText.plain(quote)).lineLimit(4).foregroundStyle(Color.tone(.muted)) }
+                                if let state = words(source.state) { Text(state).font(.meta).foregroundStyle(Color.tone(.warm)) }
+                            }
+                        }
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).disabled(source.id == nil)
+                    .plainRow()
+                }
+                if let previous = page.origin?.previous, !previous.isEmpty {
+                    Button("看上一版报告") { if let page = page.previousEdition() { open(page) } }.buttonStyle(RoomyButton()).plainRow()
+                }
+            }
+            .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
+            .navigationTitle("引用的原文").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func words(_ state: ReportOrigin.Source.State) -> String? {
+        switch state {
+        case .current, .moved: nil
+        case .changed: "这一段后来改过，点开看现在的全文。"
+        case .unavailable: "你现在看不到这篇原文。"
+        }
     }
 }
 

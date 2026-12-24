@@ -18,7 +18,11 @@ public struct LibraryCapabilities: Codable, Sendable, Equatable {
 
 public struct ShelfFilter: Hashable, Sendable {
     public enum Owned: String, Sendable { case all = "", mine, others }
-    public enum Collected: String, Sendable { case all = "", starred, later, unread, notes }
+    public enum Collected: String, Sendable {
+        case all = "", starred, later, unread, notes
+        /// What was opened last. It is made on the phone, so no service hears of it.
+        case recent
+    }
 
     /// The category name the service uses for materials without one.
     public static let uncategorized = "none"
@@ -34,7 +38,7 @@ public struct ShelfFilter: Hashable, Sendable {
 
     /// Only what is chosen, because an older service would ignore a filter and send everything.
     var payload: [String: Any] {
-        ["category": category, "source": source, "owned": owned.rawValue, "list": list.rawValue].filter { !$0.value.isEmpty }
+        ["category": category, "source": source, "owned": owned.rawValue, "list": list == .recent ? "" : list.rawValue].filter { !$0.value.isEmpty }
     }
 }
 

@@ -147,7 +147,7 @@ class Stage17G4:
         self.assertEqual(receipt["version"], 1)
         self.assertEqual(self.ok("personal_patch", self.main, **winner), receipt)
         self.assertEqual(self.send("personal_patch", self.phone, **dict(loser, request=winner["request"])), CHANGED)
-        expected = dict(version=1, sourceRev=self.rev, fields={"positions": {"body": position}})
+        expected = dict(version=1, sourceRev=self.rev, rev=self.rev, fields={"positions": {"body": position}})
         for token in (self.main, self.phone, self.tablet):
             self.assertEqual(self.ok("personal_get", token, target=DOC), expected)
             self.assertEqual(self.ok("reader", token, **DOC)["version"], 0)
