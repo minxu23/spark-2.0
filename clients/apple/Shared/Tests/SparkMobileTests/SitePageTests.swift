@@ -252,6 +252,29 @@ import WebKit
         #expect(entry.category == "论文" && entry.files.map(\.name) == ["Name.pdf"] && entry.title == "Name")
     }
 
+    @Test func aPageThePersonOpenedIsReadAsItStands() async throws {
+        let (session, inbox, connection, library) = try await opened(), address = "https://mp.weixin.qq.com/s/abc", clipper = try #require(connection.clipper)
+        let id = try #require(inbox.store(title: "mp.weixin.qq.com", address: address)), name = id.uuidString.lowercased()
+        #expect(await session.collect(id, from: inbox))
+        #expect(await until { clipper.states[name] == .failed("要验证。") })
+        #expect(clipper.proof(for: URL(string: address)) != nil && clipper.proof(for: URL(string: "https://example.org/a")) == nil)
+        func show(_ html: String, _ base: String) async throws -> WKWebView {
+            let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
+            view.loadHTMLString(html, baseURL: URL(string: base))
+            while view.isLoading { try await Task.sleep(for: .milliseconds(20)) }
+            return view
+        }
+        let page = #"<title>题目</title><div id="js_content"><p>验证以后的正文。</p></div>"#
+        // One that is still at its proof, or that went to another site, changes nothing.
+        #expect(await clipper.read(name, from: try await show("环境异常", address))?.contains("验证") == true)
+        #expect(await clipper.read(name, from: try await show(page, "https://example.org/s/abc")) != nil && clipper.states[name] == .failed("要验证。"))
+        #expect(await clipper.read(name, from: try await show(page, address)) == nil && clipper.states[name] == nil)
+        #expect(try await library.whole(name)?.body.contains("验证以后的正文。") == true)
+        #expect(try await library.entry(name)?.title == "题目")
+        // It no longer waits for a text.
+        #expect(await clipper.read(name, from: try await show(page, address)) != nil)
+    }
+
     /// A subscription must not lead Spark through a list of such pages by itself.
     @Test func suchPagesOfASubscriptionWaitUntilTheyAreOpened() async throws {
         let (session, _, connection, library) = try await opened(), feed = Feed(id: UUID(), title: "源", kind: "信息", address: "https://example.org/feed", start: 5, added: .now)

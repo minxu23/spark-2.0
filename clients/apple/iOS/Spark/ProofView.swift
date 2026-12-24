@@ -20,7 +20,7 @@ struct ProofView: View {
                 Text(simplified: problem ?? "这里是原网页。看到验证就自己完成，等正文出现后点「读取这一页」。关掉后不保留登录。")
                     .font(.callout).foregroundStyle(Color.tone(problem == nil ? .muted : .warm))
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 21).padding(.vertical, 10)
-                if let view { Web(view: view) } else { Spacer() }
+                if let view { Web(view: view).ignoresSafeArea(edges: .bottom) } else { Spacer() }
             }
             .background(Color.tone(.paper))
             .navigationTitle("打开网页").navigationBarTitleDisplayMode(.inline)
