@@ -48,10 +48,10 @@ struct FeedSource: Sendable {
 
     struct Found: Sendable, Equatable {
         var title: String
-        /// Where the feed lies.
-        var address: URL
+        /// Where to ask the next time.
+        var lasting: URL
         /// Where it was read this time.
-        var final: URL?
+        var address: URL?
         var items: [FeedItem]
         /// The videos of a channel, without dates, and reaching further back than its feed.
         var isNewestFirst = false
@@ -161,14 +161,14 @@ struct FeedSource: Sendable {
         if let found = try await known(url, skipsShorts: skipsShorts) { return found }
         let answer = try await get(url)
         if let read = FeedReader.read(answer.data, from: answer.address) {
-            return Found(title: read.title.isEmpty ? url.host() ?? "" : read.title, address: answer.lasting, final: answer.address, items: read.items)
+            return Found(title: read.title.isEmpty ? url.host() ?? "" : read.title, lasting: answer.lasting, address: answer.address, items: read.items)
         }
         guard let next = Self.named(in: String(decoding: answer.data, as: UTF8.self), of: answer.address) else {
             throw Failure("这个网页没有提供订阅地址。可以换成它的 RSS 或 Atom 地址再试。")
         }
         let feed = try await get(next)
         guard let read = FeedReader.read(feed.data, from: feed.address) else { throw Failure("这个网页给出的订阅地址读不出来。") }
-        return Found(title: read.title.isEmpty ? url.host() ?? "" : read.title, address: feed.lasting, final: feed.address, items: read.items)
+        return Found(title: read.title.isEmpty ? url.host() ?? "" : read.title, lasting: feed.lasting, address: feed.address, items: read.items)
     }
 
     /// Reads a subscription again.
@@ -187,7 +187,7 @@ struct FeedSource: Sendable {
     private static func isGone(_ error: any Error) -> Bool {
         switch error {
         case let refused as Refused: (400..<500).contains(refused.status) && refused.status != 429
-        case let error as URLError: [.cannotFindHost, .dnsLookupFailed].contains(error.code)
+        case let error as URLError: [.cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot].contains(error.code)
         default: error is Failure
         }
     }
@@ -226,11 +226,11 @@ struct FeedSource: Sendable {
             do {
                 let answer = try await get(url)
                 guard let read = FeedReader.read(answer.data, from: url) else { throw Failure("YouTube 没有给出这个频道的内容。") }
-                return Found(title: read.title, address: url, items: read.items)
+                return Found(title: read.title, lasting: url, items: read.items)
             } catch let refused as Refused where (refused.status == 404 || refused.status >= 500) && list != nil {
                 // Some lists have no feed, as Spark 1.0 found out, and at times YouTube answers for none of them.
                 let found = try await playlist(list!)
-                return Found(title: found.title, address: url, items: found.items, isNewestFirst: list!.hasPrefix("UU"))
+                return Found(title: found.title, lasting: url, items: found.items, isNewestFirst: list!.hasPrefix("UU"))
             }
         }
         if let list = query.first(where: { $0.name == "list" })?.value, list.wholeMatch(of: /[A-Za-z0-9_-]{5,120}/) != nil {

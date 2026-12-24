@@ -111,7 +111,7 @@ import SparkCore
         guard again == nil, !wanted.query.isEmpty else { return }
         again = Task { [weak self] in
             // Also until a search ends that began before the article came.
-            repeat { try? await Task.sleep(for: .seconds(1)) } while self?.loading == true || self?.searching == true
+            repeat { try? await Task.sleep(for: .seconds(1)) } while self?.connection?.ended == false && (self?.loading == true || self?.searching == true)
             self?.again = nil
             if self?.foundNothing == true, self?.connection?.ended == false { await self?.reload() }
         }

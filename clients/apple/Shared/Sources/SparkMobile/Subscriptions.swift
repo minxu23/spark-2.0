@@ -170,7 +170,7 @@ import SparkCore
         do {
             let found = try await source.find(url)
             let title = found.title.isEmpty ? url.host() ?? "" : found.title
-            if let known = feeds.first(where: { Self.isSame($0, url.absoluteString) || Self.isSame($0, found.address.absoluteString) || Self.isSame($0, found.final?.absoluteString ?? "") }) {
+            if let known = feeds.first(where: { Self.isSame($0, url.absoluteString) || Self.isSame($0, found.lasting.absoluteString) || Self.isSame($0, found.address?.absoluteString ?? "") }) {
                 throw FeedSource.Failure("已经订阅了「\(known.title)」。")
             }
             return Offer(title: String(title.prefix(200)), kind: found.kind, recent: found.items.prefix(5).map(\.title), address: url.absoluteString, found: found)
@@ -183,7 +183,7 @@ import SparkCore
     @discardableResult public func add(_ offer: Offer, title: String, kind: String, group: String, start: Int) async -> Bool {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         var feed = Feed(title: title.isEmpty ? offer.title : String(title.prefix(200)), kind: Feed.kinds.contains(kind) ? kind : offer.kind,
-                        group: group.trimmingCharacters(in: .whitespacesAndNewlines), address: offer.address, feed: offer.found.address.absoluteString, start: start)
+                        group: group.trimmingCharacters(in: .whitespacesAndNewlines), address: offer.address, feed: offer.found.lasting.absoluteString, start: start)
         // It has just been asked, so opening Spark must not ask it again while its articles are written.
         feed.attempted = .now
         guard open(), !feeds.contains(where: { Self.isSame($0, feed.address) || Self.isSame($0, feed.feed!) }), save(feed) else { return false }
@@ -303,30 +303,32 @@ import SparkCore
 
     /// Puts what is new into the library and then remembers it. If the app ends in between, the library knows the articles by their names.
     private func take(_ found: FeedSource.Found, for id: UUID) async -> (count: Int, left: Int) {
+        // Away from the screen, because a source may have many thousands of items.
+        let items = found.items, stamps = await Task.detached { items.map(\.stamps) }.value
         guard var feed = feeds.first(where: { $0.id == id }) else { return (0, 0) }
         let isFirst = feed.checked == nil, old = Set(feed.seen)
-        var marks = [String](), known = Set<String>(), new = [FeedItem]()
+        var marks = [String](), known = Set<String>(), new = [(item: FeedItem, stamps: [String])]()
         // A list without dates may reach further back than the feed did. What stands below something known is old.
-        let edge = isFirst || !found.isNewestFirst ? nil : found.items.firstIndex { !old.isDisjoint(with: $0.stamps) }
-        for (place, item) in found.items.enumerated() where old.isDisjoint(with: item.stamps) && known.isDisjoint(with: item.stamps) {
-            known.formUnion(item.stamps)
+        let edge = isFirst || !found.isNewestFirst ? nil : stamps.firstIndex { !old.isDisjoint(with: $0) }
+        for (place, item) in items.enumerated() where old.isDisjoint(with: stamps[place]) && known.isDisjoint(with: stamps[place]) {
+            known.formUnion(stamps[place])
             // A source that changes its marks or shows more of its past brings nothing new. A day is left for time zones.
             let isOld = !isFirst && item.published.map { published in feed.since.map { published < $0.addingTimeInterval(-86_400) } ?? false } ?? false
-            if isOld || edge.map({ place > $0 }) == true || feed.skipsShorts && item.isShort { marks += item.stamps } else { new.append(item) }
+            if isOld || edge.map({ place > $0 }) == true || feed.skipsShorts && item.isShort { marks += stamps[place] } else { new.append((item, stamps[place])) }
         }
         // Items without a date stand where the source put them.
-        if new.allSatisfy({ $0.published != nil }) { new.sort { $0.published! > $1.published! } }
+        if new.allSatisfy({ $0.item.published != nil }) { new.sort { $0.item.published! > $1.item.published! } }
         let wanted = Array(new.prefix(isFirst ? feed.start : Self.most)), rest = new.dropFirst(wanted.count)
         var count = 0
         // Without a date and without anything known beside it, nobody can tell whether an episode is new enough to pay for.
-        let isAnchored = found.items.contains { !old.isDisjoint(with: $0.stamps) }
-        for (place, item) in wanted.enumerated() {
+        let isAnchored = stamps.contains { !old.isDisjoint(with: $0) }
+        for (place, (item, own)) in wanted.enumerated() {
             // Left meanwhile.
             guard feeds.contains(where: { $0.id == id }) else { return (count, 0) }
             do {
                 // What was there before the subscription is not new today.
                 let at = Date.now.addingTimeInterval(Double(-place))
-                let isOwn = [found.address.absoluteString, feed.address].contains { FeedSource.isSite(of: $0, item.link) }
+                let isOwn = [found.lasting.absoluteString, feed.address].contains { FeedSource.isSite(of: $0, item.link) }
                 if let new = try await library.take(item, of: feed, at: isFirst ? min(item.published ?? at, at) : at, isOwn: isOwn, others: Set(feeds.map(\.id)).subtracting([id])) {
                     count += 1
                     // What comes with a new subscription is old, and a whole list of them would cost a lot.
@@ -336,7 +338,7 @@ import SparkCore
                 problem = MobileSession.message(error)
                 return (count, 0)
             }
-            marks += item.stamps
+            marks += own
         }
         // It may have been changed or removed while the library was written.
         guard let now = feeds.first(where: { $0.id == id }) else { return (count, 0) }
@@ -345,13 +347,13 @@ import SparkCore
         if isFirst {
             marks += rest.flatMap(\.stamps)
             // A date that is still to come must not make everything before it old.
-            feed.since = (wanted.compactMap(\.published).min() ?? found.items.compactMap(\.published).max()).map { min($0, .now) }
+            feed.since = (wanted.compactMap(\.item.published).min() ?? items.compactMap(\.published).max()).map { min($0, .now) }
         }
-        feed.latest = (found.items.compactMap(\.published).filter { $0 <= .now } + [feed.latest].compactMap { $0 }).max()
+        feed.latest = (items.compactMap(\.published).filter { $0 <= .now } + [feed.latest].compactMap { $0 }).max()
         // What the source still shows, and as much again of what it showed before.
-        let shown = Set(found.items.flatMap(\.stamps)), all = marks + feed.seen
+        let shown = Set(stamps.joined()), all = marks + feed.seen
         feed.seen = all.filter(shown.contains) + all.filter { !shown.contains($0) }.prefix(400)
-        (feed.checked, feed.attempted, feed.failure, feed.feed) = (.now, .now, nil, found.address.absoluteString)
+        (feed.checked, feed.attempted, feed.failure, feed.feed) = (.now, .now, nil, found.lasting.absoluteString)
         if count > 0 { feed.arrived = .now }
         save(feed)
         return (count, isFirst ? 0 : rest.count)

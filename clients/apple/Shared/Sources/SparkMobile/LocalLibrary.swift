@@ -233,10 +233,10 @@ public actor LocalLibrary {
         var words = ""
         for line in lines where words.count < 160 {
             guard !line.hasPrefix("#"), !line.hasPrefix("!["), !ArticleFacts.isFact(String(line)), !line.hasPrefix("```"), line != placeholder else { continue }
-            let plain = ArticleText.plain(String(line.prefix(600))).trimmingCharacters(in: CharacterSet(charactersIn: ">-*| ").union(.whitespaces))
+            let plain = ArticleText.plain(line.short(600)).trimmingCharacters(in: CharacterSet(charactersIn: ">-*| ").union(.whitespaces))
             if !plain.isEmpty { words += (words.isEmpty ? "" : " ") + plain }
         }
-        return String(words.prefix(160))
+        return words.short(160)
     }
 
     // MARK: Collecting
@@ -255,14 +255,14 @@ public actor LocalLibrary {
         let words = Self.digest(item.title, item.body)
         if let known = entries[id] {
             // An entry of an earlier version does not say what it was made of.
-            if let collected = known.collected { if collected == words { return id } } else if known.title == String(item.title.prefix(300)), (try? text(known)) == item.body { return id }
+            if let collected = known.collected { if collected == words { return id } } else if known.title == item.title.short(300), (try? text(known)) == item.body { return id }
             // The same name every time, because the item may come again.
             id = Self.name(of: id + words)
             if entries[id] != nil { return id }
         }
         let page = item.address.flatMap { item.text.isEmpty && item.video == nil ? $0 : nil }
         let body = item.body
-        let entry = Entry(id: id, title: String(item.title.prefix(300)), rev: 1, created: Self.now, updated: Self.now,
+        let entry = Entry(id: id, title: item.title.short(300), rev: 1, created: Self.now, updated: Self.now,
                           category: item.address == nil ? "随手记" : "剪藏", source: String((item.address.flatMap { URL(string: $0)?.host() } ?? "").prefix(200)),
                           summary: Self.excerpt(body), files: item.files.map { .init(name: $0.name, digest: $0.digest, size: $0.size) },
                           page: page.map { .waiting($0) }, link: item.address, collected: words)
@@ -275,13 +275,13 @@ public actor LocalLibrary {
         try load()
         let id = "feed-" + FeedItem.stamp(feed.id.uuidString + "\n" + item.stamp), link = item.link.isEmpty ? nil : item.link
         // The person may have collected the page before, or had the same subscription.
-        let published = item.published.map { Int($0.timeIntervalSince1970) }, title = String(item.title.prefix(300))
+        let published = item.published.map { Int($0.timeIntervalSince1970) }, title = item.title.short(300)
         guard entries[id] == nil, !entries.values.contains(where: {
             // Another subscription may name the pages and the episodes of this one, and must not keep the real ones away.
-            // What came from a source that was left is known, or it would come again with the next one.
+            // With the same title it is the same, such as from the earlier address of a source that was left.
             let isOther = $0.feed.map(others.contains) ?? false
-            if isOther, isOwn, $0.isGuest == true { return false }
-            return item.hasOwnLink && link != nil && $0.link == link || !isOther && !item.audio.isEmpty && $0.audio == item.audio
+            if isOwn, $0.isGuest == true, $0.feed != feed.id, isOther || $0.title != title { return false }
+            return item.hasOwnLink && link != nil && $0.link == link || !item.audio.isEmpty && $0.audio == item.audio && (!isOther || $0.title == title)
                 // A show that moves gives its episodes new marks and new addresses.
                 || item.isEpisode && published != nil && $0.feed == feed.id && $0.published == published && $0.title == title
         })
@@ -292,11 +292,11 @@ public actor LocalLibrary {
         let begin = page == nil ? "" : Self.excerpt(item.text)
         let body = [facts.line, begin.isEmpty ? "" : "> " + begin, link.map { "原网页：" + $0 } ?? "",
                     page == nil ? item.text : Self.placeholder].filter { !$0.isEmpty }.joined(separator: "\n\n")
-        let entry = Entry(id: id, title: String(item.title.prefix(300)), rev: 1, created: Self.now, updated: Int(date.timeIntervalSince1970), category: feed.kind,
+        let entry = Entry(id: id, title: item.title.short(300), rev: 1, created: Self.now, updated: Int(date.timeIntervalSince1970), category: feed.kind,
                           source: feed.title, summary: Self.excerpt(item.text), page: page.map { .waiting($0) }, feed: feed.id, link: link,
                           published: published, author: facts.author, seconds: facts.seconds,
                           audio: item.audio.isEmpty ? nil : item.audio, video: item.video.isEmpty ? nil : item.video,
-                          given: page != nil && item.text.count > begin.count ? item.text : nil,
+                          given: page != nil && item.text.count > begin.count ? item.text.short(200_000) : nil,
                           transcript: item.transcript.isEmpty ? nil : item.transcript, isGuest: isOwn ? nil : true)
         try create(entry, body: body, files: [])
         return id
@@ -336,7 +336,7 @@ public actor LocalLibrary {
         }
         // A title that the person wrote stays.
         let isPlain = entry.title == address || entry.title == URL(string: address)?.host()
-        let name = isPlain && SparkText.hasVisibleText(title) ? String(title.prefix(300)) : entry.title
+        let name = isPlain && SparkText.hasVisibleText(title) ? title.short(300) : entry.title
         let more = try add(files, to: id)
         // What the subscription said about it stands there already.
         let found = ArticleFacts(author: entry.author == nil ? facts.author : nil, published: entry.published == nil ? facts.published : nil)

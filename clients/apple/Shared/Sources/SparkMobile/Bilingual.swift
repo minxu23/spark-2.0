@@ -79,7 +79,7 @@ public struct Bilingual: Sendable, Equatable {
     private static func hasHan(_ text: String) -> Bool { text.unicodeScalars.contains(where: isHan) }
 
     /// Addresses say nothing about the language around them.
-    private static func words(_ text: String) -> String {
+    static func words(_ text: String) -> String {
         text.contains("://") ? text.replacing(/\]\(<[^<>]{0,8000}>\)|\]\([^)\]\s]{0,8000}\)|https?:\/\/[^\s)>]+/, with: "]") : text
     }
 

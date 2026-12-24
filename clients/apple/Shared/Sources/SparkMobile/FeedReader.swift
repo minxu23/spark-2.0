@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SparkCore
 
@@ -28,13 +29,19 @@ struct FeedItem: Sendable, Equatable {
     /// The same item under its address, for feeds that change their marks.
     var stamps: [String] { [stamp] + (link.isEmpty || !hasOwnLink ? [] : [Self.stamp(link)]) }
 
-    static func stamp(_ text: String) -> String { String(SparkTransport.fingerprint(Data(text.utf8)).prefix(20)) }
+    /// The beginning of its digest, as short as it is quick to make for many thousands of items.
+    static func stamp(_ text: String) -> String {
+        let digits = Array("0123456789abcdef".utf8)
+        return String(decoding: SHA256.hash(data: Data(text.utf8)).prefix(10).flatMap { [digits[Int($0 >> 4)], digits[Int($0 & 15)]] }, as: UTF8.self)
+    }
 }
 
 /// Reads RSS and Atom. What came before a mistake in the file counts.
 final class FeedReader: NSObject, XMLParserDelegate {
     private(set) var title = ""
     private(set) var items = [FeedItem]()
+    /// No source has more. They would only keep the phone busy.
+    static let most = 20_000
     private var isFeed = false
     private let source: URL
     private var path = [String]()
@@ -151,6 +158,7 @@ final class FeedReader: NSObject, XMLParserDelegate {
     }
 
     private func finish() {
+        guard items.count < Self.most else { return }
         var item = FeedItem()
         item.key = fields["guid"] ?? fields["id"] ?? ""
         let link = fields["link"] ?? (ArticleBlock.webAddress(item.key) == nil ? nil : item.key)
@@ -189,7 +197,7 @@ final class FeedReader: NSObject, XMLParserDelegate {
     }
 
     private static func line(_ text: String) -> String {
-        FeedText.entities(String(text.prefix(4000)).replacing(/<[^<>]*>/, with: "")).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        FeedText.entities(text.short(4000).replacing(/<[^<>]*>/, with: "")).split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     /// Atom writes a name among other marks, and RSS an address with the name in brackets.
@@ -197,7 +205,7 @@ final class FeedReader: NSObject, XMLParserDelegate {
         // A list may have a hundred thousand items without one.
         guard !text.isEmpty else { return "" }
         // Without patterns, because a field may be megabytes long and made to keep them busy.
-        let text = text.prefix(4000)
+        let text = text.short(4000)
         if let start = text.range(of: "<name>")?.upperBound, let end = text.range(of: "</name>", range: start..<text.endIndex)?.lowerBound {
             return ArticleFacts.name(line(String(text[start..<end]))) ?? ""
         }

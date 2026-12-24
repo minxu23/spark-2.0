@@ -123,6 +123,26 @@ import Testing
         #expect(feed.items.count == 60 && feed.items.reduce(0) { $0 + $1.text.utf8.count } < 16_000_000)
     }
 
+    @Test func aFeedMadeToGrowStaysSmallAndQuick() throws {
+        func text(_ body: String) throws -> FeedItem {
+            try #require(FeedReader.read(Data("<rss><channel><item><title>a\(String(repeating: "\u{301}", count: 100_000))</title><link>https://example.com/a</link><description><![CDATA[\(body)]]></description></item></channel></rss>".utf8), from: URL(string: "https://example.com/feed")!)?.items.first)
+        }
+        let took = try ContinuousClock().measure {
+            // Every line inside eight quotes, and items far down in a list.
+            let quote = String(repeating: "<blockquote>", count: 8), end = String(repeating: "</blockquote>", count: 8)
+            #expect(try text(quote + "<pre>a" + String(repeating: "\n", count: 900_000) + "b</pre>" + end).text.utf8.count < 3_000_000)
+            #expect(try text(String(repeating: "<ul>", count: 9) + String(repeating: "<li>x", count: 150_000)).text.utf8.count < 3_000_000)
+            // Marks without end on one letter, and pictures that say nothing.
+            let marks = try text("a" + String(repeating: "<i>\u{301}", count: 100_000))
+            #expect(marks.title.unicodeScalars.count <= 16_000 && marks.title.short(300).unicodeScalars.count <= 1200)
+            _ = try text(String(repeating: "<img>", count: 180_000))
+        }
+        #expect(took < .seconds(60), "\(took)")
+        let many = String(repeating: "<item><guid>1</guid><title>a</title></item>", count: 30_000)
+        #expect(FeedReader.read(Data(("<rss><channel>" + many + "</channel></rss>").utf8), from: URL(string: "https://example.com/feed")!)?.items.count == FeedReader.most)
+        #expect(FeedItem.stamp("甲") == String(SparkTransport.fingerprint(Data("甲".utf8)).prefix(20)))
+    }
+
     /// Each beginning of a picture looked for its end through all the others.
     @Test func manyHalfPicturesAreReadQuickly() async {
         for part in ["![", "![](<", "![](<https:", "![](https:", "![a](https://a.b/c)`", "](<", "](", "[![](https://a.b/c)](<"] {
@@ -130,6 +150,7 @@ import Testing
             let took = ContinuousClock().measure {
                 _ = FeedReader.read(Data("<rss><channel><item><title>t</title><link>https://example.com/a</link><description><![CDATA[\(text)<p>x</p>]]></description></item></channel></rss>".utf8), from: URL(string: "https://example.com/feed")!)
                 _ = PagePictures.apart(text)
+                _ = Bilingual.words("https://a.b/ " + text)
             }
             #expect(took < .seconds(20), "\(part) \(took)")
         }
@@ -140,7 +161,7 @@ import Testing
         web[old] = .failure(FeedSource.Refused(status: 410))
         web[new] = .success(Self.rss([("a", 1)]))
         let source = FeedSource(load: web.load), feed = Feed(title: "x", kind: "信息", address: new, feed: old, start: 1)
-        #expect(try await source.read(feed).address.absoluteString == new)
+        #expect(try await source.read(feed).lasting.absoluteString == new)
         web[new] = .failure(FeedSource.Refused(status: 500))
         await #expect(throws: FeedSource.Refused(status: 410)) { try await source.read(feed) }
         web[new] = .failure(URLError(.notConnectedToInternet))
@@ -210,6 +231,23 @@ import Testing
                              ("https://feeds.substack.com/x", "https://real.substack.com/p"), ("https://evilexample.com/f", "https://example.com/a")] {
             #expect(!FeedSource.isSite(of: feed, page), "\(feed)")
         }
+    }
+
+    @Test func aSourceThatWasLeftKeepsOnlyTheSameArticleAway() async throws {
+        let session = session()
+        session.showLibrary()
+        let feeds = try #require(session.subscriptions)
+        func subscribe(_ address: String, _ feed: String) async throws {
+            web[address] = .success(feed)
+            let offer = try await feeds.look(address)
+            #expect(await feeds.add(offer, title: address, kind: "信息", group: "", start: 5))
+        }
+        let real = Self.rss([("a", 1), ("b", 2)])
+        // One article by its own name, and one by another.
+        try await subscribe("https://other.example/feed", real.replacing("<title>b</title>", with: "<title>假的</title>"))
+        feeds.remove(try #require(feeds.feeds.first).id)
+        try await subscribe("https://example.com/feed", real)
+        #expect(try await titles(session).sorted() == ["a", "b", "假的"])
     }
 
     @Test func anotherSourceCannotKeepAnEpisodeAway() async throws {
@@ -416,7 +454,7 @@ import Testing
         web["https://example.com"] = .success(#"<html><head><link rel="alternate" type="application/rss+xml" title="Comments" href="/comments/feed"><link href='/feed' type='application/rss+xml' rel='alternate'></head></html>"#)
         web["https://example.com/feed"] = .success(Self.rss([("a", 1)]))
         let found = try await FeedSource(load: web.load).find(URL(string: "https://example.com")!)
-        #expect(found.address.absoluteString == "https://example.com/feed" && found.items.count == 1)
+        #expect(found.lasting.absoluteString == "https://example.com/feed" && found.items.count == 1)
         web["https://example.org"] = .success("<html></html>")
         await #expect(throws: FeedSource.Failure.self) { try await FeedSource(load: self.web.load).find(URL(string: "https://example.org")!) }
     }
