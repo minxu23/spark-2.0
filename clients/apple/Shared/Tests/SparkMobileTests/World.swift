@@ -16,7 +16,7 @@ final class World: @unchecked Sendable {
         { [self] request in
             if let error = lock.withLock({ refused[request.url!.absoluteString] }) { throw error }
             guard let page = lock.withLock({ pages[request.url!.absoluteString] }) else { throw FeedSource.Refused(status: 404) }
-            return (Data(page.utf8), request.url!)
+            return .init(Data(page.utf8), request.url!)
         }
     }
     var model: Assistant.Load {

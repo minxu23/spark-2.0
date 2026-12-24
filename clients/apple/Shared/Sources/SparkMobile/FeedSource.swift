@@ -57,15 +57,29 @@ struct FeedSource: Sendable {
     }
 
     static let limit = 8_000_000
+    /// No address needs more. A long one repeated in thousands of links would fill the memory.
+    static let longest = 2000
     let load: Load
 
     // MARK: Network
 
-    final class Redirects: NSObject, URLSessionTaskDelegate, Sendable {
+    /// Follows one request, and remembers how far its way was meant to last.
+    final class Redirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        private let lock = NSLock()
+        private var isPassing = false
+        private var last: URL?
+        var lasting: URL? { lock.withLock { last } }
+
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                         completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
             var request = request
             request.url = request.url.flatMap(FeedSource.encrypted)
+            lock.withLock {
+                if ![301, 308].contains(response.statusCode) { isPassing = true }
+                if !isPassing, let url = request.url { last = url }
+            }
+            // Another server does not learn where a picture was seen.
+            if request.url?.host() != task.originalRequest?.url?.host() { request.setValue(nil, forHTTPHeaderField: "Referer") }
             completionHandler(request.url == nil ? nil : request)
         }
     }
@@ -79,7 +93,7 @@ struct FeedSource: Sendable {
         settings.urlCache = nil
         settings.timeoutIntervalForRequest = 20
         settings.timeoutIntervalForResource = 50
-        return URLSession(configuration: settings, delegate: Redirects(), delegateQueue: nil)
+        return URLSession(configuration: settings)
     }()
 
     static let network: Load = { request in
@@ -87,7 +101,8 @@ struct FeedSource: Sendable {
         var request = request
         guard let address = request.url.flatMap(encrypted) else { throw URLError(.badURL) }
         request.url = address
-        let (bytes, response) = try await session.bytes(for: request)
+        let way = Redirects()
+        let (bytes, response) = try await session.bytes(for: request, delegate: way)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         guard http.statusCode == 200 else { throw Refused(status: http.statusCode) }
         // Counted while it comes, because a packed answer can be a thousand times as large as it seems.
@@ -96,7 +111,7 @@ struct FeedSource: Sendable {
             guard data.count < limit else { throw URLError(.dataLengthExceedsMaximum) }
             data.append(byte)
         }
-        return (data, http.url ?? request.url!)
+        return .init(data, http.url ?? address, lasting: way.lasting ?? address)
     }
 
     /// Spark says that it looks for nothing but the paired computer in the network at home.
@@ -130,7 +145,7 @@ struct FeedSource: Sendable {
         return result
     }
 
-    private func get(_ url: URL) async throws -> (data: Data, address: URL) {
+    private func get(_ url: URL) async throws -> Subscriptions.Answer {
         guard let url = Self.encrypted(url) else { throw Failure("地址不对。") }
         var request = URLRequest(url: url)
         request.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
@@ -144,20 +159,43 @@ struct FeedSource: Sendable {
         if let found = try await known(url, skipsShorts: skipsShorts) { return found }
         let answer = try await get(url)
         if let read = FeedReader.read(answer.data, from: answer.address) {
-            return Found(title: read.title.isEmpty ? url.host() ?? "" : read.title, address: answer.address, items: read.items)
+            return Found(title: read.title.isEmpty ? url.host() ?? "" : read.title, address: answer.lasting, items: read.items)
         }
         guard let next = Self.named(in: String(decoding: answer.data, as: UTF8.self), of: answer.address) else {
             throw Failure("这个网页没有提供订阅地址。可以换成它的 RSS 或 Atom 地址再试。")
         }
         let feed = try await get(next)
         guard let read = FeedReader.read(feed.data, from: feed.address) else { throw Failure("这个网页给出的订阅地址读不出来。") }
-        return Found(title: read.title.isEmpty ? url.host() ?? "" : read.title, address: feed.address, items: read.items)
+        return Found(title: read.title.isEmpty ? url.host() ?? "" : read.title, address: feed.lasting, items: read.items)
     }
 
     /// Reads a subscription again.
     func read(_ feed: Feed) async throws -> Found {
         guard let url = URL(string: feed.feed ?? feed.address) else { throw Failure("地址不对。") }
-        return try await find(url, skipsShorts: feed.skipsShorts)
+        do { return try await find(url, skipsShorts: feed.skipsShorts) } catch where Self.isGone(error) && feed.feed != nil && feed.feed != feed.address {
+            // The place that was found once is no longer right. What the person entered may lead to the new one.
+            guard let first = URL(string: feed.address), let found = try? await find(first, skipsShorts: feed.skipsShorts) else { throw error }
+            return found
+        }
+    }
+
+    private static func isGone(_ error: any Error) -> Bool {
+        switch error {
+        case let refused as Refused: (400..<500).contains(refused.status) && refused.status != 429
+        case let error as URLError: [.cannotFindHost, .dnsLookupFailed].contains(error.code)
+        default: error is Failure
+        }
+    }
+
+    /// Whether a page lies on the site of this feed, or on a part of it.
+    static func isSite(of feed: String, _ page: String) -> Bool {
+        func host(_ address: String) -> String {
+            var name = URL(string: address)?.host()?.lowercased() ?? ""
+            for part in ["www.", "feeds.", "feed.", "rss."] where name.hasPrefix(part) && name.dropFirst(part.count).contains(".") { name.removeFirst(part.count); break }
+            return name
+        }
+        let site = host(feed), place = host(page)
+        return !site.isEmpty && (place == site || place.hasSuffix("." + site))
     }
 
     /// Places that do not name their feeds on the page. Nil for all others.

@@ -86,6 +86,8 @@ public actor LocalLibrary {
         var sources: [String]?
         /// The digest of the collected item that it was made of.
         var collected: String?
+        /// The subscription that brought it is not of the site that the page lies on.
+        var isGuest: Bool?
 
         var bytes: Int { files.reduce(0) { $0 + $1.size } }
     }
@@ -269,13 +271,15 @@ public actor LocalLibrary {
     }
 
     /// Takes in what a subscription brought. Nil when it is there already.
-    func take(_ item: FeedItem, of feed: Feed, at date: Date) throws -> String? {
+    func take(_ item: FeedItem, of feed: Feed, at date: Date, isOwn: Bool = true) throws -> String? {
         try load()
         let id = "feed-" + FeedItem.stamp(feed.id.uuidString + "\n" + item.stamp), link = item.link.isEmpty ? nil : item.link
         // The person may have collected the page before, or had the same subscription.
         let published = item.published.map { Int($0.timeIntervalSince1970) }, title = String(item.title.prefix(300))
         guard entries[id] == nil, !entries.values.contains(where: {
-            item.hasOwnLink && link != nil && $0.link == link || !item.audio.isEmpty && $0.audio == item.audio
+            // Another subscription may name the pages of this site, and must not keep the real article away.
+            if isOwn, $0.isGuest == true, $0.feed != feed.id { return false }
+            return item.hasOwnLink && link != nil && $0.link == link || !item.audio.isEmpty && $0.audio == item.audio
                 // A show that moves gives its episodes new marks and new addresses.
                 || item.isEpisode && published != nil && $0.feed == feed.id && $0.published == published && $0.title == title
         })
@@ -291,7 +295,7 @@ public actor LocalLibrary {
                           published: published, author: facts.author, seconds: facts.seconds,
                           audio: item.audio.isEmpty ? nil : item.audio, video: item.video.isEmpty ? nil : item.video,
                           given: page != nil && item.text.count > begin.count ? item.text : nil,
-                          transcript: item.transcript.isEmpty ? nil : item.transcript)
+                          transcript: item.transcript.isEmpty ? nil : item.transcript, isGuest: isOwn ? nil : true)
         try create(entry, body: body, files: [])
         return id
     }

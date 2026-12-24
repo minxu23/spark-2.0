@@ -32,7 +32,25 @@ enum FeedText {
     }
 
     static func markdown(_ html: String, base: URL?) -> String {
+        var room = limit
+        return markdown(html, base: base, room: &room)
+    }
+
+    /// `room` is how much the addresses of a whole feed may still add. A short link can become a long one. Where it ends, only the words stay.
+    static func markdown(_ html: String, base: URL?, room: inout Int) -> String {
         guard html.utf16.count <= limit else { return "" }
+        let base = base.flatMap { $0.absoluteString.utf8.count <= FeedSource.longest ? $0 : nil }
+        var left = min(room, limit)
+        let whole = left
+        defer { room -= whole - left }
+        func address(_ name: String, _ attributes: String) -> URL? {
+            guard left > 0, let text = attribute(name, attributes), text.utf8.count <= FeedSource.longest,
+                  let url = URL(string: text, relativeTo: base)?.absoluteURL else { return nil }
+            let size = url.absoluteString.utf8.count
+            guard size <= FeedSource.longest else { return nil }
+            left -= size
+            return url
+        }
         // Show notes are often plain lines.
         guard html.contains(/<[A-Za-z\/!]/) else {
             return tidy(entities(html).split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: "\n\n"))
@@ -106,7 +124,7 @@ enum FeedText {
                 // Faces stand in the text. What is as small as a point only counts readers.
                 if attribute("class", more)?.contains(/emoji|smiley/) == true { write(alt); continue }
                 guard code == 0, !["width", "height"].contains(where: { attribute($0, more).flatMap { Int($0) }.map { $0 < 40 } == true }),
-                      let address = attribute("src", more).flatMap({ URL(string: $0, relativeTo: base)?.absoluteURL }), address.scheme?.lowercased() == "https",
+                      let address = address("src", more), address.scheme?.lowercased() == "https",
                       !address.absoluteString.contains(where: { "<>".contains($0) || $0.isWhitespace }) else { continue }
                 let picture = "![\(alt)](<\(address.absoluteString)>)"
                 guard lists.isEmpty else { add(picture); continue }
@@ -125,7 +143,7 @@ enum FeedText {
                 if isEnd { close { $0 == .code } } else if code == 0 { begin(.code) }
             case "a":
                 if isEnd { close { if case .link = $0 { true } else { false } } } else if code == 0 {
-                    let address = attribute("href", more).flatMap { URL(string: $0, relativeTo: base)?.absoluteURL }
+                    let address = address("href", more)
                     let isWeb = ["http", "https"].contains(address?.scheme?.lowercased() ?? "")
                     begin(.link(isWeb ? address!.absoluteString : ""))
                 }

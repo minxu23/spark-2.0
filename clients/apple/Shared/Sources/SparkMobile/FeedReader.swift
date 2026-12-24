@@ -43,6 +43,8 @@ final class FeedReader: NSObject, XMLParserDelegate {
     private var fields = [String: String]()
     private var buffer = ""
     private var hasEntities = false
+    /// What the addresses in all the texts may add to them.
+    private var room = 8_000_000
 
     private init(source: URL) { self.source = source }
 
@@ -159,8 +161,8 @@ final class FeedReader: NSObject, XMLParserDelegate {
         item.author = Self.author(fields["dc:creator"] ?? fields["author"] ?? fields["itunes:author"] ?? "")
         item.seconds = Self.seconds(fields["itunes:duration"] ?? "")
         let base = URL(string: item.link) ?? source
-        let long = FeedText.markdown(fields["content:encoded"] ?? fields["content"] ?? "", base: base)
-        let short = FeedText.markdown(fields["description"] ?? fields["summary"] ?? fields["media:description"] ?? fields["itunes:summary"] ?? "", base: base)
+        let long = FeedText.markdown(fields["content:encoded"] ?? fields["content"] ?? "", base: base, room: &room)
+        let short = FeedText.markdown(fields["description"] ?? fields["summary"] ?? fields["media:description"] ?? fields["itunes:summary"] ?? "", base: base, room: &room)
         item.text = long.count >= short.count ? long : short
         // A feed does not say whether it holds the whole article.
         let isCut = item.text.suffix(80).contains(/(?:\[?(?:…|\.\.\.|&#8230;)\]?|(?i:read more|continue reading)\W*|阅读全文\W*|阅读更多\W*)(?:\]\(<[^>]*>\))?$/)
@@ -177,7 +179,7 @@ final class FeedReader: NSObject, XMLParserDelegate {
 
     private func address(_ text: String) -> String? {
         URL(string: text, relativeTo: source)?.absoluteURL.absoluteString.split(separator: "#", maxSplits: 1).first.map(String.init)
-            .flatMap { ArticleBlock.webAddress($0) == nil ? nil : $0 }
+            .flatMap { ArticleBlock.webAddress($0) == nil || $0.utf8.count > FeedSource.longest ? nil : $0 }
     }
 
     private static func line(_ text: String) -> String {

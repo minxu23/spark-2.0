@@ -50,13 +50,13 @@ struct PagePictures: Sendable {
 
     /// In a text that `isNew`, icons leave it and a picture in the middle of a line gets a place of its own, where the reader draws it.
     /// In an article that is there already the notes count the paragraphs, so only pictures that stand alone take part.
-    func take(_ text: String, beside files: [LocalLibrary.Entry.File], isNew: Bool) async -> Taken {
+    func take(_ text: String, of page: String? = nil, beside files: [LocalLibrary.Entry.File], isNew: Bool) async -> Taken {
         let original = text, plain = text.contains("![") ? text.replacing("\r\n", with: "\n") : text
         let text = isNew ? Self.apart(plain) : plain
         let references = Self.references(in: text).filter { isNew || $0.isAlone }
         var addresses = [String]()
         for reference in references where !addresses.contains(reference.address) { addresses.append(reference.address) }
-        let found = await load(Array(addresses.prefix(max(0, min(Self.most, InboxFolder.maxFiles - files.count)))))
+        let found = await load(Array(addresses.prefix(max(0, min(Self.most, InboxFolder.maxFiles - files.count)))), of: page)
 
         var taken = Taken(text: text), names = [String: String?]()
         var used = Set(files.map { $0.name.lowercased() }), number = 0
@@ -89,7 +89,7 @@ struct PagePictures: Sendable {
         return taken
     }
 
-    private func load(_ addresses: [String]) async -> [String: Data] {
+    private func load(_ addresses: [String], of page: String?) async -> [String: Data] {
         var found = [String: Data](), loaded = 0, rest = addresses[...]
         let end = ContinuousClock.now + patience
         while !rest.isEmpty, ContinuousClock.now < end, !Task.isCancelled {
@@ -100,7 +100,7 @@ struct PagePictures: Sendable {
                 for address in rest.prefix(count) {
                     group.addTask {
                         do {
-                            let data = try await fetch(address)
+                            let data = try await fetch(address, of: page)
                             return (address, data, data.count)
                         } catch { return (address, nil, (error as? URLError)?.code == .dataLengthExceedsMaximum ? FeedSource.limit : 0) }
                     }
@@ -173,11 +173,16 @@ struct PagePictures: Sendable {
         return found
     }
 
-    private func fetch(_ address: String) async throws -> Data {
+    private func fetch(_ address: String, of page: String?) async throws -> Data {
         guard let url = URL(string: address).flatMap(FeedSource.encrypted) else { throw URLError(.badURL) }
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
-        return try await load(request).data
+        do { return try await load(request).data } catch let refused as FeedSource.Refused where [401, 403].contains(refused.status) {
+            // Some sites show their pictures only on their own pages. They learn the name of the site and not which article it was.
+            guard let host = page.flatMap({ URL(string: $0) })?.host() else { throw refused }
+            request.setValue("https://\(host)/", forHTTPHeaderField: "Referer")
+            return try await load(request).data
+        }
     }
 
     /// Large pictures get smaller. What cannot be read counts as missing.

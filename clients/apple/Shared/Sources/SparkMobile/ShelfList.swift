@@ -101,6 +101,9 @@ import SparkCore
         noted.removeAll { $0.key == key }
     }
 
+    /// Nothing holds the words that stand in the search field.
+    var foundNothing: Bool { !query.isEmpty && query == wanted.query && items.isEmpty && noted.isEmpty && !loading && !searching }
+
     /// Whether the rows stand under their days, as opposed to names and results of a search.
     public var hasDays: Bool { order != .name && query.isEmpty }
 
