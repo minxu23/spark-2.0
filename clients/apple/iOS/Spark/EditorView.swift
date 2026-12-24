@@ -152,8 +152,8 @@ struct TrashView: View {
     var body: some View {
         NavigationStack {
             List {
-                if let problem = problem ?? connection.trash.problem {
-                    Note(text: problem, action: ("重试", { problem = nil; Task { await connection.loadTrash() } })).plainRow()
+                if let words = problem ?? connection.trash.problem {
+                    Note(text: words, action: ("重试", { problem = nil; Task { await connection.loadTrash() } })).plainRow()
                 }
                 if let items = connection.trash.value {
                     if items.isEmpty { Note(text: "废纸篓是空的。").plainRow() }

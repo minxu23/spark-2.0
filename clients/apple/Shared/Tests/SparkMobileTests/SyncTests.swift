@@ -415,7 +415,7 @@ private actor PersonalService {
         #expect(session.connection === later && !later.unconfirmed)
         await page.open()
         #expect(page.offlineSince == nil)
-        #expect(await until { await service.marks.count == 1 })
+        #expect(await until { await service.get { $0.marks.count } == 1 })
     }
 
     @Test func offlineArticlesLeaveWithTheAccess() async throws {
