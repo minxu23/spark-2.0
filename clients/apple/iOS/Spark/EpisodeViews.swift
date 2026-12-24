@@ -39,7 +39,7 @@ struct EpisodeBar: View {
                 }
                 HStack(spacing: 18) {
                     if offer.writer == nil, offer.canSum, offer.kind != .audio, failed == nil || failed?.work == .translation {
-                        Button(offer.kind == .article ? "写小结" : "整理") { withModel { episodes.start(id, title: title) } }
+                        Button(offer.isPaper ? "写导读" : offer.kind == .article ? "写小结" : "整理") { withModel { episodes.start(id, title: title) } }
                     }
                     if offer.canTranslate, failed?.work != .translation {
                         Button(page.bilingual == nil ? "翻译成中文" : "补上译文") { withModel { translating = true } }
@@ -106,7 +106,7 @@ struct EpisodeActions: View {
             // The words may be in the wrong language, or not those of the episode.
             if offer.hasWords, offer.hasAudio, Listener.isPossible, episodes.job(page.item.id)?.isOpen != true { Button("重新转写…", action: listen) }
             if offer.writer != nil, offer.canSum, episodes.assistant.choice != nil, episodes.job(page.item.id)?.isOpen != true {
-                Button(offer.kind == .article ? "重新写小结" : "重新整理", action: again)
+                Button(offer.isPaper ? "重新写导读" : offer.kind == .article ? "重新写小结" : "重新整理", action: again)
             }
         }
     }

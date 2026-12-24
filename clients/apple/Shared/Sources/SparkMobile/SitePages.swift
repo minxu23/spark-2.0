@@ -104,6 +104,13 @@ enum WeChatPage {
 
 /// Opens one page as the browser of this device, which says so itself. It keeps no cookies, loads no pictures and nothing of other sites.
 @MainActor final class PageLook: NSObject, WKNavigationDelegate {
+    /// Only the first answer counts.
+    @MainActor private final class Answer {
+        private var waiting: CheckedContinuation<[String], any Error>?
+        init(_ waiting: CheckedContinuation<[String], any Error>) { self.waiting = waiting }
+        func give(_ result: Result<[String], any Error>) { waiting?.resume(with: result); waiting = nil }
+    }
+
     private let hosts: [String]
     private var failure: (any Error)?, isDone = false
 
@@ -121,12 +128,11 @@ enum WeChatPage {
             try await Task.sleep(for: .milliseconds(200))
         }
         if let failure = guide.failure { throw failure }
-        let result = try await withThrowingTaskGroup(of: [String].self) { group in
+        let result: [String] = try await withCheckedThrowingContinuation { completion in
+            let answer = Answer(completion)
             // A page that keeps its scripts busy never answers.
-            group.addTask { try await Task.sleep(for: .seconds(20)); throw URLError(.timedOut) }
-            group.addTask { @MainActor in try await view.callAsyncJavaScript(script, contentWorld: .defaultClient) as? [String] ?? [] }
-            defer { group.cancelAll() }
-            return try await group.next() ?? []
+            Task { try? await Task.sleep(for: .seconds(20)); answer.give(.failure(URLError(.timedOut))) }
+            view.callAsyncJavaScript(script, arguments: [:], in: nil, in: .defaultClient) { result in answer.give(result.map { $0 as? [String] ?? [] }) }
         }
         guard let address = view.url, guide.allows(address) else { throw URLError(.badServerResponse) }
         return (result, address)

@@ -131,7 +131,8 @@ import SparkCore
             let entry = try await library.entry(id)
             var taken = if let entry, entry.feed == nil { await pictures.take(page.text, of: address, beside: entry.files, isNew: true) } else { PagePictures.Taken(text: page.text) }
             if let file = page.files.first, entry?.files.contains(where: { $0.name == file.name }) != true {
-                taken = .init(text: "![[\(file.name)]]\n\n" + taken.text, files: taken.files + [file], note: taken.note)
+                taken.text = "![[\(file.name)]]\n\n" + taken.text
+                taken.files.append(file)
             }
             guard let new = try await library.arrived(id, title: page.title, text: taken.text, facts: page.facts, category: page.category, files: taken.files) else {
                 states[id] = nil
