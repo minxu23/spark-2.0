@@ -196,8 +196,8 @@ private actor PersonalService {
         two.setNote(id, "平板写的")
         two.setReflection("平板")
         let sync = try #require(two.connection?.sync)
-        #expect(await until { !sync.isWorking && sync.waiting == 1 })
-        try await Task.sleep(for: .milliseconds(50))
+        // It has tried and waits for its next turn. On a busy computer it would otherwise send its notes first, and the texts would stand the other way round.
+        #expect(await until { !sync.isWorking && sync.waiting == 1 && sync.cutOff })
         await service.set { $0.away = false }
         one.setNote(id, "手机写的")
         one.setReflection("手机")

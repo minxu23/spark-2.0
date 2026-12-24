@@ -25,6 +25,7 @@ struct ReaderView: View {
     @State private var part: Int?
     @State private var rewriting = false
     @State private var listening = false
+    @State private var asking = false
     @State private var citing = false
     @State private var outlining = false
     /// The same for every article that has translations.
@@ -41,6 +42,7 @@ struct ReaderView: View {
     @Environment(Place.self) private var place
     @Environment(MobileSession.self) private var session
     @Environment(\.colorScheme) private var system
+    @Environment(\.scenePhase) private var phase
     /// Percent, because the metric rounds to parts of a point.
     @ScaledMetric(relativeTo: .body) private var percent = 100.0
     @Environment(\.legibilityWeight) private var weight
@@ -101,6 +103,19 @@ struct ReaderView: View {
             }
             .sheet(isPresented: $listing) { FilesView(page: page) }
             .sheet(isPresented: $wording) { if let episodes = page.episodes { WordsOfEpisode(id: page.item.id, episodes: episodes, original: page.original, start: part) } }
+            .sheet(isPresented: $asking) {
+                if let episodes = page.episodes {
+                    NavigationStack {
+                        DiscussionView(discussion: episodes.discussion(.article(page.item.id)))
+                            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { asking = false } } }
+                    }
+                }
+            }
+            // Who only glanced at it did not read it.
+            .task(id: phase == .active && page.document != nil) {
+                guard phase == .active, page.isLocal, page.document != nil, (try? await Task.sleep(for: ReaderPage.stay)) != nil else { return }
+                page.stayed()
+            }
             .sheet(isPresented: $citing) {
                 OriginView(page: page) { chosen in
                     citing = false
@@ -230,6 +245,7 @@ struct ReaderView: View {
                     if outline.count > 1 {
                         Button("目录") { outlining = true }
                     }
+                    if page.episodes != nil, !page.current.isEmpty { Button("追问…") { asking = true } }
                     Toggle("稍后再读", isOn: Binding(get: { state.later == true }, set: { page.set(.later, $0) }))
                     Toggle("已读", isOn: Binding(get: { state.read == true }, set: { page.set(.read, $0) }))
                     if page.item.kind == .doc { Button("附件") { listing = true } }
@@ -269,7 +285,7 @@ struct ReaderView: View {
                 }
                 Color.clear.frame(height: 1).id(-2).onAppear { ending = true }.onDisappear { ending = false }.accessibilityHidden(true)
                 // The end of a summary is not the end of the article.
-                if page.section == page.sections.last { ReadingEnd(page: page) { panel = true }.id(-3) }
+                if page.section == page.sections.last { ReadingEnd(page: page, openNotes: { panel = true }, ask: page.episodes == nil || page.current.isEmpty ? nil : { asking = true }).id(-3) }
             }
             .scrollTargetLayout()
             .frame(maxWidth: appearance.style.width)

@@ -40,6 +40,8 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     /// The number of the service's own reading state when this phone last moved. A higher one means that another device moved later.
     var seen = 0
     public internal(set) var moved: Date?
+    /// When the article was last on the screen of this phone long enough to be read. Only this phone knows.
+    var stayed: Date?
     var read, starred, later: LocalFlag?
     /// The page of each PDF, by the digest of the file.
     var pages = [String: Int]()

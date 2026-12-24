@@ -311,10 +311,11 @@ enum SpeechScript {
     }
 
     /// problem：有段落因为报错没有译出来。模型答了但不能用的不算，再问也是一样
-    static func translated(_ paragraphs: [String], langName: String, ask: @escaping Ask) async throws -> (found: [Int: String], problem: (any Error)?) {
+    static func translated(_ paragraphs: [String], langName: String, batch most: Int = translateBatch, prompt: (@Sendable (String) -> String)? = nil,
+                           ask: @escaping Ask) async throws -> (found: [Int: String], problem: (any Error)?) {
         @Sendable func run(_ batch: [(Int, String)]) async throws -> ([Int: String], Error?) {
             let numbered = batch.enumerated().map { "[\($0.offset + 1)] \($0.element.1)" }.joined(separator: "\n\n")
-            let prompt = fill(translate, ["lang_name": langName, "n": String(batch.count), "numbered_paragraphs": numbered])
+            let prompt = prompt?(numbered) ?? fill(translate, ["lang_name": langName, "n": String(batch.count), "numbered_paragraphs": numbered])
             do {
                 let got = parseNumbered(try await ask(prompt, 12000, 700))
                 // 编号不全：模型可能跳过一段后顺着编号，整批译文会错位，整批不收，拆小了重试
@@ -337,7 +338,7 @@ enum SpeechScript {
         var result: [Int: String] = [:]
         // 模型不肯译某一段：和答了不能用一样，拆小了再问，最后只缺这一段，别的译文照样留下
         func isAboutText(_ error: Error?) -> Bool { (error as? ModelClient.Failure)?.isAboutText == true }
-        let first = try await mapParallel(batches(items, maxChars: translateBatch), run)
+        let first = try await mapParallel(batches(items, maxChars: most), run)
         for (part, _) in first { result.merge(part) { $1 } }
         var lastError = first.compactMap(\.1).last { !isAboutText($0) }
         var refusal = first.compactMap(\.1).last(where: isAboutText), asked = first.count
@@ -521,7 +522,7 @@ enum SpeechScript {
         return out + rest
     }
 
-    private static func mapParallel<T: Sendable, R: Sendable>(_ items: [T], _ fn: @escaping @Sendable (T) async throws -> R) async throws -> [R] {
+    static func mapParallel<T: Sendable, R: Sendable>(_ items: [T], _ fn: @escaping @Sendable (T) async throws -> R) async throws -> [R] {
         var out = [R?](repeating: nil, count: items.count), problem: (any Error)?
         await withTaskGroup(of: (Int, Swift.Result<R, any Error>).self) { group in
             var next = 0
