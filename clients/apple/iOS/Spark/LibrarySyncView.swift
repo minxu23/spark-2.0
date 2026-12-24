@@ -30,7 +30,7 @@ struct LibrarySyncQuestion: View {
 struct LibrarySyncSection: View {
     let sync: LibrarySync
     let service: String
-    @State private var sharing: LibrarySync.Held?
+    @State private var sharing: String?
 
     var body: some View {
         Section {
@@ -49,7 +49,12 @@ struct LibrarySyncSection: View {
                         switch held.reason {
                         case .shared:
                             Text("这篇在 \(service) 上共享给了别人。同步你在这里的改动会停止共享。").font(.footnote).foregroundStyle(Color.tone(.muted))
-                            Button("停止共享并同步") { sharing = held }.font(.footnote)
+                            Button("停止共享并同步") { sharing = held.id }.font(.footnote).buttonStyle(RoomyButton())
+                                .confirmationDialog("停止共享「\(held.title)」？", isPresented: Binding(get: { sharing == held.id }, set: { if !$0 { sharing = nil } }), titleVisibility: .visible) {
+                                    Button("停止共享并同步", role: .destructive) { Task { await sync.allow(held) } }
+                                } message: {
+                                    Text("其他人将看不到这篇。需要时可以在 Mac 或网页版重新共享。")
+                                }
                         case .refused(let reason): Text(simplified: reason).font(.footnote).foregroundStyle(Color.tone(.muted))
                         case .notes: Text("两边都改过同一条笔记，合起来超过了长度上限。请先删短其中一条。").font(.footnote).foregroundStyle(Color.tone(.muted))
                         }
@@ -60,10 +65,5 @@ struct LibrarySyncSection: View {
             FormWords("你收录的、改过的、整理过的，以及加了星标、稍后再读或笔记的资料会同步。订阅带来而没有动过的只留在这台设备上。报告和别人共享给你的不会存到这里。两边都改过同一篇时，两份都保留。模型密钥不会同步。")
         }
         .listRowBackground(Color.tone(.soft))
-        .confirmationDialog("停止共享「\(sharing?.title ?? "")」？", isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } }), titleVisibility: .visible, presenting: sharing) { held in
-            Button("停止共享并同步", role: .destructive) { Task { await sync.allow(held) } }
-        } message: { _ in
-            Text("其他人将看不到这篇。需要时可以在 Mac 或网页版重新共享。")
-        }
     }
 }
