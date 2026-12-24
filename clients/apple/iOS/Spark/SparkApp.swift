@@ -22,6 +22,7 @@ import SwiftUI
                 .onOpenURL { session.open($0.absoluteString) }
                 .onContinueUserActivity(SparkHandoffPayload.activityType) { session.take(SparkHandoffPayload(userInfo: $0.userInfo ?? [:])) }
                 .task { session.restore() }
+                .onChange(of: session.episodes?.isWorking) { if let episodes = session.episodes { LongWork.follow(episodes) } }
                 .onChange(of: phase) {
                     switch phase {
                     case .active:
@@ -35,6 +36,7 @@ import SwiftUI
                         Task {
                             await session.local?.clipper?.run()
                             if session.showsLocal { await session.subscriptions?.checkIfDue() }
+                            session.episodes?.resume()
                         }
                     case .background: leave()
                     default: session.saveNotes()

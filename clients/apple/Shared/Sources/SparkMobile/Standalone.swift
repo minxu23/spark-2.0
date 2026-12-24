@@ -28,6 +28,7 @@ extension MobileSession {
         Task {
             await local?.clipper?.run()
             await subscriptions?.checkIfDue()
+            episodes?.resume()
         }
     }
 
@@ -93,6 +94,9 @@ extension Connection {
 extension ReaderPage {
     /// Reads the web page of this article, when it lies in the library of this phone.
     public var clipper: Clipper? { connection?.clipper }
+
+    /// Writes a summary of this article, when it lies in the library of this phone.
+    public var episodes: Episodes? { connection?.isLocal == true && item.kind == .doc ? connection?.session?.episodes : nil }
 }
 
 extension ReadingStore {

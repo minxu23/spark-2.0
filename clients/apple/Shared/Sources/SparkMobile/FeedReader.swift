@@ -13,6 +13,8 @@ struct FeedItem: Sendable, Equatable {
     var key = ""
     var audio = ""
     var video = ""
+    /// Where the podcast offers the words of the episode.
+    var transcript = ""
     var seconds = 0
 
     var isEpisode: Bool { !audio.isEmpty || !video.isEmpty }
@@ -71,6 +73,10 @@ final class FeedReader: NSObject, XMLParserDelegate {
                 if kind == "enclosure", attributes["type"]?.hasPrefix("audio") == true { keep("audio", attributes["href"]!) }
             case "enclosure":
                 if attributes["type"]?.hasPrefix("audio") == true || attributes["url"]?.contains(/\.(?:mp3|m4a)(?:\?|$)/) == true { keep("audio", attributes["url"] ?? "") }
+            case "podcast:transcript":
+                // The forms with times before the others.
+                let type = attributes["type"]?.lowercased() ?? ""
+                keep(type.contains("vtt") || type.contains("srt") || type.contains("subrip") || type.contains("json") ? "timed" : "words", attributes["url"] ?? "")
             default: break
             }
         } else {
@@ -109,6 +115,7 @@ final class FeedReader: NSObject, XMLParserDelegate {
         item.link = link.flatMap(address) ?? ""
         item.audio = fields["audio"].flatMap(address) ?? ""
         item.video = fields["yt:videoid"] ?? ""
+        item.transcript = (fields["timed"] ?? fields["words"]).flatMap(address) ?? ""
         item.title = Self.line(fields["title"] ?? "")
         item.published = ["pubdate", "published", "dc:date", "issued", "updated"].lazy.compactMap { self.fields[$0].flatMap(Self.date) }.first
         item.seconds = Self.seconds(fields["itunes:duration"] ?? "")
