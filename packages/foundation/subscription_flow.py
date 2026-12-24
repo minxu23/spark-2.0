@@ -163,16 +163,20 @@ def preview(space, c, owner, now, data, snapshot):
     chosen = _changes(data, {item["id"]:item for item in snapshot["items"]})
     videos = sum(bool(item["video"]) for item in chosen)
     require(not videos or space.enabled, 503, "worker_disabled")
-    terms = tasks.require_local_terms() if videos else {}
+    if videos:
+        tasks.require_local_terms()
+    # The plan runs with the model that this preview names, or not at all.
+    terms = tasks.episode_terms(space, c, owner) if videos else {}
     remaining = space.remaining(c, owner, now)
     require(videos <= remaining, 429, "quota_exceeded")
     groups = Counter(item["source"] for item in chosen)
     key = uid()
     c.execute("DELETE FROM feed_plans WHERE owner=? AND created<? AND receipt IS NULL", (owner, now-3600))
     c.execute("INSERT INTO feed_plans(owner,id,created,version,changes) VALUES(?,?,?,?,?)",
-              (owner, key, now, snapshot["version"], json.dumps(data)))
+              (owner, key, now, snapshot["version"], json.dumps(dict(data, model=terms.get("model")))))
+    model = terms.pop("model", "只存文字稿，不写小结" if space.own_models else "服务端本地整理") if videos else "仅抓取正文"
     return dict(plan=key, count=len(chosen), groups=[dict(source=k,count=v) for k,v in groups.items()],
-                **terms, service=space.mode, model="服务端本地整理" if videos else "仅抓取正文",
+                **terms, service=space.mode, model=model,
                 allowAudio=data["allowAudio"], remaining=remaining, expectedCalls=videos)
 
 
@@ -217,7 +221,7 @@ def _publish(space, c, owner, now, key, changes, chosen, articles):
         if item["video"]:
             require(space.enabled, 503, "worker_disabled")
             result = space.job(c, "submit", owner, dict(video=item["video"], request=request,
-                                                       allowAudio=changes["allowAudio"]), now)
+                                                       allowAudio=changes["allowAudio"], model=changes.get("model")), now)
             c.execute("INSERT INTO job_titles(job,title) VALUES(?,?)", (result["id"], item["title"]))
             label_feed(c, "job", result["id"], item["source"])
             jobs.append(dict(id=result["id"],state=result["state"]))

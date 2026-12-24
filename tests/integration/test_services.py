@@ -91,11 +91,11 @@ class Services(unittest.TestCase):
         import time
         from packages.foundation.workspace import Workspace
         original = Workspace.step
-        def fail_once(space, execute):
+        def fail_once(space, *arguments):
             if not getattr(space, "injected", False):
                 space.injected = True
                 raise sqlite3.OperationalError()
-            return original(space, execute)
+            return original(space, *arguments)
         with patch.object(Workspace, "step", fail_once), service(
                 self.root, "local", initialize=True, execute=lambda x: dict(error="no_captions")) as owner:
             key = owner("submit", video="abcdefghijk", request="1")["id"]

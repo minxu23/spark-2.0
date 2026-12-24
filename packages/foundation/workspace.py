@@ -91,9 +91,10 @@ def emit_rejection(c, who, action, target, result, at):
 
 
 def cancel_jobs(c, owner, key=None):
+    from .tasks import ENDED
     # Revocation and individual cancellation must agree on which jobs still have a worker.
-    c.execute("""
-        UPDATE jobs SET state=CASE WHEN state IN ('queued','paused') THEN 'cancelled' ELSE 'cancelling' END,
+    c.execute(f"""
+        UPDATE jobs SET state=CASE WHEN state IN ('queued','paused') THEN {ENDED.format('cancelled')} ELSE 'cancelling' END,
                         error=NULL
         WHERE owner=? AND (? IS NULL OR id=?) AND state IN ('queued','running','paused','pausing')
     """, (owner, key, key))
@@ -102,12 +103,14 @@ def cancel_jobs(c, owner, key=None):
 class Workspace:
     def __init__(self, path, mode, owner=None, quota=DEFAULT_QUOTA, enabled=False):
         self.enabled = enabled
+        # The worker of a Linux server asks the model of each member. The Mac's worker uses a local one for everybody.
+        self.own_models, self.worker, self.progress, self.served = False, None, {}, {}
         require(mode in ("local","team", "cloud") and quota > 0)
         self.path, self.mode, self.quota = path, mode, quota
         self.turns, self.callers = Turns(), {}
         with self.transaction() as c:
             from .subscription_history import SCHEMA
-            from . import continuity, investment, library, reading, reports
+            from . import continuity, investment, library, member_models, reading, reports, tasks
             c.executescript(SCHEMA + """
             CREATE TABLE IF NOT EXISTS subscription_sources(
                 id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
@@ -147,7 +150,7 @@ class Workspace:
             CREATE TABLE IF NOT EXISTS trash(doc TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS grants(doc TEXT,member TEXT,expires INTEGER,PRIMARY KEY(doc,member));
             CREATE TABLE IF NOT EXISTS writes(owner TEXT,request TEXT,hash TEXT,result TEXT,PRIMARY KEY(owner,request));
-            """ + reading.SCHEMA + library.SCHEMA + reports.SCHEMA + continuity.SCHEMA + investment.SCHEMA)
+            """ + reading.SCHEMA + library.SCHEMA + reports.SCHEMA + continuity.SCHEMA + investment.SCHEMA + tasks.SCHEMA + member_models.SCHEMA)
             from . import devices
             c.execute("BEGIN IMMEDIATE")
             if "frozen" not in {r[1] for r in c.execute("PRAGMA table_info(account_deletions)")}:
@@ -300,6 +303,9 @@ class Workspace:
         require(op not in GROWING or self.has_room(), 507, "storage_full")
         if op in subscription_flow.OPERATIONS:
             return subscription_flow.call(self, op, token, data)
+        if op == "model_test":
+            from .member_models import test
+            return test(self, token, data)
         event = {"actor": "", "target": "", "action": op if op in AUDITED_MEMBERSHIP or op in publications.OPERATIONS else None}
         failure = None
         with self.transaction(token) as c:
@@ -363,7 +369,7 @@ class Workspace:
         me, role = user["id"], user["role"]
         event["actor"] = me
         self.remember_caller(token, me)
-        from . import account, storage
+        from . import account, member_models, storage
         if op in GROWING:
             event["stored"] = storage.measure(c, me, op)
         eligible = self.mode == "cloud" and role == "member" and not paired
@@ -385,7 +391,7 @@ class Workspace:
             return public_marks.call(c, op, user, data, now)
         if op in account.OPERATIONS:
             require(eligible, 403, "access_denied")
-            return account.call(c, op, user, data, now, state)
+            return account.call(self, c, op, user, data, now, state)
         if op == "rotate":
             event["target"] = me
         from . import continuity, library, reading, reports
@@ -416,6 +422,9 @@ class Workspace:
             require(self.mode == "cloud", 403, "cloud_only")
             require(role != "guest", 403, "read_only")
             return storage.call(c, op, user, data, now)
+        if op in member_models.OPERATIONS:
+            require(role != "guest", 403, "read_only")
+            return member_models.call(self, c, op, me, data, now)
         if op == "rotate":
             require(role == "member", 403, "member_only")
             # The caller saves the replacement before rotating and can reconcile a lost reply.
@@ -448,7 +457,7 @@ class Workspace:
                         reports=reports.capabilities(available, self.mode, role), readingEarlier=available,
                         investment=investment.capabilities(can_manage_sources, self.mode),
                         documentImport=available and not paired and role in ("owner", "member"),
-                        reading=available, taskExecution=available, episodeTerms=tasks.episode_terms(), subscriptionSources=can_manage_sources,
+                        reading=available, taskExecution=available, episodeTerms=tasks.episode_terms(self, c, me), memberModels=available and self.own_models and role != "guest" and not paired, subscriptionSources=can_manage_sources,
                         subscriptionAutomation=can_manage_sources, jobBatch=available and role != "guest", jobPause=available and self.enabled and role != "guest", service=self.mode, member=me, role=role, paired=paired,
                         workspace=c.execute("SELECT id FROM identity").fetchone()[0],
                         episode=available and self.enabled and role != "guest", quota=self.quota,
@@ -649,6 +658,8 @@ class Workspace:
 
     def clear_access(self, c, target):
         self.clear_devices(c, target)
+        from . import member_models
+        member_models.forget(self, c, target)
         c.execute("DELETE FROM handoff_refs WHERE member=?", (target,))
         from . import investment
         investment.leave(c, target)
@@ -672,7 +683,7 @@ class Workspace:
         if op=="jobs":
             return tasks.recent(self, c, me, now)
         if op=="preview":
-            return tasks.preview(self.mode, data, self.remaining(c,me,now))
+            return tasks.preview(self, c, me, data, self.remaining(c,me,now))
         if op in ("submit", "resume", "retry"):
             tasks.require_local_terms()
         if op=="submit":
@@ -687,6 +698,7 @@ class Workspace:
                 self.check_quota(c,me,now)
                 c.execute("INSERT INTO jobs(id,owner,request,payload,state,created) VALUES(?,?,?,?,'queued',?)",
                           (key,me,request,payload,now))
+                tasks.agree(self, c, me, key, data.get("model"))
                 emit(c,me,"submit",key)
                 created = True
         else:
@@ -704,7 +716,7 @@ class Workspace:
                 state = "paused"
             else:
                 require(state in ("pausing", "paused"), 409, "not_pausable")
-        if op in ("resume", "retry") and state in ("paused", "failed", "cancelled"):
+        if op in ("resume", "retry") and state in ("paused", "failed", "cancelled", "done"):
             require(not storage.full(c, me), 413, "storage_limit")
         if op == "resume":
             require(state == "paused", 409, "not_paused")
@@ -713,8 +725,10 @@ class Workspace:
             cancel_jobs(c, me, key)
             state = c.execute("SELECT state FROM jobs WHERE id=?", (key,)).fetchone()[0]
         if op=="retry":
-            require(state in ("failed","cancelled"),409,"not_retryable")
+            require(state in ("failed","cancelled") or tasks.unfinished(self, c, me, row),409,"not_retryable")
             self.check_quota(c,me,now)
+            tasks.agree(self, c, me, key, data.get("model"))
+            require(state != "done" or tasks.agreed(self, c, me, key), 409, "terms_changed")
             state="queued"
         if state!=row["state"]:
             if op != "cancel":
@@ -724,6 +738,8 @@ class Workspace:
         from .reading import has_text
         result["execution"] = tasks.execution(self, state, result["stage"], row["error"],
             self.remaining(c, me, now), has_text(row["transcript"]) or has_text(row["summary"]))
+        result.update(tasks.progress(self, key))
+        result["canSummarize"] = state == "done" and tasks.unfinished(self, c, me, {**row, "state": state})
         result["revision"] = tasks.revision(c, key)
         if created or state != row["state"]:
             from . import continuity
@@ -760,93 +776,30 @@ class Workspace:
         with self.transaction() as c:
             return bool(c.execute("SELECT 1 FROM members WHERE id='owner' AND token=?", (fingerprint(key),)).fetchone())
 
-    def recover(self):
-        # Only the exclusive service owner may recover interrupted jobs.
+    def recover(self, only=None):
+        # Only the exclusive service owner may recover interrupted jobs. `only` names those of one consumer.
         from . import continuity, tasks
         with self.transaction() as c:
-            affected = c.execute(
-                "SELECT id, owner FROM jobs WHERE state IN ('running','pausing','cancelling')"
-            ).fetchall()
-            c.execute("UPDATE jobs SET state='failed',error='interrupted' WHERE state='running'")
-            c.execute("UPDATE jobs SET state='paused' WHERE state='pausing'")
-            c.execute("UPDATE jobs SET state='cancelled' WHERE state='cancelling'")
+            affected = [row for row in c.execute(
+                "SELECT id, owner, state, transcript FROM jobs WHERE state IN ('running','pausing','cancelling')"
+            ).fetchall() if only is None or row["id"] in only]
             now = int(time.time())
             for item in affected:
+                state, error = {"pausing": ("paused", None), "cancelling": ("cancelled", None)}.get(
+                    item["state"], ("failed", "interrupted"))
+                if state == "failed" and self.own_models and (item["transcript"] or not tasks.listens(c, item["id"])):
+                    # What was paid for is saved step by step. Only recognition starts over, so it waits for its member.
+                    state, error = "queued", None
+                if state == "cancelled":
+                    c.execute(f"UPDATE jobs SET state={tasks.ENDED.format(state)} WHERE id=?", (item["id"],))
+                else:
+                    c.execute("UPDATE jobs SET state=?,error=? WHERE id=?", (state, error, item["id"]))
                 continuity.record_activity(c, item["owner"], "task", "job", item["id"],
                                            tasks.revision(c, item["id"]), 0, now, None)
 
-    def step(self, execute):
-        from . import continuity, storage, tasks
-        # Release the database before running any external command.
-        with self.transaction() as c:
-            row=c.execute("SELECT * FROM jobs WHERE state='queued' ORDER BY created,id LIMIT 1").fetchone()
-            if not row:
-                return False
-            key, me = row["id"],row["owner"]
-            if not self.member(c,me) or storage.full(c, me):
-                if self.member(c, me):
-                    c.execute("UPDATE jobs SET state='failed',error='storage_limit' WHERE id=?", (key,))
-                    emit(c, me, "failed", key, "failed")
-                else:
-                    c.execute("UPDATE jobs SET state='cancelled' WHERE id=?",(key,))
-                continuity.record_activity(c, me, "task", "job", key, tasks.revision(c, key), 0, int(time.time()), None)
-                return True
-            c.execute("UPDATE jobs SET state='running' WHERE id=?",(key,))
-            continuity.record_activity(c, me, "task", "job", key, tasks.revision(c, key), 0, int(time.time()), None)
-            stage="summarize" if row["transcript"] else "collect"
-            emit(c,me,stage,key)
-            if stage == "collect" and tasks.reuse_asr(c, row):
-                return True
-        payload=json.loads(row["payload"])
-        try:
-            def cancelled():
-                with self.transaction() as db:
-                    current = db.execute("SELECT state FROM jobs WHERE id=?", (key,)).fetchone()
-                    return not current or current[0] not in ("running", "pausing") or not self.member(db, me)
-
-            task = dict(version=1, stage=stage, transcript=row["transcript"], **payload)
-            result = execute.run(task, cancelled) if hasattr(execute, "run") else execute(task)
-            require(type(result) is dict)
-            error=result.get("error")
-            if "error" in result:
-                require(error in (
-                    "no_captions", "model_unavailable", "unavailable", "stage_failed",
-                    "youtube_access", "youtube_limited", "captions_pending", "captions_incomplete",
-                ))
-            elif stage=="collect":
-                require(result.get("source")=="youtube" or (payload["allowAudio"] and result.get("source")=="local_asr"))
-                string(result,"transcript",8_000_000)
-                string(result,"highlights",20000)
-                caption = tasks.original_caption(result)
-                # Only the manuscript goes back through the worker's 16 MiB stdin.
-                summary_input = dict(task, stage="summarize", transcript=result["transcript"])
-                require(len(json.dumps(summary_input, ensure_ascii=False).encode()) <= 16_777_216)
-            else:
-                string(result,"summary",10000)
-        except Exception:
-            error="stage_failed"
-        with self.transaction() as c:
-            state=c.execute("SELECT state FROM jobs WHERE id=?",(key,)).fetchone()[0]
-            if state not in ("running", "pausing") or not self.member(c,me):
-                c.execute("UPDATE jobs SET state='cancelled' WHERE id=?",(key,))
-                emit(c,me,"cancelled",key)
-            elif error or storage.full(c, me):
-                # What is already there stays. The task can be retried once there is room.
-                c.execute("UPDATE jobs SET state='failed',error=? WHERE id=?",(error or "storage_limit",key))
-                emit(c,me,"failed",key,"failed")
-            elif stage=="collect":
-                next_state = "paused" if state == "pausing" else "queued"
-                c.execute("UPDATE jobs SET state=?,transcript=?,source=?,highlights=? WHERE id=?",
-                          (next_state,result["transcript"],result["source"],result["highlights"],key))
-                if caption is not None:
-                    c.execute("INSERT INTO job_captions(job,format,digest,body) VALUES(?,?,?,?)", (key, *caption))
-                    if result["source"] == "local_asr" and result.get("asrVerified") == "1":
-                        emit(c, me, "asr_verified", key)
-            else:
-                c.execute("UPDATE jobs SET state='done',summary=? WHERE id=?",(result["summary"],key))
-                emit(c,me,"done",key)
-            continuity.record_activity(c, me, "task", "job", key, tasks.revision(c, key), 0, int(time.time()), None)
-        return True
+    def step(self, execute, lane=None, claimed=None):
+        from . import tasks
+        return tasks.step(self, execute, lane, claimed)
 
     def write(self, c, me, row, data, now):
         """Store one checked article. The caller keeps the receipt."""

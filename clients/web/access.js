@@ -300,6 +300,80 @@ globalThis.createAccess = host => {
       host.offline(error) ? "不确定共享是否已经更改，请关闭后重新打开这篇文章核对。" : "请关闭后重新打开这篇文章核对。");
   }
 
+  // ---- The model that works on this member's episodes
+
+  const picksModel = () => host.main(host.capabilities()) && host.capabilities().memberModels === true;
+  const providers = [["openrouter", "OpenRouter"], ["anthropic", "Anthropic"], ["compatible", "其他（兼容 OpenAI 接口）"]];
+  const modelProblems = { model_key: "密钥无效。", model_credit: "账户余额不足。", model_limited: "服务商限流，请稍后再试。",
+    model_refused: "服务商拒绝了请求，请检查模型名称和地址。", model_answer: "模型的回答不合格，建议换一个模型。", model_down: "服务商连不上，请稍后再试。" };
+
+  function renderModel() {
+    if (!picksModel()) return "";
+    const terms = host.capabilities().episodeTerms;
+    return `<section class="profile-section" aria-labelledby="profile-model">
+      <h3 id="profile-model">整理节目的模型</h3>
+      <p>${terms?.paidModel === true ? `现在使用 <strong>${esc(terms.model)}</strong>` : "还没有选模型，节目只存文字稿，不翻译也不写小结。"}</p>
+      <div class="actions">${button(terms?.paidModel === true ? "更改" : "选择模型", "model-edit")}
+        ${terms?.paidModel === true ? button("测试", "model-test") + button("移除", "model-remove") : ""}</div>
+    </section>`;
+  }
+
+  function editModel() {
+    run(async () => {
+      const now = await post("model_settings");
+      if (typeof now.provider !== "string" || typeof now.model !== "string" || typeof now.base !== "string") throw host.fail(502, "模型设置格式不匹配");
+      host.modal("整理节目的模型", `<form id="model-form" autocomplete="off" data-saved="${now.saved ? esc(now.provider + " " + now.base) : ""}">
+        <label>服务商 <select name="provider">${choices(providers, now.provider || "openrouter")}</select></label>
+        <label>模型名称，按服务商的写法 <input name="model" maxlength="200" required spellcheck="false" value="${esc(now.model)}"></label>
+        <label id="model-base">接口地址，以 https:// 开头 <input name="base" maxlength="500" spellcheck="false" value="${esc(now.base)}"></label>
+        <label>密钥 <input name="key" type="password" maxlength="1000" autocomplete="off" spellcheck="false"
+          placeholder="${now.saved ? "已保存，不改就留空" : ""}"></label>
+        <label><span><input type="checkbox" name="automatic"${now.automatic ? " checked" : ""}> 自动加工的节目也用它翻译和写小结</span></label>
+        <p class="muted">文字稿会发给这个服务商，费用由服务商向你收取。密钥存在这台服务器上，管理员有办法读到，建议单独建一把并设好限额。</p></form>`,
+        button("取消", "close") + '<button type="submit" class="primary" form="model-form">保存</button>');
+      showBase();
+    });
+  }
+
+  function showBase() {
+    const form = $("model-form");
+    if (form) $("model-base").hidden = form.querySelector('[name="provider"]').value !== "compatible";
+  }
+  $("dialog").addEventListener("change", showBase);
+  $("dialog").addEventListener("submit", event => {
+    const form = event.target;
+    if (form.id !== "model-form") return;
+    event.preventDefault();
+    const field = name => form.querySelector(`[name="${name}"]`), text = name => field(name).value.trim();
+    const provider = field("provider").value, base = provider === "compatible" ? text("base").replace(/\/+$/, "") : "";
+    const model = text("model"), key = text("key"), automatic = field("automatic").checked === true;
+    if (!model) return notify("请填写模型名称。", true);
+    if (provider === "compatible" && !base) return notify("请填写接口地址。", true);
+    if (!key && form.dataset.saved !== `${provider} ${base}`) return notify("请填写这个服务商的密钥。", true);
+    run(async () => {
+      const saved = await post("model_save", { provider, model, base, automatic, ...(key ? { key } : {}) });
+      if (saved.saved !== true || saved.model !== model) throw host.fail(502, "模型设置回执不匹配");
+      field("key").value = "";
+      $("dialog").close();
+      if (host.adopt(await post("capabilities"))) notify("已保存。可以点「测试」确认能用，测试会产生一次很小的调用费用。");
+    });
+  });
+
+  function testModel() {
+    run(async () => {
+      const { ok, reason } = await post("model_test");
+      notify(ok === true ? "模型可以使用。" : `模型不能使用。${modelProblems[reason] ?? "请检查设置。"}`, ok !== true);
+    });
+  }
+
+  function removeModel() {
+    if (!window.confirm("移除模型和保存的密钥？以后的节目只存文字稿。已经写好的小结不变。")) return;
+    run(async () => {
+      await post("model_remove");
+      if (host.adopt(await post("capabilities"))) notify("已移除模型和密钥。");
+    });
+  }
+
   // ---- The member's own Cloud account
 
   const ownsAccount = () => host.capabilities()?.accountSelfService === true;
@@ -369,7 +443,7 @@ globalThis.createAccess = host => {
   }
 
   function askDeletion() {
-    host.modal("申请注销账号？", `<p>提交后立即停止使用：不能再阅读和编辑，配对的手机也不能读，你共享的文章别人打不开，未完成的任务会取消。</p>
+    host.modal("申请注销账号？", `<p>提交后立即停止使用：不能再阅读和编辑，配对的手机也不能读，你共享的文章别人打不开，未完成的任务会取消，保存的模型密钥会删除。</p>
       <p>30 天内可以用同一个访问令牌登录撤回，已取消的任务不会自动重跑。到期后账号冻结，由管理员处理，不会自动删除数据。</p>
       <p>提交后就不能导出资料，需要的话请先导出。${host.unsaved() ? "本页没有保存的内容会清空。" : ""}</p>
       <form id="account-delete-form" autocomplete="off"><label>再次输入访问令牌
@@ -458,6 +532,9 @@ globalThis.createAccess = host => {
       case "access-share-reload": if (host.reading()) openShare(host.reading()); return true;
       case "access-limit": if (people && (person || !value)) askLimit(person); return true;
       case "access-name": if (person) askName(person); return true;
+      case "model-edit": if (picksModel()) editModel(); return true;
+      case "model-test": if (picksModel()) testModel(); return true;
+      case "model-remove": if (picksModel()) removeModel(); return true;
       case "account-storage": if (ownsAccount()) showStorage(); return true;
       case "account-export": if (ownsAccount()) exportAccount(); return true;
       case "account-delete": if (ownsAccount()) askDeletion(); return true;
@@ -473,5 +550,5 @@ globalThis.createAccess = host => {
     $("credentials").hidden = false;
   }
 
-  return { manages, enter, leave, renderMembers, shares, openShare, renderShare, share, renderAccount, suspend, act, reset };
+  return { manages, enter, leave, renderMembers, shares, openShare, renderShare, share, renderModel, renderAccount, suspend, act, reset };
 };

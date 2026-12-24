@@ -59,8 +59,17 @@ def _reserve(fd, seconds, streak):
     os.ftruncate(fd, len(data))
 
 
+class _Gate:
+    calmed = False
+
+    def calm(self):
+        """Something was really downloaded, so YouTube no longer refuses this address."""
+        self.calmed = True
+
+
 @contextmanager
 def channel_gate():
+    gate = _Gate()
     with ExitStack() as stack:
         fd = _open_lock(stack)
         while True:
@@ -84,7 +93,8 @@ def channel_gate():
         _reserve(fd, 5, streak)
         delay = 5
         try:
-            yield
+            yield gate
+            streak = 0 if gate.calmed else streak
         except RateLimited:
             streak = min(4, streak + 1)
             delay = (60, 120, 240, 300)[streak - 1]

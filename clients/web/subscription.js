@@ -13,7 +13,9 @@ const executionLocations = new Map([["team", "Team · 团队服务"], ["cloud", 
 const waitReasons = new Map([
   ["queued", "等待队列处理"], ["paused", "任务已暂停"], ["worker_disabled", "执行器未启用"],
   ["pause_requested", "等待暂停任务"], ["quota_exhausted", "任务额度已用完"], ["stage_failed", "处理失败"],
-  ["storage_limit", "存储空间已满"], ["model_unavailable", "整理模型不可用"], ["cancel_requested", "等待取消任务"]
+  ["storage_limit", "存储空间已满"], ["model_unavailable", "整理模型不可用"], ["model_key", "模型密钥无效"],
+  ["model_credit", "模型账户余额不足"], ["model_limited", "模型服务限流"], ["model_refused", "模型服务拒绝了请求"],
+  ["model_answer", "模型的回答不合格"], ["model_down", "模型服务连不上"], ["cancel_requested", "等待取消任务"]
 ]);
 const taskStates = {
   queued: "排队中", running: "处理中", done: "已完成", failed: "失败",
@@ -41,7 +43,9 @@ const canOpenView = name => isGuest() && !guestViews.has(name) ? false :
   !readingViews.has(name) || capabilities?.reading === true;
 const mainView = name => publicViews.has(name) ? "shelf" : workbenchViews.has(name) ? "profile" : name;
 const currentTab = () => $("workbench-navigation").querySelector('[aria-current="page"]') ?? $("navigation").querySelector('[aria-current="page"]');
-const localTerms = terms => terms?.paidModel === false && terms.modelCost === 0 &&
+// Either nothing costs anything, or a member asks the own model with the own key.
+const ownModel = terms => terms?.paidModel === true && terms.payer === "member" && typeof terms.model === "string" && terms.model !== "";
+const localTerms = terms => (terms?.paidModel === false || ownModel(terms)) && terms.modelCost === 0 &&
   terms.audioUploadBytes === 0 && terms.result === "private";
 
 const formalSourceCount = () => inbox.sources.filter(source => !source.id.startsWith("single-")).length;
@@ -185,6 +189,7 @@ function renderProfile(caps) {
             }).join("")}
           </dl>
         </section>`}
+        ${access.renderModel()}
         ${access.renderAccount()}
         <section class="profile-section" aria-labelledby="profile-session">
           <h3 id="profile-session">会话</h3>
@@ -254,7 +259,7 @@ const offlineNotice = "连接中断，正在重试。页面内容已保留。";
 const unknownOperation = error => error.status === 404 && error.message === "unknown_operation";
 
 // A whole document may carry 10 MiB of attachments, which takes a while on a slow line.
-const patience = operation => ["read", "account_export"].includes(operation) ? 180000 : 30000;
+const patience = operation => ["read", "account_export"].includes(operation) ? 180000 : operation === "model_test" ? 60000 : 30000;
 
 async function post(operation, data = {}) {
   const active = session;
@@ -351,7 +356,12 @@ const plainReasons = {
   nickname_taken: "这个昵称或样子相近的昵称已经有人用了，没有发布。请换一个。",
   nickname_reserved: "这个昵称像是管理员或官方，不能使用。请换一个。",
   nickname_limit: "你用过的昵称已经达到上限，没有发布。请沿用以前的昵称，或请管理员处理。",
-  nickname_invalid: "昵称里没有能看见的文字。请换一个。"
+  nickname_invalid: "昵称里没有能看见的文字。请换一个。",
+  terms_changed: "整理节目的模型已经更换，请刷新后重新确认。",
+  invalid_address: "接口地址不能用。请填写公网的 https:// 地址，不带参数，没有保存。",
+  invalid_model: "模型名称里有不能用的字符，没有保存。",
+  invalid_key: "密钥格式不对，没有保存。",
+  key_required: "请填写这个服务商的密钥，没有保存。"
 };
 
 const sourceError = error => error === "storage_limit" ? "你的存储空间已满，新条目没有保存" : error;
@@ -2705,7 +2715,8 @@ function jobTitle(job) {
 }
 
 function jobProgress(job) {
-  return [taskState(job.state), taskStage(job.stage)].filter(Boolean).join(" · ");
+  const step = job.state === "running" && typeof job.progress === "string" ? job.progress : "";
+  return [taskState(job.state), step || taskStage(job.stage)].filter(Boolean).join(" · ");
 }
 
 const batchActions = { pause: "暂停", resume: "恢复", cancel: "取消", retry: "重试" };
@@ -2720,6 +2731,8 @@ function canJobAction(action, job, batch = false) {
   if (["pause", "resume"].includes(action) && !canPause) return false;
   if (action === "resume" && !canProcessEpisodes) return false;
   if (action === "retry" && !canRetry) return false;
+  // Writing the missing summary of a finished manuscript. It takes the member's own model, so it is asked for one by one.
+  if (action === "retry" && !batch && job.canSummarize === true) return true;
   if (action === "reader" && (capabilities?.reading !== true || job.state !== "done")) return false;
   if (capabilities?.taskExecution !== true) return action === "status";
   return Array.isArray(job.execution?.actions) && job.execution.actions.includes(action);
@@ -2728,8 +2741,12 @@ function canJobAction(action, job, batch = false) {
 const canChangeJob = (action, job) => canJobAction(action, job, true);
 const listedJob = id => jobs?.find(job => job.id === id) ?? results.jobs.find(job => job.id === id);
 
+// The service runs a paid model only when it is told which one the member saw.
+let shownModel = null;
+const showModel = terms => { shownModel = ownModel(terms) ? terms.model : null; return shownModel; };
+
 async function requestJob(operation, id) {
-  const job = await post(operation, { id });
+  const job = await post(operation, { id, ...(operation === "retry" && shownModel ? { model: shownModel } : {}) });
   if (job.id !== id || typeof job.state !== "string") throw new APIError(502, "任务状态格式不匹配");
   return job;
 }
@@ -2789,8 +2806,10 @@ function prepareBatch(action) {
     if (!chosen.every(job => canChangeJob(action, job))) return;
     const known = Number.isInteger(caps?.remaining) && caps.remaining >= 0;
     const enough = known && caps.remaining >= chosen.length;
-    pendingBatch = payload;
+    const model = caps ? showModel(caps.episodeTerms) : null;
+    pendingBatch = model ? { ...payload, model } : payload;
     modal(`确认批量${batchActions[action]}`, `<p>将${batchActions[action]}已选的 ${chosen.length} 条任务。</p>
+      ${model ? `<p>由 ${esc(model)} 翻译和写小结，费用由模型服务商向你收取。</p>` : ""}
       ${caps ? `<p>${known ? `当前剩余额度 ${caps.remaining} 次，本批重试需要 ${chosen.length} 次。` : "当前剩余额度无法确认。"}</p>` : ""}`,
       button("返回", "close") + button("确认" + batchActions[action], "confirm-batch", "", "primary", Boolean(caps) && !enough));
   });
@@ -3061,6 +3080,7 @@ function scheduleForm(source) {
       ${podcast ? `<label class="automation-choice"><input type="checkbox" name="autoCollect" ${source.autoCollect ? "checked" : ""}
         ${!canProcessEpisodes && !source.autoCollect ? "disabled" : ""}>
         自动加工今后发现的新增视频（仅取字幕）</label>
+        ${ownModel(capabilities?.episodeTerms) ? "<small>要自动写小结，请在「我的 → 整理节目的模型」里打开。</small>" : ""}
         ${!canProcessEpisodes ? '<small>当前服务未启用节目处理。</small>' : ""}` : ""}
     </form>`, button("返回", "close") + '<button class="primary" form="schedule-form">保存规则</button>');
   const form = $("schedule-form");
@@ -3201,7 +3221,7 @@ function showPlan() {
     </dl>
     <p>节目任务 ${items.filter(item => item.video).length} 个 · 剩余任务额度 ${esc(plan.remaining)} 次</p>
     <p>待忽略 ${staged.payload.ignore.length} 条 · 待恢复 ${staged.payload.restore.length} 条</p>
-    ${audioEligible ? `<p>模型费用 0 · 不上传本机音频。优先使用字幕。</p>
+    ${audioEligible ? `<p>${ownModel(plan) ? "翻译和小结由你选的模型完成，费用由模型服务商向你收取" : "模型费用 0"} · 不上传本机音频。优先使用字幕。</p>
     ${confirmed ? `<p>${plan.allowAudio ? "已授权无字幕时转写" : "仅使用可用字幕"}</p>` :
       `<p><label><span><input type="checkbox" id="allow-audio" ${plan.allowAudio ? "checked" : ""}> 无字幕时允许转写 · 更改后重新预览</span></label></p>`}` : ""}
     <p>${confirmed ? "保存未启动处理。选择「确认启动」后才开始处理。" : "保存计划不会启动处理，只应用本计划的忽略与恢复记录。"}</p>`,
@@ -3238,7 +3258,9 @@ async function verifyPlanTerms() {
   if (!count) return true;
   const caps = await post("capabilities");
   if (!adoptCapabilities(caps)) return false;
-  if (!staged || !canProcessEpisodes || !Number.isSafeInteger(caps.remaining) || caps.remaining < count) {
+  const agreed = staged && ownModel(staged.preview) === ownModel(caps.episodeTerms) &&
+    (!ownModel(caps.episodeTerms) || staged.preview.model === caps.episodeTerms.model);
+  if (!agreed || !canProcessEpisodes || !Number.isSafeInteger(caps.remaining) || caps.remaining < count) {
     throw new APIError(409, "执行条件已变化，请重新预览");
   }
   return true;
@@ -3305,6 +3327,15 @@ function jobFailure(error) {
     captions_incomplete: "字幕或转写未覆盖完整节目，未作为完整稿保存。请重试采集。",
     no_captions: "未取得字幕，请检查来源和转写授权。",
     model_unavailable: "文稿已保留。请检查服务端小结模型后重试。",
+    model_key: "文稿已保留。模型服务不接受你的密钥，请在「我的」更换后重试。",
+    model_credit: "文稿已保留。模型账户余额不足，请充值后重试。",
+    model_limited: "文稿已保留。模型服务限流，请稍后重试。",
+    model_refused: "文稿已保留。模型服务拒绝了请求，请在「我的」检查模型名称和地址。",
+    model_answer: "文稿已保留。模型的回答不合格，可以重试或换一个模型。",
+    model_down: "文稿已保留。模型服务连不上，请稍后重试。",
+    asr_missing: "服务器没有安装转写模型，请联系管理员。",
+    audio_unavailable: "没有取到完整的音频，或节目超过 10 小时。",
+    no_speech: "音频里没有识别到说话声。",
     interrupted: "服务中断，可重试当前步骤。",
     unavailable: "连接超时或服务不可用，请检查网络后重试。",
     stage_failed: "当前步骤失败，请检查服务后重试。" })[error] ?? error;
@@ -3327,7 +3358,7 @@ function showJob(job) {
   const wait = typeof reason === "string" ? (reason ? waitReasons.get(reason) ?? reason : "无") : "服务未提供";
   const actions = [
     ["status", "刷新状态", "job"], ["pause", "暂停任务", "pause"], ["resume", "恢复任务", "resume"],
-    ["cancel", "取消任务", "cancel"], ["retry", "重试", "prepare-retry"], ["reader", "打开阅读器", "job-reader"]
+    ["cancel", "取消任务", "cancel"], ["retry", state === "done" ? "写小结" : "重试", "prepare-retry"], ["reader", "打开阅读器", "job-reader"]
   ].filter(([action]) => canJobAction(action, job)).map(([, label, action]) =>
     button(label, action, id, action === "job-reader" ? "primary" : "")).join("");
   modal(jobTitle(job), `<p>${esc(jobProgress(job))}</p>
@@ -3361,6 +3392,7 @@ async function prepareRetry(id) {
     if (!adoptCapabilities(caps) || !$("dialog").open || !canJobAction("retry", job)) return;
     const known = Number.isInteger(caps.remaining) && caps.remaining >= 0;
     modal("确认重试任务", `<p>${esc(jobTitle(job))} · ${esc(id)}</p>
+      ${showModel(caps.episodeTerms) ? `<p>由 ${esc(shownModel)} 翻译和写小结，费用由模型服务商向你收取。</p>` : ""}
       <p>${known ? `当前剩余额度 ${caps.remaining} 次。重试会消耗 1 次额度。` : "当前剩余额度无法确认，请稍后再试。"}</p>`,
       button("返回任务", canJobAction("status", job) ? "job" : "back-job", id) +
       button("确认重试", "retry", id, "primary", !known || caps.remaining === 0));
