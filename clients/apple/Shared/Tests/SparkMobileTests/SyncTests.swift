@@ -48,6 +48,12 @@ private actor PersonalService {
             guard let report else { return try reply(404, ["error": "not_found"]) }
             let after = input["after"] as? Int ?? 0, last = after + 1 == report.count
             return try reply(200, ["id": "a", "title": "标题", "rev": rev, "sources": [report[after]], "next": last ? NSNull() as Any : after + 1])
+        case "handoff_issue":
+            guard input["stateVersion"] as? Int == readingVersion, input["sourceRev"] as? Int == rev else { return try reply(409, ["error": "revision_conflict"]) }
+            return try reply(200, ["workspace": "synthetic", "ref": "ref-1", "expires": 9])
+        case "handoff_resolve":
+            guard input["ref"] as? String == "ref-1" else { return try reply(404, ["error": "not_found"]) }
+            return try reply(200, ["type": "reading", "target": ["kind": "doc", "id": "a"], "stateVersion": 0, "sourceRev": rev, "expires": 9])
         case "personal_get":
             var all = fields
             if !marks.isEmpty { all["marksByID"] = marks }
@@ -353,5 +359,27 @@ private actor PersonalService {
         await service.set { $0.report = nil }
         await page.open()
         #expect(page.origin == nil && page.document != nil)
+    }
+
+    @Test func theOtherPhoneGoesOnAtThisPlace() async throws {
+        let service = PersonalService(), one = try await phone(service).page(.sample("a")), two = try await phone(service, "two")
+        await one.open()
+        let other = two.page(.sample("a"))
+        await other.open()
+        other.place = 0
+        // The place goes along at once, not only after the text has rested.
+        one.connection?.sync.pauses.place = 60
+        one.place = 2
+        let handoff = try #require(await one.handOver())
+        #expect(await service.paragraph == 2)
+        held[1].take(handoff)
+        #expect(await until { held[1].destination == .article(.init(kind: .doc, id: "a")) })
+        #expect(await until { other.place == 2 })
+        held[1].finishHandoff()
+        held[1].take(SparkHandoffPayload(workspace: "synthetic", ref: "old"))
+        #expect(await until { held[1].handoffProblem != nil })
+        held[1].take(SparkHandoffPayload(workspace: "another", ref: "ref-1"))
+        #expect(await until { held[1].handoffProblem?.contains("别的") == true })
+        #expect(held[1].destination == nil)
     }
 }

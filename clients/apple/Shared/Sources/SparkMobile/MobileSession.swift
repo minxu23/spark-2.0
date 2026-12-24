@@ -438,6 +438,13 @@ public extension ShelfItem {
     /// Whether this device keeps the credential after the app ends.
     public private(set) var remembers = false
 
+    /// Where a handoff leads, until the screens have followed.
+    public internal(set) var destination: Destination?
+    public internal(set) var handoffProblem: String?
+    @ObservationIgnored var waitingHandoff: SparkHandoffPayload?
+    /// A saved device may still connect, or a pairing is on its way.
+    var isConnecting: Bool { store.load() != nil || pairing?.isBusy == true }
+
     private let store: any DeviceStore
     /// Where the reading state of this phone lies. Without it the state ends with the app.
     private let notes: URL?
@@ -591,6 +598,7 @@ public extension ShelfItem {
         restoreProblem = nil
         notice = remember && !remembers ? "无法把凭据存入钥匙串，退出 App 后需要重新配对。" : nil
         new.sync.start()
+        Task { await followHandoff() }
     }
 
     private func endPairing(_ message: String) {

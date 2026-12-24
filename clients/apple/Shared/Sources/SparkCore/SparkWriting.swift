@@ -7,6 +7,7 @@ public actor WritingClient {
         case put, archive, restore, preview, submit, pause, resume, cancel, retry
         case personal = "personal_patch"
         case reading = "reading_save"
+        case handoff = "handoff_issue"
     }
 
     public struct Attachment: Sendable {
@@ -161,6 +162,15 @@ public actor WritingClient {
         if !settled.isEmpty { payload["settled"] = settled }
         let receipt: ReadingSaveReceipt = try await call(.reading, payload)
         return document.saved(version: receipt.version, section: section, paragraph: paragraph, marks: marks)
+    }
+
+    /// A reference that lets another device of this person open the same thing within a few minutes.
+    public func handOver(_ type: ContinuityType, _ target: ContinuityTarget, version: Int, rev: Int?) async throws -> SparkHandoffPayload {
+        var payload: [String: Any] = ["type": type.rawValue, "target": ["kind": target.kind, "id": target.id ?? ""], "stateVersion": version]
+        if let rev { payload["sourceRev"] = rev }
+        let receipt: HandoffReceipt = try await call(.handoff, payload)
+        guard let handoff = SparkHandoffPayload(workspace: receipt.workspace, ref: receipt.ref) else { throw ReadingProblem.unreadable }
+        return handoff
     }
 
     /// Starts nothing. It only asks what would happen.

@@ -107,6 +107,16 @@ import SparkCore
         }
     }
 
+    @ObservationIgnored private var following = false
+
+    /// The person comes from another device, so its place counts and not the one of this phone.
+    func followOtherDevice() {
+        guard canSync else { return }
+        following = true
+        // A page that is on the screen reads nothing by itself.
+        if document != nil { Task { await open() } }
+    }
+
     /// Opens at a passage that a review quotes. The number helps only while the text is the same.
     public func jump(to source: ReviewSource) {
         (wanted, lostQuote) = (source, false)
@@ -218,7 +228,7 @@ import SparkCore
         defer { loading = false }
         do {
             let new = try await connection.client.reader(kind: item.kind, id: item.id)
-            guard new != saved ?? document else { return followWanted() }
+            guard following || new != saved ?? document else { return followWanted() }
             let texts = [ReadingSection.summary: new.summary, .body: new.body]
             let highlights = connection.store.record(item.key).highlights
             let (parsed, outlines, split, spots) = await Task.detached {
@@ -227,9 +237,10 @@ import SparkCore
             }.value
             guard !connection.ended else { return }
             let first = document == nil
+            defer { following = false }
             let changed = document.map { $0.rev != new.rev } ?? false
             let record = connection.store.record(item.key)
-            let follows = await otherDeviceMovedLater(new, record, connection)
+            let later = await otherDeviceMovedLater(new, record, connection), follows = following || later
             guard !connection.ended else { return }
             // The same words, wherever an edit moved them.
             let kept: [String: ReadingPlace] = first ? record.places : Dictionary(uniqueKeysWithValues: places.compactMap { section, index in

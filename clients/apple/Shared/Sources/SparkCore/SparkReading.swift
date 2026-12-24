@@ -133,6 +133,7 @@ public actor ReadingClient {
         case earlier = "reading_earlier"
         case report = "report_get"
         case pull
+        case resolve = "handoff_resolve"
         case status = "pair_status"
         case leave = "pair_leave"
     }
@@ -356,6 +357,9 @@ public actor ReadingClient {
         guard content.id == id, content.body != nil else { throw ReadingProblem.unreadable }
         return content
     }
+
+    /// What another device of this person handed over. The service checks the access again.
+    public func resolve(_ handoff: SparkHandoffPayload) async throws -> HandoffResolution { try await call(.resolve, ["ref": handoff.ref]) }
 
     private struct Pulled: Decodable, Sendable {
         let items: [DocumentContent]

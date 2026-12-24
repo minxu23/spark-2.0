@@ -42,6 +42,15 @@ struct RootView: View {
             if phase == .active { Task { await session.recheck() } }
         }
         .onChange(of: session.connection?.id) { place.reset() }
+        // After the reset above, which a new connection brings.
+        .task(id: session.destination) {
+            guard let destination = session.destination else { return }
+            place.go(to: destination)
+            session.finishHandoff()
+        }
+        .alert("没有接过来", isPresented: Binding(get: { session.handoffProblem != nil }, set: { if !$0 { session.finishHandoff() } })) {
+            Button("好") {}
+        } message: { Text(session.handoffProblem ?? "") }
         .sheet(isPresented: Binding(get: { session.pairing != nil }, set: { if !$0 { session.cancelPairing() } })) {
             PairingView().environment(session)
         }

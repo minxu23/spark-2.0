@@ -108,6 +108,7 @@ struct ReaderView: View {
             }
             .fullScreenCover(item: $marking.file) { FileCover(page: page, name: $0.name) }
             .task { await page.open() }
+            .handsOver(page.document == nil ? nil : page.item.kind.rawValue + page.item.id) { [page] in await page.handOver() }
             .task {
                 FontShelf.shared.prepare(appearance.style.body)
                 FontShelf.shared.prepare(appearance.style.heading)

@@ -19,6 +19,7 @@ import SwiftUI
                 .simplifiedChinese()
                 // The system camera opens the same link as the scanner inside Spark. It is read once and never stored.
                 .onOpenURL { session.open($0.absoluteString) }
+                .onContinueUserActivity(SparkHandoffPayload.activityType) { session.take(SparkHandoffPayload(userInfo: $0.userInfo ?? [:])) }
                 .task { session.restore() }
                 .onChange(of: phase) {
                     switch phase {
@@ -82,6 +83,14 @@ import SwiftUI
 
     /// Whether the text and its notes leave no room for the list on this tab.
     func leavesList(on tab: Tab) -> Bool { notesOwners[tab] != nil && !wide }
+
+    func go(to destination: MobileSession.Destination) {
+        switch destination {
+        case .article(let key): (tab, today) = (.today, key)
+        case .review(let id): (tab, review) = (.review, .session(id))
+        case .tasks: tab = .mine
+        }
+    }
 
     func reset() {
         (tab, today, shelf, search, searching) = (.today, nil, nil, "", false)
