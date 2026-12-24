@@ -56,7 +56,8 @@ CREATE INDEX IF NOT EXISTS handoff_by_member ON handoff_refs(member, expires);
 """
 
 _RESOURCE_FIELDS = frozenset({"read", "starred", "later", "tags", "remark", "positions"})
-_PREFERENCE_FIELDS = frozenset({"appearance"})
+# `pins` are the names of the sources that a member keeps in the side bar.
+_PREFERENCE_FIELDS = frozenset({"appearance", "pins"})
 _APPEARANCE_KEYS = frozenset({"theme", "language", "titleFont", "bodyFont"})
 _POSITION_KEYS = frozenset({"rev", "section", "paragraph", "page", "ms"})
 _HANDOFF_TTL = 300
@@ -157,6 +158,9 @@ def _validate_field_value(key, value):
         require(type(value) is dict and set(value) <= _APPEARANCE_KEYS)
         for pref_val in value.values():
             require(isinstance(pref_val, str) and len(pref_val) <= 128)
+    elif key == "pins":
+        require(type(value) is list and len(value) <= 50 and all(isinstance(name, str) and name.strip() and len(name) <= 200 for name in value))
+        require(len(set(value)) == len(value))
     else:
         require(False)
 

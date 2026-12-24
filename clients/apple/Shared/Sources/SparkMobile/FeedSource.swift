@@ -48,8 +48,10 @@ struct FeedSource: Sendable {
 
     struct Found: Sendable, Equatable {
         var title: String
-        /// Where the feed lies.
-        var address: URL
+        /// Where to ask the next time.
+        var lasting: URL
+        /// Where it was read this time.
+        var address: URL?
         var items: [FeedItem]
         /// The videos of a channel, without dates, and reaching further back than its feed.
         var isNewestFirst = false
@@ -57,15 +59,29 @@ struct FeedSource: Sendable {
     }
 
     static let limit = 8_000_000
+    /// No address needs more. A long one repeated in thousands of links would fill the memory.
+    static let longest = 2000
     let load: Load
 
     // MARK: Network
 
-    final class Redirects: NSObject, URLSessionTaskDelegate, Sendable {
+    /// Follows one request, and remembers how far its way was meant to last.
+    final class Redirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        private let lock = NSLock()
+        private var isPassing = false
+        private var last: URL?
+        var lasting: URL? { lock.withLock { last } }
+
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                         completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
             var request = request
             request.url = request.url.flatMap(FeedSource.encrypted)
+            lock.withLock {
+                if ![301, 308].contains(response.statusCode) { isPassing = true }
+                if !isPassing, let url = request.url { last = url }
+            }
+            // Another server does not learn where a picture was seen.
+            if request.url?.host() != task.originalRequest?.url?.host() { request.setValue(nil, forHTTPHeaderField: "Referer") }
             completionHandler(request.url == nil ? nil : request)
         }
     }
@@ -79,7 +95,7 @@ struct FeedSource: Sendable {
         settings.urlCache = nil
         settings.timeoutIntervalForRequest = 20
         settings.timeoutIntervalForResource = 50
-        return URLSession(configuration: settings, delegate: Redirects(), delegateQueue: nil)
+        return URLSession(configuration: settings)
     }()
 
     static let network: Load = { request in
@@ -87,7 +103,8 @@ struct FeedSource: Sendable {
         var request = request
         guard let address = request.url.flatMap(encrypted) else { throw URLError(.badURL) }
         request.url = address
-        let (bytes, response) = try await session.bytes(for: request)
+        let way = Redirects()
+        let (bytes, response) = try await session.bytes(for: request, delegate: way)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         guard http.statusCode == 200 else { throw Refused(status: http.statusCode) }
         // Counted while it comes, because a packed answer can be a thousand times as large as it seems.
@@ -96,7 +113,7 @@ struct FeedSource: Sendable {
             guard data.count < limit else { throw URLError(.dataLengthExceedsMaximum) }
             data.append(byte)
         }
-        return (data, http.url ?? request.url!)
+        return .init(data, http.url ?? address, lasting: way.lasting ?? address)
     }
 
     /// Spark says that it looks for nothing but the paired computer in the network at home.
@@ -130,7 +147,7 @@ struct FeedSource: Sendable {
         return result
     }
 
-    private func get(_ url: URL) async throws -> (data: Data, address: URL) {
+    private func get(_ url: URL) async throws -> Subscriptions.Answer {
         guard let url = Self.encrypted(url) else { throw Failure("地址不对。") }
         var request = URLRequest(url: url)
         request.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
@@ -144,20 +161,50 @@ struct FeedSource: Sendable {
         if let found = try await known(url, skipsShorts: skipsShorts) { return found }
         let answer = try await get(url)
         if let read = FeedReader.read(answer.data, from: answer.address) {
-            return Found(title: read.title.isEmpty ? url.host() ?? "" : read.title, address: answer.address, items: read.items)
+            return Found(title: read.title.isEmpty ? url.host() ?? "" : read.title, lasting: answer.lasting, address: answer.address, items: read.items)
         }
         guard let next = Self.named(in: String(decoding: answer.data, as: UTF8.self), of: answer.address) else {
             throw Failure("这个网页没有提供订阅地址。可以换成它的 RSS 或 Atom 地址再试。")
         }
         let feed = try await get(next)
         guard let read = FeedReader.read(feed.data, from: feed.address) else { throw Failure("这个网页给出的订阅地址读不出来。") }
-        return Found(title: read.title.isEmpty ? url.host() ?? "" : read.title, address: feed.address, items: read.items)
+        return Found(title: read.title.isEmpty ? url.host() ?? "" : read.title, lasting: feed.lasting, address: feed.address, items: read.items)
     }
 
     /// Reads a subscription again.
     func read(_ feed: Feed) async throws -> Found {
         guard let url = URL(string: feed.feed ?? feed.address) else { throw Failure("地址不对。") }
-        return try await find(url, skipsShorts: feed.skipsShorts)
+        do { return try await find(url, skipsShorts: feed.skipsShorts) } catch where Self.isGone(error) && feed.feed != nil && feed.feed != feed.address {
+            // The place that was found once is no longer right. What the person entered may lead to the new one.
+            guard let first = URL(string: feed.address) else { throw error }
+            do { return try await find(first, skipsShorts: feed.skipsShorts) } catch let second {
+                // Without a network nobody knows whether the source is gone.
+                throw second is CancellationError || (second as? URLError)?.code == .cancelled || Subscriptions.isOffline(second) ? second : error
+            }
+        }
+    }
+
+    private static func isGone(_ error: any Error) -> Bool {
+        switch error {
+        case let refused as Refused: (400..<500).contains(refused.status) && refused.status != 429
+        case let error as URLError: [.cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot].contains(error.code)
+        default: error is Failure
+        }
+    }
+
+    /// Hosts where every author has a part of the path.
+    private static let shared: Set<String> = ["medium.com", "github.com", "gitlab.com", "reddit.com", "youtube.com", "sites.google.com", "zhihu.com", "weibo.com", "bsky.app", "x.com", "twitter.com"]
+
+    /// Whether a page lies on the site of this feed, or on a part of it. False where nobody can tell.
+    static func isSite(of feed: String, _ page: String) -> Bool {
+        guard let feed = URL(string: feed), let page = URL(string: page), let site = feed.host()?.lowercased(), let host = page.host()?.lowercased() else { return false }
+        func plain(_ name: String) -> String { name.hasPrefix("www.") ? String(name.dropFirst(4)) : name }
+        func author(_ url: URL) -> Substring? { url.path().split(separator: "/").first { $0.hasPrefix("@") } }
+        let whole = plain(site), place = plain(host)
+        guard !shared.contains(whole), author(feed) == nil || author(feed) == author(page) else { return false }
+        // feeds.example.com speaks for example.com, but perhaps not for everything below it.
+        let short = ["feeds.", "feed.", "rss."].first { whole.hasPrefix($0) }.map { String(whole.dropFirst($0.count)) }
+        return place == whole || place == short || short == nil && place.hasSuffix("." + whole)
     }
 
     /// Places that do not name their feeds on the page. Nil for all others.
@@ -179,11 +226,11 @@ struct FeedSource: Sendable {
             do {
                 let answer = try await get(url)
                 guard let read = FeedReader.read(answer.data, from: url) else { throw Failure("YouTube 没有给出这个频道的内容。") }
-                return Found(title: read.title, address: url, items: read.items)
+                return Found(title: read.title, lasting: url, items: read.items)
             } catch let refused as Refused where (refused.status == 404 || refused.status >= 500) && list != nil {
                 // Some lists have no feed, as Spark 1.0 found out, and at times YouTube answers for none of them.
                 let found = try await playlist(list!)
-                return Found(title: found.title, address: url, items: found.items, isNewestFirst: list!.hasPrefix("UU"))
+                return Found(title: found.title, lasting: url, items: found.items, isNewestFirst: list!.hasPrefix("UU"))
             }
         }
         if let list = query.first(where: { $0.name == "list" })?.value, list.wholeMatch(of: /[A-Za-z0-9_-]{5,120}/) != nil {

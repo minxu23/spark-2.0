@@ -813,6 +813,38 @@ async function loadRecentReading() {
   }
 }
 
+// Fills a page with an answer to a request that started at `generation`.
+function fillShelf(page, response, generation) {
+  if (!Array.isArray(response.items) || (response.next !== null && typeof response.next !== "string")) {
+    throw new APIError(502, "资料清单格式不匹配");
+  }
+  page.items = response.items.filter(item => {
+    if (!item || !["doc", "job"].includes(item.kind) || typeof item.id !== "string") return false;
+    if (item.kind === "doc") {
+      // Only a shelf request started after the revocation can restore the row.
+      if (documentAccess.unavailable.get(item.id) > generation) return false;
+      documentAccess.unavailable.delete(item.id);
+    }
+    return true;
+  });
+  page.next = page.cursors.includes(response.next) ? null : response.next;
+}
+
+// Reads the page on show again. Focus, scrolling and an open window stay as they are.
+async function rereadShelf() {
+  const page = shelfPage, { generation } = documentAccess;
+  if (!page || page.loading || !isShelf()) return;
+  try {
+    const response = await post("shelf", { query: page.query, after: page.cursors.at(-1), today: page.today, ...shelf.filters() });
+    if (shelfPage !== page || !isShelf()) return;
+    fillShelf(page, response, generation);
+    renderShelf();
+  } catch (error) {
+    // The rows on show are still right, only without the newest.
+    if (shelfPage === page && error.status === 401) disconnect("会话已失效，请重新连接。", true);
+  }
+}
+
 async function loadShelf(cursors = [""], query = $("shelf-query").value.trim(), today) {
   if (today === undefined) {
     const midnight = new Date();
@@ -835,23 +867,11 @@ async function loadShelf(cursors = [""], query = $("shelf-query").value.trim(), 
     research?.loadToday();
     if (cursors.length === 1) shelf.loadBrief();
   }
-  if (cursors.length === 1) shelf.loadFacets();
+  if (cursors.length === 1) { shelf.loadFacets(); shelf.loadPins(); }
   try {
     const response = await post("shelf", { query, after: cursors.at(-1), today, ...shelf.filters() });
     if (shelfPage !== page) return;
-    if (!Array.isArray(response.items) || (response.next !== null && typeof response.next !== "string")) {
-      throw new APIError(502, "资料清单格式不匹配");
-    }
-    page.items = response.items.filter(item => {
-      if (!item || !["doc", "job"].includes(item.kind) || typeof item.id !== "string") return false;
-      if (item.kind === "doc") {
-        // Only a shelf request started after the revocation can restore the row.
-        if (documentAccess.unavailable.get(item.id) > generation) return false;
-        documentAccess.unavailable.delete(item.id);
-      }
-      return true;
-    });
-    page.next = cursors.includes(response.next) ? null : response.next;
+    fillShelf(page, response, generation);
   } catch (error) {
     if (shelfPage !== page) return;
     if ([401, 403].includes(error.status)) return disconnect("会话已失效或访问权限已撤销，请重新连接。", true);
@@ -4153,6 +4173,10 @@ shelf = globalThis.createShelf({
   capabilities: () => capabilities, marks: canSyncPersonal,
   lost: () => disconnect("会话已失效，请重新连接。", true),
   find: (kind, id) => shelfPage?.items.find(item => item.kind === kind && item.id === id),
+  items: () => shelfPage?.items ?? [],
+  idle: () => view === "shelf" && !busy && !$("dialog").open && !document.activeElement?.closest?.("input, select, textarea"),
+  reread: rereadShelf, place: () => [view, shelfPage?.query, shelfPage?.cursors],
+  canWrite: () => canImport(capabilities), openDoc: id => openReader("doc", linkTo(id)), nameFor: contentName,
   readable: item => item.kind !== "doc" || !documentAccess.unavailable.has(item.id),
   waiting: () => inbox.items.filter(item => item.state === "new" && selectable(item)).length,
   canCheck: () => canManage && inbox.sources.length > 0,
@@ -4647,8 +4671,16 @@ $("main-list").addEventListener("submit", event => {
   });
 });
 
+const readPdf = globalThis.createPdfText();
+
 function canImport(caps) {
   return hasMainMemberIdentity(caps) && caps.documentImport === true && caps.reading === true;
+}
+// The same content of the same member always gets the same name.
+async function contentName(kind, ...content) {
+  const input = JSON.stringify([capabilities.service, capabilities.workspace, capabilities.member, ...content]);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return `${kind}-` + Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("");
 }
 function clearImport() {
   $("import-file").value = "";
@@ -4659,19 +4691,32 @@ $("import-form").addEventListener("submit", event => {
   event.preventDefault();
   const file = $("import-file").files?.[0];
   if (!file || busy || view !== "shelf" || !canImport(capabilities)) return;
-  const title = file.name.replace(/\.(md|markdown|txt)$/iu, "").trim();
-  if (!/\.(md|markdown|txt)$/iu.test(file.name) || !title || file.name.startsWith(".") ||
-      /[\p{Cc}\p{Cf}]/u.test(file.name) || file.size > 2 * 1024 * 1024) {
-    notify("请选择不超过 2 MB 的 Markdown 或 TXT 文稿。", true);
+  const isPdf = /\.pdf$/iu.test(file.name);
+  let title = file.name.replace(/\.(md|markdown|txt|pdf)$/iu, "").trim();
+  if (!/\.(md|markdown|txt|pdf)$/iu.test(file.name) || !title || file.name.startsWith(".") ||
+      /[\p{Cc}\p{Cf}]/u.test(file.name) || file.size > (isPdf ? 100 : 2) * 1024 * 1024) {
+    notify("请选择不超过 2 MB 的 Markdown 或 TXT 文稿，或不超过 100 MB 的 PDF。", true);
     return;
   }
   const scope = session;
   run(async () => {
     const bytes = await file.arrayBuffer();
     if (scope !== session || view !== "shelf" || $("import-file").files?.[0] !== file) return;
-    let body;
-    try { body = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
-    catch { notify("无法读取，请选择 UTF-8 编码的文稿。", true); return; }
+    let body, cut = "";
+    if (isPdf) {
+      const left = () => scope !== session || view !== "shelf" || $("import-file").files?.[0] !== file;
+      let text;
+      notify("正在读取 PDF…");
+      try { text = await readPdf(new Uint8Array(bytes), (page, pages) => { if (!left()) notify(`正在读取 PDF，第 ${page} / ${pages} 页…`); }, left); }
+      catch (error) { if (!left()) notify(error.reason ?? "无法读取这份 PDF。", true); return; }
+      if (!text || left()) return;
+      body = text.body;
+      title = [...(text.title || title)].slice(0, 200).join("");
+      cut = [text.read < text.pages ? `文件太长，只导入了前 ${text.read} 页。` : "", text.empty ? `有 ${text.empty} 页没有文字，已略过。` : ""].join("");
+    } else {
+      try { body = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+      catch { notify("无法读取，请选择 UTF-8 编码的文稿。", true); return; }
+    }
     if (!body.trim() || body.includes("\0")) {
       notify("文件为空或包含二进制内容。", true);
       return;
@@ -4681,11 +4726,9 @@ $("import-form").addEventListener("submit", event => {
     if (!canImport(caps)) { notify("当前服务不支持导入文稿。", true); return; }
     // The same private import must survive a lost reply, reload or reconnect.
     // Keep no filenames, content or credentials in browser storage.
-    const input = JSON.stringify([caps.service, caps.workspace, caps.member, title, body]);
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+    const id = await contentName("import", title, body);
     if (scope !== session) return;
-    const id = "import-" + Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2,"0")).join("");
-    const result = await post("put", { id, request:id, base:0, title, body });
+    const result = await post("put", { id, request:id, base:0, title, body, ...(isPdf && caps.library?.labels === true ? { category: "论文" } : {}) });
     if (scope !== session) return;
     if (result.id !== id || result.rev !== 1) throw new Error("invalid receipt");
     // Replays can return an old receipt after a later edit or archive.
@@ -4699,7 +4742,7 @@ $("import-form").addEventListener("submit", event => {
     $("shelf-query").value = "";
     shelf.clear();
     await loadShelf();
-    if (scope === session) notify("文稿已保存到私人书架。");
+    if (scope === session) notify(isPdf ? `文字已保存到私人书架，归在「论文」，可以改分类。${cut}` : "文稿已保存到私人书架。");
   });
 });
 

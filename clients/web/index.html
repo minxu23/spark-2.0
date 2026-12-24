@@ -19,6 +19,7 @@
   <script defer src="/editor.js"></script>
   <script defer src="/answers.js"></script>
   <script defer src="/comfort.js"></script>
+  <script defer src="/pdf-text.js"></script>
   <script defer src="/investment-analysis.js"></script>
   <script defer src="/investment-reviews.js"></script>
   <script defer src="/investment.js"></script>
@@ -141,10 +142,10 @@
     <details id="import-panel" hidden>
       <summary>导入文稿</summary>
       <form id="import-form" class="filters">
-        <label>选择文件 <input required id="import-file" type="file" accept=".md,.txt,.markdown" aria-describedby="import-help"></label>
+        <label>选择文件 <input required id="import-file" type="file" accept=".md,.txt,.markdown,.pdf" aria-describedby="import-help"></label>
         <button type="submit">上传到私人书架</button>
       </form>
-      <p id="import-help">仅上传所选的 UTF-8 文稿，最大 2 MB。不会上传关联附件或覆盖同名资料。</p>
+      <p id="import-help">Markdown 和 TXT 要用 UTF-8 编码，最大 2 MB。PDF 最大 100 MB，在浏览器里取出文字，只上传文字，不上传原件和图片，扫描件没有文字可取。不会覆盖同名资料。</p>
     </details>
     <section id="filters" class="filters" aria-label="筛选">
       <label>类型 <select id="kind"><option value="">全部类型</option><option value="info">信息</option><option value="podcast">播客</option></select></label>

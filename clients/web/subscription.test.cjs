@@ -8,7 +8,7 @@ const { parseHTML } = require("linkedom");
 
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 const code = fs.readFileSync(path.join(__dirname, "subscription.js"), "utf8");
-const research = ["markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "shelf.js", "editor.js", "answers.js", "comfort.js", "investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
+const research = ["markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "shelf.js", "editor.js", "answers.js", "comfort.js", "pdf-text.js", "investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
 
 const execution = actions => ({ location: "team", waitReason: "", actions: ["status", ...actions] });
 const freeTerms = { result: "private", paidModel: false, modelCost: 0, audioUploadBytes: 0 };
@@ -6514,4 +6514,175 @@ test("只显示一次的密钥不会因为误按一个键就丢", async () => {
   app.confirmWith(() => true);
   await key("1");
   assert.equal(app.$("workspace-title").textContent, "今天");
+});
+
+test("信息按日期分组，一天的可以一起标为已读", async () => {
+  const now = new Date().setHours(12, 0, 0, 0) / 1000;
+  const items = [["a", now], ["b", now - 60], ["c", now - 86400], ["d", now - 400 * 86400]].map(([id, updated]) => labelled(id, { category: "信息", read: id === "b", updated }));
+  let refuse = false;
+  const { app } = comfortable((op, body) => op === "shelf" ? { items: structuredClone(items), next: null } :
+    op === "mark_read" ? refuse ? { status: 503, body: { error: "busy" } } : { marked: 1 } :
+    op === "capabilities" ? { ...shelfCaps, library: { ...shelfCaps.library, markRead: true } } : undefined);
+  await app.connect({ stay: true });
+  await app.click("view", "shelf");
+  assert.equal(app.document.querySelector(".shelf-day"), null);
+  await app.click("shelf-category", "信息");
+  const days = () => [...app.document.querySelectorAll(".shelf-day")].map(day => [day.querySelector("h2").textContent.trim().slice(0, 2), day.querySelectorAll(".row").length,
+    day.querySelector("[data-action=shelf-read]")?.textContent ?? ""]);
+  assert.deepEqual(days().map(([, ...rest]) => rest), [[2, "标为已读 · 1"], [1, "标为已读 · 1"], [1, "标为已读 · 1"]]);
+  assert.deepEqual(days().slice(0, 2).map(([name]) => name), ["今天", "昨天"]);
+  app.document.querySelector("[data-action=shelf-read]").click();
+  for (let i = 0; i < 4; i++) await app.settle();
+  assert.deepEqual(callsFor(app, "mark_read"), [{ items: [{ kind: "doc", id: "a" }] }]);
+  assert.deepEqual(days().map(([, ...rest]) => rest[1]), ["", "标为已读 · 1", "标为已读 · 1"]);
+  refuse = true;
+  app.document.querySelector("[data-action=shelf-read]").click();
+  for (let i = 0; i < 4; i++) await app.settle();
+  assert.equal(days()[1][2], "标为已读 · 1");
+});
+
+test("固定的来源排在侧栏，别的设备刚固定的也保留", async () => {
+  let fields = {}, version = 0, clash = true;
+  const { app } = comfortable((op, body) => {
+    if (op === "capabilities") return { ...shelfCaps, library: { ...shelfCaps.library, series: true, pins: true } };
+    if (body.target?.kind !== "preferences") return undefined;
+    if (op === "personal_get") return { version, fields };
+    if (clash) { clash = false; fields = { pins: ["别处固定的"] }; version = 5; return { status: 409, body: { error: "version_conflict" } }; }
+    assert.equal(body.baseVersion, version);
+    fields = { ...fields, ...body.set };
+    return { version: ++version, confirmedAt: 1 };
+  });
+  await app.connect({ stay: true });
+  await app.click("view", "shelf");
+  assert.match(app.$("collections").textContent, /常看来源/);
+  await app.click("shelf-category", "播客");
+  await app.click("shelf-series", "节目甲");
+  await app.click("shelf-pin", "节目甲");
+  await app.settle();
+  assert.deepEqual(fields.pins, ["别处固定的", "节目甲"]);
+  assert.match(app.$("collections").textContent, /固定来源别处固定的节目甲/);
+  await app.click("shelf-pin", "节目甲");
+  await app.settle();
+  assert.deepEqual(fields.pins, ["别处固定的"]);
+});
+
+test("本周复盘摘录自己的资料，每周一篇，原文里的符号不当作格式", async () => {
+  let written = [], elsewhere = false;
+  const { app } = comfortable((op, body) => {
+    if (op === "capabilities") return { ...shelfCaps, documentImport: true, library: shelfCaps.library };
+    if (op === "shelf" && body.query) return { items: written, next: null };
+    if (op === "shelf" && body.owned) return body.after ? { items: [labelled("b", { category: "播客", title: "第二篇" })], next: null } :
+      { items: [labelled("a", { category: "信息", title: "# [标题]", summary: "1. <b>摘要" }), labelled("r", { category: "报告", title: "旧报告" })], next: "more" };
+    if (op === "versions" && body.ids[0].startsWith("week-")) return { [body.ids[0]]: elsewhere ? 1 : null };
+    if (op === "put") return body.id.length < 80 ? { status: 409, body: { error: "revision_conflict" } } : { id: body.id, rev: 1 };
+  });
+  await app.connect({ stay: true });
+  await app.click("view", "shelf");
+  await app.click("shelf-category", "报告");
+  await app.click("shelf-week");
+  // Naming the report takes longer than one turn of the event loop.
+  for (let i = 0; i < 20 && callsFor(app, "put").length < 2; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  await app.settle();
+  const puts = callsFor(app, "put"), { title, body, category } = puts.at(-1);
+  assert.equal(puts.length, 2);
+  assert.notEqual(puts[0].request, puts[0].id);
+  assert.notEqual(puts[0].id, puts[1].id);
+  assert.match(title, /^本周复盘 \d{4}-\d{2}-\d{2}$/);
+  assert.equal(category, "报告");
+  assert.match(body, /本周共收录或修改 2 篇[\s\S]*## 信息 · 1 篇\n\n### \\# \[标题\]\n\n1\\. &lt;b>摘要[\s\S]*## 播客 · 1 篇\n\n### 第二篇/);
+  assert.doesNotMatch(body, /旧报告/);
+  await app.click("close");
+  written = [labelled("w", { category: "报告", title })];
+  app.document.querySelector("[data-action=shelf-week]").focus();
+  await app.click("shelf-week");
+  for (let i = 0; i < 3; i++) await app.settle();
+  assert.equal(callsFor(app, "put").length, 2);
+  assert.equal(callsFor(app, "reader").at(-1).id, "w");
+  await app.click("close");
+  written = [];
+  elsewhere = true;
+  app.document.querySelector("[data-action=shelf-week]").focus();
+  await app.click("shelf-week");
+  // An article opened in the meantime stays.
+  await app.click("document", "a");
+  for (let i = 0; i < 20 && callsFor(app, "put").length < 3; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  await app.settle();
+  assert.equal(callsFor(app, "put").length, 3);
+  assert.equal(callsFor(app, "reader").at(-1).id, "a");
+  // The list behind it still gets the new report.
+  assert.equal(callsFor(app, "shelf").at(-1).category, "报告");
+  await app.click("close");
+  // Somebody who searches meanwhile keeps the results.
+  const opened = callsFor(app, "reader").length;
+  await app.click("shelf-week");
+  await searchShelf(app, "别的");
+  for (let i = 0; i < 20 && callsFor(app, "put").length < 4; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  await app.settle();
+  assert.equal(callsFor(app, "put").length, 4);
+  assert.equal(callsFor(app, "reader").length, opened);
+  assert.equal(callsFor(app, "shelf").at(-1).query, "别的");
+});
+
+test("PDF 的文字按段落合起来，不当作 Markdown，读不了时说明原因", async () => {
+  const context = vm.createContext({ Error, console, TextEncoder, setTimeout, clearTimeout });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "pdf-text.js"), "utf8"), context);
+  const line = (str, bottom, { left = 50, width = 400, height = 10 } = {}) => ({ str, width, height, transform: [height, 0, 0, height, left, bottom], hasEOL: true });
+  let pages = [[line("标题", 700, { width: 60, height: 18 }), line("数据中心正在争夺", 670), line("稳定的电力。", 655, { width: 100 }), line("The sup-", 620), line("ply of *power*", 605), line("grows", 590, { width: 40 }),
+    line("# 1", 560, { width: 20 }), line("\u0000见 https://a.invalid/b_c.html，d_e\ud800", 520, { width: 30 })], [], [line("第二栏接着", 700), line("上一栏", 300), line("继续", 690, { left: 320, width: 30 })]];
+  const file = () => ({ numPages: pages.length, getPage: async n => ({ getTextContent: async () => ({ items: pages[n - 1] }), cleanup() {} }), getMetadata: async () => ({ info: { Title: "Microsoft Word - a.docx" } }) });
+  let fail = null, destroyed = 0;
+  const read = context.createPdfText({ load: async () => ({ GlobalWorkerOptions: {}, getDocument: () => ({ promise: fail ? Promise.reject(fail) : Promise.resolve(file()), destroy: () => destroyed++ }) }) });
+  const seen = [];
+  const found = await read(new Uint8Array(), (...step) => seen.push(step.join("/")));
+  assert.equal(found.body, "## 第 1 页\n\n标题\n\n数据中心正在争夺稳定的电力。\n\nThe supply of \\*power\\* grows\n\n\\# 1\n\n见 <https://a.invalid/b_c.html>，d\\_e\n\n## 第 3 页\n\n第二栏接着\n\n上一栏继续\n");
+  assert.deepEqual([found.title, found.pages, found.read, found.empty, seen.at(-1)], ["", 3, 3, 1, "3/3"]);
+  assert.equal(await read(new Uint8Array(), undefined, () => true), null);
+  pages = [[]];
+  await assert.rejects(read(new Uint8Array()), /没有文字层/);
+  fail = Object.assign(new Error(), { name: "PasswordException" });
+  await assert.rejects(read(new Uint8Array()), /有密码/);
+  fail = new Error();
+  await assert.rejects(read(new Uint8Array()), /可能已损坏/);
+  assert.equal(destroyed, 5);
+});
+
+test("摘录和 PDF 里的符号照原样显示，网址和公式不变", () => {
+  const context = vm.createContext({});
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "pdf-text.js"), "utf8"), context);
+  for (const [text, written] of [["见 https://a.invalid/b_c 和 www.b.invalid/d_e", "见 <https://a.invalid/b_c> 和 www.b.invalid/d_e"], ["(https://a.invalid/x_(y)).", "(<https://a.invalid/x_(y)>)."], ["见https://a.invalid/b，运行c_d", "见<https://a.invalid/b>，运行c\\_d"], ["[1]: https://a.invalid/x", "[1]\\: <https://a.invalid/x>"],
+    ["公式 $x_1$，价格 $5 和 $6 a_b", "公式 $x_1$，价格 $5 和 $6 a\\_b"], ["==a== ~~b~~ [[c]] [^2]", "&#61;&#61;a&#61;&#61; \\~\\~b\\~\\~ &#91;[c]] &#91;^2]"], ["&copy; R&D", "&amp;copy; R&D"],
+    ["2. 方法", "2\\. 方法"], ["- a", "\\- a"], ["3~5", "3~5"], ["<img src=x>", "&lt;img src=x>"], ["a[i](x) `~/a`", "a[i]&#40;x) &#96;~/a&#96;"], ["<!-- a -->", "&lt;!-- a -->"]])
+    assert.equal(context.plainMarkdown(text), written);
+});
+
+test("PDF 转过的页面、表格、列表和断开的词都分得清，载入失败后可以重试", async () => {
+  const context = vm.createContext({ Error, console, TextEncoder, setTimeout, clearTimeout });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "pdf-text.js"), "utf8"), context);
+  const at = (str, left, bottom, width, hasEOL = false, turned = false) => ({ str, width, height: 10, hasEOL, transform: turned ? [0, 10, -10, 0, -bottom, left] : [10, 0, 0, 10, left, bottom] });
+  let items = [], title = "", worker = false;
+  const asked = [];
+  const read = context.createPdfText({ load: async again => { asked.push(again); return { GlobalWorkerOptions: {}, getDocument: () => ({ destroy() {}, promise: worker ?
+    Promise.reject(new Error('Setting up fake worker failed: "x".')) : Promise.resolve({ numPages: 1, getPage: async () => ({ getTextContent: async () => ({ items }), cleanup() {} }), getMetadata: async () => ({ info: { Title: title } }) }) }) }; } });
+  const body = async () => (await read(new Uint8Array())).body.replace("## 第 1 页\n\n", "").trim();
+  items = [at("full line one", 50, 700, 400, true, true), at("goes on", 50, 688, 400, true, true), at("Another paragraph", 50, 640, 400, true, true)];
+  assert.equal(await body(), "full line one goes on\n\nAnother paragraph");
+  items = [at("Year", 50, 700, 30), at("Cost", 400, 700, 50, true), at("2023", 50, 688, 30), at("300", 400, 688, 50, true)];
+  assert.equal(await body(), "Year Cost\n\n2023 300");
+  items = [at("1.", 50, 700, 10), at("The committee notes the", 90, 700, 360, true), at("report of 2020 with", 50, 688, 400, true), at("3.5 percent", 50, 676, 400, true)];
+  assert.equal(await body(), "1\\. The committee notes the report of 2020 with 3.5 percent");
+  items = [at("• one", 50, 700, 400, true), at("• two", 50, 688, 400, true)];
+  assert.equal(await body(), "• one\n\n• two");
+  items = [at("elec\u00ad", 50, 700, 400, true), at("tricity https://a.invalid/data-", 50, 688, 400, true), at("center", 50, 676, 400, true)];
+  assert.equal(await body(), "electricity <https://a.invalid/data-center>");
+  items = [at("שלום", 400, 700, 40), at("עולם", 350, 700, 40, true)];
+  assert.equal(await body(), "שלום עולם");
+  for (const [name, kept] of [["红楼梦", "红楼梦"], ["Êý¾ÝÖÐÐÄ", ""], ["A real title", "A real title"], ["report.docx", ""], ["(anonymous)", ""]]) {
+    title = name;
+    assert.equal((await read(new Uint8Array())).title, kept);
+  }
+  worker = true;
+  await assert.rejects(read(new Uint8Array()), /检查网络/);
+  worker = false;
+  await body();
+  assert.deepEqual(asked, ["", "?1"]);
 });

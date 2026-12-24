@@ -9,6 +9,9 @@ import Testing
         private let lock = NSLock()
         private var pages = [String: Result<String, any Error>]()
         private var visits = [String: Int]()
+        /// Where a page says that it stays, when it lies elsewhere for a while.
+        private var lasting = [String: URL]()
+        func stays(_ address: String, at other: String) { lock.withLock { lasting[address] = URL(string: other) } }
 
         func count(_ address: String) -> Int { lock.withLock { visits[address] ?? 0 } }
 
@@ -22,7 +25,7 @@ import Testing
                 let url = request.url!
                 lock.withLock { visits[url.absoluteString, default: 0] += 1 }
                 guard let page = self[url.absoluteString] else { throw FeedSource.Refused(status: 404) }
-                return (Data(try page.get().utf8), url)
+                return .init(Data(try page.get().utf8), url, lasting: lock.withLock { lasting[url.absoluteString] })
             }
         }
     }
@@ -90,6 +93,196 @@ import Testing
         web["https://example.com/feed"] = .success(show("two.example", [3, 2, 1]))
         await feeds.check()
         #expect(try await titles(session).count == 3 && feeds.result == "没有新内容。" && episodes.jobs.isEmpty)
+    }
+
+    /// A few kilobytes became hundreds of megabytes, and Spark ended whenever it was opened.
+    @Test func aLongAddressInManyLinksStaysSmall() throws {
+        func read(_ link: String, _ count: Int, from source: String = "https://example.com/feed") throws -> FeedItem {
+            let body = String(repeating: "<a href=b>x</a> ", count: count)
+            return try #require(FeedReader.read(Data("<rss><channel><title>x</title><item><title>t</title><link>\(link)</link><guid>g</guid><description><![CDATA[\(body)]]></description></item></channel></rss>".utf8), from: URL(string: source)!)?.items.first)
+        }
+        let long = "https://example.com/" + String(repeating: "a", count: 20_000) + "/"
+        #expect(try read(long, 5000).text.utf8.count < 1_000_000 && read(long, 5000).link.isEmpty)
+        #expect(try read("", 5000, from: long).text.utf8.count < 100_000)
+        let allowed = "https://example.com/" + String(repeating: "a", count: 1900) + "/", many = try read(allowed, 50_000)
+        #expect(many.text.utf8.count < 2_100_000 && many.text.contains("](<https://example.com/a") && many.text.hasSuffix("x"))
+        // A picture inside a link has the address of the link written again.
+        func item(_ link: String, _ body: String) -> String { "<item><title>t</title><link>\(link)</link><guid>g</guid><description><![CDATA[\(body)]]></description></item>" }
+        func all(_ items: String, from source: String = "https://example.com/feed") throws -> [FeedItem] {
+            try #require(FeedReader.read(Data(("<rss><channel>" + items + "</channel></rss>").utf8), from: URL(string: source)!)).items
+        }
+        #expect(try all(item(allowed, "<a href=b>" + String(repeating: "x<img src=//a.b>", count: 20_000)))[0].text.utf8.count < 2_500_000)
+        // The addresses of the items themselves.
+        let short = try all(String(repeating: "<item><title>a</title><link>b</link></item>", count: 20_000), from: allowed)
+        #expect(short.count == 20_000 && short.reduce(0) { $0 + $1.link.utf8.count } < 8_100_000)
+        // One that is only long stays.
+        let counted = "https://example.com/?to=" + String(repeating: "a", count: 3000)
+        #expect(try all(item(counted, "短"))[0].link == counted && all(item(counted, "短"))[0].isWhole == false)
+        // All the texts of a feed together.
+        let feed = try #require(FeedReader.read(Data(("<rss><channel>" + String(repeating: item(allowed, String(repeating: "<a href=b>x</a> ", count: 5000)), count: 60) + "</channel></rss>").utf8), from: URL(string: "https://example.com/feed")!))
+        #expect(feed.items.count == 60 && feed.items.reduce(0) { $0 + $1.text.utf8.count } < 16_000_000)
+    }
+
+    @Test func aFeedMadeToGrowStaysSmallAndQuick() throws {
+        func text(_ body: String) throws -> FeedItem {
+            try #require(FeedReader.read(Data("<rss><channel><item><title>a\(String(repeating: "\u{301}", count: 100_000))</title><link>https://example.com/a</link><description><![CDATA[\(body)]]></description></item></channel></rss>".utf8), from: URL(string: "https://example.com/feed")!)?.items.first)
+        }
+        let took = try ContinuousClock().measure {
+            // Every line inside eight quotes, and items far down in a list.
+            let quote = String(repeating: "<blockquote>", count: 8), end = String(repeating: "</blockquote>", count: 8)
+            #expect(try text(quote + "<pre>a" + String(repeating: "\n", count: 900_000) + "b</pre>" + end).text.utf8.count < 3_000_000)
+            #expect(try text(String(repeating: "<ul>", count: 9) + String(repeating: "<li>x", count: 150_000)).text.utf8.count < 3_000_000)
+            // Marks without end on one letter, and pictures that say nothing.
+            let marks = try text("a" + String(repeating: "<i>\u{301}", count: 100_000))
+            #expect(marks.title.unicodeScalars.count <= 16_000 && marks.title.short(300).unicodeScalars.count <= 1200)
+            _ = try text(String(repeating: "<img>", count: 180_000))
+        }
+        #expect(took < .seconds(60), "\(took)")
+        let many = String(repeating: "<item><guid>1</guid><title>a</title></item>", count: 30_000)
+        #expect(FeedReader.read(Data(("<rss><channel>" + many + "</channel></rss>").utf8), from: URL(string: "https://example.com/feed")!)?.items.count == FeedReader.most)
+        #expect(FeedItem.stamp("甲") == String(SparkTransport.fingerprint(Data("甲".utf8)).prefix(20)))
+    }
+
+    /// Each beginning of a picture looked for its end through all the others.
+    @Test func manyHalfPicturesAreReadQuickly() async {
+        for part in ["![", "![](<", "![](<https:", "![](https:", "![a](https://a.b/c)`", "](<", "](", "[![](https://a.b/c)](<"] {
+            let text = String(repeating: part, count: 200_000 / part.count)
+            let took = ContinuousClock().measure {
+                _ = FeedReader.read(Data("<rss><channel><item><title>t</title><link>https://example.com/a</link><description><![CDATA[\(text)<p>x</p>]]></description></item></channel></rss>".utf8), from: URL(string: "https://example.com/feed")!)
+                _ = PagePictures.apart(text)
+                _ = Bilingual.words("https://a.b/ " + text)
+            }
+            #expect(took < .seconds(20), "\(part) \(took)")
+        }
+    }
+
+    @Test func aPlaceThatIsGoneLeadsBackToTheFirstAddress() async throws {
+        let old = "https://old.example/feed", new = "https://new.example/feed"
+        web[old] = .failure(FeedSource.Refused(status: 410))
+        web[new] = .success(Self.rss([("a", 1)]))
+        let source = FeedSource(load: web.load), feed = Feed(title: "x", kind: "信息", address: new, feed: old, start: 1)
+        #expect(try await source.read(feed).lasting.absoluteString == new)
+        web[new] = .failure(FeedSource.Refused(status: 500))
+        await #expect(throws: FeedSource.Refused(status: 410)) { try await source.read(feed) }
+        web[new] = .failure(URLError(.notConnectedToInternet))
+        await #expect(throws: URLError.self) { try await source.read(feed) }
+        // One that answers with something else for a moment is not left.
+        web[old] = .failure(FeedSource.Refused(status: 503))
+        web[new] = .success(Self.rss([("a", 1)]))
+        await #expect(throws: FeedSource.Refused(status: 503)) { try await source.read(feed) }
+    }
+
+    @Test func aPassingDetourIsNotRemembered() async throws {
+        let session = session(), feeds = try await subscribed(session)
+        web.stays("https://example.com/feed", at: "https://new.example.com/feed")
+        await feeds.check()
+        #expect(feeds.feeds.first?.feed == "https://new.example.com/feed")
+        // The new place is gone, and what the person entered still works.
+        web.stays("https://example.com/feed", at: "https://example.com/feed")
+        web["https://example.com/feed"] = .success(Self.rss([("d", 4), ("c", 3)]))
+        await feeds.check()
+        #expect(feeds.feeds.first?.feed == "https://example.com/feed" && feeds.failed.isEmpty)
+        #expect(try await titles(session) == ["d", "c", "b"])
+    }
+
+    /// Asks the system itself, because only it calls the delegate.
+    @Test func onlyALastingWayIsRemembered() async throws {
+        let session = URLSession(configuration: .ephemeral), task = session.dataTask(with: URL(string: "https://a.example/")!)
+        func way(_ steps: [(Int, String)]) async -> (URL?, URLRequest?) {
+            let way = FeedSource.Redirects()
+            var last: URLRequest?
+            for (status, address) in steps {
+                var next = URLRequest(url: URL(string: address)!)
+                next.setValue("https://a.example/", forHTTPHeaderField: "Referer")
+                let response = HTTPURLResponse(url: URL(string: "https://a.example/")!, statusCode: status, httpVersion: nil, headerFields: nil)!
+                last = await withCheckedContinuation { done in way.urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: next) { done.resume(returning: $0) } }
+            }
+            return (way.lasting, last)
+        }
+        #expect(await way([(302, "https://b.example/")]).0 == nil)
+        #expect(await way([(301, "http://b.example/"), (307, "https://c.example/"), (301, "https://d.example/")]).0?.absoluteString == "https://b.example/")
+        #expect(await way([(308, "https://a.example/x")]).1?.value(forHTTPHeaderField: "Referer") != nil)
+        #expect(await way([(302, "https://b.example/x")]).1?.value(forHTTPHeaderField: "Referer") == nil)
+        #expect(await way([(301, "http://192.168.1.1/")]).1 == nil)
+    }
+
+    @Test func anotherSourceCannotKeepAnArticleAway() async throws {
+        let session = session()
+        session.showLibrary()
+        let feeds = try #require(session.subscriptions)
+        func subscribe(_ address: String) async throws {
+            let offer = try await feeds.look(address)
+            #expect(await feeds.add(offer, title: address, kind: "信息", group: "", start: 5))
+        }
+        web["https://other.example/feed"] = .success(Self.rss([("a", 1)], text: "假的" + Self.long))
+        try await subscribe("https://other.example/feed")
+        web["https://example.com/feed"] = .success(Self.rss([("a", 1)]))
+        try await subscribe("https://example.com/feed")
+        #expect(try await titles(session) == ["a", "a"])
+        // A third one brings nothing, and neither does the site itself when it is added again.
+        web["https://third.example/feed"] = .success(Self.rss([("a", 1)]))
+        try await subscribe("https://third.example/feed")
+        feeds.remove(try #require(feeds.feeds.first { $0.address == "https://example.com/feed" }).id)
+        try await subscribe("https://example.com/feed")
+        #expect(try await titles(session) == ["a", "a"])
+        #expect(FeedSource.isSite(of: "https://feeds.example.com/x", "https://www.example.com/a") && !FeedSource.isSite(of: "https://a.github.io/x", "https://b.github.io/a"))
+        #expect(FeedSource.isSite(of: "https://example.com/feed", "https://blog.example.com/a") && FeedSource.isSite(of: "https://m.example/@a/feed", "https://m.example/@a/1"))
+        for (feed, page) in [("https://medium.com/feed/@evil", "https://medium.com/@real/a"), ("https://m.example/@evil/feed", "https://m.example/@real/1"),
+                             ("https://feeds.substack.com/x", "https://real.substack.com/p"), ("https://evilexample.com/f", "https://example.com/a")] {
+            #expect(!FeedSource.isSite(of: feed, page), "\(feed)")
+        }
+    }
+
+    @Test func aSourceThatWasLeftKeepsOnlyTheSameArticleAway() async throws {
+        let session = session()
+        session.showLibrary()
+        let feeds = try #require(session.subscriptions)
+        func subscribe(_ address: String, _ feed: String) async throws {
+            web[address] = .success(feed)
+            let offer = try await feeds.look(address)
+            #expect(await feeds.add(offer, title: address, kind: "信息", group: "", start: 5))
+        }
+        let real = Self.rss([("a", 1), ("b", 2)])
+        // One article by its own name, and one by another.
+        try await subscribe("https://other.example/feed", real.replacing("<title>b</title>", with: "<title>假的</title>"))
+        feeds.remove(try #require(feeds.feeds.first).id)
+        try await subscribe("https://example.com/feed", real)
+        #expect(try await titles(session).sorted() == ["a", "b", "假的"])
+    }
+
+    @Test func anotherSourceCannotKeepAnEpisodeAway() async throws {
+        let session = session()
+        session.showLibrary()
+        let feeds = try #require(session.subscriptions)
+        func show(_ host: String, _ title: String) -> String {
+            "<rss><channel><title>\(title)</title><item><title>\(title)</title><link>https://\(host)/1</link><guid>\(host)</guid><pubDate>01 Dec 2026 08:00:00 +0000</pubDate><enclosure url=\"https://cdn.example/1.mp3\" type=\"audio/mpeg\"/></item></channel></rss>"
+        }
+        for (host, title) in [("other.example", "假的"), ("example.com", "真的")] {
+            web["https://\(host)/feed"] = .success(show(host, title))
+            let offer = try await feeds.look("https://\(host)/feed")
+            #expect(await feeds.add(offer, title: title, kind: "播客", group: "", start: 5))
+        }
+        #expect(Set(try await titles(session)) == ["假的", "真的"])
+        // The host of the show names the same episode, whose page lies elsewhere.
+        web["https://host.example/feed"] = .success(show("example.com", "真的"))
+        let host = try await feeds.look("https://host.example/feed")
+        #expect(await feeds.add(host, title: "主机", kind: "播客", group: "", start: 5))
+        #expect(try await titles(session).count == 2)
+        // Left and added again, it brings nothing twice.
+        feeds.remove(try #require(feeds.feeds.first { $0.title == "真的" }).id)
+        let offer = try await feeds.look("https://example.com/feed")
+        #expect(await feeds.add(offer, title: "真的", kind: "播客", group: "", start: 5))
+        #expect(try await titles(session).count == 2)
+    }
+
+    @Test func aSearchThatFoundNothingLooksAgainWhenSomethingComes() async throws {
+        let session = session(), feeds = try await subscribed(session), list = try #require(session.local?.shelf)
+        await list.reload(query: "新来的")
+        #expect(list.items.isEmpty)
+        web["https://example.com/feed"] = .success(Self.rss([("新来的", 4), ("c", 3)]))
+        await feeds.check()
+        for _ in 0..<100 where list.items.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(list.items.map(\.title) == ["新来的"])
     }
 
     @Test func smallMistakesInAFeedAreForgiven() throws {
@@ -266,7 +459,7 @@ import Testing
         web["https://example.com"] = .success(#"<html><head><link rel="alternate" type="application/rss+xml" title="Comments" href="/comments/feed"><link href='/feed' type='application/rss+xml' rel='alternate'></head></html>"#)
         web["https://example.com/feed"] = .success(Self.rss([("a", 1)]))
         let found = try await FeedSource(load: web.load).find(URL(string: "https://example.com")!)
-        #expect(found.address.absoluteString == "https://example.com/feed" && found.items.count == 1)
+        #expect(found.lasting.absoluteString == "https://example.com/feed" && found.items.count == 1)
         web["https://example.org"] = .success("<html></html>")
         await #expect(throws: FeedSource.Failure.self) { try await FeedSource(load: self.web.load).find(URL(string: "https://example.org")!) }
     }

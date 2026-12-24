@@ -51,7 +51,7 @@ import SparkCore
         notes[id] = nil
         do {
             guard let entry = try await library.entry(id), let whole = try await library.whole(id) else { return }
-            let taken = await pictures.take(whole.body, beside: entry.files, isNew: false)
+            let taken = await pictures.take(whole.body, of: entry.link, beside: entry.files, isNew: false)
             if taken.text != whole.body {
                 guard let rev = try await library.illustrate(id, over: entry.rev, text: taken.text, files: taken.files) else {
                     notes[id] = "这篇刚刚有改动，图片没有存下。请再试一次。"
@@ -108,7 +108,7 @@ import SparkCore
             let page = try await read(url)
             // A subscription brings many articles that nobody may open, so their pictures wait until the person asks.
             let entry = try await library.entry(id)
-            let taken = if let entry, entry.feed == nil { await pictures.take(page.text, beside: entry.files, isNew: true) } else { PagePictures.Taken(text: page.text) }
+            let taken = if let entry, entry.feed == nil { await pictures.take(page.text, of: address, beside: entry.files, isNew: true) } else { PagePictures.Taken(text: page.text) }
             guard let new = try await library.arrived(id, title: page.title, text: taken.text, facts: page.facts, files: taken.files) else {
                 states[id] = nil
                 return true

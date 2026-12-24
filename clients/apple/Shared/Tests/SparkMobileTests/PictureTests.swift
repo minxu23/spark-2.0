@@ -11,12 +11,16 @@ import UniformTypeIdentifiers
     private actor Web {
         var files = [String: Data]()
         private(set) var asked = [URLRequest]()
+        /// The site whose pages alone may show the pictures.
+        private var wanted: String?
+        func shows(only site: String) { wanted = site }
         func set(_ files: [String: Data]) { self.files = files }
         nonisolated var load: Subscriptions.Load { { try await self.answer($0) } }
-        private func answer(_ request: URLRequest) throws -> (data: Data, address: URL) {
+        private func answer(_ request: URLRequest) throws -> Subscriptions.Answer {
             asked.append(request)
+            if let wanted, request.value(forHTTPHeaderField: "Referer") != wanted { throw FeedSource.Refused(status: 403) }
             guard let data = files[request.url!.absoluteString] else { throw URLError(.fileDoesNotExist) }
-            return (data, request.url!)
+            return .init(data, request.url!)
         }
     }
 
@@ -47,6 +51,22 @@ import UniformTypeIdentifiers
         held.append(session)
         session.showLibrary()
         return session
+    }
+
+    @Test func aPictureThatIsRefusedIsAskedForAgainWithTheNameOfTheSite() async {
+        let address = "https://cdn.example/1.png"
+        await web.set([address: Self.picture(50, 50)])
+        await web.shows(only: "https://site.example/")
+        let pictures = PagePictures(load: web.load)
+        #expect(await pictures.take("![](\(address))", of: "https://site.example/post/7?a=b", beside: [], isNew: true).files.count == 1)
+        #expect(await web.asked.map { $0.value(forHTTPHeaderField: "Referer") } == [nil, "https://site.example/"])
+        #expect(await pictures.take("![](\(address))", beside: [], isNew: true).missing == 1)
+    }
+
+    /// Two places that lay over each other ended the app, and again at every start.
+    @Test func aLinkThatLooksLikeTheNextPictureDoesNoHarm() {
+        let text = "[![](https://a.b/c.png)](x[![](https://a.b/d.png) end"
+        #expect(PagePictures.references(in: text).map(\.address) == ["https://a.b/c.png"] && PagePictures.apart(text) == text)
     }
 
     @Test func onlyPicturesOfTheTextAreFound() {

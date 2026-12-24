@@ -42,7 +42,7 @@ LISTS_AT_ONCE, QUICK_AT_ONCE = 2, 2
 LOG_LIMIT = 64 * 1024 * 1024
 LOG_PAUSE = 10
 GROWING = frozenset({
-    "put", "submit", "publication_publish", "review_save", "report_save", "personal_patch", "reading_save", "public_collect",
+    "put", "submit", "publication_publish", "review_save", "report_save", "personal_patch", "mark_read", "reading_save", "public_collect",
     "subscription_save", "subscription_clip", "subscription_check", "subscription_plan", "subscription_confirm", "subscription_start",
     "investment_create", "investment_write", "investment_project_save", "investment_material_add",
 })

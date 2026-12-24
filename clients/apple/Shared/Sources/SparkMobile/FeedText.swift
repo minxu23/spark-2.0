@@ -32,7 +32,24 @@ enum FeedText {
     }
 
     static func markdown(_ html: String, base: URL?) -> String {
+        var room = limit
+        return markdown(html, base: base, room: &room)
+    }
+
+    /// `room` is how much the addresses and the marks of quotes may still add in a whole feed. A short link can become a long one. Where it ends, only the words stay.
+    static func markdown(_ html: String, base: URL?, room: inout Int) -> String {
         guard html.utf16.count <= limit else { return "" }
+        let base = base.flatMap { $0.absoluteString.utf8.count <= FeedSource.longest ? $0 : nil }
+        var left = min(room, limit)
+        let whole = left
+        defer { room -= whole - left }
+        /// Counted where an address is written, because a picture inside a link has it written once more.
+        func pays(_ address: String) -> Bool { left -= address.utf8.count; return left > 0 }
+        func address(_ name: String, _ attributes: String) -> URL? {
+            guard left > 0, let text = attribute(name, attributes), text.utf8.count <= FeedSource.longest,
+                  let url = URL(string: text, relativeTo: base)?.absoluteURL else { return nil }
+            return url.absoluteString.utf8.count <= FeedSource.longest ? url : nil
+        }
         // Show notes are often plain lines.
         guard html.contains(/<[A-Za-z\/!]/) else {
             return tidy(entities(html).split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: "\n\n"))
@@ -41,18 +58,18 @@ enum FeedText {
         var open = [Open(kind: .text)], lists = [String](), hidden: (tag: String, depth: Int)?, code = 0, last = 0
 
         func add(_ text: String) { open[open.count - 1].text += text }
+        /// By its bytes, because a letter may carry marks without end and is then read from its beginning every time.
+        func ends(_ mark: String) -> Bool { open[open.count - 1].text.utf8.suffix(mark.utf8.count).elementsEqual(mark.utf8) }
         func endBlock() {
-            let text = open[open.count - 1].text
-            guard !text.isEmpty, !text.hasSuffix("\n\n") else { return }
-            add(text.hasSuffix("\n") ? "\n" : "\n\n")
+            guard !open[open.count - 1].text.isEmpty, !ends("\n\n") else { return }
+            add(ends("\n") ? "\n" : "\n\n")
         }
         func write(_ raw: String) {
             guard hidden == nil, !raw.isEmpty else { return }
             let text = entities(raw)
             guard code == 0 else { return add(text) }
             var words = text.replacing(/\s+/, with: " ")
-            let before = open[open.count - 1].text
-            if before.isEmpty || before.hasSuffix("\n") || before.hasSuffix(" ") { words = String(words.drop { $0 == " " }) }
+            if open[open.count - 1].text.isEmpty || ends("\n") || ends(" ") { words = String(words.drop { $0 == " " }) }
             add(words)
         }
         /// Ends the innermost element of this kind and everything that the page left open inside it.
@@ -60,17 +77,19 @@ enum FeedText {
             guard let start = open.lastIndex(where: { matches($0.kind) }) else { return }
             while open.count > start {
                 let ended = open.removeLast(), inner = ended.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                let trail = ended.text.hasSuffix(" ") ? " " : ""
+                let trail = ended.text.utf8.last == 0x20 ? " " : ""
                 switch ended.kind {
                 case .text: add(ended.text)
                 case .link(let address):
-                    add(inner.isEmpty || address.isEmpty || inner.contains("\n") || inner.contains("](") ? ended.text
+                    add(inner.isEmpty || address.isEmpty || inner.contains("\n") || inner.contains("](") || !pays(address) ? ended.text
                         : "[" + inner.replacing("[", with: "（").replacing("]", with: "）") + "](<\(address)>)" + trail)
                 case .bold: add(inner.isEmpty || inner.contains("\n") || inner.contains("**") || inner.hasPrefix("![") ? ended.text : "**\(inner)**" + trail)
                 case .code: add(inner.isEmpty || inner.contains("`") || inner.contains("\n") ? ended.text : "`\(inner)`" + trail)
                 case .quote:
                     endBlock()
-                    if !inner.isEmpty { add(inner.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n")) }
+                    // Many short lines inside many quotes would become far longer than the text.
+                    left -= 2 * (1 + inner.utf8.count { $0 == 0x0A })
+                    if !inner.isEmpty { add(left > 0 ? inner.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n") : inner) }
                     endBlock()
                 }
             }
@@ -106,14 +125,14 @@ enum FeedText {
                 // Faces stand in the text. What is as small as a point only counts readers.
                 if attribute("class", more)?.contains(/emoji|smiley/) == true { write(alt); continue }
                 guard code == 0, !["width", "height"].contains(where: { attribute($0, more).flatMap { Int($0) }.map { $0 < 40 } == true }),
-                      let address = attribute("src", more).flatMap({ URL(string: $0, relativeTo: base)?.absoluteURL }), address.scheme?.lowercased() == "https",
-                      !address.absoluteString.contains(where: { "<>".contains($0) || $0.isWhitespace }) else { continue }
+                      let address = address("src", more), address.scheme?.lowercased() == "https",
+                      !address.absoluteString.contains(where: { "<>".contains($0) || $0.isWhitespace }), pays(address.absoluteString) else { continue }
                 let picture = "![\(alt)](<\(address.absoluteString)>)"
                 guard lists.isEmpty else { add(picture); continue }
                 // It stands alone, so the link or the bold words around it end before it and go on after it.
                 var around = [Open.Kind]()
                 while let kind = open.last?.kind, kind != .text, kind != .quote { around.append(kind); close { $0 == kind } }
-                let mark = ["### ", "## "].first { open[open.count - 1].text.hasSuffix($0) } ?? ""
+                let mark = ["### ", "## "].first(where: ends) ?? ""
                 open[open.count - 1].text.removeLast(mark.count)
                 endBlock(); add(picture); endBlock(); add(mark)
                 for kind in around.reversed() { begin(kind) }
@@ -125,7 +144,7 @@ enum FeedText {
                 if isEnd { close { $0 == .code } } else if code == 0 { begin(.code) }
             case "a":
                 if isEnd { close { if case .link = $0 { true } else { false } } } else if code == 0 {
-                    let address = attribute("href", more).flatMap { URL(string: $0, relativeTo: base)?.absoluteURL }
+                    let address = address("href", more)
                     let isWeb = ["http", "https"].contains(address?.scheme?.lowercased() ?? "")
                     begin(.link(isWeb ? address!.absoluteString : ""))
                 }
@@ -136,10 +155,11 @@ enum FeedText {
                 if lists.isEmpty || !isEnd && lists.count == 1 { endBlock() }
             case "li":
                 guard !isEnd else { continue }
-                let text = open[open.count - 1].text
-                if !text.isEmpty, !text.hasSuffix("\n") { add("\n") }
-                add(String(repeating: "  ", count: min(8, max(0, lists.count - 1))) + (lists.last == "ol" ? "1. " : "- "))
-            case "td", "th": if !isEnd, !open[open.count - 1].text.hasSuffix("\n") { add("　") }
+                if !open[open.count - 1].text.isEmpty, !ends("\n") { add("\n") }
+                let inset = left > 0 ? min(8, max(0, lists.count - 1)) : 0
+                left -= 2 * inset
+                add(String(repeating: "  ", count: inset) + (lists.last == "ol" ? "1. " : "- "))
+            case "td", "th": if !isEnd, !ends("\n") { add("　") }
             // A paragraph inside a list item would tear it from its mark.
             default: if blocks.contains(name), lists.isEmpty || !["p", "div"].contains(name) { endBlock() }
             }
@@ -150,9 +170,15 @@ enum FeedText {
         return PagePictures.apart(tidy(open[0].text))
     }
 
+    /// Made once, because a page has many thousands of marks.
+    private static let attributes = Dictionary(uniqueKeysWithValues: ["href", "src", "alt", "class", "width", "height", "rel", "type", "title", "name", "content", "property"].map { ($0, pattern($0)) })
+    private static func pattern(_ name: String) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: "(?:^|\\s)" + NSRegularExpression.escapedPattern(for: name) + #"\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#, options: .caseInsensitive)
+    }
+
     static func attribute(_ name: String, _ attributes: String) -> String? {
-        let pattern = try! NSRegularExpression(pattern: "(?:^|\\s)" + NSRegularExpression.escapedPattern(for: name) + #"\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#,
-                                               options: .caseInsensitive)
+        guard attributes.utf8.contains(0x3D) else { return nil }
+        let pattern = Self.attributes[name] ?? Self.pattern(name)
         let text = attributes as NSString
         guard let match = pattern.firstMatch(in: attributes, range: NSRange(location: 0, length: text.length)) else { return nil }
         for group in 1...3 where match.range(at: group).location != NSNotFound {
@@ -184,5 +210,13 @@ enum FeedText {
             let number = match.1.flatMap { UInt32($0, radix: 16) } ?? match.2.flatMap { UInt32($0) }
             return number.flatMap(Unicode.Scalar.init).map { String(Character($0)) } ?? String(match.0)
         }
+    }
+}
+
+extension StringProtocol {
+    /// The beginning for a title or a line. One letter can carry a million marks.
+    func short(_ count: Int) -> String {
+        let begin = prefix(count)
+        return begin.unicodeScalars.count <= 4 * count ? String(begin) : String(String.UnicodeScalarView(begin.unicodeScalars.prefix(4 * count)))
     }
 }
