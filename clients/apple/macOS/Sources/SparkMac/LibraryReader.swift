@@ -252,6 +252,7 @@ struct RichArticle: NSViewRepresentable {
     var trialFonts: [String: ReaderPreferences.TrialFont] = [:]
     var footer: [RelatedLink] = []
     var closeRelated: () -> Void = {}
+    var loadPicture = MissingPicture.load
 
     var appearance: [String:String] {
         func face(_ name: String) -> String {
@@ -703,7 +704,7 @@ struct RichArticle: NSViewRepresentable {
                 let generation = parent.library.generation
                 guard let asset = parent.library.asset(path) else {
                     guard inline else { replyHandler(nil,"附件不可用"); return }
-                    let library = parent.library, fill = event["fill"] as? Bool == true
+                    let library = parent.library, load = parent.loadPicture, fill = event["fill"] as? Bool == true
                     Task {
                         do {
                             guard let picture = await Task.detached(operation: { MissingPicture(path, library: library) }).value else {
@@ -711,7 +712,7 @@ struct RichArticle: NSViewRepresentable {
                             }
                             // The page shows the text first and then asks again.
                             guard fill else { replyHandler(["action":"fill"],nil); return }
-                            let bytes = try await picture.bytes { [weak ws] in
+                            let bytes = try await picture.bytes(load: load) { [weak ws] in
                                 ws?.jobs?.service.permits(library.location) == true && ws?.local?.location == library.location
                             }
                             guard ws.selected?.id == article.id, let mime = LibraryAsset.pictureKind(bytes) else { throw LibraryIssue.changed }

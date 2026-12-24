@@ -68,8 +68,13 @@ struct LibraryAsset: Sendable {
 
 extension LocalLibrary {
     func asset(_ path: String) -> LibraryAsset? {
-        guard let inode = assets[path], let mime = LibraryAsset.types[(path as NSString).pathExtension.lowercased()] else { return nil }
-        return LibraryAsset(path: path, mime: mime, location: location, inode: inode)
+        guard let mime = LibraryAsset.types[(path as NSString).pathExtension.lowercased()] else { return nil }
+        if let inode = assets[path] { return LibraryAsset(path: path, mime: mime, location: location, inode: inode) }
+        // The reader may have stored this picture since the library was read.
+        var info = stat()
+        guard MissingPicture.isName(path), lstat(location.folder.appendingPathComponent(path).path, &info) == 0,
+              info.st_mode & S_IFMT == S_IFREG else { return nil }
+        return LibraryAsset(path: path, mime: mime, location: location, inode: UInt64(info.st_ino))
     }
 
     func linkedDocument(_ link: String, from source: String) -> (Article, Int)? {

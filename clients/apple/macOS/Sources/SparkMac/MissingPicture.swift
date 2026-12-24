@@ -11,11 +11,16 @@ struct MissingPicture: Sendable {
     let path: String, address: URL
     private let library: LocalLibrary
 
+    /// The names that 1.0 gives to pictures of web pages.
+    static func isName(_ path: String) -> Bool {
+        let parts = path.split(separator: "/")
+        return parts.count >= 3 && parts[parts.count - 2] == "attachments" && parts.last?.wholeMatch(of: /[0-9a-f]{16}\.(?:jpg|png|gif|webp)/) != nil
+    }
+
     /// Nil when 1.0 knows no address for it. Reads a file, so call it away from the main thread.
     init?(_ path: String, library: LocalLibrary) {
         let parts = path.split(separator: "/").map(String.init)
-        guard parts.count >= 3, parts[parts.count - 2] == "attachments", let name = parts.last,
-              name.wholeMatch(of: /[0-9a-f]{16}\.(?:jpg|png|gif|webp)/) != nil else { return nil }
+        guard Self.isName(path), let name = parts.last else { return nil }
         struct Table: Decodable { let images: [String: String] }
         let folder = parts.dropLast(2).joined(separator: "/")
         guard let (directory, _) = try? LibraryWriter.directory(library.location, folder + "/table.md", create: false) else { return nil }
@@ -36,9 +41,53 @@ struct MissingPicture: Sendable {
             parts.scheme = "https"
             parts.port = nil
         }
-        guard let url = parts.url, LocalTasks.valid(url), let host = url.host?.lowercased(), host.contains("."), !host.contains(":"),
-              host.contains(where: \.isLetter), !host.hasSuffix(".local"), !host.hasSuffix(".localhost"), !host.hasSuffix(".internal") else { return nil }
+        guard let url = parts.url, LocalTasks.valid(url), var host = url.host?.lowercased() else { return nil }
+        while host.hasSuffix(".") { host.removeLast() }
+        var number = in_addr()
+        // Numbers count as addresses in many spellings, and `inet_aton` knows them all.
+        guard host.contains("."), !host.contains(":"), inet_aton(host, &number) == 0,
+              !["local", "localhost", "internal", "lan", "home", "arpa", "test"].contains(host.split(separator: ".").last.map(String.init)) else { return nil }
         return url
+    }
+
+    /// Whether a public name leads into the own network. A name that cannot be looked up here is left to the proxy.
+    private static func isInside(_ host: String) async -> Bool {
+        await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var hints = addrinfo(), list: UnsafeMutablePointer<addrinfo>?
+                hints.ai_socktype = SOCK_STREAM
+                guard getaddrinfo(host, "443", &hints, &list) == 0 else { return done.resume(returning: false) }
+                defer { freeaddrinfo(list) }
+                var found = [Bool](), next = list
+                while let entry = next?.pointee {
+                    next = entry.ai_next
+                    if entry.ai_family == AF_INET {
+                        entry.ai_addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) {
+                            found.append(isPrivate(v4: UInt32(bigEndian: $0.pointee.sin_addr.s_addr)))
+                        }
+                    } else if entry.ai_family == AF_INET6 {
+                        entry.ai_addr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) {
+                            found.append(isPrivate(v6: withUnsafeBytes(of: $0.pointee.sin6_addr) { Array($0) }))
+                        }
+                    }
+                }
+                done.resume(returning: found.contains(true))
+            }
+        }
+    }
+
+    /// 198.18.0.0/15 is not here, because proxies on this Mac answer with it for public names.
+    static func isPrivate(v4 address: UInt32) -> Bool {
+        let blocks: [(UInt32, UInt32)] = [(0, 8), (0x0A00_0000, 8), (0x6440_0000, 10), (0x7F00_0000, 8), (0xA9FE_0000, 16),
+                                          (0xAC10_0000, 12), (0xC0A8_0000, 16), (0xE000_0000, 3)]
+        return blocks.contains { address >> (32 - $0.1) == $0.0 >> (32 - $0.1) }
+    }
+
+    static func isPrivate(v6 bytes: [UInt8]) -> Bool {
+        guard bytes.count == 16 else { return true }
+        let last = bytes[12...].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        if bytes[..<10].allSatisfy({ $0 == 0 }), bytes[10] == 0xFF, bytes[11] == 0xFF { return isPrivate(v4: last) }
+        return bytes[..<12].allSatisfy { $0 == 0 } || bytes[0] & 0xFE == 0xFC || (bytes[0] == 0xFE && bytes[1] & 0x80 == 0x80) || bytes[0] == 0xFF
     }
 
     /// The stored picture, or the one from the web, which is stored first. `permits` is asked right before writing.
@@ -91,6 +140,7 @@ struct MissingPicture: Sendable {
         defer { session.invalidateAndCancel() }
         var place = address
         for _ in 0..<4 {
+            guard let host = place.host, await !isInside(host) else { throw URLError(.badURL) }
             var request = URLRequest(url: place)
             request.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
             let (stream, response) = try await session.bytes(for: request)

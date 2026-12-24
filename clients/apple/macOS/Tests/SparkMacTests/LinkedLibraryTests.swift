@@ -106,7 +106,8 @@ struct LinkedLibraryTests {
             #expect(MissingPicture(path, library: library) == nil)
         }
         for address in ["file:///etc/hosts", "https://localhost/a.jpg", "https://192.168.1.2/a.jpg", "https://[::1]/a.jpg", "https://nas.local/a.jpg",
-                        "https://name:word@pictures.example/a.jpg", "http://pictures.example:8080/a.jpg", "https://2130706433/a.jpg"] {
+                        "https://name:word@pictures.example/a.jpg", "http://pictures.example:8080/a.jpg", "https://2130706433/a.jpg",
+                        "https://localhost./a.jpg", "https://nas.local./a.jpg", "https://0x7f.0.0.1/a.jpg", "https://router.lan/a.jpg", "https://nas.home.arpa/a.jpg"] {
             #expect(MissingPicture.allowed(address) == nil)
         }
     }
@@ -119,27 +120,57 @@ struct LinkedLibraryTests {
         #expect(LibraryAsset.pictureKind(Data()) == nil)
     }
 
-    @Test func readerShowsBothKinds() async throws {
+    @Test func aBackupKeepsTheAddresses() async throws {
+        let library = try await withTable(), output = try LibraryLocation(WorkflowTests().root())
+        let backup = try await LibraryBackup.transfer(from: library.location, to: output.folder, state: Data()).0
+        #expect(try await MissingPicture(Self.picture, library: loaded(backup.folder)) != nil)
+    }
+
+    @Test func addressesOfTheOwnNetworkAreKnown() {
+        for (bytes, inside) in [([10, 0, 0, 1], true), ([172, 31, 0, 1], true), ([172, 32, 0, 1], false), ([192, 168, 0, 9], true),
+                                ([127, 0, 0, 1], true), ([198, 18, 0, 5], false), ([93, 184, 215, 14], false)] as [([UInt32], Bool)] {
+            #expect(MissingPicture.isPrivate(v4: bytes.reduce(0) { $0 << 8 | $1 }) == inside)
+        }
+        let zeros = [UInt8](repeating: 0, count: 10)
+        #expect(MissingPicture.isPrivate(v6: zeros + [0, 0, 0, 0, 0, 1]))
+        #expect(MissingPicture.isPrivate(v6: zeros + [0xFF, 0xFF, 192, 168, 0, 1]))
+        #expect(MissingPicture.isPrivate(v6: [0xFE, 0x80] + zeros + [0, 0, 0, 1]))
+        #expect(!MissingPicture.isPrivate(v6: [0x26, 0x06, 0x47] + zeros + [0, 0, 1]))
+    }
+
+    @Test func readerFetchesAPictureAfterTheText() async throws {
         _ = NSApplication.shared
-        let library = try await withTable(), root = library.location.folder
-        // Stored after the library was read, so the reader finds it on the way to the web.
-        try put(root, Self.picture, Self.drawing)
+        let library = try await withTable(), drawing = Self.drawing
         let article = try #require(library.articles.first), defaults = try #require(UserDefaults(suiteName: testSuite("Linked-\(UUID())")))
         let workspace = Workspace(local: library, defaults: defaults)
         workspace.open(article)
-        let reader = RichArticle(workspace: workspace, article: article, library: library, style: .init(), green: false, night: false, jump: nil,
+        var reader = RichArticle(workspace: workspace, article: article, library: library, style: .init(), green: false, night: false, jump: nil,
                                  pdf: .constant(nil), external: .constant(nil), failed: .constant(false))
+        let gate = AsyncStream<Void>.makeStream()
+        reader.loadPicture = { _ in
+            for await _ in gate.stream { break }
+            return drawing
+        }
         let coordinator = reader.makeCoordinator(), web = coordinator.makeView()
         web.frame = NSRect(x: 0, y: 0, width: 820, height: 580)
         let window = NSWindow(contentRect: web.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = web
         defer { RichArticle.dismantleNSView(web, coordinator: coordinator); window.close() }
+        for _ in 0..<200 where !coordinator.loaded { try await Task.sleep(for: .milliseconds(25)) }
+        // The text is there while the picture is still on its way, and the notice is not part of it.
+        try #require(coordinator.loaded)
+        let waiting = "(()=>{const n=document.querySelector('[data-notice]');return n ? n.dataset.notice+'|'+n.textContent : ''})()"
+        #expect(try await web.evaluateJavaScript(waiting) as? String == "图 · 正在取图|")
+        gate.continuation.yield()
         var width = 0
         for _ in 0..<200 where width == 0 {
             try await Task.sleep(for: .milliseconds(25))
-            if coordinator.loaded { width = try await web.evaluateJavaScript("document.querySelector('article img')?.naturalWidth ?? 0") as? Int ?? 0 }
+            width = try await web.evaluateJavaScript("document.querySelector('article img')?.naturalWidth ?? 0") as? Int ?? 0
         }
+        // A drawing under the name of a photo.
         #expect(width == 40)
+        // The same library knows the picture now, so a PDF shows it as well.
+        #expect(library.asset(Self.picture) != nil)
     }
 }

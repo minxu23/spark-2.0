@@ -318,7 +318,12 @@ enum Transcription {
         }
 
         func legacyTranscriptIsCurrent(_ root: LibraryLocation, path: String, names: [String]) throws -> Bool {
-            try Transcription.exists(root, path: path, names: names, createdAfter: original.st_ctimespec)
+            // A second name, such as the one in the sync folder of 1.0, moves ctime without a change to the audio.
+            var changed = original.st_ctimespec
+            if original.st_nlink > 1 {
+                changed = Transcription.later(original.st_mtimespec, than: original.st_birthtimespec) ? original.st_mtimespec : original.st_birthtimespec
+            }
+            return try Transcription.exists(root, path: path, names: names, createdAfter: changed)
         }
     }
 

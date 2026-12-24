@@ -36,6 +36,7 @@ th,td{padding:.55em .8em;border:1px solid var(--rule);vertical-align:top}th{back
 img,video,audio{display:block;max-width:100%;max-height:80vh;margin:1em auto;border-radius:6px}
 .attachment{display:block;color:var(--accent);margin:12px 0}
 .message{color:var(--muted);padding:.25em .5em;background:var(--panel);border-radius:5px}
+.message[data-notice]::before{content:attr(data-notice)}
 .focused{outline:2px solid var(--accent);outline-offset:4px;border-radius:2px}
 @media(max-width:540px){main{width:calc(100% - 38px);padding-top:26px}header h1{font-size:calc(28px * var(--scale))}}
 

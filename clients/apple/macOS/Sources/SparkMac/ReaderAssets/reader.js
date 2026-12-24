@@ -44,6 +44,13 @@ function attachment(node, href, part, inline) {
     media.src = resource
     return media
   }
+  // Not part of the text, because marks and translations count its characters.
+  const notice = text => {
+    placeholder.textContent = ''
+    placeholder.dataset.notice = (node.alt || '图片') + text
+    placeholder.setAttribute('role','img')
+    placeholder.setAttribute('aria-label',placeholder.dataset.notice)
+  }
   // A picture that 1.0 left on the web. The text does not wait for it, and stays where it is when it comes.
   const fill = async () => {
     try {
@@ -52,13 +59,13 @@ function attachment(node, href, part, inline) {
       const above = placeholder.getBoundingClientRect().bottom < 0, height = document.documentElement.scrollHeight
       placeholder.replaceWith(media)
       if (above) scrollBy(0,document.documentElement.scrollHeight-height)
-    } catch { placeholder.textContent = (node.alt || '图片') + ' · 没有存下，这次也没有取到' }
+    } catch { notice(' · 没有存下，这次也没有取到') }
   }
   const request = async () => {
     try {
       const info = await bridge({type:'asset',part,href,inline})
       if (info.action === 'fill') {
-        placeholder.textContent = (node.alt || '图片') + ' · 正在取图'
+        notice(' · 正在取图')
         lane = (lane+1)%lanes.length
         lanes[lane] = lanes[lane].then(fill)
         return
