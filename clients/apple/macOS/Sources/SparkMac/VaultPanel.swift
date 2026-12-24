@@ -8,6 +8,7 @@ struct VaultPanel: View {
     let library: URL?
     @State private var session: VaultSession
     @State private var password = ""
+    @State private var isShown = false
     @State private var selection: String?
     @State private var showsPDF = false
     @State private var exported: URL?
@@ -47,8 +48,7 @@ struct VaultPanel: View {
         .onDisappear {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
-            password = ""
-            session.lock()
+            close()
         }
         .task {
             while !Task.isCancelled {
@@ -56,10 +56,10 @@ struct VaultPanel: View {
                 session.lockIfIdle()
             }
         }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in session.lock() }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in session.lock() }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in session.lock() }
-        .onReceive(DistributedNotificationCenter.default().publisher(for: .init("com.apple.screenIsLocked"))) { _ in session.lock() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in close() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in close() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in close() }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: .init("com.apple.screenIsLocked"))) { _ in close() }
         .onChange(of: session.unlocked) {
             // A folder panel left open must not outlive the lock.
             picker?.cancel(nil)
@@ -81,8 +81,25 @@ struct VaultPanel: View {
                 Text("输入在 Spark 1.0 设置的保险箱密码").font(.headline)
                 Text(verbatim: box.folder.path).font(.caption).foregroundStyle(Theme.muted).textSelection(.enabled)
                     .lineLimit(2).truncationMode(.middle)
-                SecureField("保险箱密码", text: $password).textFieldStyle(.roundedBorder).frame(width: 280)
+                HStack(spacing: 8) {
+                    Group {
+                        if isShown { TextField("保险箱密码", text: $password).autocorrectionDisabled() }
+                        else { SecureField("保险箱密码", text: $password) }
+                    }
+                    .textFieldStyle(.roundedBorder).frame(width: 280)
                     .focused($typing).onSubmit(unlock).disabled(session.busy).accessibilityIdentifier("vault.password")
+                    Button(isShown ? "隐藏密码" : "显示密码", systemImage: isShown ? "eye.slash" : "eye") {
+                        isShown.toggle()
+                        // The other field is a new one, which has to be there before it can take the focus.
+                        Task { typing = true }
+                    }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless).help(isShown ? "隐藏密码" : "显示密码")
+                    .accessibilityIdentifier("vault.reveal")
+                }
+                if !password.isEmpty {
+                    Text(VaultSession.describe(password)).font(.caption).foregroundStyle(Theme.muted)
+                        .multilineTextAlignment(.center).accessibilityIdentifier("vault.count")
+                }
                 HStack {
                     Button("换一个资料库…", action: choose).disabled(session.busy)
                     Button("解锁", action: unlock).buttonStyle(.borderedProminent)
@@ -153,9 +170,17 @@ struct VaultPanel: View {
     }
 
     private func unlock() {
-        let text = password
+        Task {
+            await session.unlock(password)
+            // A wrong one stays, so that it can be shown and corrected. With the focus it is selected, and typing replaces it.
+            if session.unlocked { password = ""; isShown = false } else { typing = true }
+        }
+    }
+
+    private func close() {
         password = ""
-        Task { await session.unlock(text) }
+        isShown = false
+        session.lock()
     }
 
     private func choose() {

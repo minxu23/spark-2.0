@@ -133,4 +133,11 @@ struct VaultTests {
         #expect(again.unlocked)
         again.lock()
     }
+
+    @Test func aHiddenPasswordIsDescribedWithoutShowingIt() {
+        #expect(VaultSession.describe("sample-Pass 1") == "已输入 13 个字符")
+        #expect(VaultSession.describe("pass ").hasSuffix("开头或结尾有空格"))
+        #expect(VaultSession.describe("ｐass中").contains("有 2 个中文或全角字符"))
+        #expect(!VaultSession.describe("secret中").contains("secret"))
+    }
 }
