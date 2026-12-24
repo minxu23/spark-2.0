@@ -16,16 +16,22 @@ extension ReaderPage {
         if earlier != new { earlier = new }
     }
 
-    func loadOrigin() async {
-        guard let connection, connection.info.reports?.isSupported == true, item.kind == .doc, document != nil,
-              ["报告", nil, ""].contains(connection.listed(item).category) else { return }
+    /// Whether this is a report. Nil when the service did not say.
+    @discardableResult func loadOrigin() async -> Bool? {
+        guard let connection, item.kind == .doc, document != nil else { return nil }
+        guard connection.info.reports?.isSupported == true else { return false }
+        // Another category moves a report on the shelf, but it stays one.
+        guard connection.offline.isOn || ["报告", nil, ""].contains(connection.listed(item).category) else { return false }
         do {
             let new = try await connection.client.report(item.id)
             if !connection.ended, document != nil, origin != new { origin = new }
+            return true
         } catch ReadingProblem.refused(404, _) {
             // An article that is no report.
             origin = nil
+            return false
         } catch {}
+        return nil
     }
 
     /// The article of a passage that this report quotes, opened there.
@@ -130,7 +136,10 @@ extension ReaderPage {
                 let new = try await connection.writer.reading(base, section: base.section, paragraph: base.paragraph, marks: marks, settled: settled)
                 guard !connection.ended, document?.rev == rev else { return false }
                 (document, saved) = (new, nil)
-                connection.store.change(item.key, shows: false) { ($0.seen, $0.own) = (max($0.seen, new.version), new.version) }
+                connection.store.change(item.key, shows: false) {
+                    $0.belongs(to: new.rev)
+                    ($0.seen, $0.own) = (max($0.seen, new.version), new.version)
+                }
                 return true
             } catch ReadingProblem.refused(409, _), ReadingProblem.lost {
                 await read()

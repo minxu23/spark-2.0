@@ -91,11 +91,12 @@ struct MineView: View {
                     Section {
                         if let problem = connection.offline.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
                         Toggle("离线保存我自己的文章", isOn: Binding(get: { connection.offline.isOn }, set: connection.offline.turn)).tint(Color.tone(.control))
+                            .disabled(!session.remembers)
                         if connection.offline.isOn {
                             LabeledContent("已保存", value: "\(connection.offline.entries.count) 篇，" + Int64(connection.offline.bytes).formatted(.byteCount(style: .file)))
                         }
                     } footer: {
-                        FormWords("打开后，你在这里读过的自己的文章会加密存在这台设备上，没有网络时也能读，不含图片和附件。别人共享给你的不会保存。关闭、断开连接或授权被解除时会全部删掉。要在重新启动后离线阅读，还要打开下面的「保持连接」。")
+                        FormWords("打开后，你在这里读过的自己的文章会加密存在这台设备上，没有网络时也能读，不含图片、附件、节目和报告。别人共享给你的不会保存。关闭、断开连接，或联网后得知授权被解除时，会全部删掉。需要先打开下面的「保持连接」。")
                     }
                     .listRowBackground(Color.tone(.soft))
                 }

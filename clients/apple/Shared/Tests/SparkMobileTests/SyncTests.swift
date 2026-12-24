@@ -13,6 +13,8 @@ private actor PersonalService {
     /// Replies of these operations get lost once.
     var losing = Set<String>(), away = false, refuseQuotes = Set<String>()
     var expired = false
+    /// Saves arrive, but their replies wait.
+    var holding = false
     var gone = Set<String>(), most = 500
     var earlier = [[String: Any]](), report: [[String: Any]]?
     /// Another device writes these just before the next save arrives.
@@ -50,6 +52,7 @@ private actor PersonalService {
             guard let report else { return try reply(404, ["error": "not_found"]) }
             let after = input["after"] as? Int ?? 0, last = after + 1 == report.count
             return try reply(200, ["id": "a", "title": "标题", "rev": rev, "sources": [report[after]], "next": last ? NSNull() as Any : after + 1])
+        case "versions": return try reply(200, Dictionary(uniqueKeysWithValues: (input["ids"] as! [String]).filter { !gone.contains($0) }.map { ($0, rev) }))
         case "handoff_issue":
             guard input["stateVersion"] as? Int == readingVersion, input["sourceRev"] as? Int == rev else { return try reply(409, ["error": "revision_conflict"]) }
             return try reply(200, ["workspace": "synthetic", "ref": "ref-1", "expires": 9])
@@ -91,6 +94,7 @@ private actor PersonalService {
             marks = new
             version += 1
             receipts[request] = ["version": version, "confirmedAt": 9]
+            while holding { try await Task.sleep(for: .milliseconds(2)) }
             return try reply(200, receipts[request]!)
         default: return try await base.send(request, certificate, limits)
         }
@@ -487,5 +491,96 @@ private actor PersonalService {
         #expect(await until { await service.get { $0.marks.count == 1 && $0.marks[old.uuidString] == nil } })
         #expect(await until { page.stuck.count == 1 })
         #expect(page.record.highlights.count == 2)
+    }
+
+    @Test func erasingThisPhoneNeverDeletesOnTheService() async throws {
+        let service = PersonalService(), connection = try await phone(service), page = connection.page(.sample("a"))
+        await page.open()
+        await service.set { $0.holding = true }
+        _ = page.highlight(0..<3, at: [1])
+        #expect(await until { await service.get { $0.marks.count } == 1 })
+        // The reply arrives after the phone has forgotten the highlight.
+        connection.store.erase()
+        await service.set { $0.holding = false }
+        #expect(await until { !connection.sync.isWorking })
+        #expect(!page.record.waits)
+        await page.open()
+        #expect(await until { page.record.highlights.count == 1 && !page.record.waits })
+        #expect(await service.get { $0.marks.count } == 1)
+    }
+
+    @Test func aServiceThatWasSetBackGetsEverythingAgain() async throws {
+        let service = PersonalService(), page = try await phone(service).page(.sample("a"))
+        await page.open()
+        page.setReflection("读后感")
+        page.set(.starred, true)
+        _ = page.highlight(0..<3, at: [1])
+        #expect(await until { !page.record.waits })
+        await service.set { $0.version = 0; $0.fields = [:]; $0.marks = [:] }
+        await page.open()
+        #expect(await until { !page.record.waits })
+        #expect(page.record.reflection == "读后感" && page.state.starred == true)
+        #expect(await service.get { $0.fields["remark"] as? String } == "读后感")
+        #expect(await service.get { $0.marks.count } == 1)
+    }
+
+    @Test func wordsForAHighlightThatWasDeletedElsewhereAreKept() async throws {
+        let service = PersonalService(), page = try await phone(service).page(.sample("a"))
+        await page.open()
+        let id = try #require(page.highlight(0..<3, at: [1]))
+        #expect(await until { !page.record.waits })
+        page.beginNote(id)
+        await service.set { $0.marks = [:]; $0.version += 1 }
+        await page.open()
+        #expect(page.record.highlights.isEmpty)
+        page.setNote(id, "刚写的")
+        #expect(await until { !page.record.waits })
+        #expect(await service.get { $0.marks[id.uuidString]?["note"] as? String } == "刚写的")
+    }
+
+    @Test func aPlaceReadWithoutANetworkFollows() async throws {
+        let service = PersonalService(), connection = try await phone(service), page = connection.page(.sample("a"))
+        await page.open()
+        await service.set { $0.away = true }
+        page.place = 2
+        await page.leave()
+        #expect(await service.paragraph == 0)
+        await service.set { $0.away = false }
+        await connection.sync.resume()
+        #expect(await service.paragraph == 2)
+        #expect(page.record.unsent == nil)
+    }
+
+    @Test func offlineArticlesAreCheckedOnceThereIsANetwork() async throws {
+        let service = PersonalService(), connection = try await phone(service, store: MemoryStore(), remember: true)
+        connection.offline.turn(true)
+        await connection.page(.sample("a")).open()
+        #expect(connection.offline.entries.count == 1)
+        await service.set { $0.gone = ["a"] }
+        await connection.sync.resume()
+        #expect(connection.offline.entries.isEmpty)
+    }
+
+    @Test func numbersOfAFormerTextDoNotCount() async throws {
+        let service = PersonalService(), connection = try await phone(service), page = connection.page(.sample("a"))
+        await page.open()
+        for place in [1, 2, 1] {
+            page.place = place
+            await page.leave()
+        }
+        #expect(await service.readingVersion == 3)
+        // The text was edited, which starts the count again, and another device read on.
+        await service.set { $0.rev = 2; $0.readingVersion = 1; $0.paragraph = 2 }
+        await page.open()
+        #expect(page.place == 2)
+    }
+
+    @Test func reportsAreNotKeptOffline() async throws {
+        let service = PersonalService(), connection = try await phone(service, more: ["reports": ["version": 1, "save": true] as [String: any Sendable]])
+        try #require(connection.info.reports?.isSupported == true)
+        connection.offline.turn(true)
+        await service.set { $0.report = [["state": "unavailable"]] }
+        await connection.page(.sample("a")).open()
+        #expect(connection.offline.entries.isEmpty)
     }
 }

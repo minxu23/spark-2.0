@@ -13,6 +13,7 @@ private actor DocumentService {
     /// Replies of these operations get lost once, before or after the service acted.
     var losing = Set<String>(), dropping = Set<String>()
     private(set) var writes = 0
+    var reports = Set<String>()
 
     func set(_ change: @Sendable (isolated DocumentService) -> Void) { change(self) }
 
@@ -38,6 +39,9 @@ private actor DocumentService {
             guard let article = articles[id], !article.archived else { return try reply(404, ["error": "not_found"]) }
             return try reply(200, ["kind": "doc", "id": id, "title": article.title, "rev": article.rev, "updated": 9, "body": article.body.replacing("\r\n", with: "\n"),
                                    "summary": "", "section": "body", "paragraph": 0, "marks": [[String: Any]](), "version": 0, "owner": "owner", "shared": article.shared])
+        case "report_get":
+            guard reports.contains(id), let article = articles[id] else { return try reply(404, ["error": "not_found"]) }
+            return try reply(200, ["id": id, "title": article.title, "rev": article.rev, "sources": [["state": "unavailable"]], "next": NSNull()])
         case "pull": return try reply(200, ["items": articles.sorted { $0.key < $1.key }.map { view($0.key, $0.value) }, "next": NSNull()])
         case "put":
             let name = input["request"] as! String, digest = (input["title"] as! String) + "|" + (input["body"] as! String)
@@ -68,8 +72,11 @@ private actor DocumentService {
 
     deinit { try? FileManager.default.removeItem(at: folder) }
 
-    private func phone(_ service: DocumentService) async throws -> Connection {
-        await service.base.set { $0.state = "allowed" }
+    private func phone(_ service: DocumentService, reports: Bool = false) async throws -> Connection {
+        await service.base.set {
+            $0.state = "allowed"
+            if reports { $0.abilities = ["reports": ["version": 1, "save": true] as [String: any Sendable]] }
+        }
         let session = MobileSession(store: MemoryStore(), notes: folder, send: service.send, pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
         held.append(session)
         session.open(FakeService.link())
@@ -215,5 +222,27 @@ private actor DocumentService {
         let key = try #require(later.saved)
         #expect(await service.articles[key.id]?.body == "没存")
         #expect(connection.drafts.drafts.isEmpty)
+    }
+
+    @Test func aReportIsNeverCopied() async throws {
+        let service = DocumentService(), connection = try await phone(service, reports: true)
+        let plain = connection.editor("a")
+        await plain.open()
+        #expect(plain.ready && !plain.isReport)
+        await service.set { $0.reports = ["a"] }
+        let editor = connection.editor("a")
+        await editor.open()
+        #expect(editor.ready && editor.isReport)
+        editor.body = "没存"
+        editor.keep()
+        await editor.saveCopy()
+        #expect(editor.saved == nil)
+        // Its owner took back what it quotes, so the draft stays closed as well.
+        await service.set { $0.articles["a"] = nil }
+        let later = connection.editor("a")
+        await later.open()
+        #expect(!later.ready && later.body.isEmpty && later.problem != nil)
+        #expect(connection.drafts.drafts.count == 1)
+        #expect(await service.writes == 0)
     }
 }
