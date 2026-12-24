@@ -176,6 +176,7 @@ struct InvestmentFields: View {
         // One that has been removed stays in sight, so that the record can be put right.
         if case .subject = field.control { return !entry.outlook || entry.project.subjects.isEmpty && draft[field.key] == nil }
         if field.key == "informant" { return !entry.outlook }
+        if type == "outlook", field.key == "premises" { return entry.project.current("thesis").isEmpty }
         if type == "outlook", field.key == "option" { return !entry.project.info.enterprise }
         // An older service refuses what it doesn't know.
         if type == "decision", ["memo", "cause", "lesson"].contains(field.key) { return !entry.reviews || field.key == "memo" && entry.project.current("memo").isEmpty }
@@ -508,6 +509,11 @@ enum InvestmentMessage {
             text += "\n" + problem.records.prefix(5).map(project.label).joined(separator: "、")
         }
         return text
+    }
+
+    /// For a sheet that edits what it showed when it was opened, and has no second version to show.
+    static func reopening(_ error: Error, _ project: InvestmentProject?) -> String {
+        (error as? InvestmentProblem)?.reason == "revision_conflict" ? "打开这个窗口后，内容又被改过，所以没有保存。请取消，再重新打开修改。" : text(error, project)
     }
 
     static func text(_ error: Error, _ project: InvestmentProject?) -> String {

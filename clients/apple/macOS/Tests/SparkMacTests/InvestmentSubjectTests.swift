@@ -55,13 +55,13 @@ struct InvestmentSubjectTests {
         let late = InvestmentPeriodField.make("quarter", 2026, 2).setting("end", "2026-08-31")
         try await f.write(.init("observation", "b2", Self.figure("m2", 2026, 2, "31", ["period": late])))
         row = try #require(try f.project.comparison().first)
-        #expect(row.cells.map { $0.observation?.id } == ["a2", "b2"] && row.differ == ["end"] && row.warning == "截止日不同，不能直接比较")
+        #expect(row.cells.map { $0.observation?.id } == ["a2", "b2"] && row.differ == [.end] && row.warning == "截止日不同，不能直接比较")
 
         // No period in common: each in its own latest, and that says so.
         try await f.write(.init("metric", "m4", Self.metric("s1", "收入", ["unit": "亿元", "currency": "CNY"])), .init("metric", "m5", Self.metric("s2", "收入", ["unit": "亿美元", "currency": "USD", "span": "cumulative"])),
                           .init("observation", "a6", Self.figure("m4", 2026, 2, "5")), .init("observation", "b6", Self.figure("m5", 2026, 1, "7")))
         row = try #require(try f.project.comparison().last)
-        #expect(row.differ == ["period", "span", "unit", "currency"] && row.warning == "期间、期间口径、单位、币种不同，不能直接比较")
+        #expect(row.differ == [.period, .span, .unit, .currency] && row.warning == "期间、期间口径、单位、币种不同，不能直接比较")
         #expect(row.cells.allSatisfy { $0.newer.isEmpty })
     }
 
@@ -141,6 +141,30 @@ struct InvestmentSubjectTests {
         #expect(metrics.first { $0.text("name") == "营业收入" }?.text("currency") == "USD")
     }
 
+    /// A CSV file doesn't say whose figures it holds, so the preview names the subject of the metric they go into.
+    @MainActor @Test func anImportNamesTheSubjectItsFiguresGoTo() async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        try await f.write(.init("metric", "m1", Self.metric("s1")))
+        let table = try #require(InvestmentTable.read("指标,单位,期间,数值\n毛利率,%,2026Q1,38\n净利率,%,2026Q1,9\n", today: "2026-12-24"))
+        let merge = InvestmentTable.merge([("数值.csv", table)], into: try f.project, confirmed: false)
+        #expect(merge.added == 2 && merge.metrics == ["净利率（%）"])
+        #expect(try f.project.owned(merge) == ["毛利率（云川半导体）"])
+    }
+
+    /// Someone else saved while the sheet was open. Their change stays, and the message says what to do.
+    @MainActor @Test func aSheetOpenedBeforeAnotherChangeSavesNothing() async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        let info = try f.project.info
+        try await f.store.save(f.id, base: info.seq, data: info.data.setting("question", "要不要扩产？"))
+        do {
+            try await f.store.save(f.id, base: info.seq, data: info.data)
+            Issue.record("应当拒绝")
+        } catch { #expect(InvestmentMessage.reopening(error, try f.project).contains("重新打开")) }
+        #expect(try f.project.info.data.text("question") == "要不要扩产？")
+    }
+
     // MARK: Outlooks and interviews
 
     @MainActor @Test func aMemoKeepsTheOutlookItWasSubmittedWith() async throws {
@@ -164,6 +188,12 @@ struct InvestmentSubjectTests {
         #expect(project.outlookLines(try #require(project.snapshotRecords(of: decision).first { $0.type == "outlook" }), find: project.frozen(decision)).joined(separator: "\n") == kept)
         #expect(InvestmentHistory.differences(try #require(project.record("outlook", "u1")), nil, in: try f.entry).contains { $0.hasPrefix("要同时成立的判断：") && $0.contains("需求下滑") })
         #expect(InvestmentBrief(project, on: "2026-12-24").sections.first { $0.title == "待办、事件、方案与设想" }?.lines.contains { $0.contains("独立发展") } == true)
+        // The metric has since been given to another subject. The decision still says whose figure it was.
+        try await f.write(.init("metric", "m1", Self.metric("s1")), .init("observation", "a1", Self.figure("m1", 2026, 1, "38")))
+        try await f.write(.init("decision", "d2", ["kind": "resolution", "conclusion": "approved", "reason": "可以承受", "date": "2026-12-02"]))
+        try await f.write(.init("metric", "m1", base: 1, Self.metric("s2")))
+        let later = try f.project, then = later.frozen(try #require(later.record("decision", "d2")))
+        #expect(then("metric", "m1").map(later.label) == "毛利率（云川半导体）" && later.metricName("m1") == "毛利率（海成电子）")
         await #expect(throws: InvestmentProblem.self) { try await f.write(.init("outlook", "u2", Self.outlook.setting("downside", nil))) }
     }
 

@@ -235,7 +235,7 @@ struct InvestmentPreviewForm: View {
                         HStack {
                             Picker("指标", selection: text($row, "metric")) {
                                 Text("请选择指标").tag("")
-                                ForEach(entry.project.current("metric")) { Text(entry.project.label($0)).tag($0.id) }
+                                ForEach(entry.project.current("metric")) { Text(entry.project.label($0) + "（" + $0.text("unit") + "）").tag($0.id) }
                             }.secondaryPicker().labelsHidden()
                             Spacer()
                             if rows.count > 1 { Button("去掉") { rows.removeAll { $0.id == row.id } }.buttonStyle(.link).foregroundStyle(Theme.accent) }

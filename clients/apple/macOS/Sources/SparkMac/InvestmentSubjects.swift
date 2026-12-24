@@ -21,14 +21,16 @@ struct InvestmentSubject: Identifiable, Equatable {
 
 /// Metrics of the same name in one row, one figure for each. Tells what differs between them and never ranks them.
 struct InvestmentComparison: Equatable {
-    static let traits = [("period", "期间"), ("end", "截止日"), ("scope", "口径"), ("span", "期间口径"), ("unit", "单位"), ("currency", "币种")]
+    enum Trait: String, CaseIterable {
+        case period = "期间", end = "截止日", scope = "口径", span = "期间口径", unit = "单位", currency = "币种"
+    }
 
     struct Cell: Equatable, Identifiable {
         let metric: InvestmentRecord
         var observation: InvestmentRecord?
         /// The period of a later figure that isn't shown, because the others have none for it.
         var newer = ""
-        var traits: [String: String]
+        var traits: [Trait: String]
         var id: String { metric.id }
     }
 
@@ -36,9 +38,9 @@ struct InvestmentComparison: Equatable {
         let id: String
         let name: String
         var cells: [Cell]
-        var differ: [String] = []
+        var differ: [Trait] = []
         var warning: String {
-            differ.isEmpty ? "" : InvestmentComparison.traits.filter { differ.contains($0.0) }.map(\.1).joined(separator: "、") + "不同，不能直接比较"
+            differ.isEmpty ? "" : differ.map(\.rawValue).joined(separator: "、") + "不同，不能直接比较"
         }
     }
 }
@@ -87,42 +89,48 @@ extension InvestmentProject {
         } + (unknown > 0 ? ["未注明 \(unknown)"] : [])).joined(separator: " · ")
     }
 
+    /// Existing metrics of a subject that an import puts figures into.
+    func owned(_ merge: InvestmentTable.Merge) -> [String] {
+        Set(merge.changes.filter { $0.type == "observation" }.compactMap { $0.data?["metric"]?.string })
+            .compactMap { record("metric", $0) }.filter { $0.data?["subject"] != nil }.map(label).sorted()
+    }
+
     /// Confirmed results of a metric on the basis it says it has, latest first.
-    private func confirmed(_ metric: InvestmentRecord) -> [InvestmentRecord] {
-        current("observation").filter { item in
-            item.text("metric") == metric.id && item.text("kind") == "actual" && item.data?["confirmed"]?.flag == true
+    private func confirmed(_ metric: InvestmentRecord, among figures: [InvestmentRecord]) -> [InvestmentRecord] {
+        figures.filter { item in
+            item.text("kind") == "actual" && item.data?["confirmed"]?.flag == true
                 && ["scope", "span"].allSatisfy { item.data?[$0] == nil || item.data?[$0] == metric.data?[$0] }
         }.sorted { ($0.data?["period"]?.text("end") ?? "", $0.seq) > ($1.data?["period"]?.text("end") ?? "", $1.seq) }
     }
 
     /// The latest period that all have, or else each in its own latest.
     func comparison() -> [InvestmentComparison.Row] {
-        let known = Set(subjects.map(\.id))
+        let known = Set(subjects.map(\.id)), figures = Dictionary(grouping: current("observation")) { $0.text("metric") }
         func period(_ item: InvestmentRecord) -> String { InvestmentLabel.period(item.data?["period"]) }
         var rows: [InvestmentComparison.Row] = []
         for metric in current("metric") where known.contains(metric.text("subject")) {
             let id = InvestmentSubject.plain(metric.text("name"))
             let cell = InvestmentComparison.Cell(metric: metric, traits: [
-                "scope": InvestmentLabel.value("scope", metric.text("scope")), "span": InvestmentLabel.value("span", metric.text("span")),
-                "unit": metric.text("unit"), "currency": metric.text("currency")])
+                .scope: InvestmentLabel.value("scope", metric.text("scope")), .span: InvestmentLabel.value("span", metric.text("span")),
+                .unit: metric.text("unit"), .currency: metric.text("currency")])
             if let index = rows.firstIndex(where: { $0.id == id }) { rows[index].cells.append(cell) }
             else { rows.append(.init(id: id, name: metric.text("name"), cells: [cell])) }
         }
         return rows.map { row in
             var row = row
-            let found = row.cells.map { confirmed($0.metric) }, filled = found.filter { !$0.isEmpty }
+            let found = row.cells.map { confirmed($0.metric, among: figures[$0.metric.id] ?? []) }, filled = found.filter { !$0.isEmpty }
             let shared = filled.first?.first { item in filled.allSatisfy { $0.contains { period($0) == period(item) } } }.map(period)
             for index in row.cells.indices {
                 guard let latest = found[index].first else { continue }
                 let shown = shared.flatMap { shared in found[index].first { period($0) == shared } } ?? latest
                 row.cells[index].observation = shown
-                row.cells[index].traits["period"] = period(shown)
-                row.cells[index].traits["end"] = shown.data?["period"]?.text("end")
+                row.cells[index].traits[.period] = period(shown)
+                row.cells[index].traits[.end] = shown.data?["period"]?.text("end")
                 if shown.id != latest.id { row.cells[index].newer = period(latest) }
             }
             let shown = row.cells.filter { $0.observation != nil }
-            row.differ = InvestmentComparison.traits.map(\.0).filter { key in Set(shown.map { $0.traits[key] ?? "" }).count > 1 }
-            if row.differ.contains("period") { row.differ.removeAll { $0 == "end" } }
+            row.differ = InvestmentComparison.Trait.allCases.filter { key in Set(shown.map { $0.traits[key] ?? "" }).count > 1 }
+            if row.differ.contains(.period) { row.differ.removeAll { $0 == .end } }
             return row
         }
     }
@@ -135,19 +143,19 @@ struct InvestmentSubjects: View {
     private static let width: CGFloat = 210
 
     var body: some View {
-        let project = context.project, people = project.subjects, lead = context.editable && context.entry.lead
+        let project = context.project, subjects = project.subjects, lead = context.editable && context.entry.lead
         let loose = project.current("metric").contains { $0.data?["subject"] == nil }
         InvestmentHeading("对象对照") {
             if lead { Button("管理对象…") { context.present(.subjects) } }
-            if context.editable, !people.isEmpty, loose { Button("指定指标的对象…") { context.present(.assign) } }
+            if context.editable, !subjects.isEmpty, loose { Button("指定指标的对象…") { context.present(.assign) } }
         }
-        if people.count < 2 {
+        if subjects.count < 2 {
             note((project.info.data["subjects"]?.array.count ?? 0) < 2 ? "有两个以上的研究对象时，可以在这里并排比较。" + (lead ? "" : "对象由负责人添加。")
                  : (lead ? "请" : "请负责人") + "打开「管理对象」保存一次，就可以开始对照。")
-        } else { table(project, people) }
+        } else { table(project, subjects) }
     }
 
-    private func table(_ project: InvestmentProject, _ people: [InvestmentSubject]) -> some View {
+    private func table(_ project: InvestmentProject, _ subjects: [InvestmentSubject]) -> some View {
         let rows = project.comparison()
         let outlooks = Dictionary(grouping: project.current("outlook").sorted { $0.seq > $1.seq }) { $0.text("subject") }
         return VStack(alignment: .leading, spacing: 8) {
@@ -155,19 +163,19 @@ struct InvestmentSubjects: View {
                 Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 12) {
                     GridRow {
                         Text("对比项").foregroundStyle(Theme.muted)
-                        ForEach(people) { Text($0.name).fontWeight(.semibold).fixedSize(horizontal: false, vertical: true).frame(width: Self.width, alignment: .leading) }
+                        ForEach(subjects) { Text($0.name).fontWeight(.semibold).fixedSize(horizontal: false, vertical: true).frame(width: Self.width, alignment: .leading) }
                     }
-                    if people.contains(where: { $0.data["standing"] != nil }) {
+                    if subjects.contains(where: { $0.data["standing"] != nil }) {
                         GridRow {
                             Text("进展").foregroundStyle(Theme.muted)
-                            ForEach(people) { cell($0.data["standing"]?.string.map { InvestmentLabel.value("standing", $0) }, missing: "—") }
+                            ForEach(subjects) { cell($0.data["standing"]?.string.map { InvestmentLabel.value("standing", $0) }, missing: "—") }
                         }
                     }
                     ForEach([("strength", "最突出的强项"), ("upside", "做成了会怎样"), ("downside", "最坏会怎样")], id: \.0) { key, title in
-                        if people.contains(where: { (outlooks[$0.id] ?? []).contains { $0.data?[key] != nil } }) {
+                        if subjects.contains(where: { (outlooks[$0.id] ?? []).contains { $0.data?[key] != nil } }) {
                             GridRow {
                                 Text(title).foregroundStyle(Theme.muted)
-                                ForEach(people) { subject in
+                                ForEach(subjects) { subject in
                                     let own = outlooks[subject.id] ?? [], text = own.first?.data?[key]?.string
                                     VStack(alignment: .leading, spacing: 2) {
                                         cell(text, missing: "没有写")
@@ -183,7 +191,7 @@ struct InvestmentSubjects: View {
                                 Text(row.name).fixedSize(horizontal: false, vertical: true)
                                 if !row.warning.isEmpty { Text(row.warning).font(.caption).foregroundStyle(Theme.gold).fixedSize(horizontal: false, vertical: true) }
                             }.frame(width: 150, alignment: .leading)
-                            ForEach(people) { subject in
+                            ForEach(subjects) { subject in
                                 let own = row.cells.filter { $0.metric.text("subject") == subject.id }
                                 VStack(alignment: .leading, spacing: 6) {
                                     if own.isEmpty { Text("—").foregroundStyle(Theme.muted) }
@@ -206,12 +214,12 @@ struct InvestmentSubjects: View {
             .frame(width: Self.width, alignment: .leading).textSelection(.enabled)
     }
 
-    @ViewBuilder private func figure(_ cell: InvestmentComparison.Cell, _ differ: [String], _ project: InvestmentProject) -> some View {
+    @ViewBuilder private func figure(_ cell: InvestmentComparison.Cell, _ differ: [InvestmentComparison.Trait], _ project: InvestmentProject) -> some View {
         if let item = cell.observation {
             let locked = project.isLocked(item)
-            let notes = [cell.traits["period"] ?? ""] + ["end", "scope", "span", "currency"].filter(differ.contains).map { key in
+            let notes = [cell.traits[.period] ?? ""] + [.end, .scope, .span, .currency].filter(differ.contains).map { key in
                 let text = cell.traits[key] ?? ""
-                return key == "end" ? "截至 " + text : text.isEmpty ? "未写币种" : text
+                return key == .end ? "截至 " + text : text.isEmpty ? "未写币种" : text
             } + (cell.newer.isEmpty ? [] : ["已有更新的 " + cell.newer])
             VStack(alignment: .leading, spacing: 2) {
                 Text(locked ? project.withheld(item) : InvestmentLabel.figure(item, metric: cell.metric)).monospacedDigit()
@@ -343,7 +351,7 @@ struct InvestmentSubjectsForm: View {
             do {
                 try await store.save(entry.id, base: base, data: Self.result(rows, in: project))
                 dismiss()
-            } catch { self.error = InvestmentMessage.text(error, store.entry(entry.id)?.project) }
+            } catch { self.error = InvestmentMessage.reopening(error, store.entry(entry.id)?.project) }
         }
     }
 }
@@ -396,7 +404,7 @@ struct InvestmentAssignForm: View {
                     chosen[metric.id].map { .init("metric", metric.id, base: metric.rev, metric.data?.setting("subject", .text($0))) }
                 })
                 dismiss()
-            } catch { self.error = InvestmentMessage.text(error, store.entry(entry.id)?.project) }
+            } catch { self.error = InvestmentMessage.reopening(error, store.entry(entry.id)?.project) }
         }
     }
 }
