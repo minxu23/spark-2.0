@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SparkCore
 
@@ -28,13 +29,19 @@ struct FeedItem: Sendable, Equatable {
     /// The same item under its address, for feeds that change their marks.
     var stamps: [String] { [stamp] + (link.isEmpty || !hasOwnLink ? [] : [Self.stamp(link)]) }
 
-    static func stamp(_ text: String) -> String { String(SparkTransport.fingerprint(Data(text.utf8)).prefix(20)) }
+    /// The beginning of its digest, as short as it is quick to make for many thousands of items.
+    static func stamp(_ text: String) -> String {
+        let digits = Array("0123456789abcdef".utf8)
+        return String(decoding: SHA256.hash(data: Data(text.utf8)).prefix(10).flatMap { [digits[Int($0 >> 4)], digits[Int($0 & 15)]] }, as: UTF8.self)
+    }
 }
 
 /// Reads RSS and Atom. What came before a mistake in the file counts.
 final class FeedReader: NSObject, XMLParserDelegate {
     private(set) var title = ""
     private(set) var items = [FeedItem]()
+    /// No source has more. They would only keep the phone busy.
+    static let most = 20_000
     private var isFeed = false
     private let source: URL
     private var path = [String]()
@@ -43,6 +50,10 @@ final class FeedReader: NSObject, XMLParserDelegate {
     private var fields = [String: String]()
     private var buffer = ""
     private var hasEntities = false
+    /// What the addresses in all the texts may add to them.
+    private var room = 8_000_000
+    /// The same for the addresses of the items themselves.
+    private var places = 8_000_000
 
     private init(source: URL) { self.source = source }
 
@@ -147,6 +158,7 @@ final class FeedReader: NSObject, XMLParserDelegate {
     }
 
     private func finish() {
+        guard items.count < Self.most else { return }
         var item = FeedItem()
         item.key = fields["guid"] ?? fields["id"] ?? ""
         let link = fields["link"] ?? (ArticleBlock.webAddress(item.key) == nil ? nil : item.key)
@@ -159,13 +171,13 @@ final class FeedReader: NSObject, XMLParserDelegate {
         item.author = Self.author(fields["dc:creator"] ?? fields["author"] ?? fields["itunes:author"] ?? "")
         item.seconds = Self.seconds(fields["itunes:duration"] ?? "")
         let base = URL(string: item.link) ?? source
-        let long = FeedText.markdown(fields["content:encoded"] ?? fields["content"] ?? "", base: base)
-        let short = FeedText.markdown(fields["description"] ?? fields["summary"] ?? fields["media:description"] ?? fields["itunes:summary"] ?? "", base: base)
+        let long = FeedText.markdown(fields["content:encoded"] ?? fields["content"] ?? "", base: base, room: &room)
+        let short = FeedText.markdown(fields["description"] ?? fields["summary"] ?? fields["media:description"] ?? fields["itunes:summary"] ?? "", base: base, room: &room)
         item.text = long.count >= short.count ? long : short
         // A feed does not say whether it holds the whole article.
         let isCut = item.text.suffix(80).contains(/(?:\[?(?:…|\.\.\.|&#8230;)\]?|(?i:read more|continue reading)\W*|阅读全文\W*|阅读更多\W*)(?:\]\(<[^>]*>\))?$/)
         // Addresses of pictures are long and say nothing.
-        func size(_ text: String) -> Int { text.replacing(/!\[[^\]]*\]\(<[^>]*>\)/, with: "").count }
+        func size(_ text: String) -> Int { text.replacing(/!\[[^\[\]\n]{0,2000}\]\(<[^<>\n]{0,2000}>\)/, with: "").count }
         item.isWhole = item.isEpisode || item.link.isEmpty || !isCut && (size(long) >= 800 || size(short) >= 2000)
         guard !item.title.isEmpty || !item.text.isEmpty, !(item.link + item.key + item.audio + item.title).isEmpty else { return }
         if item.title.isEmpty { item.title = String(LocalLibrary.excerpt(item.text).prefix(60)) }
@@ -177,11 +189,15 @@ final class FeedReader: NSObject, XMLParserDelegate {
 
     private func address(_ text: String) -> String? {
         URL(string: text, relativeTo: source)?.absoluteURL.absoluteString.split(separator: "#", maxSplits: 1).first.map(String.init)
-            .flatMap { ArticleBlock.webAddress($0) == nil ? nil : $0 }
+            .flatMap {
+                places -= $0.utf8.count
+                // Some lead through a counting site and are long. They stand once and not in every link.
+                return ArticleBlock.webAddress($0) == nil || $0.utf8.count > 4 * FeedSource.longest || places < 0 ? nil : $0
+            }
     }
 
     private static func line(_ text: String) -> String {
-        FeedText.entities(String(text.prefix(4000)).replacing(/<[^<>]*>/, with: "")).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        FeedText.entities(text.short(4000).replacing(/<[^<>]*>/, with: "")).split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     /// Atom writes a name among other marks, and RSS an address with the name in brackets.
@@ -189,7 +205,7 @@ final class FeedReader: NSObject, XMLParserDelegate {
         // A list may have a hundred thousand items without one.
         guard !text.isEmpty else { return "" }
         // Without patterns, because a field may be megabytes long and made to keep them busy.
-        let text = text.prefix(4000)
+        let text = text.short(4000)
         if let start = text.range(of: "<name>")?.upperBound, let end = text.range(of: "</name>", range: start..<text.endIndex)?.lowerBound {
             return ArticleFacts.name(line(String(text[start..<end]))) ?? ""
         }

@@ -101,6 +101,22 @@ import SparkCore
         noted.removeAll { $0.key == key }
     }
 
+    /// Nothing holds the words that stand in the search field.
+    var foundNothing: Bool { loaded && !query.isEmpty && query == wanted.query && items.isEmpty && noted.isEmpty }
+
+    @ObservationIgnored private var again: Task<Void, Never>?
+
+    /// Looks again for words that stood nowhere, because what has just come may hold them. Many articles that come together count once.
+    func lookAgain() {
+        guard again == nil, !wanted.query.isEmpty else { return }
+        again = Task { [weak self] in
+            // Also until a search ends that began before the article came.
+            repeat { try? await Task.sleep(for: .seconds(1)) } while self?.connection?.ended == false && (self?.loading == true || self?.searching == true)
+            self?.again = nil
+            if self?.foundNothing == true, self?.connection?.ended == false { await self?.reload() }
+        }
+    }
+
     /// Whether the rows stand under their days, as opposed to names and results of a search.
     public var hasDays: Bool { order != .name && query.isEmpty }
 
