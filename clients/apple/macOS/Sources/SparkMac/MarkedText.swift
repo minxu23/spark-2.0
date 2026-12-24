@@ -101,6 +101,10 @@ struct MarkedDrawing: Equatable {
         return url.lastPathComponent
     }
 
+    private var font: NSFont { NSFont(name: face, size: points) ?? .systemFont(ofSize: points) }
+    /// From the top of the text to the line its first words stand on.
+    @MainActor var baseline: Double { NSLayoutManager().defaultBaselineOffset(for: font) }
+
     private var points: Double {
         switch role {
         case .body: size
@@ -110,7 +114,7 @@ struct MarkedDrawing: Equatable {
     }
 
     @MainActor func draw() -> (text: NSAttributedString, map: TextMap) {
-        let base = NSFont(name: face, size: points) ?? .systemFont(ofSize: points), manager = NSFontManager.shared
+        let base = font, manager = NSFontManager.shared
         let isHeading = if case .heading = role { true } else { false }
         let heavy = manager.convert(base, toHaveTrait: .boldFontMask)
         let paragraph = NSMutableParagraphStyle()
@@ -181,6 +185,8 @@ private struct MarkedWords: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // The text view does not tell SwiftUI, and the sign of a list would stand a line too high.
+        .alignmentGuide(.firstTextBaseline) { _ in drawing.baseline }
     }
 }
 
@@ -283,6 +289,8 @@ struct ExactMarksList: View {
     let change: (ExactMarksModel.Change) -> Void
     @State private var removing: String?
     @FocusState private var writing: Bool
+    /// One change at a time. The one that is waiting for another try goes first.
+    private var held: Bool { locked || model.pending != nil }
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -291,6 +299,10 @@ struct ExactMarksList: View {
                     if !model.notice.isEmpty { Text(model.notice).foregroundStyle(Theme.gold) }
                     if let pending = model.pending, !model.busy { Button("重试保存") { change(pending) }.disabled(locked) }
                     if !model.kept.isEmpty { kept }
+                    if let orphan = model.orphan {
+                        remark("这条划线在另一台设备上删掉了。保存笔记会恢复它。")
+                        editor(orphan.id)
+                    }
                     if model.marks.isEmpty {
                         Text("在正文里选中文字，就能划线或写笔记。手机和网页上的划线也在这里。").foregroundStyle(Theme.muted)
                     }
@@ -334,9 +346,9 @@ struct ExactMarksList: View {
                 if !mark.note.isEmpty { Text(verbatim: mark.note).textSelection(.enabled) }
                 HStack(spacing: 12) {
                     if mark.range != nil { Button("看原文") { go(mark) } }
-                    if mark.state == .moved { Button("位置没错") { change(.confirm(id)) }.disabled(locked) }
-                    Button(mark.note.isEmpty ? "写笔记" : "编辑") { edit(id) }.disabled(locked)
-                    Button("删除") { if mark.note.isEmpty { remove(id) } else { removing = id } }.disabled(locked)
+                    if mark.state == .moved { Button("位置没错") { change(.confirm(id)) }.disabled(held) }
+                    Button(mark.note.isEmpty ? "写笔记" : "编辑") { edit(id) }.disabled(held)
+                    Button("删除") { if mark.note.isEmpty { remove(id) } else { removing = id } }.disabled(held)
                 }
                 .buttonStyle(.link).font(.callout)
             }
@@ -358,7 +370,7 @@ struct ExactMarksList: View {
                 Button("取消") { model.editing = nil }
                 Button("保存笔记") { if let note = model.written() { change(note) } else { model.editing = nil } }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: .command)
-                    .disabled(locked || count > ExactMarksModel.noteLimit)
+                    .disabled(held || count > ExactMarksModel.noteLimit)
             }
         }
     }
@@ -374,7 +386,7 @@ struct ExactMarksList: View {
     }
 
     private func remove(_ id: String) {
-        guard let removal = model.removal(id) else { return }
+        guard !held, let removal = model.removal(id) else { return }
         if model.editing?.id == id { model.editing = nil }
         change(removal)
     }

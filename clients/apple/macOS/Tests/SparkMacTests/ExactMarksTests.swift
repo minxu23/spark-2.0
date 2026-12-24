@@ -146,6 +146,33 @@ struct ExactMarksTests {
         #expect(model.unsavedText.contains("还想写"))
     }
 
+    @Test func aNoteWhoseMarkIsGoneCanStillBeSaved() async throws {
+        let model = try await model(["m1": mark("手机上写的\\n")])
+        model.edit("m1")
+        // The end of the note is no change.
+        #expect(!model.isUnsaved && model.written() == nil)
+        await model.take(try reply(state(3, [:])))
+        #expect(model.editing == nil)
+        await model.take(try reply(state(4, ["m1": mark()])))
+        model.edit("m1")
+        model.editing?.text = "写到一半"
+        await model.take(try reply(state(5, [:])))
+        #expect(model.orphan?.text == "写到一半")
+        let stub = PublicStub(["personal_patch": [.json(#"{"version":6}"#)], "personal_get": [.json(state(6, ["m1": mark("写到一半")]))]])
+        try await model.perform(try #require(model.written()), through: try door(stub))
+        let set = try #require((try await sent(stub)["set"] as? [String: Any])?["marksByID"] as? [String: [String: Any]])
+        #expect(set["m1"]?["note"] as? String == "写到一半" && set["m1"]?["quote"] as? String == "两项**安排**")
+        #expect(model.orphan == nil && !model.isUnsaved)
+    }
+
+    @Test func olderRepliesAreIgnoredExceptAfterARestore() async throws {
+        let model = try await model(["m1": mark()])
+        await model.take(try reply(state(1, [:])))
+        #expect(model.marks.count == 1)
+        await model.take(try reply(state(1, [:]).replacingOccurrences(of: #""rev":4,"#, with: #""rev":4,"restored":"r1","#)))
+        #expect(model.marks.isEmpty && model.version == 1)
+    }
+
     @Test func confirmsANewPlace() async throws {
         let model = try await model(["m1": mark(state: "moved")])
         let stub = PublicStub(["personal_patch": [.json(#"{"version":3}"#)], "personal_get": [.json(state(3, ["m1": mark()]))]])
@@ -184,6 +211,25 @@ struct ExactMarksTests {
             let view = scene.content, image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
             view.cacheDisplay(in: view.bounds, to: image)
             try #require(image.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: folder).appendingPathComponent("精确划线.png"))
+        }
+    }
+
+    /// A long text opens at the saved paragraph, and the marks of the phone further down are drawn there.
+    @Test func aLongTextOpensAtTheSavedParagraph() async throws {
+        let body = (0..<60).map { "第 \($0) 段，这里有一些可以换行的文字，用来把这一段撑得长一些，看看滚动以后位置对不对。" }.joined(separator: #"\n\n"#)
+        let long = #"{"kind":"doc","id":"d","title":"长文","rev":4,"owner":"m","body":"\#(body)","summary":"","version":1,"section":"body","paragraph":30,"marks":[]}"#
+        let stub = PublicStub(["capabilities": [.json(Self.access)], "reader": [.json(long)],
+                               "personal_get": [.json(state(2, ["m1": mark("", paragraph: 31, 0, 6, "第 31 段")]))]])
+        let scene = PublicSceneWindow(PersonalSheet(link: try link(stub), origin: ReviewOrigin(kind: "doc", id: "d", rev: 4), composer: PublicationComposer()))
+        defer { scene.close() }
+        func views(_ view: NSView) -> [NSTextView] { (view as? NSTextView).map { [$0] } ?? view.subviews.flatMap(views) }
+        func visible() -> [String] { views(scene.content).filter { !$0.isEditable && !$0.visibleRect.isEmpty }.map(\.string) }
+        try await scene.wait("第 30 段") { visible().contains { $0.hasPrefix("第 30 段") } }
+        #expect(!visible().contains { $0.hasPrefix("第 0 段") })
+        if let folder = ProcessInfo.processInfo.environment["SPARK_SNAPSHOT_DIR"] {
+            let view = scene.content, image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: image)
+            try #require(image.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: folder).appendingPathComponent("精确划线-长文.png"))
         }
     }
 }

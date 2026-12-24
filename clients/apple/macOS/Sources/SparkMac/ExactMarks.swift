@@ -29,7 +29,7 @@ final class ExactMarksModel {
             (section, self.paragraph, self.range, self.quote) = (mark.section, paragraph, range, quote)
         }
 
-        func wire(_ note: String) -> [String: Any] {
+        func wire(_ note: String) -> [String: any Sendable] {
             ["section": section.rawValue, "paragraph": paragraph, "start": range.lowerBound, "end": range.upperBound, "quote": quote, "note": note]
         }
     }
@@ -56,7 +56,7 @@ final class ExactMarksModel {
         var base: String
         let was: Place?
         var words: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-        var isChanged: Bool { words != base }
+        var isChanged: Bool { words != base.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
 
     static let limit = 500
@@ -77,6 +77,7 @@ final class ExactMarksModel {
 
     @ObservationIgnored private var places: MarkPlaces?
     @ObservationIgnored private var rev = 0
+    @ObservationIgnored private var restored: String?
     @ObservationIgnored private var generation = UUID()
 
     static func available(_ link: ServiceLink) -> Bool {
@@ -103,7 +104,7 @@ final class ExactMarksModel {
     func reset() {
         generation = UUID()
         (marks, spots, blocks, version, busy, notice, pending, kept) = ([:], [:], [:], 0, false, "", nil, [])
-        (editing, selection, places, rev) = (nil, nil, nil, 0)
+        (editing, selection, places, rev, restored) = (nil, nil, nil, 0, nil)
     }
 
     /// The text that the marks stand in.
@@ -122,11 +123,16 @@ final class ExactMarksModel {
         guard let places, reply.rev == nil || reply.rev == rev else { return }
         let token = generation, marks = reply.marks
         let found = await Task.detached { places.shown(marks) }.value
-        guard token == generation, reply.version >= version else { return }
-        version = reply.version
+        // After a restore from a backup the numbers may go back.
+        guard token == generation, reply.version >= version || reply.restored != restored else { return }
+        (version, restored) = (reply.version, reply.restored)
         if self.marks != marks { self.marks = marks }
         if spots != found { spots = found }
-        guard let editing, let mark = marks[editing.id], !editing.isChanged, mark.note != editing.base else { return }
+        guard let editing, !editing.isChanged, marks[editing.id]?.note != editing.base else { return }
+        guard let mark = marks[editing.id] else {
+            self.editing = nil
+            return
+        }
         self.editing = Editing(id: editing.id, text: mark.note, base: mark.note, was: Place(mark))
     }
 
@@ -153,6 +159,9 @@ final class ExactMarksModel {
         let id = UUID().uuidString.lowercased()
         return (.add(id, place, note: ""), id)
     }
+
+    /// The note that is being written while its mark was deleted on another device. Saving it brings the mark back.
+    var orphan: Editing? { editing.flatMap { marks[$0.id] == nil ? $0 : nil } }
 
     func edit(_ id: String) {
         guard editing?.id != id, let mark = marks[id] else { return }
@@ -236,9 +245,9 @@ final class ExactMarksModel {
         notice = pending == nil ? "已保存，但暂时没有重新读取。" : "暂时连不上服务，改动还没有保存。"
     }
 
-    private func payload(_ change: Change, _ door: Door) -> [String: Any] {
-        var payload: [String: Any] = ["target": ["kind": door.origin.kind, "id": door.origin.id], "sourceRev": door.origin.rev,
-                                      "baseVersion": version, "request": UUID().uuidString]
+    private func payload(_ change: Change, _ door: Door) -> [String: any Sendable] {
+        var payload: [String: any Sendable] = ["target": ["kind": door.origin.kind, "id": door.origin.id], "sourceRev": door.origin.rev,
+                                               "baseVersion": version, "request": UUID().uuidString]
         switch change {
         case .add(let id, let place, let note): payload["set"] = ["marksByID": [id: place.wire(note)]]
         case .note(let id, let note, _, _): payload["set"] = ["marksByID": [id: ["note": note]]]

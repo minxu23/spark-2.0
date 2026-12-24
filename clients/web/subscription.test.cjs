@@ -4786,3 +4786,50 @@ test("精确划线：另一台设备的改动在回到页面时出现，正在�
   assert.equal(app.$("exact-note").value, "写到一半");
   assert.equal(painted("m2"), "值得留意");
 });
+
+test("精确划线：没发出的笔记接着改，仍是同一条", async () => {
+  const { app, state, open, write, save } = markedReader();
+  await open();
+  state.error = 503;
+  for (const words of ["第一稿", "第二稿"]) {
+    await app.click("exact-edit", "m1");
+    await write(words);
+    await save();
+  }
+  state.error = null;
+  await app.click("exact-retry");
+  assert.deepEqual(Object.entries(state.marks).map(([id, mark]) => [id, mark.note]), [["m1", "第二稿"]]);
+  assert.doesNotMatch(app.$("exact-status").textContent, /另一台设备/);
+});
+
+test("精确划线：打开末尾有空行的笔记不算改动", async () => {
+  const { app, open, save, patches } = markedReader({ marks: { m1: { ...phoneMark, note: "手机上写的\n" } } });
+  await open();
+  await app.click("exact-edit", "m1");
+  assert.equal(app.$("reader-marks-toggle").textContent, "划线 1");
+  await save();
+  assert.equal(patches().length, 0);
+});
+
+test("精确划线：选区停在下一段开头时，不划下一段", async () => {
+  const { app, state, open, select } = markedReader({ marks: {} });
+  await open();
+  await select("值得", 3);
+  const box = app.$("reader-p-2").querySelector(".reader-text");
+  const range = { startContainer: box, startOffset: 0, endContainer: app.$("reader-p-3"), endOffset: 0 };
+  app.document.getSelection = () => ({ isCollapsed: false, rangeCount: 1, removeAllRanges() {}, getRangeAt: () => range });
+  await app.fire(app.document, "selectionchange");
+  await app.flushTimers();
+  await app.click("exact-mark");
+  assert.deepEqual(Object.values(state.marks).map(mark => mark.paragraph), [2]);
+});
+
+test("精确划线：一段里划了很多条以后，还能继续划", () => {
+  const part = { addEventListener() {} }, context = vm.createContext({ document: part });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "exact-marks.js"), "utf8"), context);
+  const line = "这里有**重点**和[链接](https://example.com/a/long/address)。", shown = "这里有重点和链接。".length;
+  const map = context.createExactMarks({ $: () => part, button: () => "" })
+    .sourceMap(line.repeat(120), text => text.replace(/\*\*|\]\([^)]*\)|\[/g, ""));
+  const missed = Array.from({ length: 120 }, (_, i) => i).filter(i => !map.toSource(i * shown + 1, i * shown + 6));
+  assert.deepEqual(missed, []);
+});

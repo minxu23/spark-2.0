@@ -116,12 +116,14 @@ struct PersonalStateReply: Decodable, Sendable {
     /// The revision that the places of the marks belong to. Older services leave it out.
     let rev: Int?
     let marks: [String:ExactMark]
+    /// Another value after each restore of the service from a backup.
+    let restored: String?
 
-    init(version: Int, fields: PersonalFields, rev: Int? = nil, marks: [String:ExactMark] = [:]) {
-        (self.version, self.fields, self.rev, self.marks) = (version, fields, rev, marks)
+    init(version: Int, fields: PersonalFields, rev: Int? = nil, marks: [String:ExactMark] = [:], restored: String? = nil) {
+        (self.version, self.fields, self.rev, self.marks, self.restored) = (version, fields, rev, marks, restored)
     }
 
-    private enum Keys: String, CodingKey { case version, fields, rev }
+    private enum Keys: String, CodingKey { case version, fields, rev, restored }
     private enum MarkKeys: String, CodingKey { case marksByID }
     /// One mark of a kind this Spark does not know must not hide the others.
     private struct Known: Decodable {
@@ -134,6 +136,7 @@ struct PersonalStateReply: Decodable, Sendable {
         version = try values.decode(Int.self,forKey:.version)
         fields = try values.decode(PersonalFields.self,forKey:.fields)
         rev = try? values.decode(Int.self,forKey:.rev)
+        restored = try? values.decode(String.self,forKey:.restored)
         let nested = try values.nestedContainer(keyedBy:MarkKeys.self,forKey:.fields)
         marks = ((try? nested.decode([String:Known].self,forKey:.marksByID)) ?? [:]).compactMapValues(\.mark)
     }
@@ -357,12 +360,15 @@ struct PersonalSheet: View {
         guard operation == nil, marking == nil else { return }
         let token = generation
         marking = Task {
-            defer { if generation == token { marking = nil } }
             do {
                 try await exact.perform(change,through:.init(link:link,origin:origin,authorize:authorize,state:latest))
-                if generation == token, exact.pending == nil { done() }
+                guard generation == token, !Task.isCancelled else { return }
+                // Before what follows, which may send another change.
+                marking = nil
+                if exact.pending == nil { done() }
             } catch {
                 guard generation == token, !Task.isCancelled else { return }
+                marking = nil
                 fail(error)
             }
         }

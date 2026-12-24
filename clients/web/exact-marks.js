@@ -9,11 +9,13 @@ globalThis.createExactMarks = host => {
   // contains goes into the source, and the place where it comes out counts if nothing else changed.
 
   const probe = "\u{E00F}";
+  // For one mark. A paragraph can have hundreds of them.
   const askLimit = 1500;
 
   // `show` gives the text on screen for a source. Places on screen count UTF-16 units, those of the source characters.
   function sourceMap(source, show) {
     const chars = Array.from(source), text = show(source), asked = new Map();
+    let questions = 0;
     if (source.includes(probe)) return null;
     // Nothing inside an address reaches the screen, and asking about each of its letters takes most of the time.
     const silent = new Set();
@@ -25,7 +27,7 @@ globalThis.createExactMarks = host => {
 
     function place(at) {
       if (asked.has(at)) return asked.get(at);
-      if (silent.has(at) || asked.size >= askLimit) return null;
+      if (silent.has(at) || questions++ >= askLimit) return null;
       const shown = show(chars.slice(0, at).join("") + probe + chars.slice(at).join(""));
       const found = shown.indexOf(probe);
       const result = found >= 0 && shown.slice(0, found) + shown.slice(found + 1) === text ? found : null;
@@ -57,6 +59,7 @@ globalThis.createExactMarks = host => {
     function toSource(start, end) {
       const words = text.slice(start, end), wanted = Array.from(words);
       if (!words.trim()) return null;
+      questions = 0;
       // Most words have no marks inside.
       let tries = 0;
       for (let at = source.indexOf(words); at >= 0 && tries < 30; at = source.indexOf(words, at + 1), tries++) {
@@ -77,6 +80,7 @@ globalThis.createExactMarks = host => {
     // Which part of the screen shows a part of the source.
     function toScreen(from, to) {
       if (from < 0 || to > chars.length) return null;
+      questions = 0;
       let start = from;
       while (start < to && place(start) === null) start++;
       const end = last(to + 1);
@@ -137,7 +141,7 @@ globalThis.createExactMarks = host => {
   const shows = entry => host.reading()?.key === entry.key && host.reading().data && $("reader-scroll");
   const fresh = entry => host.reading()?.data?.rev === entry.rev;
   const keeps = entry => entry.ops.length > 0 || entry.kept.length > 0 || dirty(entry);
-  const dirty = entry => entry.editing !== null && entry.editing.text.trim() !== entry.editing.base;
+  const dirty = entry => entry.editing !== null && entry.editing.text.trim() !== entry.editing.base.trim();
 
   const whole = mark => mark && typeof mark === "object" && ["body", "summary"].includes(mark.section) && typeof mark.note === "string" &&
     ["current", "moved", "changed"].includes(mark.state) && (mark.quote === undefined || typeof mark.quote === "string") &&
@@ -163,7 +167,7 @@ globalThis.createExactMarks = host => {
 
   // Joins what the person did with what another device did since.
   function join(entry) {
-    const ops = [], coming = new Map();
+    const ops = [], coming = new Map(), apart = new Map();
     for (const op of entry.ops) {
       // The answer to this one decides.
       if (op === entry.sending) {
@@ -195,11 +199,18 @@ globalThis.createExactMarks = host => {
         continue;
       } else if (mark?.note === op.base) {
         ops.push(op);
+        coming.set(op.id, { ...mark, note: op.note });
+      } else if (apart.get(op.id)?.note === op.base) {
+        // Written further after the note became a mark of its own.
+        apart.get(op.id).note = op.note;
       } else {
         // Changed or deleted on another device meanwhile. What was written here stays as a mark of its own.
         const at = mark ? placed(mark) && op.rev === entry.rev && mark : op.rev === entry.rev && placed(op.mark) && op.mark;
-        if (at) ops.push({ type: "add", rev: entry.rev, marks: new Map([[mark ? crypto.randomUUID() : op.id, { ...place(at), note: op.note }]]) });
-        else keep(entry, mark ?? op.mark, op.note);
+        if (at) {
+          const own = { ...place(at), note: op.note };
+          ops.push({ type: "add", rev: entry.rev, marks: new Map([[mark ? crypto.randomUUID() : op.id, own]]) });
+          apart.set(op.id, own);
+        } else keep(entry, mark ?? op.mark, op.note);
         entry.problem = mark ? "另一台设备也改过这条笔记，两份都留着，请核对。" : "这条划线在另一台设备上删掉了。你写的笔记还留着，请核对。";
       }
     }
@@ -221,6 +232,9 @@ globalThis.createExactMarks = host => {
   const readable = reply => Number.isSafeInteger(reply?.version) && reply.version >= 0 && reply.fields && typeof reply.fields === "object";
 
   function take(entry, reply) {
+    // Asked for before the last change went through. After a restore from a backup the numbers may go back.
+    if (reply.version < entry.version && reply.restored === entry.restored) return;
+    entry.restored = reply.restored;
     entry.version = reply.version;
     entry.rev = Number.isSafeInteger(reply.rev) ? reply.rev : entry.rev;
     const marks = reply.fields.marksByID;
@@ -336,7 +350,7 @@ globalThis.createExactMarks = host => {
 
   function setNote(entry, id, note, base) {
     const mark = current(entry).get(id);
-    if (!mark || mark.note === note || note === base) return;
+    if (!mark || mark.note === note || note === base.trim()) return;
     const waiting = entry.ops.find(op => op !== entry.sending && !op.tried && (op.type === "add" ? op.marks.has(id) : op.type === "note" && op.id === id));
     if (waiting?.type === "add") waiting.marks.get(id).note = note;
     else if (waiting) waiting.note = note;
@@ -408,6 +422,15 @@ globalThis.createExactMarks = host => {
     return found ? count : null;
   }
 
+  // The same for a selection that ends beside the text: at the start of the next paragraph, or in the notes below.
+  function within(box, node, at) {
+    const inside = offset(box, node, at);
+    if (inside !== null) return inside;
+    const before = node.contains(box) ? [...node.childNodes].findIndex(child => child.contains(box)) >= at :
+      Boolean(box.compareDocumentPosition(node) & 2);
+    return before ? 0 : box.textContent.length;
+  }
+
   function selected(reader) {
     const selection = document.getSelection?.();
     const pane = $("reader-scroll");
@@ -420,9 +443,8 @@ globalThis.createExactMarks = host => {
     for (let index = Number(first.dataset.paragraph); index <= Number(last.dataset.paragraph); index++) {
       const block = $(`reader-p-${index}`), box = textBox(block), text = box.textContent;
       if (host.hidden(block)) continue;
-      // Below its text a paragraph has notes and buttons.
-      let start = block === first ? offset(box, range.startContainer, range.startOffset) ?? text.length : 0;
-      let end = block === last ? offset(box, range.endContainer, range.endOffset) ?? text.length : text.length;
+      let start = block === first ? within(box, range.startContainer, range.startOffset) : 0;
+      let end = block === last ? within(box, range.endContainer, range.endOffset) : text.length;
       while (start < end && !text[start].trim()) start++;
       while (end > start && !text[end - 1].trim()) end--;
       if (start < end) parts.push({ index, start, end });
