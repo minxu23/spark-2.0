@@ -449,6 +449,11 @@ final class InvestmentStore {
         }
     }
 
+    func unsent(_ link: ServiceLink?) -> Int {
+        guard let link else { return drafts.count }
+        return drafts.filter { entry($0.project)?.remote?.link.connectionSession == link.connectionSession }.count
+    }
+
     func drafts(_ project: String) -> [InvestmentDraft] { drafts.filter { $0.project == project } }
 
     func discard(_ draft: InvestmentDraft) { drafts.removeAll { $0.id == draft.id } }

@@ -3447,6 +3447,57 @@ test("研究项目：撤回前列出保留的段落，可以选择不保留", as
 // Reviews and committee memos
 
 const reviewing = { ...researcher, investment: { ...researcher.investment, analysis: true, review: true } };
+test("研究项目：保存成功但没读到最新内容时，不让人再保存一次", async () => {
+  let written = false;
+  const app = researchPage(op => {
+    if (op === "investment_write") { written = true; return { id: "p1", rev: 3, records: [], signals: [] }; }
+    return written && op === "investment_get" ? { status: 503, body: { error: "busy" } } : null;
+  });
+  await app.connect();
+  await app.click("view", "research");
+  await app.click("inv-open", "p1");
+  await app.click("inv-tab", "judgement");
+  await app.click("inv-edit", "thesis:t1");
+  app.document.querySelector('#inv-form [name="reason"]').value = "数据改善";
+  await app.fire(app.$("inv-form"), "submit");
+  assert.equal(app.$("dialog").open, false);
+  assert.match(app.$("feedback").textContent, /已保存，但没有读到最新内容/);
+  assert.doesNotMatch(app.$("feedback").textContent, /内容还在/);
+});
+
+test("研究项目：版本冲突后读不到最新内容时，仍然说明原因并保留表单", async () => {
+  let refused = false;
+  const app = researchPage(op => {
+    if (op === "investment_write") { refused = true; return { status: 409, body: { error: "revision_conflict" } }; }
+    return refused && op === "investment_get" ? { status: 503, body: { error: "busy" } } : null;
+  });
+  await app.connect();
+  await app.click("view", "research");
+  await app.click("inv-open", "p1");
+  await app.click("inv-tab", "judgement");
+  await app.click("inv-edit", "thesis:t1");
+  app.document.querySelector('#inv-form [name="reason"]').value = "数据改善";
+  await app.fire(app.$("inv-form"), "submit");
+  assert.equal(app.document.querySelector('#inv-form [name="reason"]').value, "数据改善");
+  assert.notEqual(app.$("dialog").querySelector("[data-dialog-feedback]").textContent, "");
+});
+
+test("加入研究项目：没有可编辑的项目或读取失败时，阅读器照常可用", async () => {
+  for (const [list, expected] of [[{ items: [], next: null }, /还没有可以编辑/], [{ status: 503, body: { error: "busy" } }, /连接中断/]]) {
+    const state = publicFixture(), { app } = state;
+    state.fail = op => op === "capabilities" ? { ...state.caps, investment: researcher.investment }
+      : op === "investment_list" ? list
+      : op === "reader" ? { kind: "doc", id: "d1", rev: 1, version: 1, owner: "me", title: "标题", section: "body", paragraph: 0, body: "第一段\n\n第二段", summary: "", marks: [] } : null;
+    await app.connect();
+    await app.click("view", "shelf");
+    await app.click("document", "d1");
+    await app.click("reader-project", "1");
+    assert.match(app.$("dialog").textContent, expected);
+    await app.click("reader-note", "1");
+    assert.ok(app.$("reader-note"));
+  }
+});
+
 const noted = (type, id, data, author = "m1", rev = 1, seq = 5) => ({ type, id, rev, at: 1797926400, author, seq, data });
 const sampleRound = noted("round", "r1", { question: "风险能不能<b>承受</b>？", materials: ["x9"], due: "2026-12-30", timezone: "Asia/Shanghai",
   reviewers: [{ member: "m1", role: "finance" }, { member: "m2", role: "risk" }] });
@@ -3483,6 +3534,7 @@ test("评审：开启前只显示人数，可以先存草稿再提交", async ()
   await app.fire(form, "submit");
   assert.deepEqual(sentChange(app).data, { round: "r1", state: "draft", role: "finance", points: [{ kind: "reason", text: "回报太低" }] });
   assert.equal(app.$("dialog").open, false);
+  assert.match(app.$("feedback").textContent, /草稿已保存/);
   await app.click("inv-opinion", "r1");
   const again = app.$("inv-form");
   again.querySelector('[data-part="text"]').value = "回报太低";
@@ -3490,6 +3542,7 @@ test("评审：开启前只显示人数，可以先存草稿再提交", async ()
   await app.fire(again, "submit");
   assert.equal(sentChange(app).data.state, "submitted");
   assert.equal(sentChange(app).data.stance, "oppose");
+  assert.match(app.$("feedback").textContent, /意见已提交/);
 });
 
 test("评审：开启后显示统计和意见，回应必须引用证据", async () => {

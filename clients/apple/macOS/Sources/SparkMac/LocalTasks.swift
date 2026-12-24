@@ -688,13 +688,13 @@ enum LocalTasks {
         episodeCloudModels = defaults?.dictionary(forKey:key+".episodeCloudModels") as? [String:String] ?? [:]
         model=defaults?.string(forKey:key+".model."+selected.rawValue) ?? ""
         planner=defaults?.string(forKey:key+".planner."+selected.rawValue) ?? ""
-        turns=(try? JSONDecoder().decode([ReviewTurn].self,from:defaults?.data(forKey:key+".turns") ?? Data())) ?? []
-        organization=(try? JSONDecoder().decode(Organization.self,from:defaults?.data(forKey:key+".organization") ?? Data())) ?? Organization()
+        turns=defaults?.readable([ReviewTurn].self,key+".turns") ?? []
+        organization=defaults?.readable(Organization.self,key+".organization") ?? Organization()
         speakerMode = SpeakerMode(rawValue:defaults?.string(forKey:key+".speakerMode") ?? "") ?? .plain
         autoTranscribe = defaults?.bool(forKey:key+".asr") ?? false
         if let saved = defaults?.object(forKey:key+".discoversRelated") as? Bool { discoversRelated = saved }
         log = defaults?.stringArray(forKey:key+".status") ?? []
-        subscriptions = (try? JSONDecoder().decode([Subscription].self,from:defaults?.data(forKey:"spark2.subscriptions." + id) ?? Data())) ?? []
+        subscriptions = defaults?.readable([Subscription].self,key) ?? []
         readOutcomes()
         ServiceExit.jobs.add(self)
     }

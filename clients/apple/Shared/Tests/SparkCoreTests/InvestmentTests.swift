@@ -256,6 +256,25 @@ struct InvestmentTests {
         }
     }
 
+    @Test func aWithdrawalHoldsInEitherOrder() {
+        func item(seq: Int, withdrawn: Int = 0, export: Bool = false) -> InvestmentCommit {
+            .init(at: seq, items: [.init(material: InvestmentMaterial(
+                id: "a", owner: "m1", kind: "document", resource: "a", digest: "a", title: "公告", added: 1, model: .local,
+                export: export, withdrawn: withdrawn, seq: seq))])
+        }
+        // Another device changed the permission before it saw the withdrawal, and its number is higher.
+        let added = item(seq: 2), withdrawal = item(seq: 3, withdrawn: 50), permission = item(seq: 4, export: true)
+        for order in [[added, withdrawal, permission], [added, permission, withdrawal]] {
+            var project = Self.project()
+            for commit in order { project.apply(commit) }
+            #expect(project.materials["a"]?.withdrawn == 50)
+            #expect(project.materials["a"]?.export == false && project.seq == 4)
+        }
+        var project = Self.project()
+        for commit in [added, permission] { project.apply(commit) }
+        #expect(project.materials["a"]?.export == true)
+    }
+
     @Test func linksIgnoreTrackingTags() throws {
         for pair in try Self.load("links")["links"]?.array ?? [] {
             #expect(InvestmentProject.canonicalLink(pair.array[0].string ?? "") == pair.array[1].string)

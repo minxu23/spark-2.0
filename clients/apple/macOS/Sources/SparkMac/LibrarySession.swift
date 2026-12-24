@@ -13,6 +13,8 @@ final class LibrarySession {
     private(set) var choosing = false
     private(set) var welcome = !ReaderPreferences.preview
     private var started = false
+    /// Asked before a workspace closes whose drafts exist only in memory.
+    @ObservationIgnored var confirmLoss: @MainActor ([String]) -> Bool = ServiceExit.confirmLoss
     private var task: Task<Void, Never>?
     var busy: Bool { choosing || phase != nil }
     var stopping: Bool { if case .stopping = phase { true } else { false } }
@@ -74,11 +76,17 @@ final class LibrarySession {
 
     func confirm() {
         guard case .confirm(let preview) = phase else { return }
+        guard workspace.local?.location == preview.location || mayClose() else { return }
         phase = .loading
         task = Task {
             do { try await activate(preview) }
             catch { fail(error) }
         }
+    }
+
+    private func mayClose() -> Bool {
+        let unsent = workspace.unsent()
+        return unsent.isEmpty || confirmLoss(unsent)
     }
 
     private func activate(_ preview: LibraryPreview) async throws {
@@ -109,6 +117,7 @@ final class LibrarySession {
                     }
                 }
             }
+            workspace.services = []
             workspace = Workspace(local: library, defaults: defaults)
             workspace.jobs?.installModelDefaultsIfNeeded()
         }
@@ -140,7 +149,7 @@ final class LibrarySession {
     }
 
     func showDemo() {
-        guard !stopping else { return }
+        guard !stopping, mayClose() else { return }
         cancel()
         workspace.jobs?.stopService()
         let jobs = workspace.jobs, research = workspace.research
@@ -160,6 +169,7 @@ final class LibrarySession {
     private func finishDemo() {
         defaults?.removeObject(forKey: Self.key)
         welcome = false
+        workspace.services = []
         workspace = Workspace()
         phase = nil
     }
@@ -185,6 +195,13 @@ struct LibraryCommands: Commands {
     @FocusedValue(\.librarySession) private var session
     @FocusedValue(\.openConfiguration) private var openConfiguration
 
+    /// A page above the window may hold unfinished text, and it would close together with the library.
+    private static var idle: Bool {
+        if NSApp.keyWindow?.sheetParent == nil { return true }
+        NSSound.beep()
+        return false
+    }
+
     var body: some Commands {
         CommandGroup(replacing: .appSettings) {
             Button("配置…") { openConfiguration?.perform() }
@@ -200,8 +217,8 @@ struct LibraryCommands: Commands {
                 .disabled(session?.workspace.local == nil || session?.welcome != false)
             Button("管理订阅"){session?.workspace.tools("订阅")}
                 .keyboardShortcut("u",modifiers:[.command,.shift]).disabled(session?.workspace.local==nil)
-            Button("资料库起始页") { session?.returnToStart() }.disabled(session?.busy != false)
-            Button("打开资料库…") { session?.choose() }
+            Button("资料库起始页") { if Self.idle { session?.returnToStart() } }.disabled(session?.busy != false)
+            Button("打开资料库…") { if Self.idle { session?.choose() } }
                 .keyboardShortcut("o").disabled(session?.busy != false)
             Button("刷新资料库") { session?.refresh() }
                 .keyboardShortcut("r").disabled(session?.workspace.local == nil || session?.workspace.jobs?.busy == true || session?.busy != false)
