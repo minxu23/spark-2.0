@@ -231,6 +231,24 @@ dialog #reader-layout > .actions { grid-column: 1 / -1; justify-content: space-b
 dialog .reader-tabs, dialog .reader-tools { justify-content: flex-start; margin-top: .4rem; }
 .reader-tools button { font-size: .875rem; color: var(--muted); background: transparent; }
 #reader-note { width: 100%; resize: vertical; }
+.reader-text .exact-mark { background: var(--mark); cursor: pointer; border-radius: 2px; }
+.reader-text .exact-mark.noted { text-decoration: underline 2px var(--warning-line, #b98a2f); text-underline-offset: .2em; }
+.exact-bar {
+  position: fixed; z-index: 5; display: flex; gap: .3rem; padding: .3rem;
+  background: var(--soft); border: 1px solid var(--selected-border); border-radius: 10px; box-shadow: 0 6px 22px rgb(0 0 0 / .16);
+}
+.exact-bar button { border-color: transparent; background: transparent; }
+.exact-card { margin-top: .5rem; }
+.exact-quote { padding-inline-start: .6rem; border-inline-start: 3px solid var(--mark); color: var(--muted); max-height: 6.4em; overflow: auto; white-space: pre-line; }
+.exact-words { margin-top: .3rem; color: var(--ink); white-space: pre-wrap; }
+.exact-remark { margin-top: .3rem; color: var(--danger); font-size: .9rem; }
+.exact-form { margin-top: .4rem; }
+.exact-form textarea, .exact-kept textarea { width: 100%; resize: vertical; }
+#reader-marks { max-height: 45dvh; overflow: auto; }
+#reader-marks ul { margin: 0; padding: 0; list-style: none; }
+#reader-marks li { padding-block: .6rem; }
+#reader-marks li + li { border-top: 1px solid var(--rule); }
+#reader-marks :is(p, .actions):empty { display: none; }
 .reader-drafts { max-height: 25dvh; overflow: auto; margin-block: .5rem; }
 .reader-drafts summary { cursor: pointer; color: var(--accent); }
 .reader-drafts label { margin-block: .5rem; }
