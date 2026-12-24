@@ -400,13 +400,13 @@ private struct InvestmentSnapshotSheet: View {
                         change(item, project)
                     }
                     ForEach(records.filter { $0.type == "observation" }) { item in
-                        let metric = then("metric", item.text("metric")) ?? project.record("metric", item.text("metric"))
-                        Text((metric.map(project.label) ?? "指标") + "　" + InvestmentLabel.period(item.data?["period"]) + "　"
+                        let metric = then.records["metric:" + item.text("metric")] ?? project.record("metric", item.text("metric"))
+                        Text((metric.map { project.owned($0.text("name"), $0, then: then) } ?? "指标") + "　" + InvestmentLabel.period(item.data?["period"]) + "　"
                              + (project.isLocked(item) ? project.withheld(item) : InvestmentLabel.figure(item, metric: metric)))
                         change(item, project)
                     }
                     ForEach(records.filter { $0.type == "outlook" }) { item in
-                        Text(project.outlookLines(item, find: then).joined(separator: "；")).textSelection(.enabled)
+                        Text(project.outlookLines(item, then: then).joined(separator: "；")).textSelection(.enabled)
                         change(item, project)
                     }
                     if records.isEmpty { Text("当时没有其他记录").foregroundStyle(Theme.muted) }

@@ -113,7 +113,7 @@ enum InvestmentMemoText {
                 + fields.compactMap { key, label in item.data?[key]?.string.map { "\n" + label + "：" + $0 } }.joined()
         }, empty: "尚未记录")
         add("战略依据", field("strategy"), empty: "尚未填写")
-        let then = project.frozen(memo), outlooks = parts.outlooks.map { project.outlookLines($0, find: then).joined(separator: "\n") }
+        let then = project.frozen(memo), outlooks = parts.outlooks.map { project.outlookLines($0, then: then).joined(separator: "\n") }
         add("成败设想", outlooks, empty: entry.outlook ? "尚未填写" : nil)
         add("关键假设", parts.assumptions.map { "「" + InvestmentLabel.value("status", $0.text("status")) + "」" + $0.text("statement") }, empty: "尚未记录")
         add("财务结果", parts.valuations.map { figures($0, project) }, empty: "没有测算")

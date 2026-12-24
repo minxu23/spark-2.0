@@ -770,7 +770,7 @@ extension InvestmentProject {
         switch record.type {
         case "thesis": return record.text("statement")
         case "condition": return record.text("text")
-        case "metric": return record.text("name") + (record.data?["subject"]?.string.map { "（" + subjectName($0) + "）" } ?? "")
+        case "metric": return owned(record.text("name"), record)
         case "option": return record.text("name")
         case "observation":
             return metricName(record.text("metric")) + "　" + InvestmentLabel.period(record.data?["period"])

@@ -28,7 +28,7 @@ struct InvestmentComparison: Equatable {
     struct Cell: Equatable, Identifiable {
         let metric: InvestmentRecord
         var observation: InvestmentRecord?
-        /// The period of a later figure that isn't shown, because the others have none for it.
+        /// The latest period, where an earlier one is shown.
         var newer = ""
         var traits: [Trait: String]
         var id: String { metric.id }
@@ -39,6 +39,8 @@ struct InvestmentComparison: Equatable {
         let name: String
         var cells: [Cell]
         var differ: [Trait] = []
+        /// One subject has two metrics on the same basis that say different things.
+        var twins = false
         var warning: String {
             differ.isEmpty ? "" : differ.map(\.rawValue).joined(separator: "、") + "不同，不能直接比较"
         }
@@ -55,15 +57,28 @@ extension InvestmentProject {
 
     func metricName(_ id: String) -> String { record("metric", id).map(label) ?? "指标" }
 
-    /// Finds records in the versions a decision or memo was saved with.
-    func frozen(_ decision: InvestmentRecord) -> (String, String) -> InvestmentRecord? {
-        let kept = Dictionary(snapshotRecords(of: decision).filter { $0.data != nil }.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-        return { type, id in kept[type + ":" + id] }
+    /// What a decision or memo was saved with.
+    struct Frozen {
+        let records: [String: InvestmentRecord]
+        /// Missing in older ones, which then show today's names.
+        let subjects: [String: String]
+    }
+
+    func frozen(_ decision: InvestmentRecord) -> Frozen {
+        .init(records: Dictionary(snapshotRecords(of: decision).filter { $0.data != nil }.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first }),
+              subjects: Dictionary((decision.data?["snapshot"]?["subjects"]?.array ?? []).compactMap { pair in
+                  pair.array.count == 2 ? pair.array[0].string.flatMap { id in pair.array[1].string.map { (id, $0) } } : nil
+              }, uniquingKeysWith: { first, _ in first }))
+    }
+
+    /// The name of a metric or outlook, and whose it is.
+    func owned(_ name: String, _ record: InvestmentRecord, then: Frozen? = nil) -> String {
+        name + (record.data?["subject"]?.string.map { "（" + (then?.subjects[$0] ?? subjectName($0)) + "）" } ?? "")
     }
 
     /// One outlook as plain text, the title first.
-    func outlookLines(_ item: InvestmentRecord, find: ((String, String) -> InvestmentRecord?)? = nil) -> [String] {
-        let find = find ?? record
+    func outlookLines(_ item: InvestmentRecord, then: Frozen? = nil) -> [String] {
+        func find(_ type: String, _ id: String) -> InvestmentRecord? { then.map { $0.records[type + ":" + id] } ?? record(type, id) }
         func named(_ title: String, _ type: String, _ key: String) -> String? {
             item.data?[key]?.string.map { title + "：" + (find(type, $0)?.text("name") ?? "已删除的记录") }
         }
@@ -71,7 +86,7 @@ extension InvestmentProject {
         let premises = (item.data?.strings("premises") ?? []).map { id in
             find("thesis", id).map { "「" + $0.text("statement") + "」（" + InvestmentLabel.value("status", $0.text("status")) + "）" } ?? "已删除的记录"
         }
-        return [item.text("title") + (item.data?["subject"]?.string.map { "（" + subjectName($0) + "）" } ?? ""),
+        return [owned(item.text("title"), item, then: then),
                 written("最突出的强项", "strength"), written("做成了会怎样", "upside"),
                 premises.isEmpty ? nil : "要同时成立：" + premises.joined(separator: "、"), written("最坏会怎样", "downside"),
                 named("依据的测算", "calculation", "calculation"), named("对应方案", "option", "option"), written("备注", "note")].compactMap { $0 }
@@ -103,7 +118,7 @@ extension InvestmentProject {
         }.sorted { ($0.data?["period"]?.text("end") ?? "", $0.seq) > ($1.data?["period"]?.text("end") ?? "", $1.seq) }
     }
 
-    /// The latest period that all have, or else each in its own latest.
+    /// The latest period for which every subject has a figure, or else each in its own latest.
     func comparison() -> [InvestmentComparison.Row] {
         let known = Set(subjects.map(\.id)), figures = Dictionary(grouping: current("observation")) { $0.text("metric") }
         func period(_ item: InvestmentRecord) -> String { InvestmentLabel.period(item.data?["period"]) }
@@ -119,17 +134,27 @@ extension InvestmentProject {
         return rows.map { row in
             var row = row
             let found = row.cells.map { confirmed($0.metric, among: figures[$0.metric.id] ?? []) }, filled = found.filter { !$0.isEmpty }
-            let shared = filled.first?.first { item in filled.allSatisfy { $0.contains { period($0) == period(item) } } }.map(period)
+            func told(_ item: InvestmentRecord) -> Bool { item.data?["value"] != nil && !isLocked(item) }
+            let owners = Dictionary(grouping: zip(row.cells, found).flatMap { cell, items in items.filter(told).map { (cell.metric.text("subject"), $0) } }, by: \.0)
+                .values.map { Set($0.map { period($0.1) }) }
+            let shared = filled.joined().filter(told).sorted { ($0.data?["period"]?.text("end") ?? "") > ($1.data?["period"]?.text("end") ?? "") }
+                .map(period).first { name in owners.allSatisfy { $0.contains(name) } }
             for index in row.cells.indices {
                 guard let latest = found[index].first else { continue }
-                let shown = shared.flatMap { shared in found[index].first { period($0) == shared } } ?? latest
+                let shown = found[index].first { told($0) && period($0) == shared } ?? found[index].first(where: told) ?? latest
                 row.cells[index].observation = shown
                 row.cells[index].traits[.period] = period(shown)
                 row.cells[index].traits[.end] = shown.data?["period"]?.text("end")
-                if shown.id != latest.id { row.cells[index].newer = period(latest) }
+                if shown.id != latest.id { row.cells[index].newer = period(latest) + (isLocked(latest) ? "" : latest.data?["missing"]?.string.map { InvestmentLabel.value("missing", $0) } ?? "") }
             }
             let shown = row.cells.filter { $0.observation != nil }
             row.differ = InvestmentComparison.Trait.allCases.filter { key in Set(shown.map { $0.traits[key] ?? "" }).count > 1 }
+            row.twins = shown.indices.contains { index in
+                shown[(index + 1)...].contains {
+                    $0.metric.text("subject") == shown[index].metric.text("subject") && $0.traits == shown[index].traits
+                        && $0.observation?.data?["value"] != shown[index].observation?.data?["value"]
+                }
+            }
             if row.differ.contains(.period) { row.differ.removeAll { $0 == .end } }
             return row
         }
@@ -176,10 +201,13 @@ struct InvestmentSubjects: View {
                             GridRow {
                                 Text(title).foregroundStyle(Theme.muted)
                                 ForEach(subjects) { subject in
-                                    let own = outlooks[subject.id] ?? [], text = own.first?.data?[key]?.string
+                                    let own = outlooks[subject.id] ?? [], chosen = own.first { $0.data?[key] != nil }
                                     VStack(alignment: .leading, spacing: 2) {
-                                        cell(text, missing: "没有写")
-                                        if text != nil, own.count > 1 { Text("取自最近改动的一份，共 \(own.count) 份").font(.caption).foregroundStyle(Theme.muted) }
+                                        cell(chosen?.text(key), missing: "没有写")
+                                        if let chosen, own.count > 1 {
+                                            Text("取自最近写了这一项的一份「\(chosen.text("title"))」，共 \(own.count) 份").font(.caption).foregroundStyle(Theme.muted)
+                                                .fixedSize(horizontal: false, vertical: true).frame(width: Self.width, alignment: .leading)
+                                        }
                                     }
                                 }
                             }
@@ -190,6 +218,7 @@ struct InvestmentSubjects: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(row.name).fixedSize(horizontal: false, vertical: true)
                                 if !row.warning.isEmpty { Text(row.warning).font(.caption).foregroundStyle(Theme.gold).fixedSize(horizontal: false, vertical: true) }
+                                if row.twins { Text("同一对象有两个同名同口径的指标，数值不同，请核对").font(.caption).foregroundStyle(Theme.gold).fixedSize(horizontal: false, vertical: true) }
                             }.frame(width: 150, alignment: .leading)
                             ForEach(subjects) { subject in
                                 let own = row.cells.filter { $0.metric.text("subject") == subject.id }
@@ -220,7 +249,7 @@ struct InvestmentSubjects: View {
             let notes = [cell.traits[.period] ?? ""] + [.end, .scope, .span, .currency].filter(differ.contains).map { key in
                 let text = cell.traits[key] ?? ""
                 return key == .end ? "截至 " + text : text.isEmpty ? "未写币种" : text
-            } + (cell.newer.isEmpty ? [] : ["已有更新的 " + cell.newer])
+            } + (cell.newer.isEmpty ? [] : ["更新的一期：" + cell.newer])
             VStack(alignment: .leading, spacing: 2) {
                 Text(locked ? project.withheld(item) : InvestmentLabel.figure(item, metric: cell.metric)).monospacedDigit()
                     .foregroundStyle(locked ? Theme.muted : Theme.ink).textSelection(.enabled)
@@ -258,6 +287,14 @@ struct InvestmentOutlooks: View {
 }
 
 // MARK: Forms
+
+extension InvestmentStore {
+    /// Reads the project again after a conflict, so that a sheet opened next starts from what is saved now.
+    func explain(_ error: Error, in id: String) async -> String {
+        if (error as? InvestmentProblem)?.reason == "revision_conflict" { await load(open: id) }
+        return InvestmentMessage.reopening(error, entry(id)?.project)
+    }
+}
 
 /// Edits all subjects. Each keeps its number, so a new name takes its metrics along.
 struct InvestmentSubjectsForm: View {
@@ -318,7 +355,7 @@ struct InvestmentSubjectsForm: View {
                     HStack { field("市场", $row, "market"); field("代码", $row, "code"); field("币种", $row, "currency") }
                 }.padding(12).background(Theme.soft, in: .rect(cornerRadius: 8))
             }
-            Button("再加一个") { rows.append(Self.row()) }.disabled(rows.count >= InvestmentSubject.limit)
+            Button("再加一个") { rows.append(Self.row()) }.disabled(rows.count { !$0.data.text("name").isEmpty } >= InvestmentSubject.limit)
         } actions: {
             Button("保存", action: save).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(prefs.control).disabled(saving)
         }
@@ -351,7 +388,7 @@ struct InvestmentSubjectsForm: View {
             do {
                 try await store.save(entry.id, base: base, data: Self.result(rows, in: project))
                 dismiss()
-            } catch { self.error = InvestmentMessage.reopening(error, store.entry(entry.id)?.project) }
+            } catch { self.error = await store.explain(error, in: entry.id) }
         }
     }
 }
@@ -404,7 +441,7 @@ struct InvestmentAssignForm: View {
                     chosen[metric.id].map { .init("metric", metric.id, base: metric.rev, metric.data?.setting("subject", .text($0))) }
                 })
                 dismiss()
-            } catch { self.error = InvestmentMessage.reopening(error, store.entry(entry.id)?.project) }
+            } catch { self.error = await store.explain(error, in: entry.id) }
         }
     }
 }

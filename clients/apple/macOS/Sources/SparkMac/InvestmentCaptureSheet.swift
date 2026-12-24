@@ -77,6 +77,8 @@ struct InvestmentCaptureSheet: View {
         .onChange(of: project) {
             pickOnlyThesis()
             cited = []
+            // It names a company of the project chosen before.
+            metric = metric.setting("subject", nil)
             viewers = nil
             model = entry?.defaultModel ?? store.defaultModel
         }
