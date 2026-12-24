@@ -110,7 +110,9 @@ struct InvestmentDataSources: View {
                 Text(news).foregroundStyle(Theme.gold)
                 Spacer()
                 if context.editable { Button("查看并导入…") { context.present(.importing) } }
-            }.padding(12).background(Theme.soft, in: .rect(cornerRadius: 8)).padding(.top, 10)
+            }.padding(12).background(Theme.soft, in: .rect(cornerRadius: 8))
+                // Some light themes have almost the same color behind it.
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.field, lineWidth: 1)).padding(.top, 10)
         }
     }
 }
