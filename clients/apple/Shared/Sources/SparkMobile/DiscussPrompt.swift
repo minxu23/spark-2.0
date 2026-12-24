@@ -179,13 +179,6 @@ enum DiscussPrompt {
     /// 检索词那一步的回答：检索词、要不要列全、日期范围（start、end 是 yyyy-MM-dd，没写或写得不对是空串）
     struct Reply: Equatable { let terms: [String]; let full: Bool; let start: String; let end: String }
 
-    private static func match(_ pattern: String, _ s: String, options: NSRegularExpression.Options = []) -> [String]? {
-        guard let re = try? NSRegularExpression(pattern: pattern, options: options) else { return nil }
-        let ns = s as NSString
-        guard let m = re.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else { return nil }
-        return (0..<m.numberOfRanges).map { m.range(at: $0).location == NSNotFound ? "" : ns.substring(with: m.range(at: $0)) }
-    }
-
     /// 手写的公历日期校验
     static func validDay(_ y: Int, _ m: Int, _ d: Int) -> Bool {
         guard (1...12).contains(m), y >= 1 else { return false }
@@ -199,12 +192,12 @@ enum DiscussPrompt {
     static func parseReply(_ raw: String, question: String) -> Reply {
         var line: String?, full = false, start = "", end = ""
         for ln in raw.components(separatedBy: .newlines) where !ln.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            if let m = match(#"^[ \t]*(?:[-*][ \t]*)?列全[ \t]*[:：][ \t]*(.*?)[ \t]*$"#, ln) {
+            if let m = RX.groups(#"^[ \t]*(?:[-*][ \t]*)?列全[ \t]*[:：][ \t]*(.*?)[ \t]*$"#, ln) {
                 full = full || m[1] == "是"
                 continue
             }
-            if let m = match(#"^[ \t]*(?:[-*][ \t]*)?日期[ \t]*[:：][ \t]*(.*?)[ \t]*$"#, ln) {
-                if start.isEmpty, let g = match(#"^([0-9]{4})-([0-9]{2})-([0-9]{2})[ \t]*\.\.[ \t]*([0-9]{4})-([0-9]{2})-([0-9]{2})$"#, m[1]) {
+            if let m = RX.groups(#"^[ \t]*(?:[-*][ \t]*)?日期[ \t]*[:：][ \t]*(.*?)[ \t]*$"#, ln) {
+                if start.isEmpty, let g = RX.groups(#"^([0-9]{4})-([0-9]{2})-([0-9]{2})[ \t]*\.\.[ \t]*([0-9]{4})-([0-9]{2})-([0-9]{2})$"#, m[1]) {
                     let n = g.dropFirst().map { Int($0) ?? 0 }
                     let a = String(m[1].prefix(10)), b = String(m[1].suffix(10))
                     if validDay(n[0], n[1], n[2]) && validDay(n[3], n[4], n[5]) && a <= b { start = a; end = b }
@@ -216,7 +209,6 @@ enum DiscussPrompt {
         return Reply(terms: terms(from: line ?? "", question: question), full: full, start: start, end: end)
     }
 
-    static func parseTerms(_ raw: String, question: String) -> [String] { parseReply(raw, question: question).terms }
 
     /// 进度里带的日期范围：「（2026-01-01 到 2026-12-05）」；没有日期筛选是空串
     static func dateSpan(_ start: String, _ end: String) -> String { start.isEmpty ? "" : "（\(start) 到 \(end)）" }
@@ -239,8 +231,8 @@ enum DiscussPrompt {
     static func linkKey(_ url: String) -> String {
         var t = url.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.count >= 2, t.hasPrefix("<"), t.hasSuffix(">") { t = String(t.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines) }
-        if let m = match(#"^\[[^\]]*\]\((.*)\)$"#, t) { t = m[1].trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard let m = match(#"^(?i:https?)://([^/?#\s]+)([^?#\s]*)(\?[^#\s]*)?(#\S*)?$"#, t) else { return "" }
+        if let m = RX.groups(#"^\[[^\]]*\]\((.*)\)$"#, t) { t = m[1].trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard let m = RX.groups(#"^(?i:https?)://([^/?#\s]+)([^?#\s]*)(\?[^#\s]*)?(#\S*)?$"#, t) else { return "" }
         var host = m[1].lowercased()
         for p in [":80", ":443"] where host.hasSuffix(p) { host.removeLast(p.count) }
         var path = m[2]

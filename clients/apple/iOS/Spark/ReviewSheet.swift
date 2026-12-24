@@ -114,7 +114,7 @@ struct ReviewSheet: View {
 
     private var explanation: String {
         switch wish.kind {
-        case .reading: "读了什么、主要收获、反复出现的话题。打开一篇停留 20 秒，或者往下读过，就算读过。"
+        case .reading: "读了什么、主要收获、反复出现的话题。\(Review.whatIsRead)"
         case .clips: "存下来的文章归成几个话题、各自要点、关注点怎么变的。"
         case .topic: "按主题检索资料库，按时间排开写。"
         case .claims: "从写过小结的内容里摘出当时的判断，对照后来的内容。不填主题，就检验那段时间以前的全部内容。"
@@ -125,11 +125,11 @@ struct ReviewSheet: View {
     private var cost: String? {
         guard let outlook, outlook.problem == nil, let model = episodes.assistant.choice?.model else { return nil }
         let what = switch wish.kind {
-        case .reading, .clips: "会把这 \(outlook.articles) 篇的标题、小结或开头，还有你的划线和笔记发给 \(model)，问 1 次。"
-        case .picked: "会把这 \(outlook.articles) 篇的正文，还有你的划线和笔记发给 \(model)，问 1 次。太长的只取前面一部分。"
-        case .topic: "在 \(outlook.articles) 篇里检索。会把最多 60 篇的标题和片段发给 \(model) 判断是否相关，再用最多 30 篇的小结写。最多问 \(outlook.questions) 次。"
+        case .reading, .clips: "会把这 \(outlook.articles) 篇的标题、小结或开头，还有你的读后感、划线和笔记（每篇最多 12 处）发给 \(model)，问 1 次。"
+        case .picked: "会把这 \(outlook.articles) 篇的正文，还有你的读后感、划线和笔记（每篇最多 12 处）发给 \(model)，问 1 次。太长的只取前面一部分。"
+        case .topic: "在 \(outlook.articles) 篇里检索。先把提到这个主题的几段文字发给 \(model) 弄清含义，再请它判断最多 \(Review.mostScreened) 篇的标题和片段是否相关，最后用最多 \(Review.mostOnTopic) 篇的小结或开头写。最多问 \(outlook.questions) 次。"
         case .claims: topic.trimmingCharacters(in: .whitespaces).isEmpty ? "会把 \(outlook.articles) 篇的小结发给 \(model)，最多问 \(outlook.questions) 次。"
-            : "在 \(outlook.articles) 篇里检索，再把找到的小结发给 \(model)，最多问 \(outlook.questions) 次。"
+            : "在 \(outlook.articles) 篇里检索。先把提到这个主题的几段文字发给 \(model) 弄清含义，再请它判断最多 \(Review.mostScreened) 篇的标题和片段是否相关，最后用找到的小结写。最多问 \(outlook.questions) 次。"
         }
         return what + "可能产生费用。"
     }
@@ -165,9 +165,9 @@ struct ReviewTiles: View {
     private func tile(_ kind: Review.Kind) -> some View {
         Button { choose(ReviewWish(kind: kind)) } label: {
             VStack(alignment: .leading, spacing: 5) {
-                Image(systemName: kind.icon).foregroundStyle(Color.tone(.accent)).frame(height: 22).accessibilityHidden(true)
+                Image(systemName: kind.icon).foregroundStyle(Color.tone(.accent)).frame(minHeight: 22).accessibilityHidden(true)
                 Text(kind.name).font(.rowTitle)
-                Text(kind.about).font(.meta).foregroundStyle(Color.tone(.muted)).multilineTextAlignment(.leading)
+                Text(kind.about).font(.meta).foregroundStyle(Color.tone(.muted)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxHeight: .infinity, alignment: .topLeading)
             .modifier(Card())

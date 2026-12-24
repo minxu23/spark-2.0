@@ -68,7 +68,7 @@ enum ReviewPrompt {
             return part.joined(separator: "\n")
         }
         return """
-        你在帮我做一次阅读复盘，时间范围是\(period)。下面是这段时间我读过的内容（按第一次打开的先后排）。
+        你在帮我做一次阅读复盘，时间范围是\(period)。下面是这段时间我读过的内容（按最近一次读的先后排）。
 
         这份复盘回顾的是我读了什么，不是这段时间新出了什么：只根据「读过的」来写，不要写成新内容清单。标着「读得深」的（读了整理稿、文字记录、全文，或者划了线、写了读后感）是重点，「只看了小结」的一笔带过。
 
@@ -183,7 +183,7 @@ enum ReviewPrompt {
 
     // MARK: 剪藏复盘
 
-    static func clips(_ clips: [Item], period: String) -> String {
+    static func clips(_ clips: [Item], period: String, earlier count: Int) -> String {
         let blocks = clips.enumerated().map { i, c in
             var part = ["[\(i + 1)] 《\(c.title)》（\(c.show.isEmpty ? "来源不详" : c.show)，\(c.collected) 存）"]
             if !c.notes.isEmpty { part.append(c.notes) }
@@ -191,7 +191,7 @@ enum ReviewPrompt {
             return part.joined(separator: "\n")
         }.joined(separator: "\n\n")
         // Articles have no tags yet.
-        let earlier = "（这段时间以前没有剪藏，或者都没打标签）"
+        let earlier = count > 0 ? "（这段时间以前存过 \(count) 篇，都没有标签，分不出话题）" : "（这段时间以前没有剪藏）"
         return """
         你在帮我做一次剪藏复盘，时间范围是\(period)。剪藏是我在手机上看到觉得值得留下、主动存下来的文章，最能说明我这段时间在关注什么。有些篇后面带着「我的读后感」「我的划线和批注」，那是我读完自己留下的，比摘要更能说明我看重什么。
 
@@ -224,8 +224,11 @@ enum ReviewPrompt {
 
     // MARK: 综合小结
 
+    /// 几篇一起给时，每篇的正文最多多少字
+    static func share(of count: Int) -> Int { max(1500, min(6000, pickedBudget / max(count, 1))) }
+
     static func picked(_ items: [Item]) -> String {
-        let each = max(1500, min(6000, pickedBudget / max(items.count, 1)))
+        let each = share(of: items.count)
         let blocks = items.enumerated().map { i, c in
             var part = ["[\(i + 1)] 《\(c.title)》（\(c.show.isEmpty ? "来源不详" : c.show)，\(c.collected.isEmpty ? "日期不详" : c.collected)）"]
             if !c.notes.isEmpty { part.append(c.notes) }

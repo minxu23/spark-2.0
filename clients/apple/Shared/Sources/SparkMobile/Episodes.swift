@@ -65,7 +65,9 @@ import SparkCore
         /// Whether a summary makes sense. A short text and a report need none.
         public let canSum: Bool
         /// Most of the text is in another language and has no translation yet.
-        public let canTranslate: Bool
+        public var canTranslate: Bool { untranslated > 0 }
+        /// So many paragraphs have no translation.
+        public let untranslated: Int
     }
 
     public private(set) var jobs = [Job]()
@@ -159,13 +161,13 @@ import SparkCore
         guard let material = try? await library.material(id), !material.isWaiting, let kind = Self.kind(of: material) else { return offers[id] = nil }
         offers[id] = await Task.detached {
             Offer(kind: kind, writer: material.writer, hasWords: material.hasWords, hasAudio: material.audio != nil, seconds: material.seconds,
-                  language: Transcript.language(of: material.title + "\n" + material.text), canSum: material.isWorkable, canTranslate: Self.canTranslate(material))
+                  language: Transcript.language(of: material.title + "\n" + material.text), canSum: material.isWorkable, untranslated: Self.untranslated(material))
         }.value
     }
 
     /// Spark 1.0 leaves out what is hardly longer than a title.
-    private nonisolated static func canTranslate(_ material: LocalLibrary.Material) -> Bool {
-        !material.isEpisode && material.text.count >= 200 && !Transcript.language(of: material.text).hasPrefix("zh") && ArticleTranslation.missing(material.text) > 0
+    private nonisolated static func untranslated(_ material: LocalLibrary.Material) -> Int {
+        !material.isEpisode && material.text.count >= 200 && !Transcript.language(of: material.text).hasPrefix("zh") ? ArticleTranslation.missing(material.text) : 0
     }
 
     public func translate(_ id: String, title: String) {
@@ -474,7 +476,7 @@ import SparkCore
 
     /// Every paragraph in Chinese below its original. What was translated earlier is not sent again.
     private func translate(_ id: String, _ material: LocalLibrary.Material) async throws -> String {
-        guard Self.canTranslate(material) else { return "没有要翻译的段落" }
+        guard Self.untranslated(material) > 0 else { return "没有要翻译的段落" }
         let client = try chosen(), pieces = await Task.detached { ArticleTranslation.pieces(material.text) }.value
         let places = pieces.indices.filter { pieces[$0].wants }, language = Transcript.language(of: material.text)
         guard !Self.isTooLong(places.map { pieces[$0].source }) else { throw ModelClient.Failure("这篇太长，不翻译。") }
@@ -493,11 +495,12 @@ import SparkCore
             throw problem ?? ModelClient.Failure("模型给的译文不能用，没有写进文章。可以换一个模型再试。")
         }
         // What is there is worth keeping. Another try asks for the rest only, because it finds these in the text.
-        guard let written = try await library.rewrite(id, material.text, to: ArticleTranslation.joined(pieces, translations)) else { throw Gone() }
-        guard let written else { throw ModelClient.Failure("翻译时正文改过了，译文没有写进去。请重试。") }
+        let result = try await library.rewrite(id, material.text, to: ArticleTranslation.joined(pieces, translations))
+        if case .gone = result { throw Gone() }
+        guard case .written(let title, let rev) = result else { throw ModelClient.Failure("翻译时正文改过了，译文没有写进去。请重试。") }
         await library.forgetAnswers(for: .article(id))
         await look(id)
-        await session?.local?.changed(.init(kind: .doc, id: id), title: written.title, rev: written.rev)
+        await session?.local?.changed(.init(kind: .doc, id: id), title: title, rev: rev)
         let missing = places.count - translations.count
         if let problem { throw ModelClient.Failure("已配上 \(translations.count) 段译文，还缺 \(missing) 段：" + Self.message(problem) + "重试只补缺的部分。") }
         return "已配上中文译文" + (missing == 0 ? "" : "，有 \(missing) 段模型没有译出")
@@ -576,9 +579,7 @@ import SparkCore
             if case .article(let id) = desk, await !library.isKept(id) { throw Gone() }
             guard await self?.assistant.choice == client.choice else { throw ModelClient.Failure("模型或密钥刚刚改过，请重试。", isRefusal: true) }
             let answer = try await client.complete(prompt, limit: limit, timeout: timeout)
-            do { try await library.keep(answer: answer, to: question, for: desk) } catch is LocalLibrary.Problem {
-                throw ModelClient.Interrupted(reason: "没有存下进度，请检查剩余空间", isStorage: true)
-            }
+            if !answer.isEmpty { try await library.store(answer, as: question, for: desk) }
             if case .article(let id) = desk { await self?.answered(id) } else if case .report(let id) = desk { await self?.answered(id) }
             return answer
         }

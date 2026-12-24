@@ -55,7 +55,7 @@ struct EpisodeBar: View {
         .confirmationDialog("翻译这一篇？", isPresented: $translating, titleVisibility: .visible) {
             Button("翻译") { episodes.translate(id, title: title) }
         } message: {
-            Text("还没有译文的段落会发给 \(episodes.assistant.choice?.model ?? "模型")，可能产生费用。译文写在每段原文下面，原文不变。")
+            Text("还没有译文的 \(episodes.offers[id]?.untranslated ?? 0) 段会分批发给 \(episodes.assistant.choice?.model ?? "模型")，可能产生费用。译文写在每段原文下面，原文不变。")
         }
         // The next question can only come once the sheet is gone.
         .sheet(isPresented: $choosing) {

@@ -13,7 +13,7 @@ enum ReviewLead {
 
     /// 当前时刻的「生成时间」
     static func zhStamp(_ now: Date) -> String {
-        let c = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: now)
+        let c = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day, .hour, .minute], from: now)
         return zhStamp((c.year ?? 0, c.month ?? 0, c.day ?? 0), hour: c.hour ?? 0, minute: c.minute ?? 0)
     }
 

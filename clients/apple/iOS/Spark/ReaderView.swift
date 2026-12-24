@@ -113,7 +113,7 @@ struct ReaderView: View {
             }
             // Who only glanced at it did not read it.
             .task(id: phase == .active && page.document != nil) {
-                guard phase == .active, page.document != nil, (try? await Task.sleep(for: .seconds(20))) != nil else { return }
+                guard phase == .active, page.document != nil, (try? await Task.sleep(for: ReaderPage.stay)) != nil else { return }
                 page.stayed()
             }
             .sheet(isPresented: $citing) {

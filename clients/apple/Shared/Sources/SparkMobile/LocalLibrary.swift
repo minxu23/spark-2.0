@@ -501,15 +501,17 @@ public actor LocalLibrary {
         return (new.title, new.rev)
     }
 
-    /// Changes the text of an article below its facts and its summary. Nil when the article is gone, false when its text is another one by now.
+    enum Rewriting: Equatable { case written(title: String, rev: Int), gone, changedMeanwhile }
+
+    /// Changes the text of an article below its facts and its summary.
     /// Neither a translation nor an answer makes an article newer.
-    func rewrite(_ id: String, _ old: String, to new: String) throws -> (title: String, rev: Int)?? {
+    func rewrite(_ id: String, _ old: String, to new: String) throws -> Rewriting {
         try load()
-        guard let entry = entries[id], !entry.archived else { return nil }
+        guard let entry = entries[id], !entry.archived else { return .gone }
         let body = try text(entry)
-        guard !old.isEmpty, let range = body.range(of: old, options: .backwards) else { return .some(nil) }
+        guard !old.isEmpty, let range = body.range(of: old, options: .backwards) else { return .changedMeanwhile }
         let changed = try replace(entry, title: entry.title, body: body.replacingCharacters(in: range, with: new)) { ($0.updated, $0.summary) = (entry.updated, entry.summary) }
-        return (changed.title, changed.rev)
+        return .written(title: changed.title, rev: changed.rev)
     }
 
     /// Adds answers to the end of an article.
@@ -574,6 +576,11 @@ public actor LocalLibrary {
         // No article has a name with a dot.
         case .questions(.library): root.appending(path: "Questions").appending(path: "all.library")
         }
+    }
+
+    /// Keeps a step of work that goes on without the person. It stops when there is no room, because every step costs money.
+    func store(_ answer: String, as question: String, for desk: Desk) throws {
+        do { try keep(answer: answer, to: question, for: desk) } catch is Problem { throw ModelClient.Interrupted(reason: "没有存下进度，请检查剩余空间", isStorage: true) }
     }
 
     /// Answers of a model, by the question. Work that was interrupted goes on without paying twice.

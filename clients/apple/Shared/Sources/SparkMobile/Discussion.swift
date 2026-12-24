@@ -31,6 +31,8 @@ import Observation
     }
 
     public nonisolated static let longest = DiscussPrompt.maxQuestionChars
+    /// So many articles give their text to an answer, and so many their titles.
+    public nonisolated static let mostTexts = DiscussPrompt.maxDocs, mostTitles = DiscussPrompt.listMax
     public let subject: Subject
     public private(set) var turns = [Turn]()
     /// So many of them are in the article, or in a report.
@@ -40,6 +42,8 @@ import Observation
     public private(set) var isKeeping = false
     public private(set) var status = ""
     public private(set) var problem: String?
+    /// What the person is writing. A question without an answer stays here, also when its page was left.
+    public var draft = ""
     /// The report that was made last.
     public private(set) var report: String?
     public var assistant: Assistant { episodes.assistant }
@@ -76,6 +80,7 @@ import Observation
     }
 
     /// Goes on when the person leaves the page. True when there is an answer.
+    @discardableResult
     public func ask(_ question: String) async -> Bool {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, !isBusy else { return false }
@@ -94,6 +99,7 @@ import Observation
                 turns.append(try await answer(question))
                 if await !write() { problem = "回答没有存下来，离开前先复制。请检查剩余空间。" }
                 (asking, status) = (nil, "")
+                if draft.trimmingCharacters(in: .whitespacesAndNewlines) == question { draft = "" }
                 return true
             } catch {
                 (asking, status, problem) = (nil, "", Task.isCancelled ? nil : Episodes.words(for: error))
@@ -107,20 +113,20 @@ import Observation
     public func stop() { work?.cancel() }
 
     private func answer(_ question: String) async throws -> Turn {
-        let client = try episodes.chosen(), history = turns.map { DiscussPrompt.Turn(q: $0.question, a: $0.answer) }
+        let client = try episodes.chosen(), complete = episodes.ask(desk, client), history = turns.map { DiscussPrompt.Turn(q: $0.question, a: $0.answer) }
         switch subject {
         case .article(let id):
             guard let entry = try await library.entry(id), !entry.archived else { throw ModelClient.Failure("这篇已经不在资料库里。") }
-            let text = try await library.readable(id)
+            let (text, isShortened) = try await library.readable(id)
             guard !text.isEmpty else { throw ModelClient.Failure("这篇还没有正文，没法追问。") }
             let part = String(text.prefix(EpisodePrompt.most))
-            let answer = try await client.complete(FollowUp.prompt(title: entry.title, text: part, question: question, history: history, isPaper: entry.category == "论文"), limit: 3000, timeout: 600)
+            let answer = try await complete(FollowUp.prompt(title: entry.title, text: part, question: question, history: history, isPaper: entry.category == "论文"), 3000, 600)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             return Turn(question: question, answer: answer.isEmpty ? FollowUp.nothing : answer, sources: [], cited: [],
-                        remark: part.count < text.count ? "这篇太长，只把前 \(max(1, part.count * 100 / text.count))% 交给了模型。" : "")
+                        remark: part.count < text.count ? "这篇太长，只把前 \(max(1, part.count * 100 / text.count))% 交给了模型。" : isShortened ? "用到的原文里，太长的只把前面一部分交给了模型。" : "")
         case .library:
             status = "正在想检索词…"
-            let raw = try await client.complete(DiscussPrompt.queryPrompt(question: question, history: history, today: LibraryText.day(.now)), limit: 300, timeout: 180)
+            let raw = try await complete(DiscussPrompt.queryPrompt(question: question, history: history, today: LibraryText.day(.now)), 300, 180)
             let reply = DiscussPrompt.parseReply(raw, question: question), texts = try await library.texts(), states = episodes.states
             let span = reply.start.isEmpty ? nil : LibraryQuestions.Span(start: reply.start, end: reply.end)
             var found = [LibraryQuestions.Found](), total: Int?
@@ -139,7 +145,7 @@ import Observation
             let prompt = if let total { DiscussPrompt.listPrompt(question: question, history: history, materials: materials, total: total, tag: "", style: ReviewPrompt.style) } else {
                 DiscussPrompt.answerPrompt(question: question, history: history, materials: materials, tag: "", style: ReviewPrompt.style)
             }
-            let answer = try await client.complete(prompt, limit: total == nil ? 4000 : DiscussPrompt.listMaxTokens, timeout: 600)
+            let answer = try await complete(prompt, total == nil ? 4000 : DiscussPrompt.listMaxTokens, 600)
             let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { throw ModelClient.Failure("模型没有写出内容，请重试。") }
             let cited = LibraryQuestions.cited(text, found)
@@ -162,9 +168,9 @@ import Observation
                 status = "已存进本文末尾的「追问」。"
             case .library:
                 let made = DiscussPrompt.document(turns: turns.map { .init(q: $0.question, a: $0.answer, sources: $0.cited) }, tag: "",
-                                                  generated: "\(ReviewLead.zhStamp(.now))（在手机上生成，\(assistant.choice?.model ?? "模型")）")
+                                                  generated: Review.stamp(assistant.choice?.model ?? "模型"))
                 var known = Set<String>()
-                let id = "report-" + UUID().uuidString.lowercased(), body = made.meta.map { "- " + $0 }.joined(separator: "\n") + "\n\n" + made.body
+                let id = Review.newID, body = made.meta.map { "- " + $0 }.joined(separator: "\n") + "\n\n" + made.body
                 let new = try await library.report(id, title: made.title, body: body, summary: ArticleText.plain(turns[0].answer).replacing(/\s+/, with: " "), writer: assistant.choice?.title ?? "",
                                                    sources: turns.flatMap(\.sources).map(\.id).filter { known.insert($0).inserted }, accounts: Set(turns.flatMap(\.accounts)))
                 await local?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
@@ -193,15 +199,19 @@ extension Episodes {
 
 extension LocalLibrary {
     /// What a question about an article is answered from: all that it says, every sentence once. For a report also the articles that it was made of.
-    func readable(_ id: String) throws -> String {
-        guard let entry = try entry(id) else { return "" }
-        let own = ArticleTranslation.original(try LibraryText(entry, in: folder(id)).whole() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let sources = entry.sources, !sources.isEmpty, !own.isEmpty else { return own }
-        let each = max(1500, min(6000, ReviewPrompt.pickedBudget / sources.count))
+    /// Shortened when not all of those went in.
+    func readable(_ id: String) throws -> (text: String, isShortened: Bool) {
+        guard let entry = try entry(id) else { return ("", false) }
+        let own = ArticleTranslation.original(try LibraryText(entry, in: folder(id)).whole(.max) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let sources = entry.sources, !sources.isEmpty, !own.isEmpty else { return (own, false) }
+        let each = ReviewPrompt.share(of: sources.count)
+        var isShortened = false
         let originals = try sources.compactMap { id -> String? in
             guard let entry = try self.entry(id), !entry.archived, let (summary, text) = try LibraryText(entry, in: folder(id)).parts() else { return nil }
-            return "《\(entry.title)》\n" + ReviewPrompt.cut([summary, text].filter { !$0.isEmpty }.joined(separator: "\n\n"), each)
+            let all = [summary, text].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            if all.count > each { isShortened = true }
+            return "《\(entry.title)》\n" + ReviewPrompt.cut(all, each)
         }
-        return own + (originals.isEmpty ? "" : "\n\n===== 原文 =====\n" + originals.joined(separator: "\n\n"))
+        return (own + (originals.isEmpty ? "" : "\n\n===== 原文 =====\n" + originals.joined(separator: "\n\n")), isShortened)
     }
 }

@@ -46,13 +46,13 @@ struct LibraryText: Sendable {
     private static func withoutPictures(_ text: String) -> String { RX.sub(#"!\[[^\]]*\]\([^)]*\)"#, "", text) }
 
     /// Everything that can be found in it, with its summary and its edited text. Questions that were answered before are no source.
-    func whole() throws -> String? {
+    func whole(_ most: Int = most) throws -> String? {
         guard var text = try body().map(FollowUp.before) else { return nil }
         // Nothing was made of these words yet.
         if !isSummarized, let data = try? Data(contentsOf: folder.appending(path: "words.json")), let words = try? JSONDecoder().decode(Transcript.self, from: data) {
             text += "\n\n" + words.parts.map(\.text).joined(separator: "\n\n")
         }
-        return String(Self.withoutPictures(text).prefix(Self.most))
+        return String(Self.withoutPictures(text).prefix(most))
     }
 
     /// A file of Spark 1.0 begins with its title, and the search counts on that.

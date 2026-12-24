@@ -5,7 +5,6 @@ import SwiftUI
 /// Questions about one article or about the whole library, as in Spark 1.0 (`DiscussView.swift`).
 struct DiscussionView: View {
     @Bindable var discussion: Discussion
-    @State private var text = ""
     @State private var clearing = false
     @State private var choosing = false
     @State private var opened: ReaderPage?
@@ -66,19 +65,19 @@ struct DiscussionView: View {
     }
 
     private var hint: String {
-        isLibrary ? "在资料库里找相关的内容，再回答。回答里的 [编号] 对应下面列出的出处，点出处打开原文。每个问题会问两次模型：先定检索词，再根据找到的内容回答，最多用 12 篇的片段；问「有哪些」时，最多用 150 篇的标题。片段里可能有你的划线和笔记。对话只存在这台设备上。"
-            : "根据这一篇的内容回答。每个问题都会把正文发给模型，也可能带上之前的问答。对话只存在这台设备上，点「存进本文」才写到文章末尾。"
+        isLibrary ? "在资料库里找相关的内容，再回答。回答里的 [编号] 对应下面列出的出处，点出处打开原文。每个问题会问两次模型：先定检索词，再根据找到的内容回答，最多用 \(Discussion.mostTexts) 篇的片段；问「有哪些」时，最多用 \(Discussion.mostTitles) 篇的标题、来源和开头一句。片段里可能有你的划线和笔记。对话只存在这台设备上。"
+            : "根据这一篇的内容回答。每个问题都会把正文发给模型，也可能带上之前的问答；对复盘追问时，还会带上它用到的原文。对话只存在这台设备上，点「存进本文」才写到文章末尾。"
     }
 
     private var entry: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .bottom, spacing: 12) {
-                TextField("输入问题", text: $text, axis: .vertical).lineLimit(1...4).focused($focused).disabled(discussion.isBusy)
+                TextField("输入问题", text: $discussion.draft, axis: .vertical).lineLimit(1...4).focused($focused).disabled(discussion.isBusy)
                     .padding(.horizontal, 12).padding(.vertical, 11)
                     .background(Color.tone(.paper), in: RoundedRectangle(cornerRadius: 12))
                 Button("发送") { if discussion.assistant.choice == nil { choosing = true } else { send() } }
                     .buttonStyle(RoomyButton()).fontWeight(.semibold)
-                    .disabled(discussion.isBusy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(discussion.isBusy || discussion.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             Text(simplified: discussion.assistant.choice.map { "发给 \($0.model)，可能产生费用。" } ?? "还没有选模型，发送前先选一个。").font(.meta).foregroundStyle(Color.tone(.muted))
         }
@@ -88,9 +87,16 @@ struct DiscussionView: View {
     }
 
     private func send() {
-        let question = text
         focused = false
-        Task { if await discussion.ask(question), text == question { text = "" } }
+        // Who looks at something else for a moment should not lose an answer that is paid for.
+        let app = UIApplication.shared
+        var time = UIBackgroundTaskIdentifier.invalid
+        let end = { if time != .invalid { app.endBackgroundTask(time); time = .invalid } }
+        time = app.beginBackgroundTask(expirationHandler: end)
+        Task {
+            await discussion.ask(discussion.draft)
+            end()
+        }
     }
 }
 

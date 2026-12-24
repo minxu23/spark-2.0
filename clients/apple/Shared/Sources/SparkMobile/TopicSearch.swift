@@ -4,7 +4,7 @@ import Foundation
 ///   1. 看主题词在库里怎么用，一次模型调用判断含义、扩成带权重的检索词
 ///   2. 本地全文打分（BM25 变体，中文子串计数，英文带词边界）
 ///   3. 打分靠前的 60 篇交给模型判相关度
-/// 主题有几种含义时，按第一种接着检索，写明按哪种。
+/// 主题有几种含义时，按资料库里用得最多的一种接着检索，写明按哪种。
 enum TopicSearch {
     static let defaultCandidates = 60
     static let bm25K1 = 1.4
@@ -90,7 +90,7 @@ enum TopicSearch {
     /// The sense that is searched for, and its words with their weights.
     struct Sought: Codable, Sendable {
         struct Term: Codable, Sendable { let word: String; let weight: Int }
-        let meaning, label: String
+        let meaning: String
         let terms: [Term]
         /// Says so when the topic can mean several things.
         let remark: String
@@ -380,9 +380,11 @@ enum TopicSearch {
 
     @concurrent static func seek(_ topic: String, in notes: [LibraryText], now: Date, ask: SpeechScript.Ask) async throws -> Sought {
         let a = try await analyze(topic, try collectContexts(topic, notes, now: now), ask: ask)
-        let chosen = a.senses.first { $0.key == a.chosen } ?? a.senses[0]
-        return Sought(meaning: chosen.meaning, label: chosen.label, terms: chosen.terms.map { .init(word: $0.0, weight: $0.1) },
-                      remark: a.ask && a.senses.count > 1 ? "「\(topic)」有几种含义（\(a.senses.map(\.label).joined(separator: "、"))），按「\(chosen.label)」检索" : "")
+        // Nobody is asked here, so the one that the library uses most is taken. Spark 1.0 takes the first one on a phone.
+        let most = a.senses.dropFirst().reduce(a.senses[0]) { recentWeight * Double($1.estRecent) + Double($1.estOlder) > recentWeight * Double($0.estRecent) + Double($0.estOlder) ? $1 : $0 }
+        let chosen = a.senses.first { $0.key == a.chosen } ?? most
+        return Sought(meaning: chosen.meaning, terms: chosen.terms.map { .init(word: $0.0, weight: $0.1) },
+                      remark: a.senses.count > 1 ? "「\(topic)」有几种含义（\(a.senses.map(\.label).joined(separator: "、"))），按「\(chosen.label)」检索" : "")
     }
 
     /// The best ones by their words. An article that was collected twice counts once.

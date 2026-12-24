@@ -209,8 +209,19 @@ import Testing
         try await add(session, "a", "小城的旧书店", "说的是一条街。")
         try await add(session, "b", "别的事", "说说晚饭。")
         let texts = try await session.library!.texts()
-        let sought = TopicSearch.Sought(meaning: "", label: "书店", terms: [.init(word: "书店", weight: 3)], remark: "")
+        let sought = TopicSearch.Sought(meaning: "", terms: [.init(word: "书店", weight: 3)], remark: "")
         #expect(try TopicSearch.candidates(sought, in: texts).map(\.id) == ["a"])
+    }
+
+    /// Nobody is asked which meaning is wanted, so the one that most articles have is taken, and the report says so.
+    @Test func ofSeveralMeaningsTheCommonOneIsTaken() async throws {
+        let session = try session()
+        for place in 0..<4 { try await add(session, "\(place)", "文章 \(place)", "这里说到 Agent 的事，编号 \(place)。") }
+        let sought = try await TopicSearch.seek("Agent", in: try await session.library!.texts(), now: .now) { _, _, _ in
+            "含义|A|中介|房产中介|1\n含义|B|智能体|会用工具的模型|2,3,4\n近期|-\nA|3|中介\nB|3|智能体"
+        }
+        #expect(sought.meaning == "会用工具的模型" && sought.terms.contains { $0.word == "智能体" })
+        #expect(sought.remark == "「Agent」有几种含义（中介、智能体），按「智能体」检索")
     }
 
     @Test func anotherTryLooksForNewArticles() async throws {
@@ -319,6 +330,30 @@ import Testing
         try await add(session, "a", "早晨", "早晨要留白。")
         #expect(await !talk.ask("早晨怎么过？"))
         #expect(world.asked.count == 1 && talk.turns.isEmpty && talk.problem != nil && !talk.isBusy)
+    }
+
+    /// The words to look for were paid for already when the second question fails.
+    @Test func aQuestionThatIsSentAgainPaysOnlyForWhatIsMissing() async throws {
+        world.answers { if $0.contains("[1]") { throw URLError(.networkConnectionLost) } else { return "早晨 留白" } }
+        let session = try session(), talk = try #require(session.episodes).discussion(.library)
+        try await add(session, "a", "早晨", String(repeating: "早晨要留白。", count: 80))
+        talk.draft = "早晨怎么过？"
+        #expect(await !talk.ask(talk.draft))
+        #expect(talk.draft == "早晨怎么过？" && talk.problem != nil)
+        let before = world.asked.count
+        world.answers { _ in "要留白 [1]。" }
+        #expect(await talk.ask(talk.draft), "\(talk.problem ?? "")")
+        #expect(world.asked.count == before + 1 && talk.draft.isEmpty && talk.turns.count == 1)
+    }
+
+    @Test func aLongArticleSaysHowMuchOfItWasSent() async throws {
+        world.answers { _ in "在开头。" }
+        let session = try session(), episodes = try #require(session.episodes)
+        let id = try await add(session, "a", "长文", String(repeating: "很长的一段话。\n\n", count: 45_000))
+        let talk = episodes.discussion(.article(id))
+        #expect(await talk.ask("在哪？"))
+        let all = 45_000 * 9 - 2
+        #expect(talk.turns[0].remark.contains("前 \(EpisodePrompt.most * 100 / all)%"), "\(talk.turns[0].remark)")
     }
 
     @Test func aQuestionToTheLibraryNamesItsSourcesAndBecomesAReport() async throws {
