@@ -558,6 +558,17 @@ import Testing
         #expect(problem == nil && found[2] == nil && !found.isEmpty)
     }
 
+    @Test func aModelThatRefusesEverythingIsNotAskedAgainAndAgain() async throws {
+        actor Count { var value = 0; func add() { value += 1 } }
+        let count = Count(), many = (0..<200).map { "Paragraph number \($0) " + String(repeating: "speaks about quiet work and clear plans. ", count: 12) }
+        let (found, problem) = try await SpeechScript.translated(many, langName: "英语") { _, _, _ in
+            await count.add()
+            throw ModelClient.Failure("不写", isAboutText: true)
+        }
+        #expect(found.isEmpty && (problem as? ModelClient.Failure)?.isAboutText == true)
+        #expect(await count.value == SpeechScript.batches(many.enumerated().map { ($0.offset, $0.element) }, maxChars: SpeechScript.translateBatch).count)
+    }
+
     @Test func aMissingTranslationIsRememberedWhenTheListIsCleared() async throws {
         let session = session(), episodes = try #require(session.episodes), id = try await english(session)
         try choose(session)

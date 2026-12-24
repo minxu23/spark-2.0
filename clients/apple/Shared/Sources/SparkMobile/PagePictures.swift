@@ -11,7 +11,12 @@ struct PagePictures: Sendable {
         var text: String
         var files = [(name: String, data: Data)]()
         var missing = 0
-        var note: String? { missing == 0 ? nil : "有 \(missing) 张图片没有取到，可以在浏览器里看。" }
+        /// Icons of an article that is there already.
+        var tiny = 0
+        var note: String? {
+            if missing > 0 { return "有 \(missing) 张图片没有取到，可以在浏览器里看。" }
+            return tiny > 0 && files.isEmpty ? "网页里只有图标大小的图片，没有存下。" : nil
+        }
     }
 
     /// A picture in Markdown and where it stands.
@@ -46,6 +51,8 @@ struct PagePictures: Sendable {
     /// In a text that `isNew`, icons leave it and a picture in the middle of a line gets a place of its own, where the reader draws it.
     /// In an article that is there already the notes count the paragraphs, so only pictures that stand alone take part.
     func take(_ text: String, beside files: [LocalLibrary.Entry.File], isNew: Bool) async -> Taken {
+        let original = text, plain = text.contains("![") ? text.replacing("\r\n", with: "\n") : text
+        let text = isNew ? Self.apart(plain) : plain
         let references = Self.references(in: text).filter { isNew || $0.isAlone }
         var addresses = [String]()
         for reference in references where !addresses.contains(reference.address) { addresses.append(reference.address) }
@@ -64,10 +71,11 @@ struct PagePictures: Sendable {
                 names[address] = name
                 taken.files.append((name, data))
                 room -= data.count
-            case .tiny: if isNew { names[address] = .some(nil) }
+            case .tiny: if isNew { names[address] = .some(nil) } else { taken.tiny += 1 }
             default: taken.missing += 1
             }
         }
+        if !isNew, names.isEmpty { taken.text = original }
         for reference in references.reversed() {
             guard let name = names[reference.address] else { continue }
             let picture = name.map { "![\(reference.alt)](<\($0)>)" }
@@ -119,6 +127,30 @@ struct PagePictures: Sendable {
             place = line.endIndex
         }
         return text.endIndex
+    }
+
+    /// Lines that show only pictures become paragraphs of their own, without the marks of a list, a heading or bold words.
+    static func apart(_ text: String) -> String {
+        var references = references(in: text)[...], lines = [String](), isAfter = false
+        guard !references.isEmpty else { return text }
+        func isBlank(_ line: some StringProtocol) -> Bool { line.allSatisfy { " >\t".contains($0) } }
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let here = references.prefix { $0.range.lowerBound < line.endIndex }
+            references = references.dropFirst(here.count)
+            var rest = "", place = line.startIndex
+            for reference in here { rest += line[place..<reference.range.lowerBound]; place = reference.range.upperBound }
+            rest += line[place...]
+            let isOnly = !here.isEmpty && rest.replacing(/^[\s>]*\d+[.)]\s/, with: "").allSatisfy { " \t>-*+#_".contains($0) }
+            if isAfter || isOnly, let last = lines.last, !isBlank(last), !isBlank(line) { lines.append(here.first?.quote ?? "") }
+            if isOnly {
+                for (index, reference) in here.enumerated() {
+                    if index > 0 { lines.append(reference.quote) }
+                    lines.append(reference.quote + text[reference.range])
+                }
+            } else { lines.append(String(line)) }
+            isAfter = isOnly
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// The pictures on the web that the text shows. Code only speaks of them.

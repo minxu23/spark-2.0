@@ -372,7 +372,7 @@ public struct CaptureFailure: LocalizedError, Sendable {
                   (e.matches('[aria-busy="true"]') || placeholder.test(clean(e.textContent))) && visible(e))
               if (loading || placeholder.test(titleText)) return [titleText, '', '', '']
               const d = document.body.cloneNode(true)
-              d.querySelectorAll('style,script,noscript,template,nav,aside:not(:has(address)),footer,form,button,label[role="button"],[hidden],[inert],[aria-hidden="true"],[role="navigation"],[role="dialog"],.advertisement,.cookie-banner,.share').forEach(e=>e.remove())
+              d.querySelectorAll('style,script,noscript,template,nav,aside:not(:has(address)),footer,form,button,label[role="button"],[hidden],[inert],[aria-hidden="true"],[role="navigation"],[role="dialog"],.advertisement,.cookie-banner,.share,.mw-editsection,.mw-cite-backlink').forEach(e=>e.remove())
               const widest = d.querySelectorAll('article').length>1 ? (d.querySelector('main') || d)
                 : [...d.querySelectorAll(candidates)].sort((a,b)=>b.textContent.length-a.textContent.length)[0] || d
               const teaser = /^(?:read more|continue reading(?: on .+)?|阅读原文|阅读全文|继续阅读|查看全文)[\s.。…»›!！]*$/i
@@ -422,6 +422,8 @@ public struct CaptureFailure: LocalizedError, Sendable {
               const endsInTeaser = (wasTeased || teased(pick)) && prose.length < 2000
               const text = prose && /[\p{L}\p{N}]/u.test(prose) && !teaser.test(prose)
               if (!text && !image && !linkList) return [title, '', '', '']
+              // Brackets inside the name of a link would end it early. Those of a picture belong there.
+              const named = s => s.includes('](') ? s : s.replace(/\[/g,'（').replace(/\]/g,'）')
               const render = n => {
                 if(n.nodeType===3) return n.textContent.replace(/\s+/g,' ')
                 if(n.nodeType!==1) return ''
@@ -433,12 +435,16 @@ public struct CaptureFailure: LocalizedError, Sendable {
                 if(t==='A'&&n.hasAttribute('href')&&link(n.getAttribute('href'),wantsArticle)) {
                   const text = body(), end = '](<'+link(n.getAttribute('href'),wantsArticle)+'>)'
                   if (!wantsArticle) return '['+text+end
+                  // The way back from a note, and the marks that lead to it. Inside Spark both lead nowhere.
+                  if (n.matches('.footnote-backref,.footnote-back,.reversefootnote,[role="doc-backlink"]')) return ''
+                  const at = link(n.getAttribute('href'),true).split('#')
+                  if (at.length > 1 && at[0] === pageURL.split('#')[0]) return text
                   // Buttons in a row are separate links.
-                  if (!/\n/.test(text)) return !text ? '' : n.querySelector('div,p') ? '\n\n['+text+end+'\n\n' : '['+text+end
+                  if (!/\n/.test(text)) return !text ? '' : n.querySelector('div,p') ? '\n\n['+named(text)+end+'\n\n' : '['+named(text)+end
                   // A link can't go across paragraphs, so its pictures and its words are written apart.
                   const picture = /!\[[^\]]*\]\(<[^>]*>\)/g
                   const words = clean(text.replace(picture,'').split('\n').map(s => s.trim().replace(/^(?:#{1,6}|>|-)\s+/,'')).join(' '))
-                  return '\n\n'+[...(text.match(picture) || []),...(words ? ['['+words+end] : [])].join('\n\n')+'\n\n'
+                  return '\n\n'+[...(text.match(picture) || []),...(words ? ['['+named(words)+end] : [])].join('\n\n')+'\n\n'
                 }
                 if(t==='TABLE')return '\n\n'+Array.from(n.rows,(r,i)=>'| '+Array.from(r.cells,c=>(wantsArticle?clean(Array.from(c.childNodes,render).join('')):c.textContent.trim()).replace(/\|/g,'\\|')).join(' | ')+' |'+(i?'':'\n|'+'---|'.repeat(r.cells.length))).join('\n')+'\n\n'
                 if(t==='LI') {

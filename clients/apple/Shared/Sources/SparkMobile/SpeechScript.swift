@@ -24,6 +24,7 @@ enum SpeechScript {
     static let denseLanguages: Set = ["ja", "ko", "th", "lo", "km", "my", "hi", "bn", "ta", "te", "ml", "ka", "hy", "am"]
     static let translateBatch = 10000                            // TRANSLATE_BATCH_CHARS
     static let retryBatches = [2500, 0]                          // TRANSLATE_RETRY_BATCH_CHARS
+    static let mostRefused = 4
     static let parallel = 4                                      // SPEECH_PARALLEL
 
     // MARK: 提示词
@@ -328,31 +329,35 @@ enum SpeechScript {
                 return (out, nil)
             } catch {
                 if Task.isCancelled || error is CancellationError || error is ModelClient.Interrupted || error is Episodes.Gone { throw error }
-                // 模型不肯译这一段：和答了不能用一样，拆小了再问，最后只缺这一段，别的译文照样留下
-                if (error as? ModelClient.Failure)?.isAboutText == true { return ([:], nil) }
                 return ([:], error)      // 一批报错不连累别的批次，后面拆小了再试
             }
         }
         // 只有舞台提示（[applause]）的段落不送去翻译：模型常整段跳过它，之后的编号就错位
         let items = paragraphs.enumerated().map { ($0.offset + 1, $0.element) }.filter { !TranslationRule.isStageCue($0.1) }
         var result: [Int: String] = [:]
-        var lastError: Error?
-        for (part, error) in try await mapParallel(batches(items, maxChars: translateBatch), run) {
-            result.merge(part) { $1 }
-            if let error { lastError = error }
-        }
+        // 模型不肯译某一段：和答了不能用一样，拆小了再问，最后只缺这一段，别的译文照样留下
+        func isAboutText(_ error: Error?) -> Bool { (error as? ModelClient.Failure)?.isAboutText == true }
+        let first = try await mapParallel(batches(items, maxChars: translateBatch), run)
+        for (part, _) in first { result.merge(part) { $1 } }
+        var lastError = first.compactMap(\.1).last { !isAboutText($0) }
+        var refusal = first.compactMap(\.1).last(where: isAboutText), asked = first.count
         if let lastError, result.isEmpty { return (result, lastError) }    // 第一轮一批都没成，多半是额度、密钥的问题
         // 额度用完、密钥失效时，拆得再小也不会成，只会一遍遍地问
         if (lastError as? ModelClient.Failure)?.isRefusal == true { return (result, lastError) }
         for maxChars in retryBatches {
             let missing = items.filter { result[$0.0] == nil }
             if missing.isEmpty { break }
+            // 问了几批都不肯译，换小了也不会肯，每问一次都要付钱
+            if let refusal, result.isEmpty, asked >= mostRefused { return (result, refusal) }
             let round = try await mapParallel(batches(missing, maxChars: maxChars), run)
-            lastError = round.compactMap(\.1).last
+            asked += round.count
+            lastError = round.compactMap(\.1).last { !isAboutText($0) }
+            refusal = round.compactMap(\.1).last(where: isAboutText) ?? refusal
             for (part, _) in round { result.merge(part) { $1 } }
-            if round.contains(where: { ($0.1 as? ModelClient.Failure)?.isRefusal == true }) || round.allSatisfy({ $0.1 != nil }) { break }
+            if round.count >= mostRefused, round.allSatisfy({ isAboutText($0.1) }) { break }
+            if round.contains(where: { ($0.1 as? ModelClient.Failure)?.isRefusal == true }) || round.allSatisfy({ $0.1 != nil && !isAboutText($0.1) }) { break }
         }
-        return (result, items.contains { result[$0.0] == nil } ? lastError : nil)
+        return (result, items.contains { result[$0.0] == nil } ? lastError ?? (result.isEmpty ? refusal : nil) : nil)
     }
 
     static func batches(_ items: [(Int, String)], maxChars: Int) -> [[(Int, String)]] {

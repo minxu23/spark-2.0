@@ -753,6 +753,18 @@ private actor ArticleService {
         await service.set { $0.isWeak = false }
         await sync.run(whole: true)
         #expect(await service.articles[id]?.body == "一" && sync.problem == nil)
+        // A new one beside it is sent once too.
+        await service.set { $0.isWeak = true }
+        try await edit(session, id, "二")
+        let new = try await collect(session, "乙", "正文")
+        #expect(await until { !sync.isWorking })
+        await service.set { $0.uploads = 0 }
+        await sync.run(whole: true)
+        #expect(await service.uploads == 2)
+        await service.set { $0.isWeak = false }
+        await sync.run(whole: true)
+        #expect(await service.articles[id]?.body == "二")
+        #expect(await service.articles[new] != nil)
     }
 
     @Test func aStarFromElsewhereStaysWithoutAList() async throws {

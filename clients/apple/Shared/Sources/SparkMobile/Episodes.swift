@@ -539,7 +539,7 @@ import SparkCore
         let summary = EpisodePrompt.parse(try await ask(EpisodePrompt.episode(title: material.title, seconds: material.seconds, paragraphs: paragraphs.map { (0, $0) }), 8000, 600))
         var translations = [String: String]()
         let language = Transcript.language(of: material.text)
-        var problem: (any Error)?
+        var problem: (any Error)?, missing = 0
         if !language.hasPrefix("zh"), material.writer == nil || job(id)?.lacksTranslation == true, !Self.isTooLong(paragraphs) {
             step(id, "正在翻译文字稿")
             // Pictures and rules look like the cues of a stage, which are not translated.
@@ -547,6 +547,7 @@ import SparkCore
             let texts = paragraphs.map { $0.count > 12_000 || $0.hasPrefix("![") || $0.hasPrefix("---") || $0.hasPrefix("```") ? "[-]" : $0 }
             let found: [Int: String]
             (found, problem) = try await SpeechScript.translated(texts, langName: SpeechScript.langName(language), ask: ask)
+            missing = texts.indices.count { found[$0 + 1] == nil && !TranslationRule.isStageCue(texts[$0]) }
             for (number, text) in found where texts.indices.contains(number - 1) {
                 translations[paragraphs[number - 1]] = text
             }
@@ -561,7 +562,8 @@ import SparkCore
         try await put(id, made, tldr: summary.tldr, client, translations)
         change(id) { $0.lacksTranslation = nil }
         await library.forgetAnswers(for: id)
-        return translations.isEmpty ? "已写好小结" : "已写好小结，文字稿配了译文"
+        if translations.isEmpty { return missing == 0 ? "已写好小结" : "已写好小结，模型给的译文不能用，没有配上" }
+        return "已写好小结，文字稿配了译文" + (missing == 0 ? "" : "，有 \(missing) 段模型没有译出")
     }
 
     private func put(_ id: String, _ made: String, tldr: String, _ client: ModelClient, _ translations: [String: String] = [:]) async throws {
