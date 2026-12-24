@@ -249,6 +249,34 @@ struct InvestmentSubjectTests {
         #expect(try f.project.outlookLines(item).prefix(1) == ["独立发展（已移除的对象）"] && f.project.outlookLines(item).contains("要同时成立：已删除的记录"))
     }
 
+    /// The same, from the file such a Mac leaves behind. The form still shows what is gone, so it can be taken out and saved.
+    @MainActor @Test func aDeletedPremiseCanBeTakenOut() async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        try await f.write(.init("thesis", "t1", ["statement": "需求持续", "status": "pending", "owner": "local"]))
+        try await f.write(.init("outlook", "u1", Self.outlook))
+        await #expect(throws: InvestmentProblem.self) { try await f.write(.init("thesis", "t1", base: 1, nil)) }
+        let log = try #require(FileManager.default.enumerator(at: f.root.folder, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }.first { $0.pathExtension == "jsonl" })
+        let gone = InvestmentRecord(type: "thesis", id: "t1", rev: 2, at: InvestmentStore.today, author: "local", seq: try f.project.seq + 1, data: nil)
+        let handle = try FileHandle(forWritingTo: log)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: JSONEncoder().encode(InvestmentCommit(at: InvestmentStore.today, items: [.init(record: gone)])) + Data([0x0A]))
+        try handle.close()
+        await f.store.load()
+        await f.store.load(open: f.id)
+        #expect(try f.project.current("thesis").isEmpty)
+
+        let fields = InvestmentField.all("outlook", editing: true), premises = try #require(fields.first { $0.key == "premises" })
+        var draft = Self.outlook.setting("downside", "损失一半")
+        func form() throws -> InvestmentFields { .init(type: "outlook", fields: fields, draft: .constant(draft), entry: try f.entry) }
+        #expect(try form().missing("premises", "thesis") == ["t1"] && !form().hidden(premises))
+        await #expect(throws: InvestmentProblem.self) { try await f.write(.init("outlook", "u1", base: 1, draft)) }
+        draft = draft.setting("premises", nil)
+        #expect(try form().hidden(premises))
+        try await f.write(.init("outlook", "u1", base: 1, draft))
+        #expect(try f.project.record("outlook", "u1")?.text("downside") == "损失一半")
+    }
+
     // MARK: Pictures
 
     @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_SUBJECT_SNAPSHOT"] != nil)) func capturesTheBatch() async throws {

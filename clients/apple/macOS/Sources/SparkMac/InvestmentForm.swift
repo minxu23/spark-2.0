@@ -171,12 +171,25 @@ struct InvestmentFields: View {
     }
 
     /// With one person in the project there is nobody else to choose.
+    /// Records the draft names that have been deleted, by a Mac that didn't know they were in use. They stay in sight, or saving would fail without a way out.
+    func missing(_ key: String, _ kind: String) -> [String] {
+        let named = draft[key]?.string.map { [$0] } ?? draft.strings(key), known = Set(entry.project.current(kind).map(\.id))
+        return named.filter { !known.contains($0) }
+    }
+
+    private func chosen(_ id: String, _ key: String) -> Binding<Bool> {
+        Binding(get: { draft.strings(key).contains(id) }, set: { on in
+            let kept = draft.strings(key).filter { $0 != id } + (on ? [id] : [])
+            draft = draft.setting(key, kept.isEmpty ? nil : .list(kept.map { .text($0) }))
+        })
+    }
+
     func hidden(_ field: InvestmentField) -> Bool {
         if case .member = field.control { return entry.members.count < 2 }
         // One that has been removed stays in sight, so that the record can be put right.
         if case .subject = field.control { return !entry.outlook || entry.project.subjects.isEmpty && draft[field.key] == nil }
         if field.key == "informant" { return !entry.outlook }
-        if type == "outlook", field.key == "premises" { return entry.project.current("thesis").isEmpty }
+        if type == "outlook", field.key == "premises" { return entry.project.current("thesis").isEmpty && draft[field.key] == nil }
         if type == "outlook", field.key == "option" { return !entry.project.info.enterprise }
         // An older service refuses what it doesn't know.
         if type == "decision", ["memo", "cause", "lesson"].contains(field.key) { return !entry.reviews || field.key == "memo" && entry.project.current("memo").isEmpty }
@@ -220,6 +233,7 @@ struct InvestmentFields: View {
             Picker(field.label, selection: text(field.key)) {
                 Text(type == "outlook" ? "不填" : "请选择").tag("")
                 ForEach(items) { Text(entry.project.label($0)).tag($0.id) }
+                ForEach(missing(field.key, kind), id: \.self) { Text("已删除的记录").tag($0) }
             }.secondaryPicker().labelsHidden().accessibilityLabel(field.label)
         case .subject:
             let subjects = entry.project.subjects, chosen = draft.text(field.key)
@@ -229,15 +243,12 @@ struct InvestmentFields: View {
                 if !chosen.isEmpty, !subjects.contains(where: { $0.id == chosen }) { Text(entry.project.subjectName(chosen)).tag(chosen) }
             }.secondaryPicker().labelsHidden().accessibilityLabel(field.label)
         case .many(let kind):
-            let items = entry.project.current(kind)
-            if items.isEmpty { Text("项目里还没有\(InvestmentLabel.type(kind))。").foregroundStyle(Theme.muted) }
-            ForEach(items) { item in
-                Toggle(entry.project.label(item), isOn: Binding(
-                    get: { draft.strings(field.key).contains(item.id) },
-                    set: { on in
-                        let kept = draft.strings(field.key).filter { $0 != item.id } + (on ? [item.id] : [])
-                        draft = draft.setting(field.key, kept.isEmpty ? nil : .list(kept.map { .text($0) }))
-                    }))
+            let items = entry.project.current(kind), gone = missing(field.key, kind)
+            if items.isEmpty, gone.isEmpty { Text("项目里还没有\(InvestmentLabel.type(kind))。").foregroundStyle(Theme.muted) }
+            ForEach(items) { Toggle(entry.project.label($0), isOn: chosen($0.id, field.key)) }
+            if !gone.isEmpty {
+                ForEach(gone, id: \.self) { Toggle("已删除的记录", isOn: chosen($0, field.key)) }
+                Text("取消勾选「已删除的记录」后才能保存。").font(.caption).foregroundStyle(Theme.gold)
             }
         }
     }

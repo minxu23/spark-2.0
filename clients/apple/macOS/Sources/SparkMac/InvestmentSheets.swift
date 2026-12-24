@@ -627,7 +627,9 @@ struct InvestmentInfoForm: View {
                     done(id)
                 }
                 dismiss()
-            } catch { self.error = InvestmentMessage.text(error, entry?.project) }
+            } catch {
+                if let entry { self.error = await store.explain(error, in: entry.id) } else { self.error = InvestmentMessage.text(error, nil) }
+            }
         }
     }
 }
