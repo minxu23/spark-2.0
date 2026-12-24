@@ -291,6 +291,7 @@ class Handler(BaseHTTPRequestHandler):
                   "/pairing.js": ("pairing.js", "text/javascript"),
                   "/access.js": ("access.js", "text/javascript"),
                   "/shelf.js": ("shelf.js", "text/javascript"),
+                  "/editor.js": ("editor.js", "text/javascript"),
                   "/investment-analysis.js": ("investment-analysis.js", "text/javascript"),
                   "/investment-reviews.js": ("investment-reviews.js", "text/javascript"),
                   "/investment.js": ("investment.js", "text/javascript"),

@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS job_relay(job TEXT PRIMARY KEY REFERENCES jobs(id), r
 """
 MOST_RELAYS = 5
 ALIVE = 1800
+# So long after a refusal by YouTube the relays are asked first. Otherwise this server is faster by itself.
+AVOID = 3600
 PAUSE = 600
 TRIES = 24
 LEASE = {"captions": 900, "audio": 3600}
@@ -105,16 +107,21 @@ def _relay(c, owner, since):
 
 def sweep(space, c, now):
     """Give back what no relay will do, and drop what no task needs any more."""
-    rows = c.execute("""SELECT w.job,w.refused,w.given,w.until,j.owner,j.state FROM job_relay w JOIN jobs j ON j.id=w.job
+    rows = c.execute("""SELECT w.job,w.refused,w.given,w.until,w.tries,j.owner,j.state,
+                               (SELECT max(at) FROM audit WHERE target=j.id AND action IN ('submit','retry')) AS asked FROM job_relay w JOIN jobs j ON j.id=w.job
                         WHERE j.state IN ('done','failed','cancelled') OR w.given='' AND w.until<=?""", (now,)).fetchall()
     for row in rows:
         # The server tries by itself when its relay sleeps. After a refusal it waits, as long as there is a relay to wait for.
-        if row["state"] in ("done", "failed", "cancelled") or not _relay(c, row["owner"], 0 if row["refused"] else now - ALIVE):
+        # A relay can be refused as well, for example behind a VPN. Then the server tries again after a while, for a day at most.
+        again = row["tries"] and now - space.turned_away >= AVOID and now - (row["asked"] or 0) < 86400
+        if row["state"] in ("done", "failed", "cancelled") or again or not _relay(c, row["owner"], 0 if row["refused"] else now - ALIVE):
             forget(space, c, row["job"])
 
 
-def hand_over(c, job, now):
-    """Whether a relay that is at work should fetch this. Its address is not known for being a server."""
+def hand_over(space, c, job, now):
+    """Whether a relay that is at work should fetch this, because YouTube has refused this server lately."""
+    if now - space.turned_away >= AVOID:
+        return False
     if c.execute("SELECT 1 FROM job_relay WHERE job=?", (job["id"],)).fetchone() or not _relay(c, job["owner"], now - ALIVE):
         return False
     c.execute("INSERT INTO job_relay(job,refused) VALUES(?,0)", (job["id"],))
@@ -123,6 +130,7 @@ def hand_over(c, job, now):
 
 def refused(space, c, job, now):
     """YouTube sent this server away. Return whether a relay can take over."""
+    space.turned_away = now
     forget(space, c, job["id"])
     if not _relay(c, job["owner"], 0):
         return False

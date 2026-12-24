@@ -470,6 +470,9 @@ class SubscriptionFlowCases:
     def test_single_clip_does_not_create_a_subscription(self):
         snapshot = self.member("subscription_clip", urls=[ARTICLE, WATCH, f"https://youtu.be/{VIDEO}"])
         self.assertEqual(len(snapshot["items"]), 2)
+        # The two addresses of one video are one entry, named in the order they were given.
+        ids = {item["url"]: item["id"] for item in snapshot["items"]}
+        self.assertEqual(snapshot["clipped"], [ids[ARTICLE], "yt:" + VIDEO])
         self.assertFalse(self.member("subscription_sources")["sources"])
         self.assertFalse(self.owner("subscription_inbox")["items"])
         self.check(*snapshot["sources"])
