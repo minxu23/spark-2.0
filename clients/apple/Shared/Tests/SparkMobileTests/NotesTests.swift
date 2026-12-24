@@ -1,0 +1,384 @@
+import Foundation
+import SparkCore
+import Testing
+@testable import SparkMobile
+
+/// What a phone keeps for itself: places, highlights, notes and choices.
+@MainActor @Suite final class NotesTests {
+    private var held = [MobileSession]()
+    private let folder = FileManager.default.temporaryDirectory.appending(path: "spark-notes-" + UUID().uuidString)
+
+    deinit { try? FileManager.default.removeItem(at: folder) }
+
+    private func connection(_ service: FakeService) async throws -> Connection {
+        let session = MobileSession(store: MemoryStore(), notes: folder, send: service.send, pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
+        held.append(session)
+        await service.set { $0.state = "allowed" }
+        session.open(FakeService.link())
+        session.confirmPairing(label: "合成手机", remember: false)
+        _ = await until { session.connection != nil }
+        return try #require(session.connection)
+    }
+
+    private nonisolated static func document(_ id: String, rev: Int = 1, body: String, owner: String = "owner", section: String = "body",
+                                             paragraph: Int = 0, version: Int = 0) -> [String: Any] {
+        ["kind": "doc", "id": id, "title": "标题 " + id, "rev": rev, "updated": 9, "body": body, "summary": "", "section": section,
+         "paragraph": paragraph, "marks": [], "version": version, "owner": owner, "shared": false]
+    }
+
+    private var stored: String {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return files.compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined()
+    }
+
+    @Test func placeAndNotesSurviveARestartAndAnEdit() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "第一段\n\n第二段很长\n\n第三段") }
+        let first = try await connection(service)
+        let page = first.page(.sample("a"))
+        await page.open()
+        page.place = 2
+        let id = try #require(page.highlight(3..<5, at: [1]))
+        #expect(page.highlight(3..<5, at: [1]) == id)
+        page.setNote(id, "想法")
+        page.setReflection("读后感")
+        first.store.flush()
+
+        await service.set { $0.documents["a"] = Self.document("a", rev: 2, body: "新加的\n\n第一段\n\n第二段很长\n\n第三段") }
+        let again = try await connection(service).page(.sample("a"))
+        await again.open()
+        #expect(again.place == 3)
+        #expect(again.record.highlights.map(\.note) == ["想法"] && again.record.reflection == "读后感")
+        #expect(again.spots[id] == Spot(path: [2], range: 3..<5, quote: "很长"))
+        #expect(again.highlights(at: [2]).count == 1 && again.highlights(at: [1]).isEmpty)
+        #expect(await service.operations.allSatisfy { ["redeem", "pair_status", "capabilities", "reader", "pair_leave"].contains($0) })
+    }
+
+    @Test func wordsThatAreGoneLeaveTheNote() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "甲乙丙丁") }
+        let page = try await connection(service).page(.sample("a"))
+        await page.open()
+        let id = try #require(page.highlight(1..<3, at: [0]))
+        page.setNote(id, "想法")
+        await service.set { $0.documents["a"] = Self.document("a", rev: 2, body: "全都改了") }
+        await page.open()
+        #expect(page.spots.isEmpty && page.record.highlights.first?.note == "想法" && page.record.highlights.first?.quote == "乙丙")
+        // Two equal places are not guessed.
+        await service.set { $0.documents["a"] = Self.document("a", rev: 3, body: "乙丙乙丙") }
+        await page.open()
+        #expect(page.spots.isEmpty)
+        page.removeHighlight(id)
+        #expect(page.record.highlights.isEmpty)
+    }
+
+    @Test func otherPeoplesWordsNeverReachTheDisk() async throws {
+        let service = FakeService()
+        await service.set {
+            $0.documents["theirs"] = Self.document("theirs", body: "别人写的机密内容", owner: "someone")
+            $0.documents["mine"] = Self.document("mine", body: "自己写的内容")
+        }
+        let connection = try await self.connection(service)
+        for id in ["theirs", "mine"] {
+            let page = connection.page(.sample(id))
+            await page.open()
+            #expect(page.highlight(0..<4, at: [0]) != nil)
+        }
+        #expect(connection.page(.sample("theirs")).spots.values.first?.quote == "别人写的")
+        connection.store.flush()
+        #expect(stored.contains("自己写的") && !stored.contains("别人写的") && !stored.contains("标题"))
+        await held[0].disconnect()
+        #expect(!stored.contains("自己写的") && stored.contains("doc\\/mine"))
+    }
+
+    @Test func theDeviceThatMovedLastDecidesThePlace() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "一\n\n二\n\n三", paragraph: 1, version: 4) }
+        let first = try await connection(service)
+        let page = first.page(.sample("a"))
+        await page.open()
+        #expect(page.place == 1)
+        page.place = 2
+        first.store.flush()
+        let second = try await connection(service).page(.sample("a"))
+        await second.open()
+        #expect(second.place == 2)
+        await service.set { $0.documents["a"] = Self.document("a", body: "一\n\n二\n\n三", paragraph: 1, version: 5) }
+        let third = try await connection(service).page(.sample("a"))
+        await third.open()
+        #expect(third.place == 1)
+    }
+
+    @Test func anOpenPageFollowsTheDeviceThatMovedLast() async throws {
+        let service = FakeService()
+        func answer(_ version: Int, confirmed: Int) async {
+            await service.set {
+                $0.documents["a"] = Self.document("a", body: "一\n\n二\n\n三", paragraph: 1, version: version)
+                $0.pages["continuity_list"] = ["": ["items": [["activityID": "r", "type": "reading", "target": ["kind": "doc", "id": "a"], "title": "a",
+                                                               "stateVersion": version, "confirmedAt": confirmed] as [String: Any]], "next": NSNull()]]
+            }
+        }
+        await service.set {
+            $0.abilities = ["continuity": ["version": 1, "recent": true, "personal": true, "exactMarks": false, "review": true, "handoff": true]]
+        }
+        await answer(1, confirmed: 1)
+        let connection = try await self.connection(service), page = connection.page(.sample("a"))
+        await page.open()
+        page.place = 2
+        // Moved elsewhere before this phone went on: the number is higher, the time is not.
+        await answer(2, confirmed: 5)
+        await page.open()
+        #expect(page.place == 2)
+        let jumps = page.jumps
+        await answer(3, confirmed: Int(Date().timeIntervalSince1970) + 60)
+        await page.open()
+        #expect(page.place == 1 && page.jumps == jumps + 1)
+    }
+
+    @Test func readIsTakenBackForGood() async throws {
+        let service = FakeService()
+        await service.set {
+            $0.documents["a"] = Self.document("a", body: "一")
+            $0.documents["b"] = Self.document("b", body: "一\n\n二", section: "summary").merging(["summary": "小结"]) { $1 }
+        }
+        let connection = try await self.connection(service), page = connection.page(.sample("a"))
+        await page.open()
+        page.reachedEnd()
+        page.set(.read, false)
+        page.reachedEnd()
+        #expect(page.state.read == false && !connection.isHidden(.sample("a"), on: .unread))
+        page.set(.read, true)
+        #expect(connection.isHidden(.sample("a"), on: .unread))
+        let other = connection.page(.sample("b"))
+        await other.open()
+        #expect(other.section == .summary && other.sections.last == .body)
+        other.reachedEnd()
+        #expect(other.state.read != true)
+        other.show(.body)
+        other.reachedEnd()
+        #expect(other.state.read == true)
+    }
+
+    @Test func theNextUnfinishedArticleIsOffered() async throws {
+        let service = FakeService()
+        await service.set { for id in ["a", "b", "c"] { $0.documents[id] = Self.document(id, body: "一\n\n二") } }
+        let connection = try await self.connection(service)
+        for (id, place) in [("a", 1), ("b", 1), ("c", 1)] {
+            let page = connection.page(.sample(id))
+            await page.open()
+            page.place = place
+        }
+        connection.page(.sample("c")).place = 0
+        await service.set { $0.documents["b"] = nil }
+        await connection.refreshResumed()
+        #expect(connection.resumed?.item.id == "a")
+    }
+
+    @Test func aChoiceTheServiceKnowsIsCountedOnce() async throws {
+        let service = FakeService()
+        func list(starred: Bool) async {
+            await service.set {
+                $0.shelfPages["|"] = ["items": [["kind": "doc", "id": "b", "title": "b", "rev": 1, "updated": 9, "starred": starred]], "next": NSNull()]
+            }
+        }
+        await list(starred: false)
+        let connection = try await self.connection(service)
+        await connection.shelf.reload()
+        connection.page(connection.shelf.items[0]).set(.starred, true)
+        #expect(connection.count(.starred, service: 0) == 1)
+        await list(starred: true)
+        await connection.shelf.reload()
+        #expect(connection.count(.starred, service: 1) == 1)
+    }
+
+    @Test func quotesOfAnEarlierSpaceLeave() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "自己写的内容") }
+        let earlier = ReadingStore(folder: folder, identity: .init(service: "cloud", workspace: "x", member: "y"))
+        let page = try await connection(service).page(.sample("a"))
+        await page.open()
+        let id = try #require(page.highlight(0..<4, at: [0]))
+        page.setNote(id, "想法")
+        earlier.change(.init(kind: .doc, id: "z")) { $0.highlights = page.record.highlights }
+        earlier.flush()
+        #expect(stored.contains("自己写的"))
+        // Pairing here again keeps this person's quotes only.
+        let again = try await connection(service)
+        #expect(!stored.contains("自己写的") && stored.contains("想法"))
+        #expect(again.store.isEmpty)
+        held[0].saveNotes()
+        #expect(stored.contains("自己写的"))
+        ReadingStore.dropQuotes(in: folder)
+        #expect(!stored.contains("自己写的") && stored.contains("想法"))
+    }
+
+    @Test func aNoteIsCutWhereTheServiceCounts() {
+        let family = "👨‍👩‍👧‍👦"
+        #expect(Highlight.fitting(String(repeating: family, count: 2000)).unicodeScalars.count == 2000 && Highlight.fitting("短") == "短")
+    }
+
+    @Test func choicesStandBeforeTheService() async throws {
+        let service = FakeService()
+        await service.set {
+            $0.documents["a"] = Self.document("a", body: "一\n\n二")
+            $0.shelfPages["|"] = ["items": [["kind": "doc", "id": "b", "title": "b", "rev": 1, "updated": 9, "starred": true, "read": false]], "next": NSNull()]
+        }
+        let connection = try await self.connection(service)
+        await connection.shelf.reload()
+        let listed = connection.shelf.items[0]
+        connection.page(listed).set(.starred, false)
+        #expect(connection.isHidden(listed, on: .starred) && connection.merged(listed).starred == false)
+        connection.page(listed).set(.starred, true)
+        #expect(connection.merged(listed) == listed && connection.store.isEmpty)
+        let page = connection.page(.sample("a"))
+        await page.open()
+        page.set(.later, true)
+        page.reachedEnd()
+        #expect(page.state.later == true && page.state.read == true)
+        page.set(.read, false)
+        #expect(page.state.read != true)
+        await connection.loadLocal(.later)
+        await connection.loadLocal(.starred)
+        #expect(connection.local[.later]?.map(\.title) == ["标题 a"] && connection.local[.starred] == [])
+        #expect(connection.count(.later, service: 3) == 4 && connection.count(.starred, service: 3) == 3)
+        page.place = 1
+        await connection.refreshResumed()
+        #expect(connection.resumed?.item.id == "a")
+        page.set(.read, true)
+        await connection.refreshResumed()
+        #expect(connection.resumed == nil)
+    }
+
+    @Test func notesAreExportedAsText() async throws {
+        let service = FakeService()
+        await service.set {
+            $0.documents["a"] = Self.document("a", body: "甲乙丙丁")
+            $0.documents["b"] = Self.document("b", body: "戊己", owner: "someone")
+        }
+        let connection = try await self.connection(service)
+        for id in ["a", "b"] {
+            let page = connection.page(.sample(id))
+            await page.open()
+            page.setNote(try #require(page.highlight(0..<2, at: [0])), "想法 " + id)
+        }
+        connection.page(.sample("a")).setReflection("读后感")
+        let text = await connection.exportNotes()
+        #expect(text == "# 标题 a\n\n读后感\n\n> 甲乙\n\n想法 a\n\n# 标题 b\n\n想法 b\n")
+    }
+
+    @Test func anUnreadableFileIsNeverReplaced() async throws {
+        let service = FakeService()
+        let identity = ReadingStore.Identity(service: "team", workspace: "synthetic", member: "owner")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appending(path: identity.file), newer = Data(#"{"version":2}"#.utf8)
+        try newer.write(to: file)
+        await service.set { $0.documents["a"] = Self.document("a", body: "一\n\n二") }
+        let connection = try await self.connection(service)
+        let page = connection.page(.sample("a"))
+        await page.open()
+        page.place = 1
+        page.set(.starred, true)
+        #expect(page.highlight(0..<1, at: [0]) == nil && page.spots.isEmpty)
+        connection.store.flush()
+        #expect(connection.store.problem != nil && page.place == 1)
+        #expect(try Data(contentsOf: file) == newer)
+        connection.store.erase()
+        #expect(connection.store.problem == nil && !FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func peopleAndSpacesAreKeptApart() {
+        let one = ReadingStore.Identity(service: "team", workspace: "a", member: "b").file
+        #expect(one != ReadingStore.Identity(service: "cloud", workspace: "a", member: "b").file)
+        #expect(one != ReadingStore.Identity(service: "team", workspace: "a", member: "c").file)
+    }
+
+    @Test func outlineFootnotesAndJumps() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "# 甲\n\n正文[^1]\n\n## **乙**\n\n尾\n\n[^1]: 说明") }
+        let page = try await connection(service).page(.sample("a"))
+        await page.open()
+        #expect(page.outline.map(\.title) == ["甲", "乙"] && page.outline.map(\.level) == [1, 2])
+        #expect(page.footnote("1") == "说明" && page.footnote("2") == nil)
+        let before = page.jumps
+        page.go(to: .body, block: page.outline[1].id)
+        #expect(page.place == 2 && page.jumps == before + 1)
+        // Its headings leave with an article that was withdrawn.
+        await service.set { $0.documents["a"] = nil }
+        await page.open()
+        #expect(page.document == nil && page.outline.isEmpty)
+    }
+
+    @Test func theOriginalPageIsNamedByTheText() async throws {
+        func original(_ body: String, video: String? = nil) throws -> String? {
+            var value = Self.document("a", body: body)
+            value["video"] = video
+            let document = try JSONDecoder().decode(ReaderDocument.self, from: JSONSerialization.data(withJSONObject: value))
+            return ReaderPage.original(of: document)?.absoluteString
+        }
+        #expect(try original("---\nurl: \"https://a.example/1\"\n---\n正文") == "https://a.example/1")
+        #expect(try original("链接：https://a.example/2\n\n正文") == "https://a.example/2")
+        #expect(try original("备注\n\n原网页：https://a.example/3\n\n这里只存了链接，没有抓取正文。") == "https://a.example/3")
+        #expect(try original("正文里提到链接：https://a.example/4 而已") == nil)
+        #expect(try original("url: file:///etc") == nil)
+        #expect(try original("第一段\n\nlink: https://a.example/5\n\n第二段") == nil)
+        #expect(try original("# 旧文\n\n- 原文链接：<https://a.example/7>\n\n正文") == "https://a.example/7")
+        #expect(try original("正文\n\n[阅读原文](https://a.example/8)") == "https://a.example/8")
+        #expect(try original("正文见[阅读原文](https://a.example/9)。") == nil)
+        #expect(try original("---\ntitle: 甲\n---\n链接：https://a.example/6\n正文") == "https://a.example/6")
+        #expect(try original("正文", video: "abcdefghijk") == "https://www.youtube.com/watch?v=abcdefghijk")
+        #expect(try original("正文", video: "../x") == nil)
+    }
+}
+
+@Suite struct TextTests {
+    @Test func drawnFormulasTakeOnePlace() {
+        var map = TextMap()
+        map.add("甲😀")
+        map.addPicture(of: "x^2")
+        map.add("乙")
+        #expect(map.view(0..<2) == NSRange(location: 0, length: 3))
+        #expect(map.view(2..<5) == NSRange(location: 3, length: 1))
+        #expect(map.view(5..<6) == NSRange(location: 4, length: 1) && map.view(5..<7) == nil)
+        #expect(map.text(NSRange(location: 1, length: 3)) == 1..<5)
+        #expect(map.text(NSRange(location: 3, length: 1)) == 2..<5 && map.text(NSRange(location: 4, length: 1)) == 5..<6)
+        #expect(map.all == 0..<6 && TextMap().all.isEmpty)
+        #expect(map.text(NSRange(location: 4, length: 0)) == nil && map.text(NSRange(location: 4, length: 2)) == nil)
+    }
+
+    @Test func sealsFindEveryPlace() {
+        let seal = PassageSeal("乙丙")
+        #expect(seal.places(in: Array("甲乙丙丁乙丙".unicodeScalars)) == [1, 4])
+        #expect(seal.places(in: Array("乙".unicodeScalars)).isEmpty && PassageSeal("").places(in: Array("甲".unicodeScalars)).isEmpty)
+    }
+
+    @Test func sealsDoNotSpellOutShortPassages() throws {
+        let stored = String(decoding: try JSONEncoder().encode(PassageSeal("写")), as: UTF8.self)
+        #expect(!stored.contains(String(("写" as UnicodeScalar).value)))
+        // Two passages may share the hint, the digest still tells them apart.
+        let seals = (0x4E00..<0x4E00 + 600).compactMap(UnicodeScalar.init).map { PassageSeal(String($0)) }
+        #expect(Set(seals.map(\.hint)).count > 200 && Set(seals.map(\.digest)).count == 600)
+    }
+
+    @Test func listItemsAndCellsAreToldApart() {
+        let blocks = ArticleBlock.parse("- 同\n- 同\n\n| 甲 | 乙 |\n|---|---|\n| 同 | 丙 |\n\n> 引\n>\n> 文")
+        let passages = Passage.all(in: blocks)
+        #expect(passages.map(\.path) == [[0], [1], [2, 0, 0], [2, 0, 1], [3, 0], [3, 1]])
+        let highlight = Highlight(id: UUID(), section: .body, paragraph: 0, leaf: 1, start: 0, seal: PassageSeal("同"), quote: nil, note: "",
+                                  created: .now, updated: .now)
+        #expect(Highlight.locate([highlight], in: blocks)[highlight.id]?.path == [1])
+    }
+
+    @Test @MainActor func styleIsKeptAndRepaired() throws {
+        let name = "spark-style-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let appearance = Appearance(defaults: defaults)
+        appearance.style.size = 24
+        appearance.style.body = "已删除的字体"
+        appearance.palette = .pine
+        let again = Appearance(defaults: defaults)
+        #expect(again.style == appearance.style && again.palette == .pine)
+        defaults.set(Data(#"{"size":999,"line":"x","sheet":"later","justified":true}"#.utf8), forKey: "reading.style")
+        let repaired = Appearance(defaults: defaults).style
+        #expect(repaired.size == 32 && repaired.line == 1.88 && repaired.sheet == .theme && repaired.justified)
+    }
+}

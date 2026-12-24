@@ -42,6 +42,10 @@ struct ServiceConnection: Sendable {
             service == "cloud" && !paired && role == "member" && accountSelfService == true
         }
         var continuity: ReviewCapabilities? = nil
+        struct Shelf: Decodable, Sendable { var labels: Bool? = nil }
+        var library: Shelf? = nil
+        /// Older services reject a category and source, so a missing field means they are left out.
+        var canLabel: Bool { library?.labels == true && ["owner", "member"].contains(role) }
         var investment: InvestmentCapability? = nil
         /// Services without research projects omit the field, so nothing about them is shown.
         var canResearch: Bool {
@@ -328,13 +332,44 @@ struct ServiceConnection: Sendable {
     }
 
     func save(id:String, base:Int, title:String, body:String, request:String,
-              attachments: ServiceAttachments = .empty) async throws -> Revision {
+              attachments: ServiceAttachments = .empty, label: ShelfLabel? = nil) async throws -> Revision {
         var payload: [String:Any] = ["id":id,"base":base,"title":title,"body":body,"request":request]
+        if let label {
+            payload["category"] = label.category
+            payload["source"] = label.source
+        }
         if !attachments.items.isEmpty {
             guard attachments.isLocalSelection else { throw Failure(code:400) }
             payload["attachments"] = attachments.payload
         }
         return try await call("put",payload)
+    }
+
+    /// Text, revision and shares stay as they are.
+    func label(_ id: String, _ label: ShelfLabel) async throws {
+        let saved: ShelfLabel = try await call("label",["id":id,"category":label.category,"source":label.source])
+        guard saved == label else { throw Failure(code:409) }
+    }
+}
+
+/// Where an article stands on the shelf of a service. Only its owner sees the source.
+struct ShelfLabel: Codable, Equatable, Sendable {
+    let category: String
+    let source: String
+
+    init(_ article: Article) {
+        category = Article.categories.dropFirst().contains(article.kind) ? article.kind : ""
+        // Without a named source the library shows the folder, which says nothing outside this Mac.
+        let folder = article.id.hasPrefix("local:")
+            ? (String(article.id.dropFirst("local:".count)) as NSString).deletingLastPathComponent : nil
+        let named = article.source != "本机" && article.source != folder
+        var text = ""
+        for scalar in (named ? article.source : "").unicodeScalars {
+            text.unicodeScalars.append(scalar.properties.generalCategory == .control
+                                       || ["\u{2028}","\u{2029}"].contains(scalar) ? " " : scalar)
+        }
+        text = String(String.UnicodeScalarView(text.trimmingCharacters(in:.whitespacesAndNewlines).unicodeScalars.prefix(200)))
+        source = text.trimmingCharacters(in:.whitespacesAndNewlines)
     }
 }
 

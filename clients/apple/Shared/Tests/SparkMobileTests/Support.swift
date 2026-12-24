@@ -23,6 +23,13 @@ actor FakeService {
     var shelfPages = [String: [String: Any]]()
     var documents = [String: [String: Any]]()
     var contents = [String: [String: Any]]()
+    /// Fields that a newer service adds to its capabilities, and its answers to other operations.
+    var abilities = [String: Any]()
+    var answers = [String: [String: Any]]()
+    /// Answers by operation and cursor.
+    var pages = [String: [String: [String: Any]]]()
+    /// Operations that arrive while their reply does not, and operations that the service refuses.
+    var lost = Set<String>(), refusals = [String: (Int, String)]()
     private(set) var calls = [Call]()
     var operations: [String] { calls.map(\.operation) }
 
@@ -54,6 +61,8 @@ actor FakeService {
         }
         guard known.contains(bearer), !revoked.contains(bearer) else { return try reply(403, ["error": "access_denied"]) }
         if let closed { return try reply(403, ["error": operation == "pair_status" ? "access_denied" : closed]) }
+        if lost.contains(operation) { throw ReadingProblem.lost }
+        if let refusal = refusals[operation] { return try reply(refusal.0, ["error": refusal.1]) }
         let state = bearer == waitingOnly ? "waiting" : state
         switch operation {
         case "pair_status":
@@ -64,8 +73,9 @@ actor FakeService {
             revoked.insert(bearer)
             return try reply(200, ["revoked": true])
         case "capabilities":
-            return try reply(200, ["version": 1, "workspace": "synthetic", "service": kind, "member": "owner", "role": "owner",
-                                   "paired": true, "episode": true, "remaining": 1, "reading": true])
+            let basic: [String: Any] = ["version": 1, "workspace": "synthetic", "service": kind, "member": "owner", "role": "owner",
+                                        "paired": true, "episode": true, "remaining": 1, "reading": true]
+            return try reply(200, basic.merging(abilities) { $1 })
         case "shelf":
             let key = (input["query"] as! String) + "|" + (input["after"] as! String)
             guard let page = shelfPages[key] else { return try reply(500, ["error": "internal"]) }
@@ -77,6 +87,9 @@ actor FakeService {
         case "read":
             guard let content = contents[input["id"] as! String] else { return try reply(404, ["error": "not_found"]) }
             return try reply(200, content)
+        case _ where pages[operation]?[input["after"] as? String ?? ""] != nil:
+            return try reply(200, pages[operation]![input["after"] as? String ?? ""]!)
+        case _ where answers[operation] != nil: return try reply(200, answers[operation]!)
         default: return try reply(500, ["error": "unexpected"])
         }
     }

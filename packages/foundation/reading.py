@@ -46,33 +46,8 @@ def has_text(text):
     return bool(text and text.strip(_EDGE))
 
 
-def shelf(db, data, args):
-    query, today, after = data.get("query",""), data.get("today",0), data.get("after","")
-    require(isinstance(query,str) and len(query)<=500)
-    require(type(today) is int and 0<=today<2**63)
-    require(isinstance(after,str) and len(after)<=1024)
-    cursor = [2**63-1,"",""]
-    if after:
-        try:
-            cursor = json.loads(after)
-        except (ValueError, RecursionError):
-            require(False)
-        require(type(cursor) is list and len(cursor)==3 and type(cursor[0]) is int
-                and 0<=cursor[0]<2**63 and cursor[1] in ("doc","job")
-                and isinstance(cursor[2],str) and len(cursor[2])<=128)
-    args.update(query=normalized(query).strip(_EDGE).casefold(), today=today,
-                stamp=cursor[0], kind=cursor[1], key=cursor[2])
-    db.create_function("matches",1,lambda text: args["query"] in normalized(text).casefold())
-    sql = ("SELECT "+_DOC_FIELDS+_DOC+" AND (:query='' OR matches(d.title) OR matches(d.body))"
-           " UNION ALL SELECT "+_JOB_FIELDS+_JOB+
-           f" AND (:query='' OR matches({_TITLE}) OR matches(j.summary) OR matches(j.transcript))")
-    rows = db.execute("SELECT * FROM ("+sql+") WHERE updated>=:today AND "
-                      "(updated<:stamp OR (updated=:stamp AND (kind,id)>(:kind,:key))) "
-                      "ORDER BY updated DESC,kind,id LIMIT 101",args).fetchall()
-    items = [dict(row) for row in rows[:100]]
-    last = items[-1] if len(rows)>100 else None
-    return dict(items=items, next=json.dumps([last["updated"],last["kind"],last["id"]],
-                                            ensure_ascii=False) if last else None)
+def content_key(body, summary):
+    return fingerprint(json.dumps([body,summary],ensure_ascii=False))
 
 
 def checked_state(data, material):
@@ -102,7 +77,11 @@ def call(db, op, user, data, now, device_label=None):
     db.create_function("doc_hash",1,fingerprint)
     db.create_function("has_text",1,has_text)
     if op=="shelf":
+        from .library import shelf
         return shelf(db,data,args)
+    from . import library
+    if op in library.OPERATIONS:
+        return library.call(db,op,data,args)
     item = material(db, args, data, now=now)
     return reading_state(db, op, user["id"], data, item, now=now, role=user["role"], device_label=device_label)
 
@@ -135,7 +114,7 @@ def material(db, args, data, now=None):
 
 def reading_state(db, op, member, data, item, now=0, role=None, device_label=None):
     # Grant changes bump rev. Preserve anchors only when both texts still match.
-    content = fingerprint(json.dumps([item["body"],item["summary"]],ensure_ascii=False))
+    content = content_key(item["body"],item["summary"])
     key = (member,item["kind"],item["id"],content)
     saved = db.execute("SELECT version,state FROM reading_state WHERE "
                        "member=? AND kind=? AND resource=? AND content=?",key).fetchone()

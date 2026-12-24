@@ -4,6 +4,7 @@ import time
 
 from . import public_sources
 from . import subscription_history as history
+from .library import label_feed
 from .subscription_flow import _fetch, fetch
 from .youtube_gate import on_youtube
 from .workspace import emit, require, uid
@@ -76,6 +77,7 @@ def enqueue(space, db, rule, now, before):
         job = space.job(db,"submit",owner,dict(video=item["video"],request="auto-"+uid(),
                                                allowAudio=False),now)
         db.execute("INSERT INTO job_titles(job,title) VALUES(?,?)",(job["id"],item["title"]))
+        label_feed(db,"job",job["id"],source)
     return ("quota" if len(picked)>remaining else "queued" if picked else "checked",
             min(remaining,len(picked)))
 

@@ -13,6 +13,7 @@ import time
 from . import tasks
 from . import subscription_fetch as fetch
 from . import subscription_history as history
+from .library import label_feed
 from .workspace import Problem, require, string, uid
 
 OPERATIONS = {"subscription_" + op for op in ("inbox","schedule","clip","check","plan","confirm","start")}
@@ -202,6 +203,7 @@ def _publish(space, c, owner, now, key, changes, chosen, articles):
             result = space.job(c, "submit", owner, dict(video=item["video"], request=request,
                                                        allowAudio=changes["allowAudio"]), now)
             c.execute("INSERT INTO job_titles(job,title) VALUES(?,?)", (result["id"], item["title"]))
+            label_feed(c, "job", result["id"], item["source"])
             jobs.append(dict(id=result["id"],state=result["state"]))
             continue
         name, content = articles[item["id"]] or ("", "")
@@ -216,6 +218,7 @@ def _publish(space, c, owner, now, key, changes, chosen, articles):
             body = "链接: " + item["url"] + "\n\n" + content
             space.documents(c, "put", {"id":owner,"role":"member"},
                             dict(request=request,id=document,title=title,body=body,base=0), now)
+            label_feed(c, "doc", document, item["source"])
             docs.append(document)
         else:
             failures.append(item["id"])

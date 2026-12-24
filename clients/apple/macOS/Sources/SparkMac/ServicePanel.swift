@@ -2090,6 +2090,10 @@ private struct ServiceSendPreview: View {
                 extraFiles
                 Divider()
                 Text(verbatim:plan.title).font(.headline)
+                if link?.info.canLabel == true, let shelf {
+                    Text(verbatim:shelf).font(.callout).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("service.send.label")
+                }
                 let images = Dictionary(uniqueKeysWithValues:(parcel?.names ?? [:]).compactMap { url,name in
                     removed.contains(url) ? nil : parcel?.thumbnails[url].map { (name,$0) }
                 })
@@ -2109,6 +2113,11 @@ private struct ServiceSendPreview: View {
             }
         }
         .frame(maxWidth:.infinity, alignment:.trailing)
+    }
+
+    private var shelf: String? {
+        let parts = [("分类",plan.label.category),("来源",plan.label.source)].filter { !$0.1.isEmpty }
+        return parts.isEmpty ? nil : parts.map { $0.0 + "：" + $0.1 }.joined(separator:"　")
     }
 
     private var pictureSummary: String {

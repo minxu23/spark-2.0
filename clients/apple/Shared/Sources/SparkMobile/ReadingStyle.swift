@@ -1,0 +1,93 @@
+import Foundation
+import Observation
+
+/// The four colour sets. Their names and values are those of the Mac.
+public enum Palette: String, Codable, Sendable, CaseIterable, Identifiable {
+    case cloud, pine, ocean, forest
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .cloud: "云卷天青"
+        case .pine: "松风白露"
+        case .ocean: "星河入海"
+        case .forest: "雨过山林"
+        }
+    }
+
+    public var isGreen: Bool { self == .pine || self == .forest }
+}
+
+/// How articles look on this device. The ranges and defaults are those of the Mac and the Web, which starts with the system type.
+public struct ReadingStyle: Codable, Sendable, Equatable {
+    public enum Sheet: String, Codable, Sendable, CaseIterable { case theme, cloud, white, warm, night }
+    public enum Level: String, Codable, Sendable, CaseIterable {
+        case small, normal, large
+
+        public var scale: Double { switch self { case .small: 0.85; case .normal: 1; case .large: 1.2 } }
+        public var gap: Double { switch self { case .small: 0.55; case .normal: 1; case .large: 1.55 } }
+    }
+
+    public static let systemFont = "system"
+    public static let sizes = 14.0...32.0
+    public static let lines = 1.35...2.5
+    public static let widths = 480.0...920.0
+    public static let margins = 12.0...48.0
+
+    public var body = Self.systemFont
+    public var heading = Self.systemFont
+    public var size = 19.0
+    public var line = 1.88
+    public var width = 666.0
+    public var margin = 21.0
+    public var headings = Level.normal
+    public var gaps = Level.normal
+    public var justified = false
+    /// Headings in the colour of the theme.
+    public var tinted = false
+    public var sheet = Sheet.theme
+
+    public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case body, heading, size, line, width, margin, headings, gaps, justified, tinted, sheet
+    }
+
+    /// A value that is missing or out of range falls back on its own.
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        func read<T: Decodable>(_ key: CodingKeys, _ value: T) -> T { (try? fields.decodeIfPresent(T.self, forKey: key)) ?? value }
+        func number(_ key: CodingKeys, _ range: ClosedRange<Double>, _ value: Double) -> Double {
+            min(range.upperBound, max(range.lowerBound, read(key, value)))
+        }
+        body = read(.body, body)
+        heading = read(.heading, heading)
+        size = number(.size, Self.sizes, size)
+        line = number(.line, Self.lines, line)
+        width = number(.width, Self.widths, width)
+        margin = number(.margin, Self.margins, margin)
+        headings = read(.headings, headings)
+        gaps = read(.gaps, gaps)
+        justified = read(.justified, justified)
+        tinted = read(.tinted, tinted)
+        sheet = read(.sheet, sheet)
+    }
+}
+
+/// Belongs to the device, not to an account.
+@MainActor @Observable public final class Appearance {
+    public var style: ReadingStyle { didSet { if style != oldValue { keep(style, "reading.style") } } }
+    public var palette: Palette { didSet { if palette != oldValue { defaults.set(palette.rawValue, forKey: "appearance.palette") } } }
+    @ObservationIgnored private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        style = defaults.data(forKey: "reading.style").flatMap { try? JSONDecoder().decode(ReadingStyle.self, from: $0) } ?? ReadingStyle()
+        palette = defaults.string(forKey: "appearance.palette").flatMap(Palette.init(rawValue:)) ?? .cloud
+    }
+
+    private func keep(_ style: ReadingStyle, _ key: String) {
+        if let data = try? JSONEncoder().encode(style) { defaults.set(data, forKey: key) }
+    }
+}

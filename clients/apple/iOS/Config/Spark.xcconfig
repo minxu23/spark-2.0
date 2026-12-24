@@ -5,6 +5,9 @@
 PRODUCT_BUNDLE_IDENTIFIER = com.minxu.spark2.beta
 PRODUCT_NAME = Spark
 CODE_SIGN_STYLE = Automatic
+// The app and its share extension keep collected items in this folder.
+SPARK_APP_GROUP = group.com.minxu.spark2.beta
+CODE_SIGN_ENTITLEMENTS = Config/Spark.entitlements
 MARKETING_VERSION = 2.0
 CURRENT_PROJECT_VERSION = 1
 

@@ -453,7 +453,7 @@ def _handoff_issue(db, user, data, now, workspace_id):
         args = dict(me=me, guest=user["role"] == "guest", now=now)
         item = reading.material(db, args, target, now=now)
         require(item["rev"] == source_rev, 409, "revision_conflict")
-        content = fingerprint(json.dumps([item["body"], item["summary"]], ensure_ascii=False))
+        content = reading.content_key(item["body"], item["summary"])
         saved = db.execute(
             "SELECT version FROM reading_state WHERE member=? AND kind=? AND resource=? AND content=?",
             (me, target["kind"], target["id"], content),

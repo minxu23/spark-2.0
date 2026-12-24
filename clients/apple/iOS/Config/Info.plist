@@ -24,6 +24,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>SparkAppGroup</key>
+	<string>$(SPARK_APP_GROUP)</string>
 	<key>NSCameraUsageDescription</key>
 	<string>用来扫描电脑上显示的配对二维码。</string>
 	<key>NSLocalNetworkUsageDescription</key>

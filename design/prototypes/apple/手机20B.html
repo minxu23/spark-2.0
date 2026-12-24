@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Spark 2.0 · 20B 手机、Duo 与 iPad 页面</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.55 -apple-system,"PingFang SC",sans-serif;color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased}
+body.dark{color-scheme:dark}
+h1,h2,h3,p{margin:0}
+svg{display:block;flex:none}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:left;cursor:pointer}
+button:focus-visible{outline:2px solid var(--signal);outline-offset:-2px}
+/* 目录 */
+.gallery{background:var(--side);padding:32px;min-height:100vh}
+.gallery h1{font-size:29px;font-weight:600}
+.gallery h2{font-size:18px;margin:36px 0 14px}
+.gallery>p{color:var(--mut);max-width:46em;margin-top:8px}
+.shelf{display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start}
+.shelf a{color:inherit;text-decoration:none;display:block}
+.shelf b{display:block;font-size:14px;margin-top:10px}
+.shelf small{display:block;color:var(--mut);font-size:13px;max-width:393px}
+.frame{border:1px solid var(--rule);border-radius:22px;overflow:hidden;background:var(--bg)}
+.frame iframe{border:0;display:block;transform-origin:0 0}
+/* 单个画面 */
+.app{height:100dvh;display:flex;flex-direction:column;overflow:hidden;position:relative;background:var(--bg)}
+.bar{height:50px;flex:none;display:flex;align-items:center;padding:0 9px;gap:2px;border-bottom:1px solid var(--rule)}
+.bar .t{flex:1;min-width:0;font-weight:600;font-size:16px;text-align:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.bar .place{flex:1;font-size:13px;color:var(--mut);padding-left:12px}
+.ic{width:44px;height:44px;display:grid;place-items:center;flex:none}
+.bar .word{min-height:44px;padding:0 12px;color:var(--t);font-weight:500}
+.bar .word.strong{font-weight:600}
+.scroll{flex:1;min-height:0;overflow:auto;padding:22px 21px 40px;scrollbar-width:none}
+.scroll::-webkit-scrollbar{display:none}
+.tabs{flex:none;display:flex;border-top:1px solid var(--rule);padding:5px 0 8px;background:var(--bg)}
+.tabs button{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;color:var(--mut);min-height:44px;justify-content:center}
+.tabs .on,.side .on{color:var(--t);font-weight:600}
+.head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:18px}
+.head h1{font-size:29px;font-weight:600;line-height:1.3}
+.meta{font-size:13px;color:var(--mut)}
+.sec{font-size:18px;font-weight:600;margin:28px 0 6px}
+.sec:first-child{margin-top:0}
+.rule{height:1px;background:var(--rule);margin:18px 0}
+.brief{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}
+.brief svg{color:var(--signal)}
+.brief i{flex:1;height:1px;background:var(--rule)}
+.row{display:flex;gap:12px;width:100%;padding:13px 0;border-bottom:1px solid var(--rule);min-height:44px;align-items:center}
+.row:last-child{border-bottom:0}
+.row>div{flex:1;min-width:0}
+.row h3{font-size:16px;font-weight:500;line-height:1.5}
+.row p{font-size:13px;color:var(--mut);line-height:1.6;margin-top:3px}
+.row .one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row time,.row .n{font-size:13px;color:var(--mut);flex:none;font-variant-numeric:tabular-nums}
+.row .ic{width:22px;height:22px;color:var(--mut)}
+.row.sel{background:var(--soft);border-radius:4px;position:relative;margin:0 -12px;padding:13px 12px;width:calc(100% + 24px)}
+.row.sel::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:2px;background:var(--signal)}
+.tag{width:40px;height:30px;border-radius:7px;background:var(--side);display:grid;place-items:center;font-size:12px;font-weight:500;color:var(--mut);flex:none}
+.tag.w{color:var(--gold)}
+.go{color:var(--mut);transform:scale(.75)}
+.line{height:4px;border-radius:4px;background:var(--rule);margin:12px 0 6px;overflow:hidden}
+.line i{display:block;height:100%;background:var(--signal)}
+.chips{display:flex;gap:20px;overflow:hidden;white-space:nowrap;margin:0 -21px 4px;padding:0 21px}
+.chips button{min-height:44px;color:var(--ink);position:relative}
+.chips .on{color:var(--t);font-weight:600}
+.chips .on::after{content:"";position:absolute;left:0;right:0;bottom:6px;height:2px;border-radius:2px;background:var(--signal)}
+.note{background:var(--soft);border-radius:8px;padding:12px 14px;font-size:14px;line-height:1.65}
+.note b{display:block;font-size:15px;font-weight:600;margin-bottom:2px}
+.note button{color:var(--t);font-weight:500;min-height:44px;margin-right:20px}
+.app .warm{color:var(--gold)}
+.pri{display:block;width:100%;min-height:50px;border-radius:8px;background:var(--control);color:var(--onControl);font-weight:600;font-size:16px;text-align:center}
+.sub{display:block;width:100%;min-height:44px;text-align:center;color:var(--t);font-weight:500}
+.group{background:var(--soft);border-radius:10px;padding:0 14px;margin:8px 0 6px}
+.field{background:var(--soft);border-radius:8px;padding:11px 14px;color:var(--mut);display:flex;gap:10px;align-items:center;min-height:44px}
+.paper h1{font:600 27px/1.42 "Songti SC",STSong,"Noto Serif SC",serif;margin-bottom:8px}
+.paper p{font:19px/1.88 "Songti SC",STSong,"Noto Serif SC",serif;margin:0 0 1em}
+.paper p.meta{font:13px/1.6 -apple-system,"PingFang SC",sans-serif;margin:0 0 6px}
+.paper h1+p.meta{margin-bottom:18px}
+.paper{max-width:666px;margin:0 auto}
+mark{background:linear-gradient(transparent 38%,var(--mark) 38%);color:inherit}
+.dim{position:absolute;inset:0;background:#1115}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--bg);border-radius:20px 20px 0 0;padding:8px 21px 28px;max-height:88%;overflow:hidden}
+.grab{width:38px;height:5px;border-radius:5px;background:var(--rule);margin:0 auto 6px}
+.shead{display:flex;align-items:center;min-height:44px;justify-content:space-between;margin:0 -4px 8px}
+.shead b{font-size:16px;font-weight:600}
+.shead button{color:var(--t);min-width:44px;min-height:44px}
+.quote{border-left:2px solid var(--gold);padding-left:12px;font:16px/1.75 "Songti SC",STSong,"Noto Serif SC",serif}
+.seg{display:flex;background:var(--side);border-radius:9px;padding:2px;margin:0 auto}
+.seg span{padding:5px 16px;border-radius:7px;font-size:14px}
+.seg .on{background:var(--soft);color:var(--t);font-weight:600}
+.tick{width:22px;height:22px;border-radius:50%;border:1.5px solid var(--rule);display:grid;place-items:center;flex:none}
+.tick.on{background:var(--control);border-color:var(--control);color:var(--onControl)}
+/* Duo 与宽屏。纵向控件在右侧，与外置相机同侧。 */
+.wide{flex-direction:row}
+.main{flex:1;min-width:0;display:flex;min-height:0}
+.pane{min-width:0;display:flex;flex-direction:column;min-height:0}
+.pane .scroll{padding-top:14px}
+.pane+.pane{border-left:1px solid var(--rule)}
+.side{width:66px;flex:none;border-left:1px solid var(--rule);display:flex;flex-direction:column;align-items:center;padding:14px 0 12px;gap:2px}
+.side .cam{width:22px;height:22px;border-radius:50%;background:#111;margin-bottom:8px;flex:none}
+.side .cam.off{visibility:hidden}
+.side time{font-size:12px;font-weight:600;margin-bottom:10px}
+.side .ic{height:42px}
+.side i{flex:1}
+.side .tab{display:flex;flex-direction:column;align-items:center;gap:1px;font-size:11px;color:var(--mut);min-height:46px;width:60px;justify-content:center}
+.side .tab.on{color:var(--t)}
+.phead{display:flex;align-items:center;justify-content:space-between;padding:8px 10px 0 21px;min-height:52px;flex:none}
+.phead h1{font-size:22px;font-weight:600}
+.fold{position:absolute;top:0;bottom:0;left:50%;width:34px;margin-left:-17px;background:linear-gradient(90deg,transparent,#0002 45%,#0002 55%,transparent);pointer-events:none}
+.rail{width:200px;background:var(--side);border-right:1px solid var(--rule);padding:18px 12px;flex:none}
+.rail button{display:flex;gap:12px;align-items:center;width:100%;min-height:44px;padding:0 12px;border-radius:8px}
+.rail .on{background:var(--soft);font-weight:600}
+.rail .on svg{color:var(--signal)}
+.logo{display:flex;gap:9px;align-items:center;font:700 23px Georgia,serif;letter-spacing:-.6px;padding:4px 12px 18px}
+.logo svg{color:var(--signal)}
+</style>
+<body>
+<script src="../../system/spark.js"></script>
+<script>
+const params=new URLSearchParams(location.search)
+const icon=(name,size=22)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" ${name==='spark'?'fill="currentColor"':'fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"'}><path d="${SparkDesign.paths[name]}"/></svg>`
+const tool=(name,label=name)=>`<button class="ic" aria-label="${label}">${icon(name)}</button>`
+const names=['今天','书架','复盘','我的']
+const tabs=on=>`<nav class="tabs" aria-label="主导航">${names.map(n=>`<button class="${n===on?'on':''}" ${n===on?'aria-current="page"':''}>${icon(n,20)}${n}</button>`).join('')}</nav>`
+const header=(place='Spark Team')=>`<header class="bar"><span class="place">${place}</span>${tool('搜索')}${tool('收录')}</header>`
+const titled=(title,left=tool('返回'),right='<span class="ic"></span>')=>`<header class="bar">${left}<b class="t">${title}</b>${right}</header>`
+const word=(text,strong)=>`<button class="word ${strong?'strong':''}">${text}</button>`
+const row=(tag,title,info,time='',cls='')=>`<button class="row ${cls}">${tag?`<span class="tag ${/播客|会议/.test(tag)?'w':''}">${tag}</span>`:''}<div><h3>${title}</h3>${info?`<p class="one">${info}</p>`:''}</div>${time?`<time>${time}</time>`:''}</button>`
+const link=(name,title,n='')=>`<button class="row">${name?`<span class="ic">${icon(name,20)}</span>`:''}<div><h3>${title}</h3></div>${n!==''?`<span class="n">${n}</span>`:''}<span class="go">${icon('展开')}</span></button>`
+const app=html=>`<div class="app">${html}</div>`
+const page=(html)=>`<main class="scroll">${html}</main>`
+const sheet=html=>`<div class="dim"></div><section class="sheet" role="dialog"><div class="grab"></div>${html}</section>`
+const shead=(left,title,right='')=>`<div class="shead"><button>${left}</button><b>${title}</b><button>${right}</button></div>`
+
+const latest=[['信息','模型开始规划自己的推理过程','如何在有限的计算预算里，把更多时间分给难题','09:42'],['会议','从机柜到电网，重新计算 AI 的成本','供电时间应列入机房的建设计划','08:36'],['论文','小模型如何从老师的错误中学习','学生模型可以看到推理在哪一步走偏','07:50'],['播客','和一位灯塔看守人聊独处','四十年只守一座灯塔，他怎样安排一天','07:15']]
+const list=(sel=-1)=>latest.map((x,i)=>row(...x,i===sel?'sel':'')).join('')
+const briefing=`<div class="brief">${icon('今天',18)}今日简报<i></i><span class="meta">未读 8 篇，选出 3 篇</span></div>
+ ${row('','从机柜到电网，重新计算 AI 的成本','会议 · OCP Global Summit')}${row('','小模型如何从老师的错误中学习','论文 · arXiv')}${row('','和一位灯塔看守人聊独处','播客 · 远方来信')}`
+const resume=`<h2 class="sec">继续阅读</h2><p class="meta">整理稿 · Mac 上读到这里，10 分钟前</p><h3 style="font-size:17px;margin-top:4px">成本之外，算力还缺什么</h3><div class="line"><i style="width:63%"></i></div><p class="meta">已读 63%　·　接着读</p>`
+const today=`<div class="head"><h1>今天</h1><span class="meta">12 月 23 日　星期三</span></div>`
+const chips=(items,on)=>`<div class="chips">${items.map(x=>`<button class="${x===on?'on':''}">${x}</button>`).join('')}</div>`
+const article=`<article class="paper"><p class="meta">会议 · OCP Global Summit</p><h1>从机柜到电网，重新计算 AI 的成本</h1><p class="meta">12 月 23 日 · 约 9 分钟</p><p>设备到货只是第一步。机房要等电网提供足够的电力，才能真正投产。</p><p><mark>把供电时间列入建设计划，比压低单台设备的价格更能缩短等待。</mark>几位演讲者都提到，排队接入电网的时间已经超过了设备的交付周期。</p><p>单次推理更省电，总用电量仍可能上升。评估扩建需求时，还要看请求量怎样变化。</p><p>另一种办法是先把训练任务移到夜间。这样不需要新的变电站，但会拉长每次训练的时间。</p></article>`
+const noteBody=`<div class="quote">把供电时间列入建设计划，比压低单台设备的价格更能缩短等待。</div><div class="field" style="margin:14px 0;align-items:flex-start;color:var(--ink);min-height:92px">和上周那篇对照：他们说的交付周期是 14 个月，这里是 20 个月。</div><p class="meta">仅自己可见，不会随文章共享。</p>`
+
+const screens={
+ 今天:['iPhone','简报由服务按来源轮流挑出未读资料，不调用模型。没有未读时收起整段。',()=>app(header()+page(today+briefing+resume+`<h2 class="sec">最新更新</h2>`+chips(['全部','信息','会议','论文','播客','剪藏'],'全部')+list())+tabs('今天'))],
+ 书架:['iPhone','分类只列有内容的，数字来自服务。「未分类」不按标题猜。',()=>app(header()+page(`<div class="head"><h1>书架</h1><span class="meta">全部 312 篇</span></div>`+`<h2 class="sec">分类</h2>`+[['播客',86],['会议',41],['信息',97],['论文',28],['剪藏',45],['随手记',9],['未分类',6]].map(([a,b])=>link('',a,b)).join('')+`<h2 class="sec">收藏</h2>`+link('星标','星标',18)+link('稍后再读','稍后再读',7)+link('我的笔记','我的笔记',23)+link('报告','报告',4))+tabs('书架'))],
+ 筛选:['iPhone','筛选可以叠加，返回后保留条件和位置。',()=>app(titled('信息',tool('返回'),tool('设置','筛选'))+page(`<div class="field">${icon('搜索',18)}在「信息」里搜索标题和正文</div>`+chips(['全部','未读','我的','共享给我'],'未读')+`<p class="meta" style="margin:2px 0 4px">来源：全部来源　·　未读 34 篇</p>`+[['模型开始规划自己的推理过程','机器之心 · 如何在有限的计算预算里分配时间','09:42'],['一座城市怎样决定拆掉高架桥','城市笔记 · 二十年的争论在一个冬天结束','昨天'],['为什么种子库要建在永久冻土里','城市笔记 · 断电两百年也不会解冻','昨天'],['手写字体回来了','字体周刊 · 三家设计工作室的不同做法','12 月 20 日'],['潮汐发电的第二次机会','能源通讯 · 新的涡轮不再害怕泥沙','12 月 19 日']].map(x=>row('',...x)).join('')))],
+ 笔记:['iPhone','AI 提问开放前，面板里只有笔记，没有助手入口。20B 的笔记只存本机，画面上写明。',()=>app(titled('',tool('返回'),tool('星标')+tool('主题','阅读版式')+tool('我的笔记'))+page(article)+sheet(shead('取消','批注','保存')+noteBody+`<p class="meta" style="margin-top:4px">现在只存在这台 iPhone 上。</p>`))],
+ 复盘:['iPhone','AI 提问开放前不显示输入框和四类分析。先选材，再摘录。',()=>app(header()+page(`<div class="head"><h1>复盘</h1></div><div class="note"><b>已选 3 篇</b>从划线和批注汇总摘录，每条都能回到原段。<br><button>查看摘录</button><button>继续选材</button></div><h2 class="sec">继续讨论</h2>`+row('','成本拆解','3 篇资料 · 草稿未发送','昨天')+row('','独处和孤独的区别','2 篇资料','12 月 20 日')+`<h2 class="sec">最近的报告</h2>`+row('报告','本周复盘 2026-12-20','这周的笔记里，有一个反复出现的问题','12 月 20 日')+row('报告','关于能源的五篇','把原先的判断与最近的两篇放在一起','12 月 8 日'))+tabs('复盘'))],
+ 我的:['iPhone','按权限显示。清缓存、断开、撤销设备分开放。',()=>app(header()+page(`<div class="head"><h1>我的</h1></div><div class="group">`+row('','Spark Team','成员 · 授权到 2027 年 1 月 22 日')+link('','切换空间')+`</div><div class="group">`+link('任务','任务中心','2 项进行中')+link('发出','待提交','3')+link('本机文件夹','导入 1.0 副本')+`</div><div class="group">`+link('主题','阅读与外观')+link('设置','隐私与存储')+`</div>`)+tabs('我的'))],
+ 收录:['iPhone','系统分享菜单里的 Spark。扩展只存到本机，不联网，也不上传。',()=>app(`<div style="flex:1;background:var(--side)"></div>`+sheet(shead('取消','收录到 Spark','存下')+`<div class="group">`+row('','一座城市怎样决定拆掉高架桥','网页 · citynotes.example')+`</div><h2 class="sec" style="font-size:15px">想放到哪里</h2><div class="group">`+[['Spark Team','打开 Spark 后确认提交',1],['只存在这台 iPhone','不上传']].map(([a,b,c])=>`<button class="row"><div><h3>${a}</h3><p>${b}</p></div><span class="tick ${c?'on':''}"></span></button>`).join('')+`</div><div class="field" style="margin:12px 0">添加一句备注（可选）</div><p class="meta">现在只存在本机。下次打开 Spark 时，核对内容和目标后再提交。</p>`))],
+ 待提交:['iPhone','每项只显示一个状态。中断后先查回执，不会重复提交。',()=>app(titled('待提交')+page(`<p class="meta" style="margin-bottom:8px">这些内容还没有发出。提交前会再给你看一遍。</p>`+[['一座城市怎样决定拆掉高架桥','网页 · 已存本机','核对'],['关于潮汐的随手记','文字 · 已存本机','核对'],['灯塔看守人访谈','节目 · 结果不明，正在核对回执','']].map(([a,b,c])=>`<div class="row"><div><h3>${a}</h3><p class="${/不明/.test(b)?'warm':''}">${b}</p></div>${c?`<button style="color:var(--t);font-weight:500;min-height:44px">${c}</button>`:''}</div>`).join('')+`<h2 class="sec">已提交</h2>`+row('','种子库纪录片','节目 · 09:12 提交到 Spark Team')))],
+ 任务中心:['iPhone','只显示服务允许的操作。点开看执行位置、等待原因和成果。',()=>app(titled('任务中心')+page(chips(['全部','进行中','失败','已完成'],'全部')+`<div class="row"><div><h3>灯塔看守人访谈</h3><p>正在整理小结 · 在 Spark Team 上运行</p></div><button class="meta" style="min-height:44px;min-width:44px;text-align:right">取消</button></div><div class="row"><div><h3>潮汐发电的第二次机会</h3><p>排队中 · 等 Spark Team 处理</p></div><button class="meta" style="min-height:44px;min-width:44px;text-align:right">暂停</button></div><div class="row"><div><h3>高架桥拆除纪实</h3><p class="warm">没有找到字幕。可以在 Mac 上用本机转写。</p></div><button style="color:var(--t);min-height:44px">重试</button></div>`+row('播客','种子库纪录片','已完成 · 小结和整理稿','09:12')+`<p class="meta" style="margin-top:18px">24 小时内还能提交 96 次。重试也算一次。</p>`))],
+ 导入旧库:['iPhone','只读检查后给出数量，确认前不写入。对不上的条目单列，不丢。',()=>app(titled('导入 1.0 副本')+page(`<p style="margin-bottom:14px">已检查「Spark 副本」。原文件不会改动，也不会上传。</p><div class="group">`+[['可以导入','1,284 篇'],['其中有笔记或划线','212 篇'],['待核对','9 篇'],['不会导入','37 项']].map(([a,b])=>`<div class="row"><div><h3>${a}</h3></div><span class="n">${b}</span></div>`).join('')+`</div><h2 class="sec">待核对</h2>`+link('','划线找不到原句',6)+link('','手机和电脑上改得不一样',3)+`<h2 class="sec">不会导入</h2>`+link('','保险箱里的内容',21)+link('','文件损坏或缺附件',16)+`<div style="height:18px"></div><button class="pri">导入 1,284 篇</button><button class="sub">先不导入</button>`))],
+ 断网:['iPhone · 状态','断网时他人共享的资料不能打开，本机资料和草稿照常。',()=>app(header('Spark Team · 未连接')+page(`<div class="note"><b>连不上 Spark Team</b>本机的资料和草稿都在，可以继续读。连上后会重新核对权限再显示团队资料。<br><button>重新连接</button><button>看本机资料</button></div><div style="height:22px"></div>`+today+`<h2 class="sec">本机资料</h2>`+row('随手记','关于潮汐的随手记','退潮后露出的石阶有七级','昨天')+row('剪藏','手写字体回来了','三家设计工作室的不同做法','12 月 20 日'))+tabs('今天'))],
+ 冲突:['iPhone · 状态','20C 同步笔记后才会出现。两份都保留，由人选择。不自动合并，也不按时间覆盖。',()=>app(titled('两份不同的批注',word('稍后'),'<span class="ic"></span>')+page(`<div class="quote">把供电时间列入建设计划，比压低单台设备的价格更能缩短等待。</div><h2 class="sec">这台 iPhone</h2><p class="meta">今天 10:21 · 还没有提交</p><div class="note" style="margin-top:8px">和上周那篇对照：他们说的交付周期是 14 个月，这里是 20 个月。</div><h2 class="sec">Spark Team 上</h2><p class="meta">今天 10:05 · 来自 Mac</p><div class="note" style="margin-top:8px">查一下 20 个月的出处。</div><div style="height:24px"></div><button class="pri">两份都留下</button><button class="sub">只留 iPhone 上的</button><button class="sub">只留 Spark Team 上的</button>`))],
+ 无权限:['iPhone · 状态','确认失权后立即清掉正文、附件和搜索记录。自己写的内容另存，可以复制或删除。',()=>app(titled('')+page(`<div style="padding-top:90px"><h1 style="font-size:22px;font-weight:600;margin-bottom:10px">这篇已经不能看了</h1><p style="color:var(--mut)">对方取消了共享，或资料已被移走。正文已从这台 iPhone 清除。</p><div class="note" style="margin:22px 0"><b>你写的 2 条批注还在</b>其中引用的原文已去掉。<br><button>查看并复制</button><button class="warm">删除</button></div><button class="pri">回到书架</button></div>`))],
+ 授权到期:['iPhone · 状态','到期不等于撤权。20C 区分两种情况后，才能保留离线资料。',()=>app(header('Spark Team · 需要重新配对')+page(`<div style="padding-top:70px"><h1 style="font-size:22px;font-weight:600;margin-bottom:10px">这台 iPhone 的授权到期了</h1><p style="color:var(--mut);margin-bottom:22px">每次配对有效 30 天。在电脑上生成新的二维码，扫一下就能接着用。</p><div class="note" style="margin-bottom:22px"><b>3 条内容还没有提交</b>它们留在本机，重新配对并确认是同一个人后才能提交。</div><button class="pri">扫码重新配对</button><button class="sub">看本机资料</button></div>`)+tabs('今天'))],
+}
+const side=(on,tools,cam=true)=>`<aside class="side" aria-label="控件"><span class="cam ${cam?'':'off'}"></span><time>9:41</time>${tools}<i></i>${names.map(n=>`<button class="tab ${n===on?'on':''}">${icon(n,19)}${n}</button>`).join('')}</aside>`
+const readTools=tool('星标')+tool('主题','阅读版式')+tool('我的笔记')
+const phead=(title,tools='')=>`<div class="phead"><h1>${title}</h1><span style="display:flex">${tools}</span></div>`
+const pane=(size,html)=>`<section class="pane" style="flex:${size}">${html}</section>`
+Object.assign(screens,{
+ 'Duo外屏-今天':['Duo 外屏 466 × 678','控件交给系统放到右侧，省出高度。内容与 iPhone 相同。',()=>`<div class="app wide"><div class="main">${pane(1,phead('今天')+page(briefing+resume))}</div>${side('今天',tool('搜索')+tool('收录'))}</div>`],
+ 'Duo外屏-阅读':['Duo 外屏 466 × 678','阅读时收起标签栏，留下返回、星标、版式和笔记。',()=>`<div class="app wide"><div class="main">${pane(1,page(article))}</div><aside class="side"><span class="cam"></span><time>9:41</time>${tool('返回')}<i style="flex:0;height:14px"></i>${readTools}<i></i></aside></div>`],
+ 'Duo内屏-书架':['Duo 内屏 951 × 669','展开后多一层：左列表，右正文。列表的搜索和筛选留在左栏上方。',()=>`<div class="app wide"><div class="main">${pane('0 0 340px',phead('书架',tool('搜索')+tool('设置','筛选'))+page(chips(['全部','信息','会议','论文'],'全部')+list(1)))}${pane(1,page(article))}</div>${side('书架',readTools,false)}</div>`],
+ 'Duo内屏-笔记':['Duo 内屏 951 × 669','打开笔记时替换列表，正文不跳段。合上后变成底部面板，输入保留。',()=>`<div class="app wide"><div class="main">${pane(1,page(article))}${pane('0 0 330px',phead('批注',`<button class="word" style="color:var(--t);min-height:44px;padding:0 10px">保存</button>`)+page(noteBody))}</div>${side('书架',readTools,false)}</div>`],
+ 'Duo半折':['Duo 内屏半折','两栏变成等宽，让开折叠区。只调宽度，不换布局。',()=>`<div class="app wide"><div class="main">${pane('0 0 475px',phead('书架',tool('搜索')+tool('设置','筛选'))+`<main class="scroll" style="padding-right:38px">${chips(['全部','信息','会议','论文'],'全部')+list(1)}</main>`)}${pane(1,`<main class="scroll" style="padding-left:38px">${article}</main>`)}</div>${side('书架',readTools,false)}<div class="fold"></div></div>`],
+ 'Duo内屏竖放':['Duo 内屏 669 × 951','竖放时高度够用，系统恢复上下横栏。放不下两栏时只显示正文。',()=>app(titled('',tool('返回'),readTools)+page(article))],
+ 'iPad-笔记':['iPad 1194 × 834','横屏正文与笔记并排，侧栏可收起。窄窗或分屏时先收侧栏，再把笔记改为面板。',()=>`<div class="app wide"><nav class="rail"><div class="logo">${icon('spark',26)}Spark</div>${names.map(n=>`<button class="${n==='书架'?'on':''}">${icon(n,19)}${n}</button>`).join('')}</nav><div class="pane" style="flex:1">${titled('',tool('侧栏')+tool('返回'),readTools)}<div class="main">${pane(1,page(article))}${pane('0 0 330px',phead('批注',`<button style="color:var(--t);min-height:44px;padding:0 10px">保存</button>`)+page(noteBody))}</div></div></div>`],
+})
+const sizes=label=>/466/.test(label)?[466,678]:/669 × 951/.test(label)?[669,951]:/Duo/.test(label)?[951,669]:/iPad/.test(label)?[1194,834]:[393,852]
+document.body.classList.toggle('dark',params.has('dark'))
+const chosen=params.get('s')
+if(chosen&&screens[chosen]){
+ document.title='Spark · '+chosen
+ document.body.insertAdjacentHTML('afterbegin',screens[chosen][2]())
+}else{
+ const groups=[['iPhone 页面',x=>x==='iPhone'],['异常状态',x=>/状态/.test(x)],['iPhone Duo',x=>/Duo/.test(x)],['iPad',x=>/iPad/.test(x)]]
+ document.body.insertAdjacentHTML('afterbegin',`<div class="gallery"><h1>20B 手机、Duo 与 iPad 页面</h1><p>点开看原尺寸，地址后加 &amp;dark 看深色。内容均为虚构示例。控件的最终位置以系统组件为准，图中 Duo 的右侧控件只示意顺序。</p>${groups.map(([title,test])=>`<h2>${title}</h2><div class="shelf">${Object.entries(screens).filter(([,s])=>test(s[0])).map(([name,[label,text]])=>{const [w,h]=sizes(label),z=w>700?.62:.72;return `<a href="?s=${encodeURIComponent(name)}"><div class="frame" style="width:${w*z}px;height:${h*z}px"><iframe title="${name}" tabindex="-1" src="?s=${encodeURIComponent(name)}${params.has('dark')?'&dark':''}" style="width:${w}px;height:${h}px;transform:scale(${z});pointer-events:none"></iframe></div><b>${name}</b><small style="max-width:${w*z}px">${label}。${text}</small></a>`}).join('')}</div>`).join('')}</div>`)
+}
+</script>
+</body>
+</html>
