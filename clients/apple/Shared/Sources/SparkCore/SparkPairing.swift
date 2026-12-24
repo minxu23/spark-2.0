@@ -133,4 +133,5 @@ public struct DocumentContent: Decodable, Sendable, Equatable {
     public let archived: Bool
     public let owner: String
     public let attachments: [DocumentAttachment]?
+    public let shared: Bool?
 }

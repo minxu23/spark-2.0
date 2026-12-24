@@ -9,6 +9,7 @@ struct ShelfView: View {
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var columns = NavigationSplitViewVisibility.doubleColumn
+    @State private var trashing = false
 
     var body: some View {
         @Bindable var place = place
@@ -80,12 +81,24 @@ struct ShelfView: View {
                     SectionTitle("收藏")
                 }
             }
+            if connection.canWrite {
+                // Not a part of the shelf, so it opens over it.
+                Button { trashing = true } label: {
+                    HStack {
+                        Text("废纸篓").font(.rowTitle).foregroundStyle(Color.tone(.ink))
+                        Spacer()
+                    }
+                    .frame(minHeight: 44).contentShape(.rect)
+                }
+                .buttonStyle(.plain).plainRow()
+            }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Color.tone(.paper).ignoresSafeArea())
         .overlay { if connection.facets.loading, connection.facets.value == nil { ProgressView("正在读取…") } }
         .refreshable { await connection.facets.load() }
+        .sheet(isPresented: $trashing) { TrashView(connection: connection) }
         .navigationTitle("书架")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { Button("搜索", image: .search, action: place.searchAll) }

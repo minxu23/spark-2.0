@@ -132,6 +132,7 @@ public actor ReadingClient {
         case personal = "personal_get"
         case earlier = "reading_earlier"
         case report = "report_get"
+        case pull
         case status = "pair_status"
         case leave = "pair_leave"
     }
@@ -347,6 +348,29 @@ public actor ReadingClient {
             all = all.followed(by: more)
         }
         return all
+    }
+
+    /// The article as it is stored, for changing it. `reader` may write some characters in another way.
+    public func content(_ id: String) async throws -> DocumentContent {
+        let content: DocumentContent = try await call(.read, ["id": id])
+        guard content.id == id, content.body != nil else { throw ReadingProblem.unreadable }
+        return content
+    }
+
+    private struct Pulled: Decodable, Sendable {
+        let items: [DocumentContent]
+        let next: String?
+    }
+
+    /// Everything of this person that lies in the trash. The service only lists it together with the rest, without the texts.
+    public func archived(by member: String) async throws -> [DocumentContent] {
+        var found = [DocumentContent](), after = ""
+        while true {
+            let page: Pulled = try await call(.pull, ["after": after])
+            found += page.items.filter { $0.archived && $0.owner == member }
+            guard let next = page.next, next > after else { return found }
+            after = next
+        }
     }
 
     /// Attachments whose content matches the digest the service names. Others are left out and counted.

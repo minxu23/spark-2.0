@@ -1,0 +1,308 @@
+import Foundation
+import Observation
+import SparkCore
+
+/// Changes one of the person's own articles. Nothing reaches the service before the person saves,
+/// and a version that came in between is never replaced without asking.
+@MainActor @Observable public final class DocumentEditor: Identifiable {
+    public let id: String
+    public var title = "" { didSet { if title != oldValue { touched() } } }
+    public var body = "" { didSet { if body != oldValue { touched() } } }
+    public private(set) var loading = false
+    public private(set) var ready = false
+    public private(set) var saving = false
+    public private(set) var problem: String?
+    /// Another device saved this since it was opened here.
+    public private(set) var conflict: DocumentContent?
+    /// The request went out, but no answer came.
+    public private(set) var uncertain = false
+    /// Saved. Holds the article to show, which is a new one after `saveCopy`.
+    public private(set) var saved: ShelfItem.Key?
+
+    @ObservationIgnored private weak var connection: Connection?
+    @ObservationIgnored private var content: DocumentContent?
+    @ObservationIgnored private var base = 0
+    @ObservationIgnored private var sent: Draft.Attempt?
+    @ObservationIgnored private var copy: (id: String, text: Draft.Text)?
+    @ObservationIgnored private var keeping: Task<Void, Never>?
+    @ObservationIgnored private var filling = false
+
+    init(id: String, connection: Connection) { (self.id, self.connection) = (id, connection) }
+
+    private var text: Draft.Text { .init(title: title, body: body) }
+    private var original: Draft.Text? { content.map { .init(title: $0.title, body: $0.body ?? "") } }
+    public var isChanged: Bool { ready && text != original }
+    public var draftProblem: String? { connection?.drafts.problem }
+
+    /// What saving does to the sharing. The stored revision knows best.
+    public var plan: SharedEditAction {
+        guard let connection, let content else { return .readOnly }
+        return SharedEditPolicy.plan(owner: content.owner, member: connection.info.member, shared: content.shared, paired: connection.info.paired, service: connection.service)
+    }
+
+    public func open() async {
+        guard let connection, !connection.ended, !ready, !loading else { return }
+        (loading, problem) = (true, nil)
+        defer { loading = false }
+        do {
+            let now = try await connection.client.content(id)
+            guard !connection.ended else { return }
+            guard now.owner == connection.info.member, !now.archived, connection.canWrite else { return problem = "这篇现在不能在这里修改。" }
+            let draft = connection.drafts.draft(id)
+            fill(draft?.text ?? .init(title: now.title, body: now.body ?? ""))
+            (base, sent) = (draft?.base ?? now.rev, draft?.sent)
+            compare(with: now)
+            ready = true
+        } catch {
+            problem = MobileSession.message(error)
+            await connection.session?.check(error, from: connection)
+        }
+    }
+
+    private func fill(_ text: Draft.Text) {
+        filling = true
+        (title, body) = (text.title, text.body)
+        filling = false
+    }
+
+    /// Learns from the stored version whether an attempt without an answer arrived.
+    private func compare(with now: DocumentContent) {
+        let stored = Draft.Text(title: now.title, body: now.body ?? ""), before = original
+        content = now
+        // The article may only have been shared since. Its words are what counts.
+        if sent?.text == stored || before == stored { base = now.rev }
+        if stored == text {
+            base = now.rev
+            connection?.drafts.remove(id)
+        }
+        (sent, uncertain) = (nil, false)
+        conflict = base == now.rev ? nil : now
+    }
+
+    private func touched() {
+        guard !filling, ready else { return }
+        keeping?.cancel()
+        keeping = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+            self?.keep()
+        }
+    }
+
+    /// Keeps what is not saved yet, also when the app is put away.
+    public func keep() {
+        keeping?.cancel()
+        guard ready, saved == nil, let connection, !connection.ended else { return }
+        if isChanged || sent != nil {
+            let draft = Draft(id: id, base: base, text: text, sent: sent, updated: Date())
+            if let old = connection.drafts.draft(id), (old.text, old.base, old.sent) == (draft.text, base, sent), connection.drafts.problem == nil { return }
+            connection.drafts.keep(draft)
+        } else {
+            connection.drafts.remove(id)
+        }
+    }
+
+    public func discard() {
+        keeping?.cancel()
+        connection?.drafts.remove(id)
+        ready = false
+    }
+
+    private static let sharingChanged = "这篇的共享范围刚刚变过，还没有保存。请再点一次「保存」。"
+
+    private var fault: String? {
+        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "请先写标题。" }
+        if body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "正文不能为空。不要这篇的话，可以移到废纸篓。" }
+        if title.unicodeScalars.count > 500 { return "标题不能超过 500 字。" }
+        if body.unicodeScalars.count > 8_000_000 { return "正文太长，服务存不下。" }
+        return nil
+    }
+
+    /// The person has seen what this does to the sharing.
+    public func save() async {
+        guard let connection, connection.canWrite, ready, !saving, conflict == nil else { return }
+        problem = fault
+        guard problem == nil else { return }
+        saving = true
+        defer { saving = false }
+        let text = text
+        do {
+            if let sent, sent.text != text {
+                // The earlier words may have arrived. Only the stored version tells.
+                let now = try await connection.client.content(id), known = plan
+                guard !connection.ended else { return }
+                compare(with: now)
+                guard conflict == nil else { return keep() }
+                guard plan == known else { return problem = Self.sharingChanged }
+            }
+            let attempt = sent ?? Draft.Attempt(request: "phone-edit-" + UUID().uuidString.lowercased(), base: base, text: text)
+            // Written down first. If the app ends now, the next look at the stored version tells what happened.
+            sent = attempt
+            keep()
+            let rev = try await connection.writer.save(id: id, base: attempt.base, request: attempt.request, title: text.title, body: text.body)
+            await finish(.init(kind: .doc, id: id), title: text.title, rev: rev, connection)
+        } catch {
+            await failed(error, connection)
+        }
+    }
+
+    /// Leaves the article and its sharing alone, and stores these words as a private article of their own.
+    public func saveCopy() async {
+        guard let connection, connection.canWrite, ready, !saving, let content else { return }
+        problem = fault
+        guard problem == nil else { return }
+        saving = true
+        defer { saving = false }
+        keep()
+        let text = Draft.Text(title: String(String.UnicodeScalarView(title.unicodeScalars.prefix(490))) + "（副本）", body: body)
+        // The same words again are the same article, also after a lost reply.
+        let new = copy.flatMap { $0.text == text ? $0.id : nil } ?? UUID().uuidString.lowercased()
+        copy = (new, text)
+        let item = connection.listed(ShelfItem(kind: .doc, id: id, title: content.title, rev: content.rev, updated: 0))
+        do {
+            var files = [WritingClient.Attachment]()
+            for file in content.attachments ?? [] {
+                guard let data = Data(base64Encoded: file.data), SparkTransport.fingerprint(data) == file.sha256 else {
+                    return problem = "附件「\(file.name)」已损坏，没有另存。"
+                }
+                files.append(.init(name: file.name, data: data))
+            }
+            let label = connection.info.library?.labels == true ? item.category.map { ($0, item.source ?? "") } : nil
+            try await connection.writer.create(id: new, request: "phone-copy-" + new, title: text.title, body: text.body,
+                                               label: label.map { (category: $0.0, source: $0.1) }, attachments: files)
+            await finish(.init(kind: .doc, id: new), title: text.title, rev: 1, connection)
+        } catch ReadingProblem.lost {
+            problem = "没有收到答复，副本可能已经存好。再点一次「另存为副本」核对，不会重复。"
+        } catch {
+            problem = "没有另存。" + MobileSession.message(error)
+            await connection.session?.check(error, from: connection)
+        }
+    }
+
+    /// Goes on from the stored version with the words of this phone.
+    public func keepMine() {
+        guard let conflict else { return }
+        (base, self.conflict, sent) = (conflict.rev, nil, nil)
+        keep()
+    }
+
+    public func takeTheirs() {
+        guard let conflict else { return }
+        fill(.init(title: conflict.title, body: conflict.body ?? ""))
+        (base, self.conflict, sent) = (conflict.rev, nil, nil)
+        connection?.drafts.remove(id)
+    }
+
+    private func finish(_ key: ShelfItem.Key, title: String, rev: Int, _ connection: Connection) async {
+        keeping?.cancel()
+        guard !connection.ended else { return }
+        saved = key
+        connection.drafts.remove(id)
+        await connection.changed(key, title: title, rev: rev)
+    }
+
+    private func failed(_ error: Error, _ connection: Connection) async {
+        switch error as? ReadingProblem {
+        case .lost:
+            uncertain = true
+            problem = "没有收到答复，可能已经保存成功。再点一次「保存」核对，不会重复保存。"
+        case .refused(409, _):
+            // Nothing was stored by this attempt.
+            sent = nil
+            do {
+                let now = try await connection.client.content(id)
+                guard !connection.ended else { return }
+                compare(with: now)
+                // The words are there already.
+                if text == original { return await finish(.init(kind: .doc, id: id), title: title, rev: now.rev, connection) }
+                problem = now.archived ? "这篇已被移到废纸篓。请先恢复，或另存为副本。" : conflict == nil ? Self.sharingChanged : nil
+            } catch {
+                problem = "没有保存，另一台设备刚改过这篇。" + MobileSession.message(error)
+            }
+        case .unreachable where !uncertain:
+            sent = nil
+            problem = "连不上服务，没有保存。修改已留在这台设备上。"
+        case .refused(413, _):
+            sent = nil
+            problem = "超过服务允许的大小，没有保存。修改已留在这台设备上。"
+        case .refused(400..<500, _):
+            sent = nil
+            problem = "没有保存。" + MobileSession.message(error) + "修改已留在这台设备上。"
+        default: problem = "不能确定有没有保存。" + MobileSession.message(error) + "修改已留在这台设备上。"
+        }
+        keep()
+        await connection.session?.check(error, from: connection)
+    }
+}
+
+extension ReaderPage {
+    /// Only the person's own article, as it was read last.
+    public var canEdit: Bool {
+        guard let connection, let document, item.kind == .doc, connection.canWrite else { return false }
+        return document.owner == connection.info.member
+    }
+
+    public var isShared: Bool { document?.shared != false }
+
+    /// Changes from an earlier time that were not saved.
+    public var hasDraft: Bool { connection?.drafts.draft(item.id) != nil }
+
+    /// Another article of the same connection.
+    public func sibling(_ key: ShelfItem.Key) -> ReaderPage? { connection?.page(kind: key.kind, id: key.id, title: "", updated: 0) }
+
+    public func editor() -> DocumentEditor? { connection?.editor(item.id) }
+
+    /// Moves the article into the trash. Nil when that worked, or why it did not.
+    public func archive() async -> String? {
+        guard let connection, let document, canEdit else { return "这篇现在不能移到废纸篓。" }
+        if let problem = await connection.setArchived(true, id: item.id, rev: document.rev) {
+            await read()
+            return problem
+        }
+        return nil
+    }
+}
+
+extension Connection {
+    public func editor(_ id: String) -> DocumentEditor { DocumentEditor(id: id, connection: self) }
+
+    /// Reads the trash again.
+    public func loadTrash() async { await trash.load() }
+
+    /// Returns what went wrong. After a lost reply the article itself tells what happened.
+    public func setArchived(_ archived: Bool, id: String, rev: Int) async -> String? {
+        guard canWrite else { return "当前身份不能这样做。" }
+        let key = ShelfItem.Key(kind: .doc, id: id)
+        do {
+            do {
+                try await writer.setArchived(archived, id: id, rev: rev)
+            } catch let error as ReadingProblem where error == .lost || error.isConflict {
+                guard try await client.content(id).archived == archived else {
+                    return error == .lost ? "没有收到答复，请重试。" : "这篇刚刚改过，没有移动。请看过最新内容再试。"
+                }
+            }
+        } catch {
+            await session?.check(error, from: self)
+            return MobileSession.message(error)
+        }
+        guard !ended else { return nil }
+        if archived {
+            forget(key)
+            pages[key] = nil
+        } else {
+            trash.change { $0.filter { $0.id != id } }
+        }
+        await refreshLists()
+        return nil
+    }
+
+    /// An article got new words here.
+    func changed(_ key: ShelfItem.Key, title: String, rev: Int) async {
+        rename(key, title, rev)
+        await pages[key]?.open()
+        await refreshLists()
+    }
+}
+
+private extension ReadingProblem {
+    var isConflict: Bool { if case .refused(409, _) = self { true } else { false } }
+}

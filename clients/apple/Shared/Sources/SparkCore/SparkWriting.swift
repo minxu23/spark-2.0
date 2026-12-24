@@ -4,7 +4,7 @@ import Foundation
 /// Reading state follows what the person did, while syncing is on.
 public actor WritingClient {
     enum Operation: String {
-        case put, preview, submit, pause, resume, cancel, retry
+        case put, archive, restore, preview, submit, pause, resume, cancel, retry
         case personal = "personal_patch"
         case reading = "reading_save"
     }
@@ -65,6 +65,20 @@ public actor WritingClient {
         }
         let written: Written = try await call(.put, payload)
         guard written.id == id, written.rev == 1 else { throw ReadingProblem.unreadable }
+    }
+
+    /// Replaces the text of the person's own article and returns the new revision. The service stops sharing it.
+    /// Attachments and labels stay, because they are not named here.
+    public func save(id: String, base: Int, request: String, title: String, body: String) async throws -> Int {
+        let written: Written = try await call(.put, ["id": id, "base": base, "request": request, "title": title, "body": body])
+        guard written.id == id, written.rev > base else { throw ReadingProblem.unreadable }
+        return written.rev
+    }
+
+    /// Moves the person's own article into the trash or back. Either one ends the sharing.
+    public func setArchived(_ archived: Bool, id: String, rev: Int) async throws {
+        let written: Written = try await call(archived ? .archive : .restore, ["id": id, "rev": rev])
+        guard written.id == id else { throw ReadingProblem.unreadable }
     }
 
     /// One change of the personal state. It carries its own request, so the same patch can be sent again after a lost reply.

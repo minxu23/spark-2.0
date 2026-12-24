@@ -1,0 +1,105 @@
+import Foundation
+import Observation
+import SparkCore
+
+/// Changes to one of the person's own articles that the service does not have yet.
+public struct Draft: Codable, Sendable, Equatable, Identifiable {
+    struct Text: Codable, Sendable, Equatable {
+        var title, body: String
+    }
+
+    struct Attempt: Codable, Sendable, Equatable {
+        let request: String
+        let base: Int
+        let text: Text
+    }
+
+    public let id: String
+    /// The revision that was changed.
+    var base: Int
+    var text: Text
+    /// Sent without an answer.
+    var sent: Attempt?
+    var updated: Date
+
+    public var title: String { text.title }
+}
+
+/// Unsaved changes in one protected file for each article. Only the person's own material comes here.
+@MainActor @Observable public final class DraftStore {
+    private struct Contents: Codable {
+        var version = 1
+        let identity: ReadingStore.Identity
+        let draft: Draft
+    }
+
+    public private(set) var drafts = [Draft]()
+    public private(set) var problem: String?
+    @ObservationIgnored let identity: ReadingStore.Identity
+    @ObservationIgnored private let folder: URL?
+
+    init(folder: URL?, identity: ReadingStore.Identity) {
+        (self.folder, self.identity) = (folder?.appending(path: "Drafts"), identity)
+        load()
+    }
+
+    /// Also tries again what could not be read while the phone was locked.
+    public func load() {
+        let read = Self.files(in: folder).compactMap { file -> Draft? in
+            Self.contents(of: file).flatMap { $0.identity == identity ? $0.draft : nil }
+        }
+        let known = Set(drafts.map(\.id))
+        let all = (drafts + read.filter { !known.contains($0.id) }).sorted { $0.updated > $1.updated }
+        if all != drafts { drafts = all }
+    }
+
+    func draft(_ id: String) -> Draft? { drafts.first { $0.id == id } }
+
+    /// False when it is only in memory.
+    @discardableResult func keep(_ draft: Draft) -> Bool {
+        drafts.removeAll { $0.id == draft.id }
+        drafts.insert(draft, at: 0)
+        guard let folder else { return true }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var options: Data.WritingOptions = .atomic
+            #if os(iOS)
+            options.insert(.completeFileProtection)
+            #endif
+            try JSONEncoder().encode(Contents(identity: identity, draft: draft)).write(to: folder.appending(path: name(draft.id)), options: options)
+            problem = nil
+            return true
+        } catch {
+            problem = "修改没有存进这台设备。请检查剩余空间，先不要关闭 Spark。"
+            return false
+        }
+    }
+
+    public func remove(_ id: String) {
+        drafts.removeAll { $0.id == id }
+        if let folder { try? FileManager.default.removeItem(at: folder.appending(path: name(id))) }
+    }
+
+    /// The access was taken away, and with it the article.
+    func erase() { drafts.map(\.id).forEach(remove) }
+
+    static func erase(in folder: URL?, except current: ReadingStore.Identity? = nil) {
+        for file in files(in: folder?.appending(path: "Drafts")) {
+            // One that cannot be read may belong to the current person, whose phone is locked.
+            guard let contents = contents(of: file), contents.identity != current else { continue }
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
+    private func name(_ id: String) -> String {
+        SparkTransport.fingerprint(Data([identity.service, identity.workspace, identity.member, id].joined(separator: "\n").utf8)) + ".json"
+    }
+
+    private static func files(in folder: URL?) -> [URL] {
+        folder.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) } ?? []
+    }
+
+    private static func contents(of file: URL) -> Contents? {
+        (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Contents.self, from: $0) }.flatMap { $0.version == 1 ? $0 : nil }
+    }
+}

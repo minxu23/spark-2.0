@@ -24,6 +24,7 @@ import SwiftUI
                     switch phase {
                     case .active:
                         session.connection?.store.refresh()
+                        session.connection?.drafts.load()
                         inbox.reload()
                         Task { await session.connection?.sync.resume() }
                     case .background: leave()
@@ -85,6 +86,15 @@ import SwiftUI
     func reset() {
         (tab, today, shelf, search, searching) = (.today, nil, nil, "", false)
         (base, review) = (nil, nil)
+    }
+
+    /// Leaves an article that is gone. False when no tab shows it itself.
+    func close(_ key: ShelfItem.Key) -> Bool {
+        let shows = today == key || shelf == key || review == .report(key)
+        if today == key { today = nil }
+        if shelf == key { shelf = nil }
+        if review == .report(key) { review = nil }
+        return shows
     }
 
     /// Searches everything, wherever the person was.

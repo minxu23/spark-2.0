@@ -20,6 +20,10 @@ struct ReaderView: View {
     @State private var styling = false
     @State private var listing = false
     @State private var citing = false
+    @State private var editor: DocumentEditor?
+    @State private var archiving = false
+    @State private var archiveProblem: String?
+    @Environment(\.dismiss) private var dismiss
     /// An article that this report quotes.
     @State private var cited: ReaderPage?
     @Environment(Place.self) private var place
@@ -88,6 +92,17 @@ struct ReaderView: View {
                 }
             }
             .navigationDestination(item: $cited) { ReaderView(page: $0) }
+            .sheet(item: $editor) { editor in
+                EditorView(editor: editor) { key in
+                    // A copy opens on top of the article it came from.
+                    if key != page.item.key { cited = page.sibling(key) }
+                }
+            }
+            .confirmationDialog("移到废纸篓？", isPresented: $archiving, titleVisibility: .visible) {
+                Button("移到废纸篓", role: .destructive, action: archive)
+            } message: {
+                Text(page.isShared ? "所有设备上都不再显示，共享也会停止。以后恢复，要在 Mac 或网页版重新共享。" : "所有设备上都不再显示。可以在书架底部的废纸篓里恢复。")
+            }
             .sheet(item: $marking.footnote) { footnote in
                 FootnoteView(label: footnote.id, text: page.footnote(footnote.id))
             }
@@ -100,6 +115,14 @@ struct ReaderView: View {
             .onChange(of: phase) {
                 if phase == .active { Task { await page.open() } }
             }
+    }
+
+    private func archive() {
+        Task {
+            archiveProblem = await page.archive()
+            guard archiveProblem == nil else { return }
+            if !place.close(page.item.key) { dismiss() }
+        }
     }
 
     private func takeRoom(_ take: Bool) {
@@ -160,6 +183,10 @@ struct ReaderView: View {
                     Toggle("稍后再读", isOn: Binding(get: { state.later == true }, set: { page.set(.later, $0) }))
                     Toggle("已读", isOn: Binding(get: { state.read == true }, set: { page.set(.read, $0) }))
                     if page.item.kind == .doc { Button("附件") { listing = true } }
+                    if page.canEdit {
+                        Button("编辑标题和正文") { editor = page.editor() }
+                        Button("移到废纸篓", role: .destructive) { archiving = true }
+                    }
                     if let original = page.original {
                         Link(page.item.kind == .job ? "在浏览器打开视频" : "在浏览器打开原网页", destination: original)
                     }
@@ -302,6 +329,8 @@ struct ReaderView: View {
             if let origin = page.origin, !origin.sources.isEmpty || origin.previous != nil {
                 Button(origin.sources.isEmpty ? "上一版" : "引用的原文 \(origin.sources.count) 处") { citing = true }.buttonStyle(RoomyButton()).font(.callout)
             }
+            if page.canEdit, page.hasDraft { Note(text: "这篇有没保存的修改。", action: ("接着改", { editor = page.editor() })) }
+            if let archiveProblem { Note(text: archiveProblem) }
             if page.lostQuote { Note(text: "原文已经改动，没有找到引用的那一段。") }
             if let problem = page.problem { Note(text: problem, action: ("重试", { Task { await page.open() } })) }
             if let problem = page.notesProblem { Note(text: problem) }

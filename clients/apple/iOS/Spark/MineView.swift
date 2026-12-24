@@ -11,6 +11,7 @@ struct MineView: View {
     @State private var erasing = false
     /// Made on request, because it asks the service for the titles.
     @State private var export: String?
+    @State private var editor: DocumentEditor?
 
     var body: some View {
         NavigationStack {
@@ -41,6 +42,14 @@ struct MineView: View {
                     }
                 }
                 .listRowBackground(Color.tone(.soft))
+                if !connection.drafts.drafts.isEmpty {
+                    Section {
+                        ForEach(connection.drafts.drafts) { draft in Button(draft.title) { editor = connection.editor(draft.id) } }
+                    } header: {
+                        FormWords("没保存的修改")
+                    }
+                    .listRowBackground(Color.tone(.soft))
+                }
                 if connection.hasTasks {
                     Section { NavigationLink { TasksView(connection: connection) } label: { Label("任务中心", image: "Tasks") } }
                         .listRowBackground(Color.tone(.soft))
@@ -82,14 +91,14 @@ struct MineView: View {
                     Toggle("在这台设备上保持连接", isOn: Binding(get: { session.remembers }, set: session.setRemember))
                         .tint(Color.tone(.control))
                 } footer: {
-                    FormWords("打开后，凭据存入这台设备的钥匙串，不会同步到 iCloud。文章不会保存在手机上，只有你自己文章里划线的那几句会存下来。")
+                    FormWords("打开后，凭据存入这台设备的钥匙串，不会同步到 iCloud。文章不会保存在手机上，只有你自己文章里划线的那几句，和没保存完的修改会存下来。")
                 }
                 .listRowBackground(Color.tone(.soft))
                 Section {
                     Button("连接其他服务") { adding = true }
                     Button("断开连接", role: .destructive) { leaving = true }
                 } footer: {
-                    FormWords("除了你确认提交的内容、任务操作和你自己的阅读记录，这个版本不会改动服务上的资料。版本 \(version)")
+                    FormWords("只有你确认的提交、保存、移到废纸篓、任务操作和你自己的阅读记录，会改动服务上的资料。版本 \(version)")
                 }
                 .listRowBackground(Color.tone(.soft))
                 Section { NavigationLink("开源许可") { LicensesView() } }.listRowBackground(Color.tone(.soft))
@@ -101,7 +110,8 @@ struct MineView: View {
             .confirmationDialog("断开 \(connection.service.title)？", isPresented: $leaving, titleVisibility: .visible) {
                 Button("断开连接", role: .destructive) { Task { await session.disconnect() } }
             } message: {
-                Text("服务会解除这台设备的授权。再次使用时需要重新配对，服务上的资料不受影响。")
+                Text("服务会解除这台设备的授权。再次使用时需要重新配对，服务上的资料不受影响。"
+                     + (connection.drafts.drafts.isEmpty ? "" : "这台设备上有 \(connection.drafts.drafts.count) 篇没保存的修改，会一起删掉。"))
             }
             .confirmationDialog("删除这台设备上的笔记和进度？", isPresented: $erasing, titleVisibility: .visible) {
                 Button(connection.store.problem == nil ? "删除 \(connection.store.noted) 篇的笔记和全部进度" : "删除全部笔记和进度", role: .destructive) { connection.store.erase(); export = nil }
@@ -113,6 +123,7 @@ struct MineView: View {
             .onChange(of: connection.store.stamp) { export = nil }
         }
         .sheet(isPresented: $adding) { AddServiceView().environment(session) }
+        .sheet(item: $editor) { EditorView(editor: $0) }
     }
 
     private var expiry: String {

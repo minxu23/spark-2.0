@@ -28,6 +28,10 @@ import SparkCore
     public let openings: Remote<[ContinuityActivity]>
     /// What only this phone has on a list.
     public private(set) var local = [ShelfFilter.Collected: [ShelfItem]]()
+    /// Changes of the person's own articles that are not saved yet.
+    public let drafts: DraftStore
+    /// The person's own articles in the trash, without their texts.
+    public let trash: Remote<[DocumentContent]>
     /// Brings the reading state of this phone and of the service together.
     public let sync: ReadingSync
     let identity: ReadingStore.Identity
@@ -60,6 +64,7 @@ import SparkCore
         self.identity = identity
         // The same person who paired again goes on with what may not have reached the file yet.
         store = earlier.flatMap { $0.identity == identity ? $0 : nil } ?? ReadingStore(folder: notes, identity: identity)
+        drafts = DraftStore(folder: notes, identity: identity)
         writer = WritingClient(route: client.route, token: token, send: send)
         sync = ReadingSync(store: store)
         self.client = client
@@ -74,6 +79,7 @@ import SparkCore
         facets = Remote { try await $0.facets() }
         brief = Remote { try await $0.brief(today: ShelfList.midnight()) }
         reading = Remote { try await $0.recent(.reading, limit: 1) }
+        trash = Remote { [member = info.member] in try await $0.archived(by: member) }
         openings = Remote { try await $0.recent(.reading, limit: 100) }
         sessions = Remote { try await $0.recent(.review, limit: 200) }
         tasks = Remote { try await $0.tasks() }
@@ -84,6 +90,7 @@ import SparkCore
         brief.connection = self
         reading.connection = self
         openings.connection = self
+        trash.connection = self
         sessions.connection = self
         tasks.connection = self
         sync.connection = self
@@ -209,6 +216,20 @@ import SparkCore
                              owner: document.owner, shared: document.shared)
         known[key] = item
         return item
+    }
+
+    /// The person saved this article here, which made it private.
+    func rename(_ key: ShelfItem.Key, _ title: String, _ rev: Int) {
+        guard let old = known[key] else { return }
+        known[key] = ShelfItem(kind: old.kind, id: old.id, title: title, rev: rev, updated: Int(Date().timeIntervalSince1970), owner: old.owner,
+                               shared: false, category: old.category, source: old.source, summary: old.summary, read: old.read,
+                               starred: old.starred, later: old.later, notes: old.notes)
+    }
+
+    /// What was read before, read again after an article came or went.
+    func refreshLists() async {
+        for list in [today, shelf, reports] + lists.values where list.loaded { await list.reload() }
+        if facets.value != nil { await facets.load() }
     }
 
     /// The item as the service listed it last.
@@ -369,7 +390,7 @@ import SparkCore
     func clear(keepsQuotes: Bool = false) {
         sync.stop()
         (pages, known, lists, reviews, local, resumed, opened) = ([:], [:], [:], [:], [:], nil, [])
-        if !keepsQuotes { store.dropQuotes() }
+        if !keepsQuotes { store.dropQuotes(); drafts.erase() }
         store.flush()
     }
 
@@ -559,6 +580,7 @@ public extension ShelfItem {
         old?.sync.stop()
         if let old, old.store !== new.store { old.clear() }
         ReadingStore.dropQuotes(in: notes, except: new.store.identity)
+        DraftStore.erase(in: notes, except: new.store.identity)
         connection = new
         waiting = nil
         replaced = nil
@@ -653,6 +675,7 @@ public extension ShelfItem {
                 } else if (error as? ReadingProblem)?.endsSession == true {
                     store.clear()
                     ReadingStore.dropQuotes(in: notes)
+                    DraftStore.erase(in: notes)
                     remembers = false
                     notice = "这台设备的授权已结束，可能已过期或被解除。请重新配对。"
                 } else {
@@ -695,7 +718,7 @@ public extension ShelfItem {
         }
         connection?.ended = true
         connection?.clear(keepsQuotes: expired)
-        if !expired { ReadingStore.dropQuotes(in: notes) }
+        if !expired { ReadingStore.dropQuotes(in: notes); DraftStore.erase(in: notes) }
         connection = nil
         restoring = false
         restoreProblem = nil
