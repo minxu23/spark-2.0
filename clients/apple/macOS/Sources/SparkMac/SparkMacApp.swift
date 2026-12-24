@@ -112,6 +112,7 @@ struct MacLibraryWindow: View {
         .foregroundStyle(Theme.ink)
         .tint(prefs.control)
         .environment(\.sparkLibrarySession, session)
+        .asksBeforeClosing(workspace)
         .environment(\.sparkReconnectOriginal, reconnectAction)
         .focusedSceneValue(\.librarySession, blocking || browsingExample || workspace.showTools ? nil : session)
         .onAppear {

@@ -71,6 +71,13 @@ public struct InvestmentMaterial: Codable, Equatable, Identifiable, Sendable {
     }
 
     public var available: Bool { withdrawn == 0 }
+
+    /// Two devices may change the same material before they see each other's change. A withdrawal holds in either
+    /// order, otherwise a permission changed elsewhere would bring the material back.
+    func follows(_ known: InvestmentMaterial?) -> Bool {
+        guard let known else { return true }
+        return available == known.available ? seq >= known.seq : !available
+    }
 }
 
 public struct InvestmentInfo: Codable, Equatable, Sendable {
@@ -273,7 +280,7 @@ public struct InvestmentProject: Sendable {
             if let value = item.project, value.seq >= info.seq { info = value; seq = max(seq, value.seq) }
             if let value = item.record { add(value) }
             if let value = item.material {
-                if value.seq >= materials[value.id]?.seq ?? 0 { materials[value.id] = value }
+                if value.follows(materials[value.id]) { materials[value.id] = value }
                 seq = max(seq, value.seq)
             }
             if let value = item.mark {

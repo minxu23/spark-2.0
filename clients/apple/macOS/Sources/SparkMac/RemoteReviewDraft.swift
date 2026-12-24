@@ -36,6 +36,7 @@ enum ReviewFailure: Equatable {
 
     static let shared = ReviewUnsaved()
     private var accounts = [String:[Entry]]()
+    var count: Int { accounts.values.reduce(0) { $0 + $1.count } }
 
     static func account(_ link: ServiceLink) -> String {
         [link.api.endpoint.absoluteString, link.info.service, link.info.workspace, link.info.member]

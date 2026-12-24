@@ -362,6 +362,7 @@ struct InvestmentForm: View {
     let project: String
     let request: Request
     @State private var draft: InvestmentValue = .null
+    @State private var opened: InvestmentValue = .null
     @State private var base = 0
     @State private var error = ""
     @State private var other: InvestmentRecord?
@@ -401,6 +402,7 @@ struct InvestmentForm: View {
         .padding(24).frame(width: 520).frame(minHeight: 320, maxHeight: 640)
         .background(Theme.paper).foregroundStyle(Theme.ink)
         .interactiveDismissDisabled()
+        .keepsUnsaved("没有保存的" + InvestmentLabel.type(request.type), when: draft != opened)
         .onAppear(perform: begin)
         // The message was about what has just been changed.
         .onChange(of: draft) { error = "" }
@@ -418,6 +420,7 @@ struct InvestmentForm: View {
         if let record = request.record, record.type == "observation", entry.project.isLocked(record) { value = value.setting("value", nil) }
         for (key, field) in request.preset { value = value.setting(key, field) }
         draft = value
+        opened = value
     }
 
     private func comparison(_ other: InvestmentRecord, _ entry: InvestmentStore.Entry) -> some View {

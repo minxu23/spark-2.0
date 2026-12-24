@@ -4008,10 +4008,14 @@ document.addEventListener("click", event => {
       return;
     case "reader-project": {
       if (!reading?.data || reading.returning) return;
-      const { kind, id, section, opener, data: { rev, title } } = reading, paragraph = Number(value);
-      const text = reading.sections[section][paragraph];
-      stopReading();
-      research.capture({ kind, id, rev, title, section, paragraph, text }, (message, project) =>
+      const reader = reading, { kind, id, section, opener, data: { rev, title } } = reader, paragraph = Number(value);
+      const text = reader.sections[section][paragraph];
+      const begin = () => {
+        if (reading !== reader || reader.returning || !$("dialog").open) return false;
+        stopReading();
+        return true;
+      };
+      research.capture({ kind, id, rev, title, section, paragraph, text }, begin, (message, project) =>
         openReader(kind, { dataset: { value: id } }, null, { opener, section, paragraph, message, project }));
       return;
     }

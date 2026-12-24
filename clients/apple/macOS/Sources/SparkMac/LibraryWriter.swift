@@ -220,6 +220,11 @@ enum LibraryWriter {
         }
     }
 
+    /// What an edit leaves in the file. The next edit has to expect exactly this.
+    static func stored(_ text: String, replacing expected: String) -> String {
+        MarkdownIdentity(text).preserving(MarkdownIdentity(expected))
+    }
+
     @discardableResult static func write(_ root:LibraryLocation, path:String, text:String,
                                          expected:String? = nil, deduplicate:Bool = false,
                                          exchange: Exchange = .disk,
@@ -232,7 +237,7 @@ enum LibraryWriter {
                                          expected: String? = nil, deduplicate: Bool = false,
                                          rename: Exchange, beforePublish: () throws -> Void = {}) throws -> Bool {
         // Keep new raw imports byte-exact. On edits protect the UUID and omitted transcript reference.
-        let output = expected.map { MarkdownIdentity(text).preserving(MarkdownIdentity($0)) } ?? text
+        let output = expected.map { stored(text, replacing: $0) } ?? text
         let bytes = Data(output.utf8)
         guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, !text.contains("\0"),
               bytes.count <= LocalLibrary.perFile else { throw Failure("正文为空或超过 8 MiB。") }
