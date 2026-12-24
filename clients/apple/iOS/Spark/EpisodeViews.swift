@@ -185,6 +185,7 @@ struct EpisodeStatus: View {
 struct JobsView: View {
     let episodes: Episodes
     @State private var listening: Episodes.Job?
+    @State private var opened: ReaderPage?
 
     var body: some View {
         List {
@@ -192,7 +193,11 @@ struct JobsView: View {
             if episodes.jobs.isEmpty { Note(text: "还没有整理任务。打开一篇节目或文章，点「整理」或「写小结」。").plainRow() }
             ForEach(episodes.jobs.filter(\.isOpen) + episodes.jobs.filter { !$0.isOpen }.reversed()) { job in
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(verbatim: job.title).font(.rowTitle).foregroundStyle(Color.tone(.ink))
+                    Button { opened = episodes.page(of: job) } label: {
+                        Text(verbatim: job.title).font(.rowTitle).foregroundStyle(Color.tone(.ink)).multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityHint("打开这一篇")
                     HStack(spacing: 8) {
                         if job.state == .running { ProgressView().controlSize(.small) }
                         Text(simplified: job.words + (job.isOpen ? "" : "，" + job.changed.formatted(.relative(presentation: .named))))
@@ -208,6 +213,7 @@ struct JobsView: View {
             }
         }
         .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
+        .navigationDestination(item: $opened) { ReaderView(page: $0) }
         .navigationTitle("整理任务").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if episodes.jobs.contains(where: { !$0.isOpen }) { ToolbarItem(placement: .topBarTrailing) { Button("清除已结束的", action: episodes.clearDone) } }

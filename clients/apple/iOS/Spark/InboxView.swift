@@ -258,6 +258,8 @@ struct AddView: View {
     @State private var files = [URL]()
     @State private var problem: String?
     @State private var saved = false
+    /// The title of the article that was already made from this address.
+    @State private var known: String?
     @Environment(MobileSession.self) private var session
 
     var body: some View {
@@ -266,8 +268,10 @@ struct AddView: View {
             Form {
                 Section {
                     TextField("写一条随手记，或贴一个链接", text: $inbox.draft, axis: .vertical).lineLimit(5...16)
+                    // Its own button of the system, so nothing is read from the clipboard before the tap.
+                    if trimmed.isEmpty { PasteButton(payloadType: String.self) { texts in Task { @MainActor in inbox.draft = texts.first ?? "" } }.labelStyle(.titleAndIcon).tint(Color.tone(.accent)) }
                 } footer: {
-                    FormWords(address == nil ? "没写完也会留在这里。" : "会作为链接收录。")
+                    FormWords(address == nil ? "没写完也会留在这里。" : (remark.isEmpty ? "会作为链接收录。" : "会收录里面的链接，旁边的文字记成备注。") + (known.map { "资料库里已经有这一篇：「\($0)」。" } ?? ""))
                 }
                 .listRowBackground(Color.tone(.soft))
                 Section {
@@ -289,6 +293,7 @@ struct AddView: View {
                 if case .success(let urls) = result { files += urls.filter { !files.contains($0) } }
             }
             .onAppear { inbox.forgetProblem() }
+            .task(id: address) { known = connection.isLocal ? await session.collected(address) : nil }
             .onChange(of: files) { problem = nil }
         }
     }
@@ -296,9 +301,12 @@ struct AddView: View {
     private var trimmed: String { inbox.draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var address: String? {
-        guard !trimmed.contains(where: \.isWhitespace), ArticleBlock.webAddress(trimmed) != nil else { return nil }
-        return trimmed
+        if !trimmed.contains(where: \.isWhitespace), ArticleBlock.webAddress(trimmed) != nil { return trimmed }
+        return LinkText.only(in: trimmed)?.address
     }
+
+    /// What stands beside the address stays as a remark.
+    private var remark: String { trimmed == address ? "" : LinkText.only(in: trimmed)?.rest ?? "" }
 
     private func save() {
         guard !saved else { return }
@@ -315,7 +323,7 @@ struct AddView: View {
         }
         let title = address.flatMap { URL(string: $0)?.host() } ?? trimmed.split(separator: "\n").first.map { String($0.prefix(60)) }
             ?? read.first?.name ?? "未命名"
-        if let id = inbox.store(title: title, address: address, text: address == nil ? trimmed : "", files: read) {
+        if let id = inbox.store(title: title, address: address, text: address == nil ? trimmed : "", remark: address == nil ? "" : remark, files: read) {
             (inbox.draft, saved) = ("", true)
             // Where the person is reading, it is on the list at once. If that fails it stays in 「待提交」.
             if connection.isLocal { Task { await session.collect(id, from: inbox) } }

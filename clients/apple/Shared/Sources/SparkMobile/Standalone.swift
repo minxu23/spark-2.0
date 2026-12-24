@@ -52,6 +52,12 @@ extension MobileSession {
         return try? await library.size()
     }
 
+    /// The title of the article in the library that came from the same page.
+    public func collected(_ address: String?) async -> String? {
+        guard let address, let library else { return nil }
+        return try? await library.title(from: address)
+    }
+
     /// Puts one collected item into the library. It leaves 「待提交」 only once it is there.
     @discardableResult public func collect(_ id: UUID, from inbox: Inbox) async -> Bool {
         guard let library, let folder = inbox.folder, let item = inbox.items.first(where: { $0.id == id }), item.submission == nil else { return false }

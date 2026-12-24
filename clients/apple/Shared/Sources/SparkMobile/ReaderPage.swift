@@ -195,7 +195,28 @@ import SparkCore
     }
 
     private nonisolated static func headings(of blocks: [ArticleBlock]) -> [Heading] {
-        blocks.compactMap { if case .heading(let level, let text) = $0.kind { Heading(id: $0.id, level: level, title: ArticleText.plain(text)) } else { nil } }
+        blocks.compactMap {
+            switch $0.kind {
+            case .heading(let level, let text): Heading(id: $0.id, level: level, title: ArticleText.plain(text))
+            case .paragraph(let text): subheading(text).map { [id = $0.id] title in Heading(id: id, level: 3, title: title) }
+            default: nil
+            }
+        }
+    }
+
+    /// A short bold line that stands alone, as many writers mark their sections. One that ends in a colon names who speaks.
+    nonisolated static func subheading(_ text: String) -> String? {
+        guard text.count <= 48, let words = text.trimmingCharacters(in: .whitespaces).wholeMatch(of: /\*\*([^*\n]+)\*\*/)?.1 else { return nil }
+        let title = ArticleText.plain(String(words)).trimmingCharacters(in: .whitespaces)
+        guard !title.isEmpty, !title.hasSuffix("："), !title.hasSuffix(":") else { return nil }
+        return title.hasSuffix("。") ? String(title.dropLast()) : title
+    }
+
+    /// The heading above the place where the person reads.
+    public var currentHeading: Int? {
+        guard let place else { return nil }
+        let order = Dictionary(uniqueKeysWithValues: current.enumerated().map { ($1.id, $0) })
+        return outline.last { order[$0.id].map { $0 <= place } == true }?.id
     }
 
     /// The page or the video this text was made from, if it says so.

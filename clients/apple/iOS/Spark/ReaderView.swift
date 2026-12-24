@@ -24,6 +24,7 @@ struct ReaderView: View {
     @State private var rewriting = false
     @State private var listening = false
     @State private var citing = false
+    @State private var outlining = false
     @State private var editor: DocumentEditor?
     @State private var archiving = false
     @State private var archiveProblem: String?
@@ -107,6 +108,7 @@ struct ReaderView: View {
                     if key != page.item.key { cited = page.sibling(key) }
                 }
             }
+            .sheet(isPresented: $outlining) { OutlineView(page: page).presentationDetents([.medium, .large]) }
             .confirmationDialog("用模型重新写一次？", isPresented: $rewriting, titleVisibility: .visible) {
                 Button("重新写") { page.episodes?.start(page.item.id, title: page.document?.title ?? page.item.title) }
             } message: {
@@ -205,13 +207,7 @@ struct ReaderView: View {
                     // The one under the title is out of reach in the middle of a text.
                     if page.sections.count > 1 { drafts.pickerStyle(.inline) }
                     if outline.count > 1 {
-                        Menu("目录") {
-                            ForEach(outline) { heading in
-                                Button(String(repeating: "　", count: max(0, heading.level - (outline.map(\.level).min() ?? 1))) + heading.title) {
-                                    page.go(to: page.section, block: heading.id)
-                                }
-                            }
-                        }
+                        Button("目录") { outlining = true }
                     }
                     Toggle("稍后再读", isOn: Binding(get: { state.later == true }, set: { page.set(.later, $0) }))
                     Toggle("已读", isOn: Binding(get: { state.read == true }, set: { page.set(.read, $0) }))
@@ -223,6 +219,8 @@ struct ReaderView: View {
                     if let episodes = page.episodes { EpisodeActions(page: page, episodes: episodes, showWords: { wording = true }, listen: { listening = true }, again: { rewriting = true }) }
                     if let original = page.original {
                         Link(page.item.kind == .job ? "在浏览器打开视频" : "在浏览器打开原网页", destination: original)
+                        // The page itself and nothing of the text, which others may have shared with this person only.
+                        ShareLink("分享原网页", item: original)
                     }
                 }
                 .disabled(styling)
@@ -490,6 +488,36 @@ private extension ReadingSection {
         switch self {
         case .summary: "小结"
         case .body: kind == .job ? "整理稿" : "正文"
+        }
+    }
+}
+
+/// The headings of the text, with the one the person reads.
+private struct OutlineView: View {
+    let page: ReaderPage
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let outline = page.outline, top = outline.map(\.level).min() ?? 1, here = page.currentHeading
+        NavigationStack {
+            ScrollViewReader { reader in
+                List(outline) { heading in
+                    Button {
+                        page.go(to: page.section, block: heading.id)
+                        dismiss()
+                    } label: {
+                        Text(verbatim: heading.title).font(.rowTitle).fontWeight(heading.id == here ? .bold : nil)
+                            .foregroundStyle(Color.tone(heading.id == here ? .accent : .ink)).multilineTextAlignment(.leading)
+                            .padding(.leading, CGFloat(min(3, heading.level - top)) * 16)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityAddTraits(heading.id == here ? .isSelected : []).plainRow()
+                }
+                .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
+                .onAppear { if let here { reader.scrollTo(here, anchor: .center) } }
+            }
+            .navigationTitle("目录").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
     }
 }

@@ -562,6 +562,9 @@ import SparkCore
         await session?.local?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
     }
 
+    /// The article that a job belongs to.
+    public func page(of job: Job) -> ReaderPage? { session?.local?.page(kind: .doc, id: job.id, title: job.title, updated: 0) }
+
     /// The words of an episode, for its page.
     public func words(of id: String) async -> Transcript? { try? await library.words(of: id) }
 

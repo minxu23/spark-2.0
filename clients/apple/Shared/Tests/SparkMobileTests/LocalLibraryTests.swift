@@ -167,6 +167,30 @@ import Testing
         #expect(texts.contains("旧文，又写了一段"))
     }
 
+    @Test func theAddressInASharedTextIsFound() {
+        #expect(LinkText.only(in: "一篇好文 https://example.com/a?b=1，复制后打开看看")! == ("https://example.com/a?b=1", "一篇好文 ，复制后打开看看"))
+        #expect(LinkText.only(in: "（见 https://example.com/a_(b)）")?.address == "https://example.com/a_(b)")
+        #expect(LinkText.only(in: "https://example.com/a")?.rest == "")
+        #expect(LinkText.only(in: "两个 https://example.com/a 和 https://example.com/b") == nil)
+        #expect(LinkText.only(in: "说到 example.com 这个网站") == nil)
+        #expect(LinkText.only(in: String(repeating: "自己写的一段话，", count: 40) + "https://example.com/a") == nil)
+        #expect(LinkText.identity("http://Example.com/a?utm_source=x&id=2#top") == LinkText.identity("https://example.com/a?id=2"))
+        #expect(LinkText.identity("https://example.com/#/a") != LinkText.identity("https://example.com/#/b"))
+        #expect(LinkText.identity("https://youtu.be/abcdefghijk?si=x") == LinkText.identity("https://www.youtube.com/watch?v=abcdefghijk"))
+    }
+
+    @Test func aPageThatIsThereAlreadyIsNamed() async throws {
+        let library = LocalLibrary(root)
+        try await library.collect(InboxItem(title: "甲", address: "https://example.com/a"), files: [])
+        #expect(try await library.title(from: "http://example.com/a?utm_medium=y") == "甲")
+        #expect(try await library.title(from: "https://example.com/b") == nil)
+    }
+
+    @Test func boldLinesAreHeadings() {
+        #expect(ReaderPage.subheading("**为什么要留白。**") == "为什么要留白")
+        #expect(ReaderPage.subheading("**主持人：**") == nil && ReaderPage.subheading("**粗** 后面还有") == nil)
+    }
+
     @Test func aChangedItemThatComesAgainStaysOneArticle() async throws {
         let library = LocalLibrary(root)
         var item = InboxItem(title: "一", text: "一")

@@ -222,6 +222,12 @@ public actor LocalLibrary {
 
     // MARK: Collecting
 
+    func title(from address: String) throws -> String? {
+        try load()
+        let page = LinkText.identity(address)
+        return entries.values.first { !$0.archived && $0.link.map { LinkText.identity($0) } == page }?.title
+    }
+
     /// Takes in something that was collected on this phone. The same item again is there already.
     /// One that was changed after it came here, such as when Spark was ended before it left the inbox, becomes another article.
     func collect(_ item: InboxItem, files: [Data]) throws {
@@ -752,8 +758,14 @@ public actor LocalLibrary {
 
     private static func row(_ entry: Entry, _ state: State?) -> [String: Any] {
         let state = state ?? State()
+        // Seen in the list, or an empty article would only be found days later.
+        let summary = switch entry.page {
+        case .failed(_, let reason): "没有取到正文：" + reason
+        case .waiting: "正文还没有取到"
+        case nil: entry.summary
+        }
         return ["kind": "doc", "id": entry.id, "title": entry.title, "rev": entry.rev, "updated": entry.updated, "owner": member, "shared": false,
-                "category": entry.category, "source": entry.source, "summary": entry.summary, "read": state.read, "starred": state.starred,
+                "category": entry.category, "source": entry.source, "summary": summary, "read": state.read, "starred": state.starred,
                 "later": state.later, "notes": state.notes]
     }
 

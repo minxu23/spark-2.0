@@ -136,6 +136,10 @@ private struct ShareView: View {
                 let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if result.address == nil, let url = URL(string: words), ["http", "https"].contains(url.scheme?.lowercased()), url.host() != nil {
                     result.address = words
+                } else if result.address == nil, let link = LinkText.only(in: words) {
+                    // Many apps share a title, the address and an invitation as one text.
+                    result.address = link.address
+                    if result.title.isEmpty || result.title == words { result.title = String(link.rest.prefix(120)) }
                 } else if words != result.title {
                     result.text += (result.text.isEmpty ? "" : "\n\n") + words
                 }
