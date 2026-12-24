@@ -22,7 +22,7 @@ struct ShelfView: View {
                          selection: $place.shelf)
                 .id(base)
                 .paperBehindTabs()
-                .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 420)
+                .listWidth(upTo: place.fold)
         } detail: {
             ReadingColumn(connection: connection, selection: place.shelf)
         }

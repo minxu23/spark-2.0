@@ -15,6 +15,7 @@ struct ReaderView: View {
     @State private var marking = Marking()
     @State private var panel = false
     @State private var own = UUID()
+    @State private var width: CGFloat = 0
     /// The tab this article was opened on.
     @State private var home: Place.Tab?
     @State private var styling = false
@@ -95,14 +96,22 @@ struct ReaderView: View {
     /// Not the system's inspector, which stays on the screen when the window turns under it.
     private var textAndNotes: some View {
         HStack(spacing: 0) {
-            content.frame(maxWidth: .infinity)
+            content.frame(minWidth: beside?.start, maxWidth: beside?.start ?? .infinity)
                 // Beside the notes the bar would show the text below it as a pale strip.
                 .mask { Rectangle().ignoresSafeArea(edges: panel && roomy ? [.bottom, .horizontal] : .all) }
             if panel, roomy {
                 Color.tone(.rule).frame(width: 1).ignoresSafeArea()
-                NotesPanel(page: page) {}.frame(width: 340)
+                if let beside { Color.clear.frame(width: beside.end - beside.start - 1) }
+                NotesPanel(page: page) {}.frame(minWidth: 0, idealWidth: 340, maxWidth: beside == nil ? 340 : .infinity)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.widthToEdge } action: { width = $0 }
+    }
+
+    /// The fold between the text and its notes.
+    private var beside: Fold? {
+        guard panel, roomy, let fold = place.fold?.inView(width: width), fold.start > 1 else { return nil }
+        return fold
     }
 
     @ViewBuilder private var content: some View {

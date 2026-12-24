@@ -18,12 +18,13 @@ struct ReviewView: View {
         NavigationSplitView(columnVisibility: $columns) {
             listing
                 .paperBehindTabs()
-                .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 420)
+                .listWidth(upTo: place.fold)
         } detail: {
             switch place.review {
             case .report(let key): ReadingColumn(connection: connection, selection: key)
             case .session(let id):
                 NavigationStack { SessionView(connection: connection, review: connection.review(id)) }
+                    .besideFold()
                     .id(id)
                     .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
             case nil:

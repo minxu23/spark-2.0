@@ -43,16 +43,31 @@ import SwiftUI
     var wide = false
     /// Room for an article and its notes, when the list leaves.
     var roomy = false
+    /// No room for two columns: a list would lie over the article.
+    var narrow = false
+    /// Where the window is folded in the middle, when it stands half open.
+    var fold: Fold?
     /// The article on each tab whose notes stand beside it. They take the room of the overview, or of the list as well.
     var notesOwners = [Tab: UUID]()
 
     /// The narrowest window with that room.
     nonisolated static let threeColumns = 1100.0
+    /// The narrowest window for a list and an article beside it.
+    nonisolated static let twoColumns = 700.0
     /// The narrowest window that leaves about 600 points for the text beside the notes.
     nonisolated static let notesColumn = 940.0
 
-    /// Whether the text and its notes leave no room for the list on this tab.
-    func leavesList(on tab: Tab) -> Bool { notesOwners[tab] != nil && !wide }
+    /// Whether the article, or the article and its notes, leave no room for the list on this tab.
+    func leavesList(on tab: Tab) -> Bool { notesOwners[tab] != nil && !wide || narrow && reads(on: tab) }
+
+    private func reads(on tab: Tab) -> Bool {
+        switch tab {
+        case .today: today != nil
+        case .shelf: shelf != nil
+        case .review: review != nil
+        case .mine: false
+        }
+    }
 
     func reset() {
         (tab, today, shelf, search, searching) = (.today, nil, nil, "", false)

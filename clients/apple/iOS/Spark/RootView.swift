@@ -35,8 +35,11 @@ struct RootView: View {
             }
         }
         .background(Color.tone(.paper))
+        .onGeometryChange(for: Bool.self) { $0.size.width < Place.twoColumns } action: { place.narrow = $0 }
         .onGeometryChange(for: Bool.self) { $0.size.width >= Place.threeColumns } action: { place.wide = $0 }
-        .onGeometryChange(for: Bool.self) { $0.size.width >= Place.notesColumn } action: { place.roomy = $0 }
+        // With the controls beside the text, their room counts too: the text is as wide as it is beside the list.
+        .onGeometryChange(for: Bool.self) { $0.size.width + $0.safeAreaInsets.leading + $0.safeAreaInsets.trailing >= Place.notesColumn } action: { place.roomy = $0 }
+        .onFold { place.fold = $0 }
         .onChange(of: phase) {
             // Access may have ended while the app was away.
             if phase == .active { Task { await session.recheck() } }

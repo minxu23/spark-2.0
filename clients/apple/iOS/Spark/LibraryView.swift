@@ -16,7 +16,7 @@ struct LibraryView: View {
         NavigationSplitView(columnVisibility: $columns) {
             ShelfListing(connection: connection, list: list, marks: width != .compact, selection: $selection)
                 .paperBehindTabs()
-                .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 420)
+                .listWidth(upTo: place.fold)
         } detail: {
             ReadingColumn(connection: connection, selection: selection)
         }
@@ -36,21 +36,31 @@ struct LibraryView: View {
     }
 }
 
+/// Only the search gives up the keyboard. A note that is being written keeps it.
+private func leaveSearch() {
+    func leave(_ view: UIView) {
+        if view is UISearchTextField { view.endEditing(true) } else { view.subviews.forEach(leave) }
+    }
+    for case let scene as UIWindowScene in UIApplication.shared.connectedScenes { scene.windows.forEach(leave) }
+}
+
 /// Shows the columns that fit. What the person hides or shows by hand stays until something else fits.
 private struct FittingColumns: ViewModifier {
     @Binding var columns: NavigationSplitViewVisibility
     let fitting: NavigationSplitViewVisibility
     @State private var shown: Fit?
     @Environment(Place.self) private var place
+    @Environment(\.horizontalSizeClass) private var width
     @Environment(\.accessibilityReduceMotion) private var still
 
     private struct Fit: Equatable {
         let columns: NavigationSplitViewVisibility
-        let wide: Bool
+        let wide, folded, compact: Bool
     }
 
     func body(content: Content) -> some View {
-        let fit = Fit(columns: fitting, wide: place.wide)
+        // Folding or opening the phone makes the system choose the columns anew.
+        let fit = Fit(columns: fitting, wide: place.wide, folded: place.fold != nil, compact: width == .compact)
         // A task also starts again when its tab comes back, where nothing has changed.
         content.task(id: fit) {
             // The list would stand beside the notes again, though.
@@ -58,7 +68,7 @@ private struct FittingColumns: ViewModifier {
             withAnimation(still ? nil : .default) { columns = fitting }
             // The system drops what is set while the window turns or a tab appears, and hides or shows columns by itself.
             // The same value again would change nothing, so another one comes first.
-            guard (try? await Task.sleep(for: .milliseconds(500))) != nil else { return }
+            guard (try? await Task.sleep(for: .milliseconds(900))) != nil else { return }
             columns = fitting == .doubleColumn ? .automatic : .doubleColumn
             guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
             columns = fitting
@@ -108,6 +118,10 @@ struct ReadingColumn: View {
     @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
+        article.besideFold()
+    }
+
+    @ViewBuilder private var article: some View {
         if let selection, let page = connection.page(selection) {
             ReaderView(page: page)
                 .id(selection)
@@ -207,8 +221,12 @@ struct ShelfListing: View {
         .overlay { if list.loading, !list.loaded { ProgressView("正在读取…") } }
         .onChange(of: selection) {
             // Beside the article the search keeps the keyboard, which would cover the text.
-            guard $1 != nil, marks else { return }
-            for case let scene as UIWindowScene in UIApplication.shared.connectedScenes { scene.keyWindow?.endEditing(true) }
+            if $1 != nil, marks { leaveSearch() }
+        }
+        .task(id: marks) {
+            // Opening the phone builds the list anew, and a search that was left takes the keyboard back a moment later.
+            guard marks, selection != nil, (try? await Task.sleep(for: .milliseconds(1300))) != nil else { return }
+            leaveSearch()
         }
         .refreshable { if list.onlyToday { await connection.refreshToday() } else { await refresh() } }
     }
