@@ -307,7 +307,8 @@ function clearDraft() {
   staged = null;
 }
 
-function disconnect(message = "", error = false) {
+// What was not chosen by the person keeps the drafts for the same account. See editor.adopt().
+function disconnect(message = "", error = false, keep = error) {
   session.abort();
   session = new AbortController();
   token = "";
@@ -315,6 +316,7 @@ function disconnect(message = "", error = false) {
   laterStep = null;
   lock(false);
   inbox = null;
+  editor.reset(keep);
   capabilities = null;
   reviewUnsupported = false;
   canManage = false;
@@ -329,7 +331,6 @@ function disconnect(message = "", error = false) {
   showChosen();
   access.reset();
   shelf.reset();
-  editor.reset();
   remember("");
   recentReading = { items: [], loading: false, error: "" };
   jobSelection.clear();
@@ -356,7 +357,7 @@ function disconnect(message = "", error = false) {
   $("shelf-form").hidden = true;
   for (const id of ["kind", "state", "job-state", "search", "token", "invitation", "recover-token", "recover-code"]) $(id).value = "";
   render();
-  notify(message, error);
+  notify(message && editor.holding() ? `${message}没有保存的内容还在本页，用同一账号重新连接就能继续。` : message, error);
   $("token").focus();
 }
 
@@ -508,6 +509,7 @@ function fillSelect(select, options) {
   select.value = Array.from(select.options).some(item => item.value === previous) ? previous : "";
 }
 
+const renderSide = () => { $("collections").innerHTML = shelf.side(view); };
 function render() {
   $("connection").hidden = Boolean(inbox);
   $("workspace").hidden = !inbox;
@@ -529,7 +531,7 @@ function render() {
   // A collection has its own entry beside the shelf.
   const collected = view === "shelf" && shelf.collected();
   if (collected) $("navigation").querySelector('[data-value="shelf"]').setAttribute("aria-current", "false");
-  $("collections").innerHTML = shelf.side(view);
+  renderSide();
   document.body.classList.toggle("on-shelf", isShelf());
   const isInbox = view === "inbox";
   const isJobs = view === "jobs";
@@ -3043,20 +3045,24 @@ function showDialog(asPage, html) {
   setBehind(asPage);
   dialog.innerHTML = html;
   if (dialog.open) dialog.querySelector("button, input, select")?.focus();
-  else if (asPage) {
-    dialog.show();
-    keepStep();
-  } else dialog.showModal();
+  else if (asPage) dialog.show();
+  else dialog.showModal();
+  keepStep();
 }
 
-// The browser's own back button leaves an article first, then goes back through the pages.
+// The browser's own back button closes what is open first, then goes back through the pages.
+// A step names its page. `open` marks the one that an article or a form added on top.
 const steps = globalThis.history?.pushState ? globalThis.history : null;
-let stepping = false, laterStep = null;
+let stepping = false, laterStep = null, backing = false;
+const place = () => ({ view, ...(view === "shelf" ? { choice: shelf.choice() } : {}) });
+const samePlace = (a, b) => a?.view === b?.view && JSON.stringify(a?.choice ?? {}) === JSON.stringify(b?.choice ?? {});
 function keepStep() {
-  if (steps && !steps.state?.article) steps.pushState({ view, article: true }, "");
+  if (steps && !steps.state?.open) steps.pushState({ ...place(), open: true }, "");
 }
-function stepView() {
-  if (steps && !stepping && steps.state?.view !== view) steps[steps.state?.view ? "pushState" : "replaceState"]({ view }, "");
+function stepView(replace = false) {
+  if (!steps || stepping || (!steps.state?.open && samePlace(steps.state, place()))) return;
+  // What was open is gone, so the page takes over its step.
+  steps[replace || steps.state?.open || !steps.state?.view ? "replaceState" : "pushState"](place(), "");
 }
 
 function deviceList(response) {
@@ -3362,17 +3368,46 @@ function sourceForm(source) {
 }
 
 // Pages cost nothing and come to the private shelf, so they are fetched at once. Episodes go through the usual plan.
-function clipLinks(urls) {
+function clipLinks(lines) {
+  const urls = [];
+  for (const line of lines) {
+    let address;
+    try { address = new URL(line); } catch { /* Reported below. */ }
+    if (address?.protocol !== "https:" || address.username || address.password) {
+      return notify(`这一行不是可以收录的 HTTPS 链接：${line.length > 80 ? line.slice(0, 80) + "…" : line}`, true);
+    }
+    // The part after # names a place on the page, not another page.
+    const url = line.replace(/#.*$/s, "");
+    if (!urls.includes(url)) urls.push(url);
+  }
   if (!urls.length) return notify("请先填写链接。", true);
+  if (urls.length > 100) return notify(`一次最多收录 100 个链接，现在有 ${urls.length} 个。`, true);
   let episodes = false;
   return run(async () => {
     const reply = await post("subscription_clip", { urls });
     adopt(reply);
     // Only what was asked for. Other new entries wait for their own choice.
-    const clipped = Array.isArray(reply.clipped) ? reply.clipped.map(getItem).filter(Boolean) : null;
+    const entries = () => Array.isArray(reply.clipped) ? reply.clipped.map(getItem).filter(Boolean) : null;
+    const dropped = entries()?.filter(item => item.state === "ignored").map(item => item.id) ?? [];
+    if (dropped.length) {
+      // Asking for it by hand takes back that it was ignored.
+      const back = await post("subscription_plan", { version: inbox.version, selected: [], ignore: [], restore: dropped, allowAudio: false, podcasts: true });
+      await post("subscription_confirm", { plan: back.plan });
+      adopt(await post("subscription_inbox"));
+    }
+    const clipped = entries();
+    const documents = clipped?.map(item => item.document).filter(Boolean) ?? [];
+    const alive = documents.length ? await post("versions", { ids: documents }) : {};
+    const binned = documents.filter(id => !Object.hasOwn(alive, id)).length;
     const found = clipped?.filter(selectable) ?? [];
     const barred = clipped?.filter(item => item.video && runnable.has(item.state) && !hasJob(item) && !selectable(item)).length;
     const unable = barred ? `${barred} 个视频链接留在待处理，这台服务现在不能整理节目。` : "";
+    const known = clipped && clipped.length - found.length - barred;
+    const kept = binned ? `${binned} 篇以前收录过，现在在废纸篓里，可以从那里恢复。` : known > 0 && found.length ? `${known} 个链接以前收录过。` : "";
+    if (!found.length && binned) {
+      $("dialog").close();
+      return notify(kept, true);
+    }
     if (!found.length || found.some(item => isEpisode(item, true))) {
       $("dialog").close();
       setView("inbox");
@@ -3390,17 +3425,17 @@ function clipLinks(urls) {
     }
     const saved = await post("subscription_confirm", { plan: plan.plan });
     if (saved.plan !== plan.plan) throw new APIError(502, "服务未返回已保存计划");
-    const { documents, failed = [], leftOut } = await post("subscription_start", { plan: saved.plan });
-    if (!Array.isArray(documents) || !Array.isArray(failed)) throw new APIError(502, "服务未返回任务或文档清单");
-    results.documents = [...new Set([...results.documents, ...documents])];
+    const { documents: added, failed = [], leftOut } = await post("subscription_start", { plan: saved.plan });
+    if (!Array.isArray(added) || !Array.isArray(failed)) throw new APIError(502, "服务未返回任务或文档清单");
+    results.documents = [...new Set([...results.documents, ...added])];
     results.failed = [...results.failed.filter(item => !ids.includes(item.id)), ...failed.map(id => ({ id, title: getItem(id)?.title ?? id }))];
     $("dialog").close();
     await load();
     addedToShelf();
     const bad = failed.length ? `${failed.length} 个链接没有抓到，可在「订阅与待处理」重试。` : "";
-    const rest = bad + unable;
+    const rest = bad + unable + (binned ? kept : "");
     notify(leftOut > 0 ? `存储空间不够，有 ${Number(leftOut)} 条没有收录。请腾出空间，或请管理员提高上限后重试。` :
-      `${documents.length ? `已收录 ${documents.length} 篇。` : ""}${rest}`, Boolean(rest || leftOut));
+      `${added.length ? `已收录 ${added.length} 篇。` : ""}${rest || kept}`, Boolean(rest || leftOut));
   }, reconcile).then(() => { if (episodes) return preview(); });
 }
 
@@ -3834,7 +3869,9 @@ exact = globalThis.createExactMarks({
 });
 
 shelf = globalThis.createShelf({
-  $, esc, button, option, post, notify, errorText, rerender: render,
+  $, esc, button, option, post, notify, errorText,
+  // A late reply must not redraw a page on which something is being typed.
+  rerender: () => { if (inbox) isShelf() ? render() : renderSide(); },
   capabilities: () => capabilities, marks: canSyncPersonal,
   lost: () => disconnect("会话已失效，请重新连接。", true),
   find: (kind, id) => shelfPage?.items.find(item => item.kind === kind && item.id === id),
@@ -3846,7 +3883,18 @@ shelf = globalThis.createShelf({
     { name: "任务中心", view: "jobs", sign: "tasks" },
     ...(research?.available() ? [{ name: "研究项目", view: "research", sign: "research" }] : []),
     ...(editor.available() ? [{ name: "废纸篓", view: "trash", sign: "trash" }] : [])],
-  show: () => { if (view !== "shelf") setView("shelf"); $("shelf-query").value = ""; },
+  // The page and what is chosen on it are one step back.
+  show: choose => {
+    const before = stepping;
+    stepping = true;
+    if (view !== "shelf") setView("shelf");
+    stepping = before;
+    choose();
+    $("shelf-query").value = "";
+    stepView();
+    remember();
+  },
+  changed: () => { if (view === "shelf") { stepView(true); remember(); } },
   load: () => { if (isShelf()) loadShelf(); }
 });
 
@@ -3884,7 +3932,6 @@ research = globalThis.createInvestment?.({
   capabilities: () => capabilities, sources: () => inbox?.sources.filter(source => !source.id.startsWith("single-")) ?? [],
   rerender: render, showing: () => view === "research",
   show: () => {
-    if (steps?.state?.article) steps.replaceState({}, ""); // This page takes over the article's step.
     if ($("dialog").open) $("dialog").close();
     stopReading();
     setView("research");
@@ -3900,22 +3947,24 @@ $("connect").addEventListener("submit", event => {
   connect();
 });
 
-// A reload keeps the session. The token stays in this tab only and goes when the tab closes or the session ends.
+// A reload keeps the session. The token stays in this tab only and goes when the session ends.
 const sessionKey = "spark.session";
 function remember(value = token) {
   try {
-    if (value) sessionStorage.setItem(sessionKey, JSON.stringify({ token: value, view }));
+    if (value) sessionStorage.setItem(sessionKey, JSON.stringify({ token: value, ...place(), left: 0 }));
     else sessionStorage.removeItem(sessionKey);
   } catch { /* No storage: a reload asks for the token, as before. */ }
 }
 function remembered() {
   try {
     const saved = JSON.parse(sessionStorage.getItem(sessionKey));
-    return typeof saved?.token === "string" && saved.token ? saved : null;
+    // A browser can bring a closed tab back with everything in it. After half a day that is no longer a reload.
+    const fresh = !saved?.left || Date.now() - saved.left < 12 * 3600 * 1000;
+    return typeof saved?.token === "string" && saved.token && fresh ? saved : null;
   } catch { return null; }
 }
 
-function connect(last = "") {
+function connect(last = null) {
   if (!token) return;
   $("disconnect").hidden = false;
   run(async () => {
@@ -3931,10 +3980,16 @@ function connect(last = "") {
     if (!inbox) return;
     showIssued("");
     const home = isGuest() ? "shelf" : "today";
-    const start = (last === "shelf" || workbenchViews.has(last) || last === "profile") && canOpenView(last) ? last : home;
-    if (steps?.state?.article) steps.replaceState({}, ""); // Left by a reload while reading.
+    const { view: wanted, choice } = last ?? {};
+    const start = (["shelf", "profile", "trash"].includes(wanted) || workbenchViews.has(wanted)) && canOpenView(wanted) ? wanted : home;
+    stepping = true;
     if (canOpenView(start)) setView(start);
+    if (start === "shelf" && wanted === "shelf") shelf.choose(choice);
+    stepping = false;
+    stepView(true); // Also over a step that a reload left open.
     remember();
+    const kept = editor.adopt();
+    if (kept) notify("找回了断开前没有保存的内容，可在「收录」或文章的「更多」里继续。");
     if (isShelf()) loadShelf();
     else {
       shelf.loadFacets();
@@ -4058,7 +4113,7 @@ function leaveSession() {
 }
 $("disconnect").addEventListener("click", leaveSession);
 window.addEventListener("beforeunload", event => {
-  if (!issued && !joining?.unsure && (!token || !hasUnsaved())) return;
+  if (!issued && !joining?.unsure && !editor.holding() && (!token || !hasUnsaved())) return;
   event.preventDefault();
   event.returnValue = true;
 });
@@ -4182,15 +4237,15 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("pagehide", () => {
   const saved = remembered();
-  disconnect();
-  if (saved) try { sessionStorage.setItem(sessionKey, JSON.stringify(saved)); } catch { /* See remember. */ }
+  disconnect("", false, true);
+  if (saved) try { sessionStorage.setItem(sessionKey, JSON.stringify({ ...saved, left: Date.now() })); } catch { /* See remember. */ }
 });
 // Also when the browser brings the whole page back from its memory.
 window.addEventListener("pageshow", () => {
   const saved = !token && remembered();
   if (!saved) return;
   token = saved.token;
-  connect(saved.view);
+  connect(saved);
 });
 const themeKey = "spark.theme";
 function showTheme(value) {
@@ -4341,10 +4396,12 @@ $("dialog").addEventListener("close", () => {
   setBehind(false);
   $("dialog").classList.remove("as-page");
   document.body.classList.remove("focused");
-  // Going back arrives later and would undo a page opened right now, so that page takes over this step.
+  // Going back arrives later and would undo what opens right now, so that takes over this step.
   const onward = inbox ? reader?.next : null;
-  const form = typeof onward === "function"; // It opens over the list, so nothing takes the step over.
-  if (steps?.state?.article) onward && !form ? steps.replaceState({}, "") : steps.back();
+  if (steps?.state?.open && !onward) {
+    backing = true;
+    steps.back();
+  }
   stopReading();
   if (reader) exact.closed(reader);
   research?.closed();
@@ -4370,7 +4427,7 @@ $("dialog").addEventListener("close", () => {
     const target = opener.isConnected ? opener : replacement;
     (target ?? (isShelf() ? $("shelf-query") : currentTab()))?.focus();
   }
-  if (form) onward();
+  if (typeof onward === "function") onward();
   else if (onward) {
     const { action, value } = onward;
     [...$("sidebar").querySelectorAll("button")].find(el => el.dataset.action === action && el.dataset.value === value)?.click();
@@ -4388,29 +4445,46 @@ document.addEventListener("keydown", event => {
 });
 
 function setFocus(on) {
-  if (!reading?.data) return;
+  if (!reading?.data) {
+    if (!on) document.body.classList.remove("focused");
+    return;
+  }
   keepPlace(reading, () => document.body.classList.toggle("focused", on));
   $("reader-focus").setAttribute("aria-pressed", String(on));
 }
 
 window.addEventListener("popstate", event => {
-  if (!inbox) return;
-  if (reading && $("dialog").open) {
-    const reader = reading;
-    // Unsaved work keeps the article open. Then the step is put back, and a second one leaves.
-    returnFromReader().then(() => { if (reading === reader && !reader.returning) keepStep(); });
+  if (backing) {
+    // The step of something that was closed on the page. Something new may have opened since.
+    backing = false;
+    if ($("dialog").open) keepStep();
     return;
   }
-  stepTo(event.state?.view);
+  if (!inbox) return;
+  if ($("dialog").open) {
+    // Closing takes the step away again. Until then, as with unsaved work, everything stays in place.
+    keepStep();
+    if (reading && $("dialog").classList.contains("as-page")) returnFromReader();
+    else if ($("dialog").dispatchEvent(new Event("cancel", { cancelable: true }))) $("dialog").close();
+    return;
+  }
+  stepTo(event.state);
 });
 // While something runs, a page could not load. The step is taken when that has ended.
 function stepTo(next) {
   if (busy) { laterStep = next; return; }
-  if (!next || next === view || $("dialog").open) return;
+  if (!next?.view || samePlace(next, place()) || $("dialog").open) return;
   stepping = true;
   try {
-    setView(next);
-    if (view === next) { remember(); if (!enter(next)) render(); }
+    if (view !== next.view) setView(next.view);
+    if (view === next.view) {
+      if (view === "shelf") {
+        shelf.choose(next.choice);
+        $("shelf-query").value = "";
+      }
+      remember();
+      if (!enter(view)) render();
+    }
   } finally { stepping = false; }
 }
 
@@ -4524,7 +4598,12 @@ document.addEventListener("click", event => {
       setView(value);
       if (view !== value) return;
       remember();
-      if (isShelf()) { shelf.clear(); $("shelf-query").value = ""; }
+      if (isShelf()) {
+        shelf.clear();
+        $("shelf-query").value = "";
+        stepView();
+        remember();
+      }
       if (enter(value)) return;
       break;
     case "shelf-retry":

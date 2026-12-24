@@ -1,18 +1,23 @@
 // 收录 and 整理: links, quick notes, editing an own article, its category and source, and the bin.
-// Unsaved text lives in this page only. Closing a form keeps it, ending the session drops it.
+// Unsaved text lives in this page only. Closing a form keeps it. Leaving the account on purpose drops it.
+// When the session is lost, the drafts wait for the same account.
 globalThis.createEditor = host => {
   const { $, esc, button, option, modal, notify, post, run } = host;
   const categories = ["信息", "播客", "会议", "论文", "剪藏", "随手记", "简报", "报告"];
   const longest = 2 * 1024 * 1024;
   const refusals = {
-    attachment_limit: "附件超过上限。", storage_limit: "你的存储空间已满。请腾出空间，或请管理员提高上限。",
-    not_owner: "只能修改自己的文章。", not_found: "文章已不可用。"
+    attachment_limit: "附件超过上限。", not_found: "文章已不可用。"
   };
 
   let note = null;              // The one quick note being written.
   const edits = new Map();      // One draft per article, by its id.
   let open = null;              // The draft whose form is on screen.
   let bin = null, ticket = 0;
+  let held = null;              // Drafts of a lost session, with the account they belong to.
+  const account = () => {
+    const { service, workspace, member } = host.capabilities() ?? {};
+    return member ? JSON.stringify([service, workspace, member]) : "";
+  };
 
   const labels = () => host.capabilities()?.library?.labels === true;
   const blankNote = () => ({ id: "note-" + crypto.randomUUID(), base: 0, title: "", body: "", category: "随手记", pending: null });
@@ -111,21 +116,37 @@ globalThis.createEditor = host => {
 
   function saveNote() {
     const draft = note;
-    const body = draft.body.trim();
+    // Blank lines go, the indentation of the first line stays.
+    const body = draft.body.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd();
     if (!body) return notify("请先写内容。", true);
     if (tooLong(body)) return;
-    const first = body.split("\n").find(line => line.trim()).replace(/^[#>\s*+-]+/, "").trim();
-    const title = draft.title.trim() || ([...first].length > 40 ? [...first].slice(0, 40).join("") + "…" : first) || "随手记";
-    // A heading that became the title is not shown twice.
-    const rest = body.replace(/^#{1,6}\s[^\n]*\n+/, "");
-    const text = !draft.title.trim() && first === title && rest.trim() && rest !== body ? rest : body;
+    const { title, text } = named(draft.title.trim(), body);
+    let apart = false;
     run(async () => {
-      await store(draft, contentOf({ ...draft, title, body: text }));
+      try {
+        await store(draft, contentOf({ ...draft, title, body: text }));
+      } catch (error) {
+        if (error.message !== "revision_conflict") throw error;
+        // An earlier try did arrive and was changed since. That one is left alone.
+        Object.assign(draft, { id: blankNote().id, base: 0 });
+        apart = true;
+        await store(draft, contentOf({ ...draft, title, body: text }));
+      }
       note = null;
       $("dialog").close();
       host.added();
-      notify("已保存到书架。");
+      notify(apart ? "上次保存的那篇已在别处改过，这次另存为新的一篇。" : "已保存到书架。");
     }, explain);
+  }
+  // A note without a title takes its first line. A heading that became the title is not shown twice.
+  function named(title, body) {
+    if (title) return { title, text: body };
+    const [, heading, rest] = body.match(/^#{1,6}[ \t]+([^\n]*?)[ \t]*(?:\n([^]*))?$/) ?? [];
+    const first = heading ?? body.split("\n")[0].trim().replace(/^(?:>[ \t]*|[-*+][ \t]+)+/, "");
+    const letters = [...first];
+    const short = letters.length > 40 ? letters.slice(0, 40).join("") + "…" : first;
+    const text = heading && short === heading && rest?.trim() ? rest.replace(/^(?:[ \t]*\r?\n)+/, "") : body;
+    return { title: short || "随手记", text };
   }
 
   const tooLong = body => {
@@ -140,9 +161,9 @@ globalThis.createEditor = host => {
 
   // ---- Editing an own article
 
-  function edit(id) {
-    if (edits.has(id) && changed(edits.get(id))) return editForm(edits.get(id));
-    edits.delete(id); // Nothing was written, so the latest text is read.
+  // A draft with nothing written in it is replaced by the latest text.
+  function edit(id, fresh = false) {
+    if (!fresh && edits.has(id) && changed(edits.get(id))) return editForm(edits.get(id));
     const active = ticket;
     run(async () => {
       const doc = await post("read", { id });
@@ -165,7 +186,7 @@ globalThis.createEditor = host => {
         <label>标题<input name="title" maxlength="500" required></label>
         <label>正文（Markdown）<textarea name="body" rows="20" required></textarea></label></form>
       <div id="edit-preview" class="editor-preview" tabindex="0" hidden></div>
-      <p>${draft.shared ? "保存后会停止共享，需要时请重新共享。" : ""}改过的段落上的划线会列为「待核对」。</p>`,
+      <p>${draft.shared ? "这篇文章正在共享，保存后会停止共享，需要时请重新共享。" : ""}改过的段落上的划线会列为「待核对」。</p>`,
       button("稍后再改", "edit-close", draft.id) + button("放弃修改", "edit-discard", draft.id) + '<button class="primary" form="edit-form">保存</button>');
     const form = $("edit-form");
     show(form, draft);
@@ -188,13 +209,27 @@ globalThis.createEditor = host => {
   function saveEdit(draft) {
     const title = draft.title.trim();
     if (!title || !draft.body.trim()) return notify("标题和正文都不能为空。", true);
-    if (tooLong(draft.body)) return;
+    if (draft.body !== draft.saved.body && tooLong(draft.body)) return;
     if (!changed(draft)) return leaveEdit(draft.id);
     run(async () => {
       try {
         await store(draft, contentOf({ id: draft.id, title, body: draft.body }));
       } catch (error) {
         if (error.message !== "revision_conflict") throw error;
+        // Sharing raises the revision too. Then the text is still the one that was opened.
+        const latest = await post("read", { id: draft.id });
+        const { base, shared } = draft;
+        draft.shared = latest.shared === true;
+        if (latest.archived) return notify("这篇文章在废纸篓里，恢复后才能保存。你的修改还在这里。", true);
+        if (latest.title === draft.saved.title && latest.body === draft.saved.body) {
+          draft.base = latest.rev;
+          if (draft.shared && !shared) {
+            editForm(draft);
+            return notify("这篇文章刚在别处共享。保存会停止共享，确认后请再按一次保存。", true);
+          }
+          return base === latest.rev ? undefined : saveLater(draft);
+        }
+        draft.latest = latest.rev;
         editForm(draft, { conflict: true });
         return;
       }
@@ -206,13 +241,10 @@ globalThis.createEditor = host => {
     }, explain);
   }
 
+  // Only the version that the person was told about is replaced.
   function overwrite(draft) {
-    run(async () => {
-      const versions = await post("versions", { ids: [draft.id] });
-      if (!Number.isInteger(versions[draft.id])) return notify("文章已不可用或在废纸篓里。你的修改还在这里，可以复制出来。", true);
-      draft.base = versions[draft.id];
-      saveLater(draft);
-    });
+    draft.base = draft.latest;
+    saveEdit(draft);
   }
   // The running step has to end before the next one starts.
   const saveLater = draft => setTimeout(() => { if (edits.get(draft.id) === draft) saveEdit(draft); });
@@ -256,13 +288,21 @@ globalThis.createEditor = host => {
   }
   function archive(id, rev) {
     run(async () => {
-      await post("archive", { id, rev });
+      await settle("archive", id, rev);
       edits.delete(id);
       $("dialog").close();
       host.removed(id);
       bin = null;
       notify("已移到废纸篓。");
-    }, explain);
+    }, () => "");
+  }
+  // The answer may have been lost, or another device was first. What counts is where the article is now.
+  async function settle(operation, id, rev) {
+    try { await post(operation, { id, rev }); } catch (error) {
+      if (!host.offline(error) && error.status !== 409) throw error;
+      const doc = await post("read", { id });
+      if (doc.archived !== (operation === "archive")) await post(operation, { id, rev: doc.rev });
+    }
   }
 
   async function loadBin() {
@@ -290,11 +330,11 @@ globalThis.createEditor = host => {
     const item = bin?.items.find(entry => entry.id === id);
     if (!item) return;
     run(async () => {
-      await post("restore", { id, rev: item.rev });
+      await settle("restore", id, item.rev);
       bin.items = bin.items.filter(entry => entry !== item);
       host.restored(id);
       notify("已恢复到书架。");
-    }, explain);
+    }, () => "");
   }
   function renderBin() {
     if (!bin || bin.loading) return '<p class="empty muted" role="status">正在读取废纸篓…</p>';
@@ -314,7 +354,9 @@ globalThis.createEditor = host => {
       case "edit-discard":
         if (draft && changed(draft) && !window.confirm("放弃对这篇文章的修改？")) return true;
         edits.delete(value); leaveEdit(value); return true;
-      case "edit-reload": edits.delete(value); edit(value); return true;
+      case "edit-reload":
+        if (window.confirm("放弃你的修改，换成最新版？")) edit(value, true);
+        return true;
       case "edit-overwrite": if (draft) overwrite(draft); return true;
       case "label-close": $("dialog").close(); host.reopen(value); return true;
       case "archive-confirm": archive(...JSON.parse(value)); return true;
@@ -336,6 +378,24 @@ globalThis.createEditor = host => {
     shared, act, capture, edit, labelForm, askArchive, loadBin, renderBin, unsaved, labels,
     drafted: id => edits.has(id) && changed(edits.get(id)),
     available: () => host.canImport(),
-    reset: () => { ticket++; note = open = bin = null; edits.clear(); }
+    holding: () => held !== null,
+    // Called before the account is forgotten.
+    reset(keep) {
+      const who = account();
+      if (!keep) held = null;
+      else if (who && unsaved()) held = { who, note: note && changed(note) ? note : null, edits: [...edits].filter(([, draft]) => changed(draft)) };
+      ticket++;
+      note = open = bin = null;
+      edits.clear();
+    },
+    // Another account never sees them.
+    adopt() {
+      const mine = held?.who === account() ? held : null;
+      held = null;
+      if (!mine) return false;
+      note = mine.note;
+      for (const [id, draft] of mine.edits) edits.set(id, draft);
+      return true;
+    }
   };
 };

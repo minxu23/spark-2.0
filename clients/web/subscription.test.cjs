@@ -70,7 +70,7 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
   };
   vm.runInNewContext(research + ";\n" + code, {
     ...(kept ? { sessionStorage: kept.session, localStorage: kept.local, history: kept.history } : {}), window, navigator: { clipboard: { writeText: async text => { copied.push(text); } } }, Date:clock, crypto: require("node:crypto").webcrypto, setInterval: (callback, every) => intervals.push({ callback, every }), location: new URL(address), btoa, setTimeout: callback => { timers.set(++timerId, callback); return timerId; },
-    clearTimeout: id => timers.delete(id), document, fetch, TextEncoder, TextDecoder, AbortSignal, AbortController, FormData,
+    clearTimeout: id => timers.delete(id), document, fetch, TextEncoder, TextDecoder, AbortSignal, AbortController, FormData, Event: window.Event,
     matchMedia: () => ({ matches: narrow }), atob, Blob,
     URL: Object.assign(function (value) { return new URL(value); }, {
       createObjectURL: blob => { saved.push(blob); const url = `blob:test/${++blobId}`; blobs.add(url); return url; },
@@ -5306,7 +5306,7 @@ test("浏览器后退先离开文章，再回到上一页；阅读时点侧栏�
   for (let i = 0; i < 4; i++) await app.settle();
   assert.equal(app.$("dialog").open, false);
   assert.equal(app.$("workspace-title").textContent, "星标");
-  assert.equal(kept.history.state.article, undefined);
+  assert.equal(kept.history.state.open, undefined);
 });
 
 test("取消输入法候选的 Esc 不离开文章，刚点星标就离开也会存好再走", async () => {
@@ -5328,7 +5328,7 @@ test("取消输入法候选的 Esc 不离开文章，刚点星标就离开也会
 test("在文章里刷新后，浏览器后退仍能回到原来的页面；操作进行中后退会等它结束", async () => {
   let release;
   const history = browserHistory();
-  history.replaceState({ view: "today", article: true });
+  history.replaceState({ view: "today", open: true });
   const app = page(fixture(), op => {
     if (op === "jobs") return new Promise(resolve => { release = () => resolve({ items: [], next: null }); });
     return { capabilities: shelfCaps, shelf_facets: shelfFacets, shelf: { items: [labelled("a")], next: null },
@@ -5371,11 +5371,15 @@ test("今天选了分类时列出这一类的全部资料，查看全部沿用�
 });
 
 // A small service that keeps articles the way the real one does.
-function keeper({ feed = [] } = {}) {
+function keeper({ feed = [], kept } = {}) {
   const docs = new Map([["a", { title: "旧标题", body: "# 开头\n\n第一段", rev: 3, archived: false, labels: { category: "论文", source: "arXiv" } }]]);
-  const receipts = new Map(), state = { docs, lose: false, items: feed };
+  const receipts = new Map(), state = { docs, lose: false, items: feed, member: "me", denied: false, facets: null };
   const app = page(() => null, (op, body) => {
     const doc = docs.get(body.id);
+    if (state.denied) return { status: 401, body: { error: "access_denied" } };
+    if (op === "shelf_facets" && state.facets) return state.facets;
+    if (op === "capabilities") return { ...shelfCaps, documentImport: true, member: state.member };
+    if (op === "subscription_inbox") return { ...fixture(), items: state.items };
     if (op === "put") {
       const digest = JSON.stringify(body), prior = receipts.get(body.request);
       if (prior && prior.digest !== digest) return { status: 409, body: { error: "request_changed" } };
@@ -5389,8 +5393,9 @@ function keeper({ feed = [] } = {}) {
       return receipts.get(body.request).reply;
     }
     if (op === "read" || op === "reader") {
+      if (op === "read" && doc?.archived) return { id: body.id, owner: "me", title: doc.title, body: doc.body, rev: doc.rev, archived: true, attachments: [] };
       if (!doc || doc.archived) return { status: 404, body: { error: "not_found" } };
-      return op === "read" ? { id: body.id, owner: "me", title: doc.title, body: doc.body, rev: doc.rev, archived: false, shared: false, attachments: [] } :
+      return op === "read" ? { id: body.id, owner: "me", title: doc.title, body: doc.body, rev: doc.rev, archived: false, shared: doc.shared === true, attachments: [] } :
         readingItem("doc", body.id, { title: doc.title, body: doc.body, rev: doc.rev, version: 0, owner: "me", labels: doc.labels });
     }
     if (op === "archive" || op === "restore") {
@@ -5404,7 +5409,7 @@ function keeper({ feed = [] } = {}) {
     if (op === "pull") return { items: [...docs].map(([id, { title, rev, archived }]) => ({ id, title, rev, archived, owner: "me" })), next: null };
     if (op === "shelf") return { items: alive.map(([id, { title, rev, labels }]) => labelled(id, { title, rev, ...labels })), next: null };
     if (op === "subscription_clip") {
-      state.items = body.urls.map((url, index) => ({ id: `c${index}`, source: "single-1", state: "unknown", title: url, url, video: url.includes("youtube") ? "abcdefghijk" : "", document: "", job: "", published: "" }));
+      state.items = body.urls.map((url, index) => ({ id: `c${index}`, source: "single-1", state: "unknown", title: url, url, video: url.includes("youtube") ? "abcdefghijk" : "", document: "", job: "", published: "", ...state.clipped }));
     }
     if (op === "subscription_clip") return { ...fixture(), items: [{ ...state.items[0], id: "stranger", title: "别的新条目" }, ...state.items], clipped: state.items.map(item => item.id) };
     if (op === "subscription_plan") return { plan: "p1", count: body.selected.length, allowAudio: false, service: "team", groups: [], model: "仅抓取正文",
@@ -5414,7 +5419,8 @@ function keeper({ feed = [] } = {}) {
     return { capabilities: { ...shelfCaps, documentImport: true }, shelf_facets: shelfFacets, continuity_list: { items: [] },
       personal_get: { version: 0, fields: {} }, brief: { today: 1, total: 0, unread: 0, items: [], edition: null } }[op] ??
       { ...fixture(), items: state.items };
-  });
+  }, false, () => state.token ?? "fixture-only", Date, "http://127.0.0.1:18761", kept);
+  if (kept) kept.history.app = app;
   const write = async (name, value) => {
     const field = app.$("dialog").querySelector(`[name="${name}"]`);
     field.value = value;
@@ -5526,4 +5532,145 @@ test("收录网页链接一步完成，含节目时先看计划", async () => {
   await settle();
   assert.equal(callsFor(app, "subscription_start").length, 1);
   assert.equal(app.$("workspace-title").textContent, "订阅工作台");
+});
+
+const browser = () => ({ session: storage(), local: storage(), history: browserHistory() });
+
+test("浏览器后退先关掉表单，内容还在；收藏的筛选能后退，刷新后也还在", async () => {
+  const kept = browser();
+  const { app, write, settle } = keeper({ kept });
+  const back = async () => { kept.history.back(); await settle(); };
+  await app.connect({ stay: true });
+  await app.fire(app.$("capture"), "click");
+  await app.click("capture", "note");
+  await write("body", "写到一半");
+  await back();
+  assert.equal(app.$("dialog").open, false);
+  assert.equal(app.$("workspace-title").textContent, "今天");
+  assert.equal(warnsOnLeave(app), true);
+  await app.click("shelf-list", "later");
+  await app.click("shelf-list", "starred");
+  await settle();
+  assert.equal(kept.history.at, 2);
+  await back();
+  assert.equal(app.$("workspace-title").textContent, "稍后再读");
+  assert.equal(callsFor(app, "shelf").at(-1).list, "later");
+  await app.fire(app.window, "pagehide");
+  await app.fire(app.window, "pageshow");
+  await settle();
+  assert.equal(app.$("workspace-title").textContent, "稍后再读");
+  await back();
+  assert.equal(app.$("workspace-title").textContent, "今天");
+});
+
+test("侧栏数量迟到时，不清掉正在填写的内容", async () => {
+  const { app, state, settle } = keeper();
+  let release;
+  state.facets = new Promise(resolve => { release = () => resolve(shelfFacets); });
+  await app.connect({ stay: true });
+  await app.click("view", "jobs");
+  const field = app.$("job-lookup-id");
+  field.value = "job-1";
+  release();
+  await settle();
+  assert.equal(app.$("job-lookup-id"), field);
+  assert.match(app.$("collections").textContent, /arXiv/);
+});
+
+test("只有共享变了不算冲突，但会先提醒保存将停止共享；放弃修改要先确认", async () => {
+  const { app, docs, write, settle, open } = keeper();
+  await open();
+  await app.click("reader-edit", "a");
+  await settle();
+  await write("body", "我的版本");
+  Object.assign(docs.get("a"), { rev: 4, shared: true });
+  await app.fire(app.$("edit-form"), "submit");
+  await settle();
+  assert.equal(docs.get("a").rev, 4);
+  assert.doesNotMatch(app.$("dialog").textContent, /在别处改过/);
+  assert.match(app.$("dialog").textContent, /保存后会停止共享/);
+  Object.assign(docs.get("a"), { rev: 5, body: "别处的版本" });
+  await app.fire(app.$("edit-form"), "submit");
+  await settle();
+  await app.click("edit-reload", "a");
+  await settle();
+  assert.equal(app.$("edit-form").querySelector('[name="body"]').value, "我的版本");
+  assert.equal(warnsOnLeave(app), true);
+  app.confirmWith(() => true);
+  await app.click("edit-reload", "a");
+  await settle();
+  assert.equal(app.$("edit-form").querySelector('[name="body"]').value, "别处的版本");
+});
+
+test("随手记的标题不改原文，回复丢失又在别处改过时另存一篇", async () => {
+  const { app, state, docs, write, settle } = keeper();
+  await app.connect({ stay: true });
+  const save = async text => {
+    await app.fire(app.$("capture"), "click");
+    if (!app.$("note-form")) await app.click("capture", "note");
+    await write("body", text);
+    await app.fire(app.$("note-form"), "submit");
+    await settle();
+    const last = [...docs.values()].at(-1);
+    return [last.title, last.body];
+  };
+  assert.deepEqual(await save("# -5℃ 的早晨\n\n正文"), ["-5℃ 的早晨", "正文"]);
+  assert.deepEqual(await save("**重要**：明天"), ["**重要**：明天", "**重要**：明天"]);
+  assert.deepEqual(await save("\n    code\n文字"), ["code", "    code\n文字"]);
+  assert.deepEqual(await save("- 买菜"), ["买菜", "- 买菜"]);
+  const long = "字".repeat(39) + "😀后面";
+  assert.deepEqual(await save(long), ["字".repeat(39) + "😀…", long]);
+  state.lose = true;
+  await save("第一版");
+  const [id] = [...docs].at(-1);
+  Object.assign(docs.get(id), { body: "手机改过", rev: 2 });
+  await write("body", "第二版");
+  await app.fire(app.$("note-form"), "submit");
+  await settle();
+  assert.equal(docs.get(id).body, "手机改过");
+  assert.equal([...docs.values()].at(-1).body, "第二版");
+});
+
+test("会话失效后，没保存的内容只还给同一个账号", async () => {
+  for (const member of ["me", "other"]) {
+    const { app, state, write, settle } = keeper();
+    await app.connect({ stay: true });
+    await app.fire(app.$("capture"), "click");
+    await app.click("capture", "note");
+    await write("body", "很长的内容");
+    state.denied = true;
+    await app.fire(app.$("note-form"), "submit");
+    await settle();
+    assert.equal(app.$("workspace").hidden, true);
+    assert.doesNotMatch(app.document.body.innerHTML, /很长的内容/);
+    assert.match(app.$("feedback").textContent, /同一账号重新连接/);
+    assert.equal(warnsOnLeave(app), true);
+    Object.assign(state, { denied: false, member });
+    await app.connect({ stay: true });
+    await settle();
+    await app.fire(app.$("capture"), "click");
+    if (!app.$("note-form")) await app.click("capture", "note");
+    assert.equal(app.$("note-form").querySelector('[name="body"]').value, member === "me" ? "很长的内容" : "");
+  }
+});
+
+test("收录链接：去掉 # 后的位置，指出不合格的一行，说明废纸篓里的旧文章", async () => {
+  const { app, state, docs, settle } = keeper();
+  await app.connect({ stay: true });
+  const clip = async text => {
+    await app.fire(app.$("capture"), "click");
+    app.$("clip-form").querySelector('[name="urls"]').value = text;
+    await app.fire(app.$("clip-form"), "submit");
+    await settle();
+  };
+  await clip("https://a.invalid/1\nhttp://b.invalid/2");
+  assert.match(app.$("dialog").textContent, /不是可以收录的 HTTPS 链接：http:\/\/b\.invalid\/2/);
+  assert.equal(callsFor(app, "subscription_clip").length, 0);
+  await app.click("close");
+  await clip("https://a.invalid/1#one\nhttps://a.invalid/1#two\nhttps://a.invalid/2");
+  assert.deepEqual(callsFor(app, "subscription_clip")[0].urls, ["https://a.invalid/1", "https://a.invalid/2"]);
+  docs.get("a").archived = true;
+  state.clipped = { state: "collected", document: "a" };
+  await clip("https://a.invalid/old");
+  assert.match(app.$("feedback").textContent, /在废纸篓里/);
 });
