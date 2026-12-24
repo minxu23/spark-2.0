@@ -46,6 +46,8 @@ def _store(space, member, **saved):
 
 
 def forget(space, c, member):
+    from . import review_answers
+    review_answers.forget(space, member)
     c.execute("DELETE FROM member_models WHERE member=?", (member,))
     _file(space, member).unlink(missing_ok=True)
 

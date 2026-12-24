@@ -34,6 +34,7 @@ let access = null;
 let exact = null;
 let shelf = null;
 let editor = null;
+let answers = null;
 const readingViews = new Set(["today", "shelf", "review"]);
 const workbenchViews = new Map([["inbox", "待处理"], ["overview", "工作概览"], ["sources", "管理来源"],
   ["jobs", "任务中心"], ["results", "成果"], ["research", "研究项目"], ["members", "成员管理"]]);
@@ -248,10 +249,12 @@ const readingKey = (kind, id) => JSON.stringify([kind, id]);
 let reviewUnsupported = false;
 
 class APIError extends Error {
-  constructor(status, message, { field, records } = {}) {
+  constructor(status, message, { field, records, id, changed } = {}) {
     super(message);
     this.status = status;
     this.field = field;
+    this.changed = changed === true;
+    if (typeof id === "string") this.running = id;
     this.records = Array.isArray(records) ? records.filter(item => typeof item === "string") : [];
   }
 }
@@ -309,6 +312,9 @@ function clearDraft() {
 
 // What was not chosen by the person keeps the drafts for the same account. See editor.adopt().
 function disconnect(message = "", error = false, keep = error) {
+  const asked = answers.asking();
+  // Nobody can collect the answer any more.
+  answers.drop();
   session.abort();
   session = new AbortController();
   token = "";
@@ -316,7 +322,7 @@ function disconnect(message = "", error = false, keep = error) {
   laterStep = null;
   lock(false);
   inbox = null;
-  const others = composer !== null || personalDrafts.size > 0 || readingDrafts.size > 0 || reviewDirty() || research?.dirty() || exact.unsaved();
+  const others = composer !== null || asked || answers.written() || personalDrafts.size > 0 || readingDrafts.size > 0 || reviewDirty() || research?.dirty() || exact.unsaved();
   const kept = editor.reset(keep);
   choices = [];
   clipping = null;
@@ -332,6 +338,7 @@ function disconnect(message = "", error = false, keep = error) {
   pairingTicket = null;
   if (!joining?.unsure) joining = null;
   showChosen();
+  answers.reset();
   access.reset();
   shelf.reset();
   remember("");
@@ -860,6 +867,7 @@ const relayReview = () => syncReview() && hasContinuity("handoff");
 const newReview = () => ({ title: "复盘摘录", messages: [] });
 let content = newReview(), savedReview, pendingReview, relay = "", recentReviews = [];
 let recentGeneration = 0;
+let keeping = null, unkept = false, again = false; // the automatic save of an answer, one that still has to wait, and one to repeat after the next check
 let reviewDeadline = 0, expiryTimer;
 
 function reviewAlive() {
@@ -892,12 +900,15 @@ function validSnapshot({version,confirmedAt,sources,content}) {
 }
 
 function detachReview() {
+  // An answer belongs to the paragraphs that it was asked about.
+  answers?.drop();
+  unkept = again = false;
   savedReview = pendingReview = null;
   relay = "";
   content = newReview();
 }
 
-const reviewDirty = () => savedReview ? snapshotOf(content) !== savedReview.snapshot :
+const reviewDirty = () => savedReview ? snapshotOf(content) !== savedReview.snapshot || picks.length !== savedReview.count :
   Boolean(content.draft || content.messages.length || content.title !== newReview().title);
 
 // A different selection starts a new session, but the title and draft are the person's own words.
@@ -941,20 +952,19 @@ function reviewTools() {
   return `<div class="actions">${recentReviews.map((r,i) => button("恢复 · " + (r.title || r.target.id),"review-open",i)).join("")}
     ${relayReview() ? '<label>接力码 <input id="review-ref" autocomplete="off"></label>' + button("接收复盘","review-resolve") : ""}</div>
     ${picks.length || reviewDirty() ? `<label>标题 <input id="review-title" value="${esc(content.title)}"></label>
-    ${content.messages.map(m => `<p>${m.role === "user" ? "我" : "助手"} · ${esc(m.text)}
-      ${m.sourceIndices.map(i => button("原段 " + (i+1),"review-cite",i)).join("")}</p>`).join("")}
     <label>随保存同步的草稿 <textarea id="review-draft">${esc(content.draft || "")}</textarea></label>
     <div class="actions">${button("保存会话","review-save","","",!picks.length)}
-    ${savedReview ? button("删除会话","review-delete") + (relayReview() ? button("接力已保存版本","review-issue") : "") : ""}</div>
+    ${savedReview ? button("删除会话","review-delete") + (relayReview() ? button("接力已保存版本","review-issue") : "") : ""}
+    ${content.messages.length ? button("导出 Markdown","review-export") : ""}</div>
     ${relay ? '<p>接力码（5 分钟有效）<code>' + esc(relay) + '</code></p>' : ""}` : ""}`;
 }
 
-const reviewFields = new Set(["review-title", "review-draft", "review-ref"]);
-let composing = false;
+const reviewFields = new Set(["review-title", "review-draft", "review-ref", "review-question", "review-kind"]);
+let composing = "";
 let reviewRedraw = false;
-document.addEventListener("compositionstart", ({target}) => { composing = reviewFields.has(target.id); });
+document.addEventListener("compositionstart", ({target}) => { composing = reviewFields.has(target.id) ? target.id : ""; });
 document.addEventListener("compositionend", () => {
-  composing = false;
+  composing = "";
   if (!reviewRedraw) return;
   reviewRedraw = false;
   // The final input event of the composition is delivered first.
@@ -964,19 +974,32 @@ document.addEventListener("compositionend", () => {
 // Redraw without interrupting the field in use.
 function drawReview() {
   const html = renderReview();
-  if (composing && $("review-draft") && html.includes('id="review-draft"')) {
+  if (composing && $(composing) && html.includes(`id="${composing}"`)) {
     reviewRedraw = true;
     return;
   }
-  const field = reviewFields.has(document.activeElement?.id) ? document.activeElement : null;
+  const used = document.activeElement;
+  const field = reviewFields.has(used?.id) ? used : null;
+  const control = !field && $("main-list").contains(used) ? { ...used.dataset } : null;
+  const heading = control && [...$("main-list").querySelectorAll(".review-turn h3")].indexOf(used);
   const ref = $("review-ref")?.value;
   const { selectionStart, selectionEnd, scrollTop } = field ?? {};
   $("main-list").innerHTML = html;
-  composing = false;
+  answers.drawn(picks.length);
+  composing = "";
+  if (unkept) keepAnswer();
   if (ref && $("review-ref")) $("review-ref").value = ref;
+  if (control) {
+    const same = [...$("main-list").querySelectorAll("[data-action]")].find(el => control.action && el.dataset.action === control.action && el.dataset.value === control.value && !el.disabled);
+    const headings = [...$("main-list").querySelectorAll(".review-turn h3")];
+    // The answer has come when its question is no longer in the field.
+    const fresh = control.action === "answer-stop" && $("review-question")?.value === "" ? headings.at(-1) : null;
+    // Whoever is reading further up stays there.
+    (same ?? headings[heading] ?? fresh ?? $("main-list").querySelector('[data-action="answer-stop"]') ?? $("review-question") ?? $("workspace-title")).focus({ preventScroll: true });
+  }
   const next = field && $(field.id);
   if (!next) return;
-  next.focus();
+  next.focus({ preventScroll: true });
   next.setSelectionRange?.(selectionStart, selectionEnd);
   next.scrollTop = scrollTop;
 }
@@ -1004,7 +1027,8 @@ function reviewSources() {
 }
 
 function sameSources(latest) {
-  return validSnapshot(latest) && latest.sources.length === picks.length &&
+  // Paragraphs that joined a conversation stand at the end until they are saved.
+  return validSnapshot(latest) && latest.sources.length === savedReview.count && latest.sources.length <= picks.length &&
       latest.sources.every((s,i) => s && s.kind === picks[i].kind && s.id === picks[i].id &&
         s.rev === picks[i].rev && s.section === picks[i].section &&
         s.paragraph === picks[i].index && canonicalReviewQuote(s.quote) === canonicalReviewQuote(picks[i].text));
@@ -1019,14 +1043,25 @@ function keepReviewCopy(latest) {
   return true;
 }
 
-function clearPrivateReview() {
+// Questions and answers of this page that no saved session holds. They are about the person's own articles only.
+// What came with a session may quote an article that others have taken back, so it is never kept this way.
+const askedHere = new Set();
+// A session whose source has changed cannot be opened again, so then what it holds counts as well.
+const unsavedTalk = (lost = false) => content.messages.slice(lost ? 0 : savedReview?.talk ?? 0).filter(message => askedHere.has(message.id)).map(({ role, text }) => (role === "user" ? "问：" : "答：") + text).join("\n\n");
+const intoDraft = (talk, draft = "") => [...[draft, talk].filter(text => text?.trim()).join("\n\n")].slice(0, 32000).join("");
+const lostWords = (asked, talk) => (asked ? "正在回答的问题已停止，可能已产生费用。" : "") + (talk ? "这里的问答放进了草稿。" : "");
+
+function clearPrivateReview(lost = false) {
+  const asked = answers.asking(), talk = unsavedTalk(lost);
+  answers.hide();
   resetReview();
-  if (reading?.citation) {
+  if (talk) content.draft = intoDraft(talk);
+  if (reading?.citation && !reading.report) {
     stopReading();
     $("dialog").close();
     $("dialog").replaceChildren();
   }
-  reviewStatus = "会话或来源已变化，无法核验，请重新打开。";
+  reviewStatus = "会话或来源已变化，无法核验，请重新打开。" + lostWords(asked, talk);
   render();
 }
 
@@ -1045,6 +1080,11 @@ async function postReview(operation, payload) {
 
 async function reviewAction(action, value) {
   if (!syncReview() || view !== "review" || foregroundCheck === reviewTicket) return;
+  if (["review-open", "review-resolve", "review-delete"].includes(action) && answering()) return;
+  if (keeping) {
+    await keeping;
+    if (view !== "review" || foregroundCheck === reviewTicket) return;
+  }
   const usesHandoff = action === "review-issue" || action === "review-resolve";
   if (usesHandoff && !relayReview()) return;
   const ref = $("review-ref")?.value.trim();
@@ -1090,7 +1130,7 @@ async function reviewAction(action, value) {
       picks = sources.map(({kind,id,rev,section,paragraph,quote}) => ({kind,id,rev,section,index:paragraph,text:quote}));
       content = {title:remote.title, draft:remote.draft,
         messages:remote.messages.map(({id,role,text,sourceIndices}) => ({id,role,text,sourceIndices}))};
-      savedReview = {target,version,snapshot:snapshotOf(content)};
+      savedReview = {target,version,snapshot:snapshotOf(content),count:picks.length,talk:content.messages.length};
       return verifyReview(true);
     }
     if (!picks.length) throw Error();
@@ -1101,23 +1141,20 @@ async function reviewAction(action, value) {
       if (typeof result.ref !== "string" || !result.ref) throw Error();
       relay = result.ref;
     } else {
-      const deleting = action === "review-delete";
-      const target = savedReview?.target ?? pendingReview?.target ?? {kind:"session",id:crypto.randomUUID()};
-      const body = {target,baseVersion:savedReview?.version ?? 0,
-        ...(deleting ? {} : {sources:reviewSources(),content})};
-      const snapshot = snapshotOf(content);
-      const key = JSON.stringify(body);
-      if (pendingReview?.key !== key) pendingReview = {key,target,request:crypto.randomUUID()};
-      const result = await postReview(deleting ? "review_delete" : "review_save",{...body,request:pendingReview.request});
-      if (!current()) return;
-      if (!Number.isSafeInteger(result.version) || result.version <= body.baseVersion) throw Error();
-      if (deleting) {
-        if (result.deleted !== true) throw Error();
+      if (action === "review-delete") {
+        await settlePending(postReview);
+        if (!current()) return;
+        const body = {target:savedReview.target,baseVersion:savedReview.version};
+        const key = JSON.stringify(body);
+        if (pendingReview?.key !== key) pendingReview = {key,target:body.target,request:crypto.randomUUID()};
+        const result = await postReview("review_delete",{...body,request:pendingReview.request});
+        if (!current()) return;
+        if (!Number.isSafeInteger(result.version) || result.version <= body.baseVersion || result.deleted !== true) throw Error();
         resetReview();
         reviewStatus = "会话已删除。";
       } else {
-        savedReview = {target,version:result.version,snapshot};
-        pendingReview = null;
+        await sendReview(postReview);
+        if (!current()) return;
         reviewStatus = "会话已保存。";
       }
       listReviews();
@@ -1168,6 +1205,8 @@ function keepReviewOffline() {
 }
 
 function resetReview() {
+  answers?.drop();
+  unkept = again = false;
   setReviewDeadline(0);
   detachReview();
   recentGeneration++;
@@ -1176,6 +1215,116 @@ function resetReview() {
   reportReady = false;
   reviewStatus = "";
   reviewTicket++;
+}
+
+// An answer costs money, so it goes into the saved session at once, without interrupting what is being typed.
+let refused = false;
+function keepAnswer() {
+  if (!syncReview() || !picks.length) return;
+  // Another check or save is on its way. The page is drawn again when it ends, and then it is this one's turn.
+  again = false;
+  unkept = Boolean(keeping) || foregroundCheck === reviewTicket;
+  if (unkept) return;
+  if (!validContent(content, picks.length)) { reviewStatus = notKept; return; }
+  const kept = content, active = session;
+  // A check that began before must not take the new version for a change from elsewhere.
+  reviewTicket++;
+  keeping = (async () => {
+    try {
+      await sendReview(post);
+      if (content !== kept) return;
+      reviewStatus = "回答已随会话保存。";
+      refused = false;
+      if (view === "review") listReviews();
+    } catch (error) {
+      if (active !== session) return;
+      if (error.status === 401) return disconnect("会话已失效，请重新连接。", true);
+      if (content === kept) {
+        const offline = connectionFailure(error);
+        // Once more when the sources have been checked. A second refusal is for the person to look at.
+        again = offline || error.status === 409 && !refused;
+        refused = error.status === 409;
+        reviewStatus = offline ? "连接中断，回答还没有保存到会话。恢复后会再保存一次。"
+          : refused ? "回答还没有保存到会话，因为原文或会话刚在别处变化。可以先存为报告或导出。" : notKept;
+        if (view !== "review") notify("复盘的" + reviewStatus, true);
+      }
+    } finally {
+      keeping = null;
+    }
+    if (active === session && view === "review") render();
+  })();
+}
+
+const notKept = "回答还没有保存到会话，请检查标题后点「保存会话」。";
+
+// Whether a save without an answer arrived is found out by sending it once more, as it was.
+async function settlePending(send) {
+  const before = pendingReview;
+  if (!before?.body) return;
+  try {
+    const { version } = await send("review_save", { ...before.body, request: before.request });
+    if (pendingReview !== before) return;
+    if (!Number.isSafeInteger(version) || version <= before.body.baseVersion) throw new Error();
+    savedReview = { target: before.target, version, snapshot: snapshotOf(before.body.content), count: before.body.sources.length, talk: before.body.content.messages.length };
+  } catch (error) {
+    if (![400, 404, 409, 413].includes(error.status)) throw error;
+  }
+  if (pendingReview === before) pendingReview = null;
+}
+
+async function sendReview(send) {
+  const kept = content;
+  const compose = () => ({ target: savedReview?.target ?? pendingReview?.target ?? { kind: "session", id: crypto.randomUUID() },
+    baseVersion: savedReview?.version ?? 0, sources: reviewSources(), content: JSON.parse(snapshotOf(content)) });
+  let body = compose();
+  if (pendingReview && pendingReview.key !== JSON.stringify(body)) {
+    await settlePending(send);
+    if (content !== kept) return;
+    body = compose();
+  }
+  const key = JSON.stringify(body);
+  if (pendingReview?.key !== key) pendingReview = { key, body, target: body.target, request: crypto.randomUUID() };
+  const { version } = await send("review_save", { ...body, request: pendingReview.request });
+  if (content !== kept) return;
+  if (!Number.isSafeInteger(version) || version <= body.baseVersion) throw new Error();
+  savedReview = { target: body.target, version, snapshot: snapshotOf(body.content), count: body.sources.length, talk: body.content.messages.length };
+  pendingReview = null;
+}
+
+const answering = () => answers.asking() && (notify("正在回答，请等它结束或先停止。", true), true);
+
+// With a conversation, new paragraphs join at the end, so that its numbers stay right.
+function changedPicks(joined) {
+  if (!joined || !content.messages.length && !answers.asking()) detachKeepingDraft();
+  reportReady = false;
+  reviewTicket++;
+  reviewStatus = "";
+}
+const mayDrop = () => !answering() && (!content.messages.length ||
+  window.confirm(unsavedTalk() ? "移出这一段会清空页面上的问答，其中有还没保存的回答。继续？" : "移出这一段会清空页面上的问答。已保存的会话仍在「复盘」顶部。继续？"));
+const mostPicks = () => syncReview() ? 20 : 12;
+
+function addPicks(rows) {
+  const fresh = rows.filter(row => row.text.length <= 12000 && !picks.some(p => p.kind === row.kind && p.id === row.id && p.section === row.section && p.index === row.index))
+    .slice(0, Math.max(0, mostPicks() - picks.length));
+  if (!fresh.length) { notify("没有加入新的段落。选材可能已达上限，或这些段落已经选过。", true); return 0; }
+  picks.push(...fresh);
+  changedPicks(true);
+  render();
+  return fresh.length;
+}
+
+// The whole article, or as many of its longest paragraphs as there is room for, in their order.
+function pickArticle(reader) {
+  const { kind, id, data, section, sections } = reader;
+  const room = mostPicks() - picks.length;
+  const all = sections[section].map((text, index) => ({ kind, id, rev: data.rev, section, index, text, title: data.title }))
+    .filter(({ text, index }) => pickIndex(reader, index) < 0 && text.length <= 12000 && !/^#{1,6}\s|^!\[[^\]]*\]\([^)]*\)$/.test(text.trim()) && text.trim());
+  const chosen = new Set([...all].sort((a, b) => b.text.length - a.text.length).slice(0, Math.max(0, room)));
+  const added = addPicks(all.filter(row => chosen.has(row)));
+  if (!added) return;
+  renderReader(reader);
+  notify(added < all.length ? `选材最多 ${mostPicks()} 段，已加入最长的 ${added} 段，还有 ${all.length - added} 段没有加入。` : `已加入 ${added} 段，可在「复盘」查看。`);
 }
 
 function pickIndex(reader, index) {
@@ -1187,17 +1336,16 @@ function togglePick(reader, index, control) {
   const text = reader.sections[reader.section][index];
   if (!text) return;
   const old = pickIndex(reader, index);
-  if (old >= 0) picks.splice(old, 1);
-  else {
-    if (picks.length >= (syncReview() ? 20 : 12)) return notify("选材已达上限，请先移除部分选材。", true);
+  if (old >= 0) {
+    if (!mayDrop()) return;
+    picks.splice(old, 1);
+  } else {
+    if (picks.length >= mostPicks()) return notify("选材已达上限，请先移除部分选材。", true);
     if (text.length > 12000) return notify("这一段过长，请选择较短的段落。", true);
     picks.push({kind: reader.kind, id: reader.id, rev: reader.data.rev,
       section: reader.section, index, text, title: reader.data.title});
   }
-  detachKeepingDraft();
-  reportReady = false;
-  reviewTicket++;
-  reviewStatus = "";
+  changedPicks(old < 0);
   control.setAttribute("aria-pressed",String(old < 0));
   control.textContent = old >= 0 ? "加入复盘" : "移出复盘";
   notify(`已选 ${picks.length} 段 · 关闭阅读器后可在「复盘」查看。`);
@@ -1214,13 +1362,31 @@ function renderReview() {
     <div class="actions">${reportReady ? button("回到原段", "review-cite", i) : ""}${button("移除", "review-remove", i)}</div>
   </article>`).join("");
   return `<section class="panel review-panel"><h2>${title} · ${picks.length} 段</h2>
-    <p class="muted">按选材顺序摘录原文。${syncReview() ? "点击保存后跨端同步。" : "仅本次会话可见，刷新或断开后清空。"}不调用模型，不计费。</p>
-    ${reviewTools()}
+    <p class="muted">按选材顺序摘录原文。${syncReview() ? "点击保存后跨端同步。" : "仅本次会话可见，刷新或断开后清空。"}摘录不调用模型，不计费。</p>
+    ${answers.turns(content)}
     ${reviewStatus ? `<p role="status">${esc(reviewStatus)}</p>` : ""}
-    ${picks.length ? `<div class="actions">${reportReady ? "" : button("生成摘录报告","review-build","","primary")}
+    ${answers.form(picks.length)}
+    ${reviewTools()}
+    ${picks.length ? `<div class="actions">${reportReady ? "" : button("生成摘录报告","review-build","","primary")}${answers.excerpt()}
+        ${button("按关键词找段落","find-open")}
         ${button("继续选材","view","shelf")}${button("清空选材","review-clear")}</div>${cards}`
-      : `${reviewDirty() ? "<p>未保存的标题和草稿仍在本页。重新选材后可保存。</p>" : ""}<p>打开一篇资料，在段落操作中选择「加入复盘」。</p>${button("去书架选材","view","shelf","primary")}`}
+      : `${reviewDirty() ? "<p>未保存的标题和草稿仍在本页。重新选材后可保存。</p>" : ""}<p>打开一篇资料，在段落操作中选择「加入复盘」。</p><div class="actions">${button("去书架选材","view","shelf","primary")}${button("按关键词找段落","find-open")}</div>`}
   </section>`;
+}
+
+// An article that changed elsewhere still holds a chosen paragraph at its place. Only its revision moves on.
+function followText(data) {
+  for (const p of picks) {
+    if (data?.kind === p.kind && data.id === p.id && Number.isSafeInteger(data.rev) && data.rev > p.rev && matchesPick({ ...p, rev: data.rev }, data)) p.rev = data.rev;
+  }
+}
+function followSources(latest) {
+  if (!Array.isArray(latest?.sources)) return;
+  latest.sources.forEach((s, i) => {
+    const p = picks[i];
+    if (p && s?.kind === p.kind && s.id === p.id && s.section === p.section && s.paragraph === p.index && s.rev > p.rev &&
+        canonicalReviewQuote(s.quote) === canonicalReviewQuote(p.text)) p.rev = s.rev;
+  });
 }
 
 function matchesPick(p, data) {
@@ -1234,16 +1400,20 @@ function matchesPick(p, data) {
 function invalidatePicks(predicate, reason, readable = false) {
   if (!picks.some(predicate)) return;
   const keep = !reason || (readable && !reviewDeadline && reviewDirty());
-  if (!keep && (savedReview || pendingReview || content.messages.length || content.draft)) { clearPrivateReview(); return; }
+  if (!keep && (savedReview || pendingReview || content.messages.length || content.draft)) { clearPrivateReview(true); return; }
+  const asked = answers.asking(), talk = keep && reason ? unsavedTalk(true) : "";
+  if (reason) answers.hide();
   if (keep) detachKeepingDraft();
   else detachReview();
+  if (talk) content.draft = intoDraft(talk, content.draft);
   picks = picks.filter(p => !predicate(p));
   reportReady = false;
-  reviewStatus = reason;
+  reviewStatus = reason + lostWords(asked, talk);
   reviewTicket++;
 }
 
 async function citeReview(pick, control) {
+  if (keeping) await keeping;
   if (!pick || !reviewAlive()) return;
   if (savedReview) {
     const ticket = reviewTicket;
@@ -1253,19 +1423,21 @@ async function citeReview(pick, control) {
       if (!current() || !adoptCapabilities(caps) || !current()) return;
       const latest = await postReview("review_get", {target:savedReview.target});
       if (!current()) return;
+      followSources(latest);
       if (latest.version !== savedReview.version || !sameSources(latest) ||
-          snapshotOf(latest.content) !== savedReview.snapshot) return reviewDirty() ? verifyReview() : clearPrivateReview();
+          snapshotOf(latest.content) !== savedReview.snapshot) return reviewDirty() || answers.asking() ? verifyReview() : clearPrivateReview();
     } catch (error) {
       if (!current()) return;
       if (error.status === 401) return disconnect("请重新连接。",true);
-      return connectionFailure(error) ? keepReviewOffline() : clearPrivateReview();
+      return connectionFailure(error) ? keepReviewOffline() : clearPrivateReview(error.changed);
     }
   }
   openReader(pick.kind, control, pick);
 }
 
 async function verifyReview(build = false, background = false) {
-  if (background && foregroundCheck === reviewTicket) return;
+  if (background && (keeping || foregroundCheck === reviewTicket)) return;
+  if (keeping) await keeping;
   const ticket = ++reviewTicket;
   const current = () => ticket === reviewTicket && view === "review" && reviewAlive();
   if (!background) {
@@ -1275,12 +1447,20 @@ async function verifyReview(build = false, background = false) {
   }
   if (savedReview) {
     try {
-      const latest = await postReview("review_get",{target:savedReview.target});
+      let latest = await postReview("review_get",{target:savedReview.target});
       if (!current()) return;
+      if (latest.version !== savedReview.version && pendingReview?.body) {
+        // The newer version may be the save that this page has no answer for.
+        await settlePending(postReview);
+        if (!current()) return;
+        latest = await postReview("review_get",{target:savedReview.target});
+        if (!current()) return;
+      }
+      followSources(latest);
       if (latest.version === savedReview.version ? !sameSources(latest) ||
           snapshotOf(latest.content) !== savedReview.snapshot : !validSnapshot(latest)) return clearPrivateReview();
       if (latest.version !== savedReview.version) {
-        if (!reviewDirty() || !keepReviewCopy(latest)) return clearPrivateReview();
+        if (!(reviewDirty() || answers.asking()) || !keepReviewCopy(latest)) return clearPrivateReview();
         background = false;
         foregroundCheck = ticket;
         render();
@@ -1288,7 +1468,7 @@ async function verifyReview(build = false, background = false) {
     } catch (error) {
       if (!current()) return;
       if (error.status === 401) return disconnect("请重新连接。",true);
-      return connectionFailure(error) ? keepReviewOffline() : clearPrivateReview();
+      return connectionFailure(error) ? keepReviewOffline() : clearPrivateReview(error.changed);
     }
   }
   const sources = new Map(picks.map(p => [readingKey(p.kind,p.id), p]));
@@ -1297,6 +1477,7 @@ async function verifyReview(build = false, background = false) {
     try {
       const data = await post("reader", {kind,id});
       if (!current()) return;
+      followText(data);
       verified.set(key,data);
     } catch (error) {
       if (!current()) return;
@@ -1315,7 +1496,7 @@ async function verifyReview(build = false, background = false) {
   if (picks.some(stale)) {
     invalidatePicks(stale, "来源已更新或不可用，相关选材已移除，请重新选择。",
       picks.filter(stale).every(p => verified.has(readingKey(p.kind,p.id))));
-    if (reading?.citation && stale(reading.citation)) {
+    if (reading?.citation && !reading.report && stale(reading.citation)) {
       stopReading();
       $("dialog").close();
       $("dialog").replaceChildren();
@@ -1325,12 +1506,14 @@ async function verifyReview(build = false, background = false) {
       reviewStatus = "";
       render();
     }
+    if (again) keepAnswer();
     return;
   } else if (build) {
     for (const p of picks) p.title = verified.get(readingKey(p.kind,p.id)).title;
     reportReady = true;
     reviewStatus = "";
   }
+  if (again) unkept = true;
   render();
   $("workspace-title").focus();
 }
@@ -1626,12 +1809,13 @@ async function loadReader(reader) {
       if (draftEntries(reader).length || reader.draft.pending) throw new APIError(502, "服务无法校验待保存草稿的访问权限");
     }
     if (reading !== reader || !$("dialog").open) return;
+    followText(response);
     if (response && picks.some(p => p.kind === kind && p.id === id && !matchesPick(p,response))) {
       invalidatePicks(p => p.kind === kind && p.id === id, "来源已更新，请重新选材。", true);
       render();
       if (reading !== reader) return;
     }
-    if (reader.citation && !reviewAlive()) return;
+    if (reader.citation && !reader.report && !reviewAlive()) return;
     if (reader.citation && !matchesPick(reader.citation,response)) {
       invalidatePicks(p => p.kind === kind && p.id === id, "来源已更新，请重新选材。", true);
       render();
@@ -1700,13 +1884,14 @@ function failReader(reader, error) {
   readerMessage(errorText(error), button("重新打开", "reader-reload"));
 }
 
-function openReader(kind, control, citation = null, resume = null) {
+// `report` is the report that led to this citation.
+function openReader(kind, control, citation = null, resume = null, report = "") {
   if (capabilities?.reading !== true) return;
   stopReading();
   const id = citation?.id ?? control.dataset.value;
   const key = readingKey(kind, id);
   const draft = readingDrafts.get(key) ?? { edits: new Map(), pending: null, copies: [] };
-  const reader = { kind, id, key, draft, opener: resume ? resume.opener : $("dialog").contains(control) ? null : control, citation, resume };
+  const reader = { kind, id, key, draft, opener: resume ? resume.opener : $("dialog").contains(control) ? null : control, citation, resume, report };
   reading = reader;
   loadReader(reader);
 }
@@ -1837,13 +2022,19 @@ function showPanels(reader) {
   if (!available && reader.panel === "personal") reader.panel = null;
   if (!access.shares(reader) && reader.panel === "share") reader.panel = null;
   if (!exact.available(reader) && reader.panel === "marks") reader.panel = null;
-  for (const [name, id] of [["outline", "reader-outline"], ["marks", "reader-marks"], ["layout", "reader-layout"], ["personal", "reader-personal"], ["share", "reader-share"], ["more", "reader-more"]]) {
+  if (!answers.isReport(reader) && reader.panel === "basis") reader.panel = null;
+  for (const [name, id] of [["outline", "reader-outline"], ["marks", "reader-marks"], ["basis", "reader-basis"], ["layout", "reader-layout"], ["personal", "reader-personal"], ["share", "reader-share"], ["more", "reader-more"]]) {
     const control = $(`${id}-toggle`);
     if (!control) return;
     $(id).hidden = reader.panel !== name;
     if (name === "outline" && reader.panel === name) $(id).innerHTML = outlineList(reader);
+    if (name === "basis" && reader.panel === name) {
+      $(id).innerHTML = answers.basisPanel(reader);
+      if (!reader.basis) answers.loadBasis(reader);
+    }
     control.setAttribute("aria-expanded", String(reader.panel === name));
   }
+  $("reader-basis-toggle").hidden = !answers.isReport(reader);
   $("reader-outline-toggle").hidden = headingsOf(reader).length < 2;
   showFlags(reader);
   const toggle = $("reader-personal-toggle");
@@ -1870,12 +2061,24 @@ function outlineList(reader) {
 }
 
 // The text as it is kept: both parts of an episode, or the article.
-function downloadText(reader) {
+const saveText = (title, text) => download(text,
+  `${title.replace(/[\\/:*?"<>|\p{Cc}\p{Cf}]/gu, " ").replace(/^[\s.]+|\s+$/g, "").slice(0, 80) || "资料"}.md`, "text/markdown;charset=utf-8");
+
+function notesText(reader) {
+  const quote = text => text.split(/\r\n?|\n/).map(line => "> " + line).join("\n");
+  // Marks on words and marks on whole paragraphs are kept apart by the service.
+  const rows = [...(exact.list(reader) ?? []),
+    ...(reader.marks ?? []).map(({ section, paragraph, note }) => ({ quote: reader.sections[section]?.[paragraph] ?? "", note }))];
+  return rows.length ? "---\n\n## 我的划线和笔记\n\n" + rows.map(({ quote: words, note }) =>
+    [words ? quote(words) : "", note ? `**笔记**\n\n${note}` : ""].filter(Boolean).join("\n\n")).join("\n\n") : "";
+}
+
+function downloadText(reader, withNotes) {
   if (!reader?.data) return;
+  if (withNotes && hasContinuity("exactMarks") && !exact.list(reader)) return notify("划线和笔记还没有读到，请稍后再下载。", true);
   const { kind, data } = reader;
-  const parts = [`# ${data.title || readingKind(kind)}`, ...(kind === "job" && data.summary?.trim() ? ["## 小结", data.summary, "## 整理稿"] : []), data.body ?? ""];
-  const name = (data.title || readingKind(kind)).replace(/[\\/:*?"<>|\p{Cc}\p{Cf}]/gu, " ").replace(/^[\s.]+|\s+$/g, "").slice(0, 80) || "资料";
-  download(parts.filter(part => part.trim()).join("\n\n") + "\n", `${name}.md`, "text/markdown;charset=utf-8");
+  const parts = [`# ${data.title || readingKind(kind)}`, ...(kind === "job" && data.summary?.trim() ? ["## 小结", data.summary, "## 整理稿"] : []), data.body ?? "", withNotes ? notesText(reader) : ""];
+  saveText(data.title || readingKind(kind), parts.filter(part => part.trim()).join("\n\n") + "\n");
 }
 
 const flagWords = { starred: ["加星标", "取消星标"], later: ["稍后再读", "移出稍后再读"], read: ["标为读过", "标为没读"] };
@@ -1982,6 +2185,7 @@ function renderReader(reader, focusAction) {
   readerPage(`<div class="reader-shell">
     <div class="reader-bar">
       <button type="button" class="reader-back" data-action="close"><svg class="icon" aria-hidden="true"><use href="#i-back"></use></svg>返回列表</button>
+      ${reader.report ? button("回到报告", "reader-to-report", reader.report) : ""}
       ${tabs}
       <div id="reader-language" class="actions reader-tabs" role="group" aria-label="语言" hidden>${readerView.languages.map(([value, name]) =>
         `<button type="button" data-action="reader-language" data-value="${value}">${name}</button>`).join("")}</div>
@@ -1990,6 +2194,7 @@ function renderReader(reader, focusAction) {
         ${panel("outline", "reader-outline", "目录")}
         ${flag("starred")}${flag("later")}
         ${panel("marks", "reader-marks", "")}
+        ${panel("basis", "reader-basis", "依据")}
         ${panel("personal", "reader-personal", "")}
         ${panel("share", "reader-share", "共享")}
         <button type="button" id="reader-more-toggle" data-action="reader-panel" data-value="more" aria-controls="reader-more">${editor.drafted(reader.id) ? "更多 · 有未保存的修改" : "更多"}</button>
@@ -1998,12 +2203,15 @@ function renderReader(reader, focusAction) {
     <section id="reader-outline" class="reader-panel" aria-label="目录" hidden></section>
     ${layoutPanel()}
     <section id="reader-marks" class="reader-panel" aria-label="划线与笔记" hidden></section>
+    <section id="reader-basis" class="reader-panel" aria-label="依据" hidden></section>
     <section id="reader-personal" class="reader-panel" aria-label="个人状态" hidden></section>
     <section id="reader-share" class="reader-panel" aria-label="共享" hidden></section>
     <section id="reader-more" class="reader-panel" aria-label="更多" hidden><h3>更多</h3><div class="reader-actions">
       ${ownArticle(reader) ? button(editor.drafted(reader.id) ? "继续编辑" : "编辑正文", "reader-edit", reader.id) +
         (editor.labels() && data.labels ? button("分类与来源", "reader-label", reader.id) : "") : ""}
+      ${isGuest() ? "" : button("整篇加入复盘", "reader-pick-all")}
       ${button("下载 Markdown", "reader-download")}
+      ${button("下载，附上划线和笔记", "reader-download", "notes")}
       ${ownArticle(reader) ? button("移到废纸篓", "reader-archive", reader.id) : ""}</div></section>
     <div id="reader-scroll" tabindex="0" role="region" aria-label="${sectionName(kind, section)}">
       <header class="reader-head"><h2 id="dialog-title">${esc(data.title || readingKind(kind))}</h2>
@@ -3947,6 +4155,57 @@ shelf = globalThis.createShelf({
   load: () => { if (isShelf()) loadShelf(); }
 });
 
+// Stands in for the control that opened a document, so that the focus finds it in the list later.
+function linkTo(id) {
+  const link = document.createElement("button");
+  Object.assign(link.dataset, { action: "document", value: id });
+  return link;
+}
+
+answers = globalThis.createAnswers({
+  $, esc, button, modal, notify, post, run, errorText, offline: connectionFailure, rerender: () => { if (inbox && view === "review") render(); },
+  fail: (status, message) => new APIError(status, message),
+  capabilities: () => capabilities, lost: () => disconnect("会话已失效，请重新连接。", true),
+  review: () => content, picks: () => picks, sources: reviewSources, paragraphs, most: mostPicks, pick: addPicks,
+  size: words => new TextEncoder().encode(JSON.stringify([reviewSources(), content, words])).length,
+  reportKey: text => JSON.stringify([text, reviewSources()]), reading: () => reading, save: saveText, added: addedToShelf,
+  expiring: () => reviewDeadline > 0,
+  // A last word that needs no answer, also when this session is just ending.
+  tell: (operation, data) => {
+    if (!token) return;
+    fetch(`/v1/${operation}`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(data), credentials: "omit", cache: "no-store", redirect: "error", keepalive: true }).catch(() => {});
+  },
+  verify: () => { if (view === "review") verifyReview(); },
+  preview: text => editorPreview(text),
+  answered: messages => {
+    messages.forEach(message => askedHere.add(message.id));
+    refused = false;
+    // Without a name of its own, the session is found again by its first question.
+    if (!content.messages.length && content.title === newReview().title) content.title = [...messages[0].text.replace(/\s+/g, " ").trim()].slice(0, 60).join("") || content.title;
+    content.messages.push(...messages);
+    reviewStatus = "";
+    if (!content.title.trim()) content.title = newReview().title;
+    keepAnswer();
+    if (view === "review") render();
+    else notify("复盘的回答写好了，可以去「复盘」查看。");
+  },
+  failed: message => {
+    reviewStatus = message;
+    if (view === "review") render();
+    else notify("复盘：" + message, true);
+  },
+  chooseModel: () => access.act("model-edit"),
+  open: id => openReader("doc", linkTo(id)),
+  cite: ({ kind, id, rev, section, paragraph, quote }, reader) => returnFromReader(() =>
+    openReader(kind, linkTo(id), { kind, id, rev, section, index: paragraph, text: quote }, null, reader.id))
+});
+
+function editorPreview(body) {
+  const sections = paragraphs(body), outline = { ...readerView.survey(sections), indented: passages(body) };
+  return sections.map((_, index) => `<div class="reader-text">${readerView.html(sections, index, outline)}</div>`).join("");
+}
+
 const ownArticle = reader => reader?.kind === "doc" && Boolean(reader.data) && reader.data.owner === capabilities?.member && editor.available();
 editor = globalThis.createEditor({
   $, esc, button, option, modal, notify, post, run, errorText, offline: connectionFailure, rerender: render,
@@ -3960,18 +4219,11 @@ editor = globalThis.createEditor({
     $("import-panel").open = true;
     $("import-file").focus();
   },
-  preview: body => {
-    const sections = paragraphs(body), outline = { ...readerView.survey(sections), indented: passages(body) };
-    return sections.map((_, index) => `<div class="reader-text">${readerView.html(sections, index, outline)}</div>`).join("");
-  },
+  preview: editorPreview,
   added: addedToShelf,
   removed: id => { discardUnavailableReading("doc", new Set([id])); addedToShelf(id); },
   restored: id => { documentAccess.unavailable.delete(id); shelf.loadFacets(); },
-  reopen: id => {
-    const link = document.createElement("button");
-    Object.assign(link.dataset, { action: "document", value: id });
-    openReader("doc", link);
-  }
+  reopen: id => openReader("doc", linkTo(id))
 });
 
 // investment.js is optional: without it the page works as before.
@@ -4157,7 +4409,7 @@ $("issued-enter").addEventListener("click", () => {
   connect();
 });
 
-const hasUnsaved = () => composer !== null || editor.unsaved() || research?.dirty() || reviewDirty() || personalDrafts.size > 0 || readingDrafts.size > 0 || exact.unsaved();
+const hasUnsaved = () => composer !== null || answers.asking() || answers.written() || editor.unsaved() || research?.dirty() || reviewDirty() || personalDrafts.size > 0 || readingDrafts.size > 0 || exact.unsaved();
 function leaveSession() {
   if (hasUnsaved() && !window.confirm("有未保存的划线、批注、个人状态、复盘草稿或未发布的内容，断开后会清空。仍要断开？")) return;
   disconnect();
@@ -4170,6 +4422,7 @@ window.addEventListener("beforeunload", event => {
 });
 
 function discardUnavailableReading(kind, ids) {
+  if (kind === "doc") answers.gone(ids);
   invalidatePicks(p => p.kind === kind && ids.has(p.id), readerUnavailable);
   if (kind === "doc") {
     const generation = ++documentAccess.generation;
@@ -4199,6 +4452,8 @@ async function verifyDocumentAccess() {
   const ids = new Set(shelfPage?.items.filter(item => item.kind === "doc").map(item => item.id));
   for (const item of recentReading.items) if (item.target.kind === "doc") ids.add(item.target.id);
   if (reading?.kind === "doc" && !reading.unavailable) ids.add(reading.id);
+  const found = answers.found();
+  for (const id of found) ids.add(id);
   if (!ids.size) return;
 
   let versions;
@@ -4211,8 +4466,18 @@ async function verifyDocumentAccess() {
   if (scope !== documentAccess || typeof versions !== "object" || Array.isArray(versions) ||
       !Object.entries(versions).every(([id, rev]) => ids.has(id) && hasVersion(rev))) return;
   const missing = new Set([...ids].filter(id => !Object.hasOwn(versions, id)));
+  if (found.some(id => missing.has(id))) answers.hide();
   if (missing.size) discardUnavailableReading("doc", missing);
-  const changed = p => p.kind === "doc" && Object.hasOwn(versions,p.id) && versions[p.id] !== p.rev;
+  const changed = p => p.kind === "doc" && Object.hasOwn(versions,p.id) && versions[p.id] > p.rev;
+  for (const id of new Set(picks.filter(changed).map(p => p.id))) {
+    try {
+      followText(await post("reader", { kind: "doc", id }));
+    } catch (error) {
+      if (error.status === 401) throw error;
+      if (connectionFailure(error)) return;
+    }
+    if (scope !== documentAccess) return;
+  }
   if (picks.some(changed)) {
     invalidatePicks(changed, "来源已更新，请重新选材。", true);
     render();
@@ -4623,7 +4888,7 @@ document.addEventListener("click", event => {
   }
   const item = getItem(value);
   const source = getSource(value);
-  if (publicAction(action, value) || access.act(action, value) || exact.act(action, value) || research?.act(action, value) || shelf.act(action, value) || editor.act(action, value)) return;
+  if (publicAction(action, value) || access.act(action, value) || exact.act(action, value) || research?.act(action, value) || shelf.act(action, value) || answers.act(action, value) || editor.act(action, value)) return;
   switch (action) {
     case "profile-disconnect": leaveSession(); return;
     case "profile-refresh":
@@ -4685,7 +4950,13 @@ document.addEventListener("click", event => {
     case "reader-archive":
       if (ownArticle(reading)) { const { data } = reading; returnFromReader(() => editor.askArchive({ id: value, ...data })); }
       return;
-    case "reader-download": downloadText(reading); return;
+    case "reader-download": downloadText(reading, value === "notes"); return;
+    case "reader-pick-all":
+      if (reading?.data && !reading.returning) pickArticle(reading);
+      return;
+    case "reader-to-report":
+      returnFromReader(() => openReader("doc", linkTo(value)));
+      return;
     case "reload": run(async () => { await load(); if (view === "overview") await loadJobs(); }); return;
     case "attention":
       setView("inbox"); resetFilters(); $("state").value = "attention"; break;
@@ -4836,9 +5107,12 @@ document.addEventListener("click", event => {
       reviewAction(action,value); return;
     case "review-build": verifyReview(true); return;
     case "review-clear":
+      if (answering()) return;
       if (reviewDirty() && !window.confirm("清空选材和未保存的标题、草稿？")) return;
       resetReview(); listReviews(); render(); $("workspace-title").focus(); return;
     case "review-remove":
+      if (!mayDrop()) return;
+      if (content.messages.length) detachKeepingDraft();
       invalidatePicks(p => p === picks[Number(value)], "");
       render();
       $("workspace-title").focus();

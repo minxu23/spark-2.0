@@ -127,7 +127,7 @@ def probe(port, token, release):
     """The API must answer as Cloud and serve exactly the Web client of this release."""
     identity = call(port, token, "capabilities")
     need(identity["service"] == "cloud" and identity["role"] == "owner", "端口上的服务不是本机的 Spark Cloud。")
-    for path in ("index.html", "subscription.js", "subscription.css", "markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "shelf.js", "editor.js", "investment-analysis.js", "investment-reviews.js", "investment.js", "investment.css"):
+    for path in ("index.html", "subscription.js", "subscription.css", "markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "shelf.js", "editor.js", "answers.js", "investment-analysis.js", "investment-reviews.js", "investment.js", "investment.css"):
         status, content = request(port, "GET", "/" + path)
         need(status == 200 and content == (release / "runtime/clients/web" / path).read_bytes(),
              f"Web 客户端文件不一致：{path}")

@@ -718,6 +718,7 @@ globalThis.createExactMarks = host => {
     bar: `<div id="exact-bar" class="exact-bar" role="toolbar" aria-label="所选文字" hidden>
       ${button("划线", "exact-mark")}${button("写笔记", "exact-write")}</div>`,
     available: reader => Boolean(entryOf(reader)),
+    list: reader => { const entry = entryOf(reader); return entry ? ordered(current(entry)).map(([, { quote, note }]) => ({ quote: quote ?? "", note: note ?? "" })) : null; },
     version: reader => entryOf(reader)?.version,
     // Another change of the personal state went through and moved the shared number on.
     advance(reader, from, to) {
