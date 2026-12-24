@@ -336,6 +336,7 @@ struct ReaderView: View {
                 Button(origin.sources.isEmpty ? "上一版" : "引用的原文 \(origin.sources.count) 处") { citing = true }.buttonStyle(RoomyButton()).font(.callout)
             }
             if page.canEdit, page.hasDraft { Note(text: "这篇有没保存的修改。", action: ("接着改", { editor = page.editor() })) }
+            if let since = page.offlineSince { Note(text: "现在连不上服务。这是 \(since.formatted(.relative(presentation: .named)))存在这台设备上的版本。", action: ("重试", { Task { await page.open() } })) }
             if let archiveProblem { Note(text: archiveProblem) }
             if page.lostQuote { Note(text: "原文已经改动，没有找到引用的那一段。") }
             if let problem = page.problem { Note(text: problem, action: ("重试", { Task { await page.open() } })) }

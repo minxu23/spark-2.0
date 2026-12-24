@@ -287,6 +287,7 @@ extension Connection {
         guard !ended else { return nil }
         if archived {
             forget(key)
+            offline.remove(key)
             pages[key] = nil
         } else {
             trash.change { $0.filter { $0.id != id } }

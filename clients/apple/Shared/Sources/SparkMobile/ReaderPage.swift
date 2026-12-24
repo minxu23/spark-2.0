@@ -47,6 +47,8 @@ import SparkCore
     /// Why a paragraph note was not saved.
     public internal(set) var markProblem: String?
     public internal(set) var savingMark = false
+    /// When this text was kept, while the service cannot be reached.
+    public private(set) var offlineSince: Date?
     /// Whether a screen shows this page.
     @ObservationIgnored public var isOpen = false
 
@@ -215,7 +217,7 @@ import SparkCore
     /// Also asks again for a page that was read before, because its owner may have changed or withdrawn it.
     public func open() async {
         await read()
-        guard document != nil, problem == nil else { return }
+        guard document != nil, problem == nil, offlineSince == nil else { return }
         await loadEarlier()
         await loadOrigin()
         await connection?.sync.settle(item.key, on: self)
@@ -227,7 +229,16 @@ import SparkCore
         problem = nil
         defer { loading = false }
         do {
-            let new = try await connection.client.reader(kind: item.kind, id: item.id)
+            let new: ReaderDocument
+            do {
+                new = try await connection.client.reader(kind: item.kind, id: item.id)
+                offlineSince = nil
+                connection.offline.keep(new)
+            } catch let error as ReadingProblem where [.unreachable, .lost].contains(error) {
+                guard document == nil || offlineSince != nil, !connection.ended, let kept = connection.offline.document(item.key) else { throw error }
+                new = kept.document
+                offlineSince = kept.saved
+            }
             guard following || new != saved ?? document else { return followWanted() }
             let texts = [ReadingSection.summary: new.summary, .body: new.body]
             let highlights = connection.store.record(item.key).highlights
@@ -295,10 +306,13 @@ import SparkCore
             reporting?.cancel()
             // Nothing of it may stay readable.
             (document, blocks, outlines, files, pictures, places) = (nil, [:], [:], [:], .none, [:])
-            (paragraphs, spots, original, saved) = ([:], [:], nil, nil)
+            (paragraphs, spots, original, saved, offlineSince) = ([:], [:], nil, nil, nil)
             (moved, stuck, confirming, earlier, origin) = ([], [], [], nil, nil)
             // Thirty days are over, but the access to the article is not.
-            if error as? ReadingProblem != .expired { connection.store.dropQuotes(item.key) }
+            if error as? ReadingProblem != .expired {
+                connection.store.dropQuotes(item.key)
+                connection.offline.remove(item.key)
+            }
             connection.forget(item.key)
         }
         problem = MobileSession.message(error)
