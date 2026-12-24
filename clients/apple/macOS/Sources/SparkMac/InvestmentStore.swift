@@ -367,7 +367,10 @@ final class InvestmentStore {
         try await change(id) { project, _, _ in
             var info = project.info
             guard info.seq == base else { throw InvestmentProblem(409, "revision_conflict", records: ["project"]) }
-            if let data { info.data = data }
+            if let data {
+                try project.verifySubjects(data)
+                info.data = data
+            }
             if let state { info.state = state }
             info.seq = project.seq + 1
             return .init(items: [.init(project: info)])

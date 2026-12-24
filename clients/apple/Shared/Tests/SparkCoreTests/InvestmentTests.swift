@@ -13,7 +13,8 @@ struct InvestmentTests {
 
     private static func project(_ kind: String = "security", _ settings: InvestmentValue = [:]) -> InvestmentProject {
         InvestmentProject(id: "p1", info: InvestmentInfo(kind: kind, lead: "m1", seq: 1, data: [
-            "name": "云川半导体", "timezone": "Asia/Shanghai", "external": settings["external"] ?? false, "secrets": settings["secrets"] ?? []]))
+            "name": "云川半导体", "timezone": "Asia/Shanghai", "external": settings["external"] ?? false, "secrets": settings["secrets"] ?? [],
+            "subjects": .list((settings["named"]?.array ?? []).map { ["id": $0, "name": $0] })]))
     }
 
     @Test func anOptionStoredInACompetitionProjectStillOpens() throws {
@@ -56,6 +57,27 @@ struct InvestmentTests {
         #expect(!contract.isEmpty && contract.count <= 20 && InvestmentStarters.metrics == contract)
         for item in contract { for currency in ["", "CNY", "USD", "EUR"] { try InvestmentSchema.validate("metric", item.data(currency: currency)) } }
         #expect(contract[0].data(currency: "USD") == ["name": "营业收入", "scope": "consolidated", "span": "single", "unit": "亿美元", "currency": "USD"])
+    }
+
+    @Test func commonNamesOfMetricsComeWithAHint() throws {
+        let contract = try JSONDecoder().decode(InvestmentStarters.Table.self, from: Data(contentsOf: Self.folder.appendingPathComponent("starters.json")))
+        #expect(!contract.definitions.isEmpty && InvestmentStarters.table == contract)
+        #expect(InvestmentStarters.hints(for: "季度 gmv").count == 1 && InvestmentStarters.hints(for: "研发费用率").isEmpty)
+    }
+
+    @Test func aSubjectKeepsItsRecordsUnderANewName() throws {
+        var project = Self.project("competition", ["named": ["s1", "s2"]])
+        let metric: InvestmentValue = ["name": "毛利率", "unit": "%", "scope": "consolidated", "span": "single", "subject": "s1"]
+        for record in try project.stage([InvestmentChange("metric", "gm", metric)], author: "m1", members: ["m1"], now: 10, text: { _ in nil }) {
+            project.apply(InvestmentCommit(at: 10, items: [.init(record: record)]))
+        }
+        try project.verifySubjects(project.info.data.setting("subjects", [["id": "s1", "name": "甲集团"]]))
+        #expect { try project.verifySubjects(project.info.data.setting("subjects", [["id": "s2", "name": "乙"]])) } throws: {
+            ($0 as? InvestmentProblem)?.reason == "subject_in_use" && ($0 as? InvestmentProblem)?.records == ["metric:gm"]
+        }
+        #expect(throws: InvestmentProblem.self) {
+            try InvestmentSchema.validProject(["name": "甲", "timezone": "UTC", "subjects": [["id": "s1", "name": "甲"], ["id": "s1", "name": "乙"]]])
+        }
     }
 
     @Test func aListOfCompaniesIsReadLineByLine() {
@@ -204,7 +226,7 @@ struct InvestmentTests {
                 }
                 for (id, expected) in step["memo"]?.fields ?? [:] {
                     let parts = project.parts(of: try #require(project.record("memo", id)))
-                    for (key, records) in ["options": parts.options, "valuations": parts.valuations, "assumptions": parts.assumptions,
+                    for (key, records) in ["options": parts.options, "outlooks": parts.outlooks, "valuations": parts.valuations, "assumptions": parts.assumptions,
                                            "prerequisites": parts.prerequisites, "gaps": parts.gaps, "dissent": parts.dissent, "replies": parts.replies] {
                         #expect(records.map { .list([.text($0.type), .text($0.id), .int($0.rev)]) } == expected[key]?.array, name)
                     }
