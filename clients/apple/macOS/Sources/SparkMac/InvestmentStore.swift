@@ -34,6 +34,8 @@ final class InvestmentStore {
         var analysis: Bool { remote.map { $0.link.info.investment?.analysis == true } ?? true }
         /// Older services keep no passages of a withdrawn material.
         var excerpts: Bool { remote.map { $0.link.info.investment?.excerpts == true } ?? true }
+        /// Older services refuse the kind of a material.
+        var sorts: Bool { remote.map { $0.link.info.investment?.categories == true } ?? true }
         /// The same for reviews, committee memos and limits on who sees a material.
         var reviews: Bool { remote.map { $0.link.info.investment?.review == true } ?? true }
         /// The part this person has in a round. Reading rights are enough to write an opinion.
@@ -77,6 +79,7 @@ final class InvestmentStore {
         var file: String?
         /// Participants who may see it besides its owner and the lead. Nil means everyone.
         var viewers: [String]?
+        var category: String?
     }
 
     struct Notice: Equatable {
@@ -106,6 +109,8 @@ final class InvestmentStore {
     var creating = false
     /// The sheet that makes several projects from a list.
     var listing = false
+    /// The sheet that sorts files into the existing projects.
+    var intaking = false
     /// Investigations at work, by project and record.
     var runs: [String: Task<Void, Never>] = [:]
     /// Why the app itself pauses one of them, by the same key.
@@ -419,7 +424,7 @@ final class InvestmentStore {
                         id: target, owner: Self.localAuthor, kind: material.kind, resource: material.resource,
                         digest: material.text.digest, title: String(material.title.prefix(300)), origin: material.origin,
                         published: material.published, added: now, model: closed ? .none : material.model, export: material.export,
-                        seq: project.seq + 1, file: material.file)
+                        seq: project.seq + 1, file: material.file, category: material.category)
                     items.append(.init(material: value))
                     frozen.append(material.text.frozen)
                     next.apply(InvestmentCommit(at: now, items: items))
@@ -542,6 +547,35 @@ final class InvestmentStore {
             }
         }
         try await update(id, material) { $0.model = model; $0.export = export }
+    }
+
+    /// Changes only what kind of material it is. Its permissions go out again as they are.
+    func sort(_ id: String, _ material: InvestmentMaterial, as category: String) async throws {
+        if let remote = entry(id)?.remote {
+            return try await remotely(id, remote) {
+                try await remote.link.api.allowResearch(remote.key, material.id, model: material.model, export: material.export, viewers: nil, category: category)
+            }
+        }
+        try await update(id, material.id) { $0.category = category }
+    }
+
+    /// Like `write`, for an import that has to know what arrived. Nothing is left waiting to be sent.
+    func deliver(_ id: String, _ changes: [InvestmentChange], material: NewMaterial? = nil) async throws {
+        let before = Set(drafts.map(\.id)), materialID = Self.newID("m")
+        try await write(id, changes, material: material, materialID: materialID)
+        let names = changes.map(\.id)
+        guard let left = drafts.first(where: {
+            !before.contains($0.id) && $0.project == id && $0.changes.map(\.id) == names && (material == nil || $0.materialID == materialID)
+        }) else { return }
+        discard(left)
+        throw URLError(.notConnectedToInternet)
+    }
+
+    /// Bytes of text a local project already holds. A service doesn't say.
+    func textBytes(_ id: String) async -> Int? {
+        guard let entry = entry(id), entry.remote == nil, let files else { return nil }
+        let project = entry.project
+        return await Task.detached { files.textBytes(project) }.value
     }
 
     /// The passages that stay when a material is withdrawn, by the evidence that quotes them.

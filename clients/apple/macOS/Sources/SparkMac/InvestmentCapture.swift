@@ -59,11 +59,14 @@ struct InvestmentSource: Identifiable, Hashable {
         guard let document = PDFDocument(data: bytes), !document.isLocked else {
             throw LibraryWriter.Failure("无法读取这份 PDF。")
         }
-        let pages = (0..<document.pageCount).map { index in
-            (document.page(at: index)?.string ?? "").replacingOccurrences(of: "\u{0C}", with: "\n")
-        }
         let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-        return (InvestmentText(body: pages.joined(separator: "\u{0C}")), digest)
+        return (InvestmentText(body: pages(document)), digest)
+    }
+
+    static func pages(_ document: PDFDocument) -> String {
+        (0..<document.pageCount).map { index in
+            (document.page(at: index)?.string ?? "").replacingOccurrences(of: "\u{0C}", with: "\n")
+        }.joined(separator: "\u{0C}")
     }
 }
 
@@ -128,12 +131,17 @@ enum InvestmentPassage {
 }
 
 extension InvestmentStore {
+    /// In front of the name of an imported file, where other materials name a document.
+    nonisolated static let fileMark = "file:"
+
     enum Original: Equatable {
         /// The article and part whose text is the same as the frozen copy.
         case same(String, Int)
         case changed(String, Int)
         case missing
         case manual
+        /// Read from a file outside the library.
+        case file
         /// Kept on a service, which reports whether it changed.
         case service(String)
         /// Someone else put it in, or it is not in this library.
@@ -145,6 +153,7 @@ extension InvestmentStore {
             case .changed: "原文已更新。这里显示放入时的版本。"
             case .missing: "原文已移动或删除。这里显示放入时的版本。"
             case .manual: "手工摘录，尚未核对原文"
+            case .file: "从文件导入。这里显示导入时的版本。"
             case .service("same"): "原文与放入时一致"
             case .service("changed"): "原文已更新。这里显示放入时的版本。"
             case .service: "原文已移动或删除。这里显示放入时的版本。"
@@ -166,6 +175,7 @@ extension InvestmentStore {
             }
             return .unknown
         }
+        if material.resource.hasPrefix(Self.fileMark) { return .file }
         for article in workspace.articles {
             for (index, document) in article.documents.enumerated() {
                 if material.kind == "pdf" {
