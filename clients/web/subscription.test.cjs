@@ -4844,6 +4844,7 @@ test("精确划线：一段里划了很多条以后，还能继续划", () => {
     .sourceMap(line.repeat(120), text => text.replace(/\*\*|\]\([^)]*\)|\[/g, ""));
   const missed = Array.from({ length: 120 }, (_, i) => i).filter(i => !map.toSource(i * shown + 1, i * shown + 6));
   assert.deepEqual(missed, []);
+});
 
 test("Cloud 所有者看到用量和昵称，能更改上限、判定昵称归属，Team 没有这些操作", async () => {
   const people = [{ id: "owner", role: "owner", active: 1, expires: 0, stored: 0, storageLimit: null, names: [] },
