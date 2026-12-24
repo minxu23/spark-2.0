@@ -470,7 +470,7 @@ private actor PersonalService {
         await service.set { $0.away = false; $0.gone = ["a"] }
         let again = try await phone(service)
         #expect(await until { again.sync.waiting == 1 })
-        #expect(await service.marks.count == 1)
+        #expect(await service.get { $0.marks.count } == 1)
     }
 
     @Test func aFullArticleStillLosesWhatWasTakenAway() async throws {
@@ -484,7 +484,7 @@ private actor PersonalService {
         _ = page.highlight(0..<3, at: [2])
         await service.set { $0.away = false }
         await page.open()
-        #expect(await until { await service.marks.count == 1 && service.marks[old.uuidString] == nil })
+        #expect(await until { await service.get { $0.marks.count == 1 && $0.marks[old.uuidString] == nil } })
         #expect(await until { page.stuck.count == 1 })
         #expect(page.record.highlights.count == 2)
     }
