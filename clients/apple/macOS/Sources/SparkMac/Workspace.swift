@@ -279,6 +279,7 @@ final class Workspace {
         guard local?.location == refreshed.location else { return }
         let refreshed=refreshed.bound(journal?.preferences,editedPath:editedPath)
         local = refreshed
+        vault?.look(near: refreshed.location.folder)
         research.attach(refreshed)
         journal?.syncAliases()
         let current=Dictionary(uniqueKeysWithValues:refreshed.articles.map{($0.id,$0)})

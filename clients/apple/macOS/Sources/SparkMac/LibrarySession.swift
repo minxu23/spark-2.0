@@ -145,6 +145,7 @@ final class LibrarySession {
     func returnToStart() {
         guard !stopping else { return }
         cancel()
+        workspace.vault?.lock()
         welcome = true
     }
 

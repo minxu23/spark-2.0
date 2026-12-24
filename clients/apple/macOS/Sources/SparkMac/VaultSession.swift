@@ -51,6 +51,11 @@ final class VaultSession {
         box = folder.flatMap(VaultBox.init)
     }
 
+    /// The vault may come later than the library, from iCloud or because 1.0 has just made it.
+    func look(near folder: URL?) {
+        if box == nil { box = folder.flatMap(VaultBox.init) }
+    }
+
     func choose(_ folder: URL) {
         lock()
         guard let found = VaultBox(near: folder) else {
@@ -126,7 +131,7 @@ final class VaultSession {
     }
 
     private static func isRoman(_ mark: Unicode.Scalar) -> Bool { (0x20...0x7E).contains(mark.value) }
-    static func isRoman(_ text: String) -> Bool { text.unicodeScalars.allSatisfy(isRoman) }
+    static func foreign(_ text: String) -> Int { text.unicodeScalars.count { !isRoman($0) } }
 
     /// What can be said about a hidden password without showing it. 1.0 takes new ones from an English keyboard only, but older
     /// ones may hold other characters, so these are only pointed out.
@@ -135,7 +140,7 @@ final class VaultSession {
         var parts = ["已输入 \(marks.count) 个字符"]
         if let first = marks.first, let last = marks.last,
            [first, last].contains(where: CharacterSet.whitespacesAndNewlines.contains) { parts.append("开头或结尾有空格") }
-        let foreign = marks.count { !isRoman($0) }
+        let foreign = foreign(password)
         if foreign > 0 { parts.append("有 \(foreign) 个不是英文键盘的字符。如果不是有意输入的，请切到英文输入法") }
         return parts.joined(separator: "，")
     }

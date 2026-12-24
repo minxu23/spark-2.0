@@ -17,6 +17,7 @@ struct VaultPanel: View {
     @State private var showsPDF = false
     @State private var exported: URL?
     @State private var monitor: Any?
+    @State private var host = HostWindow()
     @State private var picker: NSOpenPanel?
     @State private var focus: VaultPasswordField.Focus? = .end
     @Environment(\.dismiss) private var dismiss
@@ -49,9 +50,12 @@ struct VaultPanel: View {
         .frame(width: isPage ? nil : 860, height: isPage ? nil : 600)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.paper).foregroundStyle(Theme.ink).tint(prefs.control)
+        .background(host)
         .onAppear {
+            session.look(near: library)
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) { event in
-                MainActor.assumeIsolated { session.touch() }
+                // Work in another window is no use of the vault.
+                MainActor.assumeIsolated { if let window = host.window, event.window === window { session.touch() } }
                 return event
             }
         }
@@ -321,6 +325,14 @@ private struct VaultBlock: View {
     }
 }
 
+/// Knows the window it is in.
+private struct HostWindow: NSViewRepresentable {
+    private let view = NSView()
+    var window: NSWindow? { view.window }
+    func makeNSView(context: Context) -> NSView { view }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
 /// One field for the hidden and the shown password. macOS would put other quotes and dashes into a plain text field,
 /// and would select the whole text whenever it takes the focus. A Chinese input method can also slip a character into a
 /// hidden field that nobody sees, which 1.0 found out with SwiftUI's field. So, as there, only Roman keyboards may type.
@@ -418,9 +430,13 @@ struct VaultPasswordField: NSViewRepresentable {
 
         func controlTextDidChange(_ note: Notification) {
             guard let field = note.object as? NSTextField else { return }
-            // An older password with other characters can be pasted while it is shown.
-            guard parent.isShown || VaultSession.isRoman(field.stringValue) else {
+            // An older password with other characters can be pasted while it is shown, and corrected when hidden again.
+            guard parent.isShown || VaultSession.foreign(field.stringValue) <= VaultSession.foreign(parent.text) else {
+                // What stands behind the insertion point was there before.
+                let editor = field.currentEditor()
+                let behind = (field.stringValue as NSString).length - (editor?.selectedRange.location ?? 0)
                 field.stringValue = parent.text
+                editor?.selectedRange = NSRange(location: max(0, (parent.text as NSString).length - behind), length: 0)
                 NSSound.beep()
                 parent.refused()
                 return
