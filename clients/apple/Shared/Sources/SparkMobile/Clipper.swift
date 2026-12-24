@@ -4,7 +4,7 @@ import SparkCapture
 import SparkCore
 import WebKit
 
-/// Reads the text of collected web pages into the library of this phone, one after the other.
+/// Reads the text of collected web pages and PDFs into the library of this phone, one after the other.
 /// Without a network they wait. A page that refuses says why, and the person may ask again.
 @MainActor @Observable public final class Clipper {
     public struct Page: Sendable {
@@ -26,11 +26,7 @@ import WebKit
     public nonisolated static let page: Read = { url in
         if let page = try await SitePages.read(url, load: FeedSource.network) { return page }
         if let page = try await Paper.read(url, load: FeedSource.network, large: FeedSource.large, look: { try await WebCapture().capture($0, requiresBody: true).markdown }) { return page }
-        let page: WebCapture.Page
-        do { page = try await WebCapture().capture(url, requiresBody: true) } catch let refused as CaptureFailure {
-            if let paper = try await Paper.hidden(at: url, load: FeedSource.network, large: FeedSource.large) { return paper }
-            throw refused
-        }
+        let page = try await WebCapture().capture(url, requiresBody: true)
         return Page(title: page.title, text: page.markdown, facts: ArticleFacts(author: ArticleFacts.name(page.author), published: ArticleFacts.moment(page.published)))
     }
 
@@ -83,7 +79,9 @@ import WebKit
         }
         guard states[id] != .reading else { return }
         states[id] = switch page { case .waiting: .waiting; case .failed(_, let reason): .failed(reason) }
-        if case .waiting = page {
+        if case .waiting(let address) = page {
+            // Whoever collects a post is told first who learns of it. One from a subscription waits until the person has read that.
+            if SitePages.notice(for: address) != nil, (try? await library.entry(id))?.feed != nil { return }
             wanted = id
             Task { await run() }
         }
@@ -139,9 +137,12 @@ import WebKit
 
     private func store(_ page: Page, in id: String, from address: String) async throws {
         // A subscription brings many articles that nobody may open, so their pictures wait until the person asks.
-        let entry = try await library.entry(id)
-        var taken = if let entry, entry.feed == nil { await pictures.take(page.text, of: address, beside: entry.files, isNew: true) } else { PagePictures.Taken(text: page.text) }
-        if let file = page.files.first, entry?.files.contains(where: { $0.name == file.name }) != true {
+        let entry = try await library.entry(id), known = entry?.files ?? []
+        // A service takes no more than this for one article. The paper itself goes before the pictures of its web page.
+        let file = page.files.first.flatMap { file in known.contains { $0.name == file.name } || known.reduce(file.data.count) { $0 + $1.size } > InboxFolder.maxBytes ? nil : file }
+        let beside = known + (file.map { [.init(name: $0.name, digest: "", size: $0.data.count)] } ?? [])
+        var taken = if entry?.feed == nil { await pictures.take(page.text, of: address, beside: beside, isNew: true) } else { PagePictures.Taken(text: page.text) }
+        if let file {
             taken.text = "![[\(file.name)]]\n\n" + taken.text
             taken.files.append(file)
         }
@@ -173,7 +174,12 @@ import WebKit
             } else {
                 // Nor does a feed send Spark into the network at home.
                 guard let url = URL(string: address).flatMap(FeedSource.encrypted) else { throw URLError(.badURL) }
-                page = try await read(url)
+                do { page = try await read(url) } catch let refused as CaptureFailure {
+                    // It may be a PDF that does not say so. A subscription alone is no reason to load a large file.
+                    let isFed = try await library.entry(id)?.feed != nil, isAsked = !isFed || id == wanted
+                    guard isAsked, let paper = try await Paper.hidden(at: url, load: load, large: FeedSource.large) else { throw refused }
+                    page = paper
+                }
             }
             try await store(page, in: id, from: address)
         } catch is LocalLibrary.Problem {

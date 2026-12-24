@@ -14,8 +14,6 @@ public enum ReadingRow: Sendable, Equatable, Identifiable {
         public let path: [Int]
         public let text: String
         public let style: Style
-        /// The next one belongs to the same quote.
-        public var goesOn = false
     }
 
     /// All of an article in one view would make a long one slow. Counted in bytes, which a text knows of itself.
@@ -65,10 +63,8 @@ public enum ReadingRow: Sendable, Equatable, Identifiable {
             return found.count == body.count && !found.isEmpty ? found : nil
         }
         if case .quote(let inner) = block.kind {
-            var found = inner.compactMap { piece($0, [block.id, $0.id], isQuote: true) }
-            guard found.count == inner.count, !found.isEmpty else { return nil }
-            for place in found.indices.dropLast() { found[place].goesOn = true }
-            return found
+            let found = inner.compactMap { piece($0, [block.id, $0.id], isQuote: true) }
+            return found.count == inner.count && !found.isEmpty ? found : nil
         }
         return piece(block, [block.id], isQuote: false).map { [$0] }
     }

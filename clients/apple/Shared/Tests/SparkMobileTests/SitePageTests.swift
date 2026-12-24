@@ -275,6 +275,15 @@ import WebKit
         #expect(await clipper.read(name, from: try await show(page, address)) != nil)
     }
 
+    @Test func anotherArticleIsNotTakenForThisOne() {
+        func isAnother(_ one: String, _ other: String) -> Bool { SitePages.isAnother(URL(string: one)!, than: URL(string: other)!) }
+        let long = "https://mp.weixin.qq.com/s?__biz=A&mid=1&idx=1", note = "https://www.xiaohongshu.com/explore/", id = "0123456789abcdef01234567"
+        #expect(isAnother("https://mp.weixin.qq.com/s/b", "https://mp.weixin.qq.com/s/a") && isAnother("https://mp.weixin.qq.com/s?__biz=A&mid=2&idx=1", long))
+        #expect(isAnother(note + id.replacing("0123", with: "3210"), note + id))
+        #expect(!isAnother(long + "&scene=1", long) && !isAnother(long, "https://mp.weixin.qq.com/s/a") && !isAnother(note + id + "?x=1", "https://www.xiaohongshu.com/discovery/item/" + id))
+        #expect(!isAnother(note + id, "https://xhslink.com/a/b"))
+    }
+
     /// A subscription must not lead Spark through a list of such pages by itself.
     @Test func suchPagesOfASubscriptionWaitUntilTheyAreOpened() async throws {
         let (session, _, connection, library) = try await opened(), feed = Feed(id: UUID(), title: "源", kind: "信息", address: "https://example.org/feed", start: 5, added: .now)
@@ -282,15 +291,25 @@ import WebKit
         for link in ["https://x.com/a/status/20", "https://mp.weixin.qq.com/s/abc", "https://example.org/a.pdf", "https://example.org/plain"] {
             var item = FeedItem(title: link, link: link)
             (item.text, item.isWhole) = ("", false)
-            pages[link] = Clipper.Page(title: "题", text: "正文。")
+            pages[link] = Clipper.Page(title: "题", text: "正文。", category: link.hasSuffix(".pdf") ? Paper.category : nil)
             names.append(try #require(try await library.take(item, of: feed, at: .now)))
         }
         let clipper = try #require(connection.clipper)
         await clipper.run()
         #expect(asked == ["https://example.org/plain"])
+        await clipper.look(names[1])
+        #expect(await until { self.asked.contains("https://mp.weixin.qq.com/s/abc") && clipper.states[names[1]] == nil })
+        // Another company learns of a post, so the person is told before that.
         await clipper.look(names[0])
-        #expect(await until { self.asked.contains("https://x.com/a/status/20") && clipper.states[names[0]] == nil })
-        #expect(asked.count == 2)
+        await clipper.run()
+        #expect(clipper.states[names[0]] == .waiting && asked.count == 2)
+        await clipper.look(names[2])
+        #expect(await until { clipper.states[names[2]] == nil && self.asked.count == 3 })
+        // It keeps the category of its subscription, and is still read as the paper it is.
+        let paper = try #require(try await library.material(names[2]))
+        #expect(paper.category == "信息" && paper.isPaper)
+        await clipper.retry(names[0])
+        #expect(await until { self.asked.last == "https://x.com/a/status/20" && clipper.states[names[0]] == nil })
         withExtendedLifetime(session) {}
     }
 }

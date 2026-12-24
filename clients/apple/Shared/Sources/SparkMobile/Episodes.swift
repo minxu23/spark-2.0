@@ -168,7 +168,7 @@ import SparkCore
         guard let material = try? await library.material(id), !material.isWaiting, let kind = Self.kind(of: material) else { return offers[id] = nil }
         offers[id] = await Task.detached {
             Offer(kind: kind, writer: material.writer, hasWords: material.hasWords, hasAudio: material.audio != nil, seconds: material.seconds,
-                  language: Transcript.language(of: material.title + "\n" + material.text), isPaper: material.category == Paper.category, canSum: material.isWorkable, untranslated: Self.untranslated(material))
+                  language: Transcript.language(of: material.title + "\n" + material.text), isPaper: material.isPaper, canSum: material.isWorkable, untranslated: Self.untranslated(material))
         }.value
     }
 
@@ -675,8 +675,8 @@ import SparkCore
     private func sum(up id: String, _ material: LocalLibrary.Material, _ client: ModelClient) async throws -> String {
         guard material.isWorkable else { throw ModelClient.Failure("正文太短，不用写小结。") }
         let ask = ask(.article(id), client)
-        step(id, material.category == Paper.category ? "正在写导读" : "正在写小结")
-        if material.category == Paper.category {
+        step(id, material.isPaper ? "正在写导读" : "正在写小结")
+        if material.isPaper {
             let text = await Self.plain(Paper.beforeReferences(ArticleTranslation.original(material.text))[...])
             let guide = EpisodePrompt.parsePaper(try await ask(EpisodePrompt.paper(source: material.source, title: material.title, text: String(text.prefix(Paper.most))), 4000, 600))
             try await put(id, Self.summary(guide, by: client, from: "原文", of: text.count, most: Paper.most, heading: "导读"), tldr: guide.tldr, client)

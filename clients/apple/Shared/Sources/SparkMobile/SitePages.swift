@@ -11,6 +11,15 @@ import WebKit
 
     enum Site: Equatable {
         case x(String), redNote, weChat
+
+        /// How the page is opened in a browser and what it says. Nil for X, which has another way.
+        @MainActor var browser: (hosts: [String], script: String, page: ([String], URL) throws -> Clipper.Page)? {
+            switch self {
+            case .x: nil
+            case .redNote: (RedNote.hosts, RedNote.script, RedNote.page)
+            case .weChat: (WeChatPage.hosts, WeChatPage.script, WeChatPage.page)
+            }
+        }
     }
 
     nonisolated static func site(of url: URL) -> Site? {
@@ -34,25 +43,36 @@ import WebKit
 
     /// The page as it stands in this view. Nil when it is one of another site.
     static func read(_ view: WKWebView, for url: URL) async throws -> Clipper.Page? {
-        guard let site = site(of: url) else { return nil }
-        let hosts = site == .weChat ? WeChatPage.hosts : RedNote.hosts
-        guard let address = view.url, PageLook.allows(address, hosts) else { throw Failure("现在打开的不是这篇文章的网页，没有读取。") }
-        let found = try await PageLook.run(site == .weChat ? WeChatPage.script : RedNote.script, in: view)
-        return try site == .weChat ? WeChatPage.page(found, at: address) : RedNote.page(found, at: address)
+        guard let site = site(of: url)?.browser else { return nil }
+        guard let address = view.url, PageLook.allows(address, site.hosts) else { throw Failure("现在打开的不是这篇文章的网页，没有读取。") }
+        guard !isAnother(address, than: url) else { throw Failure("现在打开的是另一篇，没有读取。请回到原来那一篇，或者把这一篇另外收录。") }
+        return try site.page(await PageLook.run(site.script, in: view), address)
+    }
+
+    /// Both addresses name an article in the same way, and not the same one. One that was short may become a long one.
+    nonisolated static func isAnother(_ one: URL, than other: URL) -> Bool {
+        func name(_ url: URL) -> (form: String, name: String)? {
+            let parts = url.path().split(separator: "/").map(String.init), query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
+            switch site(of: url) {
+            case .weChat:
+                if parts.count == 2 { return ("short", parts[1]) }
+                return value("mid").map { ("long", [value("__biz") ?? "", $0, value("idx") ?? "1"].joined(separator: "\n")) }
+            case .redNote: return parts.last.flatMap { $0.wholeMatch(of: /[0-9a-f]{24}/) == nil ? nil : ("note", $0) }
+            default: return nil
+            }
+        }
+        guard let one = name(one), let other = name(other) else { return false }
+        return one.form == other.form && one.name != other.name
     }
 
     /// Nil for every other page.
     static func read(_ url: URL, load: Subscriptions.Load, look: @MainActor (URL, [String], String) async throws -> (values: [String], address: URL) = PageLook.look) async throws -> Clipper.Page? {
-        switch site(of: url) {
-        case nil: return nil
-        case .x(let id): return try await XPost.read(id, load: load)
-        case .redNote:
-            let found = try await look(url, RedNote.hosts, RedNote.script)
-            return try RedNote.page(found.values, at: found.address)
-        case .weChat:
-            let found = try await look(url, WeChatPage.hosts, WeChatPage.script)
-            return try WeChatPage.page(found.values, at: found.address)
-        }
+        let site = site(of: url)
+        if case .x(let id) = site { return try await XPost.read(id, load: load) }
+        guard let site = site?.browser else { return nil }
+        let found = try await look(url, site.hosts, site.script)
+        return try site.page(found.values, found.address)
     }
 
     /// In seconds or in thousandths of one, as a number or as words. Nil for what cannot be the day of a post.

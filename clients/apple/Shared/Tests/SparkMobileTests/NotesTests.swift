@@ -56,24 +56,28 @@ import Testing
 
     @Test func wordsOfSeveralParagraphsReadAsOne() async throws {
         let service = FakeService()
-        await service.set { $0.documents["a"] = Self.document("a", body: "第一段\n\n第二段\n\n> 译文\n\n第三段\n\n## 题\n\n第四段") }
+        await service.set { $0.documents["a"] = Self.document("a", body: "First words here\n\n> 第一段译文\n\nSecond words here\n\n> 第二段译文\n\nThird words here\n\n> 第三段译文\n\n## 题\n\n第四段\n\n> 别人的话\n\n第五段") }
         let page = try await connection(service).page(.sample("a"))
         await page.open()
-        let blocks = page.current.map(\.id), parts = [RunMap.Part(path: [blocks[0]], range: 1..<3), .init(path: [blocks[1]], range: 0..<3), .init(path: [blocks[3]], range: 0..<2)]
+        let blocks = page.current.map(\.id), parts = [RunMap.Part(path: [blocks[0]], range: 6..<16), .init(path: [blocks[2]], range: 0..<17), .init(path: [blocks[4]], range: 0..<5)]
         let ids = page.highlight(parts)
         // Each paragraph has its own, so other devices need to know nothing new. A translation between them does not part them.
-        #expect(ids.count == 3 && page.record.highlights.map(\.paragraph) == [0, 1, 3] && page.highlight(parts) == ids)
-        #expect(page.marked.map(\.ids) == [ids] && page.marked[0].quote == "一段\n第二段\n第三" && page.marked[0].last.id == ids[2])
+        #expect(ids.count == 3 && page.record.highlights.map(\.paragraph) == [0, 2, 4] && page.highlight(parts) == ids)
+        #expect(page.marked.map(\.ids) == [ids] && page.marked[0].quote == "words here\nSecond words here\nThird" && page.marked[0].last.id == ids[2])
         page.setNote(ids[2], "想法")
-        #expect(page.marked.count == 1 && page.marked[0].note == "想法" && page.notesText.contains("> 一段\n> 第二段\n> 第三\n\n想法"))
+        #expect(page.marked.count == 1 && page.marked[0].note == "想法" && page.notesText.contains("> words here\n> Second words here\n> Third\n\n想法"))
 
         // One that ends before the end of its paragraph, or stands behind a heading, is another one.
-        let other = try #require(page.highlight(0..<3, at: [blocks[5]]))
+        let other = try #require(page.highlight(0..<3, at: [blocks[7]]))
         #expect(page.marked.map(\.ids) == [ids, [other]])
         // A note ends what was marked in one go.
         page.setNote(ids[0], "先前的")
         #expect(page.marked.map(\.ids) == [[ids[0]], [ids[1], ids[2]], [other]])
         page.setNote(ids[0], "")
+        // A quote that is no translation parts them.
+        let last = try #require(page.highlight(0..<3, at: [blocks[9]]))
+        #expect(page.marked.map(\.ids) == [ids, [other], [last]])
+        page.removeHighlight(last)
 
         let old = page.removeHighlights(ids)
         #expect(old.count == 3 && page.record.highlights.map(\.id) == [other])

@@ -88,6 +88,10 @@ public actor LocalLibrary {
         var collected: String?
         /// The subscription that brought it is not of the site that the page lies on.
         var isGuest: Bool?
+        /// The text is that of a paper, although a subscription brought it and its category stays.
+        var holdsPaper: Bool?
+
+        var isPaper: Bool { category == Paper.category || holdsPaper == true }
 
         var bytes: Int { files.reduce(0) { $0 + $1.size } }
     }
@@ -288,10 +292,11 @@ public actor LocalLibrary {
             // Another subscription may name the pages and the episodes of this one, and must not keep the real ones away.
             let isOther = $0.feed.map(others.contains) ?? false
             // The same words under the same title are one episode, whichever subscription brought them.
-            if !item.audio.isEmpty, $0.audio == item.audio, !isOther || $0.title == title { return true }
+            let isSameWords = !item.audio.isEmpty && $0.audio == item.audio
+            if isSameWords, $0.title == title { return true }
             // With the same title it is the same, such as from the earlier address of a source that was left.
             if isOwn, $0.isGuest == true, $0.feed != feed.id, isOther || $0.title != title { return false }
-            return item.hasOwnLink && link != nil && $0.link == link
+            return isSameWords && !isOther || item.hasOwnLink && link != nil && $0.link == link
                 // A show that moves gives its episodes new marks and new addresses.
                 || item.isEpisode && published != nil && $0.feed == feed.id && $0.published == published && $0.title == title
         })
@@ -358,7 +363,9 @@ public actor LocalLibrary {
         }
         let new = try replace(entry, title: name, body: body) {
             ($0.page, $0.given) = (nil, nil)
-            if let category, $0.category == "剪藏" { $0.category = category }
+            if let category {
+                if $0.category == "剪藏" { $0.category = category } else if category == Paper.category { $0.holdsPaper = true }
+            }
             ($0.author, $0.published) = (entry.author ?? facts.author, entry.published ?? facts.published)
             $0.files += more
             // Reading its page does not make an article newer.
@@ -430,7 +437,7 @@ public actor LocalLibrary {
         /// The text without the facts above it and without an earlier summary.
         let text: String
         let writer: String?
-        let hasWords, isSubscribed, isWaiting: Bool
+        let hasWords, isSubscribed, isWaiting, isPaper: Bool
 
         var isEpisode: Bool { video != nil || audio != nil || ["播客", "会议"].contains(category) }
         /// Notes on an episode are not what was said. People say at least this much in a second.
@@ -470,7 +477,7 @@ public actor LocalLibrary {
         for mark in [Self.placeholder, Self.unread] where text.contains(mark) { text = text.replacing(mark, with: "").trimmingCharacters(in: .whitespacesAndNewlines) }
         return Material(title: entry.title, source: entry.source, category: entry.category, video: entry.video ?? entry.link.flatMap(InboxItem.video),
                         audio: entry.audio, transcript: entry.transcript, seconds: entry.seconds ?? 0, text: text,
-                        writer: entry.writer, hasWords: entry.hasWords == true, isSubscribed: entry.feed != nil, isWaiting: isWaiting)
+                        writer: entry.writer, hasWords: entry.hasWords == true, isSubscribed: entry.feed != nil, isWaiting: isWaiting, isPaper: entry.isPaper)
     }
 
     private static let headings = ["## 节目简介", "## 原文"]

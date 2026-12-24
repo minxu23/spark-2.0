@@ -136,7 +136,7 @@ import Observation
         case .article(let id):
             guard let entry = try await library.entry(id), !entry.archived else { throw ModelClient.Failure("这篇已经不在资料库里。") }
             var (text, isShortened) = try await library.readable(id)
-            let isPaper = entry.category == Paper.category
+            let isPaper = entry.isPaper
             if isPaper { text = Paper.beforeReferences(text) }
             guard !text.isEmpty else { throw ModelClient.Failure("这篇还没有正文，没法追问。") }
             let part = String(text.prefix(isPaper ? Paper.most : EpisodePrompt.most)), accounts = try await library.accounts(of: [id] + (entry.sources ?? []), [:])

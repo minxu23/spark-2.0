@@ -463,8 +463,9 @@ struct ReaderView: View {
             if let problem = page.problem { Note(text: problem, action: ("重试", { Task { await page.open() } })) }
             if let clipper = page.clipper, let state = clipper.states[page.item.id] {
                 switch state {
-                case .reading: HStack(spacing: 10) { ProgressView(); Text("正在读取网页正文…") }.font(.callout).foregroundStyle(Color.tone(.muted))
-                case .waiting: Note(text: "连上网络后会读取网页正文。", action: ("现在读取", { Task { await clipper.run() } }))
+                case .reading: HStack(spacing: 10) { ProgressView(); Text("正在读取正文…") }.font(.callout).foregroundStyle(Color.tone(.muted))
+                case .waiting: Note(text: SitePages.notice(for: page.original?.absoluteString) ?? (page.original == nil ? "还没有取出 PDF 里的文字。" : "连上网络后会读取网页正文。"),
+                                    action: ("现在读取", { Task { await clipper.retry(page.item.id) } }))
                 case .failed(let reason):
                     Note(text: reason, action: ("重新读取", { Task { await clipper.retry(page.item.id) } }))
                     if clipper.proof(for: page.original) != nil { Button("打开网页自己验证") { proving = true }.buttonStyle(RoomyButton()).font(.callout) }

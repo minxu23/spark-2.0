@@ -12,7 +12,7 @@ import Testing
         let rows = rows("一\n\n二\n\n- 三\n- 四\n\n> 五\n>\n> 六\n\n## 七\n\n八\n\n![图](a.png)\n\n九\n\n十")
         #expect(rows.map(texts) == [["一", "二", "三", "四", "五", "六"], [], [], [], ["九", "十"]])
         guard case .run(let pieces) = rows[0] else { return }
-        #expect(pieces.map(\.goesOn) == [false, false, false, false, true, false] && pieces[4].style == .quote && pieces[2].style == .item(marker: "•", depth: 0))
+        #expect(pieces[4].style == .quote && pieces[2].style == .item(marker: "•", depth: 0))
         // The same names that a highlight uses.
         let known = Set(Passage.all(in: ArticleBlock.parse("一\n\n二\n\n- 三\n- 四\n\n> 五\n>\n> 六")).map(\.path))
         #expect(Set(pieces.map(\.path)) == known)

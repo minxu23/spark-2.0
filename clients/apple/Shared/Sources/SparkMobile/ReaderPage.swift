@@ -527,7 +527,7 @@ import SparkCore
                   from.range.upperBound == ArticleText.plain(all[start].source).unicodeScalars.count else { return false }
             if low == high { return end == start + 1 }
             // A translation may stand between two paragraphs, and nothing else.
-            return blocks[(low + 1)..<high].allSatisfy { if case .quote = $0.kind { true } else { false } }
+            return blocks[(low + 1)..<high].allSatisfy { !shows($0.id, in: .original) }
                 && all[(start + 1)..<end].allSatisfy { $0.path[0] != from.path[0] && $0.path[0] != to.path[0] }
         }
         for highlight in highlightsInOrder {
