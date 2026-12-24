@@ -210,8 +210,11 @@ import SparkCore
         defer { (isWorking, progress) = (false, nil) }
         var whole = whole || last == nil
         isFull = false
+        // What still moves after that many passes waits for the next round.
+        var passes = 5
         repeat {
             again = false
+            passes -= 1
             do {
                 if try await noticeRestore() { whole = true }
                 if whole { try await fetch() }
@@ -238,7 +241,7 @@ import SparkCore
                 return
             }
             whole = false
-        } while again && isOn && !stopped
+        } while again && passes > 0 && isOn && !stopped
     }
 
     private func waitForService(_ whole: Bool) {
@@ -581,8 +584,7 @@ import SparkCore
         guard entry.rev != pair.local || entry.title != pair.title || entry.archived != pair.archived else { return true }
         guard let whole = try await library.whole(id) else { return true }
         if pair.unsure, !pair.archived {
-            try await take(pair.remote)
-            again = true
+            try await compare(id)
             return true
         }
         let isNew = whole.digest != pair.digest
@@ -608,6 +610,7 @@ import SparkCore
                     try save()
                     return true
                 }
+                note(id) { $0.unsure = false }
             }
             if isNew {
                 guard !isFull else { return true }

@@ -614,4 +614,24 @@ private actor ArticleService {
         #expect(try await session.library?.entry("b") != nil)
         #expect(sync.held.map(\.id) == ["a"] && sync.problem == nil)
     }
+
+    /// Not compared since the restore, changed here and in the trash there. This must come to an end.
+    @Test(.timeLimit(.minutes(1))) func anUncomparedArticleInTheTrashEndsTheRound() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "旧", rev: 5) }
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        await service.set { $0.restored = "one"; $0.corrupt = ["a"] }
+        await sync.run(whole: false)
+        await service.set { $0.corrupt = []; $0.articles["a"]?.archived = true; $0.articles["a"]?.rev = 6 }
+        try await edit(session, "a", "手机改的")
+        await service.forgetOperations()
+        let round = Task { await sync.run(whole: false) }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(!sync.isWorking)
+        #expect(await service.operations.count < 40)
+        sync.stop()
+        await round.value
+        #expect(try await library.entry("a")?.archived == true)
+        #expect(try await library.all().contains { !$0.archived && $0.title == "甲（手机上的改动）" })
+    }
 }
