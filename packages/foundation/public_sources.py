@@ -8,6 +8,7 @@ import time
 
 from . import subscription_history as history
 from .subscription_sources import address, limited, readable
+from .youtube_gate import on_youtube
 from .workspace import emit, require, string, uid
 
 MANAGE = {"public_source_save", "public_source_remove", "public_source_check", "public_review"}
@@ -106,7 +107,11 @@ def remember_addresses(c, source):
     for row in c.execute("SELECT id,url FROM feed_items WHERE source=? AND video=''", (source,)).fetchall():
         key = history.identity(row["url"])[0]
         if key != row["id"]:
-            c.execute("INSERT OR REPLACE INTO public_addresses VALUES(?,?,?)", (source, key, row["id"]))
+            c.execute("""INSERT INTO public_addresses VALUES(?,?,?) ON CONFLICT(source,key)
+                         DO UPDATE SET item=excluded.item""", (source, key, row["id"]))
+    c.execute("""DELETE FROM public_addresses WHERE source=? AND rowid IN (
+                 SELECT rowid FROM public_addresses WHERE source=? ORDER BY rowid DESC LIMIT -1 OFFSET ?)""",
+              (source, source, history.ITEMS_KEPT))
 
 
 def listed_item(c, key):
@@ -275,20 +280,22 @@ def call(c, op, user, data, now):
     return suggest(c, me, data, now)
 
 
-def due(c, now):
+def due(c, now, youtube=None):
+    c.create_function("on_youtube", 1, on_youtube)
     return c.execute("""SELECT s.*,coalesce(k.checked,0) AS checked FROM public_sources s
                         LEFT JOIN feed_checks k ON k.source=s.id
-                        WHERE s.active AND s.due<=? ORDER BY s.due,s.id LIMIT 1""", (now,)).fetchone()
+                        WHERE s.active AND s.due<=? AND (? IS NULL OR on_youtube(s.url)=?)
+                        ORDER BY s.due,s.id LIMIT 1""", (now, youtube, youtube)).fetchone()
 
 
-def tick(space, clock=time.time, stop=None):
+def tick(space, clock=time.time, stop=None, youtube=None):
     """Check one due source for every follower at once, without holding a lock during the request."""
-    if space.mode != "cloud":
+    if space.mode != "cloud" or not space.has_room():
         return False
     from .subscription_flow import _fetch, fetch
     started = int(clock())
     with space.transaction() as c:
-        source = due(c, started)
+        source = due(c, started, youtube)
     if not source:
         return False
     rows = _fetch((fetch.discover, source["url"]))

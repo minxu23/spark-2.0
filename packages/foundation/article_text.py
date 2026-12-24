@@ -223,7 +223,7 @@ def _unseen(node):
             or bool(re.search(r"display\s*:\s*none", node.attrs.get("style", ""))))
 
 
-def _clutter(node, total):
+def _clutter(node, total, facts):
     """Whether an element is clutter. Total is the running text of the page."""
     tag, attrs, prose = node.tag, node.attrs, node.prose
     if tag == "ins":
@@ -233,12 +233,12 @@ def _clutter(node, total):
     small = prose <= 400 and prose * 2 <= total
     if attrs.get("data-component-name") == "DigestPostEmbed" or attrs.get("data-spacefinder-role") == "richLink":
         return small
-    if tag == "aside" and any(state is True and item.tag == "address" for item, state in _walk(node) if type(item) is _Node):
+    if tag == "aside" and facts.last(node, "address"):
         return False
     if tag == "blockquote":
         # A preview of another article ends with a link to the rest of it.
-        links = [item for item, state in _walk(node) if state is True and item.tag == "a"]
-        return bool(links) and prose * 2 <= total and bool(_TEASER.fullmatch(_plain(links[-1])))
+        link = facts.last(node, "a")
+        return link is not None and prose * 2 <= total and facts.teaser(link)
     if attrs.get("role") in ("navigation", "complementary", "banner", "contentinfo", "dialog", "search") or tag in ("aside", "form"):
         return small
     if _unseen(node):
@@ -255,6 +255,34 @@ def _clutter(node, total):
     if parts & _RELATED:
         return small or bool(words & _RELATED) and prose * 3 <= total
     return False
+
+
+class _Facts:
+    """What nested elements hold, found in one pass. Asking each of them in turn would read a deep page hundreds of times."""
+
+    def __init__(self, root):
+        self.found, self.teasers = {}, {}
+        seen, starts, latest = 0, {}, {}
+        for item, state in _walk(root):
+            if type(item) is str:
+                continue
+            seen += 1
+            if state is True:
+                if item.tag in ("address", "a"):
+                    latest[item.tag] = seen, item
+                elif item.tag in ("aside", "blockquote"):
+                    starts[id(item)] = seen
+            elif id(item) in starts:
+                start = starts.pop(id(item))
+                self.found[id(item)] = {tag: node for tag, (at, node) in latest.items() if at > start}
+
+    def last(self, node, tag):
+        return self.found.get(id(node), {}).get(tag)
+
+    def teaser(self, link):
+        if id(link) not in self.teasers:
+            self.teasers[id(link)] = bool(_TEASER.fullmatch(_plain(link)))
+        return self.teasers[id(link)]
 
 
 def _strip(root):
@@ -278,7 +306,7 @@ def _strip(root):
 def _prune(root):
     """Remove clutter, but never an element that holds the article."""
     total = root.prose
-    holds = set()
+    holds, facts = set(), _Facts(root)
     for item, state in _walk(root):
         if state is False and _is_content(item) and item.prose * 4 >= total:
             while item is not None and id(item) not in holds:
@@ -293,7 +321,7 @@ def _prune(root):
         for kid in node.kids:
             if type(kid) is str:
                 kept.append(kid)
-            elif id(kid) not in holds and _clutter(kid, total):
+            elif id(kid) not in holds and _clutter(kid, total, facts):
                 # A removed element still separates the text around it.
                 kept.append(_Node("hr" if kid.tag in _BLOCKS else "wbr", parent=node))
             else:

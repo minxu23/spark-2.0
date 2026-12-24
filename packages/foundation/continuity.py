@@ -59,6 +59,8 @@ _PREFERENCE_FIELDS = frozenset({"appearance"})
 _APPEARANCE_KEYS = frozenset({"theme", "language", "titleFont", "bodyFont"})
 _POSITION_KEYS = frozenset({"rev", "section", "paragraph", "page", "ms"})
 _HANDOFF_TTL = 300
+# Characters of source text that one page of review sessions may check.
+_REVIEW_TEXT = 16_000_000
 
 
 def capabilities(available, mode, role):
@@ -192,6 +194,7 @@ def _continuity_list(db, user, data, now):
     items = []
     # Bound the cost of revalidating many expired snapshots inside a transaction.
     budget = 128 if activity_type == "review" else None
+    spent = []
     while len(items) <= limit:
         if budget == 0:
             return {"items": items, "next": json.dumps([stamp, after_id])}
@@ -207,11 +210,15 @@ def _continuity_list(db, user, data, now):
         if not rows:
             break
         for row in rows:
+            position = stamp, after_id
             stamp, after_id = row["confirmed_at"], row["activity_id"]
             if activity_type == "review":
+                if sum(spent) > _REVIEW_TEXT:
+                    # The rest follows on the next page, so that long sources cannot hold the database.
+                    return {"items": items[:limit], "next": json.dumps(position)}
                 budget -= 1
                 try:
-                    snapshot = review_sessions.load(db, me, row["target_id"], now)
+                    snapshot = review_sessions.load(db, me, row["target_id"], now, spent)
                 except Problem as exc:
                     if exc.code == 404:
                         continue

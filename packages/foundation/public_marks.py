@@ -9,10 +9,12 @@ import unicodedata
 from . import reading
 from . import subscription_history as history
 from .public_sources import listed_item
-from .public_text import prepare
+from .public_text import LIMIT, prepare
 from .workspace import Problem, fingerprint, require, string
 
 OPERATIONS = {"public_marks", "public_count"}
+# Every paragraph is compared inside a transaction. Longer texts cannot be published either.
+MAX_PARAGRAPHS = 20_000
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS public_counting(
     member TEXT NOT NULL REFERENCES members(id), item TEXT NOT NULL, kind TEXT NOT NULL, resource TEXT NOT NULL,
@@ -43,6 +45,10 @@ def paragraphs(text):
     return [part.strip(reading._EDGE) for part in re.split(r"\n[ \t]*\n+", text) if reading.has_text(part)]
 
 
+def comparable(material):
+    return len(material["body"]) <= LIMIT * 2 and len(paragraphs(material["body"])) <= MAX_PARAGRAPHS
+
+
 def quotation(text):
     """The paragraph as every copy has it, without the member's inline notes. Empty if that is unclear."""
     try:
@@ -65,6 +71,8 @@ def own(c, user, data, now):
 
 def article(c, me, material):
     """The shared identity of this copy, or an empty string when no public source lists the article."""
+    if not comparable(material):
+        return ""
     if material["kind"] == "job":
         key = "yt:" + material["video"] if material.get("video") else ""
     else:
@@ -82,6 +90,8 @@ def sync(c, user, data, now):
         return
     c.execute("DELETE FROM public_highlights WHERE member=? AND item=?", (me, row["item"]))
     material = own(c, user, data, now)
+    if not comparable(material):
+        return
     parts = paragraphs(material["body"])
     marked = {digest(parts[mark["paragraph"]]) for mark in material["marks"] if mark["section"] == "body"}
     c.executemany("INSERT INTO public_highlights VALUES(?,?,?)",
