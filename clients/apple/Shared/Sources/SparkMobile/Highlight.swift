@@ -47,7 +47,7 @@ public struct PassageSeal: Codable, Sendable, Equatable {
     }
 }
 
-/// Words the reader marked, with a note when there is one. It stays on this phone.
+/// Words the reader marked, with a note when there is one.
 public struct Highlight: Codable, Sendable, Equatable, Identifiable {
     /// As many characters as the service takes for one note, which counts Unicode scalars.
     public static let noteLimit = 2000
@@ -68,6 +68,26 @@ public struct Highlight: Codable, Sendable, Equatable, Identifiable {
     public internal(set) var note: String
     public let created: Date
     public internal(set) var updated: Date
+    // Older copies of the file have none of these.
+    /// The name on the service, when another client chose it.
+    var name: String?
+    /// The note as this phone and the service last had it in common. Nil until the service has the highlight.
+    var agreed: String?
+    /// The note of the last attempt, whose reply may have been lost.
+    var sent: String?
+    /// Two devices changed the note, so both were kept.
+    public internal(set) var doubled: Bool?
+
+    var key: String { name ?? id.uuidString }
+    var waits: Bool { agreed != note }
+    /// Whether the service has it, perhaps with older words.
+    public var isShared: Bool { agreed != nil }
+
+    /// A note of another device next to the one of this phone.
+    func copy(note: String) -> Highlight {
+        Highlight(id: UUID(), section: section, paragraph: paragraph, leaf: leaf, start: start, seal: seal, quote: quote, note: note,
+                  created: created, updated: updated, doubled: true)
+    }
 }
 
 /// One text on the screen that can be marked: a paragraph, an item, a cell or a line inside a quote.
@@ -107,6 +127,21 @@ public struct Spot: Sendable, Equatable {
     public let path: [Int]
     public let range: Range<Int>
     public let quote: String
+    /// The same highlight in the texts that follow, such as the next item of a list.
+    var more = [Spot]()
+    /// Which text of its paragraph, where the service named the place.
+    var leaf: Int?
+
+    var all: [Spot] { [self] + more }
+
+    init(path: [Int], range: Range<Int>, quote: String, leaf: Int? = nil) {
+        (self.path, self.range, self.quote, self.leaf) = (path, range, quote, leaf)
+    }
+
+    /// Two that stand at the same place are equal, wherever the place came from.
+    public static func == (one: Spot, other: Spot) -> Bool {
+        (one.path, one.range, one.quote) == (other.path, other.range, other.quote) && one.more == other.more
+    }
 }
 
 extension Highlight {

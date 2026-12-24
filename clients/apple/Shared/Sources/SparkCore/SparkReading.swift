@@ -9,6 +9,10 @@ public enum ReadingProblem: Error, Equatable, Sendable {
     /// The certificate is not the one from the QR code, or the system does not trust it.
     case certificate
     case refused(status: Int, reason: String?)
+    /// The thirty days of this device are over. Nobody took its access away.
+    case expired
+    /// The passages a discussion quotes were edited. The access to them is still there.
+    case revised
     case unreadable
     /// The answering service is not the kind the QR code named.
     case wrongService
@@ -16,7 +20,7 @@ public enum ReadingProblem: Error, Equatable, Sendable {
     /// What was read before must leave the screen, whether the device or only the item lost its access.
     public var hidesContent: Bool {
         switch self {
-        case .refused(403, _), .refused(404, _): true
+        case .refused(403, _), .refused(404, _), .expired, .revised: true
         default: false
         }
     }
@@ -24,7 +28,7 @@ public enum ReadingProblem: Error, Equatable, Sendable {
     /// The credential itself no longer works, as opposed to one document or one operation.
     public var endsSession: Bool {
         switch self {
-        case .refused(401, _), .refused(403, "access_denied"), .refused(403, "pairing_pending"), .wrongService,
+        case .refused(401, _), .refused(403, "access_denied"), .refused(403, "pairing_pending"), .wrongService, .expired,
              // The account waits for deletion. No device of it may read any more.
              .refused(403, "account_pending"), .refused(403, "account_frozen"): true
         default: false
@@ -117,14 +121,16 @@ public enum SparkTransport {
     }
 }
 
-/// Everything a phone may ask in the read-only release. No operation here writes documents, reading state or tasks,
-/// and there is no way to name another one.
+/// Everything a phone may ask. No operation here writes documents, reading state or tasks,
+/// and there is no way to name another one. `WritingClient` holds those that do.
 public actor ReadingClient {
     enum Operation: String, CaseIterable {
         case capabilities, shelf, reader, read, brief, jobs
         case facets = "shelf_facets"
         case recent = "continuity_list"
         case review = "review_get"
+        case personal = "personal_get"
+        case earlier = "reading_earlier"
         case status = "pair_status"
         case leave = "pair_leave"
     }
@@ -158,12 +164,19 @@ public actor ReadingClient {
         return request
     }
 
-    private struct Refusal: Decodable { let error: String? }
+    private struct Refusal: Decodable {
+        let error: String?
+        let changed, expired: Bool?
+    }
 
     static func decode<T: Decodable>(_ data: Data, _ response: HTTPURLResponse) throws -> T {
         guard response.statusCode == 200 else {
-            let reason = data.count <= 4096 ? (try? JSONDecoder().decode(Refusal.self, from: data))?.error : nil
-            throw ReadingProblem.refused(status: response.statusCode, reason: reason)
+            let refusal = data.count <= 4096 ? try? JSONDecoder().decode(Refusal.self, from: data) : nil
+            switch (response.statusCode, refusal?.error) {
+            case (403, "access_denied") where refusal?.expired == true: throw ReadingProblem.expired
+            case (404, "not_found") where refusal?.changed == true: throw ReadingProblem.revised
+            default: throw ReadingProblem.refused(status: response.statusCode, reason: refusal?.error)
+            }
         }
         guard data.count < maxResponseBytes, let value = try? JSONDecoder().decode(T.self, from: data) else {
             throw ReadingProblem.unreadable
@@ -310,6 +323,16 @@ public actor ReadingClient {
         let document: ReaderDocument = try await call(.reader, ["kind": kind.rawValue, "id": id])
         guard document.kind == kind, document.id == id else { throw ReadingProblem.unreadable }
         return document
+    }
+
+    /// What this person keeps about one item: choices, places, a remark and exact marks.
+    public func personal(kind: ResourceKind, id: String) async throws -> PersonalState {
+        try await call(.personal, ["target": ["kind": kind.rawValue, "id": id]])
+    }
+
+    /// Notes made on an earlier text of an article.
+    public func earlier(id: String) async throws -> EarlierNotes {
+        try await call(.earlier, ["kind": "doc", "id": id])
     }
 
     /// Attachments whose content matches the digest the service names. Others are left out and counted.

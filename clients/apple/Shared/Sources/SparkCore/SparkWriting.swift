@@ -1,8 +1,13 @@
 import Foundation
 
-/// What a phone may change on the service in this release. Every call follows a tap of the person on that very thing.
+/// What a phone may change on the service. Documents and tasks follow a tap of the person on that very thing.
+/// Reading state follows what the person did, while syncing is on.
 public actor WritingClient {
-    enum Operation: String { case put, preview, submit, pause, resume, cancel, retry }
+    enum Operation: String {
+        case put, preview, submit, pause, resume, cancel, retry
+        case personal = "personal_patch"
+        case reading = "reading_save"
+    }
 
     public struct Attachment: Sendable {
         public let name: String
@@ -60,6 +65,88 @@ public actor WritingClient {
         }
         let written: Written = try await call(.put, payload)
         guard written.id == id, written.rev == 1 else { throw ReadingProblem.unreadable }
+    }
+
+    /// One change of the personal state. It carries its own request, so the same patch can be sent again after a lost reply.
+    public struct Patch: Sendable {
+        public struct Mark: Sendable, Equatable {
+            public let section: ReadingSection
+            public let paragraph: Int
+            public let range: Range<Int>
+            public let quote, note: String
+
+            public init(section: ReadingSection, paragraph: Int, range: Range<Int>, quote: String, note: String) {
+                (self.section, self.paragraph, self.range, self.quote, self.note) = (section, paragraph, range, quote, note)
+            }
+        }
+
+        public var read, starred, later: Bool?
+        /// Empty takes the remark away.
+        public var remark: String?
+        public var positions = [String: PersonalPosition]()
+        public var marks = [String: Mark]()
+        /// New words for marks whose place stays as it is.
+        public var notes = [String: String]()
+        public var removed = [String]()
+        let request = UUID().uuidString
+
+        public init() {}
+
+        public var isEmpty: Bool {
+            read == nil && starred == nil && later == nil && remark == nil && positions.isEmpty && marks.isEmpty && notes.isEmpty && removed.isEmpty
+        }
+
+        func payload(kind: ResourceKind, id: String, rev: Int, version: Int) -> [String: Any] {
+            var fields = [String: Any](), remove = removed.sorted().map { "marksByID." + $0 }
+            for (name, value) in [("read", read), ("starred", starred), ("later", later)] { if let value { fields[name] = value } }
+            if let remark { if remark.isEmpty { remove.append("remark") } else { fields["remark"] = remark } }
+            if !positions.isEmpty {
+                fields["positions"] = positions.mapValues { place in
+                    var value = [String: Any]()
+                    if let section = place.section { value["section"] = section.rawValue }
+                    if let paragraph = place.paragraph { value["paragraph"] = paragraph }
+                    if let page = place.page { value["page"] = page }
+                    return value
+                }
+            }
+            var all: [String: Any] = notes.mapValues { ["note": $0] }
+            for (name, mark) in marks {
+                all[name] = ["section": mark.section.rawValue, "paragraph": mark.paragraph, "start": mark.range.lowerBound,
+                             "end": mark.range.upperBound, "quote": mark.quote, "note": mark.note] as [String: Any]
+            }
+            if !all.isEmpty { fields["marksByID"] = all }
+            var payload: [String: Any] = ["target": ["kind": kind.rawValue, "id": id], "sourceRev": rev, "baseVersion": version, "request": request]
+            if !fields.isEmpty { payload["set"] = fields }
+            if !remove.isEmpty { payload["remove"] = remove }
+            return payload
+        }
+    }
+
+    /// Returns the new version of the personal state.
+    public func patch(_ patch: Patch, kind: ResourceKind, id: String, rev: Int, version: Int) async throws -> Int {
+        let payload = patch.payload(kind: kind, id: id, rev: rev, version: version)
+        let receipt: PersonalPatchReceipt
+        do {
+            receipt = try await call(.personal, payload)
+        } catch ReadingProblem.lost {
+            // The service answers the same request with the same receipt.
+            receipt = try await call(.personal, payload)
+        }
+        return receipt.version
+    }
+
+    /// Saves the place together with every paragraph note, because the service replaces the whole list.
+    public func reading(_ document: ReaderDocument, section: ReadingSection, paragraph: Int, marks: [ReadingMark],
+                        settled: [String] = []) async throws -> ReaderDocument {
+        var payload: [String: Any] = [
+            "kind": document.kind.rawValue, "id": document.id, "rev": document.rev, "version": document.version,
+            "section": section.rawValue, "paragraph": paragraph,
+            "marks": marks.map { ["section": $0.section.rawValue, "paragraph": $0.paragraph, "note": $0.note] as [String: Any] }
+        ]
+        // An older service would ignore it and lose the note.
+        if !settled.isEmpty { payload["settled"] = settled }
+        let receipt: ReadingSaveReceipt = try await call(.reading, payload)
+        return document.saved(version: receipt.version, section: section, paragraph: paragraph, marks: marks)
     }
 
     /// Starts nothing. It only asks what would happen.

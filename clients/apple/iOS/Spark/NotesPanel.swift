@@ -2,7 +2,7 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
-/// The notes of one article: those of this phone, and those that other devices sent to the service.
+/// The notes of one article: exact highlights, and the paragraph notes that Mac and Web write.
 struct NotesPanel: View {
     let page: ReaderPage
     /// A sheet covers the article, so it leaves once a note is followed.
@@ -18,16 +18,21 @@ struct NotesPanel: View {
                 TextField("读完有什么想法？", text: $reflection, axis: .vertical).lineLimit(2...12)
                     .foregroundStyle(Color.tone(.ink)).frame(minHeight: 44)
                     .onChange(of: reflection) { page.setReflection(reflection) }
+                    // Another device may add to it while the panel is open.
+                    .onChange(of: page.record.reflection) { if $1 != reflection { reflection = $1 } }
                     .plainRow()
+                if page.canSync, reflection.unicodeScalars.count > ReaderPage.reflectionLimit {
+                    Note(text: "超过 \(ReaderPage.reflectionLimit) 字的读后感只留在这台设备上。").plainRow()
+                }
             } header: {
-                SectionTitle("读后感")
+                SectionTitle("读后感", detail: page.canSync ? "在 Mac 和网页版显示为备注" : "仅本机")
             }
             Section {
                 if own.isEmpty { Note(text: "在正文里选中文字，就能划线或写笔记。").plainRow() }
                 ForEach(own) { highlight in
                     let spot = page.spots[highlight.id]
                     row(quote: spot?.quote ?? highlight.quote, note: highlight.note,
-                        lost: spot == nil ? "原文已经改动，没有找到这一处。" : nil) {
+                        remark: remark(highlight, spot)) {
                         if let spot { page.go(to: highlight.section, block: spot.path[0]); follow() } else { marking.note = .init(id: highlight.id) }
                     }
                     .swipeActions {
@@ -35,17 +40,21 @@ struct NotesPanel: View {
                         Button("编辑") { marking.note = .init(id: highlight.id) }.tint(Color.tone(.control))
                     }
                     .contextMenu {
+                        if page.moved.contains(highlight.id) { Button("确认新位置") { page.confirmPlace(highlight.id) } }
                         Button("编辑笔记") { marking.note = .init(id: highlight.id) }
                         Button("删除", role: .destructive) { page.removeHighlight(highlight.id) }
                     }
+                    if page.moved.contains(highlight.id) {
+                        Button("位置对，就放在这里") { page.confirmPlace(highlight.id) }.buttonStyle(RoomyButton()).font(.callout).plainRow()
+                    }
                 }
             } header: {
-                SectionTitle("划线与笔记", detail: "仅本机")
+                SectionTitle("划线与笔记", detail: page.canSync ? page.record.waits ? "等待同步" : "" : "仅本机")
             }
             if !others.isEmpty {
                 Section {
                     ForEach(Array(others.enumerated()), id: \.offset) { _, mark in
-                        row(quote: page.quote(of: mark), note: mark.note, lost: nil) { page.go(to: mark); follow() }
+                        row(quote: page.quote(of: mark), note: mark.note, remark: nil) { page.go(to: mark); follow() }
                     }
                 } header: {
                     SectionTitle("其他设备上的批注", detail: "只读")
@@ -67,7 +76,15 @@ struct NotesPanel: View {
         return page.record.highlights.sorted { order($0).lexicographicallyPrecedes(order($1)) }
     }
 
-    private func row(quote: String?, note: String, lost: String?, open: @escaping () -> Void) -> some View {
+    private func remark(_ highlight: Highlight, _ spot: Spot?) -> String? {
+        if spot == nil { return "待核对：原文已经改动，没有找到这一处。" }
+        if page.moved.contains(highlight.id) { return "原文改过，这一处的位置变了，请核对。" }
+        if highlight.doubled == true { return "两台设备都改过这条笔记，两份都留着，请核对。" }
+        if page.canSync, page.stuck.contains(highlight.id) { return "这一处没能同步，只在这台设备上。" }
+        return nil
+    }
+
+    private func row(quote: String?, note: String, remark: String?, open: @escaping () -> Void) -> some View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 6) {
                 if let quote {
@@ -76,7 +93,7 @@ struct NotesPanel: View {
                         .overlay(alignment: .leading) { Color.tone(.mark).frame(width: 3) }
                 }
                 if !note.isEmpty { Text(simplified: note).foregroundStyle(Color.tone(.ink)) }
-                if let lost { Text(lost).font(.meta).foregroundStyle(Color.tone(.warm)) }
+                if let remark { Text(remark).font(.meta).foregroundStyle(Color.tone(.warm)) }
             }
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)

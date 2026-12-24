@@ -7,6 +7,8 @@ import SparkCore
     public private(set) var value: Value?
     public private(set) var loading = false
     public private(set) var problem: String?
+    /// When the value on the screen was asked for.
+    private(set) var asked: Date?
 
     @ObservationIgnored weak var connection: Connection?
     @ObservationIgnored private let fetch: @MainActor (ReadingClient) async throws -> Value
@@ -18,12 +20,13 @@ import SparkCore
         guard let connection, !connection.ended else { return }
         round += 1
         let round = round
+        let asked = Date()
         loading = true
         problem = nil
         do {
             let new = try await fetch(connection.client)
             guard round == self.round, !connection.ended else { return }
-            (value, loading) = (new, false)
+            (value, loading, self.asked) = (new, false, asked)
         } catch {
             guard round == self.round else { return }
             loading = false

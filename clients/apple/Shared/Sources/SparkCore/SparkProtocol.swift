@@ -80,6 +80,7 @@ public struct Capabilities: Codable, Sendable, Equatable {
     public let deletionDueAt: Int?
     public let continuity: ContinuityCapabilities?
     public let library: LibraryCapabilities?
+    public let readingEarlier: Bool?
 
     public var parsedService: ServiceMode? { ServiceMode(rawValue: service) }
     public var parsedRole: ServiceRole? { ServiceRole(rawValue: role) }
@@ -180,6 +181,12 @@ public struct ReaderDocument: Codable, Sendable, Equatable, Identifiable {
 
     public var sourceRevision: SourceRevision { SourceRevision(rawValue: rev) }
     public var readingVersion: ReadingStateVersion { ReadingStateVersion(rawValue: version) }
+
+    /// The same text after this device saved its reading state.
+    public func saved(version: Int, section: ReadingSection, paragraph: Int, marks: [ReadingMark]) -> ReaderDocument {
+        ReaderDocument(kind: kind, id: id, title: title, rev: rev, updated: updated, body: body, summary: summary, section: section,
+                       paragraph: paragraph, marks: marks, version: version, owner: owner, shared: shared, video: video)
+    }
 }
 
 public struct ReadingSaveReceipt: Codable, Sendable, Equatable {
@@ -264,6 +271,41 @@ public struct PersonalAppearance: Codable, Sendable, Equatable {
     }
 }
 
+/// A mark on exact words. Positions count the Unicode scalars of the Markdown paragraph, not of what a screen shows.
+public struct ExactMark: Codable, Sendable, Equatable {
+    public enum State: String, Codable, Sendable { case current, moved, changed }
+
+    public let section: ReadingSection
+    public let state: State
+    public let paragraph, start, end: Int?
+    /// Missing when another member took the words out of the article.
+    public let quote: String?
+    public let note: String
+    public let updatedAt: Int?
+
+    public var range: Range<Int>? {
+        guard state != .changed, let start, let end, start >= 0, start < end else { return nil }
+        return start..<end
+    }
+}
+
+/// Notes on former texts that were neither put back nor discarded.
+public struct EarlierNotes: Codable, Sendable, Equatable {
+    public struct Item: Codable, Sendable, Equatable, Identifiable {
+        public let id: String
+        public let section: ReadingSection
+        public let paragraph: Int
+        public let note: String
+        public let quote: String?
+        /// Paragraphs of the present text that are the same.
+        public let places: [Int]
+    }
+
+    public let rev, version: Int
+    public let more: Bool
+    public let items: [Item]
+}
+
 public struct PersonalFields: Codable, Sendable, Equatable {
     public let read: Bool?
     public let starred: Bool?
@@ -272,6 +314,7 @@ public struct PersonalFields: Codable, Sendable, Equatable {
     public let remark: String?
     public let positions: [String: PersonalPosition]?
     public let appearance: PersonalAppearance?
+    public let marksByID: [String: ExactMark]?
 
     public init(
         read: Bool? = nil,
@@ -280,7 +323,8 @@ public struct PersonalFields: Codable, Sendable, Equatable {
         tags: [String]? = nil,
         remark: String? = nil,
         positions: [String: PersonalPosition]? = nil,
-        appearance: PersonalAppearance? = nil
+        appearance: PersonalAppearance? = nil,
+        marksByID: [String: ExactMark]? = nil
     ) {
         self.read = read
         self.starred = starred
@@ -289,6 +333,7 @@ public struct PersonalFields: Codable, Sendable, Equatable {
         self.remark = remark
         self.positions = positions
         self.appearance = appearance
+        self.marksByID = marksByID
     }
 }
 

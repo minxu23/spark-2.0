@@ -68,10 +68,15 @@ struct ReaderView: View {
             }
             .onChange(of: panel && roomy) { takeRoom($1) }
             .onAppear {
+                page.isOpen = true
                 if home == nil { home = place.tab }
                 takeRoom(panel && roomy)
             }
-            .onDisappear { takeRoom(false) }
+            .onDisappear {
+                takeRoom(false)
+                page.isOpen = false
+                Task { await page.leave() }
+            }
             .sheet(isPresented: $listing) { FilesView(page: page) }
             .sheet(item: $marking.footnote) { footnote in
                 FootnoteView(label: footnote.id, text: page.footnote(footnote.id))

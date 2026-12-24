@@ -1,0 +1,256 @@
+import Foundation
+import SparkCore
+import Testing
+@testable import SparkMobile
+
+/// A service that keeps the personal state of one member by the rules of `continuity.py` and `exact_marks.py`.
+private actor PersonalService {
+    let base = FakeService()
+    var body = "第一段，先列出两项**安排**。\n\n第二段\n\n第三段"
+    var rev = 1, version = 0, readingVersion = 0, paragraph = 0
+    var fields = [String: Any](), marks = [String: [String: Any]](), notes = [[String: Any]]()
+    var receipts = [String: [String: Any]]()
+    /// Replies of these operations get lost once.
+    var losing = Set<String>(), away = false, refuseQuotes = Set<String>()
+    var expired = false
+
+    func set(_ change: @Sendable (isolated PersonalService) -> Void) { change(self) }
+
+    nonisolated var send: SparkTransport.Send { { request, certificate, limits in try await self.answer(request, certificate, limits) } }
+
+    private func answer(_ request: URLRequest, _ certificate: String?, _ limits: SparkTransport.Limits) async throws -> (Data, HTTPURLResponse) {
+        let operation = request.url!.lastPathComponent
+        guard !away else { throw ReadingProblem.unreachable }
+        let input = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]) ?? [:]
+        func reply(_ status: Int, _ value: [String: Any]) throws -> (Data, HTTPURLResponse) {
+            if losing.remove(operation) != nil { throw ReadingProblem.lost }
+            return (try JSONSerialization.data(withJSONObject: value), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        if expired { return try reply(403, ["error": "access_denied", "expired": true]) }
+        switch operation {
+        case "reader":
+            return try reply(200, ["kind": "doc", "id": "a", "title": "标题", "rev": rev, "updated": 9, "body": body, "summary": "", "section": "body",
+                                   "paragraph": paragraph, "marks": notes, "version": readingVersion, "owner": "owner", "shared": false])
+        case "reading_save":
+            guard input["version"] as? Int == readingVersion, input["rev"] as? Int == rev else { return try reply(409, ["error": "revision_conflict"]) }
+            (readingVersion, paragraph, notes) = (readingVersion + 1, input["paragraph"] as! Int, input["marks"] as! [[String: Any]])
+            return try reply(200, ["version": readingVersion])
+        case "personal_get":
+            var all = fields
+            if !marks.isEmpty { all["marksByID"] = marks }
+            return try reply(200, ["version": version, "sourceRev": rev, "fields": all])
+        case "personal_patch":
+            let request = input["request"] as! String
+            if let receipt = receipts[request] { return try reply(200, receipt) }
+            guard input["baseVersion"] as? Int == version, input["sourceRev"] as? Int == rev else { return try reply(409, ["error": "revision_conflict"]) }
+            var new = marks
+            for (name, value) in input["set"] as? [String: Any] ?? [:] {
+                guard name == "marksByID" else { fields[name] = value; continue }
+                for (id, change) in value as! [String: [String: Any]] {
+                    if change.count == 1 {
+                        guard new[id] != nil else { return try reply(409, ["error": "revision_conflict"]) }
+                        new[id]!["note"] = change["note"]
+                        continue
+                    }
+                    let texts = SparkText.paragraphs(body), index = change["paragraph"] as! Int
+                    let range = UnicodeScalarRange(start: change["start"] as! Int, end: change["end"] as! Int)
+                    guard texts.indices.contains(index), range?.slice(in: texts[index]) == change["quote"] as? String,
+                          !refuseQuotes.contains(change["quote"] as! String) else { return try reply(400, ["error": "invalid_request"]) }
+                    new[id] = change.merging(["state": "current", "updatedAt": 5]) { $1 }
+                }
+            }
+            for path in input["remove"] as? [String] ?? [] {
+                if path.hasPrefix("marksByID.") { new[String(path.dropFirst(10))] = nil } else { fields[path] = nil }
+            }
+            marks = new
+            version += 1
+            receipts[request] = ["version": version, "confirmedAt": 9]
+            return try reply(200, receipts[request]!)
+        default: return try await base.send(request, certificate, limits)
+        }
+    }
+}
+
+@MainActor @Suite final class SyncTests {
+    private var held = [MobileSession]()
+    private let folder = FileManager.default.temporaryDirectory.appending(path: "spark-sync-" + UUID().uuidString)
+
+    deinit { try? FileManager.default.removeItem(at: folder) }
+
+    /// Each phone keeps its own files.
+    private func phone(_ service: PersonalService, _ name: String = "one", store: any DeviceStore = MemoryStore(), remember: Bool = false) async throws -> Connection {
+        await service.base.set {
+            $0.state = "allowed"
+            $0.abilities = ["continuity": ["version": 1, "recent": false, "personal": true, "exactMarks": true, "review": false, "handoff": true]]
+        }
+        let session = MobileSession(store: store, notes: folder.appending(path: name), send: service.send, pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
+        held.append(session)
+        session.open(FakeService.link())
+        session.confirmPairing(label: "合成手机", remember: remember)
+        _ = await until { session.connection != nil }
+        let connection = try #require(session.connection)
+        connection.sync.pauses = (0.01, 0.01, 60)
+        return connection
+    }
+
+    @Test func highlightsReachTheOtherPhone() async throws {
+        let service = PersonalService(), one = try await phone(service).page(.sample("a"))
+        await one.open()
+        let id = try #require(one.highlight(6..<10, at: [0]))
+        one.setNote(id, "想法")
+        one.setReflection("读后感")
+        one.set(.starred, true)
+        #expect(await until { !one.record.waits })
+        #expect(await service.marks[id.uuidString]?["quote"] as? String == "两项**安排**")
+        #expect(await service.fields["remark"] as? String == "读后感")
+
+        let two = try await phone(service, "two").page(.sample("a"))
+        await two.open()
+        #expect(two.record.highlights.map(\.note) == ["想法"] && two.record.reflection == "读后感" && two.state.starred == true)
+        #expect(two.spots[id] == Spot(path: [0], range: 6..<10, quote: "两项安排"))
+        #expect(two.highlights(at: [0]).first?.range == 6..<10)
+
+        two.removeHighlight(id)
+        two.set(.starred, false)
+        #expect(await until { !two.record.waits })
+        #expect(await service.marks.isEmpty)
+        await one.open()
+        #expect(one.record.highlights.isEmpty && one.spots.isEmpty && one.state.starred == false)
+    }
+
+    @Test func bothNotesStayWhenTwoPhonesChangeOne() async throws {
+        let service = PersonalService(), one = try await phone(service).page(.sample("a")), two = try await phone(service, "two").page(.sample("a"))
+        await one.open()
+        let id = try #require(one.highlight(0..<3, at: [1]))
+        #expect(await until { !one.record.waits })
+        await two.open()
+        await service.set { $0.away = true }
+        two.setNote(id, "平板写的")
+        two.setReflection("平板")
+        await service.set { $0.away = false }
+        one.setNote(id, "手机写的")
+        one.setReflection("手机")
+        #expect(await until { !one.record.waits })
+        await two.open()
+        #expect(await until { !two.record.waits })
+        #expect(Set(two.record.highlights.map(\.note)) == ["平板写的", "手机写的"] && two.record.highlights.allSatisfy { $0.doubled == true })
+        #expect(two.record.reflection == "手机\n\n平板")
+        await one.open()
+        #expect(Set(one.record.highlights.map(\.note)) == ["平板写的", "手机写的"] && one.record.reflection == "手机\n\n平板")
+    }
+
+    @Test func aLostReplyDoublesNothing() async throws {
+        let service = PersonalService(), page = try await phone(service).page(.sample("a"))
+        await page.open()
+        await service.set { $0.losing = ["personal_patch"] }
+        page.set(.starred, true)
+        _ = page.highlight(0..<3, at: [1])
+        #expect(await until { !page.record.waits })
+        await page.open()
+        #expect(page.record.highlights.count == 1 && page.state.starred == true)
+        #expect(await service.marks.count == 1)
+        // The reply never came back at all, and the note was changed meanwhile.
+        let id = page.record.highlights[0].id
+        page.setNote(id, "一")
+        #expect(await until { !page.record.waits })
+        #expect(page.record.highlights.map(\.note) == ["一"] && page.record.highlights[0].doubled == nil)
+    }
+
+    @Test func whatWasWrittenWithoutANetworkFollows() async throws {
+        let service = PersonalService(), connection = try await phone(service), page = connection.page(.sample("a"))
+        await page.open()
+        await service.set { $0.away = true }
+        page.set(.later, true)
+        _ = page.highlight(0..<3, at: [1])
+        #expect(await until { !connection.sync.isWorking && connection.sync.waiting == 1 })
+        try await Task.sleep(for: .milliseconds(50))
+        connection.store.flush()
+        await service.set { $0.away = false }
+        // The app was closed meanwhile, and the article is not opened again.
+        let again = try await phone(service)
+        #expect(await until { again.sync.waiting == 0 })
+        #expect(await service.marks.count == 1)
+        #expect(await service.fields["later"] as? Bool == true && again.pages.isEmpty)
+    }
+
+    @Test func oneRefusedHighlightDoesNotHoldTheOthers() async throws {
+        let service = PersonalService()
+        await service.set { $0.refuseQuotes = ["第二段"] }
+        let page = try await phone(service).page(.sample("a"))
+        await page.open()
+        let bad = try #require(page.highlight(0..<3, at: [1])), good = try #require(page.highlight(0..<3, at: [2]))
+        #expect(await until { await service.marks.count == 1 && page.stuck == [bad] })
+        #expect(await service.marks[good.uuidString] != nil)
+        #expect(page.record.highlights.count == 2)
+    }
+
+    @Test func aMovedHighlightWaitsForThePerson() async throws {
+        let service = PersonalService(), page = try await phone(service).page(.sample("a"))
+        await page.open()
+        let id = try #require(page.highlight(0..<3, at: [1])), other = try #require(page.highlight(0..<3, at: [2]))
+        #expect(await until { !page.record.waits })
+        await service.set {
+            ($0.body, $0.rev) = ("新开头\n\n第一段\n\n第二段", 2)
+            $0.marks[id.uuidString]!.merge(["state": "moved", "paragraph": 2]) { $1 }
+            $0.marks[other.uuidString] = ["section": "body", "state": "changed", "note": "", "quote": "第三段", "updatedAt": 5]
+        }
+        await page.open()
+        #expect(page.moved == [id] && page.spots[id]?.path == [2] && page.spots[other] == nil)
+        #expect(page.record.highlights.count == 2)
+        page.confirmPlace(id)
+        #expect(await until { await service.marks[id.uuidString]?["state"] as? String == "current" })
+        #expect(page.moved.isEmpty)
+    }
+
+    @Test func thePlaceIsReportedWithEveryParagraphNote() async throws {
+        let service = PersonalService()
+        await service.set { $0.notes = [["section": "body", "paragraph": 1, "note": "网页批注"]] }
+        let page = try await phone(service).page(.sample("a"))
+        await page.open()
+        page.place = 2
+        #expect(await until { await service.paragraph == 2 })
+        #expect(await service.notes.count == 1)
+        let jumps = page.jumps
+        await page.open()
+        #expect(page.place == 2 && page.jumps == jumps)
+        // The save arrived and the reply did not: this phone must not follow itself.
+        await service.set { $0.losing = ["reading_save"] }
+        page.place = 1
+        #expect(await until { await service.paragraph == 1 })
+        page.place = 2
+        #expect(await until { await service.paragraph == 2 })
+        #expect(page.place == 2 && page.jumps == jumps)
+    }
+
+    @Test func olderNotesWaitForAnAnswer() async throws {
+        let service = PersonalService()
+        let old = ReadingStore(folder: folder.appending(path: "one"), identity: .init(service: "team", workspace: "synthetic", member: "owner"))
+        old.change(.init(kind: .doc, id: "a")) { $0.reflection = "以前写的" }
+        old.flush()
+        let connection = try await phone(service), page = connection.page(.sample("a"))
+        await page.open()
+        #expect(connection.sync.asks && !connection.sync.isOn)
+        #expect(await service.version == 0)
+        connection.sync.turn(true)
+        #expect(await until { await service.fields["remark"] as? String == "以前写的" })
+        #expect(!connection.sync.asks)
+        connection.sync.turn(false)
+        page.set(.starred, true)
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(await service.fields["starred"] == nil)
+    }
+
+    @Test func anExpiredDeviceKeepsItsNotes() async throws {
+        let service = PersonalService(), store = MemoryStore()
+        let connection = try await phone(service, store: store, remember: true), page = connection.page(.sample("a")), session = held[0]
+        await page.open()
+        let id = try #require(page.highlight(0..<3, at: [1]))
+        #expect(await until { !page.record.waits })
+        await service.set { $0.expired = true }
+        await page.open()
+        #expect(await until { session.connection == nil })
+        #expect(page.document == nil && session.notice?.contains("到期") == true && store.load() != nil)
+        let files = try FileManager.default.contentsOfDirectory(at: folder.appending(path: "one"), includingPropertiesForKeys: nil)
+        #expect(try files.contains { try String(contentsOf: $0, encoding: .utf8).contains(id.uuidString) && String(contentsOf: $0, encoding: .utf8).contains("第二段") })
+    }
+}

@@ -25,6 +25,8 @@ import SparkCore
     public private(set) var resumed: Resumed?
     /// What only this phone has on a list.
     public private(set) var local = [ShelfFilter.Collected: [ShelfItem]]()
+    /// Brings the reading state of this phone and of the service together.
+    public let sync: ReadingSync
     let identity: ReadingStore.Identity
     let writer: WritingClient
     let token: String
@@ -48,6 +50,7 @@ import SparkCore
         // The same person who paired again goes on with what may not have reached the file yet.
         store = earlier.flatMap { $0.identity == identity ? $0 : nil } ?? ReadingStore(folder: notes, identity: identity)
         writer = WritingClient(route: client.route, token: token, send: send)
+        sync = ReadingSync(store: store)
         self.client = client
         self.token = token
         self.info = info
@@ -70,6 +73,7 @@ import SparkCore
         reading.connection = self
         sessions.connection = self
         tasks.connection = self
+        sync.connection = self
     }
 
     public var hasFilters: Bool { info.library?.filters == true }
@@ -99,7 +103,20 @@ import SparkCore
         return review
     }
 
-    func remember(_ items: [ShelfItem]) { for item in items { known[item.key] = item } }
+    /// A list asked for after a choice was taken over knows it, or knows of a later one.
+    func remember(_ items: [ShelfItem], asked: Date) {
+        for item in items {
+            known[item.key] = item
+            func isOld(_ flag: LocalFlag?, _ service: Bool?) -> Bool { flag?.agreed.map { $0 < asked } == true && service != nil && service != flag?.value }
+            let record = store.record(item.key)
+            guard isOld(record.read, item.read) || isOld(record.starred, item.starred) || isOld(record.later, item.later) else { continue }
+            store.change(item.key, tells: false) {
+                if isOld($0.read, item.read) { $0.read = nil }
+                if isOld($0.starred, item.starred) { $0.starred = nil }
+                if isOld($0.later, item.later) { $0.later = nil }
+            }
+        }
+    }
 
     /// Opens something that is named by another answer and may not be on any list.
     public func page(kind: ResourceKind, id: String, title: String, updated: Int) -> ReaderPage {
@@ -114,6 +131,7 @@ import SparkCore
         async let reading: Void = hasRecent ? self.reading.load() : ()
         async let facets: Void = hasFilters ? self.facets.load() : ()
         _ = await (list, brief, reading, facets)
+        if let value = self.brief.value, let asked = self.brief.asked { remember(value.items, asked: asked) }
         await refreshResumed()
     }
 
@@ -135,7 +153,7 @@ import SparkCore
     }
 
     /// The service names an item only on its lists, so one that no list showed is read once.
-    private func item(_ key: ShelfItem.Key) async -> ShelfItem? {
+    func item(_ key: ShelfItem.Key) async -> ShelfItem? {
         if let item = known[key] { return item }
         let document: ReaderDocument
         do {
@@ -151,9 +169,12 @@ import SparkCore
         return item
     }
 
+    /// The item as the service listed it last.
+    func listed(_ item: ShelfItem) -> ShelfItem { known[item.key] ?? item }
+
     /// An item as this phone shows it: the choices made here stand before those of the service.
     public func merged(_ item: ShelfItem) -> ShelfItem {
-        let record = store.record(item.key)
+        let item = listed(item), record = store.record(item.key)
         guard record.read != nil || record.starred != nil || record.later != nil else { return item }
         return ShelfItem(kind: item.kind, id: item.id, title: item.title, rev: item.rev, updated: item.updated, owner: item.owner,
                          shared: item.shared, category: item.category, source: item.source, summary: item.summary,
@@ -177,7 +198,7 @@ import SparkCore
             switch list {
             case .starred: $0.value.starred?.value == true
             case .later: $0.value.later?.value == true
-            case .notes: $0.value.hasNotes
+            case .notes: hasLists && sync.isOn ? $0.value.hasOwnNotes : $0.value.hasNotes
             case .all, .unread: false
             }
         }.keys.sorted { $0.name < $1.name }
@@ -194,9 +215,15 @@ import SparkCore
             case .all, .unread: nil
             }
         }
-        let added = keys(on: list).filter { listed($0) != true }.count
+        // What the service took over before it counted is in its number.
+        func isCounted(_ key: ShelfItem.Key) -> Bool {
+            let record = store.record(key), flag = list == .starred ? record.starred : list == .later ? record.later : nil
+            guard let agreed = flag?.agreed, let asked = facets.asked else { return false }
+            return agreed < asked
+        }
+        let added = keys(on: list).filter { listed($0) != true && !isCounted($0) }.count
         let removed = store.all.filter {
-            (list == .starred ? $0.value.starred?.value == false : list == .later && $0.value.later?.value == false) && listed($0.key) != false
+            !isCounted($0.key) && (list == .starred ? $0.value.starred?.value == false : list == .later && $0.value.later?.value == false) && listed($0.key) != false
         }.count
         return max(0, service + added - removed)
     }
@@ -215,7 +242,7 @@ import SparkCore
     /// The notes of this phone as Markdown. Words of other people were never kept, so they are not in it.
     public func exportNotes() async -> String {
         var parts = [String]()
-        for key in keys(on: .notes) {
+        for key in store.all.filter({ $0.value.hasNotes }).keys.sorted(by: { $0.name < $1.name }) {
             // Asked first, because words of an article that was withdrawn leave with it.
             let title = await item(key)?.title
             let record = store.record(key)
@@ -294,9 +321,11 @@ import SparkCore
         local = local.mapValues { $0.filter { $0.key != key } }
     }
 
-    func clear() {
+    /// Words of the person's own material stay when only the thirty days are over.
+    func clear(keepsQuotes: Bool = false) {
+        sync.stop()
         (pages, known, lists, reviews, local, resumed) = ([:], [:], [:], [:], [:], nil)
-        store.dropQuotes()
+        if !keepsQuotes { store.dropQuotes() }
         store.flush()
     }
 
@@ -483,6 +512,7 @@ public extension ShelfItem {
         let earlier = old?.client ?? replaced.map { ReadingClient(route: $0.route, token: $0.token, send: send) }
         if let earlier { Task { try? await earlier.leave() } }
         old?.ended = true
+        old?.sync.stop()
         if let old, old.store !== new.store { old.clear() }
         ReadingStore.dropQuotes(in: notes, except: new.store.identity)
         connection = new
@@ -494,6 +524,7 @@ public extension ShelfItem {
         restoring = false
         restoreProblem = nil
         notice = remember && !remembers ? "无法把凭据存入钥匙串，退出 App 后需要重新配对。" : nil
+        new.sync.start()
     }
 
     private func endPairing(_ message: String) {
@@ -571,6 +602,10 @@ public extension ShelfItem {
                     store.save(replaced)
                     work = nil
                     return restore()
+                } else if error as? ReadingProblem == .expired {
+                    // Kept, so that a later start learns when the access itself was taken away.
+                    remembers = false
+                    notice = Self.expiredNotice
                 } else if (error as? ReadingProblem)?.endsSession == true {
                     store.clear()
                     ReadingStore.dropQuotes(in: notes)
@@ -608,20 +643,21 @@ public extension ShelfItem {
         }
     }
 
-    private func forget(_ token: String?, _ message: String?) {
+    private func forget(_ token: String?, _ message: String?, expired: Bool = false) {
         // A new pairing in progress does not depend on the connection that ended.
         if !(pairing?.isBusy ?? false) {
             work?.cancel()
             work = nil
         }
         connection?.ended = true
-        connection?.clear()
-        ReadingStore.dropQuotes(in: notes)
+        connection?.clear(keepsQuotes: expired)
+        if !expired { ReadingStore.dropQuotes(in: notes) }
         connection = nil
         restoring = false
         restoreProblem = nil
         if replaced?.token == token { replaced = nil }
-        if store.load()?.token == token { store.clear() }
+        // The saved credential of a device whose days are over still removes that device once this phone paired again.
+        if store.load()?.token == token, !expired { store.clear() }
         remembers = false
         notice = message
     }
@@ -630,6 +666,13 @@ public extension ShelfItem {
 
     /// Before the app is put away.
     public func saveNotes() { connection?.store.flush() }
+
+    /// What the reader did last goes to the service before the app sleeps.
+    public func leave() async {
+        saveNotes()
+        await connection?.sync.leave()
+        saveNotes()
+    }
 
     /// Asks whether this device may still read, without reading anything.
     public func recheck() async {
@@ -646,6 +689,9 @@ public extension ShelfItem {
         guard (problem as? ReadingProblem)?.endsSession == true, connection === failed else { return }
         do {
             if try await failed.client.status().state == .allowed { return }
+        } catch ReadingProblem.expired {
+            guard connection === failed else { return }
+            return forget(failed.token, Self.expiredNotice, expired: true)
         } catch let problem as ReadingProblem where problem.endsSession {
         } catch { return }
         guard connection === failed else { return }
@@ -653,6 +699,8 @@ public extension ShelfItem {
     }
 
     // MARK: Messages
+
+    static let expiredNotice = "这台设备的授权满 30 天，已经到期。重新配对同一个账号后，这里的划线、笔记和待提交内容都还在。"
 
     static func pairingMessage(_ error: Error, _ link: PairingLink) -> String {
         switch error as? ReadingProblem {
@@ -675,6 +723,8 @@ public extension ShelfItem {
         case .lost: "没有收到完整答复，请重试。"
         case .certificate: "服务的证书与配对时不一致，已停止连接。如果电脑更换过证书，请重新配对。"
         case .wrongService: "服务的类型与配对时不一致。"
+        case .expired: "这台设备的授权已到期，请重新配对。"
+        case .revised: "引用的原文已经改过，原来的摘录不再显示。"
         case .refused(404, _): "找不到这份资料，它可能已被移除，或不再与你共享。"
         case .refused(409, _): "资料刚刚更新过，请重新打开。"
         case .refused(429, _): "请求太频繁，请稍后再试。"

@@ -12,11 +12,28 @@ struct ReadingPlace: Codable, Sendable, Equatable {
 /// A choice made on this phone and what the service said at that moment.
 struct LocalFlag: Codable, Sendable, Equatable {
     let value, was: Bool
+    /// When the service took it over. A list that was asked for later knows better.
+    var agreed: Date?
+    /// It was sent, and perhaps arrived.
+    var tried: Bool?
+}
+
+/// Words that this phone and the service had in common, and those whose reply may have been lost.
+struct Agreement: Codable, Sendable, Equatable {
+    var agreed = ""
+    var sent: String?
+
+    func knows(_ text: String) -> Bool { agreed == text || sent == text }
+}
+
+struct SentPlace: Codable, Sendable, Equatable {
+    let section: ReadingSection
+    let paragraph: Int
 }
 
 public enum ReadingFlag: Sendable { case read, starred, later }
 
-/// What this phone knows about one article. Nothing of it is sent.
+/// What this phone knows about one article.
 public struct ReadingRecord: Codable, Sendable, Equatable {
     var places = [String: ReadingPlace]()
     public internal(set) var section: ReadingSection?
@@ -29,11 +46,28 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     public internal(set) var highlights = [Highlight]()
     /// Thoughts about the whole article.
     public internal(set) var reflection = ""
+    // Older copies of the file have none of these.
+    var remark: Agreement?
+    /// Highlights taken away here that the service may still have, with the notes it may have for them.
+    var removed: [String: [String]]?
+    /// The number of the service's personal state when it was last read.
+    var version: Int?
+    /// The place this phone reported last.
+    var reported: SentPlace?
+    /// The places of the drafts and the pages of the files that the service has from this phone.
+    var filed: [String: Int]?
 
     subscript(flag: ReadingFlag) -> LocalFlag? {
         get { switch flag { case .read: read; case .starred: starred; case .later: later } }
         set { switch flag { case .read: read = newValue; case .starred: starred = newValue; case .later: later = newValue } }
     }
+
+    var flagsWait: Bool { [read, starred, later].contains { $0 != nil && $0?.agreed == nil } }
+    var remarkWaits: Bool { reflection != (remark?.agreed ?? "") }
+    /// Whether the service has yet to hear of something that a person did here on purpose.
+    var waits: Bool { flagsWait || remarkWaits || removed?.isEmpty == false || highlights.contains(where: \.waits) }
+    /// Notes that no other device can show yet.
+    var hasOwnNotes: Bool { remarkWaits || highlights.contains { !$0.isShared } }
 
     public var hasNotes: Bool { !highlights.isEmpty || !reflection.isEmpty }
 }
@@ -51,12 +85,19 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
         var version = 1
         let identity: Identity
         var records: [String: ReadingRecord]
+        /// Nil until the person was asked, or had nothing to be asked about.
+        var syncs: Bool?
     }
 
     /// Set while the file cannot be read or written. What was changed stays in memory and is tried again.
     public private(set) var problem: String?
     /// Moves on with every change that a screen shows. Scrolling does not count.
     public private(set) var stamp = 0
+
+    /// Whether notes and places go to the service. Nil while notes from before syncing wait for an answer.
+    public private(set) var syncs: Bool?
+    /// Told about every change that a person made on purpose.
+    @ObservationIgnored var changed: ((ShelfItem.Key) -> Void)?
 
     @ObservationIgnored private var records = [ShelfItem.Key: ReadingRecord]()
     @ObservationIgnored let identity: Identity
@@ -89,6 +130,7 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
             problem = "这台手机上的笔记和进度读不出来，文件已原样保留。请更新 Spark 后再试。"
             return false
         }
+        syncs = contents.syncs
         for (name, record) in contents.records { if let key = ShelfItem.Key(name: name) { records[key] = record } }
         loaded = true
         problem = nil
@@ -116,7 +158,8 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     public var noted: Int { all.values.filter(\.hasNotes).count }
 
     /// False when nothing was changed because the earlier state could not be read.
-    @discardableResult func change(_ key: ShelfItem.Key, shows: Bool = true, _ edit: (inout ReadingRecord) -> Void) -> Bool {
+    /// `tells` is false for what the service said itself.
+    @discardableResult func change(_ key: ShelfItem.Key, shows: Bool = true, tells: Bool = true, _ edit: (inout ReadingRecord) -> Void) -> Bool {
         guard load() else { return false }
         let old = records[key] ?? ReadingRecord()
         var new = old
@@ -125,21 +168,35 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
         records[key] = new == ReadingRecord() ? nil : new
         dirty = true
         if shows { stamp += 1 }
-        if saving == nil {
-            saving = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(1))
-                self?.flush()
-            }
-        }
+        saveSoon()
+        if shows, tells, new.waits { changed?(key) }
         return true
+    }
+
+    private func saveSoon() {
+        guard saving == nil else { return }
+        saving = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            self?.flush()
+        }
+    }
+
+    public func setSyncs(_ on: Bool) {
+        guard load(), syncs != on else { return }
+        syncs = on
+        dirty = true
+        saveSoon()
     }
 
     func set(_ flag: ReadingFlag, _ on: Bool, of item: ShelfItem) {
         let service = switch flag { case .read: item.read; case .starred: item.starred; case .later: item.later }
         change(item.key) {
-            let was = $0[flag]?.was ?? service ?? false
+            // What the service took over is what it says now.
+            let was = $0[flag].map { $0.agreed == nil ? $0.was : $0.value } ?? service ?? false
             // Taking back 已读 is remembered, or the end of the text would set it again.
-            $0[flag] = on == was && flag != .read ? nil : LocalFlag(value: on, was: was)
+            // So is what may have reached the service.
+            let tried = $0[flag]?.agreed == nil ? $0[flag]?.tried : nil
+            $0[flag] = on == was && flag != .read && tried != true ? nil : LocalFlag(value: on, was: was, tried: tried)
         }
     }
 
@@ -156,7 +213,7 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
             #if os(iOS)
             options.insert(.completeFileProtection)
             #endif
-            try JSONEncoder().encode(Contents(identity: identity, records: named)).write(to: file, options: options)
+            try JSONEncoder().encode(Contents(identity: identity, records: named, syncs: syncs)).write(to: file, options: options)
             dirty = false
             problem = nil
         } catch {
@@ -195,6 +252,8 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
         }
         (records, loaded, dirty, problem) = ([:], true, false, nil)
         stamp += 1
+        // The choice about syncing was not a note.
+        if syncs != nil { dirty = true; saveSoon() }
     }
 }
 

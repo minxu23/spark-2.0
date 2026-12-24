@@ -10,7 +10,7 @@ import SparkCore
     public enum Pictures: Equatable { case none, loading, failed, ready }
 
     public let item: ShelfItem
-    public private(set) var document: ReaderDocument?
+    public internal(set) var document: ReaderDocument?
     public private(set) var loading = false
     public private(set) var problem: String?
     public private(set) var section = ReadingSection.body
@@ -21,14 +21,27 @@ import SparkCore
     /// The person asks for them, or the text shows them.
     public private(set) var files = [String: Data]()
 
-    @ObservationIgnored private weak var connection: Connection?
+    @ObservationIgnored weak var connection: Connection?
     /// The first visible block of each draft.
-    @ObservationIgnored private var places = [ReadingSection: Int]()
-    @ObservationIgnored private var paragraphs = [ReadingSection: [String]]()
+    @ObservationIgnored var places = [ReadingSection: Int]()
+    @ObservationIgnored var paragraphs = [ReadingSection: [String]]()
     /// Counts the jumps that the screen has to follow, as opposed to its own scrolling.
     public private(set) var jumps = 0
     /// Where the highlights of this phone stand in the text. One that is missing here was not found again.
-    public private(set) var spots = [UUID: Spot]()
+    public internal(set) var spots = [UUID: Spot]()
+    /// Highlights whose words stand somewhere else since an edit. The person confirms the new place.
+    public internal(set) var moved = Set<UUID>()
+    /// Highlights that cannot be named in the Markdown, or that the service did not take.
+    public internal(set) var stuck = Set<UUID>()
+    /// New places that the person confirmed and the service does not know yet.
+    @ObservationIgnored var confirming = Set<UUID>()
+    /// The reading state that the service has now. Saving a place does not touch `document`,
+    /// because an update of the page would stop a text that moves under a finger.
+    @ObservationIgnored var saved: ReaderDocument?
+    @ObservationIgnored var reporting: Task<Void, Never>?
+    @ObservationIgnored var isReporting = false
+    /// Whether a screen shows this page.
+    @ObservationIgnored public var isOpen = false
 
     init(item: ShelfItem, connection: Connection) {
         self.item = item
@@ -51,25 +64,26 @@ import SparkCore
         }
     }
 
-    private var store: ReadingStore? { connection.flatMap { $0.ended ? nil : $0.store } }
+    var store: ReadingStore? { connection.flatMap { $0.ended ? nil : $0.store } }
 
-    /// Only this phone learns where its reader is.
+    /// The service hears of it once the text rests.
     private func keepPlace() {
         guard let document, let store, let index = places[section], current.indices.contains(index) else { return }
         guard let kept = reading(current[index].paragraph, in: section) else { return }
         store.change(item.key, shows: false) {
             $0.places[section.rawValue] = kept
-            ($0.section, $0.seen, $0.moved) = (section, document.version, Date())
+            ($0.section, $0.seen, $0.moved) = (section, (saved ?? document).version, Date())
         }
+        reportSoon()
     }
 
-    private func reading(_ paragraph: Int, in section: ReadingSection) -> ReadingPlace? {
+    func reading(_ paragraph: Int, in section: ReadingSection) -> ReadingPlace? {
         guard let texts = paragraphs[section], texts.indices.contains(paragraph) else { return nil }
         return ReadingPlace(paragraph: paragraph, seal: PassageSeal(texts[paragraph]))
     }
 
     /// The block of a place that may have been kept for an earlier text.
-    private func block(_ place: ReadingPlace, in section: ReadingSection) -> Int? {
+    func block(_ place: ReadingPlace, in section: ReadingSection) -> Int? {
         guard let texts = paragraphs[section], let blocks = blocks[section] else { return nil }
         let same = { (index: Int) in place.seal.matches(ArraySlice(SparkText.nfc(texts[index]).unicodeScalars)) }
         let paragraph = texts.indices.contains(place.paragraph) && same(place.paragraph) ? place.paragraph
@@ -183,13 +197,18 @@ import SparkCore
 
     /// Also asks again for a page that was read before, because its owner may have changed or withdrawn it.
     public func open() async {
+        await read()
+        if document != nil, problem == nil { await connection?.sync.settle(item.key, on: self) }
+    }
+
+    func read() async {
         guard let connection, !connection.ended, !loading else { return }
         loading = true
         problem = nil
         defer { loading = false }
         do {
             let new = try await connection.client.reader(kind: item.kind, id: item.id)
-            guard new != document else { return followWanted() }
+            guard new != saved ?? document else { return followWanted() }
             let texts = [ReadingSection.summary: new.summary, .body: new.body]
             let highlights = connection.store.record(item.key).highlights
             let (parsed, outlines, split, spots) = await Task.detached {
@@ -206,10 +225,14 @@ import SparkCore
             let kept: [String: ReadingPlace] = first ? record.places : Dictionary(uniqueKeysWithValues: places.compactMap { section, index in
                 blocks[section].flatMap { $0.indices.contains(index) ? reading($0[index].paragraph, in: section) : nil }.map { (section.rawValue, $0) }
             })
-            (document, blocks, self.outlines, paragraphs, self.spots) = (new, parsed, outlines, split, spots)
+            // What the service said about a place holds as long as the text does.
+            let known = self.spots.filter { id, _ in record.highlights.contains { $0.id == id && $0.isShared } }
+            (document, saved, blocks, self.outlines, paragraphs) = (new, nil, parsed, outlines, split)
+            self.spots = changed || first ? spots : spots.merging(known) { $1 }
+            if changed { (moved, stuck, confirming) = ([], [], []) }
             original = Self.original(of: new)
             // One that was made while the text was being read again.
-            if record.highlights != highlights { self.spots = Self.locate(record.highlights, in: parsed) }
+            if record.highlights != highlights { self.spots.merge(Self.locate(record.highlights, in: parsed)) { old, _ in old } }
             if changed { files = [:]; pictures = .none }
             places = [:]
             for section in sections { if let place = kept[section.rawValue] { places[section] = block(place, in: section) } }
@@ -238,18 +261,23 @@ import SparkCore
 
     /// The number of the service tells that another device moved, but not whether this phone went on after that.
     private func otherDeviceMovedLater(_ new: ReaderDocument, _ record: ReadingRecord, _ connection: Connection) async -> Bool {
-        guard new.version > max(record.seen, document?.version ?? 0) else { return false }
+        guard new.version > max(record.seen, (saved ?? document)?.version ?? 0) else { return false }
+        // The place that this phone reported itself, although the reply was lost.
+        if record.reported == SentPlace(section: new.section, paragraph: new.paragraph) { return false }
         guard let moved = record.moved, connection.hasRecent, let recent = try? await connection.client.recent(.reading, limit: 20),
               let activity = recent.first(where: { $0.target == .resource(kind: item.kind, id: item.id) }) else { return true }
         return Double(activity.confirmedAt) > moved.timeIntervalSince1970
     }
 
-    private func failed(_ error: Error, _ connection: Connection) async {
+    func failed(_ error: Error, _ connection: Connection) async {
         if (error as? ReadingProblem)?.hidesContent == true {
+            reporting?.cancel()
             // Nothing of it may stay readable.
             (document, blocks, outlines, files, pictures, places) = (nil, [:], [:], [:], .none, [:])
-            (paragraphs, spots, original) = ([:], [:], nil)
-            connection.store.dropQuotes(item.key)
+            (paragraphs, spots, original, saved) = ([:], [:], nil, nil)
+            (moved, stuck, confirming) = ([], [], [])
+            // Thirty days are over, but the access to the article is not.
+            if error as? ReadingProblem != .expired { connection.store.dropQuotes(item.key) }
             connection.forget(item.key)
         }
         problem = MobileSession.message(error)
@@ -260,10 +288,13 @@ import SparkCore
 
     public var record: ReadingRecord { store?.record(item.key) ?? ReadingRecord() }
 
+    /// Whether notes go to the person's other devices.
+    public var canSync: Bool { connection?.sync.isOn == true }
+
     /// Why notes and places are not being kept, when that is so.
     public var notesProblem: String? { store?.problem }
 
-    private nonisolated static func locate(_ highlights: [Highlight], in blocks: [ReadingSection: [ArticleBlock]]) -> [UUID: Spot] {
+    nonisolated static func locate(_ highlights: [Highlight], in blocks: [ReadingSection: [ArticleBlock]]) -> [UUID: Spot] {
         blocks.reduce(into: [:]) { result, part in
             result.merge(Highlight.locate(highlights.filter { $0.section == part.key }, in: part.value)) { $1 }
         }
@@ -272,7 +303,7 @@ import SparkCore
     /// The highlights inside one text on the screen.
     public func highlights(at path: [Int]) -> [(highlight: Highlight, range: Range<Int>)] {
         record.highlights.compactMap { highlight in
-            guard highlight.section == section, let spot = spots[highlight.id], spot.path == path else { return nil }
+            guard highlight.section == section, let spot = spots[highlight.id]?.all.first(where: { $0.path == path }) else { return nil }
             return (highlight, spot.range)
         }
     }
@@ -287,7 +318,7 @@ import SparkCore
         words.append(contentsOf: scalars[range])
         let quote = String(words), now = Date()
         guard SparkText.hasVisibleText(quote) else { return nil }
-        let own = OfflineCachePolicy.permitsPersistentCache(owner: document.owner, member: connection.info.member, role: connection.info.parsedRole ?? .guest)
+        let own = keepsWords(document, connection)
         let new = Highlight(id: UUID(), section: section, paragraph: passage.paragraph, leaf: passage.leaf, start: range.lowerBound,
                             seal: PassageSeal(scalars[range]), quote: own ? quote : nil, note: "", created: now, updated: now)
         spots[new.id] = Spot(path: path, range: range, quote: quote)
@@ -298,15 +329,27 @@ import SparkCore
         return new.id
     }
 
+    /// The words of other people never reach the disk.
+    func keepsWords(_ document: ReaderDocument, _ connection: Connection) -> Bool {
+        OfflineCachePolicy.permitsPersistentCache(owner: document.owner, member: connection.info.member, role: connection.info.parsedRole ?? .guest)
+    }
+
     public func setNote(_ id: UUID, _ text: String) {
         store?.change(item.key) {
             guard let index = $0.highlights.firstIndex(where: { $0.id == id }), $0.highlights[index].note != text else { return }
             ($0.highlights[index].note, $0.highlights[index].updated) = (Highlight.fitting(text), Date())
+            // Whoever edits one of two copies has looked at them.
+            $0.highlights[index].doubled = nil
         }
     }
 
     public func removeHighlight(_ id: UUID) {
-        guard store?.change(item.key, { $0.highlights.removeAll { $0.id == id } }) == true else { return }
+        let done = store?.change(item.key) {
+            guard let index = $0.highlights.firstIndex(where: { $0.id == id }) else { return }
+            let old = $0.highlights.remove(at: index), notes = [old.agreed, old.sent].compactMap { $0 }
+            if !notes.isEmpty { $0.removed = ($0.removed ?? [:]).merging([old.key: notes]) { $1 } }
+        }
+        guard done == true else { return }
         spots[id] = nil
     }
 

@@ -60,6 +60,30 @@ struct TodaySections: View {
     }
 }
 
+/// Notes were written while Spark said that they stay on this phone, so nothing leaves before the person agrees.
+struct SyncQuestion: View {
+    let connection: Connection
+
+    var body: some View {
+        if connection.sync.asks {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("现在可以在你的设备之间同步").fontWeight(.semibold)
+                Text("这台设备上有 \(connection.store.noted) 篇的划线和笔记。同步后会存到 \(connection.service.title)，用同一个账号的手机、平板和电脑都能接着读。其他成员看不到。")
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 24) {
+                    Button("开始同步") { connection.sync.turn(true) }.fontWeight(.medium)
+                    Button("只留在这台设备") { connection.sync.turn(false) }
+                }
+                .buttonStyle(RoomyButton())
+            }
+            .font(.callout).foregroundStyle(Color.tone(.ink))
+            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+            .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 8))
+            .plainRow()
+        }
+    }
+}
+
 struct SectionTitle: View {
     let title: String
     let detail: String

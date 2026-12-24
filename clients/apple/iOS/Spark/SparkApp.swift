@@ -21,8 +21,36 @@ import SwiftUI
                 .onOpenURL { session.open($0.absoluteString) }
                 .task { session.restore() }
                 .onChange(of: phase) {
-                    if phase == .active { session.connection?.store.refresh(); inbox.reload() } else { session.saveNotes() }
+                    switch phase {
+                    case .active:
+                        session.connection?.store.refresh()
+                        inbox.reload()
+                        Task { await session.connection?.sync.resume() }
+                    case .background: leave()
+                    default: session.saveNotes()
+                    }
                 }
+        }
+    }
+
+    /// The system lets an app finish within a few seconds.
+    private func leave() {
+        session.saveNotes()
+        let ending = Ending()
+        ending.task = UIApplication.shared.beginBackgroundTask { ending.finish() }
+        Task {
+            await session.leave()
+            ending.finish()
+        }
+    }
+
+    private final class Ending {
+        var task = UIBackgroundTaskIdentifier.invalid
+
+        func finish() {
+            guard task != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(task)
+            task = .invalid
         }
     }
 }

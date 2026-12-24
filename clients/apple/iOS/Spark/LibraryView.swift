@@ -160,7 +160,7 @@ struct ShelfListing: View {
 
     private var rows: some View {
         List(selection: $selection) {
-            if list.onlyToday { ExpiryNote() }
+            if list.onlyToday { ExpiryNote(); SyncQuestion(connection: connection) }
             if list.onlyToday, connection.hasFilters {
                 header.plainRow()
                 TodaySections(connection: connection, marks: marks, selection: selection)
@@ -196,7 +196,7 @@ struct ShelfListing: View {
                         ItemRow(item: item, style: .shelf, selected: chosen(item)).itemRow(item.key, selected: chosen(item))
                     }
                 } header: {
-                    SectionTitle("只在这台设备上")
+                    SectionTitle(connection.sync.isOn ? "刚在这台设备上加入" : "只在这台设备上")
                 }
             }
         }

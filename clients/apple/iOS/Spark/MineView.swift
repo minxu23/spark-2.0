@@ -47,7 +47,13 @@ struct MineView: View {
                 }
                 Section { NavigationLink("阅读与外观") { StyleView(sample: true) } }.listRowBackground(Color.tone(.soft))
                 Section {
-                    if let problem = connection.store.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
+                    if let problem = connection.store.problem ?? connection.sync.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
+                    if connection.sync.isPossible {
+                        Toggle("在我的设备之间同步", isOn: Binding(get: { connection.sync.isOn }, set: connection.sync.turn)).tint(Color.tone(.control))
+                        if connection.sync.isOn, connection.sync.waiting > 0 {
+                            LabeledContent("还没有同步", value: "\(connection.sync.waiting) 篇")
+                        }
+                    }
                     LabeledContent("有笔记的文章", value: "\(connection.store.noted) 篇")
                     if let export {
                         ShareLink("导出笔记", item: export, preview: SharePreview("Spark 笔记"))
@@ -59,7 +65,9 @@ struct MineView: View {
                 } header: {
                     FormWords("笔记与进度")
                 } footer: {
-                    FormWords("划线、笔记、星标、已读和读到的位置只存在这台设备上，还不会同步。断开连接后仍会保留，重新连接同一个账号就能看到。")
+                    FormWords(connection.sync.isOn
+                        ? "划线、笔记、读后感、星标、已读和读到的位置会存到 \(connection.service.title)，只有你自己能看到。没有网络时先存在这台设备上，连上后再同步。"
+                        : "划线、笔记、星标、已读和读到的位置只存在这台设备上。断开连接后仍会保留，重新连接同一个账号就能看到。")
                 }
                 .listRowBackground(Color.tone(.soft))
                 if let expiry = Installation.expiry {
@@ -81,7 +89,7 @@ struct MineView: View {
                     Button("连接其他服务") { adding = true }
                     Button("断开连接", role: .destructive) { leaving = true }
                 } footer: {
-                    FormWords("除了你确认提交的内容和任务操作，这个版本不会改动服务上的资料。版本 \(version)")
+                    FormWords("除了你确认提交的内容、任务操作和你自己的阅读记录，这个版本不会改动服务上的资料。版本 \(version)")
                 }
                 .listRowBackground(Color.tone(.soft))
                 Section { NavigationLink("开源许可") { LicensesView() } }.listRowBackground(Color.tone(.soft))
@@ -98,7 +106,8 @@ struct MineView: View {
             .confirmationDialog("删除这台设备上的笔记和进度？", isPresented: $erasing, titleVisibility: .visible) {
                 Button(connection.store.problem == nil ? "删除 \(connection.store.noted) 篇的笔记和全部进度" : "删除全部笔记和进度", role: .destructive) { connection.store.erase(); export = nil }
             } message: {
-                Text(connection.store.problem == nil ? "删除后不能恢复。需要的话，先导出笔记。服务上的资料不受影响。"
+                Text(connection.store.problem == nil ? connection.sync.isOn
+                     ? "只删除这台设备上的。已经同步的仍在服务上，打开文章时会再次显示。还没有同步的不能恢复。" : "删除后不能恢复。需要的话，先导出笔记。服务上的资料不受影响。"
                      : "读不出来的笔记也会删掉，不能恢复。服务上的资料不受影响。")
             }
             .onChange(of: connection.store.stamp) { export = nil }
