@@ -98,7 +98,11 @@ struct FeedSource: Sendable {
         return URLSession(configuration: settings)
     }()
 
-    static let network: Load = { request in
+    static let network: Load = { try await ask($0, limit: limit) }
+    /// For the PDF of a paper.
+    static let large: Load = { try await ask($0, limit: Paper.maxBytes) }
+
+    private static func ask(_ request: URLRequest, limit: Int) async throws -> Subscriptions.Answer {
         // Also for the addresses that a feed names inside.
         var request = request
         guard let address = request.url.flatMap(encrypted) else { throw URLError(.badURL) }

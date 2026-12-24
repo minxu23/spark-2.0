@@ -62,6 +62,8 @@ import SparkCore
         public let seconds: Int
         /// What the episode is probably spoken in.
         public let language: String
+        /// A paper gets a guide through its sections.
+        public let isPaper: Bool
         /// Whether a summary makes sense. A short text and a report need none.
         public let canSum: Bool
         /// Most of the text is in another language and has no translation yet.
@@ -166,7 +168,7 @@ import SparkCore
         guard let material = try? await library.material(id), !material.isWaiting, let kind = Self.kind(of: material) else { return offers[id] = nil }
         offers[id] = await Task.detached {
             Offer(kind: kind, writer: material.writer, hasWords: material.hasWords, hasAudio: material.audio != nil, seconds: material.seconds,
-                  language: Transcript.language(of: material.title + "\n" + material.text), canSum: material.isWorkable, untranslated: Self.untranslated(material))
+                  language: Transcript.language(of: material.title + "\n" + material.text), isPaper: material.category == Paper.category, canSum: material.isWorkable, untranslated: Self.untranslated(material))
         }.value
     }
 
@@ -656,15 +658,15 @@ import SparkCore
     /// Away from the screen, because a long text takes a while.
     private nonisolated static func plain(_ text: Substring) async -> String { await Task.detached { ArticleText.plain(String(text)) }.value }
 
-    private static func summary(_ summary: EpisodePrompt.Summary, video: String? = nil, by client: ModelClient, from source: String, of count: Int) -> String {
-        var parts = ["## 小结"]
+    private static func summary(_ summary: EpisodePrompt.Summary, video: String? = nil, by client: ModelClient, from source: String, of count: Int, most: Int = EpisodePrompt.most, heading: String = "小结") -> String {
+        var parts = ["## " + heading]
         if !summary.tldr.isEmpty { parts.append("**\(summary.tldr)**") }
         let facts = [summary.guests.isEmpty ? "" : "嘉宾：" + summary.guests.joined(separator: "、"),
                      summary.topics.isEmpty ? "" : "话题：" + summary.topics.joined(separator: "、")].filter { !$0.isEmpty }
         if !facts.isEmpty { parts.append(facts.joined(separator: "\n\n")) }
         parts.append(EpisodePrompt.linked(summary.body, video: video))
         // Nothing after that was sent.
-        let part = count > EpisodePrompt.most ? "的前 \(max(1, EpisodePrompt.most * 100 / count))%" : ""
+        let part = count > most ? "的前 \(max(1, most * 100 / count))%" : ""
         parts.append("*由 \(client.choice.model) 根据\(source)\(part)写成，可能有误。*")
         return parts.joined(separator: "\n\n")
     }
@@ -673,7 +675,14 @@ import SparkCore
     private func sum(up id: String, _ material: LocalLibrary.Material, _ client: ModelClient) async throws -> String {
         guard material.isWorkable else { throw ModelClient.Failure("正文太短，不用写小结。") }
         let ask = ask(.article(id), client)
-        step(id, "正在写小结")
+        step(id, material.category == Paper.category ? "正在写导读" : "正在写小结")
+        if material.category == Paper.category {
+            let text = await Self.plain(Paper.beforeReferences(ArticleTranslation.original(material.text))[...])
+            let guide = EpisodePrompt.parsePaper(try await ask(EpisodePrompt.paper(source: material.source, title: material.title, text: String(text.prefix(Paper.most))), 8000, 600))
+            try await put(id, Self.summary(guide, by: client, from: "原文", of: text.count, most: Paper.most, heading: "导读"), tldr: guide.tldr, client)
+            await library.forgetAnswers(for: .article(id))
+            return "已写好导读"
+        }
         guard material.isEpisode else {
             let summary = EpisodePrompt.parseArticle(try await ask(EpisodePrompt.article(source: material.source, title: material.title, text: await Self.plain(ArticleTranslation.original(material.text).prefix(2 * EpisodePrompt.most))), 4000, 600))
             try await put(id, Self.summary(summary, by: client, from: "原文", of: material.text.count), tldr: summary.tldr, client)

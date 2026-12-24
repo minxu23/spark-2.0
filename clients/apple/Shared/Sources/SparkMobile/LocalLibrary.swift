@@ -95,6 +95,12 @@ public actor LocalLibrary {
     static let member = "me"
     /// Stands where the text of a page belongs until it has been read.
     static let placeholder = "这里只存了链接，没有抓取正文。"
+    /// The same for a PDF that the person collected.
+    static let unread = "这里只存了 PDF，还没有取出文字。"
+
+    /// The PDF whose words are still to be read stands where another article has the address of its page.
+    static func file(in address: String) -> String? { address.hasPrefix("file:") ? String(address.dropFirst(5)) : nil }
+    private static func gap(in body: String) -> Range<String.Index>? { body.range(of: placeholder, options: .backwards) ?? body.range(of: unread, options: .backwards) }
     private static let categories = ["播客", "会议", "信息", "论文", "剪藏", "简报", "随手记", "报告"]
 
     /// No address on any network. Requests to it never leave the app.
@@ -232,7 +238,7 @@ public actor LocalLibrary {
         if lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") { lines = lines[(end + 1)...] }
         var words = ""
         for line in lines where words.count < 160 {
-            guard !line.hasPrefix("#"), !line.hasPrefix("!["), !ArticleFacts.isFact(String(line)), !line.hasPrefix("```"), line != placeholder else { continue }
+            guard !line.hasPrefix("#"), !line.hasPrefix("!["), !ArticleFacts.isFact(String(line)), !line.hasPrefix("```"), line != placeholder, line != unread else { continue }
             let plain = ArticleText.plain(line.short(600)).trimmingCharacters(in: CharacterSet(charactersIn: ">-*| ").union(.whitespaces))
             if !plain.isEmpty { words += (words.isEmpty ? "" : " ") + plain }
         }
@@ -260,10 +266,12 @@ public actor LocalLibrary {
             id = Self.name(of: id + words)
             if entries[id] != nil { return id }
         }
-        let page = item.address.flatMap { item.text.isEmpty && item.video == nil ? $0 : nil }
-        let body = item.body
+        var page = item.address.flatMap { item.text.isEmpty && item.video == nil ? $0 : nil }, body = item.body
+        // A PDF alone is a paper, as in Spark 1.0. Beside words or other files it belongs to a note.
+        let paper = item.address == nil && item.text.isEmpty && item.files.count == 1 && item.files[0].name.lowercased().hasSuffix(".pdf") ? item.files[0].name : nil
+        if let paper { (page, body) = ("file:" + paper, body + "\n\n" + Self.unread) }
         let entry = Entry(id: id, title: item.title.short(300), rev: 1, created: Self.now, updated: Self.now,
-                          category: item.address == nil ? "随手记" : "剪藏", source: String((item.address.flatMap { URL(string: $0)?.host() } ?? "").prefix(200)),
+                          category: paper != nil ? Paper.category : item.address == nil ? "随手记" : "剪藏", source: String((item.address.flatMap { URL(string: $0)?.host() } ?? "").prefix(200)),
                           summary: Self.excerpt(body), files: item.files.map { .init(name: $0.name, digest: $0.digest, size: $0.size) },
                           page: page.map { .waiting($0) }, link: item.address, collected: words)
         try create(entry, body: body, files: files)
@@ -326,18 +334,19 @@ public actor LocalLibrary {
     }
 
     /// Puts the text of the page where it belongs. Nil when the person took that place out of the article meanwhile.
-    func arrived(_ id: String, title: String, text: String, facts: ArticleFacts = ArticleFacts(), files: [(name: String, data: Data)] = []) throws -> (title: String, rev: Int)? {
+    func arrived(_ id: String, title: String, text: String, facts: ArticleFacts = ArticleFacts(), category: String? = nil, files: [(name: String, data: Data)] = []) throws -> (title: String, rev: Int)? {
         try load()
         guard var entry = entries[id], let page = entry.page else { return nil }
         let address = switch page { case .waiting(let address): address; case .failed(let address, _): address }
         let old = try self.text(entry)
-        guard let place = old.range(of: Self.placeholder, options: .backwards) ?? entry.given.flatMap({ old.range(of: $0, options: .backwards) }) else {
+        guard let place = Self.gap(in: old) ?? entry.given.flatMap({ old.range(of: $0, options: .backwards) }) else {
             entry.page = nil
             try save(entry)
             return nil
         }
         // A title that the person wrote stays.
-        let isPlain = entry.title == address || entry.title == URL(string: address)?.host()
+        let file = Self.file(in: address)
+        let isPlain = entry.title == address || entry.title == URL(string: address)?.host() || file.map { [$0, Paper.title(file: $0), String($0.dropLast(4))].contains(entry.title) } == true
         let name = isPlain && SparkText.hasVisibleText(title) ? title.short(300) : entry.title
         let more = try add(files, to: id)
         // What the subscription said about it stands there already.
@@ -349,6 +358,7 @@ public actor LocalLibrary {
         }
         let new = try replace(entry, title: name, body: body) {
             ($0.page, $0.given) = (nil, nil)
+            if let category, $0.category == "剪藏" { $0.category = category }
             ($0.author, $0.published) = (entry.author ?? facts.author, entry.published ?? facts.published)
             $0.files += more
             // Reading its page does not make an article newer.
@@ -388,12 +398,19 @@ public actor LocalLibrary {
         guard var entry = entries[id], case .waiting(let address) = entry.page else { return nil }
         entry.page = .failed(address, reason: reason)
         let old = try text(entry)
-        guard let given = entry.given, let place = old.range(of: Self.placeholder, options: .backwards) else {
+        guard let given = entry.given, let place = Self.gap(in: old) else {
             try save(entry)
             return nil
         }
         let new = try replace(entry, title: entry.title, body: old.replacingCharacters(in: place, with: given)) { $0.updated = entry.updated }
         return (new.title, new.rev)
+    }
+
+    /// The content of one of its files, as it was stored.
+    func data(of name: String, in id: String) throws -> Data? {
+        try load()
+        guard let file = entries[id]?.files.first(where: { $0.name == name }) else { return nil }
+        do { return try Data(contentsOf: folder(id).appending(path: "files").appending(path: file.digest)) } catch CocoaError.fileReadNoSuchFile { return nil } catch { throw Problem.closed }
     }
 
     func tryAgain(_ id: String) throws {
@@ -450,7 +467,7 @@ public actor LocalLibrary {
     private func material(of entry: Entry) throws -> Material {
         let isWaiting = if case .waiting = entry.page { true } else { false }
         var text = FollowUp.before(try parts(entry).rest)
-        if text.contains(Self.placeholder) { text = text.replacing(Self.placeholder, with: "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        for mark in [Self.placeholder, Self.unread] where text.contains(mark) { text = text.replacing(mark, with: "").trimmingCharacters(in: .whitespacesAndNewlines) }
         return Material(title: entry.title, source: entry.source, category: entry.category, video: entry.video ?? entry.link.flatMap(InboxItem.video),
                         audio: entry.audio, transcript: entry.transcript, seconds: entry.seconds ?? 0, text: text,
                         writer: entry.writer, hasWords: entry.hasWords == true, isSubscribed: entry.feed != nil, isWaiting: isWaiting)

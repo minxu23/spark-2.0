@@ -9,6 +9,10 @@ import SparkCore
     public struct Page: Sendable {
         let title, text: String
         var facts = ArticleFacts()
+        /// For a paper, which is no ordinary collected page.
+        var category: String?
+        /// Files that belong to it, such as the PDF of a paper.
+        var files = [(name: String, data: Data)]()
     }
 
     public typealias Read = @MainActor (URL) async throws -> Page
@@ -18,8 +22,10 @@ import SparkCore
         case failed(String)
     }
 
-    public nonisolated static let page: Read = {
-        let page = try await WebCapture().capture($0, requiresBody: true)
+    public nonisolated static let page: Read = { url in
+        if let page = try await SitePages.read(url, load: FeedSource.network) { return page }
+        if let page = try await Paper.read(url, load: FeedSource.network, large: FeedSource.large, look: { try await WebCapture().capture($0, requiresBody: true).markdown }) { return page }
+        let page = try await WebCapture().capture(url, requiresBody: true)
         return Page(title: page.title, text: page.markdown, facts: ArticleFacts(author: ArticleFacts.name(page.author), published: ArticleFacts.moment(page.published)))
     }
 
@@ -28,6 +34,7 @@ import SparkCore
     @ObservationIgnored weak var connection: Connection?
     @ObservationIgnored private let library: LocalLibrary
     @ObservationIgnored private let read: Read
+    @ObservationIgnored private let load: Subscriptions.Load
     @ObservationIgnored private var running = false
     @ObservationIgnored private var again = false
     /// How often a page did not answer since Spark was opened.
@@ -41,7 +48,7 @@ import SparkCore
     /// The article that is open, which goes before the others.
     @ObservationIgnored private var wanted: String?
 
-    init(library: LocalLibrary, read: @escaping Read, load: @escaping Subscriptions.Load) { (self.library, self.read, pictures) = (library, read, PagePictures(load: load)) }
+    init(library: LocalLibrary, read: @escaping Read, load: @escaping Subscriptions.Load) { (self.library, self.read, self.load, pictures) = (library, read, load, PagePictures(load: load)) }
 
     /// Stores the pictures that an article still names on the web. Only the person asks for this,
     /// such as for an article of a subscription, whose pictures are not fetched on their own.
@@ -99,17 +106,34 @@ import SparkCore
         } while again
     }
 
+    /// The words of a PDF that the person collected.
+    private func words(of name: String, in id: String) async throws -> Page {
+        guard let data = try await library.data(of: name, in: id) else { throw SitePages.Failure(Paper.locked) }
+        let words = try await Paper.words(of: data)
+        var page = Page(title: words.title.isEmpty ? Paper.title(file: name) : words.title, text: words.text, facts: await Paper.stamped(words, load: load))
+        page.category = Paper.category
+        return page
+    }
+
     /// False when there is no network, so the others would only wait as well.
     private func clip(_ id: String, _ address: String) async -> Bool {
         states[id] = .reading
         do {
-            // Nor does a feed send Spark into the network at home.
-            guard let url = URL(string: address).flatMap(FeedSource.encrypted) else { throw URLError(.badURL) }
-            let page = try await read(url)
+            let page: Page
+            if let name = LocalLibrary.file(in: address) {
+                page = try await words(of: name, in: id)
+            } else {
+                // Nor does a feed send Spark into the network at home.
+                guard let url = URL(string: address).flatMap(FeedSource.encrypted) else { throw URLError(.badURL) }
+                page = try await read(url)
+            }
             // A subscription brings many articles that nobody may open, so their pictures wait until the person asks.
             let entry = try await library.entry(id)
-            let taken = if let entry, entry.feed == nil { await pictures.take(page.text, of: address, beside: entry.files, isNew: true) } else { PagePictures.Taken(text: page.text) }
-            guard let new = try await library.arrived(id, title: page.title, text: taken.text, facts: page.facts, files: taken.files) else {
+            var taken = if let entry, entry.feed == nil { await pictures.take(page.text, of: address, beside: entry.files, isNew: true) } else { PagePictures.Taken(text: page.text) }
+            if let file = page.files.first, entry?.files.contains(where: { $0.name == file.name }) != true {
+                taken = .init(text: "![[\(file.name)]]\n\n" + taken.text, files: taken.files + [file], note: taken.note)
+            }
+            guard let new = try await library.arrived(id, title: page.title, text: taken.text, facts: page.facts, category: page.category, files: taken.files) else {
                 states[id] = nil
                 return true
             }
@@ -134,7 +158,7 @@ import SparkCore
                 states[id] = .waiting
                 return true
             }
-            let reason = (error as? CaptureFailure)?.localizedDescription ?? "网页没有打开，请检查网络和地址后重试。"
+            let reason = (error as? CaptureFailure)?.localizedDescription ?? (error as? SitePages.Failure)?.localizedDescription ?? "网页没有打开，请检查网络和地址后重试。"
             let new = try? await library.missed(id, reason)
             states[id] = .failed(reason)
             if let new { await connection?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev) }
