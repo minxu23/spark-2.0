@@ -9,6 +9,7 @@ struct FeedItem: Sendable, Equatable {
     /// False when the feed gives only the beginning, so the page itself has to be read.
     var isWhole = true
     var published: Date?
+    var author = ""
     /// The mark that the feed itself gives the item.
     var key = ""
     var audio = ""
@@ -155,6 +156,7 @@ final class FeedReader: NSObject, XMLParserDelegate {
         item.transcript = (fields["timed"] ?? fields["words"]).flatMap(address) ?? ""
         item.title = Self.line(fields["title"] ?? "")
         item.published = ["pubdate", "published", "dc:date", "issued", "updated"].lazy.compactMap { self.fields[$0].flatMap(Self.date) }.first
+        item.author = Self.author(fields["dc:creator"] ?? fields["author"] ?? fields["itunes:author"] ?? "")
         item.seconds = Self.seconds(fields["itunes:duration"] ?? "")
         let base = URL(string: item.link) ?? source
         let long = FeedText.markdown(fields["content:encoded"] ?? fields["content"] ?? "", base: base)
@@ -182,6 +184,21 @@ final class FeedReader: NSObject, XMLParserDelegate {
         FeedText.entities(String(text.prefix(4000)).replacing(/<[^<>]*>/, with: "")).split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
+    /// Atom writes a name among other marks, and RSS an address with the name in brackets.
+    static func author(_ text: String) -> String {
+        // A list may have a hundred thousand items without one.
+        guard !text.isEmpty else { return "" }
+        // Without patterns, because a field may be megabytes long and made to keep them busy.
+        let text = text.prefix(4000)
+        if let start = text.range(of: "<name>")?.upperBound, let end = text.range(of: "</name>", range: start..<text.endIndex)?.lowerBound {
+            return ArticleFacts.name(line(String(text[start..<end]))) ?? ""
+        }
+        if let at = text.firstIndex(of: "@"), let start = text[at...].firstIndex(of: "("), let end = text[start...].lastIndex(of: ")") {
+            return ArticleFacts.name(line(String(text[text.index(after: start)..<end]))) ?? ""
+        }
+        return ArticleFacts.name(line(String(text))) ?? ""
+    }
+
     static func seconds(_ text: String) -> Int {
         let parts = text.split(separator: ":").map { Int($0.prefix { $0 != "." }) }
         guard (1...3).contains(parts.count), !parts.contains(nil) else { return 0 }
@@ -189,16 +206,19 @@ final class FeedReader: NSObject, XMLParserDelegate {
     }
 
     static func date(_ text: String) -> Date? {
+        for formatter in formatters { if let date = formatter.date(from: text) { return date } }
+        return nil
+    }
+
+    /// Made once, because that takes far longer than reading a date. Nothing changes them afterwards, so all threads may read with them.
+    private nonisolated(unsafe) static let formatters = ["EEE, d MMM yyyy HH:mm:ss Z", "EEE, d MMM yyyy HH:mm:ss zzz", "EEE, d MMM yyyy HH:mm Z", "d MMM yyyy HH:mm:ss Z",
+                                                        "yyyy-MM-dd'T'HH:mm:ssXXXXX", "yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX", "yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXXXX", "yyyy-MM-dd HH:mm:ss Z",
+                                                        "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd"].map { format in
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         // For the few that name no zone.
         formatter.timeZone = TimeZone(identifier: "UTC")
-        for format in ["EEE, d MMM yyyy HH:mm:ss Z", "EEE, d MMM yyyy HH:mm:ss zzz", "EEE, d MMM yyyy HH:mm Z", "d MMM yyyy HH:mm:ss Z", "yyyy-MM-dd'T'HH:mm:ssXXXXX",
-                       "yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX", "yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXXXX", "yyyy-MM-dd HH:mm:ss Z", "yyyy-MM-dd'T'HH:mm:ss",
-                       "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd"] {
-            formatter.dateFormat = format
-            if let date = formatter.date(from: text) { return date }
-        }
-        return nil
+        formatter.dateFormat = format
+        return formatter
     }
 }

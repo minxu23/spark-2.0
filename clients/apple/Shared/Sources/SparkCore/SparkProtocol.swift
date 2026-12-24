@@ -129,19 +129,23 @@ public struct UnpairReceipt: Codable, Sendable, Equatable {
 public struct ShelfItem: Codable, Sendable, Equatable, Identifiable {
     public let kind: ResourceKind
     public let id: String
-    public let title: String
-    public let rev: Int
-    public let updated: Int
+    public var title: String
+    public var rev: Int
+    public var updated: Int
     // Services without `capabilities.library` leave out the rest.
     public let owner: String?
-    public let shared: Bool?
+    public var shared: Bool?
     public let category: String?
     public let source: String?
     public let summary: String?
-    public let read: Bool?
-    public let starred: Bool?
-    public let later: Bool?
+    public var read: Bool?
+    public var starred: Bool?
+    public var later: Bool?
     public let notes: Int?
+    // Only the library of a phone names these.
+    public private(set) var author: String?
+    public private(set) var published: Int?
+    public private(set) var link: String?
 
     public init(kind: ResourceKind, id: String, title: String, rev: Int, updated: Int, owner: String? = nil, shared: Bool? = nil,
                 category: String? = nil, source: String? = nil, summary: String? = nil, read: Bool? = nil,
@@ -157,6 +161,28 @@ public struct ShelfItem: Codable, Sendable, Equatable, Identifiable {
 public struct ShelfPage: Codable, Sendable, Equatable {
     public let items: [ShelfItem]
     public let next: String?
+    // Only the library of a phone says these about a search.
+    public private(set) var hits: [ShelfHit]?
+    /// There are more results than are shown.
+    public private(set) var isCut: Bool?
+}
+
+/// Where the words of a search stand in one result.
+public struct ShelfHit: Codable, Sendable, Equatable {
+    public enum Place: String, Codable, Sendable { case body, note, quote, reflection, transcript }
+
+    /// The article.
+    public let id: String
+    public let place: Place
+    public let excerpt: String
+    /// The highlight whose words or note were found.
+    public let mark: UUID?
+    /// The part of the transcript.
+    public let part: Int?
+
+    public init(id: String, place: Place, excerpt: String, mark: UUID? = nil, part: Int? = nil) {
+        (self.id, self.place, self.excerpt, self.mark, self.part) = (id, place, excerpt, mark, part)
+    }
 }
 
 public enum ReadingSection: String, Codable, Sendable, Hashable {
@@ -191,6 +217,10 @@ public struct ReaderDocument: Codable, Sendable, Equatable, Identifiable {
     public let owner: String?
     public let shared: Bool?
     public let video: String?
+    // Only the library of a phone names these.
+    public private(set) var author: String?
+    public private(set) var published: Int?
+    public private(set) var seconds: Int?
 
     public var sourceRevision: SourceRevision { SourceRevision(rawValue: rev) }
     public var readingVersion: ReadingStateVersion { ReadingStateVersion(rawValue: version) }
@@ -198,7 +228,8 @@ public struct ReaderDocument: Codable, Sendable, Equatable, Identifiable {
     /// The same text after this device saved its reading state.
     public func saved(version: Int, section: ReadingSection, paragraph: Int, marks: [ReadingMark]) -> ReaderDocument {
         ReaderDocument(kind: kind, id: id, title: title, rev: rev, updated: updated, body: body, summary: summary, section: section,
-                       paragraph: paragraph, marks: marks, version: version, owner: owner, shared: shared, video: video)
+                       paragraph: paragraph, marks: marks, version: version, owner: owner, shared: shared, video: video, author: author, published: published,
+                       seconds: seconds)
     }
 }
 

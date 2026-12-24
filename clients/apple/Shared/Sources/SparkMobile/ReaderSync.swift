@@ -65,10 +65,11 @@ extension ReaderPage {
     /// Takes over what the service has. False when the text changed meanwhile.
     func join(_ state: PersonalState) async -> Bool {
         guard let connection, let document, let store else { return false }
-        let erasures = store.erasures, takesMarks = connection.info.continuity?.supportsExactMarks == true
+        let erasures = store.erasures, takesMarks = connection.info.continuity?.supportsExactMarks == true, version = record.version
         let marks = takesMarks ? state.fields.marksByID ?? [:] : [:], (texts, blocks) = (paragraphs, blocks)
         let found = await marks.isEmpty ? [:] : Task.detached { MarkPlaces(texts, blocks).shown(marks) }.value
-        guard !connection.ended, self.document?.rev == document.rev else { return false }
+        // Something newer may have arrived in between.
+        guard !connection.ended, self.document?.rev == document.rev, record.version == version else { return false }
         let own = keepsWords(document, connection), listed = connection.listed(item)
         guard store.erasures == erasures else { return false }
         var places = [UUID: Spot](), elsewhere = Set<UUID>()

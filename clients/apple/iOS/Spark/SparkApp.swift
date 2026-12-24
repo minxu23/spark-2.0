@@ -98,6 +98,9 @@ private struct SceneView: View {
     var review: ReviewChoice?
     var search = ""
     var searching = false
+    /// All articles of one source, on the shelf.
+    func open(source: String) { (tab, shelf, base) = (.shelf, nil, ShelfFilter(source: source)) }
+
     /// Room for three columns: the overview, the list and an article, or the list, an article and its notes.
     var wide = false
     /// Room for an article and its notes, when the list leaves.

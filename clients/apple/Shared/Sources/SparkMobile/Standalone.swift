@@ -137,9 +137,7 @@ extension ReadingStore {
     var states: [String: LocalLibrary.State] {
         all.reduce(into: [:]) { result, item in
             guard item.key.kind == .doc else { return }
-            let record = item.value
-            result[item.key.id] = .init(read: record.read?.value == true, starred: record.starred?.value == true, later: record.later?.value == true,
-                                        notes: record.highlights.count + (record.reflection.isEmpty ? 0 : 1))
+            result[item.key.id] = item.value.state
         }
     }
 }

@@ -27,7 +27,7 @@ import SparkCore
     /// The person asks for them, or the text shows them.
     public private(set) var files = [String: Data]()
 
-    @ObservationIgnored weak var connection: Connection?
+    @ObservationIgnored public internal(set) weak var connection: Connection?
     /// The first visible block of each draft.
     @ObservationIgnored var places = [ReadingSection: Int]()
     @ObservationIgnored var paragraphs = [ReadingSection: [String]]()
@@ -71,6 +71,13 @@ import SparkCore
     public var isOpen: Bool { openings > 0 }
     /// The windows that show it.
     @ObservationIgnored private var openings = 0
+    /// The cursor stands in one of its notes.
+    public var isWriting: Bool { !editors.isEmpty }
+    @ObservationIgnored private var editors = Set<UUID>()
+
+    public func setWriting(_ isWriting: Bool, in editor: UUID) {
+        if isWriting { editors.insert(editor) } else { editors.remove(editor) }
+    }
     public func show(_ on: Bool) { openings = max(0, openings + (on ? 1 : -1)) }
 
     init(item: ShelfItem, connection: Connection) {
@@ -149,11 +156,52 @@ import SparkCore
         if document != nil { _ = find(source) }
     }
 
+    /// Something of the search that stands beside the text and not in it.
+    public enum Aside: Equatable {
+        /// The notes of the article.
+        case notes
+        /// This part of what was said in the episode.
+        case words(Int)
+    }
+    /// The screen opens it and then takes it away.
+    public var aside: Aside?
+    @ObservationIgnored private var sought: (words: SearchWords, hit: ShelfHit?)?
+
+    /// Opens where the words of a search stand, also when the page was open before.
+    public func seek(_ words: String, _ hit: ShelfHit?) {
+        sought = (SearchWords(words), hit)
+        if document != nil { followSought() }
+    }
+
+    private func followSought() {
+        guard let (words, hit) = sought, !words.text.isEmpty else { return }
+        sought = nil
+        seeking?.cancel()
+        switch hit?.place {
+        case .transcript: aside = .words(hit?.part ?? 0)
+        case .reflection: aside = .notes
+        case .note, .quote:
+            guard let id = hit?.mark, let highlight = record.highlights.first(where: { $0.id == id }), let spot = spots[id] else { return aside = .notes }
+            go(to: highlight.section, block: spot.path[0])
+        case .body, nil:
+            // Only the title may have them, and then the article opens where it was left. To know that, all of it is read.
+            let parts = sections.map { ($0, blocks[$0] ?? []) }, rev = document?.rev, jumps = jumps, section = section
+            seeking = Task {
+                let found = await Task.detached { parts.lazy.compactMap { part in part.1.first { $0.holds(words) }.map { (part.0, $0.id) } }.first }.value
+                // The person went elsewhere meanwhile, or the text is another one.
+                guard let found, !Task.isCancelled, document?.rev == rev, self.jumps == jumps, self.section == section else { return }
+                go(to: found.0, block: found.1)
+            }
+        }
+    }
+
+    @ObservationIgnored private(set) var seeking: Task<Void, Never>?
     @ObservationIgnored private var wanted: ReviewSource?
     /// The quoted words are no longer in the text.
     public private(set) var lostQuote = false
 
     private func followWanted() {
+        defer { followSought() }
         guard let wanted else { return lostQuote = false }
         self.wanted = nil
         lostQuote = !find(wanted)
@@ -230,6 +278,8 @@ import SparkCore
 
     /// The page or the video this text was made from, if it says so.
     public private(set) var original: URL?
+    /// Where the article comes from, who wrote it, when it came out and how long it lasts.
+    public private(set) var facts = [String]()
 
     /// The address in the header or in the first line, as the service reads it, or in the line that a phone writes
     /// below a clip, or in the forms that the Mac gives a captured page. Any other line may name a page that the text only talks about.
@@ -308,10 +358,10 @@ import SparkCore
             guard following || new != saved ?? document else { return followWanted() }
             let texts = [ReadingSection.summary: new.summary, .body: new.body]
             let highlights = connection.store.record(item.key).highlights
-            let (parsed, outlines, split, spots, digest) = await Task.detached {
+            let (parsed, outlines, split, spots, digest, facts) = await Task.detached { [item] in
                 let parsed = texts.mapValues { ArticleBlock.parse($0, title: new.title) }
                 return (parsed, parsed.mapValues(Self.headings), texts.mapValues(SparkText.paragraphs), Self.locate(highlights, in: parsed),
-                        SparkTransport.fingerprint(Data((new.summary + "\u{0}" + new.body).utf8)))
+                        SparkTransport.fingerprint(Data((new.summary + "\u{0}" + new.body).utf8)), Self.facts(of: new, item))
             }.value
             guard !connection.ended, round == hidings else { return }
             let first = document == nil
@@ -332,6 +382,7 @@ import SparkCore
             self.spots = changed || first ? spots : spots.merging(known) { $1 }
             if changed { (moved, stuck, confirming, earlier) = ([], [], [], nil) }
             original = Self.original(of: new)
+            self.facts = facts
             // One that was made while the text was being read again.
             if record.highlights != highlights { self.spots.merge(Self.locate(record.highlights, in: parsed)) { old, _ in old } }
             if changed { files = [:]; pictures = .none }
@@ -386,7 +437,7 @@ import SparkCore
             isReport = nil
             // Nothing of it may stay readable.
             (document, blocks, outlines, files, pictures, places) = (nil, [:], [:], [:], .none, [:])
-            (paragraphs, spots, original, saved, offlineSince) = ([:], [:], nil, nil, nil)
+            (paragraphs, spots, original, facts, saved, offlineSince) = ([:], [:], nil, [], nil, nil)
             (moved, stuck, confirming, earlier, origin, writing) = ([], [], [], nil, nil, [:])
             // Thirty days are over, but the access to the article is not.
             if error as? ReadingProblem != .expired, !connection.isLocal {
