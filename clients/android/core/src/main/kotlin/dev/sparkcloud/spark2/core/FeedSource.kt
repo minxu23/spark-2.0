@@ -146,7 +146,7 @@ internal class FeedSource(private val load: Load) {
 
     // YouTube without a feed
 
-    private fun tree(data: ByteArray): JsonObject = try { json.parseToJsonElement(String(data)) as? JsonObject } catch (_: SerializationException) { null } ?: throw Failure("网站的回答读不出来。")
+    private fun tree(data: ByteArray): JsonObject = elementOrNull(String(data)) as? JsonObject ?: throw Failure("网站的回答读不出来。")
     private fun JsonObject.word(name: String) = (this[name] as? JsonPrimitive)?.contentOrNull
 
     private suspend fun ask(operation: String, fields: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): JsonObject {
@@ -215,7 +215,7 @@ internal class FeedSource(private val load: Load) {
             var left = 0
             val text = XmlText.decoded(data) ?: return null
             if (text.startsWith("{") || text.startsWith("[")) {
-                val value = try { json.parseToJsonElement(text) } catch (_: SerializationException) { return null }
+                val value = elementOrNull(text) ?: return null
                 val list = value as? JsonArray ?: (value as? JsonObject)?.get("subscriptions") as? JsonArray ?: return null
                 for (row in list) {
                     if (row !is JsonObject) return null

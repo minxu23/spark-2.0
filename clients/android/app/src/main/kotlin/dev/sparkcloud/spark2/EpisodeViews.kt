@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.Episodes
+import dev.sparkcloud.spark2.core.MobileSession
 import dev.sparkcloud.spark2.core.ReaderPage
 import dev.sparkcloud.spark2.core.ResourceKind
 import dev.sparkcloud.spark2.core.ShelfItem
@@ -70,19 +71,20 @@ fun EpisodeBar(page: ReaderPage, episodes: Episodes, place: Place) {
     val reading by page.state.collectAsStateWithLifecycle()
     val title = reading.document?.title ?: page.item.title
     val job = state.job(id)
-    var listening by remember { mutableStateOf(false) }
+    var listening by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(reading.document?.rev) { episodes.look(id) }
     // The summary came while the page was open.
     var worked by remember { mutableStateOf(false) }
     LaunchedEffect(job?.isOpen == true) { if (job?.isOpen == true) worked = true else if (worked) { worked = false; page.open(); episodes.look(id) } }
     if (job?.isOpen == true) return Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.weight(1f)) { if (job.step == Episodes.Job.Step.RUNNING) Working(job.words) else Text(job.words, color = Spark.colors.muted) }
+        if (state.running == null) PlainButton("继续") { episodes.goOn() }
         PlainButton("停止") { episodes.remove(id) }
     }
     val offer = state.offers[id] ?: return
     val failed = job?.takeIf { it.step == Episodes.Job.Step.FAILED }
     if (failed != null) {
-        if (failed.isWordless && offer.hasAudio && episodes.canListen) Note(failed.words, "转写") { listening = true }
+        if (episodes.canHear(failed, offer)) Note(failed.words, "转写") { listening = true }
         else Note(failed.words, "重试") { episodes.withModel(place) { episodes.retry(id) } }
     } else if (offer.writer == null) {
         if (offer.kind == Episodes.Offer.Kind.AUDIO) {
@@ -93,6 +95,9 @@ fun EpisodeBar(page: ReaderPage, episodes: Episodes, place: Place) {
 }
 
 private const val DEAF = "这一期只有音频。这台设备不能在本机转写：需要 Android 13 或更新的系统，而且要自带本机语音识别。"
+
+/** Whether listening is what helps now. The person may have chosen the wrong language before. */
+private fun Episodes.canHear(failed: Episodes.Job, offer: Episodes.Offer?) = canListen && offer?.hasAudio == true && (failed.isWordless || failed.isHeard)
 
 /** Asks before the audio of an episode is loaded, and what language to listen for. */
 @Composable
@@ -115,14 +120,14 @@ fun ListenQuestion(offer: Episodes.Offer?, close: () -> Unit, start: (String) ->
             PlainButton("取消", Spark.colors.muted, close)
         }
     }, containerColor = Spark.colors.paper, title = { Text("下载音频并转写？") }, text = {
-        Text((if (size > 0) "音频大约 $size MB，" else "") + "转写在这台设备上完成，写好后删除音频。选过模型的话，接着写小结和整理稿。" +
+        Text((if (size > 0) "音频大约 $size MB，" else "") + "转写在这台设备上完成，要一段时间，最好留在 Spark 里，离开后可能停下，回来接着写。写好后删除音频。选过模型的话，接着写小结和整理稿。" +
              if (isAllowed) "" else "\n\nAndroid 把转写归在「麦克风」权限里，所以会先问你一次。Spark 只读下载的音频，不会打开麦克风。")
     })
 }
 
 /** More to do with an article that has its summary, for the menu of the page. */
 @Composable
-fun EpisodeActions(page: ReaderPage, episodes: Episodes, place: Place, listen: (Episodes.Offer) -> Unit, close: () -> Unit) {
+fun EpisodeActions(page: ReaderPage, episodes: Episodes, place: Place, listen: () -> Unit, close: () -> Unit) {
     val session = session
     val state by episodes.state.collectAsStateWithLifecycle()
     val model by episodes.assistant.state.collectAsStateWithLifecycle()
@@ -131,7 +136,7 @@ fun EpisodeActions(page: ReaderPage, episodes: Episodes, place: Place, listen: (
     val rests = state.job(id)?.isOpen != true
     if (offer.hasWords) DropdownMenuItem({ Text("文字记录") }, { close(); place.over = Place.Over.Words(page) })
     // The words may be in the wrong language, or not those of the episode.
-    if (offer.hasWords && offer.hasAudio && episodes.canListen && rests) DropdownMenuItem({ Text("重新转写…") }, { close(); listen(offer) })
+    if (offer.hasWords && offer.hasAudio && episodes.canListen && rests) DropdownMenuItem({ Text("重新转写…") }, { close(); listen() })
     if (offer.writer != null && offer.canSum && model.choice != null && rests) DropdownMenuItem({ Text(if (offer.kind == Episodes.Offer.Kind.ARTICLE) "重新写小结" else "重新整理") }, {
         close()
         session.work { episodes.start(id, page.state.value.document?.title ?: page.item.title) }
@@ -180,6 +185,7 @@ private fun clock(seconds: Double): String = seconds.toInt().let { if (it < 3600
 @Composable
 fun EpisodeStatus(episodes: Episodes, open: () -> Unit) {
     val state by episodes.state.collectAsStateWithLifecycle()
+    state.problem?.let { return StatusLine(it, false, true, "打开整理任务", open) }
     val first = state.running ?: state.open.firstOrNull()
     val words = state.halt ?: first?.let { it.words + "：" + it.title + if (state.open.size > 1) "，还有 ${state.open.size - 1} 篇" else "" } ?: return
     StatusLine(words, state.running != null, state.halt != null, "打开整理任务", open)
@@ -190,15 +196,16 @@ fun EpisodeStatus(episodes: Episodes, open: () -> Unit) {
 fun JobsScreen(episodes: Episodes, place: Place, close: () -> Unit) {
     val session = session
     val state by episodes.state.collectAsStateWithLifecycle()
-    var listening by remember { mutableStateOf<Episodes.Job?>(null) }
+    var listening by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(episodes) {
         episodes.resume()
-        episodes.state.value.jobs.filter { it.isWordless && it.id !in episodes.state.value.offers }.forEach { episodes.look(it.id) }
+        episodes.state.value.jobs.filter { (it.isWordless || it.isHeard) && it.id !in episodes.state.value.offers }.forEach { episodes.look(it.id) }
     }
     BackHandler(onBack = close)
     val ended = state.jobs.filter { !it.isOpen }.reversed()
     ListSheet("整理任务", close, if (ended.isEmpty()) null else ({ PlainButton("清除已结束的", run = episodes::clearDone) })) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            state.problem?.let { item("problem") { Inset { Note(it) } } }
             state.halt?.let { item("halt") { Inset { Note(it, "继续", episodes::goOn) } } }
             if (state.jobs.isEmpty()) item("empty") { Inset { Note("还没有整理任务。打开一篇节目或文章，点「整理」或「写小结」。") } }
             val all = state.open + ended
@@ -211,9 +218,10 @@ fun JobsScreen(episodes: Episodes, place: Place, close: () -> Unit) {
                     else Text(if (job.isOpen) job.words else job.words.removeSuffix("。") + "，" + agoText(job.changed), color = if (job.step == Episodes.Job.Step.FAILED) Spark.colors.warm else Spark.colors.muted, style = Spark.meta)
                     Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                         if (job.step == Episodes.Job.Step.FAILED) {
-                            if (job.isWordless && episodes.canListen && state.offers[job.id]?.hasAudio == true) PlainButton("转写") { listening = job }
+                            if (episodes.canHear(job, state.offers[job.id])) PlainButton("转写") { listening = job.id }
                             else PlainButton("重试") { episodes.withModel(place) { episodes.retry(job.id) } }
                         }
+                        if (job.step == Episodes.Job.Step.WAITING && state.running == null && state.halt == null) PlainButton("继续") { episodes.goOn() }
                         PlainButton(if (job.isOpen) "停止" else "移除", if (job.isOpen) Spark.colors.accent else Spark.colors.muted) { episodes.remove(job.id) }
                     }
                     HorizontalDivider(color = Spark.colors.rule)
@@ -221,12 +229,12 @@ fun JobsScreen(episodes: Episodes, place: Place, close: () -> Unit) {
             }
         }
     }
-    listening?.let { job -> ListenQuestion(state.offers[job.id], { listening = null }) { language -> session.work { episodes.start(job.id, job.title, language) } } }
+    listening?.let(state::job)?.let { job -> ListenQuestion(state.offers[job.id], { listening = null }) { language -> session.work { episodes.start(job.id, job.title, language) } } }
 }
 
 /** What happens with several articles at once is shown before anything is sent. */
 @Composable
-fun PlanQuestion(episodes: Episodes, plan: Episodes.Plan, close: () -> Unit, start: () -> Unit) {
+private fun PlanQuestion(episodes: Episodes, plan: Episodes.Plan, close: () -> Unit, start: () -> Unit) {
     val model by episodes.assistant.state.collectAsStateWithLifecycle()
     val count = plan.articles.size
     val skipped = if (plan.skipped.isEmpty()) "" else (if (count == 0) "" else "不整理的：") + plan.skipped + "。"
@@ -234,6 +242,28 @@ fun PlanQuestion(episodes: Episodes, plan: Episodes.Plan, close: () -> Unit, sta
                 dismissButton = if (count == 0) null else ({ PlainButton("取消", run = close) }),
                 title = { Text(if (count == 0) "没有可以整理的文章" else "整理 $count 篇？") },
                 text = { Text(if (count == 0) skipped else "文字会一篇一篇发给 ${model.choice?.model ?: "模型"}，可能产生费用。节目写小结和整理稿，文章只写小结。$skipped") })
+}
+
+/** What would be written about several articles, while the person is asked. It outlives the page where it began. */
+class PlanWish {
+    var plan by mutableStateOf<Episodes.Plan?>(null)
+    var started: () -> Unit = {}
+
+    /** Counts first. [ids] is asked for only when a model is there. */
+    fun ask(session: MobileSession, place: Place, started: () -> Unit = {}, ids: suspend () -> List<String>) {
+        val episodes = session.episodes ?: return
+        this.started = started
+        // The page that this began on comes back after the model was chosen.
+        val over = place.over
+        episodes.withModel(place) { place.over = over; session.work { plan = episodes.plan(ids()) } }
+    }
+}
+
+@Composable
+fun PlanQuestion(wish: PlanWish) {
+    val session = session
+    val episodes = session.episodes ?: return
+    wish.plan?.let { found -> PlanQuestion(episodes, found, { wish.plan = null }) { wish.started(); session.work { episodes.start(found.articles) } } }
 }
 
 /** One line that leads to more, over a list. */

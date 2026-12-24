@@ -88,6 +88,7 @@ class Place {
     /** The search button of another tab asks for the keyboard. */
     var searching by mutableStateOf(false)
     var over by mutableStateOf<Over?>(null)
+    val wish = PlanWish()
     val todayRows = LazyListState()
     private val rows = mutableMapOf<ShelfFilter, LazyListState>()
 
@@ -226,6 +227,7 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
             is Place.Over.Notes -> NotesScreen(over.page) { place.over = null }
             null -> Unit
         }
+        PlanQuestion(place.wish)
         val step = pairing
         if (step != null) {
             // The system camera can open a link while the page for adding is up.

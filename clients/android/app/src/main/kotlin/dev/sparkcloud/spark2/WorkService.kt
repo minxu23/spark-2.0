@@ -82,13 +82,19 @@ class WorkService : Service() {
         /** Milliseconds. No single question or audio file takes that long. */
         private const val LONGEST = 3 * 3600_000L
 
+        /** Also when the person comes back to work that began, or lost its service, in the background. */
+        fun start(app: SparkApp) {
+            if (app.session.episodes?.state?.value?.running == null) return
+            try { ContextCompat.startForegroundService(app, Intent(app, WorkService::class.java)) } catch (_: IllegalStateException) {}
+        }
+
         /** Starts the service with every piece of work that begins while Spark is in front. */
         fun follow(app: SparkApp, session: MobileSession) {
             val episodes = session.episodes ?: return
             app.scope.launch {
                 episodes.state.map { it.running != null }.distinctUntilChanged().collect { works ->
                     // Not allowed from the background. What is under way then goes on as long as the system lets it.
-                    if (works) try { ContextCompat.startForegroundService(app, Intent(app, WorkService::class.java)) } catch (_: IllegalStateException) {}
+                    if (works) start(app)
                 }
             }
         }

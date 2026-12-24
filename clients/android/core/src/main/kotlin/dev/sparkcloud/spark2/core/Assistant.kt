@@ -48,8 +48,19 @@ class Assistant internal constructor(folder: File, private val keys: ModelKeys, 
 
     init { refresh() }
 
-    private fun key(provider: ModelChoice.Provider) = keys.key(provider.name.lowercase())?.ifEmpty { null }
+    /** Rises with every change of the model or the key. Work that began before must not go on with the old ones. */
+    @Volatile private var turn = 0
+
+    private fun stored(provider: ModelChoice.Provider) = keys.key(provider.name.lowercase())?.ifEmpty { null }
     private fun set(provider: ModelChoice.Provider, key: String) = keys.set(provider.name.lowercase(), key)
+
+    /** The key of a compatible service lies together with the server that it belongs to, so that it never goes to another one. */
+    private fun key(provider: ModelChoice.Provider): String? = stored(provider)?.let { text ->
+        if (provider != ModelChoice.Provider.COMPATIBLE) text else text.substringAfter('\n').takeIf { text.substringBefore('\n') == server(saved.base).toString() }
+    }
+
+    /** The key store may only have been busy at the start. */
+    internal fun reload() { if (saved.provider != null && state.value.choice == null) refresh() }
 
     private fun refresh() {
         val keyed = ModelChoice.Provider.entries.filter { key(it) != null }.toSet()
@@ -101,8 +112,8 @@ class Assistant internal constructor(folder: File, private val keys: ModelKeys, 
         objection(new, key)?.let { return it }
         val typed = key.trim()
         val old = saved
-        val oldKey = key(new.provider)
-        if (typed.isNotEmpty() && !set(new.provider, typed)) return "密钥存不进这台设备。"
+        val oldKey = stored(new.provider)
+        if (typed.isNotEmpty() && !set(new.provider, if (new.provider == ModelChoice.Provider.COMPATIBLE) "${server(new.base)}\n$typed" else typed)) return "密钥存不进这台设备。"
         saved = saved.copy(provider = new.provider, models = saved.models + (new.provider to new.model), base = if (new.provider == ModelChoice.Provider.COMPATIBLE) new.base else saved.base)
         val isKept = write()
         if (!isKept) {
@@ -110,12 +121,14 @@ class Assistant internal constructor(folder: File, private val keys: ModelKeys, 
             saved = old
             if (typed.isNotEmpty()) set(new.provider, oldKey.orEmpty())
         }
+        if (isKept) turn += 1
         refresh()
         return if (isKept) null else state.value.problem
     }
 
     fun removeKey(provider: ModelChoice.Provider) {
         val isGone = set(provider, "")
+        turn += 1
         _state.update { it.copy(problem = if (isGone) null else "密钥没有删掉，请再试一次。") }
         refresh()
         // Another key later is no permission to spend again without being asked.
@@ -127,12 +140,12 @@ class Assistant internal constructor(folder: File, private val keys: ModelKeys, 
     /** One short question to the model, with what is entered and without saving it. */
     suspend fun test(new: ModelChoice, key: String): Test {
         objection(new, key)?.let { return Test(false, it) }
-        val client = ModelClient(new, key.trim().ifEmpty { key(new.provider).orEmpty() }, load)
+        val client = ModelClient(new, key.trim().ifEmpty { key(new.provider).orEmpty() }, load = load)
         return try { Test(true, "连上了，模型回答：" + client.complete("只回答两个字：可以", 512, 60).firstPoints(20)) }
         catch (_: ModelClient.Interrupted) { Test(false, "没有网络，连上后再试。") }
         catch (failure: ModelClient.Failure) { Test(false, failure.message.orEmpty()) }
     }
 
     /** The model to ask, or null when the person has not chosen one. */
-    internal val client: ModelClient? get() = state.value.choice?.let { choice -> key(choice.provider)?.let { ModelClient(choice, it, load) } }
+    internal val client: ModelClient? get() = state.value.choice?.let { choice -> key(choice.provider)?.let { key -> turn.let { now -> ModelClient(choice, key, { turn == now }, load) } } }
 }

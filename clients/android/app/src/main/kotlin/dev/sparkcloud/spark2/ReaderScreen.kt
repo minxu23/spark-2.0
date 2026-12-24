@@ -46,6 +46,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -65,7 +66,6 @@ import dev.sparkcloud.spark2.core.ArticleFacts
 import dev.sparkcloud.spark2.core.ArticleText
 import dev.sparkcloud.spark2.core.Clipper
 import dev.sparkcloud.spark2.core.Connection
-import dev.sparkcloud.spark2.core.Episodes
 import dev.sparkcloud.spark2.core.Highlight
 import dev.sparkcloud.spark2.core.ReaderPage
 import dev.sparkcloud.spark2.core.ReadingRecord
@@ -123,7 +123,7 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
     val context = LocalContext.current
     val session = (context.applicationContext as SparkApp).session
     var menu by remember { mutableStateOf(false) }
-    var listening by remember { mutableStateOf<Episodes.Offer?>(null) }
+    var listening by rememberSaveable { mutableStateOf(false) }
     val clipper = connection.clipper?.takeIf { connection.isLocal && page.item.kind == ResourceKind.DOC }
     Box {
         IconButton({ menu = true }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.more), "更多操作", tint = Spark.colors.accent) }
@@ -136,7 +136,7 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
                 if (page.hasWebPictures) entry("把图片存到手机") { session.work { clipper.fetchPictures(page.item.id); page.open() } }
                 entry("编辑") { place.over = Place.Over.Edit(page.item.id) }
             }
-            if (clipper != null) session.episodes?.let { EpisodeActions(page, it, place, { offer -> listening = offer }) { menu = false } }
+            if (clipper != null) session.episodes?.let { EpisodeActions(page, it, place, { listening = true }) { menu = false } }
             // What others own is not handed on from here.
             if (connection.isLocal) {
                 entry("分享文章") { state.document?.let { context.share(it.title, state.original?.let { link -> "${it.title}\n$link" } ?: "${it.title}\n\n${it.body}") } }
@@ -145,7 +145,7 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
                 ItemActions(connection, connection.merged(page.item), archived = back) { menu = false }
             }
         }
-        listening?.let { offer -> ListenQuestion(offer, { listening = null }) { language -> session.work { session.episodes?.start(page.item.id, state.document?.title ?: page.item.title, language) } } }
+        if (listening) session.episodes?.let { episodes -> ListenQuestion(episodes.state.collectAsStateWithLifecycle().value.offers[page.item.id], { listening = false }) { language -> session.work { episodes.start(page.item.id, state.document?.title ?: page.item.title, language) } } }
     }
 }
 

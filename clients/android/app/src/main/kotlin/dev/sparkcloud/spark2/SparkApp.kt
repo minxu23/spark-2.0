@@ -3,7 +3,10 @@ package dev.sparkcloud.spark2
 import android.app.Application
 import android.content.Intent
 import android.content.res.Configuration
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Bundle
+import android.os.Handler
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -21,13 +24,27 @@ import kotlinx.coroutines.SupervisorJob
 open class SparkApp : Application() {
     private val root by lazy { File(filesDir, "Library") }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    /** Whether the person sees Spark. */
+    var isInFront = false
+        private set
     protected open val keys: ModelKeys by lazy { KeystoreKeys(this) }
 
     /** Belongs to the process, so that turning the phone or closing the window does not end a pairing or the reading of a page. */
     val session by lazy {
         MobileSession(KeystoreStore(this), HttpsTransport(), scope, notes = File(filesDir, "Reading"),
-                      standalone = PageCapture(this).let { capture -> Standalone(LocalLibrary(root), capture, Pictures, keys, listener(this) { capture.isOffline }) { capture.isOffline } })
+                      standalone = PageCapture(this).let { capture -> Standalone(LocalLibrary(root), capture, Pictures, keys, listener(this, { capture.isOffline }) { isInFront }) { capture.isOffline } })
             .also { WorkService.follow(this, it) }
+    }
+
+    fun shown(on: Boolean) {
+        isInFront = on
+        // The network came back while the person was reading.
+        val networks = getSystemService(ConnectivityManager::class.java)
+        if (on) networks.registerDefaultNetworkCallback(network, Handler(mainLooper)) else networks.unregisterNetworkCallback(network)
+    }
+
+    private val network = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) { session.work { session.episodes?.resume() } }
     }
     val look by lazy { ListLook(getSharedPreferences("look", MODE_PRIVATE)) }
     val note by lazy { NoteDraft(root) }
@@ -54,11 +71,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        app.shown(true)
         session.resume()
+        WorkService.start(app)
     }
 
     override fun onStop() {
         super.onStop()
+        app.shown(false)
         session.flush()
     }
 

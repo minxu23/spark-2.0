@@ -41,7 +41,7 @@ internal object EpisodePrompt {
             "zh_rule" to if (isChinese) "\n（这是中文节目：除了人名、公司名、产品名和业内通用的术语，不要夹英文词句。）" else "",
             "quote_rule" to if (isChinese) "用中文写，嘉宾说的是英文就只写中文译文" else "保留原文，非中文的在后面括号里给出中文翻译",
             "transcript_note" to if (hasTimes) "（每段开头方括号里是时间戳）" else "",
-            "transcript" to text.firstPoints(MOST + if (hasTimes) 10 * parts.size else 0))
+            "transcript" to text.firstPoints(MOST + if (hasTimes) 10 * minOf(parts.size, 4000) else 0))
     }
 
     fun parse(answer: String): Summary {
@@ -59,6 +59,17 @@ internal object EpisodePrompt {
         val text = body.joinToString("\n").trim()
         val first = body.firstOrNull { it.isNotBlank() && !it.trim().startsWith("#") }.orEmpty().trimStart('#', '-', '*', ' ').trim()
         return Summary(head.getValue("TLDR").ifEmpty { first.firstPoints(60) }, text.ifEmpty { answer.trim() }, names(head.getValue("嘉宾")), names(head.getValue("话题")))
+    }
+
+    /** What a model wrote stays inside its own part of the article: a comment or a block that it opens would hide everything after it. */
+    fun contained(text: String): String {
+        var open: String? = null
+        for (line in text.lineSequence().map { it.trim() }) {
+            val mark = listOf("```", "~~~").firstOrNull(line::startsWith)
+            if (open == null) open = mark ?: if (line.startsWith("$$") && "$$" !in line.drop(2)) "$$" else if (line == "\\[") "\\]" else null
+            else if (line.startsWith(open) || (open == "$$" || open == "\\]") && line.endsWith(open)) open = null
+        }
+        return (if (open == null) text else "$text\n$open").replace("<!--", "< !--")
     }
 
     /** A comma in brackets belongs to the name. */

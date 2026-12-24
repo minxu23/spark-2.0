@@ -60,7 +60,7 @@ class ModelChoice(val provider: Provider, model: String, base: String = "") {
  * Asks the chosen model. The rules are those of `ModelClient.swift`: without thinking where that is possible,
  * and once more with a larger limit when an answer was cut off.
  */
-internal class ModelClient(val choice: ModelChoice, private val key: String, private val load: Load) {
+internal class ModelClient(val choice: ModelChoice, private val key: String, /** False once the person has changed the model or the key. */ private val isCurrent: () -> Boolean = { true }, private val load: Load) {
     class Question(val address: String, val headers: Map<String, String>, val body: String, /** How long the service may be silent. */ val seconds: Long)
     class Reply(val status: Int, val text: String)
 
@@ -105,6 +105,7 @@ internal class ModelClient(val choice: ModelChoice, private val key: String, pri
     // Services
 
     private suspend fun post(address: String, headers: Map<String, String>, seconds: Long, body: JsonObjectBuilder.() -> Unit): JsonObject {
+        if (!isCurrent()) throw Failure("模型或密钥刚刚改过，请重试。", isRefusal = true)
         val reply = try { load.load(Question(address, headers, buildJsonObject(body).toString(), seconds)) } catch (_: PageReader.Offline) {
             throw Interrupted("没有网络，连上后接着做。")
         } catch (_: Broken) {
@@ -112,7 +113,7 @@ internal class ModelClient(val choice: ModelChoice, private val key: String, pri
         } catch (_: InterruptedIOException) {
             throw Failure("模型没有及时回应，请重试。")
         } catch (_: IOException) { throw Failure("连不上模型服务，请检查网络和接口地址。") }
-        val value = try { json.parseToJsonElement(reply.text) as? JsonObject } catch (_: SerializationException) { null }
+        val value = elementOrNull(reply.text) as? JsonObject
         if (reply.status != 200) {
             val error = value?.get("error")
             throw Refused(reply.status, ((error as? JsonObject)?.word("message") ?: value?.word("error") ?: value?.word("message")).orEmpty().firstPoints(200), reply.text.take(2000))

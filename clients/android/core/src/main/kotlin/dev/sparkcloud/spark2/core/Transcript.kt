@@ -41,7 +41,7 @@ data class Transcript(
 
     /** The names in the publisher's own text, if it names nearly everyone. */
     internal val named: SpeakerLabels.Found?
-        get() = if (parts.count { it.speaker != null } * 10 < parts.size * 8 || parts.mapNotNullTo(HashSet()) { it.speaker }.size < 2) null
+        get() = if (parts.count { it.speaker != null } * 10 < parts.size * 8 || parts.mapNotNullTo(HashSet()) { it.speaker }.size !in 2..40) null
         else SpeakerLabels.Found(true, parts.map { it.speaker ?: SpeakerLabels.UNKNOWN })
 
     /** The same words, without a part that is longer than a few pages. Cut after a sentence where there is one. */
@@ -61,9 +61,11 @@ data class Transcript(
         pieces
     })
 
-    internal class Line(at: Double, val text: String, val speaker: String? = null, val isTurn: Boolean = false) {
+    internal class Line(at: Double, val text: String, speaker: String? = null, val isTurn: Boolean = false) {
         /** A time that no episode has would not fit into a whole number later. */
         val at = if (at.isFinite()) at.coerceIn(0.0, 359_999.0) else 0.0
+        /** Every name goes into every question to the model. */
+        val speaker = speaker?.firstPoints(60)
     }
 
     companion object {
@@ -146,13 +148,13 @@ data class Transcript(
         private fun isText(text: String) = text.count { it == '\uFFFD' || it == '\u0000' } * 100L <= text.length
 
         /** The text that a podcast offers with its episode. Null when it holds none. */
-        internal fun published(data: ByteArray, language: String? = null, seconds: Int = 0): Transcript? {
+        internal fun published(data: ByteArray, language: String? = null, seconds: Int = 0, check: () -> Unit = {}): Transcript? {
             val text = decoded(data) ?: return null
-            val value = if (text.trimStart().firstOrNull() !in listOf('{', '[')) null else try { json.parseToJsonElement(text) } catch (_: SerializationException) { null }
+            val value = if (text.trimStart().firstOrNull() !in listOf('{', '[')) null else elementOrNull(text)
             val parts = when {
                 value != null -> parts(rows(value))
                 "-->" in text -> parts(cues(text))
-                else -> SpeechScript.paragraphs(FeedText.markdown(text, null)).map { Part(0.0, ArticleText.plain(it)) }.filter { it.text.isNotEmpty() }
+                else -> SpeechScript.paragraphs(FeedText.markdown(text, null)).map { check(); Part(0.0, ArticleText.plain(it)) }.filter { it.text.isNotEmpty() }
             }
             // A page that asks for a login is no transcript. Even a slow talk has more than one word in two seconds.
             if (parts.sumOf { it.text.length } < maxOf(200, seconds)) return null
@@ -206,6 +208,12 @@ data class Transcript(
 fun interface Listener {
     /** The words are shown to the person. */
     class Refused(message: String) : Exception(message)
+
+    /** It goes on when Spark is in front again. What was heard so far is kept. */
+    class Paused(message: String) : Exception(message)
+
+    /** Nobody wants the audio any more, so whatever is kept of it goes away. */
+    suspend fun forget() {}
 
     /** Loads the audio, listens, and takes the file away again. The parts may be as short as they come. [tell] says how far it is, from any thread. */
     suspend fun hear(audio: String, language: String, tell: (String) -> Unit): List<Transcript.Part>

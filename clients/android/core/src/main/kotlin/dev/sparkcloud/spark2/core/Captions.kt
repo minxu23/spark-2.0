@@ -64,7 +64,7 @@ internal class Captions(private val load: FeedSource.Load) {
         }
         val data = load.load("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", body.toString(), null,
                              mapOf("User-Agent" to client.agent, "X-YouTube-Client-Name" to client.number.toString(), "X-YouTube-Client-Version" to version)).data
-        return try { json.parseToJsonElement(String(data)) as? JsonObject } catch (_: SerializationException) { null } ?: throw ModelClient.Failure("YouTube 没有回应。")
+        return elementOrNull(String(data)) as? JsonObject ?: throw ModelClient.Failure("YouTube 没有回应。")
     }
 
     companion object {

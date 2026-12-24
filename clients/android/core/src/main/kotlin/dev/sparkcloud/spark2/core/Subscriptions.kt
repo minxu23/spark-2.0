@@ -180,6 +180,12 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         }
     }
 
+    /** The articles of these sources that were not read, for writing summaries of them. */
+    suspend fun unread(sources: Set<String>): List<String> {
+        val local = session.openLibrary() ?: return emptyList()
+        return try { library.unread(sources, local.store.states()) } catch (_: LocalLibrary.Problem) { emptyList() }
+    }
+
     fun forgetProblem() = _state.update { it.copy(problem = null) }
 
     /** Counts the articles again. */
@@ -440,7 +446,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
                 if (new != null) {
                     count += 1
                     // What a source shows of its past is not worth money that nobody was asked for.
-                    if (!isFirst && item.isEpisode && (item.published?.let { it > (old.latest ?: 0) } ?: plan.isAnchored)) session.episodes?.arrived(new, item.title)
+                    if (feed(id) != null && !isFirst && item.isEpisode && (item.published?.let { it > (old.latest ?: 0) } ?: plan.isAnchored)) session.episodes?.arrived(new, item.title)
                 }
             } catch (problem: LocalLibrary.Problem) {
                 return Taken(count, 0, problem.words)

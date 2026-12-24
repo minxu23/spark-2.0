@@ -6,11 +6,32 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal val json = Json { ignoreUnknownKeys = true }
 
 /** Null for anything that is not the expected JSON. The text itself never reaches a message. */
+/** Reads what somebody else wrote. The parser goes one call deeper for every bracket and keeps an object for every value, so a small file could otherwise end the app. */
+internal fun elementOrNull(text: String): JsonElement? {
+    var depth = 0
+    var values = 0
+    var isQuoted = false
+    var place = 0
+    while (place < text.length) {
+        val char = text[place++]
+        if (isQuoted) { if (char == '\\') place += 1 else if (char == '"') isQuoted = false; continue }
+        when (char) {
+            '"' -> isQuoted = true
+            '[', '{' -> { depth += 1; values += 1 }
+            ']', '}' -> depth -= 1
+            ',' -> values += 1
+        }
+        if (depth > 200 || values > 800_000) return null
+    }
+    return try { json.parseToJsonElement(text) } catch (_: SerializationException) { null }
+}
+
 internal inline fun <reified T> decodeOrNull(text: String): T? = try {
     json.decodeFromString<T>(text)
 } catch (_: SerializationException) {

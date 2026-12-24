@@ -65,7 +65,6 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.Connection
-import dev.sparkcloud.spark2.core.Episodes
 import dev.sparkcloud.spark2.core.ReadingFlag
 import dev.sparkcloud.spark2.core.ResourceKind
 import dev.sparkcloud.spark2.core.SearchWords
@@ -106,7 +105,8 @@ class RowWork {
 @Composable
 fun ListMenu(connection: Connection, list: ShelfList, place: Place, work: RowWork, today: Boolean) {
     val state by list.state.collectAsStateWithLifecycle()
-    val look = (LocalContext.current.applicationContext as SparkApp).look
+    val app = LocalContext.current.applicationContext as SparkApp
+    val look = app.look
     var open by remember { mutableStateOf(false) }
     val sorts = !today && connection.isLocal
     if (!connection.isLocal) return
@@ -121,6 +121,8 @@ fun ListMenu(connection: Connection, list: ShelfList, place: Place, work: RowWor
             DropdownMenuItem({ Text("选择多篇") }, { open = false; work.picked = emptySet() }, enabled = state.items.isNotEmpty())
             val source = state.filter.source
             val folded = connection.folded
+            if (source.isNotEmpty() && app.session.subscriptions != null)
+                DropdownMenuItem({ Text("整理没读过的…") }, { open = false; place.wish.ask(app.session, place) { app.session.subscriptions?.unread(setOf(source)).orEmpty() } })
             if (source.isNotEmpty() && folded != null) {
                 val names by folded.names.collectAsStateWithLifecycle()
                 DropdownMenuItem({ Text(if (source in names) "不再折成一行" else "在「今天」和「全部资料」里折成一行") }, { open = false; folded.set(source, source !in names) })
@@ -411,7 +413,6 @@ private fun PickedBar(connection: Connection, items: List<ShelfItem>, work: RowW
     val chosen = items.filter { it.key in work.picked.orEmpty() }
     var menu by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf<List<ShelfItem>?>(null) }
-    var plan by remember { mutableStateOf<Episodes.Plan?>(null) }
     val isAll = chosen.size == items.size
     FlowRow(Modifier.fillMaxWidth().background(Spark.colors.soft).padding(horizontal = 21.dp, vertical = 4.dp), Arrangement.spacedBy(18.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         Text(if (work.moving) "正在移到废纸篓…" else "已选 ${chosen.size} 篇", Modifier.weight(1f).widthIn(min = 96.dp))
@@ -422,20 +423,13 @@ private fun PickedBar(connection: Connection, items: List<ShelfItem>, work: RowW
             DropdownMenu(menu, { menu = false }, containerColor = Spark.colors.soft) {
                 for ((name, flag, on) in listOf(Triple("加星标", ReadingFlag.STARRED, true), Triple("稍后再读", ReadingFlag.LATER, true), Triple("标为已读", ReadingFlag.READ, true), Triple("标为未读", ReadingFlag.READ, false)))
                     DropdownMenuItem({ Text(name) }, { menu = false; chosen.forEach { connection.set(flag, on, it.key) }; work.picked = null })
-                session.episodes?.let { episodes ->
-                    DropdownMenuItem({ Text("整理…") }, { menu = false; val ids = chosen.map { it.id }; episodes.withModel(place) { session.work { plan = episodes.plan(ids) } } })
+                if (session.episodes != null) {
+                    DropdownMenuItem({ Text("整理…") }, { menu = false; val ids = chosen.map { it.id }; place.wish.ask(session, place, { work.picked = null }) { ids } })
                 }
                 DropdownMenuItem({ Text("移到废纸篓", color = Spark.colors.warm) }, { menu = false; leaving = chosen })
             }
         }
         PlainButton("取消") { work.picked = null }
-    }
-    plan?.let { found ->
-        val episodes = session.episodes ?: return@let
-        PlanQuestion(episodes, found, { plan = null }) {
-            work.picked = null
-            session.work { episodes.start(found.articles) }
-        }
     }
     leaving?.let { going ->
         AlertDialog({ leaving = null }, {

@@ -175,8 +175,13 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
                     Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(end = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                         val unread = state.unread(feeds)
                         FoldingTitle(name, if (unread > 0) "$unread 篇没读" else "${feeds.size} 个", isOpen, Modifier.weight(1f)) { if (wanted.isEmpty()) turned = if (name in turned) turned - name else turned + name }
-                        IconButton({ check(feeds.map { it.id }.toSet()) }, Modifier.size(48.dp), enabled = state.progress == null) {
-                            Icon(painterResource(R.drawable.refresh), "只检查「$name」这一组", Modifier.size(20.dp), if (state.progress == null) Spark.colors.accent else Spark.colors.muted)
+                        var more by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton({ more = true }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.more), "「$name」这一组", tint = Spark.colors.accent) }
+                            DropdownMenu(more, { more = false }, containerColor = Spark.colors.soft) {
+                                DropdownMenuItem({ Text("只检查这一组") }, { more = false; check(feeds.map { it.id }.toSet()) }, enabled = state.progress == null)
+                                DropdownMenuItem({ Text("整理没读过的…") }, { more = false; place.wish.ask(session, place) { subscriptions.unread(feeds.mapTo(HashSet()) { it.title }) } })
+                            }
                         }
                     }
                 }
@@ -232,6 +237,7 @@ private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, sta
             PlainButton("看它的文章", if (isSame) Spark.colors.accent else Spark.colors.muted) { if (isSame) open(feed) }
             PlainButton("现在检查", if (state.progress == null) Spark.colors.accent else Spark.colors.muted) { if (state.progress == null) session.work { subscriptions.check(setOf(feed.id)) } }
         }
+        PlainButton("整理没读过的…", if (isSame) Spark.colors.accent else Spark.colors.muted) { if (isSame) place.wish.ask(session, place) { subscriptions.unread(setOf(feed.title)) } }
         Field(title, { title = it }, "名称", hint = "名称")
         FeedPlace(state, kind, { kind = it }, group) { group = it }
         Meta("改类型只影响以后收到的内容。")

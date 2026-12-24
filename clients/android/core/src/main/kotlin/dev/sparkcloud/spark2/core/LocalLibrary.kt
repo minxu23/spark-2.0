@@ -339,6 +339,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         some.size == 20
     }
 
+    internal suspend fun unread(sources: Set<String>, states: Map<String, State>): List<String> =
+        work { present().filter { it.source in sources && states[it.id]?.read != true }.map { it.id } }
+
     internal suspend fun tallies(states: Map<String, State>): Map<String, Tally> = work {
         present().groupBy { it.source }.mapValues { (_, all) -> Tally(all.size, all.count { states[it.id]?.read != true }, all.first().updated) }
     }

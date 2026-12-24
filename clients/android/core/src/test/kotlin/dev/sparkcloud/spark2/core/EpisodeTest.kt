@@ -224,7 +224,7 @@ class EpisodeTest {
         runCurrent()
         assertNotNull(session.work.state.value.running)
         session.work.pause()
-        runCurrent()
+        session.work.finished()
         assertEquals("已停下，打开 Spark 时接着做", session.work.job(id)!!.words)
         session.work.resume()
         runCurrent()
@@ -400,6 +400,81 @@ class EpisodeTest {
         assertEquals(Episodes.Job.Step.WAITING, session.work.job(id)!!.step)
     }
 
+    @Test fun aFileThatIsBuiltToHurtIsOnlyRefused() = runTest {
+        val session = session()
+        for ((place, text) in listOf("[".repeat(200_000), "[" + "{},".repeat(900_000) + "{}]", "\\[ ".repeat(30_000)).withIndex()) {
+            val id = session.taken(FeedItem("第 $place 期", "https://example.com/$place", "简介。", published = time, key = "$place", transcript = "https://example.com/$place.json", seconds = 60))
+            web["https://example.com/$place.json"] = text
+            session.work.run(id)
+            assertFalse(session.work.job(id)!!.isOpen)
+        }
+    }
+
+    @Test fun whatEndedSparkThreeTimesIsNotTriedAgainByItself() = runTest {
+        val id = session().article()
+        File(root, "Local/jobs.json").writeText("""{"jobs":[{"id":"$id","title":"a","step":"running","begun":3},{"id":"b","title":"b","step":"running","begun":1}]}""")
+        val session = session()
+        assertTrue(session.work.open())
+        assertEquals(listOf(Episodes.Job.Step.FAILED, Episodes.Job.Step.WAITING), session.work.state.value.jobs.map { it.step })
+    }
+
+    @Test fun anAnswerThatIsNeverWholeEndsAfterSomeQuestions() = runTest {
+        val session = session()
+        session.choose()
+        val id = session.podcast((0 until 3000).joinToString("\n\n") { "Some words about the $it things" })
+        model = { if ("单集标题：" in it) GOOD(it) else "[7] 只有这一段的译文" }
+        session.work.run(id)
+        assertTrue("${asked.size}", asked.size in 300..401)
+        assertTrue(session.work.job(id)!!.words, "免得多花钱" in session.work.job(id)!!.words)
+    }
+
+    @Test fun theNamesOfTheFirstAttemptStay() = runTest {
+        web["https://example.com/1.srt"] = "1\n00:00:01,000 --> 00:00:05,000\n${SPOKEN.repeat(20)}\n"
+        val session = session()
+        session.choose()
+        val id = session.podcast(transcript = "https://example.com/1.srt")
+        model = { if ("你是转写编辑" in it) throw InterruptedIOException() else if ("单集标题：" in it) GOOD(it) else throw ModelClient.Broken() }
+        session.work.run(id)
+        assertEquals(1, count("你是转写编辑"))
+        model = GOOD
+        session.work.resume()
+        session.work.finished()
+        assertEquals("已写好小结和整理稿", session.work.job(id)!!.words)
+        assertEquals(1, count("你是转写编辑"))
+    }
+
+    @Test fun oneDayHasAnEndForWorkThatNobodyAskedFor() = runTest {
+        val session = session()
+        session.choose()
+        session.work.assistant.setAutomatic(true)
+        (0..31).map { session.article("n$it") }.forEach { session.work.arrived(it, it) }
+        session.work.resume()
+        session.work.finished()
+        assertEquals(30, asked.size)
+        assertTrue("一天内" in session.work.state.value.halt.orEmpty())
+        session.work.goOn()
+        runCurrent()
+        session.work.finished()
+        assertEquals(32, asked.size)
+    }
+
+    @Test fun aChangedKeyEndsTheWorkThatBeganWithTheOldOne() = runTest {
+        val session = session()
+        session.choose()
+        val id = session.english()
+        model = { if ("单集标题：" in it) session.choose(); translating(it) }
+        session.work.run(id)
+        assertEquals(1, asked.size)
+        assertTrue("刚刚改过" in session.work.job(id)!!.words)
+    }
+
+    @Test fun whatAModelOpensEndsWithItsPart() {
+        assertEquals("用 `< !--` 写注释", EpisodePrompt.contained("用 `<!--` 写注释"))
+        assertEquals("a\n```\nb\n```", EpisodePrompt.contained("a\n```\nb"))
+        assertEquals("a\n```\nb\n```\nc", EpisodePrompt.contained("a\n```\nb\n```\nc"))
+        assertEquals("$$\nx\n$$", EpisodePrompt.contained("$$\nx"))
+    }
+
     @Test fun severalAtOnceAreCountedBeforeAnythingIsSent() = runTest {
         offerCaptions()
         val session = session()
@@ -492,6 +567,12 @@ class EpisodeTest {
         assertEquals("https://example.com/v1/", assistant.state.value.choice?.base)
         assertEquals("https://example.com/v1/chat/completions", ModelClient.address("https://example.com/v1/").toString())
         listOf("https://a@example.com/v1", "https://example.com/v1?x=1", "example.com").forEach { assertNull(it, ModelClient.address(it)) }
+        // The app ended after the key was stored and before the address was.
+        val settings = File(root, "Local/model.json")
+        val text = settings.readText()
+        settings.writeText(text.replace("example.com", "old.example"))
+        assertNull(session().work.assistant.client)
+        settings.writeText(text)
         // As after a restart.
         assertEquals("m", session().work.assistant.state.value.choice?.model)
         assertFalse("synthetic" in File(root, "Local/model.json").readText())

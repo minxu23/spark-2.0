@@ -21,7 +21,7 @@ internal object SpeakerLabels {
         """^\s*startup\s+spotlight\s*[:：–—-]""" to false,
     ).map { (pattern, isConversation) -> Regex(pattern, RegexOption.IGNORE_CASE) to isConversation }
     private val TITLE_NUMBER = Regex("""^\s*(?:\[\d+\]|\d{4,6})\s*""")
-    private val ANSWER_LINE = Regex("""^\s*(\d{1,6})\s*[:：]\s*(\S.*)$""")
+    private val ANSWER_LINE = Regex("""(\d{1,6})\s*[:：]\s*(\S.*)$""")
     private val TAIL = Regex("""\s*[（(][^）)]*[）)]$""")
     private val BRACKETS = Regex("""^[\[【](.+)[\]】]$""")
     private val ROLE = Regex("""^发言人\s*[：:]?\s*(?=.)""")
@@ -82,7 +82,7 @@ internal object SpeakerLabels {
 
     /** The last answer for a number counts. A model may begin every batch with 1. */
     fun parsed(answer: String, first: Int, last: Int): Map<Int, String> {
-        val pairs = answer.lines().mapNotNull { ANSWER_LINE.find(it) }.map { it.groupValues[1].toInt() to it.groupValues[2].trim() }
+        val pairs = answer.lines().mapNotNull { ANSWER_LINE.find(it) }.map { it.groupValues[1].toInt() to it.groupValues[2].trim().firstPoints(60) }
         val shift = if (first > 1 && pairs.firstOrNull()?.first == 1) first - 1 else 0
         return pairs.map { it.first + shift to it.second }.filter { it.first in first..last }.toMap()
     }

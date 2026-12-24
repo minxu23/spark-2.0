@@ -53,6 +53,8 @@ data class ArticleText(val text: String, val spans: List<Span>) {
 
         private fun Regex.replaceIn(text: String, change: (List<String>) -> String) = replace(text) { change(it.groupValues) }
 
+        /** Each one is looked up some thousand letters ahead. */
+        private val OPENING = Regex("""\\[\[(]""")
         /** Clipped pages write an ordinary bracket as `\\[`, so what stands between two of them must look like TeX. */
         private fun looksLikeTeX(text: String) = text.any { it in "\\^_={}" }
 
@@ -126,7 +128,7 @@ data class ArticleText(val text: String, val spans: List<Span>) {
             // Composed, because the ranges of highlights count these characters.
             val clean = SparkText.nfc(source.filter { it !in BOLD..FOOTNOTE_END })
             // No writer makes such a paragraph, and looking for styles in it could take minutes.
-            if (clean.length > LONGEST) return ArticleText(clean, emptyList())
+            if (clean.length > LONGEST || OPENING.findAll(clean).take(301).count() > 300) return ArticleText(clean, emptyList())
             val formulas = mutableListOf<Formula>()
             val text = StringBuilder()
             val spans = mutableListOf<Span>()
