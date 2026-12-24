@@ -89,6 +89,12 @@ public struct CaptureFailure: LocalizedError, Sendable {
         hops += 1
         return .allow
     }
+    /// Only the first answer counts.
+    @MainActor private final class Answer {
+        private var waiting:CheckedContinuation<[String],any Error>?
+        init(_ waiting:CheckedContinuation<[String],any Error>) { self.waiting = waiting }
+        func give(_ result:Result<[String],any Error>) { waiting?.resume(with:result); waiting = nil }
+    }
     public func webView(_ view:WKWebView,didFinish navigation:WKNavigation!) { finished = true }
     public func webView(_ view:WKWebView,didFailProvisionalNavigation navigation:WKNavigation!,withError error:Error) { if failure == nil {failure = error} }
     public func webView(_ view:WKWebView,didFail navigation:WKNavigation!,withError error:Error) { if failure == nil {failure = error} }
@@ -117,9 +123,12 @@ public struct CaptureFailure: LocalizedError, Sendable {
             guard finished || i > 30 else { continue }
             guard let finalURL = fixtureMode ? url : view.url, Self.allows(finalURL,from:url) else {continue}
             let values: [String] = try await withCheckedThrowingContinuation { completion in
+                let answer = Answer(completion)
+                // A page that keeps its scripts busy never answers.
+                Task { try? await Task.sleep(for:.seconds(20)); answer.give(.failure(URLError(.timedOut))) }
                 view.callAsyncJavaScript("const articleOf = "+Self.article+"\nreturn ("+Self.extract+")(pageURL,wantsArticle)",
                     arguments:["pageURL":finalURL.absoluteString,"wantsArticle":requiresBody],in:nil,in:.defaultClient) { result in
-                    completion.resume(with:result.map { $0 as? [String] ?? [] })
+                    answer.give(result.map { $0 as? [String] ?? [] })
                 }
             }
             try Task.checkCancellation()

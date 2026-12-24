@@ -79,17 +79,28 @@ struct FeedSource: Sendable {
     }()
 
     static let network: Load = { request in
-        let (data, response) = try await session.data(for: request)
+        let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         guard http.statusCode == 200 else { throw Refused(status: http.statusCode) }
-        guard data.count <= limit else { throw URLError(.dataLengthExceedsMaximum) }
+        // Counted while it comes, because a packed answer can be a thousand times as large as it seems.
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw URLError(.dataLengthExceedsMaximum) }
+            data.append(byte)
+        }
         return (data, http.url ?? request.url!)
+    }
+
+    /// Spark says that it looks for nothing but the paired computer in the network at home.
+    private static func isPrivate(_ host: String) -> Bool {
+        host == "localhost" || host.hasSuffix(".local") || host.hasSuffix(".localhost") || host.contains(":")
+            || host.wholeMatch(of: /(?:0|10|127|169\.254|192\.168|172\.(?:1[6-9]|2[0-9]|3[01]))\.[0-9.]+/) != nil
     }
 
     /// Nearly every address that is named without encryption also has it.
     static func encrypted(_ url: URL) -> URL? {
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: true), ["http", "https", "feed"].contains(parts.scheme?.lowercased() ?? ""),
-              parts.host?.isEmpty == false, parts.user == nil, parts.password == nil else { return nil }
+              let host = parts.host?.lowercased(), !host.isEmpty, !isPrivate(host), parts.user == nil, parts.password == nil else { return nil }
         if parts.scheme?.lowercased() != "https" { parts.scheme = "https" }
         if parts.port == 80 { parts.port = nil }
         return parts.url
@@ -174,7 +185,7 @@ struct FeedSource: Sendable {
     /// The feed that a page names in its head. A feed of the articles goes before one of the comments.
     static func named(in page: String, of address: URL) -> URL? {
         var found = [(title: String, url: URL)]()
-        for link in page.prefix(1_000_000).matches(of: /(?i)<link\s([^>]*)>/) {
+        for link in page.prefix(1_000_000).matches(of: /(?i)<link\s([^<>]*)>/) {
             let more = String(link.1)
             guard FeedText.attribute("rel", more)?.lowercased().split(separator: " ").contains("alternate") == true,
                   ["application/rss+xml", "application/atom+xml"].contains(FeedText.attribute("type", more)?.lowercased() ?? ""),

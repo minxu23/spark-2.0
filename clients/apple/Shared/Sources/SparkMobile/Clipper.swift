@@ -25,6 +25,10 @@ import SparkCore
     @ObservationIgnored private let read: Read
     @ObservationIgnored private var running = false
     @ObservationIgnored private var again = false
+    /// How often a page did not answer since Spark was opened.
+    @ObservationIgnored private var tries = [String: Int]()
+    /// Articles in a row that could not be opened. All of them are closed while the phone is locked.
+    @ObservationIgnored private var closed = 0
     /// The article that is open, which goes before the others.
     @ObservationIgnored private var wanted: String?
 
@@ -47,12 +51,13 @@ import SparkCore
     public func retry(_ id: String) async {
         try? await library.tryAgain(id)
         states[id] = .waiting
+        tries[id] = nil
         await run()
     }
 
     public func run() async {
         guard !running else { again = true; return }
-        running = true
+        (running, closed) = (true, 0)
         defer { running = false }
         repeat {
             again = false
@@ -82,14 +87,21 @@ import SparkCore
             await connection?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
         } catch is LocalLibrary.Problem {
             states[id] = .waiting
-            return false
+            closed += 1
+            return closed < 2
         } catch is CancellationError {
             states[id] = .waiting
             return false
         } catch {
-            if let error = error as? URLError, [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff].contains(error.code) {
+            if Subscriptions.isOffline(error) {
                 states[id] = .waiting
                 return false
+            }
+            // A weak network looks like this. The others go on, and this one is asked again when Spark is opened.
+            if let error = error as? URLError, [.networkConnectionLost, .timedOut, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost].contains(error.code), tries[id, default: 0] < 2 {
+                tries[id, default: 0] += 1
+                states[id] = .waiting
+                return true
             }
             let reason = (error as? CaptureFailure)?.localizedDescription ?? "网页没有打开，请检查网络和地址后重试。"
             let new = try? await library.missed(id, reason)

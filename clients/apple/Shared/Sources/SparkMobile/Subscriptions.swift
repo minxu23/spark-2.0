@@ -192,7 +192,8 @@ import SparkCore
 
     /// Asks the sources that were not asked for an hour, when the person wants that.
     public func checkIfDue(now: Date = .now) async {
-        guard isAutomatic, open() else { return }
+        // A round that is going on asks them, or was stopped on purpose.
+        guard isAutomatic, round == nil, open() else { return }
         let due = feeds.filter { feed in feed.attempted.map { abs(now.timeIntervalSince($0)) >= Self.hour } ?? true }.map(\.id)
         if !due.isEmpty { await check(Set(due)) }
     }
@@ -267,6 +268,8 @@ import SparkCore
         let wanted = Array(new.prefix(isFirst ? feed.start : Self.most)), rest = new.dropFirst(wanted.count)
         var count = 0
         for (place, item) in wanted.enumerated() {
+            // Left meanwhile.
+            guard feeds.contains(where: { $0.id == id }) else { return (count, 0) }
             do {
                 // What was there before the subscription is not new today.
                 let at = Date.now.addingTimeInterval(Double(-place))
@@ -279,10 +282,12 @@ import SparkCore
         }
         // It may have been changed or removed while the library was written.
         guard let now = feeds.first(where: { $0.id == id }) else { return (count, 0) }
-        feed = now
+        if now.title != feed.title { try? await library.rename(feed: id, to: now.title) }
+        feed = feeds.first(where: { $0.id == id }) ?? now
         if isFirst {
             marks += rest.flatMap(\.stamps)
-            feed.since = wanted.compactMap(\.published).min() ?? found.items.compactMap(\.published).max()
+            // A date that is still to come must not make everything before it old.
+            feed.since = (wanted.compactMap(\.published).min() ?? found.items.compactMap(\.published).max()).map { min($0, .now) }
         }
         // What the source still shows, and as much again of what it showed before.
         let shown = Set(found.items.flatMap(\.stamps)), all = marks + feed.seen
@@ -300,7 +305,7 @@ import SparkCore
 
     // MARK: Words
 
-    private static func isOffline(_ error: any Error) -> Bool {
+    static func isOffline(_ error: any Error) -> Bool {
         [.notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff].contains((error as? URLError)?.code)
     }
 
@@ -321,6 +326,7 @@ import SparkCore
             default: "网站没有正常回应（\(refused.status)）。"
             }
         case let error as URLError where isOffline(error): "没有网络，连上后再试。"
+        case let error as URLError where error.code == .dataLengthExceedsMaximum: "内容太大，没有读取。"
         case let error as URLError where error.code == .timedOut: "网站没有及时回应。"
         default: "来源没有打开，请检查网络和地址。"
         }

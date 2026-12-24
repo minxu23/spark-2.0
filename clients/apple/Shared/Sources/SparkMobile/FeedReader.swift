@@ -55,7 +55,7 @@ final class FeedReader: NSObject, XMLParserDelegate {
         return (reader.title, reader.items.map { item in
             var item = item
             // Many shows name their own page for every episode, and an old one may be alone in the feed.
-            item.hasOwnLink = item.audio.isEmpty && links[item.link] == 1
+            item.hasOwnLink = item.audio.isEmpty && links[item.link] == 1 && ["", "/"].contains(URL(string: item.link)?.path() ?? "") == false
             return item
         })
     }
@@ -141,7 +141,7 @@ final class FeedReader: NSObject, XMLParserDelegate {
     }
 
     private static func line(_ text: String) -> String {
-        FeedText.entities(text.replacing(/<[^>]*>/, with: "")).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        FeedText.entities(String(text.prefix(4000)).replacing(/<[^<>]*>/, with: "")).split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     static func seconds(_ text: String) -> Int {

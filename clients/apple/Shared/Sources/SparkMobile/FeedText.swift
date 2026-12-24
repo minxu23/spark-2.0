@@ -13,7 +13,23 @@ enum FeedText {
                                               "dl", "dd", "dt", "center", "main", "aside", "h1", "h2", "h3", "h4", "h5", "h6", "hr"]
     private static let skipped: Set<String> = ["script", "style", "noscript", "svg", "iframe", "form", "button", "select", "textarea", "template", "nav"]
     /// At most this much of one text is read.
-    private static let limit = 2_000_000
+    private static let limit = 1_000_000
+    /// Deeper marks are read as if they were not there. Without a limit a small hostile text grows without end.
+    private static let depth = 64, quotes = 8
+    /// Each of these passes over a character once, whatever is left open.
+    private static let tags = try! NSRegularExpression(pattern: #"<!--(?:[\s\S]*?-->|[\s\S]*+$)|<(/?)([A-Za-z][A-Za-z0-9-]*+)((?:[^>"']|"[^"]*+(?:"|$)|'[^']*+(?:'|$))*+)(?:(>)|$)"#)
+    private static let plainTags = try! NSRegularExpression(pattern: #"<(/?)([A-Za-z][A-Za-z0-9-]*+)([^<>]*+)>"#)
+
+    private static func marks(in html: String, _ source: NSString) -> [NSTextCheckingResult] {
+        let all = NSRange(location: 0, length: source.length)
+        var found = tags.matches(in: html, range: all)
+        // A mark or a quotation that never ends would take the rest of the text with it.
+        if let last = found.last, last.range(at: 4).location == NSNotFound, last.range(at: 2).location != NSNotFound || !html.hasSuffix("-->"), last.range.upperBound == source.length {
+            found.removeLast()
+            found += plainTags.matches(in: html, range: NSRange(location: last.range.location, length: source.length - last.range.location))
+        }
+        return found
+    }
 
     static func markdown(_ html: String, base: URL?) -> String {
         guard html.utf16.count <= limit else { return "" }
@@ -22,7 +38,6 @@ enum FeedText {
             return tidy(entities(html).split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: "\n\n"))
         }
         let source = html as NSString
-        let tags = try! NSRegularExpression(pattern: #"<!--[\s\S]*?-->|<(/?)([A-Za-z][A-Za-z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>"#)
         var open = [Open(kind: .text)], lists = [String](), hidden: (tag: String, depth: Int)?, code = 0, last = 0
 
         func add(_ text: String) { open[open.count - 1].text += text }
@@ -61,7 +76,9 @@ enum FeedText {
             }
         }
 
-        for match in tags.matches(in: html, range: NSRange(location: 0, length: source.length)) {
+        func begin(_ kind: Open.Kind) { if open.count < depth { open.append(Open(kind: kind)) } }
+
+        for match in marks(in: html, source) {
             write(source.substring(with: NSRange(location: last, length: match.range.location - last)))
             last = match.range.upperBound
             guard match.range(at: 2).location != NSNotFound else { continue }
@@ -87,17 +104,17 @@ enum FeedText {
             case "pre":
                 if isEnd, code > 0 { code -= 1; add("\n```"); endBlock() } else if !isEnd { endBlock(); code += 1; add("```\n") }
             case "strong", "b":
-                if isEnd { close { $0 == .bold } } else if code == 0 { open.append(Open(kind: .bold)) }
+                if isEnd { close { $0 == .bold } } else if code == 0 { begin(.bold) }
             case "code":
-                if isEnd { close { $0 == .code } } else if code == 0 { open.append(Open(kind: .code)) }
+                if isEnd { close { $0 == .code } } else if code == 0 { begin(.code) }
             case "a":
                 if isEnd { close { if case .link = $0 { true } else { false } } } else if code == 0 {
                     let address = attribute("href", more).flatMap { URL(string: $0, relativeTo: base)?.absoluteURL }
                     let isWeb = ["http", "https"].contains(address?.scheme?.lowercased() ?? "")
-                    open.append(Open(kind: .link(isWeb ? address!.absoluteString : "")))
+                    begin(.link(isWeb ? address!.absoluteString : ""))
                 }
             case "blockquote":
-                if isEnd { close { $0 == .quote } } else { endBlock(); open.append(Open(kind: .quote)) }
+                if isEnd { close { $0 == .quote } } else { endBlock(); if open.count(where: { $0.kind == .quote }) < quotes { begin(.quote) } }
             case "ul", "ol":
                 if isEnd { _ = lists.popLast() } else { lists.append(name) }
                 if lists.isEmpty || !isEnd && lists.count == 1 { endBlock() }
@@ -105,7 +122,7 @@ enum FeedText {
                 guard !isEnd else { continue }
                 let text = open[open.count - 1].text
                 if !text.isEmpty, !text.hasSuffix("\n") { add("\n") }
-                add(String(repeating: "  ", count: max(0, lists.count - 1)) + (lists.last == "ol" ? "1. " : "- "))
+                add(String(repeating: "  ", count: min(8, max(0, lists.count - 1))) + (lists.last == "ol" ? "1. " : "- "))
             case "td", "th": if !isEnd, !open[open.count - 1].text.hasSuffix("\n") { add("　") }
             // A paragraph inside a list item would tear it from its mark.
             default: if blocks.contains(name), lists.isEmpty || !["p", "div"].contains(name) { endBlock() }

@@ -91,7 +91,7 @@ public struct InboxItem: Codable, Sendable, Equatable, Identifiable {
         var parts = [String]()
         if !remark.isEmpty { parts.append(remark) }
         if !text.isEmpty { parts.append(address == nil ? text : text.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n")) }
-        if let address { parts.append("原网页：\(address)"); if text.isEmpty { parts.append("这里只存了链接，没有抓取正文。") } }
+        if let address { parts.append("原网页：\(address)"); if text.isEmpty { parts.append(LocalLibrary.placeholder) } }
         parts += files.map { "![[\($0.name)]]" }
         return parts.joined(separator: "\n\n")
     }

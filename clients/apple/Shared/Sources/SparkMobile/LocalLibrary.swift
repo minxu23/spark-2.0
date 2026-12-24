@@ -15,7 +15,7 @@ public actor LocalLibrary {
         public var errorDescription: String? {
             switch self {
             case .closed: "本机资料库暂时读不出来，内容仍在这台设备上。解锁后再试。"
-            case .disk: "没有存进本机资料库，请检查剩余空间。"
+            case .disk: "没有存进本机资料库。请解锁后再试，或检查剩余空间。"
             }
         }
     }

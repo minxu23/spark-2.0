@@ -94,6 +94,18 @@ import Testing
         return request
     }
 
+    @Test func aDateThatIsStillToComeHidesNothing() async throws {
+        let session = session()
+        session.showLibrary()
+        web["https://example.com/feed"] = .success(Self.rss([("预告", 31)]).replacing("31 Dec 2026", with: "31 Dec 2099"))
+        let feeds = try #require(session.subscriptions)
+        #expect(await feeds.add(try await feeds.look("https://example.com/feed"), title: "", kind: "信息", group: "", start: 1))
+        let today = Date.now.formatted(Date.VerbatimFormatStyle(format: "\(day: .twoDigits) \(month: .abbreviated) \(year: .defaultDigits)", locale: Locale(identifier: "en_US_POSIX"), timeZone: .gmt, calendar: .init(identifier: .gregorian)))
+        web["https://example.com/feed"] = .success(Self.rss([("新的", 1)]).replacing("01 Dec 2026", with: today))
+        await feeds.check()
+        #expect(try await titles(session).contains("新的"))
+    }
+
     @Test func aRestartKeepsTheSubscriptions() async throws {
         _ = try await subscribed(session())
         let second = session()
@@ -260,6 +272,21 @@ import Testing
         #expect(FeedReader.read(Data("<!DOCTYPE a [<!ENTITY b \"c\">]><rss/>".utf8), from: url) == nil)
         // What came before a mistake counts.
         #expect(FeedReader.read(Data("<rss><channel><item><title>a</title><guid>1</guid></item><item><title>b & c".utf8), from: url)?.items.count == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func hostileMarksCostLittleTimeAndSpace() {
+        let start = Date.now
+        for piece in ["<a ", "<a \"", "<!--", "<a href='x'>", "<b>", "<blockquote>a<br>", "<ul><li>a", "<<<<", "&"] {
+            let text = String(repeating: piece, count: 300_000 / piece.count)
+            #expect(FeedText.markdown("<p>" + text, base: nil).utf8.count < 40_000_000)
+            _ = FeedSource.named(in: text.replacing("<a ", with: "<link "), of: URL(string: "https://example.com")!)
+        }
+        #expect(Date.now.timeIntervalSince(start) < 30)
+        // Nothing is lost behind a mark that is never closed.
+        #expect(FeedText.markdown("<p>前</p><p class=it's>中</p><p>后</p>", base: nil).contains("后"))
+        #expect(FeedText.markdown("<p>前</p><!-- 中 <p>后</p>", base: nil).contains("后"))
+        #expect(FeedText.markdown("<p>前</p><!-- 中 -->", base: nil) == "前")
+        #expect(FeedText.markdown("<p>一 < 二</p><p>三</p>", base: nil) == "一 < 二\n\n三")
     }
 
     @Test func marksBecomeMarkdown() {

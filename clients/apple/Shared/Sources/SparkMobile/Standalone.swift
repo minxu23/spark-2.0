@@ -51,7 +51,7 @@ extension MobileSession {
         var files = [Data]()
         for file in item.files {
             guard let data = folder.data(file, of: id) else {
-                inbox.report("「\(file.name)」缺失或已损坏，没有存进本机资料库。")
+                inbox.report("「\(file.name)」读不出来，没有存进本机资料库，仍在「待提交」里。")
                 return false
             }
             files.append(data)
@@ -71,7 +71,8 @@ extension MobileSession {
         inbox.folder?.goesToLibrary = showsLocal && isAlone
         guard showsLocal, isAlone else { return }
         for item in inbox.items.reversed() where item.goesToLibrary == true && item.place == .waiting && item.submission == nil {
-            guard await collect(item.id, from: inbox) else { return }
+            // One that cannot be read must not keep the others waiting.
+            await collect(item.id, from: inbox)
         }
     }
 }
