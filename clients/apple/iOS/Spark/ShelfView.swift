@@ -29,7 +29,7 @@ struct ShelfView: View {
             }
                 .id(base)
                 .paperBehindTabs()
-                .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 420)
+                .listWidth(upTo: place.fold)
         } detail: {
             ReadingColumn(connection: connection, selection: place.shelf)
         }
@@ -39,7 +39,7 @@ struct ShelfView: View {
         .task(id: base) { if base.list == .recent { await connection.loadOpened() } }
         .task { if connection.facets.value == nil { await connection.facets.load() } }
         // The system's own choice hides the overview where all three fit, and the list as well where they do not.
-        .columns($columns, fitting: fitting)
+        .columns($columns, fitting: fitting, article: place.shelf)
         .onChange(of: place.base) {
             // Every part of the shelf keeps its own search words.
             (place.shelf, place.search) = (nil, connection.list(place.base ?? ShelfFilter()).query)
@@ -76,7 +76,9 @@ struct ShelfView: View {
                         row(ShelfFilter(list: .later), icon: .later, count: connection.count(.later, service: lists.later))
                         row(ShelfFilter(list: .notes), icon: .notes, count: connection.count(.notes, service: lists.notes))
                     }
-                    row(ShelfFilter(category: "报告"), icon: .report, count: facets.categories.first { $0.name == "报告" }?.count ?? 0)
+                    if !connection.isLocal || facets.categories.contains(where: { $0.name == "报告" }) {
+                        row(ShelfFilter(category: "报告"), icon: .report, count: facets.categories.first { $0.name == "报告" }?.count ?? 0)
+                    }
                 } header: {
                     SectionTitle("收藏")
                 }
@@ -131,7 +133,7 @@ extension ShelfFilter {
         case .notes: "我的笔记"
         case .unread: "未读"
         case .recent: "最近打开"
-        case .all: category.isEmpty ? "全部资料" : category == Self.uncategorized ? "未分类" : category
+        case .all: !source.isEmpty ? source : category.isEmpty ? "全部资料" : category == Self.uncategorized ? "未分类" : category
         }
     }
 }
@@ -205,7 +207,8 @@ struct ShelfChoices: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Chips(choices: [("全部", .all)] + (connection.hasLists && list.base.list == .all ? [("未读", .unread)] : [])
-                  + [("我的", .mine), ("共享给我", .others)], chosen: chosen, choose: choose)
+                  // Nothing in the library of this phone belongs to anyone else.
+                  + (connection.isLocal ? [] : [("我的", .mine), ("共享给我", .others)]), chosen: chosen, choose: choose)
             if let sources = connection.facets.value?.sources, !sources.isEmpty, list.filter.owned != .others {
                 let choice = Binding(get: { list.filter.source }, set: { source in
                     var filter = list.filter

@@ -44,6 +44,8 @@ private struct ShareView: View {
     @State private var staysHere = false
     @State private var problem: String?
     @State private var saving = false
+    /// No service is connected, so there is nothing to choose.
+    private let goesToLibrary = (Bundle.main.object(forInfoDictionaryKey: "SparkAppGroup") as? String).flatMap(InboxFolder.shared(group:))?.goesToLibrary == true
 
     var body: some View {
         NavigationStack {
@@ -53,24 +55,26 @@ private struct ShareView: View {
                         TextField("标题", text: $title, axis: .vertical).lineLimit(1...4)
                         if let address = shared.address { Text(verbatim: address).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
                         if !shared.text.isEmpty { Text(verbatim: shared.text).font(.callout).lineLimit(5) }
-                        if shared.tooLarge > 0 { Text("有 \(shared.tooLarge) 个文件放不下，不会收录。一次合计不超过 10 MB，大文件请在 Mac 上收录。").foregroundStyle(.red) }
+                        if shared.tooLarge > 0 { Text("有 \(shared.tooLarge) 个文件放不下，不会收录。一次合计不超过 10 MB。").foregroundStyle(.red) }
                         if shared.tooMany > 0 { Text("有 \(shared.tooMany) 个文件不会收录。一次最多 32 个。").foregroundStyle(.red) }
                         if shared.missed > 0 { Text("有 \(shared.missed) 项没有读到，不会收录。").foregroundStyle(.red) }
                         ForEach(Array(shared.files.enumerated()), id: \.offset) { _, file in
                             LabeledContent(file.name) { Text(Int64(file.data.count), format: .byteCount(style: .file)) }
                         }
                     }
-                    Section("想放到哪里") {
-                        Picker("想放到哪里", selection: $staysHere) {
-                            Text("打开 Spark 后确认提交").tag(false)
-                            Text("只存在这台设备").tag(true)
+                    if !goesToLibrary {
+                        Section("想放到哪里") {
+                            Picker("想放到哪里", selection: $staysHere) {
+                                Text("打开 Spark 后确认提交").tag(false)
+                                Text("只存在这台设备").tag(true)
+                            }
+                            .pickerStyle(.inline).labelsHidden()
                         }
-                        .pickerStyle(.inline).labelsHidden()
                     }
                     Section {
                         TextField("备注（可选）", text: $remark, axis: .vertical).lineLimit(1...6)
                     } footer: {
-                        Text("现在只存在这台设备上，不上传。下次打开 Spark 时，核对内容和目标后再提交。")
+                        Text(goesToLibrary ? "只存在这台设备上，不上传。下次打开 Spark 时放进本机资料库。" : "现在只存在这台设备上，不上传。下次打开 Spark 时，核对内容和目标后再提交。")
                     }
                     if let problem { Section { Text(problem).foregroundStyle(.red) } }
                 } else {

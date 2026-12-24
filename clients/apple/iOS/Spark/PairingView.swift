@@ -113,6 +113,11 @@ struct PairingView: View {
     }
 }
 
+extension Connection {
+    /// The place that the person reads.
+    var title: String { isLocal ? "本机资料库" : service.title }
+}
+
 extension ServiceMode {
     var title: String {
         switch self {

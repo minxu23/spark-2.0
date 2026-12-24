@@ -74,7 +74,7 @@ struct EditorView: View {
                     .foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading).padding(21)
                 }
                 .background(Color.tone(.paper))
-                .navigationTitle("服务上的版本").navigationBarTitleDisplayMode(.inline)
+                .navigationTitle(editor.isLocal ? "更新后的版本" : "服务上的版本").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { comparing = false } } }
             }
         }
@@ -100,11 +100,11 @@ struct EditorView: View {
             }
             if editor.conflict != nil {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("另一台设备改过这篇，两份都还在。").fontWeight(.semibold)
-                    Button("看服务上的版本") { comparing = true }
+                    Text(editor.isLocal ? "编辑期间读到了网页正文，两份都还在。" : "另一台设备改过这篇，两份都还在。").fontWeight(.semibold)
+                    Button(editor.isLocal ? "看更新后的版本" : "看服务上的版本") { comparing = true }
                     Button("用我的版本接着改") { editor.keepMine() }
                     if !editor.isReport { Button("把我的另存为副本") { Task { await editor.saveCopy() } } }
-                    Button("放弃我的，用服务上的", role: .destructive) { editor.takeTheirs() }.foregroundStyle(Color.tone(.warm))
+                    Button(editor.isLocal ? "放弃我的，用更新后的" : "放弃我的，用服务上的", role: .destructive) { editor.takeTheirs() }.foregroundStyle(Color.tone(.warm))
                 }
                 .buttonStyle(RoomyButton()).font(.callout)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(12)
@@ -172,6 +172,7 @@ struct TrashView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var problem: String?
     @State private var restoring: String?
+    @State private var deleting: DocumentContent?
 
     var body: some View {
         NavigationStack {
@@ -190,16 +191,22 @@ struct TrashView: View {
                             }
                         }
                         .plainRow()
+                        .swipeActions { if connection.isLocal { Button("彻底删除", role: .destructive) { deleting = item }.tint(.red) } }
+                        .contextMenu { if connection.isLocal { Button("彻底删除", role: .destructive) { deleting = item } } }
                     }
                 }
             }
             .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
+            .confirmationDialog("彻底删除这一篇？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible,
+                                presenting: deleting) { item in
+                Button("彻底删除", role: .destructive) { Task { problem = await connection.deleteForever(item.id) } }
+            } message: { Text("「\($0.title)」和它的划线、笔记会从这台设备上删掉，不能恢复。") }
             .overlay { if connection.trash.loading, connection.trash.value == nil { ProgressView("正在读取…") } }
             .refreshable { await connection.loadTrash() }
             .navigationTitle("废纸篓").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
             .safeAreaInset(edge: .bottom) {
-                Text("恢复后只有你自己能看到，需要的话在 Mac 或网页版重新共享。手机上不能彻底删除。")
+                Text(connection.isLocal ? "向左滑可以彻底删除。" : "恢复后只有你自己能看到，需要的话在 Mac 或网页版重新共享。手机上不能彻底删除。")
                     .font(.meta).foregroundStyle(Color.tone(.muted)).padding(21).frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.tone(.paper))
             }
