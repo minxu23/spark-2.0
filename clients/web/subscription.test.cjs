@@ -3712,6 +3712,13 @@ test("对象对照：只列已确认的数值，期间不同时注明，不排�
   assert.deepEqual([sentChange(app).id, sentChange(app).data.subject], ["m3", "s2"]);
 });
 
+test("对象对照：优先取各方都有的最近一期，截止日不同时注明", async () => {
+  const app = await pairedPage([margin("m1", "s1"), margin("m2", "s2"), reading("o1", "m1", 2, "40"), reading("o2", "m1", 3, "42"), reading("o3", "m2", 1, "36"),
+    reading("o4", "m2", 2, "38", { period: { type: "quarter", year: 2026, n: 2, end: "2026-08-31" } })]);
+  await app.click("inv-tab", "metrics");
+  assert.match(content(app), /毛利率截止日不同，不能直接比较 ?40%2026 年第 2 季度 · 截至 2026-06-30 · 已有更新的 2026 年第 3 季度 ?38%2026 年第 2 季度 · 截至 2026-08-31/);
+});
+
 test("对象对照：看不到的数值不显示", async () => {
   const app = await pairedPage([margin("m1", "s1"), margin("m2", "s2"), reading("o1", "m1", 1, "40"), reading("o2", "m2", 1, "38.66")], { locked: ["o2"] });
   await app.click("inv-tab", "metrics");

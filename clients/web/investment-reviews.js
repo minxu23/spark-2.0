@@ -252,7 +252,7 @@ globalThis.createInvestmentReviews = page => {
     add("成败设想", kept("outlooks").map(item => page.outlookLines(item, frozen).join("\n")), parts?.outlooks ? "尚未填写" : "");
     add("关键假设", kept("assumptions").map(item => `「${word("status", item.data.status)}」${item.data.statement}`), "尚未记录");
     add("财务结果", kept("valuations").map(item => page.figures(item)), "没有测算");
-    add("最坏情景", [data.worst], "尚未填写");
+    add("最坏情景", [data.worst], parts?.outlooks?.length ? "见上面的「成败设想」" : "尚未填写");
     add("前提条件和阻断项", kept("prerequisites").map(({ data }) => `${data.text}（${data.kind !== "manual" ? "按数值或证据判断" : data.met ? "已确认满足" : "尚未确认满足"}${data.blocking ? "，未满足时阻断决议" : ""}）`), "没有前提条件");
     add("未关闭的问题", kept("gaps").map(({ data }) => data.question + (data.blocking ? "（阻断决议）" : "") + (data.due ? `　期限 ${data.due}` : "")), "没有");
     add("执行计划", [data.plan], "尚未填写");
