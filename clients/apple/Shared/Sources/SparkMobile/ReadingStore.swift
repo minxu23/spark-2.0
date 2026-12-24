@@ -118,6 +118,8 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
         var records: [String: ReadingRecord]
         /// Nil until the person was asked, or had nothing to be asked about.
         var syncs: Bool?
+        /// The service that all this was agreed with. The names above are only what a service says about itself.
+        var place: String?
     }
 
     /// Set while the file cannot be read or written. What was changed stays in memory and is tried again.
@@ -141,6 +143,28 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     @ObservationIgnored private var loaded = false
     @ObservationIgnored private var dirty = false
     @ObservationIgnored private var saving: Task<Void, Never>?
+
+    @ObservationIgnored private var place: String?
+    /// The service that is connected now, and whether this phone was connected with it before this version of Spark.
+    @ObservationIgnored private var present: (place: String, isKnown: Bool)?
+
+    /// Another service that calls itself the same gets nothing without a new question, and cannot take anything away.
+    func meet(_ place: String, isKnown: Bool) {
+        present = (place, isKnown)
+        if loaded { compare() }
+    }
+
+    private func compare() {
+        guard let present, place != present.place else { return }
+        if place != nil || !present.isKnown, !records.isEmpty || syncs == true {
+            for key in records.keys { records[key]?.startOver() }
+            if syncs == true { syncs = nil }
+        }
+        place = present.place
+        dirty = true
+        // A start in between must not take the new service for the old one.
+        flush()
+    }
 
     init(folder: URL?, identity: Identity) {
         self.identity = identity
@@ -166,11 +190,12 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
             problem = "这台手机上的笔记和进度读不出来，文件已原样保留。请更新 Spark 后再试。"
             return false
         }
-        syncs = contents.syncs
+        (syncs, place) = (contents.syncs, contents.place)
         for (name, record) in contents.records { if let key = ShelfItem.Key(name: name) { records[key] = record } }
         loaded = true
         problem = nil
         stamp += 1
+        compare()
         return true
     }
 
@@ -249,7 +274,7 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
             #if os(iOS)
             options.insert(.completeFileProtection)
             #endif
-            try JSONEncoder().encode(Contents(identity: identity, records: named, syncs: syncs)).write(to: file, options: options)
+            try JSONEncoder().encode(Contents(identity: identity, records: named, syncs: syncs, place: place)).write(to: file, options: options)
             dirty = false
             problem = nil
         } catch {

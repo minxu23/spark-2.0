@@ -28,7 +28,8 @@ public enum ReadingProblem: Error, Equatable, Sendable {
     /// The credential itself no longer works, as opposed to one document or one operation.
     public var endsSession: Bool {
         switch self {
-        case .refused(401, _), .refused(403, "access_denied"), .refused(403, "pairing_pending"), .wrongService, .expired,
+        // Spark itself never answers 401 to a credential. Something in between does, and that says nothing about the access.
+        case .refused(403, "access_denied"), .refused(403, "pairing_pending"), .wrongService, .expired,
              // The account waits for deletion. No device of it may read any more.
              .refused(403, "account_pending"), .refused(403, "account_frozen"): true
         default: false
@@ -50,6 +51,8 @@ public enum SparkTransport {
     }
 
     public typealias Send = @Sendable (URLRequest, _ certificate: String?, Limits) async throws -> (Data, HTTPURLResponse)
+
+    static let maxResponseBytes: Int64 = 64 * 1024 * 1024
 
     public static func fingerprint(_ der: Data) -> String {
         SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
@@ -75,6 +78,7 @@ public enum SparkTransport {
         } catch {
             try Task.checkCancellation()
             if guardian.refused { throw ReadingProblem.certificate }
+            if guardian.tooLong { throw ReadingProblem.unreadable }
             switch (error as? URLError)?.code {
             case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid,
                  .serverCertificateHasUnknownRoot: throw ReadingProblem.certificate
@@ -86,12 +90,23 @@ public enum SparkTransport {
     private final class Guardian: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         private let certificate: String?
         private let lock = NSLock()
-        private var state = (refused: false, sent: false)
+        private var state = (refused: false, sent: false, tooLong: false)
+        private var watch: NSKeyValueObservation?
 
         init(certificate: String?) { self.certificate = certificate }
 
         var refused: Bool { lock.withLock { state.refused } }
         var sent: Bool { lock.withLock { state.sent } }
+        var tooLong: Bool { lock.withLock { state.tooLong } }
+
+        /// Ends an answer that is longer than any answer of Spark before it fills the memory.
+        func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+            watch = task.observe(\.countOfBytesReceived) { [weak self] task, _ in
+                guard task.countOfBytesReceived > SparkTransport.maxResponseBytes, let self else { return }
+                lock.withLock { self.state.tooLong = true }
+                task.cancel()
+            }
+        }
 
         func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
@@ -138,8 +153,6 @@ public actor ReadingClient {
         case leave = "pair_leave"
     }
 
-    private static let maxResponseBytes = 64 * 1024 * 1024
-
     public nonisolated let route: ServiceRoute
     private let token: String
     private let send: SparkTransport.Send
@@ -181,7 +194,7 @@ public actor ReadingClient {
             default: throw ReadingProblem.refused(status: response.statusCode, reason: refusal?.error)
             }
         }
-        guard data.count < maxResponseBytes, let value = try? JSONDecoder().decode(T.self, from: data) else {
+        guard data.count < SparkTransport.maxResponseBytes, let value = try? JSONDecoder().decode(T.self, from: data) else {
             throw ReadingProblem.unreadable
         }
         return value
@@ -236,7 +249,10 @@ public actor ReadingClient {
                 let owner = receipt.token == credential ? client :
                     ReadingClient(route: link.route, token: receipt.token, send: send)
                 await owner.start(at: address)
-                return try await owner.confirmed(token: receipt.token, service: link.service)
+                do { return try await owner.confirmed(token: receipt.token, service: link.service) } catch ReadingProblem.unreachable {
+                    // The code is used up already, so this is not the same as never having reached the service.
+                    throw ReadingProblem.lost
+                }
             } catch let failure as ReadingProblem {
                 switch failure {
                 case .unreachable: continue
@@ -342,7 +358,10 @@ public actor ReadingClient {
     public func report(_ id: String) async throws -> ReportOrigin {
         var all: ReportOrigin = try await call(.report, ["id": id])
         guard all.id == id else { throw ReadingProblem.unreadable }
+        var pages = 0
         while let next = all.next {
+            pages += 1
+            guard pages < 500 else { throw ReadingProblem.unreadable }
             let more: ReportOrigin = try await call(.report, ["id": id, "after": next])
             guard more.id == id, more.rev == all.rev else { throw ReadingProblem.refused(status: 409, reason: "revision_conflict") }
             guard !more.sources.isEmpty, more.next ?? .max > next else { throw ReadingProblem.unreadable }
@@ -379,12 +398,13 @@ public actor ReadingClient {
     /// Everything of this person that lies in the trash. The service only lists it together with the rest, without the texts.
     public func archived(by member: String) async throws -> [DocumentContent] {
         var found = [DocumentContent](), after = ""
-        while true {
+        for _ in 0..<10_000 {
             let page: Pulled = try await call(.pull, ["after": after])
             found += page.items.filter { $0.archived && $0.owner == member }
             guard let next = page.next, next > after else { return found }
             after = next
         }
+        throw ReadingProblem.unreadable
     }
 
     /// Attachments whose content matches the digest the service names. Others are left out and counted.

@@ -107,7 +107,7 @@ private actor ArticleService {
 
     private var inbox: Inbox { Inbox(folder: InboxFolder(root.appending(path: "Inbox"))) }
 
-    private func connected(_ place: String = "Local") async throws -> (MobileSession, LibrarySync) {
+    private func connected(_ place: String = "Local", certificate: String = FakeService.certificate) async throws -> (MobileSession, LibrarySync) {
         await service.base.set {
             $0.state = "allowed"
             $0.abilities = ["library": ["version": 1, "labels": true, "filters": true, "lists": true, "brief": false] as [String: Any],
@@ -116,7 +116,7 @@ private actor ArticleService {
         let session = MobileSession(store: MemoryStore(), notes: root.appending(path: place + "-Reading"), library: LocalLibrary(root.appending(path: place)),
                                     readPage: { _ in throw URLError(.notConnectedToInternet) }, send: service.send, pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
         held.append(session)
-        session.open(FakeService.link())
+        session.open(FakeService.link(certificate: certificate))
         session.confirmPairing(label: "合成手机", remember: false)
         #expect(await until { session.connection != nil })
         return (session, try #require(session.librarySync))
@@ -319,6 +319,34 @@ private actor ArticleService {
         await session.disconnect()
         #expect(session.librarySync == nil)
         #expect(try await session.library?.entry("a") != nil)
+    }
+
+    /// The names of a workspace and a member are only what a service says about itself.
+    @Test func aServiceThatOnlyCallsItselfTheSameIsAskedAboutAgain() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "一", starred: true, remark: "读后感") }
+        let (session, sync) = try await connected()
+        await start(sync)
+        session.connection?.sync.turn(true)
+        session.connection?.store.change(.init(kind: .doc, id: "a")) { $0.reflection = "只给自己看" }
+        session.saveNotes()
+        await session.disconnect()
+
+        await service.set { $0.articles = [:]; $0.forgetOperations() }
+        let (again, other) = try await connected(certificate: String(repeating: "ab", count: 32))
+        #expect(other.asks && !other.isOn && again.connection?.store.syncs == nil)
+        await other.resume()
+        await again.connection?.sync.drain()
+        #expect(await !service.operations.contains { ["put", "personal_patch", "read"].contains($0) })
+        // Nor can it take anything away, once the person agreed.
+        other.turn(true)
+        #expect(await until { other.last != nil && !other.isWorking })
+        #expect(try await again.library?.entry("a")?.archived == false)
+        #expect(again.connection?.store.record(.init(kind: .doc, id: "a")).reflection == "只给自己看")
+
+        // The one that was agreed with needs no question.
+        await again.disconnect()
+        let (_, third) = try await connected(certificate: String(repeating: "ab", count: 32))
+        #expect(!third.asks && third.isOn)
     }
 
     private func rewrite(_ id: String, _ body: String, rev: Int) async {

@@ -50,6 +50,8 @@ import SparkCore
         var last: Date?
         /// Changes when the service was set back to a backup. Empty when that never happened.
         var restored: String?
+        /// The service that all this was agreed with, as in `ReadingStore`.
+        var place: String?
     }
 
     /// An article that waits for the person.
@@ -98,6 +100,8 @@ import SparkCore
     /// The account has no room left. Nothing more is stored there in this round.
     @ObservationIgnored private var isFull = false
     @ObservationIgnored private var rows = [String: ShelfItem]()
+    /// The service that is connected now, and whether this phone was connected with it before this version of Spark.
+    @ObservationIgnored private let present: (place: String, isKnown: Bool)
     /// Seconds from a change to its sending, the least time between two full comparisons, and the wait for a service that does not answer.
     @ObservationIgnored var pauses = (change: 5.0, whole: 600.0, retry: 60.0)
 
@@ -105,6 +109,7 @@ import SparkCore
         (self.library, self.connection) = (library, connection)
         file = library.root.appending(path: "Sync").appending(path: connection.identity.file)
         contents = Contents(identity: connection.identity)
+        present = (connection.route.place, connection.isKnown)
         load()
     }
 
@@ -124,6 +129,17 @@ import SparkCore
             contents = known
         } catch CocoaError.fileReadNoSuchFile {
         } catch { return false }
+        if contents.place != present.place {
+            // Another service that calls itself the same gets nothing without a new question, and cannot take anything away.
+            if contents.place != nil || !present.isKnown {
+                (contents.on, contents.last, contents.restored) = (contents.on == false ? false : nil, nil, nil)
+                forgetAgreement()
+            }
+            contents.place = present.place
+            if !contents.pairs.isEmpty || contents.on != nil {
+                do { try JSONEncoder().encode(contents).write(to: file, options: LocalLibrary.options) } catch { return false }
+            }
+        }
         (loaded, isOn, isAnswered, last) = (true, contents.on == true, contents.on != nil, contents.last)
         return true
     }
@@ -270,10 +286,12 @@ import SparkCore
         let known = contents.restored
         contents.restored = now
         guard let known, known != now else { return false }
-        for id in contents.pairs.keys { note(id) { ($0.state, $0.listed, $0.unsure) = (nil, nil, true) } }
+        forgetAgreement()
         try save(always: true)
         return true
     }
+
+    private func forgetAgreement() { for id in contents.pairs.keys { note(id) { ($0.state, $0.listed, $0.unsure) = (nil, nil, true) } } }
 
     // MARK: From the service
 
@@ -281,12 +299,12 @@ import SparkCore
         guard let connection else { return }
         unread = []
         let client = connection.client, member = connection.info.member, asked = Date()
-        var found = [ShelfItem](), after = ""
+        var found = [ShelfItem](), after = "", cursors = Set<String>()
         while found.count < Self.limit {
             let page = try await client.shelf(after: after, filter: ShelfFilter(owned: .mine))
             try check()
             found += page.items.filter { $0.kind == .doc && $0.owner == member && $0.category != "报告" }
-            guard let next = page.next, next != after else { break }
+            guard let next = page.next, cursors.insert(next).inserted else { break }
             after = next
         }
         connection.remember(found, asked: asked)

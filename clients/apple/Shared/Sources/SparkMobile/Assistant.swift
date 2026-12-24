@@ -28,12 +28,9 @@ public struct KeychainKeys: KeyStore {
     }
 
     public func set(_ key: String, for name: String) -> Bool {
-        guard [errSecSuccess, errSecItemNotFound].contains(SecItemDelete(query(name) as CFDictionary)) else { return false }
-        guard !key.isEmpty else { return true }
+        guard !key.isEmpty else { return [errSecSuccess, errSecItemNotFound].contains(SecItemDelete(query(name) as CFDictionary)) }
         // Work that goes on in the background needs it on a locked phone.
-        let item = query(name).merging([kSecValueData as String: Data(key.utf8),
-                                        kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]) { $1 }
-        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+        return Keychain.put(Data(key.utf8), at: query(name), accessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
     }
 }
 

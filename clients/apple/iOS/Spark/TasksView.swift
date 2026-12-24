@@ -11,6 +11,7 @@ struct TasksView: View {
     @State private var acting: String?
     @State private var failure: (task: String, text: String)?
     @State private var cancelling: TaskItem?
+    @State private var retrying: TaskItem?
 
     private enum Group: String, CaseIterable {
         case all = "全部", active = "进行中", failed = "失败", done = "已完成"
@@ -68,6 +69,14 @@ struct TasksView: View {
         } message: { task in
             Text(verbatim: task.name)
         }
+        // This phone does not learn what a task may cost, and an older service still uses the model of the first try.
+        .confirmationDialog("重试这个任务？", isPresented: Binding(get: { retrying != nil }, set: { if !$0 { retrying = nil } }), titleVisibility: .visible,
+                            presenting: retrying) { task in
+            Button("重试") { act(.retry, task) }
+            Button("先不重试", role: .cancel) {}
+        } message: { task in
+            Text(verbatim: "「\(task.name)」\n如果提交时选了你自己的模型，重试可能再次调用它，费用由你的模型账号支付。")
+        }
         .navigationDestination(item: $opened) { ReaderView(page: $0).toolbar(width == .compact ? .hidden : .automatic, for: .tabBar) }
     }
 
@@ -76,7 +85,13 @@ struct TasksView: View {
         if !actions.isEmpty {
             HStack(spacing: 24) {
                 ForEach(actions, id: \.self) { action in
-                    Button(action.title) { if action == .cancel { cancelling = task } else { act(action, task) } }
+                    Button(action.title) {
+                        switch action {
+                        case .cancel: cancelling = task
+                        case .retry: retrying = task
+                        default: act(action, task)
+                        }
+                    }
                         .buttonStyle(RoomyButton())
                         .accessibilityLabel(action.title + "，" + task.name)
                 }

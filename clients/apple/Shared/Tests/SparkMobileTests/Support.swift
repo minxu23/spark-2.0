@@ -99,7 +99,7 @@ actor FakeService {
     /// Set once at the pairing, as the service does it.
     static let later = Int(Date().timeIntervalSince1970) + 30 * 86_400
 
-    static func link(service: ServiceMode = .team, host: String = "synthetic.local") -> String {
+    static func link(service: ServiceMode = .team, host: String = "synthetic.local", certificate: String = certificate) -> String {
         let route = try! ServiceRoute(addresses: [URL(string: "https://\(host):18763")!], certificate: certificate)
         return try! PairingLink(service: service, route: route, code: code).text()
     }

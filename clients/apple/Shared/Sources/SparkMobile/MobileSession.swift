@@ -64,12 +64,16 @@ import SparkCore
         public let device: String?
     }
 
-    init(client: ReadingClient, token: String, info: Capabilities, service: ServiceMode, expires: Int, notes: URL? = nil,
+    /// Whether this phone was connected with this service before, as opposed to one that was paired just now.
+    let isKnown: Bool
+
+    init(client: ReadingClient, token: String, info: Capabilities, service: ServiceMode, expires: Int, notes: URL? = nil, isKnown: Bool = false,
          earlier: ReadingStore? = nil, clipper: Clipper? = nil, send: @escaping SparkTransport.Send = SparkTransport.send) {
         let identity = ReadingStore.Identity(service: clipper == nil ? service.rawValue : "local", workspace: info.workspace, member: info.member)
-        (self.identity, self.clipper) = (identity, clipper)
+        (self.identity, self.clipper, self.isKnown) = (identity, clipper, isKnown)
         // The same person who paired again goes on with what may not have reached the file yet.
         store = earlier.flatMap { $0.identity == identity ? $0 : nil } ?? ReadingStore(folder: notes, identity: identity)
+        if clipper == nil { store.meet(client.route.place, isKnown: isKnown) }
         drafts = DraftStore(folder: notes, identity: identity)
         offline = OfflineShelf(folder: notes, identity: identity, service: service, info: info, expires: expires, token: token)
         writer = WritingClient(route: client.route, token: token, send: send)
@@ -345,7 +349,7 @@ import SparkCore
         let removed = store.all.filter {
             !isCounted($0.key) && (list == .starred ? $0.value.starred?.value == false : list == .later && $0.value.later?.value == false) && listed($0.key) != false
         }.count
-        return max(0, service + added - removed)
+        return max(0, min(max(0, service), 10_000_000) + added - removed)
     }
 
     /// Looks up what is on a list only on this phone, the latest first.
@@ -553,8 +557,10 @@ public extension ShelfItem {
 
     /// Shows what the link asks for. Opening a link never contacts anyone.
     public func open(_ text: String) {
-        // A link that arrives during a pairing must not throw away its one-time code.
+        // A link that arrives during a pairing must not throw away its one-time code,
+        // and none may take the place of the one that the person is about to confirm.
         guard !(pairing?.isBusy ?? false) else { return }
+        if case .confirm = pairing { return }
         do {
             pairing = .confirm(try PairingLink(text))
         } catch {
@@ -620,7 +626,7 @@ public extension ShelfItem {
                 do {
                     try await finish(client, token: token, service: service, status: status, remember: remember)
                     return
-                } catch ReadingProblem.unreachable, ReadingProblem.lost {
+                } catch ReadingProblem.unreachable, ReadingProblem.lost, ReadingProblem.refused(429, _), ReadingProblem.refused(500..., _) {
                     // Allowed, but the first reading call did not get through. Keep trying.
                 } catch {
                     guard !Task.isCancelled else { return }
@@ -651,13 +657,16 @@ public extension ShelfItem {
     }
 
     private func finish(_ client: ReadingClient, token: String, service: ServiceMode, status: PairingStatus,
-                        remember: Bool) async throws {
+                        remember: Bool, isKnown: Bool = false, instead: Connection? = nil) async throws {
         let info = try await client.capabilities()
         try Task.checkCancellation()
+        // The connection that this one takes the place of may have ended meanwhile.
+        if let instead, connection !== instead { return }
+        let remember = instead == nil ? remember : remembers
         guard info.parsedService == service, info.paired else { throw ReadingProblem.wrongService }
         let old = connection
         let new = Connection(client: client, token: token, info: info, service: service, expires: status.expires, notes: notes,
-                             earlier: old?.store, send: send)
+                             isKnown: isKnown || [replaced?.route.place, old?.route.place].contains(client.route.place), earlier: old?.store, send: send)
         new.session = self
         if remember {
             remembers = store.save(.init(service: service, route: client.route, token: token))
@@ -669,7 +678,7 @@ public extension ShelfItem {
         if !remembers { new.offline.erase() }
         // This phone reads one space at a time, so it gives the earlier one back.
         let earlier = old?.client ?? replaced.map { ReadingClient(route: $0.route, token: $0.token, send: send) }
-        if let earlier, old?.token != token { Task { try? await earlier.leave() } }
+        if let earlier, old?.token != token { Task { await leave(earlier) } }
         old?.ended = true
         old?.sync.stop()
         if let old, old.store !== new.store { old.clear() }
@@ -759,7 +768,7 @@ public extension ShelfItem {
                 let status = try await client.status()
                 guard !Task.isCancelled else { return }
                 if status.state == .allowed {
-                    try await finish(client, token: saved.token, service: saved.service, status: status, remember: true)
+                    try await finish(client, token: saved.token, service: saved.service, status: status, remember: true, isKnown: saved.earlier == nil)
                 } else {
                     restoring = false
                     await wait(client, token: saved.token, service: saved.service, status: status, remember: true)
@@ -799,7 +808,7 @@ public extension ShelfItem {
     /// Opens what this phone kept. The first answer of the service decides whether it may stay.
     private func readOffline(_ client: ReadingClient, _ saved: SavedDevice, _ start: OfflineShelf.Start) {
         guard start.service == saved.service else { return restoreProblem = Self.message(ReadingProblem.unreachable) }
-        let new = Connection(client: client, token: saved.token, info: start.info, service: start.service, expires: start.expires, notes: notes, send: send)
+        let new = Connection(client: client, token: saved.token, info: start.info, service: start.service, expires: start.expires, notes: notes, isKnown: true, send: send)
         new.session = self
         new.unconfirmed = true
         connection = new
@@ -838,13 +847,19 @@ public extension ShelfItem {
     public func disconnect() async {
         let saved = store.load()
         let client = connection?.client ?? saved.map { ReadingClient(route: $0.route, token: $0.token, send: send) }
+        // A pairing that was cut short has left an earlier device behind, which ends as well.
+        let earlier = saved?.earlier?.first.flatMap { $0.token == connection?.token ? nil : ReadingClient(route: $0.route, token: $0.token, send: send) }
         forget(connection?.token ?? saved?.token, nil)
-        guard let client else { return }
+        for each in [client, earlier].compactMap({ $0 }) { await leave(each) }
+    }
+
+    /// The person learns when the service did not hear of it, because the credential stays valid there.
+    private func leave(_ client: ReadingClient) async {
         do {
             try await client.leave()
         } catch let problem as ReadingProblem where problem.endsSession {
         } catch {
-            notice = "已在这台设备上断开，但服务没有答复。请到电脑上的设备列表里解除这台设备。"
+            notice = "已在这台设备上断开，但原来的服务没有答复。请到那台电脑或服务的设备列表里解除这台设备。"
         }
     }
 
@@ -902,7 +917,7 @@ public extension ShelfItem {
                 if connection.brief.problem != nil || connection.facets.problem != nil || connection.reading.problem != nil { await connection.refreshToday() }
             } else {
                 // The role or the abilities changed, so the screens start anew.
-                try await finish(connection.client, token: connection.token, service: connection.service, status: status, remember: true)
+                try await finish(connection.client, token: connection.token, service: connection.service, status: status, remember: true, isKnown: true, instead: connection)
             }
         } catch {
             await check(error, from: connection)
