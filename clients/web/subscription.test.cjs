@@ -4568,3 +4568,103 @@ test("研究项目：界面不用证券投资的说法", () => {
     assert.deepEqual(lines, [], name);
   }
 });
+
+test("Cloud 所有者看到用量和昵称，能更改上限、判定昵称归属，Team 没有这些操作", async () => {
+  const people = [{ id: "owner", role: "owner", active: 1, expires: 0, stored: 0, storageLimit: null, names: [] },
+    { id: personA, role: "member", active: 1, expires: 0, rev: 1, stored: 1.5 * 1024 ** 3, storageLimit: 2 * 1024 ** 3, names: ["<b>小云"], storageOwn: true },
+    { id: guestC, role: "guest", active: 1, expires: 1900000000, rev: 1, stored: 0, storageLimit: 2 * 1024 ** 3, names: [] }];
+  const open = cloud => page({ ...fixture(), service: cloud ? "cloud" : "team" }, op => {
+    if (op === "capabilities") return { ...ownerCaps, service: cloud ? "cloud" : "team" };
+    if (op === "shelf") return { items: [], next: null };
+    if (op === "devices") return { items: [], requests: [] };
+    if (op === "members") return cloud ? { items: people, storageLimit: 2 * 1024 ** 3 } : { items: people.map(({ id, role, active, expires }) => ({ id, role, active, expires })) };
+    if (op === "invitations") return { items: [] };
+    if (op === "storage_limit" || op === "nickname_assign") return { id: "" };
+  });
+  const app = open(true);
+  await app.connect();
+  await app.click("view", "members");
+  const list = app.$("main-list");
+  assert.match(list.textContent, /每位成员最多存 2 GB[\s\S]*广场昵称 <b>小云 · 已存 1.5 GB，上限 2 GB/);
+  assert.equal(list.querySelector("b"), null);
+  assert.equal(list.querySelector(`[data-action="access-limit"][data-value="${guestC}"]`), null);
+  const save = async value => {
+    app.$("limit-form").querySelector('[name="size"]').value = value;
+    await app.fire(app.$("limit-form"), "submit");
+  };
+  await app.click("access-limit", personA);
+  assert.equal(app.$("limit-form").querySelector('[name="size"]').getAttribute("value"), "2");
+  await save("-1");
+  assert.equal(callsFor(app, "storage_limit").length, 0);
+  await save("0.5");
+  assert.equal(app.$("dialog").open, false);
+  await app.click("access-limit", personA);
+  await save("");
+  await app.click("access-limit", "");
+  await save("3");
+  assert.deepEqual(callsFor(app, "storage_limit"), [{ id: personA, bytes: 1024 ** 3 / 2 }, { id: personA, bytes: null }, { bytes: 3 * 1024 ** 3 }]);
+  await app.click("access-name", personA);
+  app.$("name-form").querySelector('[name="nickname"]').value = " 小明 ";
+  await app.fire(app.$("name-form"), "submit");
+  assert.deepEqual(callsFor(app, "nickname_assign"), [{ name: "小明", id: personA, confirm: true }]);
+  await app.click("access-name", "owner");
+  assert.match(app.$("dialog").textContent, /收归自己/);
+  const team = open(false);
+  await team.connect();
+  await team.click("view", "members");
+  assert.match(team.$("main-list").textContent, /当前成员 · 3 人/);
+  assert.doesNotMatch(team.$("main-list").textContent, /存储上限|昵称归属|已存/);
+});
+
+test("Cloud 成员能查看已用空间，空间已满和昵称被占用时说明原因", async () => {
+  const app = page({ ...fixture(), service: "cloud" }, op => {
+    if (op === "capabilities") return { ...cloudMember, memberStorage: true };
+    if (op === "shelf") return { items: [], next: null };
+    if (op === "devices") return { items: [], requests: [] };
+    if (op === "storage") return { used: 5 * 1024 ** 2, limit: 2 * 1024 ** 3 };
+  });
+  await app.connect();
+  await app.click("view", "profile");
+  await app.click("account-storage");
+  assert.match(app.$("feedback").textContent, /已用 5 MB，上限 2 GB/);
+
+  const state = publicFixture();
+  await state.app.connect();
+  await state.app.click("view", "shelf");
+  await state.app.click("view", "square");
+  const publishAs = async (name, error, status) => {
+    state.fail = op => op === "publication_publish" ? { status, body: { error } } : null;
+    await state.app.click("compose-new");
+    const form = state.app.$("compose-form");
+    for (const [key, value] of Object.entries({ title: "t", nickname: name, text: "x" })) form.querySelector(`[name="${key}"]`).value = value;
+    form.querySelector("[name=rights]").checked = true;
+    await state.app.fire(form, "submit");
+    await state.app.click("compose-publish");
+    return state.app.$("dialog").textContent;
+  };
+  assert.match(await publishAs("小云", "nickname_taken", 400), /已经有人用了，没有发布/);
+  // The draft can still be edited.
+  assert.ok(state.app.$("dialog").querySelector('[data-action="compose-edit"]'));
+  state.app.confirmWith(() => true);
+  assert.match(await publishAs("小明", "storage_limit", 413), /存储空间已满，没有保存/);
+  // A lost reply locks the draft until the service says that nothing was published.
+  await publishAs("小明", "internal", 500);
+  assert.equal(state.app.$("dialog").querySelector('[data-action="compose-edit"]'), null);
+  state.fail = op => op === "publication_publish" ? { status: 400, body: { error: "nickname_taken" } } : null;
+  await state.app.click("compose-publish");
+  assert.match(state.app.$("dialog").textContent, /已经有人用了/);
+  assert.ok(state.app.$("dialog").querySelector('[data-action="compose-edit"]'));
+});
+
+test("广场只对所有者显示发布者编号", async () => {
+  const state = publicFixture({ role: "owner", publicManage: true }), { app } = state;
+  const post = { kind: "clip", title: "t", text: "x", nickname: "n", created: 1, withdrawn: 0 };
+  state.posts.push({ ...post, id: "p1", seq: 1, author: personA }, { ...post, id: "p2", seq: 2, author: "me" }, { ...post, id: "p3", seq: 3 });
+  await app.connect();
+  await app.click("view", "shelf");
+  await app.click("view", "square");
+  const cards = Array.from(app.document.querySelectorAll(".public-card"), card => card.textContent);
+  assert.match(cards[0], new RegExp(`发布者 ${personA}`));
+  assert.match(cards[1], /由你发布/);
+  assert.doesNotMatch(cards[2], /发布者/);
+});

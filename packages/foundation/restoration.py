@@ -44,6 +44,9 @@ _PUBLIC = """
 UPDATE publications SET withdrawn=p.withdrawn,hidden=p.hidden FROM previous.publications p WHERE p.id=publications.id;
 UPDATE legacy_publications SET withdrawn=p.withdrawn,suppressed=p.suppressed,title=p.title,text=p.text,nickname=p.nickname
   FROM previous.legacy_publications p WHERE p.id=legacy_publications.id;
+INSERT OR REPLACE INTO nicknames SELECT * FROM previous.nicknames;
+DELETE FROM storage_limits;
+INSERT INTO storage_limits SELECT * FROM previous.storage_limits;
 UPDATE public_sources SET active=0 WHERE id IN (SELECT id FROM previous.public_sources WHERE NOT active);
 """
 

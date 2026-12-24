@@ -63,6 +63,7 @@ globalThis.createInvestment = host => {
     not_responsible: "只有负责人或这一项的责任人能做这个修改。",
     not_recorder: "只有指定的决议记录人能录入或更正决议。",
     project_limit: "已达到项目的容量上限，这次没有保存。已有内容不受影响。",
+    storage_limit: "你的存储空间已满，这次没有保存。请联系管理员提高上限。",
     storage_full: "服务器的存储空间不足，这次没有保存。请联系管理员。",
     project_readonly: "项目的负责人已离开团队，指定新的负责人之前只能查看。",
     read_only: "你在这个项目里没有这项权限。",

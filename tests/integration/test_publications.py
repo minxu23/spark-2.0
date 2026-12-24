@@ -40,8 +40,9 @@ class Publications(unittest.TestCase):
         self.assertEqual(results, [item] * 4)
         self.assertEqual((item["created"], item["withdrawn"]), (1000, 0))
         self.assertEqual(set(item), set("id kind title text nickname created withdrawn seq".split()))
-        other = self.call("publish", self.owner, **dict(self.payload, kind="clip"))
-        self.assertEqual(self.call("list", self.owner)["items"], [other, item])
+        other = self.call("publish", self.owner, **dict(self.payload, kind="clip", nickname="所有者"))
+        self.assertEqual([{key: value for key, value in row.items() if key != "author"} for row in self.call("list", self.owner)["items"]],
+                         [other, item])
         self.assertEqual(self.call("history", self.owner)["items"], [other])
         args = dict(id=item["id"], confirm=True)
         self.reject(404, self.call, "withdraw", self.owner, **args)
