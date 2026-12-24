@@ -520,6 +520,8 @@ public extension ShelfItem {
     let library: LocalLibrary?
     /// Only with a library, where their articles go.
     public let subscriptions: Subscriptions?
+    /// The summaries that this phone writes, and the model that the person chose for them.
+    public let episodes: Episodes?
     let readPage: Clipper.Read
     private let send: SparkTransport.Send
     private let pause: @Sendable (Duration) async throws -> Void
@@ -530,7 +532,9 @@ public extension ShelfItem {
     private var replaced: SavedDevice?
 
     public init(store: any DeviceStore, notes: URL? = nil, library: LocalLibrary? = nil, readPage: @escaping Clipper.Read = Clipper.page,
-                loadFeed: @escaping Subscriptions.Load = Subscriptions.network, send: @escaping SparkTransport.Send = SparkTransport.send,
+                loadFeed: @escaping Subscriptions.Load = Subscriptions.network,
+                keys: any KeyStore = KeychainKeys(service: "com.minxu.spark2.models"), askModel: @escaping Assistant.Load = Assistant.network,
+                hear: @escaping Listener.Hear = Listener.hear, send: @escaping SparkTransport.Send = SparkTransport.send,
                 pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.store = store
         self.notes = notes
@@ -538,7 +542,9 @@ public extension ShelfItem {
         self.send = send
         self.pause = pause
         subscriptions = library.map { Subscriptions(library: $0, load: loadFeed) }
+        episodes = library.map { Episodes(library: $0, assistant: Assistant(folder: $0.root, keys: keys, load: askModel), load: loadFeed, hear: hear) }
         subscriptions?.session = self
+        episodes?.session = self
     }
 
     // MARK: Opening a link

@@ -45,6 +45,14 @@ struct MineView: View {
                         NavigationLink { SubscriptionsView(subscriptions: subscriptions) } label: {
                             LabeledContent("订阅", value: subscriptions.feeds.isEmpty ? "" : "\(subscriptions.feeds.count) 个")
                         }
+                        if let episodes = session.episodes {
+                            NavigationLink { JobsView(episodes: episodes) } label: {
+                                LabeledContent("整理任务", value: episodes.open.isEmpty ? "" : "\(episodes.open.count) 个")
+                            }
+                            NavigationLink { AssistantView(assistant: episodes.assistant) } label: {
+                                LabeledContent("助手与模型", value: episodes.assistant.choice?.model ?? "未选择")
+                            }
+                        }
                     }
                     .listRowBackground(Color.tone(.soft))
                 }

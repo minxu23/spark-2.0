@@ -20,6 +20,7 @@ struct ReaderView: View {
     @State private var home: Place.Tab?
     @State private var styling = false
     @State private var listing = false
+    @State private var wording = false
     @State private var citing = false
     @State private var editor: DocumentEditor?
     @State private var archiving = false
@@ -87,6 +88,7 @@ struct ReaderView: View {
                 Task { await page.leave() }
             }
             .sheet(isPresented: $listing) { FilesView(page: page) }
+            .sheet(isPresented: $wording) { if let episodes = page.episodes { WordsOfEpisode(id: page.item.id, episodes: episodes, original: page.original) } }
             .sheet(isPresented: $citing) {
                 OriginView(page: page) { chosen in
                     citing = false
@@ -205,6 +207,7 @@ struct ReaderView: View {
                         Button("编辑标题和正文") { editor = page.editor() }
                         Button("移到废纸篓", role: .destructive) { archiving = true }
                     }
+                    if let episodes = page.episodes { EpisodeActions(page: page, episodes: episodes) { wording = true } }
                     if let original = page.original {
                         Link(page.item.kind == .job ? "在浏览器打开视频" : "在浏览器打开原网页", destination: original)
                     }
@@ -376,6 +379,7 @@ struct ReaderView: View {
                 case .failed(let reason): Note(text: reason, action: ("重新读取", { Task { await clipper.retry(page.item.id) } }))
                 }
             }
+            if let episodes = page.episodes, page.document != nil { EpisodeBar(page: page, episodes: episodes) }
             if let problem = page.notesProblem { Note(text: problem) }
         }
         .foregroundStyle(Color.tone(.ink))

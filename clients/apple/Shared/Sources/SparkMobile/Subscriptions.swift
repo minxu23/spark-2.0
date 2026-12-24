@@ -273,7 +273,11 @@ import SparkCore
             do {
                 // What was there before the subscription is not new today.
                 let at = Date.now.addingTimeInterval(Double(-place))
-                if try await library.take(item, of: feed, at: isFirst ? min(item.published ?? at, at) : at) { count += 1 }
+                if let new = try await library.take(item, of: feed, at: isFirst ? min(item.published ?? at, at) : at) {
+                    count += 1
+                    // What comes with a new subscription is old, and a whole list of them would cost a lot.
+                    if !isFirst, item.isEpisode { session?.episodes?.arrived(new, title: item.title) }
+                }
             } catch {
                 problem = MobileSession.message(error)
                 return (count, 0)
@@ -301,6 +305,7 @@ import SparkCore
     private func finish() async {
         await session?.local?.refreshLists()
         if let clipper = session?.local?.clipper { Task { await clipper.run() } }
+        session?.episodes?.resume()
     }
 
     // MARK: Words

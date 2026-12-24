@@ -25,8 +25,12 @@ import SwiftUI
                 .task { session.restore() }
                 .task {
                     // Pages that waited while Spark stayed open.
-                    for await path in NWPathMonitor() where path.status == .satisfied { await session.local?.clipper?.run() }
+                    for await path in NWPathMonitor() where path.status == .satisfied {
+                        session.episodes?.resume()
+                        await session.local?.clipper?.run()
+                    }
                 }
+                .onChange(of: session.episodes?.isWorking) { if let episodes = session.episodes { LongWork.follow(episodes) } }
                 .onChange(of: phase) {
                     switch phase {
                     case .active:
@@ -40,6 +44,7 @@ import SwiftUI
                         Task {
                             await session.local?.clipper?.run()
                             await session.subscriptions?.checkIfDue()
+                            session.episodes?.resume()
                         }
                     case .background: leave()
                     default: session.saveNotes()
