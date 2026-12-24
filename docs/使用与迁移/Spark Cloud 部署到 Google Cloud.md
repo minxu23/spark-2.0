@@ -171,8 +171,8 @@ sudo ./install.sh
 
 ## 在 Google Cloud 上的限制
 
-**YouTube 频道可能更新失败。** YouTube 会限制来自云服务器的访问，有开发者报告[部署到 Google Cloud 后读取字幕被拦](https://dev.to/evanlin/avoiding-youtube-blocking-on-gcp-using-a-proxy-30f1)，1.0 的服务器也遇到过，它的做法是由获得授权的成员代取字幕，2.0 正在做类似的功能。频道更新和取字幕能否正常，要装好后用实际频道试。被拦时程序会延长等待时间再试。其他来源不受影响。
+**YouTube 频道可能更新失败。** YouTube 会限制来自云服务器的访问，有开发者报告[部署到 Google Cloud 后读取字幕被拦](https://dev.to/evanlin/avoiding-youtube-blocking-on-gcp-using-a-proxy-30f1)，1.0 的服务器也遇到过，它的做法是由获得授权的成员代取字幕。2.0 可以由一台常开的 Mac 代取，见[Mac 代取字幕程序](Mac%20代取字幕程序.md)。频道更新和取字幕能否正常，要装好后用实际频道试。被拦时程序会延长等待时间再试。其他来源不受影响。
 
-**整理节目要另装工具。** 安装 Spark Cloud 后运行 `sudo spark-cloud episodes`，见[整理节目](Spark%20Cloud%20服务器安装说明.md#整理节目)。YouTube 拦截这台服务器时，字幕和音频都取不到，换更大的机器不能解决。
+**整理节目要另装工具。** 安装 Spark Cloud 后运行 `sudo spark-cloud episodes`，见[整理节目](Spark%20Cloud%20服务器安装说明.md#整理节目)。YouTube 拦截这台服务器时，由 Mac 代取，换更大的机器不能解决。
 
 其余限制见[已知限制](Spark%20Cloud%20服务器安装说明.md#已知限制)。
