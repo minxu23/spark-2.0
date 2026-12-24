@@ -7,7 +7,7 @@ import WebKit
 /// Spark 1.0 links every file of the library into its sync folder, and leaves some pictures on the web until an article is opened.
 @MainActor
 struct LinkedLibraryTests {
-    private static let dot = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")!
+    nonisolated private static let dot = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")!
     private static let drawing = Data(#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>"#.utf8)
 
     private func put(_ root: URL, _ path: String, _ data: Data) throws {
@@ -62,7 +62,7 @@ struct LinkedLibraryTests {
         let output = try LibraryLocation(WorkflowTests().root())
         let zip = try await LibraryExport.write(LibraryExport.preview(location), to: output, filename: "样例.zip")
         #expect(FileManager.default.fileExists(atPath: zip.path))
-        let backup = try await LibraryBackup.transfer(from: location, to: output, state: Data()).0
+        let backup = try await LibraryBackup.transfer(from: location, to: output.folder, state: Data()).0
         #expect(try Data(contentsOf: backup.folder.appendingPathComponent("Spark/剪藏/attachments/free.png")) == Self.dot)
 
         let later = Date().addingTimeInterval(3 * 86_400), scan = try await DataCleanup.scan(location, now: later)
