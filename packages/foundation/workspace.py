@@ -324,7 +324,7 @@ class Workspace:
         require(isinstance(token, str) and token, 403, "access_denied")
         from . import devices
         if self.mode == "local":
-            require(op not in ("invite", "invitations", "recover_member", "join", "recover_join", "share", "revoke",
+            require(op not in ("invite", "invitations", "recover_member", "join", "recover_join", "share", "sharing", "revoke",
                                "pair", "redeem", "devices", "unpair", "guest_access",
                                "pair_status", "pair_leave", "pair_allow", "pair_deny"), 403, "local_only")
         digest = fingerprint(token)
@@ -452,7 +452,7 @@ class Workspace:
                 return batch(self, c, me, data, now)
             require(self.enabled or op in ("jobs", "status", "cancel"), 503, "worker_disabled")
             return self.job(c, op, me, data, now, device_label=device_label)
-        if op in ("search", "versions", "pull", "read", "put", "share", "archive", "restore"):
+        if op in ("search", "versions", "pull", "read", "put", "share", "sharing", "archive", "restore"):
             result = self.documents(c, op, user, data, now)
             if op == "put" and self.mode == "cloud":
                 public_marks.sync(c, user, dict(kind="doc", id=data["id"]), now)
@@ -898,6 +898,14 @@ class Workspace:
             require(row and visible(row),404,"not_found")
             return view(row)
         require(role!="guest",403,"read_only")
+        if op=="sharing":
+            require(row and row["owner"]==me and not archived(key),404,"not_found")
+            # A recipient who asked for deletion can come back within the term, so the share still counts.
+            people=[dict(id=grant["member"],expires=min(grant["expires"],person["expires"] or grant["expires"]),
+                         **({} if self.member(c,grant["member"],now) else {"suspended":True}))
+                    for grant in c.execute("SELECT member,expires FROM grants WHERE doc=? AND expires>? ORDER BY member",(key,now)).fetchall()
+                    if (person:=self.identity_member(c,grant["member"],now))]
+            return dict(id=key,rev=row["rev"],scope="team" if row["team"] else "member" if people else "private",members=people)
         if op in ("archive","restore"):
             require(row and row["owner"]==me,404,"not_found")
             check_revision(row, data)

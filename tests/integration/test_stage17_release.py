@@ -98,6 +98,7 @@ class Stage17ReleaseTests(unittest.TestCase):
             "clients/web/markdown.js": '"use strict";\n',
             "clients/web/reader-text.js": '"use strict";\n',
             "clients/web/pairing.js": '"use strict";\n',
+            "clients/web/access.js": '"use strict";\n',
             "clients/web/investment.css": "p { margin: 0; }\n",
             "clients/web/investment-analysis.js": '"use strict";\n',
             "clients/web/investment-reviews.js": '"use strict";\n',
