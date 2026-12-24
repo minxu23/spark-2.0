@@ -10,11 +10,11 @@ from xml.etree.ElementTree import ParseError
 import json
 import time
 
-from . import tasks
+from . import storage, tasks
 from . import subscription_fetch as fetch
 from . import subscription_history as history
 from .library import label_feed
-from .workspace import Problem, require, string, uid
+from .workspace import GROWING, Problem, require, string, uid
 
 OPERATIONS = {"subscription_" + op for op in ("inbox","schedule","clip","check","plan","confirm","start")}
 ACTIONABLE = {"new", "backlog", "unknown", "failed"}
@@ -34,13 +34,16 @@ def lanes(owner):
 
 
 @contextmanager
-def authorized(space, token):
+def authorized(space, token, op=""):
+    """A growing operation is checked against the member's storage limit before it is committed."""
     with space.transaction(token) as c:
         now = int(time.time())
         space.freeze_due(c, now)
         info = space.dispatch(c, "capabilities", token, {}, now, {})
         require(info["subscriptionSources"], 403, "access_denied")
+        before = storage.measure(c, info["member"], op) if op in GROWING else None
         yield c, info["member"], now
+        storage.settle(c, before)
 
 
 def _fetch(pair):
@@ -83,11 +86,20 @@ def _record_later(space, token, owner, target, started, future):
     """Apply the same identity and version checks as a result that arrives in time."""
     try:
         rows = future.result()
-        with authorized(space, token) as (c, current, _):
-            require(owner == current, 403, "access_denied")
-            latest = history.check_targets(history.inbox(c, owner, space), {"ids": [target["id"]]})
-            require(latest == [target], 409, "sources_changed")
-            history.record_check(c, target, rows, started)
+
+        def record(op, rows, *failure):
+            with authorized(space, token, op) as (c, current, _):
+                require(owner == current, 403, "access_denied")
+                latest = history.check_targets(history.inbox(c, owner, space), {"ids": [target["id"]]})
+                require(latest == [target], 409, "sources_changed")
+                history.record_check(c, target, rows, started, *failure)
+        try:
+            record("subscription_check", rows)
+        except Problem as problem:
+            if problem.reason != "storage_limit":
+                raise
+            # Nobody waits for this answer any more, so leave the reason beside the source.
+            record("", None, "storage_limit")
     except Problem:
         pass  # Access or the source changed while waiting, so the result no longer applies.
     finally:
@@ -116,7 +128,7 @@ def check(space, token, data):
         if future not in finished:
             history.CHECKING.add(target["id"])
             future.add_done_callback(partial(_record_later, space, token, owner, target, started))
-    with authorized(space, token) as (c, current, _):
+    with authorized(space, token, "subscription_check") as (c, current, _):
         require(owner == current, 403, "access_denied")
         if ready:
             latest = history.check_targets(history.inbox(c, owner, space),
@@ -196,6 +208,10 @@ def confirm(space, c, owner, row):
 
 def _publish(space, c, owner, now, key, changes, chosen, articles):
     jobs, docs, failures = [], [], []
+    room, left_out = storage.room(c, owner), 0
+    if room is not None:
+        # The result of the plan and a row for each entry are stored in any case.
+        room -= 2048 + len(chosen) * (storage.ROW + 256)
     for item in chosen:
         request = "feed-" + key + "-" + item["id"]
         if item["video"]:
@@ -213,6 +229,13 @@ def _publish(space, c, owner, now, key, changes, chosen, articles):
             title = name[:500]
             c.execute("UPDATE feed_items SET title=? WHERE source=? AND id=?", (title, item["source"], item["id"]))
         document = ""
+        size = len(content.encode()) + 4096 if content else 0
+        if room is not None and size > room:
+            # Keep what fits. This entry stays in the list and can be chosen again.
+            left_out += 1
+            content = ""
+        elif room is not None:
+            room -= size
         if content and content.strip() and len(content) <= 7900000:
             document = uid()
             body = "链接: " + item["url"] + "\n\n" + content
@@ -225,7 +248,8 @@ def _publish(space, c, owner, now, key, changes, chosen, articles):
         c.execute("""INSERT INTO feed_history(owner,id,document,failed) VALUES(?,?,?,?)
                      ON CONFLICT(owner,id) DO UPDATE SET document=excluded.document,failed=excluded.failed""",
                   (owner,item["id"],document,int(not document)))
-    result = dict(jobs=jobs,documents=docs,failed=failures)
+    require(docs or jobs or not left_out, 413, "storage_limit")
+    result = dict(jobs=jobs,documents=docs,failed=failures,**({"leftOut": left_out} if left_out else {}))
     c.execute("UPDATE feed_plans SET receipt=? WHERE id=?", (json.dumps(result),key))
     return result
 
@@ -234,7 +258,7 @@ def call(space, op, token, data):
     require(type(data) is dict)
     if op == "subscription_check":
         return check(space, token, data)
-    with authorized(space, token) as (c, owner, now):
+    with authorized(space, token, op) as (c, owner, now):
         if op == "subscription_schedule":
             from .automation import configure
             configure(space, c, owner, data, now)
@@ -272,6 +296,8 @@ def start(space, token, data, owner):
         changes = json.loads(row["changes"])
         chosen = [items[key] for key in changes["selected"]]
         require(chosen)
+        # Fetching can take minutes, so find out first.
+        require(not storage.full(c, owner), 413, "storage_limit")
     # Don't hold a database lock during network I/O. Recheck identity and history before publication.
     articles = {}
     for item in chosen:
@@ -286,7 +312,7 @@ def start(space, token, data, owner):
                 require(c.execute("SELECT 1 FROM subscription_sources WHERE id=? AND owner=? AND active",
                                   (item["source"],owner)).fetchone(),409,"sources_changed")
         articles[item["id"]] = _fetch((fetch.article,item["url"]))
-    with authorized(space, token) as (c, current, now):
+    with authorized(space, token, "subscription_start") as (c, current, now):
         require(current == owner, 403, "access_denied")
         row = load(c, owner, data, now)
         if row["receipt"]:

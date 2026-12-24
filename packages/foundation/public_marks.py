@@ -132,7 +132,8 @@ def marks(c, user, data, now):
     for row in c.execute(f"""SELECT {FIELDS},author,anchor FROM publications WHERE item=? AND withdrawn=0
                              AND hidden=0 AND author IN {LIVE} ORDER BY seq DESC LIMIT 100""", (item, now)):
         found = positions.get(row["anchor"], [])
-        note = view(row, private=("author", "anchor"))
+        # As on the square, only the owner of the workspace learns who wrote it.
+        note = view(row, private=("anchor",) if user["role"] == "owner" else ("author", "anchor"))
         # Repeated or edited paragraphs cannot be located with certainty.
         notes.append(dict(note, paragraph=found[0] if len(found) == 1 else None, mine=row["author"] == me))
     return dict(listed=True, counting=counting, counts=sorted(counts, key=lambda row: row["paragraph"]), notes=notes)
