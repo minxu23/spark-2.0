@@ -3,7 +3,7 @@ import SparkCapture
 import WebKit
 
 /// The sites whose pages the ordinary reader cannot open: X, Xiaohongshu and the articles of WeChat.
-@MainActor enum SitePages {
+@MainActor public enum SitePages {
     struct Failure: LocalizedError {
         let errorDescription: String?
         init(_ reason: String) { errorDescription = reason }
@@ -20,6 +20,27 @@ import WebKit
         return host == "mp.weixin.qq.com" && url.path().hasPrefix("/s") ? .weChat : nil
     }
 
+    /// Such a page is only read for the person who opens it: a subscription must not lead Spark through a whole list of them.
+    /// The same holds for papers, whose files are large.
+    nonisolated static func isAskedFor(_ url: URL) -> Bool { site(of: url) != nil || Paper.arxiv(url) != nil || Paper.isPDF(url) }
+
+    /// What the person should know before Spark reads this page.
+    public nonisolated static func notice(for address: String?) -> String? {
+        address.flatMap { URL(string: $0) }.flatMap(XPost.id) == nil ? nil : "X 的帖子不登录看不到，所以正文经 FxTwitter 读取，对方能看到这条帖子的编号。"
+    }
+
+    /// Whether the person can answer a proof that the site asks for.
+    nonisolated static func takesProof(_ url: URL) -> Bool { [.weChat, .redNote].contains(site(of: url)) }
+
+    /// The page as it stands in this view. Nil when it is one of another site.
+    static func read(_ view: WKWebView, for url: URL) async throws -> Clipper.Page? {
+        guard let site = site(of: url) else { return nil }
+        let hosts = site == .weChat ? WeChatPage.hosts : RedNote.hosts
+        guard let address = view.url, PageLook.allows(address, hosts) else { throw Failure("现在打开的不是这篇文章的网页，没有读取。") }
+        let found = try await PageLook.run(site == .weChat ? WeChatPage.script : RedNote.script, in: view)
+        return try site == .weChat ? WeChatPage.page(found, at: address) : RedNote.page(found, at: address)
+    }
+
     /// Nil for every other page.
     static func read(_ url: URL, load: Subscriptions.Load, look: @MainActor (URL, [String], String) async throws -> (values: [String], address: URL) = PageLook.look) async throws -> Clipper.Page? {
         switch site(of: url) {
@@ -29,7 +50,7 @@ import WebKit
             let found = try await look(url, RedNote.hosts, RedNote.script)
             return try RedNote.page(found.values, at: found.address)
         case .weChat:
-            let found = try await look(url, ["mp.weixin.qq.com"], WeChatPage.script)
+            let found = try await look(url, WeChatPage.hosts, WeChatPage.script)
             return try WeChatPage.page(found.values, at: found.address)
         }
     }
@@ -58,6 +79,7 @@ import WebKit
 
 /// An article of an official account. A page that asks for a proof is reported and not answered.
 enum WeChatPage {
+    static let hosts = ["mp.weixin.qq.com"]
     static let script = #"""
         const text = e => (e?.textContent || '').trim()
         const meta = name => document.querySelector(`meta[property="${name}"],meta[name="${name}"]`)?.content || ''
@@ -84,7 +106,7 @@ enum WeChatPage {
     static func page(_ found: [String], at address: URL) throws -> Clipper.Page {
         guard found.count >= 7 else { throw SitePages.Failure("微信没有给出这篇文章的正文。") }
         guard !address.path().contains("captcha"), !(found[1].isEmpty && found[6].contains("环境异常")) else {
-            throw SitePages.Failure("微信要求先验证，暂时读不到正文。过一会儿再试，或者在浏览器里打开。")
+            throw SitePages.Failure("微信要求先验证，没有给出正文。可以打开网页自己验证，再读取。")
         }
         guard found[0].isEmpty else { throw SitePages.Failure("这篇文章太长，没有收下。") }
         let facts = ArticleFacts(author: ArticleFacts.name(found[3]), published: SitePages.moment(found[4]))
@@ -128,26 +150,32 @@ enum WeChatPage {
             try await Task.sleep(for: .milliseconds(200))
         }
         if let failure = guide.failure { throw failure }
-        let result: [String] = try await withCheckedThrowingContinuation { completion in
+        let result = try await run(script, in: view)
+        guard let address = view.url, allows(address, hosts) else { throw URLError(.badServerResponse) }
+        return (result, address)
+    }
+
+    static func run(_ script: String, in view: WKWebView) async throws -> [String] {
+        try await withCheckedThrowingContinuation { completion in
             let answer = Answer(completion)
             // A page that keeps its scripts busy never answers.
             Task { try? await Task.sleep(for: .seconds(20)); answer.give(.failure(URLError(.timedOut))) }
             view.callAsyncJavaScript(script, arguments: [:], in: nil, in: .defaultClient) { result in answer.give(result.map { $0 as? [String] ?? [] }) }
         }
-        guard let address = view.url, guide.allows(address) else { throw URLError(.badServerResponse) }
-        return (result, address)
     }
 
-    private func allows(_ url: URL) -> Bool {
+    static func allows(_ url: URL, _ hosts: [String]) -> Bool {
         guard url.scheme?.lowercased() == "https", let host = url.host()?.lowercased(), url.user() == nil, (url.port ?? 443) == 443 else { return false }
         return hosts.contains { host == $0 || host.hasSuffix("." + $0) }
     }
 
     func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard action.targetFrame?.isMainFrame == true, action.request.httpMethod == "GET", let url = action.request.url else { return .cancel }
-        if allows(url) { return .allow }
+        if Self.allows(url, hosts) { return .allow }
+        // They like to open their own apps. The page itself is still there.
+        guard ["http", "https"].contains(url.scheme?.lowercased()) else { return .cancel }
         // The short addresses still lead to one without encryption, and nearly every address also has the other.
-        if url.scheme?.lowercased() == "http", !isDone, let safe = FeedSource.encrypted(url), allows(safe) { view.load(URLRequest(url: safe, timeoutInterval: 25)) }
+        if url.scheme?.lowercased() == "http", !isDone, let safe = FeedSource.encrypted(url), Self.allows(safe, hosts) { view.load(URLRequest(url: safe, timeoutInterval: 25)) }
         else if !isDone { failure = SitePages.Failure("网页跳转到了别的网站，没有读取。") }
         return .cancel
     }

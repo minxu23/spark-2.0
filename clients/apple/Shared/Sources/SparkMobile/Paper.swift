@@ -117,6 +117,15 @@ enum Paper {
         return page
     }
 
+    /// For a page that is no text of the web: the PDF that lies there without saying so in its address.
+    static func hidden(at url: URL, load: Subscriptions.Load, large: Subscriptions.Load) async throws -> Clipper.Page? {
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
+        guard let start = try? await load(request).data, isPDF(start) else { return nil }
+        return try await page(of: file(url, large), at: url, load: load)
+    }
+
     /// The date and the authors of a PDF that carries the stamp of arXiv.
     static func stamped(_ words: Words, load: Subscriptions.Load) async -> ArticleFacts {
         guard let id = words.stamp, let meta = await meta(id, load: load) else { return ArticleFacts() }
@@ -146,7 +155,7 @@ enum Paper {
         try Task.checkCancellation()
         var text = "", problem: (any Error)?
         // Papers of the last years also have a web page, which keeps headings, formulas and pictures.
-        if let url = URL(string: "https://arxiv.org/html/\(id)"), let found = try? await look(url) { text = withoutTitle(found, meta?.title ?? "") }
+        if let url = URL(string: "https://arxiv.org/html/\(id)"), let found = try? await look(url) { text = spaced(withoutTitle(found, meta?.title ?? "")) }
         try Task.checkCancellation()
         var data: Data?
         do { data = try await file(URL(string: "https://arxiv.org/pdf/\(id)")!, large) } catch { problem = error }
@@ -205,6 +214,9 @@ enum Paper {
         let name = file.lowercased().hasSuffix(".pdf") ? String(file.dropLast(4)) : file
         return squash(name.replacing(/[_-]/, with: " "))
     }
+
+    /// The web pages of arXiv run the number of a section into its name.
+    static func spaced(_ text: String) -> String { text.replacing(/(?m)^(#{1,6} (?:[A-Z]|\d{1,2})(?:\.\d{1,2}){0,3})(?=[A-Z][a-z])/) { $0.1 + " " } }
 
     /// Takes the first heading away when it is the title once more.
     static func withoutTitle(_ text: String, _ title: String) -> String {

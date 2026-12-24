@@ -27,6 +27,7 @@ struct ReaderView: View {
     @State private var listening = false
     @State private var asking = false
     @State private var citing = false
+    @State private var proving = false
     @State private var outlining = false
     /// The same for every article that has translations.
     @AppStorage("reading.language") private var chosen = Bilingual.Language.both
@@ -115,6 +116,9 @@ struct ReaderView: View {
             .task(id: phase == .active && page.document != nil) {
                 guard phase == .active, page.isLocal, page.document != nil, (try? await Task.sleep(for: ReaderPage.stay)) != nil else { return }
                 page.stayed()
+            }
+            .sheet(isPresented: $proving) {
+                if let clipper = page.clipper, let address = clipper.proof(for: page.original) { ProofView(clipper: clipper, id: page.item.id, address: address) }
             }
             .sheet(isPresented: $citing) {
                 OriginView(page: page) { chosen in
@@ -438,7 +442,9 @@ struct ReaderView: View {
                 switch state {
                 case .reading: HStack(spacing: 10) { ProgressView(); Text("正在读取网页正文…") }.font(.callout).foregroundStyle(Color.tone(.muted))
                 case .waiting: Note(text: "连上网络后会读取网页正文。", action: ("现在读取", { Task { await clipper.run() } }))
-                case .failed(let reason): Note(text: reason, action: ("重新读取", { Task { await clipper.retry(page.item.id) } }))
+                case .failed(let reason):
+                    Note(text: reason, action: ("重新读取", { Task { await clipper.retry(page.item.id) } }))
+                    if clipper.proof(for: page.original) != nil { Button("打开网页自己验证") { proving = true }.buttonStyle(RoomyButton()).font(.callout) }
                 }
             }
             if let clipper = page.clipper {

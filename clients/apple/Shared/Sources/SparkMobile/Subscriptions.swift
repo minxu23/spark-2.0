@@ -269,15 +269,21 @@ import SparkCore
         guard !asked.isEmpty else { return }
         progress = Progress(done: 0, total: asked.count)
         var new = 0, left = 0, done = 0, failed = [String](), isOffline = false
+        // One that Spark does not survive must not end it again at every start, so the attempt is kept before it is made.
+        var before = [UUID: Date?]()
         await withTaskGroup(of: (UUID, Result<FeedSource.Found, any Error>).self) { group in
             var rest = asked.makeIterator()
-            func ask() {
-                guard !isOffline, !Task.isCancelled, let feed = rest.next() else { return }
+            func next() -> Feed? { isOffline || Task.isCancelled ? nil : rest.next() }
+            func ask(_ feed: Feed) {
                 group.addTask {
                     do { return (feed.id, .success(try await source.read(feed))) } catch { return (feed.id, .failure(error)) }
                 }
             }
-            for _ in 0..<6 { ask() }
+            for _ in 0..<6 {
+                guard let feed = next() else { break }
+                keepAttempt(feed.id, &before)
+                ask(feed)
+            }
             while let (id, answer) = await group.next() {
                 switch answer {
                 case .success(let found):
@@ -285,6 +291,13 @@ import SparkCore
                     new += taken.count
                     left += taken.left
                 case .failure(let error):
+                    if Self.isOffline(error) || Task.isCancelled {
+                        // Nobody was asked, so the hour does not begin.
+                        if let old = before[id], var feed = feeds.first(where: { $0.id == id }) {
+                            feed.attempted = old
+                            save(feed)
+                        }
+                    }
                     if Self.isOffline(error) { isOffline = true } else if !Task.isCancelled, var feed = feeds.first(where: { $0.id == id }) {
                         (feed.failure, feed.attempted) = (Self.message(error), .now)
                         save(feed)
@@ -293,12 +306,22 @@ import SparkCore
                 }
                 done += 1
                 progress = Progress(done: done, total: asked.count)
-                ask()
+                if let feed = next() {
+                    keepAttempt(feed.id, &before)
+                    ask(feed)
+                }
             }
         }
         result = (Task.isCancelled ? "已停止。" : isOffline ? "没有网络，连上后再检查。" : "")
             + ((isOffline || Task.isCancelled) && new == 0 ? "" : (asked.count == 1 && feeds.count > 1 ? "「\(asked[0].title)」" : "") + Self.summary(new: new, left: left, failed: failed, of: asked.count))
         if new > 0 { await finish() }
+    }
+
+    private func keepAttempt(_ id: UUID, _ before: inout [UUID: Date?]) {
+        guard var feed = feeds.first(where: { $0.id == id }) else { return }
+        before[id] = feed.attempted
+        feed.attempted = .now
+        save(feed)
     }
 
     /// Puts what is new into the library and then remembers it. If the app ends in between, the library knows the articles by their names.

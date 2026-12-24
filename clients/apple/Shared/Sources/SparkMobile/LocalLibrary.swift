@@ -321,10 +321,10 @@ public actor LocalLibrary {
     }
 
     /// The pages that are still to be read, the latest first.
-    func waiting() throws -> [(id: String, address: String)] {
+    func waiting() throws -> [(id: String, address: String, isFed: Bool)] {
         try load()
         return entries.values.filter { !$0.archived }.sorted { ($0.created, $0.id) > ($1.created, $1.id) }.compactMap {
-            if case .waiting(let address) = $0.page { ($0.id, address) } else { nil }
+            if case .waiting(let address) = $0.page { ($0.id, address, $0.feed != nil) } else { nil }
         }
     }
 

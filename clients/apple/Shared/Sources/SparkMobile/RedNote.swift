@@ -4,7 +4,7 @@ import Foundation
 /// Without an account and without cookies. A page that asks for one is reported as closed.
 enum RedNote {
     static let hosts = ["xhslink.com", "xiaohongshu.com", "rednote.com"]
-    static let closed = "这条小红书笔记打不开：可能已删除、链接过期，或者需要登录。"
+    static let closed = "这条小红书笔记打不开：可能已删除、链接过期，或者需要登录、验证。"
 
     /// What the reader of pages takes out of one: the script, and then what the page says about itself.
     static let script = #"""

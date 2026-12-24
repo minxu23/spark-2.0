@@ -678,7 +678,7 @@ import SparkCore
         step(id, material.category == Paper.category ? "正在写导读" : "正在写小结")
         if material.category == Paper.category {
             let text = await Self.plain(Paper.beforeReferences(ArticleTranslation.original(material.text))[...])
-            let guide = EpisodePrompt.parsePaper(try await ask(EpisodePrompt.paper(source: material.source, title: material.title, text: String(text.prefix(Paper.most))), 8000, 600))
+            let guide = EpisodePrompt.parsePaper(try await ask(EpisodePrompt.paper(source: material.source, title: material.title, text: String(text.prefix(Paper.most))), 4000, 600))
             try await put(id, Self.summary(guide, by: client, from: "原文", of: text.count, most: Paper.most, heading: "导读"), tldr: guide.tldr, client)
             await library.forgetAnswers(for: .article(id))
             return "已写好导读"
