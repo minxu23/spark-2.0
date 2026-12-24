@@ -76,7 +76,9 @@ struct ShelfView: View {
                         row(ShelfFilter(list: .later), icon: .later, count: connection.count(.later, service: lists.later))
                         row(ShelfFilter(list: .notes), icon: .notes, count: connection.count(.notes, service: lists.notes))
                     }
-                    row(ShelfFilter(category: "报告"), icon: .report, count: facets.categories.first { $0.name == "报告" }?.count ?? 0)
+                    if !connection.isLocal || facets.categories.contains(where: { $0.name == "报告" }) {
+                        row(ShelfFilter(category: "报告"), icon: .report, count: facets.categories.first { $0.name == "报告" }?.count ?? 0)
+                    }
                 } header: {
                     SectionTitle("收藏")
                 }

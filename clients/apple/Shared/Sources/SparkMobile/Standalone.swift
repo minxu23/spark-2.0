@@ -1,0 +1,105 @@
+import Foundation
+import SparkCore
+
+/// The phone without any service: its own library, and the way between it and a service.
+extension MobileSession {
+    /// Whether this phone can keep a library at all.
+    public var hasLibrary: Bool { library != nil }
+
+    /// What the screens show: the library of this phone or the connected service.
+    public var current: Connection? { showsLocal ? local : connection }
+
+    public func showLibrary() {
+        guard let library else { return }
+        if local == nil {
+            // As the connection names it.
+            let identity = ReadingStore.Identity(service: "local", workspace: LocalLibrary.info.workspace, member: LocalLibrary.info.member)
+            let store = ReadingStore(folder: library.notes, identity: identity)
+            let send = library.send { [weak store] in store?.states ?? [:] }
+            let clipper = Clipper(library: library, read: readPage)
+            let new = Connection(client: ReadingClient(route: LocalLibrary.route, token: "local", send: send), token: "local", info: LocalLibrary.info,
+                                 service: .team, expires: .max, notes: library.notes, earlier: store, clipper: clipper, send: send)
+            new.session = self
+            clipper.connection = new
+            local = new
+        }
+        showsLocal = true
+        library.wasOpen = true
+        Task { await local?.clipper?.run() }
+    }
+
+    /// Or the welcome page, where a service can be connected.
+    public func showService() {
+        guard showsLocal else { return }
+        local?.store.flush()
+        showsLocal = false
+        library?.wasOpen = false
+    }
+
+    /// Nil while the phone is locked.
+    public func librarySize() async -> (count: Int, bytes: Int)? {
+        guard let library else { return nil }
+        return try? await library.size()
+    }
+
+    /// Puts one collected item into the library. It leaves 「待提交」 only once it is there.
+    @discardableResult public func collect(_ id: UUID, from inbox: Inbox) async -> Bool {
+        guard let library, let folder = inbox.folder, let item = inbox.items.first(where: { $0.id == id }), item.submission == nil else { return false }
+        var files = [Data]()
+        for file in item.files {
+            guard let data = folder.data(file, of: id) else {
+                inbox.report("「\(file.name)」缺失或已损坏，没有存进本机资料库。")
+                return false
+            }
+            files.append(data)
+        }
+        do { try await library.collect(item, files: files) } catch {
+            inbox.report(Self.message(error))
+            return false
+        }
+        inbox.remove(id)
+        await local?.refreshLists()
+        if let local, showsLocal { Task { await local.clipper?.run() } }
+        return true
+    }
+
+    /// What was shared from other apps while no service is there to choose.
+    public func collectAll(from inbox: Inbox) async {
+        guard showsLocal, isAlone else { return }
+        for item in inbox.items.reversed() where item.place == .waiting && item.submission == nil {
+            guard await collect(item.id, from: inbox) else { return }
+        }
+    }
+}
+
+extension Connection {
+    /// The library of this phone, as opposed to a service.
+    public var isLocal: Bool { clipper != nil }
+
+    /// Takes an article out of the trash of this phone for good.
+    public func deleteForever(_ id: String) async -> String? {
+        guard isLocal, let library = session?.library else { return "这里不能彻底删除。" }
+        do { try await library.delete(id) } catch { return MobileSession.message(error) }
+        store.change(.init(kind: .doc, id: id)) { $0 = ReadingRecord() }
+        drafts.remove(id)
+        trash.change { $0.filter { $0.id != id } }
+        return nil
+    }
+}
+
+extension ReaderPage {
+    /// Reads the web page of this article, when it lies in the library of this phone.
+    public var clipper: Clipper? { connection?.clipper }
+}
+
+extension ReadingStore {
+    /// The choices and notes of the person, by article, for the lists of the library.
+    var states: [String: LocalLibrary.State] {
+        all.reduce(into: [:]) { result, item in
+            guard item.key.kind == .doc else { return }
+            let record = item.value
+            result[item.key.id] = .init(read: record.read?.value == true, starred: record.starred?.value == true, later: record.later?.value == true,
+                                        notes: record.highlights.count + (record.reflection.isEmpty ? 0 : 1))
+        }
+    }
+}

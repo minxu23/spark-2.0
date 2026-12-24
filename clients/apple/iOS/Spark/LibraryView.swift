@@ -94,6 +94,7 @@ private struct ListReading: ViewModifier {
         }
         // What only this phone put on a list, such as a star.
         .task(id: Kept(list: list.map(ObjectIdentifier.init), stamp: connection.store.stamp)) {
+            if connection.isLocal, connection.facets.value != nil { await connection.facets.load() }
             guard let list, [.starred, .later, .notes].contains(list.base.list),
                   (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
             await connection.loadLocal(list.base.list)
@@ -246,7 +247,7 @@ struct ShelfListing: View {
 
     private var header: some View {
         HStack {
-            Text(connection.service.title)
+            PlaceMenu(connection: connection)
             Spacer()
             if list.onlyToday {
                 Text(Date(), format: .dateTime.month().day().weekday(.wide))
@@ -268,10 +269,10 @@ struct ShelfListing: View {
         } else if list.query.isEmpty, list.filter != ShelfFilter() {
             Note(text: "这里还没有资料。", action: list.filter == list.base ? nil : ("取消筛选", { Task { await list.choose(list.base) } }))
         } else if list.query.isEmpty {
-            Note(text: "这个空间里还没有资料。在电脑上收录或整理后，会显示在这里。")
+            Note(text: connection.isLocal ? "还没有资料。在「今天」点＋，或在其他 App 里点「分享」，选「收录到 Spark」。" : "这个空间里还没有资料。在电脑上收录或整理后，会显示在这里。")
         } else {
             Note(text: "没有找到「\(list.query)」。" + (list.filter == ShelfFilter()
-                ? "搜索范围是你在 \(connection.service.title) 上有权限阅读的标题和正文。" : "现在只搜索筛选出的资料。"))
+                ? "搜索范围是" + (connection.isLocal ? "这台设备上的标题和正文。" : "你在 \(connection.title) 上有权限阅读的标题和正文。") : "现在只搜索筛选出的资料。"))
         }
     }
 
@@ -287,6 +288,32 @@ struct ShelfListing: View {
             await list.loadMore()
         } else {
             await list.reload(query: list.onlyToday ? nil : place.search.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+}
+
+/// Names the place that is shown and leads to the other one.
+struct PlaceMenu: View {
+    let connection: Connection
+    @Environment(MobileSession.self) private var session
+
+    var body: some View {
+        if session.hasLibrary, connection.isLocal ? session.connection != nil : true {
+            Menu {
+                Picker("位置", selection: Binding(get: { connection.isLocal }, set: { $0 ? session.showLibrary() : session.showService() })) {
+                    Text("本机资料库").tag(true)
+                    if let service = session.connection { Text(service.title).tag(false) }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(connection.title)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2).accessibilityHidden(true)
+                }
+                .frame(minHeight: 44).contentShape(.rect)
+            }
+            .accessibilityLabel("现在是\(connection.title)，更换位置")
+        } else {
+            Text(connection.title)
         }
     }
 }

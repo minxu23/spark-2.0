@@ -165,6 +165,7 @@ struct TrashView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var problem: String?
     @State private var restoring: String?
+    @State private var deleting: DocumentContent?
 
     var body: some View {
         NavigationStack {
@@ -183,16 +184,22 @@ struct TrashView: View {
                             }
                         }
                         .plainRow()
+                        .swipeActions { if connection.isLocal { Button("彻底删除", role: .destructive) { deleting = item }.tint(.red) } }
+                        .contextMenu { if connection.isLocal { Button("彻底删除", role: .destructive) { deleting = item } } }
                     }
                 }
             }
             .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
+            .confirmationDialog("彻底删除这一篇？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible,
+                                presenting: deleting) { item in
+                Button("彻底删除", role: .destructive) { Task { problem = await connection.deleteForever(item.id) } }
+            } message: { Text("「\($0.title)」和它的划线、笔记会从这台设备上删掉，不能恢复。") }
             .overlay { if connection.trash.loading, connection.trash.value == nil { ProgressView("正在读取…") } }
             .refreshable { await connection.loadTrash() }
             .navigationTitle("废纸篓").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
             .safeAreaInset(edge: .bottom) {
-                Text("恢复后只有你自己能看到，需要的话在 Mac 或网页版重新共享。手机上不能彻底删除。")
+                Text(connection.isLocal ? "向左滑可以彻底删除。" : "恢复后只有你自己能看到，需要的话在 Mac 或网页版重新共享。手机上不能彻底删除。")
                     .font(.meta).foregroundStyle(Color.tone(.muted)).padding(21).frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.tone(.paper))
             }

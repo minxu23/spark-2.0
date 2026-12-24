@@ -1,0 +1,438 @@
+import Foundation
+import SparkCore
+
+/// 「本机资料库」: the person's own materials on this phone, for which no service is needed.
+///
+/// It answers the same requests as a service, so every screen that reads a service also reads this library.
+/// Each document has a folder of its own. A change writes the new text beside the old one and then replaces
+/// the entry, so a document is there in its old or in its new form and never in between.
+public actor LocalLibrary {
+    public enum Problem: LocalizedError, Equatable {
+        /// The files are protected while the phone is locked.
+        case closed
+        case disk
+
+        public var errorDescription: String? {
+            switch self {
+            case .closed: "本机资料库暂时读不出来，内容仍在这台设备上。解锁后再试。"
+            case .disk: "没有存进本机资料库，请检查剩余空间。"
+            }
+        }
+    }
+
+    /// What the person did with an article. It lives in the reading state of this phone and not in the library.
+    public struct State: Sendable, Equatable {
+        var read = false, starred = false, later = false, notes = 0
+    }
+
+    public typealias States = @MainActor @Sendable () -> [String: State]
+
+    struct Entry: Codable, Sendable, Equatable {
+        struct File: Codable, Sendable, Equatable {
+            let name, digest: String
+            let size: Int
+        }
+        enum Page: Codable, Sendable, Equatable {
+            /// The text of the web page is still to be read.
+            case waiting(String)
+            case failed(String, reason: String)
+        }
+
+        var version = 1
+        let id: String
+        var title: String
+        var rev: Int
+        let created: Int
+        var updated: Int
+        var category = "", source = "", summary = ""
+        var archived = false
+        var files = [File]()
+        /// The last request that wrote this. The same one again changes nothing.
+        var request = ""
+        var page: Page?
+
+        var bytes: Int { files.reduce(0) { $0 + $1.size } }
+    }
+
+    static let member = "me"
+    /// Stands where the text of a page belongs until it has been read.
+    static let placeholder = "这里只存了链接，没有抓取正文。"
+    private static let categories = ["播客", "会议", "信息", "论文", "剪藏", "简报", "随手记", "报告"]
+
+    /// No address on any network. Requests to it never leave the app.
+    static let route = try! ServiceRoute(addresses: [URL(string: "https://library.invalid")!])
+    static let info = try! JSONDecoder().decode(Capabilities.self, from: JSONSerialization.data(withJSONObject: [
+        "version": 1, "workspace": "local", "service": "team", "member": member, "role": "owner", "paired": true, "episode": false, "remaining": 0,
+        "reading": true, "library": ["version": 1, "labels": true, "filters": true, "lists": true, "brief": true] as [String: Any]
+    ] as [String: Any]))
+
+    public nonisolated let root: URL
+    private nonisolated var documents: URL { root.appending(path: "Documents") }
+    private var entries = [String: Entry]()
+    private var loaded = false
+    /// Entries that a newer Spark wrote or that are broken. They stay as they are.
+    public private(set) var damaged = 0
+
+    public init(_ root: URL) { self.root = root }
+
+    /// Where the reading state of this library lies. Apart from that of the services, so nothing that clears theirs comes here.
+    nonisolated var notes: URL { root.appending(path: "Reading") }
+
+    /// Whether the person was in the library when the app was left.
+    nonisolated var wasOpen: Bool {
+        get { FileManager.default.fileExists(atPath: root.appending(path: "open").path) }
+        set {
+            let mark = root.appending(path: "open")
+            if newValue {
+                try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                FileManager.default.createFile(atPath: mark.path, contents: nil)
+            } else {
+                try? FileManager.default.removeItem(at: mark)
+            }
+        }
+    }
+
+    // MARK: Files
+
+    private static var options: Data.WritingOptions {
+        #if os(iOS)
+        [.atomic, .completeFileProtection]
+        #else
+        .atomic
+        #endif
+    }
+
+    /// Also used as the name of a folder.
+    private static func isName(_ id: String) -> Bool { id.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9_-]{0,127}/) != nil }
+
+    private func folder(_ id: String) -> URL { documents.appending(path: id) }
+    private static func body(_ rev: Int) -> String { "body-\(rev).md" }
+
+    private func load() throws {
+        guard !loaded else { return }
+        let folders: [URL]
+        do { folders = try FileManager.default.contentsOfDirectory(at: documents, includingPropertiesForKeys: nil) } catch CocoaError.fileReadNoSuchFile {
+            loaded = true
+            return
+        } catch { throw Problem.closed }
+        var found = [String: Entry](), broken = 0
+        for folder in folders {
+            let name = folder.lastPathComponent
+            // Left behind when the app was ended while it wrote a new one.
+            if name.hasPrefix(".new-") { try? FileManager.default.removeItem(at: folder); continue }
+            guard Self.isName(name) else { continue }
+            let data: Data
+            do { data = try Data(contentsOf: folder.appending(path: "entry.json")) } catch CocoaError.fileReadNoSuchFile {
+                broken += 1
+                continue
+            } catch { throw Problem.closed }
+            guard let entry = try? JSONDecoder().decode(Entry.self, from: data), entry.version == 1, entry.id == name else { broken += 1; continue }
+            found[name] = entry
+        }
+        (entries, damaged, loaded) = (found, broken, true)
+    }
+
+    private func text(_ entry: Entry) throws -> String {
+        do { return try String(contentsOf: folder(entry.id).appending(path: Self.body(entry.rev)), encoding: .utf8) } catch { throw Problem.closed }
+    }
+
+    private func save(_ entry: Entry) throws {
+        do { try JSONEncoder().encode(entry).write(to: folder(entry.id).appending(path: "entry.json"), options: Self.options) } catch { throw Problem.disk }
+        entries[entry.id] = entry
+    }
+
+    private func create(_ entry: Entry, body: String, files: [Data]) throws {
+        guard !FileManager.default.fileExists(atPath: folder(entry.id).path) else { throw Problem.disk }
+        let making = documents.appending(path: ".new-" + UUID().uuidString)
+        do {
+            try FileManager.default.createDirectory(at: making.appending(path: "files"), withIntermediateDirectories: true)
+            for (file, data) in zip(entry.files, files) { try data.write(to: making.appending(path: "files").appending(path: file.digest), options: Self.options) }
+            try Data(body.utf8).write(to: making.appending(path: Self.body(entry.rev)), options: Self.options)
+            try JSONEncoder().encode(entry).write(to: making.appending(path: "entry.json"), options: Self.options)
+            try FileManager.default.moveItem(at: making, to: folder(entry.id))
+        } catch {
+            try? FileManager.default.removeItem(at: making)
+            throw Problem.disk
+        }
+        entries[entry.id] = entry
+    }
+
+    private func replace(_ old: Entry, title: String, body: String, _ change: (inout Entry) -> Void = { _ in }) throws -> Entry {
+        var new = old
+        (new.title, new.rev, new.updated, new.summary) = (title, old.rev + 1, Self.now, Self.excerpt(body))
+        change(&new)
+        let place = folder(old.id)
+        do { try Data(body.utf8).write(to: place.appending(path: Self.body(new.rev)), options: Self.options) } catch { throw Problem.disk }
+        do { try save(new) } catch {
+            try? FileManager.default.removeItem(at: place.appending(path: Self.body(new.rev)))
+            throw error
+        }
+        try? FileManager.default.removeItem(at: place.appending(path: Self.body(old.rev)))
+        return new
+    }
+
+    private static var now: Int { Int(Date().timeIntervalSince1970) }
+
+    /// The beginning of the text without headings, pictures and addresses.
+    static func excerpt(_ body: String) -> String {
+        var lines = body.split(whereSeparator: \.isNewline).prefix(200)
+        if lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") { lines = lines[(end + 1)...] }
+        var words = ""
+        for line in lines where words.count < 160 {
+            guard !line.hasPrefix("#"), !line.hasPrefix("!["), !line.hasPrefix("原网页："), !line.hasPrefix("```"), line != placeholder else { continue }
+            let plain = ArticleText.plain(String(line.prefix(600))).trimmingCharacters(in: CharacterSet(charactersIn: ">-*| ").union(.whitespaces))
+            if !plain.isEmpty { words += (words.isEmpty ? "" : " ") + plain }
+        }
+        return String(words.prefix(160))
+    }
+
+    // MARK: Collecting
+
+    /// Takes in something that was collected on this phone. The same item again is there already.
+    func collect(_ item: InboxItem, files: [Data]) throws {
+        try load()
+        let id = item.id.uuidString.lowercased()
+        guard entries[id] == nil else { return }
+        let page = item.address.flatMap { item.text.isEmpty && item.video == nil ? $0 : nil }
+        let body = item.body
+        let entry = Entry(id: id, title: String(item.title.prefix(300)), rev: 1, created: Self.now, updated: Self.now,
+                          category: item.address == nil ? "随手记" : "剪藏", source: String((item.address.flatMap { URL(string: $0)?.host() } ?? "").prefix(200)),
+                          summary: Self.excerpt(body), files: item.files.map { .init(name: $0.name, digest: $0.digest, size: $0.size) },
+                          page: page.map { .waiting($0) })
+        try create(entry, body: body, files: files)
+    }
+
+    /// The pages that are still to be read, the latest first.
+    func waiting() throws -> [(id: String, address: String)] {
+        try load()
+        return entries.values.filter { !$0.archived }.sorted { ($0.created, $0.id) > ($1.created, $1.id) }.compactMap {
+            if case .waiting(let address) = $0.page { ($0.id, address) } else { nil }
+        }
+    }
+
+    func page(_ id: String) throws -> Entry.Page? {
+        try load()
+        return entries[id]?.page
+    }
+
+    /// Puts the text of the page where it belongs. Nil when the person took that place out of the article meanwhile.
+    func arrived(_ id: String, title: String, text: String) throws -> (title: String, rev: Int)? {
+        try load()
+        guard var entry = entries[id], let page = entry.page else { return nil }
+        let address = switch page { case .waiting(let address): address; case .failed(let address, _): address }
+        let old = try self.text(entry)
+        guard let place = old.range(of: Self.placeholder, options: .backwards) else {
+            entry.page = nil
+            try save(entry)
+            return nil
+        }
+        // A title that the person wrote stays.
+        let isPlain = entry.title == address || entry.title == URL(string: address)?.host()
+        let name = isPlain && SparkText.hasVisibleText(title) ? String(title.prefix(300)) : entry.title
+        let new = try replace(entry, title: name, body: old.replacingCharacters(in: place, with: text)) { $0.page = nil }
+        return (new.title, new.rev)
+    }
+
+    func missed(_ id: String, _ reason: String) throws {
+        try load()
+        guard var entry = entries[id], case .waiting(let address) = entry.page else { return }
+        entry.page = .failed(address, reason: reason)
+        try save(entry)
+    }
+
+    func tryAgain(_ id: String) throws {
+        try load()
+        guard var entry = entries[id], case .failed(let address, _) = entry.page else { return }
+        entry.page = .waiting(address)
+        try save(entry)
+    }
+
+    /// Only for what already lies in the trash.
+    func delete(_ id: String) throws {
+        try load()
+        guard entries[id]?.archived == true else { return }
+        do { try FileManager.default.removeItem(at: folder(id)) } catch CocoaError.fileNoSuchFile {} catch { throw Problem.disk }
+        entries[id] = nil
+    }
+
+    public func size() throws -> (count: Int, bytes: Int) {
+        try load()
+        let all = FileManager.default.enumerator(at: documents, includingPropertiesForKeys: [.fileSizeKey])
+        var bytes = 0
+        while let file = all?.nextObject() as? URL { bytes += (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
+        return (entries.values.filter { !$0.archived }.count, bytes)
+    }
+
+    // MARK: Answering like a service
+
+    nonisolated func send(_ states: @escaping States) -> SparkTransport.Send {
+        { request, _, _ in
+            let now = await states()
+            return try await self.answer(request, now)
+        }
+    }
+
+    private struct Refused: Error {
+        let status: Int
+        let reason: String
+    }
+
+    private func answer(_ request: URLRequest, _ states: [String: State]) throws -> (Data, HTTPURLResponse) {
+        try load()
+        let input = (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+        func reply(_ status: Int, _ value: Any) throws -> (Data, HTTPURLResponse) {
+            (try JSONSerialization.data(withJSONObject: value, options: .withoutEscapingSlashes),
+             HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        do {
+            return try reply(200, value(request.url?.lastPathComponent ?? "", input, states))
+        } catch let refused as Refused {
+            return try reply(refused.status, ["error": refused.reason])
+        }
+    }
+
+    private func value(_ operation: String, _ input: [String: Any], _ states: [String: State]) throws -> Any {
+        switch operation {
+        case "shelf": return shelf(input, states)
+        case "shelf_facets": return facets(states)
+        case "brief": return brief(input["today"] as? Int ?? 0, states)
+        case "reader":
+            let entry = try entry(input["id"], present: true)
+            guard input["kind"] as? String == ResourceKind.doc.rawValue else { throw Refused(status: 404, reason: "not_found") }
+            return ["kind": "doc", "id": entry.id, "title": entry.title, "rev": entry.rev, "updated": entry.updated, "body": try text(entry), "summary": "",
+                    "section": "body", "paragraph": 0, "marks": [Any](), "version": 0, "owner": Self.member, "shared": false] as [String: Any]
+        case "read":
+            let entry = try entry(input["id"])
+            var files = [[String: Any]]()
+            for file in entry.files {
+                // A file that is missing is reported by its digest, not hidden.
+                let data = (try? Data(contentsOf: folder(entry.id).appending(path: "files").appending(path: file.digest))) ?? Data()
+                files.append(["name": file.name, "data": data.base64EncodedString(), "sha256": file.digest])
+            }
+            return Self.stored(entry).merging(["body": try text(entry), "attachments": files]) { $1 }
+        case "pull": return ["items": entries.values.filter(\.archived).sorted { ($0.updated, $0.id) > ($1.updated, $1.id) }.map(Self.stored)]
+        case "versions":
+            let ids = input["ids"] as? [String] ?? []
+            return Dictionary(ids.compactMap { id -> (String, Int)? in entries[id].flatMap { $0.archived ? nil : (id, $0.rev) } }) { $1 }
+        case "put": return try put(input)
+        case "archive", "restore":
+            var entry = try entry(input["id"])
+            guard input["rev"] as? Int == entry.rev else { throw Refused(status: 409, reason: "revision_conflict") }
+            entry.archived = operation == "archive"
+            try save(entry)
+            return ["id": entry.id, "rev": entry.rev] as [String: Any]
+        default: throw Refused(status: 404, reason: "not_found")
+        }
+    }
+
+    private func entry(_ id: Any?, present: Bool = false) throws -> Entry {
+        guard let id = id as? String, let entry = entries[id], !present || !entry.archived else { throw Refused(status: 404, reason: "not_found") }
+        return entry
+    }
+
+    private static func stored(_ entry: Entry) -> [String: Any] {
+        ["id": entry.id, "title": entry.title, "rev": entry.rev, "archived": entry.archived, "owner": member, "shared": false]
+    }
+
+    private func put(_ input: [String: Any]) throws -> [String: Any] {
+        guard let id = input["id"] as? String, Self.isName(id), let base = input["base"] as? Int, let request = input["request"] as? String,
+              let title = input["title"] as? String, SparkText.hasVisibleText(title), let body = input["body"] as? String,
+              input["category"].map({ Self.categories.contains($0 as? String ?? "?") || $0 as? String == "" }) ?? true
+        else { throw Refused(status: 400, reason: "invalid_request") }
+        let known = entries[id]
+        // The same request again, after an answer that was not heard.
+        if let known, known.request == request { return ["id": id, "rev": known.rev] }
+        guard base == known?.rev ?? 0, known?.archived != true else { throw Refused(status: 409, reason: "revision_conflict") }
+        if let known {
+            let new = try replace(known, title: title, body: body) { $0.request = request }
+            return ["id": id, "rev": new.rev]
+        }
+        var files = [Entry.File](), contents = [Data]()
+        for file in input["attachments"] as? [[String: Any]] ?? [] {
+            guard let name = file["name"] as? String, let data = (file["data"] as? String).flatMap({ Data(base64Encoded: $0) }),
+                  let digest = file["sha256"] as? String, SparkTransport.fingerprint(data) == digest
+            else { throw Refused(status: 400, reason: "invalid_request") }
+            files.append(.init(name: name, digest: digest, size: data.count))
+            contents.append(data)
+        }
+        try create(Entry(id: id, title: title, rev: 1, created: Self.now, updated: Self.now, category: input["category"] as? String ?? "",
+                         source: input["source"] as? String ?? "", summary: Self.excerpt(body), files: files, request: request), body: body, files: contents)
+        return ["id": id, "rev": 1]
+    }
+
+    // MARK: Lists
+
+    private static func row(_ entry: Entry, _ state: State?) -> [String: Any] {
+        let state = state ?? State()
+        return ["kind": "doc", "id": entry.id, "title": entry.title, "rev": entry.rev, "updated": entry.updated, "owner": member, "shared": false,
+                "category": entry.category, "source": entry.source, "summary": entry.summary, "read": state.read, "starred": state.starred,
+                "later": state.later, "notes": state.notes]
+    }
+
+    private var present: [Entry] {
+        entries.values.filter { !$0.archived }.sorted { $0.updated != $1.updated ? $0.updated > $1.updated : $0.id < $1.id }
+    }
+
+    private func shelf(_ input: [String: Any], _ states: [String: State]) -> [String: Any] {
+        let words = (input["query"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines), today = input["today"] as? Int ?? 0
+        let category = input["category"] as? String ?? "", source = input["source"] as? String ?? "", list = input["list"] as? String ?? ""
+        guard input["owned"] as? String != "others" else { return ["items": [Any]()] }
+        var rows = present.filter { entry in
+            let state = states[entry.id] ?? State()
+            let isListed = switch list {
+            case "starred": state.starred
+            case "later": state.later
+            case "unread": !state.read
+            case "notes": state.notes > 0
+            default: true
+            }
+            return isListed && entry.updated >= today && (category.isEmpty || entry.category == (category == ShelfFilter.uncategorized ? "" : category))
+                && (source.isEmpty || entry.source == source)
+        }
+        // "updated id" of the last row of the page before.
+        if let after = input["after"] as? String, let space = after.firstIndex(of: " "), let stamp = Int(after[..<space]) {
+            let id = String(after[after.index(after: space)...])
+            rows = rows.filter { $0.updated < stamp || $0.updated == stamp && $0.id > id }
+        }
+        var found = [Entry]()
+        for entry in rows {
+            // One more than a page tells whether there is another one.
+            guard found.count <= 100 else { break }
+            // One text that cannot be read must not hide the others.
+            if words.isEmpty || Self.contains(entry.title, words) || (try? text(entry)).map({ Self.contains($0, words) }) == true { found.append(entry) }
+        }
+        var page: [String: Any] = ["items": found.prefix(100).map { Self.row($0, states[$0.id]) }]
+        if found.count > 100 { page["next"] = "\(found[99].updated) \(found[99].id)" }
+        return page
+    }
+
+    private static func contains(_ text: String, _ words: String) -> Bool { text.range(of: words, options: [.caseInsensitive, .widthInsensitive]) != nil }
+
+    private func facets(_ states: [String: State]) -> [String: Any] {
+        let all = present
+        func counts(_ names: [String]) -> [String: Int] { names.reduce(into: [:]) { $0[$1, default: 0] += 1 } }
+        let categories = counts(all.map(\.category)), sources = counts(all.map(\.source).filter { !$0.isEmpty })
+        func count(_ matches: (State) -> Bool) -> Int { all.filter { matches(states[$0.id] ?? State()) }.count }
+        return ["total": all.count, "mine": all.count,
+                "categories": (Self.categories + [""]).compactMap { name in categories[name].map { ["name": name, "count": $0] as [String: Any] } },
+                "sources": sources.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.prefix(200).map { ["name": $0.key, "count": $0.value] as [String: Any] },
+                "lists": ["starred": count(\.starred), "later": count(\.later), "unread": count { !$0.read }, "notes": count { $0.notes > 0 }]]
+    }
+
+    /// Three that were not read yet. The sources take turns, as on the service.
+    private func brief(_ today: Int, _ states: [String: State]) -> [String: Any] {
+        let new = present.filter { $0.updated >= today }, rest = new.filter { !["简报", "报告"].contains($0.category) }
+        let unread = rest.filter { states[$0.id]?.read != true }
+        var groups = [String](), byGroup = [String: [Entry]]()
+        for entry in unread {
+            let group = entry.category + "\n" + entry.source
+            if byGroup[group] == nil { groups.append(group) }
+            byGroup[group, default: []].append(entry)
+        }
+        var chosen = [Entry]()
+        for turn in 0..<3 { for group in groups where chosen.count < 3 && byGroup[group]!.count > turn { chosen.append(byGroup[group]![turn]) } }
+        var value: [String: Any] = ["today": today, "total": rest.count, "unread": unread.count, "items": chosen.map { Self.row($0, states[$0.id]) }]
+        if let edition = new.first(where: { $0.category == "简报" }) { value["edition"] = Self.row(edition, states[edition.id]) }
+        return value
+    }
+}

@@ -51,6 +51,8 @@ extension MobileSession {
         do {
             let found = try await connection.client.resolve(handoff)
             guard connection === self.connection else { return }
+            // It belongs to the service.
+            showService()
             switch (found.type, found.target.id) {
             case (.reading, let id?):
                 guard let kind = ResourceKind(rawValue: found.target.kind) else { throw ReadingProblem.unreadable }

@@ -238,17 +238,24 @@ public struct InboxFolder: Sendable {
 
     @discardableResult public func add(title: String, address: String? = nil, text: String = "", remark: String = "",
                                        files: [(name: String, data: Data)] = []) -> Bool {
-        guard let folder else { return false }
+        store(title: title, address: address, text: text, remark: remark, files: files) != nil
+    }
+
+    /// The same, and names the new item.
+    public func store(title: String, address: String? = nil, text: String = "", remark: String = "", files: [(name: String, data: Data)] = []) -> UUID? {
+        guard let folder else { return nil }
         do {
-            _ = try folder.add(title: title, address: address, text: text, remark: remark, files: files)
+            let item = try folder.add(title: title, address: address, text: text, remark: remark, files: files)
             problem = nil
             reload()
-            return true
+            return item.id
         } catch {
             problem = Self.message(error)
-            return false
+            return nil
         }
     }
+
+    func report(_ problem: String) { self.problem = problem }
 
     /// Changes what is not on its way yet.
     @discardableResult public func edit(_ id: UUID, _ change: (inout InboxItem) -> Void) -> Bool {

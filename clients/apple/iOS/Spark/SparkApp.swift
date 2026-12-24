@@ -4,7 +4,8 @@ import SwiftUI
 
 @main struct SparkApp: App {
     @State private var session = MobileSession(store: KeychainStore(service: "com.minxu.spark2.beta.device"),
-                                              notes: .applicationSupportDirectory.appending(path: "Reading"))
+                                              notes: .applicationSupportDirectory.appending(path: "Reading"),
+                                              library: LocalLibrary(.applicationSupportDirectory.appending(path: "Local")))
     @State private var place = Place()
     @State private var inbox = Inbox(folder: (Bundle.main.object(forInfoDictionaryKey: "SparkAppGroup") as? String).flatMap(InboxFolder.shared(group:)))
     @Environment(\.scenePhase) private var phase
@@ -26,8 +27,12 @@ import SwiftUI
                     case .active:
                         session.connection?.store.refresh()
                         session.connection?.drafts.load()
+                        session.local?.store.refresh()
+                        session.local?.drafts.load()
                         inbox.reload()
                         Task { await session.connection?.sync.resume() }
+                        // Pages that waited for a network.
+                        Task { await session.local?.clipper?.run() }
                     case .background: leave()
                     default: session.saveNotes()
                     }

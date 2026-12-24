@@ -101,14 +101,17 @@ struct ReaderView: View {
             .confirmationDialog("移到废纸篓？", isPresented: $archiving, titleVisibility: .visible) {
                 Button("移到废纸篓", role: .destructive, action: archive)
             } message: {
-                Text(page.isShared ? "所有设备上都不再显示，共享也会停止。以后恢复，要在 Mac 或网页版重新共享。" : "所有设备上都不再显示。可以在书架底部的废纸篓里恢复。")
+                Text(page.clipper != nil ? "可以在书架底部的废纸篓里恢复。" : page.isShared ? "所有设备上都不再显示，共享也会停止。以后恢复，要在 Mac 或网页版重新共享。" : "所有设备上都不再显示。可以在书架底部的废纸篓里恢复。")
                     + Text(page.hasDraft ? "没保存的修改会留在「我的」里。" : "")
             }
             .sheet(item: $marking.footnote) { footnote in
                 FootnoteView(label: footnote.id, text: page.footnote(footnote.id))
             }
             .fullScreenCover(item: $marking.file) { FileCover(page: page, name: $0.name) }
-            .task { await page.open() }
+            .task {
+                await page.open()
+                await page.clipper?.look(page.item.id)
+            }
             .handsOver(page.document == nil ? nil : page.item.kind.rawValue + page.item.id) { [page] in await page.handOver() }
             .task {
                 FontShelf.shared.prepare(appearance.style.body)
@@ -353,6 +356,13 @@ struct ReaderView: View {
             if let archiveProblem { Note(text: archiveProblem) }
             if page.lostQuote { Note(text: "原文已经改动，没有找到引用的那一段。") }
             if let problem = page.problem { Note(text: problem, action: ("重试", { Task { await page.open() } })) }
+            if let clipper = page.clipper, let state = clipper.states[page.item.id] {
+                switch state {
+                case .reading: HStack(spacing: 10) { ProgressView(); Text("正在读取网页正文…") }.font(.callout).foregroundStyle(Color.tone(.muted))
+                case .waiting: Note(text: "连上网络后会读取网页正文。", action: ("现在读取", { Task { await clipper.run() } }))
+                case .failed(let reason): Note(text: reason, action: ("重新读取", { Task { await clipper.retry(page.item.id) } }))
+                }
+            }
             if let problem = page.notesProblem { Note(text: problem) }
         }
         .foregroundStyle(Color.tone(.ink))
