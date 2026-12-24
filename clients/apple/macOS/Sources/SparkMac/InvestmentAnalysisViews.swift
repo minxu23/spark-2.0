@@ -151,7 +151,7 @@ struct InvestmentPreviews: View {
                         ForEach(Array(zip(rows, items).enumerated()), id: \.offset) { _, pair in
                             let (row, item) = pair, metric = project.record("metric", row.metric)
                             GridRow {
-                                Text(metric?.text("name") ?? "指标").frame(width: 110, alignment: .leading)
+                                Text(project.metricName(row.metric)).frame(width: 110, alignment: .leading)
                                 cell(row.yearAgo, metric)
                                 cell(row.previous, metric)
                                 VStack(alignment: .leading, spacing: 2) {
@@ -181,7 +181,7 @@ struct InvestmentPreviews: View {
         }
     }
 
-    private func name(_ item: InvestmentValue) -> String { context.project.record("metric", item.text("metric"))?.text("name") ?? "指标" }
+    private func name(_ item: InvestmentValue) -> String { context.project.metricName(item.text("metric")) }
 
     private func note(_ text: String, strong: Bool = false) -> some View { Text(text).font(.caption).foregroundStyle(strong ? Theme.gold : Theme.muted) }
 
@@ -235,7 +235,7 @@ struct InvestmentPreviewForm: View {
                         HStack {
                             Picker("指标", selection: text($row, "metric")) {
                                 Text("请选择指标").tag("")
-                                ForEach(entry.project.current("metric")) { Text($0.text("name")).tag($0.id) }
+                                ForEach(entry.project.current("metric")) { Text(entry.project.label($0)).tag($0.id) }
                             }.secondaryPicker().labelsHidden()
                             Spacer()
                             if rows.count > 1 { Button("去掉") { rows.removeAll { $0.id == row.id } }.buttonStyle(.link).foregroundStyle(Theme.accent) }
@@ -325,7 +325,7 @@ struct InvestmentPlan: View {
                 let metric = project.metric(of: row), variance = project.record("variance", row.variance)
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .firstTextBaseline, spacing: 14) {
-                        Text(metric?.text("name") ?? "指标").frame(width: 120, alignment: .leading)
+                        Text(metric.map(project.label) ?? "指标").frame(width: 120, alignment: .leading)
                         Text(InvestmentLabel.period(row.period)).frame(width: 130, alignment: .leading)
                         Text((row.approved ? "批准时 " : "计划 ") + InvestmentLabel.known(row.plan, metric)).frame(width: 150, alignment: .leading)
                         Text("实际 " + InvestmentLabel.known(row.actual, metric)).fontWeight(.medium).frame(width: 150, alignment: .leading)

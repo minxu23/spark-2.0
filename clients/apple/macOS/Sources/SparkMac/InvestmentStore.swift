@@ -36,6 +36,8 @@ final class InvestmentStore {
         var excerpts: Bool { remote.map { $0.link.info.investment?.excerpts == true } ?? true }
         /// Older services refuse the kind of a material.
         var sorts: Bool { remote.map { $0.link.info.investment?.categories == true } ?? true }
+        /// They also refuse outlooks, kinds of informants and the subject of a metric.
+        var outlook: Bool { remote.map { $0.link.info.investment?.outlook == true } ?? true }
         /// The same for reviews, committee memos and limits on who sees a material.
         var reviews: Bool { remote.map { $0.link.info.investment?.review == true } ?? true }
         /// The part this person has in a round. Reading rights are enough to write an opinion.
@@ -768,18 +770,18 @@ extension InvestmentProject {
         switch record.type {
         case "thesis": return record.text("statement")
         case "condition": return record.text("text")
-        case "metric", "option": return record.text("name")
+        case "metric": return record.text("name") + (record.data?["subject"]?.string.map { "（" + subjectName($0) + "）" } ?? "")
+        case "option": return record.text("name")
         case "observation":
-            let name = self.record("metric", record.text("metric"))?.text("name") ?? "指标"
-            return name + "　" + InvestmentLabel.period(record.data?["period"])
+            return metricName(record.text("metric")) + "　" + InvestmentLabel.period(record.data?["period"])
         case "evidence": return materials[record.text("material")]?.title ?? "证据"
         case "task": return record.text("question")
-        case "event", "report": return record.text("title")
+        case "event", "report", "outlook": return record.text("title")
         case "decision": return record.text("reason")
         case "preview": return record.text("title")
         case "promise": return record.text("topic") + "：" + record.text("statement")
         case "variance":
-            return (self.record("metric", record.text("metric"))?.text("name") ?? "指标") + "　" + InvestmentLabel.period(record.data?["period"]) + "的偏差"
+            return metricName(record.text("metric")) + "　" + InvestmentLabel.period(record.data?["period"]) + "的偏差"
         case "calculation": return record.text("name")
         case "investigation": return record.text("question")
         case "finding": return isShown(record) ? record.text("text") : gone
@@ -802,7 +804,7 @@ extension InvestmentProject {
         case "promise": return "管理层承诺：" + (proposal?.text("topic") ?? "") + "，" + (proposal?.text("statement") ?? "")
         case "observation":
             let metric = self.record("metric", proposal?.text("metric") ?? "")
-            return "数值：" + (metric?.text("name") ?? "指标") + "　" + InvestmentLabel.period(proposal?["period"]) + "　"
+            return "数值：" + metricName(proposal?.text("metric") ?? "") + "　" + InvestmentLabel.period(proposal?["period"]) + "　"
                 + (value ?? InvestmentLabel.amount(proposal?.text("value") ?? "", metric))
         default:
             let thesis = self.record("thesis", record.data?["target"]?.text("id") ?? "")?.text("statement") ?? "判断已删除"
