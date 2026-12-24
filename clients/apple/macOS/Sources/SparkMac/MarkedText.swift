@@ -177,6 +177,7 @@ private struct MarkedWords: View {
         let drawing = MarkedDrawing(source: source, role: role, quoted: quoted, face: style.body, size: min(style.size, 17), line: style.line,
                                     palette: PaletteSelection.app.value, marks: marks)
         let selected = model.selection.map { $0.section == page.section && $0.path == path } ?? false
+        let baseline: CGFloat = drawing.baseline
         SelectableWords(drawing: drawing, selected: selected, marks: page.marks, open: page.open, act: page.act) { range in
             if let range {
                 model.selection = .init(section: page.section, path: path, range: range)
@@ -186,7 +187,7 @@ private struct MarkedWords: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // The text view does not tell SwiftUI, and the sign of a list would stand a line too high.
-        .alignmentGuide(.firstTextBaseline) { _ in drawing.baseline }
+        .alignmentGuide(.firstTextBaseline) { _ in baseline }
     }
 }
 
