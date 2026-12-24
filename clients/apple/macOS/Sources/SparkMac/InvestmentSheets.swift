@@ -389,7 +389,7 @@ private struct InvestmentSnapshotSheet: View {
     let decision: InvestmentRecord
     var body: some View {
         let project = entry.project
-        let records = project.snapshotRecords(of: decision)
+        let records = project.snapshotRecords(of: decision), then = project.frozen(decision)
         let later = project.current("decision").filter { $0.text("about") == decision.id }
         let materials = decision.data?["snapshot"]?["materials"]?.array ?? []
         InvestmentFrame("决策复盘", width: 760) {
@@ -400,11 +400,13 @@ private struct InvestmentSnapshotSheet: View {
                         change(item, project)
                     }
                     ForEach(records.filter { $0.type == "observation" }) { item in
-                        Text(project.label(item) + "　" + (project.isLocked(item) ? project.withheld(item) : InvestmentLabel.figure(item, metric: project.record("metric", item.text("metric")))))
+                        let metric = then("metric", item.text("metric")) ?? project.record("metric", item.text("metric"))
+                        Text((metric.map(project.label) ?? "指标") + "　" + InvestmentLabel.period(item.data?["period"]) + "　"
+                             + (project.isLocked(item) ? project.withheld(item) : InvestmentLabel.figure(item, metric: metric)))
                         change(item, project)
                     }
                     ForEach(records.filter { $0.type == "outlook" }) { item in
-                        Text(project.outlookLines(item, find: project.frozen(decision)).joined(separator: "；")).textSelection(.enabled)
+                        Text(project.outlookLines(item, find: then).joined(separator: "；")).textSelection(.enabled)
                         change(item, project)
                     }
                     if records.isEmpty { Text("当时没有其他记录").foregroundStyle(Theme.muted) }

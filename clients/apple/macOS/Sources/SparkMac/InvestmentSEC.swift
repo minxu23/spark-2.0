@@ -303,7 +303,7 @@ struct InvestmentImportSheet: View {
                     if !own.isEmpty {
                         Picker("放入", selection: Binding(get: { target(item, entry) }, set: { targets[item.id] = $0 })) {
                             Text("单独的指标").tag("")
-                            ForEach(own) { Text($0.text("name")).tag($0.id) }
+                            ForEach(own) { Text(entry.project.label($0)).tag($0.id) }
                         }.secondaryPicker().fixedSize()
                     }
                     ForEach(series.figures.prefix(periods), id: \.accessionAndEnd) { figure in

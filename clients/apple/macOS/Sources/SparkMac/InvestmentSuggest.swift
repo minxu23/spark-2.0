@@ -212,10 +212,11 @@ extension InvestmentStore {
         guard let project = entry(id)?.project, !chosen.isEmpty, refused(project, chosen, by: target).isEmpty else { return nil }
         let texts = chosen.compactMap { key in project.materials[key].flatMap { item in text(id, item).map { (item, $0) } } }
         guard texts.count == chosen.count else { return nil }
+        let metrics = Array(project.current("metric").suffix(30))
         return .init(project: id, target: target, excerpts: InvestmentSuggest.excerpts(texts),
                      theses: Array(project.current("thesis").filter { !["refuted", "retired"].contains($0.text("status")) }.suffix(15)),
-                     metrics: Array(project.current("metric").suffix(30)),
-                     owners: Dictionary(uniqueKeysWithValues: project.current("metric").suffix(30).compactMap { item in item.data?["subject"]?.string.map { (item.id, project.subjectName($0)) } }),
+                     metrics: metrics,
+                     owners: Dictionary(uniqueKeysWithValues: metrics.compactMap { item in item.data?["subject"]?.string.map { (item.id, project.subjectName($0)) } }),
                      promises: entry(id)?.analysis != false)
     }
 
