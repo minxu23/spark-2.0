@@ -132,6 +132,23 @@ class Podcasts(Server):
         self.assertEqual((material["episode"], material["page"]), (item["id"], "https://show.example/spoken"))
         self.assertEqual(self.call(self.alice, "jobs")["items"][0]["title"], "spoken")
 
+    def test_a_task_without_a_plan_has_its_title(self):
+        chosen = self.items()["spoken"]["id"]
+        job = self.call(self.alice, "submit", video="", episode=chosen, allowAudio=True, request="direct")
+        self.assertEqual(job["title"], "spoken")
+        link = self.call(self.alice, "submit", video="abcdefghijk", allowAudio=True, request="link")["id"]
+        self.assertNotIn("title", self.call(self.alice, "status", id=link))
+        self.work(Worker(collect=dict(collected(), title="Blue ship"), transcribe=dict(collected("local_asr"), title="", asrVerified="1")))
+        self.assertEqual([self.call(self.alice, "status", id=key)["title"] for key in (job["id"], link)], ["spoken", "Blue ship"])
+
+    def test_a_pasted_link_gives_way_to_the_title(self):
+        inbox = self.call(self.alice, "subscription_clip", urls=["https://www.youtube.com/watch?v=abcdefghijk"])
+        name = next(item["title"] for item in inbox["items"] if item["video"])
+        self.assertTrue(name.startswith("https://"))
+        _, done, _ = self.start([name], True, podcasts=True)
+        self.work(Worker(collect=dict(collected(), title="Blue ship")))
+        self.assertEqual(self.call(self.alice, "status", id=done["jobs"][0]["id"])["title"], "Blue ship")
+
     def add_relay(self):
         return self.call(self.alice, "relay_add", label="Mac")["key"]
 

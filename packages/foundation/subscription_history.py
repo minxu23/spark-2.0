@@ -139,6 +139,13 @@ def media(c, owner, key):
                 duration=max(row["duration"] for row in rows), page=next((row["page"] for row in rows if row["page"]), ""))
 
 
+def title_of(c, owner, key):
+    """The title in the member's own sources. Another member's feed may name the same address differently."""
+    row = c.execute(f"SELECT i.title FROM {_MEDIA} JOIN feed_items i ON i.source=a.source AND i.id=a.id WHERE a.id=? ORDER BY a.source",
+                    (owner, owner, key)).fetchone()
+    return row["title"] if row else ""
+
+
 def is_episode(item, changes):
     """Whether this entry becomes a task. A podcast without permission to listen gives the text of its page instead."""
     return bool(item["video"] or changes.get("podcasts") and (item.get("captions") or item.get("audio") and changes["allowAudio"]))

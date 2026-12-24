@@ -224,7 +224,7 @@ def _publish(space, c, owner, now, key, changes, chosen, articles):
             require(space.enabled, 503, "worker_disabled")
             result = space.job(c, "submit", owner, dict(history.request(item), request=request,
                                                        allowAudio=changes["allowAudio"], model=changes.get("model")), now)
-            c.execute("INSERT INTO job_titles(job,title) VALUES(?,?)", (result["id"], item["title"]))
+            c.execute("INSERT OR REPLACE INTO job_titles(job,title) VALUES(?,?)", (result["id"], item["title"]))
             label_feed(c, "job", result["id"], item["source"])
             jobs.append(dict(id=result["id"],state=result["state"]))
             continue

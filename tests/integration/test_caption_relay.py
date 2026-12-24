@@ -46,7 +46,7 @@ class Relay(test_cloud_episodes.Server):
         self.work(worker)
         self.assertEqual((worker.seen, self.status(key)["execution"]["waitReason"]), ([], "relay"))
         task = self.call(relay, "relay_claim")
-        self.assertEqual((task["video"], task["want"], set(task)), ("abcdefghijk", "captions", {"id", "video", "want"}))
+        self.assertEqual((task["video"], task["want"], set(task)), ("abcdefghijk", "captions", {"id", "video", "want", "titles"}))
         self.assertEqual(self.call(relay, "relay_claim"), {})
         self.bring(relay, task["id"])
         self.work(worker)
@@ -129,13 +129,14 @@ class Relay(test_cloud_episodes.Server):
         self.refused("access_denied", relay, "relay_claim")
 
     def test_a_verified_transcript_is_reused_before_a_relay_is_asked(self):
-        worker = Worker(collect=dict(error="no_captions"), transcribe=dict(collected("local_asr", raw=WORDS.encode(), form="txt"), asrVerified="1"))
+        worker = Worker(collect=dict(error="no_captions"), transcribe=dict(collected("local_asr", raw=WORDS.encode(), form="txt"), asrVerified="1", title="Blue ship"))
         self.submit(self.alice)
         self.work(worker)
         self.call(self.add(), "relay_claim")
         key = self.submit(self.alice, request="2")
         self.work(worker)
         self.assertEqual((self.status(key)["state"], len(worker.seen)), ("done", 2))
+        self.assertEqual(self.status(key)["title"], "Blue ship")
 
     def test_a_private_video_fails_at_once(self):
         self.add()
@@ -216,7 +217,7 @@ from pathlib import Path
 a = sys.argv
 if "-U" in a: sys.exit()
 if "--dump-single-json" in a:
-    print(json.dumps(dict(subtitles=dict(en=[dict(ext="vtt")]), automatic_captions={{}}, language="en", duration=9)))
+    print(json.dumps(dict(subtitles=dict(en=[dict(ext="vtt")]), automatic_captions={{}}, language="en", duration=9, title="Blue\\nship")))
 else: Path(a[a.index("-o") + 1].replace("%(ext)s", "en.vtt")).write_bytes({CAPTION!r})
 """)
         os.chmod(home / "bin/yt-dlp", 0o755)
@@ -242,6 +243,7 @@ else: Path(a[a.index("-o") + 1].replace("%(ext)s", "en.vtt")).write_bytes({CAPTI
                     process.terminate()
                     said = process.stdout.read()
                 self.assertEqual(self.status(job)["state"], "done")
+                self.assertEqual(self.status(job)["title"], "Blue ship")
                 self.assertIn("已推送 abcdefghijk", said)
                 self.assertNotIn(key, said)
                 self.call(OWNER, "relay_remove", id=self.call(OWNER, "relays")["items"][0]["id"])
