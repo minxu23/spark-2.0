@@ -326,14 +326,14 @@ public enum ArticleText {
         let clean = SparkText.nfc(String(String.UnicodeScalarView(source.unicodeScalars.filter { !(0xE000...0xE007).contains($0.value) })))
         var formulas = [(tex: String, display: Bool)]()
         let prepared = outsideCode(clean) { text in
-            takeFormulas(text, &formulas).replacing(/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/) { "［图片：\($0.1)］" }
-                .replacing(/\[\[([^\]|]+)\|([^\]]+)\]\]/) { String($0.2) }
-                .replacing(/\[\[([^\]]+)\]\]/) { String($0.1) }
+            takeFormulas(text, &formulas).replacing(/!\[\[([^\[\]|\n]{1,400})(?:\|[^\[\]\n]{0,400})?\]\]/) { "［图片：\($0.1)］" }
+                .replacing(/\[\[([^\[\]|\n]{1,400})\|([^\[\]\n]{1,400})\]\]/) { String($0.2) }
+                .replacing(/\[\[([^\[\]\n]{1,400})\]\]/) { String($0.1) }
                 .replacing(/<br\s*\/?>/) { _ in "\n" }
                 // CommonMark refuses emphasis next to Chinese quotation marks, so bold is applied here.
-                .replacing(/\*\*(\S|\S.*?\S)\*\*/) { "\u{E000}\($0.1)\u{E001}" }
-                .replacing(/==(\S|\S.*?\S)==/) { "\u{E002}\($0.1)\u{E003}" }
-                .replacing(/\[\^([^\]\s]+)\]/) { "\u{E006}\($0.1)\u{E007}" }
+                .replacing(/\*\*(\S|\S.{0,1500}?\S)\*\*/) { "\u{E000}\($0.1)\u{E001}" }
+                .replacing(/==(\S|\S.{0,1500}?\S)==/) { "\u{E002}\($0.1)\u{E003}" }
+                .replacing(/\[\^([^\]\s]{1,100})\]/) { "\u{E006}\($0.1)\u{E007}" }
         }
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                               failurePolicy: .returnPartiallyParsedIfPossible)

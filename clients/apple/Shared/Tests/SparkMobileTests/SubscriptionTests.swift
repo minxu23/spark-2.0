@@ -77,6 +77,49 @@ import Testing
         #expect(item.category == "信息" && item.source == "海边 & 书房" && item.summary?.hasPrefix("这是正文里的一句话。") == true)
     }
 
+    @Test func addressesAtHomeAreNotAsked() async throws {
+        for address in ["http://192.168.1.1/a", "https://localhost./a", "https://2130706433/a", "https://0x7f.1/a", "https://100.64.1.1/a", "https://router/a", "https://nas.lan/a", "https://[::1]/a", "https://10.0.0.1/a", "file:///etc/hosts"] {
+            #expect(FeedSource.encrypted(URL(string: address)!) == nil, "\(address)")
+        }
+        #expect(FeedSource.encrypted(URL(string: "http://example.com/a")!)?.absoluteString == "https://example.com/a")
+        #expect(FeedSource.encrypted(URL(string: "https://8.8.8.8/a")!) != nil && FeedSource.encrypted(URL(string: "https://100.200.1.1/a")!) != nil)
+        await #expect(throws: URLError.self) { _ = try await FeedSource.network(URLRequest(url: URL(string: "http://192.168.1.1/words.vtt")!)) }
+    }
+
+    @Test func entitiesInAnyEncodingAreRefused() {
+        let text = #"<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE rss [<!ENTITY a "aaaaaaaa"><!ENTITY b "&a;&a;&a;">]><rss><channel><title>x</title><item><title>&b;</title><link>https://example.com/1</link></item></channel></rss>"#
+        #expect(FeedReader.read(text.data(using: .utf16)!, from: URL(string: "https://example.com/feed")!) == nil)
+    }
+
+    /// The list without dates reaches further back than the feed, and automatic work must not pay for old videos.
+    @Test func theListOfAChannelBringsOnlyWhatIsNewer() async throws {
+        let session = session()
+        session.showLibrary()
+        let feeds = try #require(session.subscriptions)
+        let feed = "https://www.youtube.com/feeds/videos.xml?channel_id=UC" + String(repeating: "a", count: 22)
+        func atom(_ ids: [String]) -> String {
+            "<feed xmlns:yt=\"y\"><title>频道</title>" + ids.map { "<entry><id>yt:video:\($0)</id><yt:videoId>\($0)</yt:videoId><title>\($0)</title><link href=\"https://www.youtube.com/watch?v=\($0)\"/><published>2026-12-01T08:00:00+00:00</published></entry>" }.joined() + "</feed>"
+        }
+        web[feed] = .success(atom(["b", "a"]))
+        let offer = try await feeds.look(feed)
+        #expect(await feeds.add(offer, title: "频道", kind: "播客", group: "", start: 1))
+        web[feed] = .failure(FeedSource.Refused(status: 500))
+        web["https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"] = .success("{\"contents\":[" + ["new", "b", "old1", "old2"].map {
+            "{\"lockupViewModel\":{\"contentType\":\"LOCKUP_CONTENT_TYPE_VIDEO\",\"contentId\":\"\($0)\",\"metadata\":{\"lockupMetadataViewModel\":{\"title\":{\"content\":\"\($0)\"}}}}}"
+        }.joined(separator: ",") + "]}")
+        await feeds.check()
+        #expect(Set(try await titles(session)) == ["b", "new"])
+    }
+
+    @Test func aHugeOldListIsReadQuickly() async throws {
+        let session = session(), feeds = try await subscribed(session)
+        let items = (0..<20_000).map { "<item><title>o\($0)</title><link>https://example.com/o\($0)</link><guid>o\($0)</guid><pubDate>01 Jan 2020 08:00:00 +0000</pubDate></item>" }.joined()
+        web["https://example.com/feed"] = .success("<rss><channel><title>t</title>" + items + "</channel></rss>")
+        let took = await ContinuousClock().measure { await feeds.check() }
+        #expect(took < .seconds(30), "\(took)")
+        #expect(try await titles(session) == ["c", "b"])
+    }
+
     @Test func aDeletedArticleAndAnOldOneDoNotComeBack() async throws {
         let session = session(), feeds = try await subscribed(session), library = try #require(session.local)
         #expect(try await titles(session).count == 2)

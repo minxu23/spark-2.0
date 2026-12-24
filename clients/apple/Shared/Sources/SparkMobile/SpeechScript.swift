@@ -10,7 +10,9 @@ enum SpeechScript {
 
     struct Failure: LocalizedError {
         let errorDescription: String?
-        init(_ message: String) { errorDescription = message }
+        /// 得到没用的答复的那几个问题
+        var prompts = [String]()
+        init(_ message: String, prompts: [String] = []) { (errorDescription, self.prompts) = (message, prompts) }
     }
 
     typealias Ask = @Sendable (_ prompt: String, _ maxTokens: Int, _ timeout: TimeInterval) async throws -> String
@@ -228,7 +230,7 @@ enum SpeechScript {
             var out = tidied
             if checkLanguage, lostLanguage(chunk, out) {
                 out = trim(try await ask(prompt + "\n" + keepLanguageReminder, maxTokens, timeout))
-                if lostLanguage(chunk, out) { throw Failure("整理出来的原文语言不对（重试了一次还是被翻译成了中文）") }
+                if lostLanguage(chunk, out) { throw Failure("整理出来的原文语言不对（重试了一次还是被翻译成了中文）", prompts: [prompt, prompt + "\n" + keepLanguageReminder]) }
             }
             let source = cjkCount(chunk)
             if minRatio > 0, source > 0, Double(cjkCount(out)) < Double(source) * minRatio {
@@ -326,10 +328,14 @@ enum SpeechScript {
             if let error { lastError = error }
         }
         if let lastError, result.isEmpty { throw lastError }    // 第一轮一批都没成，多半是额度、密钥的问题
+        // 额度用完、密钥失效时，拆得再小也不会成，只会一遍遍地问
+        if (lastError as? ModelClient.Failure)?.isRefusal == true { return result }
         for maxChars in retryBatches {
             let missing = items.filter { result[$0.0] == nil }
             if missing.isEmpty { break }
-            for (part, _) in try await mapParallel(batches(missing, maxChars: maxChars), run) { result.merge(part) { $1 } }
+            let round = try await mapParallel(batches(missing, maxChars: maxChars), run)
+            for (part, _) in round { result.merge(part) { $1 } }
+            if round.contains(where: { ($0.1 as? ModelClient.Failure)?.isRefusal == true }) || round.allSatisfy({ $0.1 != nil }) { break }
         }
         return result
     }

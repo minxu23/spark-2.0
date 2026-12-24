@@ -55,8 +55,14 @@ public struct KeychainKeys: KeyStore {
     /// Whether new episodes of the subscriptions are worked on without being asked for.
     public var isAutomatic: Bool {
         get { saved.isAutomatic }
-        set { saved.isAutomatic = newValue; write() }
+        set {
+            saved.isAutomatic = newValue
+            write()
+            if !newValue { automaticEnded?() }
+        }
     }
+    /// What waits only because of that choice is not wanted any more.
+    @ObservationIgnored var automaticEnded: (() -> Void)?
     public private(set) var problem: String?
 
     private var saved = Saved()
@@ -156,6 +162,8 @@ public struct KeychainKeys: KeyStore {
     public func removeKey(_ provider: ModelChoice.Provider) {
         if !keys.set("", for: provider.rawValue) { problem = "密钥没有删掉，请再试一次。" }
         refresh()
+        // Another key later is no permission to spend again without being asked.
+        if provider == saved.provider, choice == nil, isAutomatic { isAutomatic = false }
     }
 
     /// One short question to the model, with what is entered and without saving it.

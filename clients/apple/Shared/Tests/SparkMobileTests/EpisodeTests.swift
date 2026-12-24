@@ -315,6 +315,157 @@ import Testing
         #expect(Date.now.timeIntervalSince(start) < 10)
     }
 
+    // MARK: What must not be paid for
+
+    private func podcast(_ session: MobileSession, words: String) async throws -> String {
+        world.page("https://example.com/words.vtt", words)
+        let item = FeedItem(title: "一期播客", link: "https://example.com/1", text: "简介。", key: "one", audio: "https://example.com/1.mp3", transcript: "https://example.com/words.vtt")
+        return try #require(try await session.library!.take(item, of: Feed(title: "播客", kind: "播客", address: "https://example.com/feed", start: 1), at: .now))
+    }
+
+    @Test func aHugeFileCostsOneQuestion() async throws {
+        world.answers(Self.good)
+        let session = session(), episodes = try #require(session.episodes)
+        try choose(session)
+        let id = try await podcast(session, words: String(repeating: "这是很长的一句话，没有人会读完它。\n\n", count: 40_000))
+        episodes.start(id, title: "一期播客")
+        await episodes.finished()
+        #expect(episodes.job(id)?.words == "文字太长，只写了小结" && world.asked.count == 1, "\(world.asked.count)")
+    }
+
+    @Test func thousandsOfTinyTurnsAreNotAskedAbout() async throws {
+        world.answers(Self.good)
+        let session = session(), episodes = try #require(session.episodes)
+        try choose(session)
+        let id = try await podcast(session, words: "WEBVTT\n\n" + (0..<4500).map { "00:\(String(format: "%02d", $0 / 60 % 60)):\(String(format: "%02d", $0 % 60)).000 --> 00:59:59.000\n>> 好的\($0)\n\n" }.joined())
+        episodes.start(id, title: "一期播客")
+        await episodes.finished()
+        #expect(world.asked.filter { $0.contains("你是转写编辑") }.isEmpty && episodes.job(id)?.state == .done)
+    }
+
+    @Test func aTextWithoutParagraphsIsCutAtSentences() {
+        let words = Transcript(parts: [.init(at: 5, text: String(repeating: "一句话。", count: 10_000), speaker: "甲"), .init(at: 9, text: "短。")], language: "zh", origin: .published)
+        let pieces = words.inPieces()
+        #expect(pieces.parts.count > 10 && pieces.parts.allSatisfy { $0.text.count <= 3000 && $0.text.hasSuffix("。") })
+        #expect(pieces.parts.map(\.text).joined() == words.parts.map(\.text).joined() && pieces.parts.dropLast().allSatisfy { $0.speaker == "甲" && $0.at == 5 })
+        #expect(Transcript(parts: [.init(at: 0, text: String(repeating: "字", count: 20_000))], language: "zh", origin: .heard).inPieces().parts.count == 7)
+    }
+
+    @Test func switchingAutomaticWorkOffStopsWhatWaits() async throws {
+        offerCaptions()
+        world.answers(Self.good)
+        let session = session(), episodes = try #require(session.episodes)
+        try choose(session)
+        episodes.assistant.isAutomatic = true
+        let mine = try await collected(session), other = try await podcast(session, words: String(repeating: Self.spoken, count: 3))
+        episodes.arrived(other, title: "一期播客")
+        episodes.arrived(mine, title: "视频")
+        // Asking for it by hand makes it the person's own.
+        episodes.start(mine, title: "视频")
+        episodes.assistant.isAutomatic = false
+        #expect(episodes.jobs.map(\.id) == [mine] && episodes.job(mine)?.isAutomatic == false)
+        await episodes.finished()
+        #expect(episodes.job(mine)?.state == .done && !world.asked.contains { $0.contains("一期播客") })
+
+        episodes.assistant.isAutomatic = true
+        episodes.assistant.removeKey(.openRouter)
+        #expect(!episodes.assistant.isAutomatic)
+    }
+
+    @Test func aConnectionThatAlwaysBreaksIsNotPaidForEveryTime() async throws {
+        offerCaptions()
+        world.answers { _ in throw URLError(.networkConnectionLost) }
+        let session = session(), episodes = try #require(session.episodes)
+        try choose(session)
+        let id = try await collected(session)
+        episodes.start(id, title: "链接")
+        for _ in 0..<10 { await episodes.finished(); episodes.resume() }
+        await episodes.finished()
+        #expect(world.asked.count == 3 && episodes.job(id)?.state == .failed, "\(world.asked.count)")
+        world.answers(Self.good)
+        episodes.retry(id)
+        await episodes.finished()
+        #expect(episodes.job(id)?.state == .done)
+    }
+
+    @Test func anAnswerThatCannotBeKeptStopsTheWork() async throws {
+        offerCaptions()
+        let session = session(), episodes = try #require(session.episodes)
+        try choose(session)
+        let id = try await collected(session), folder = root.appending(path: "Local/Documents/\(id)/Answers")
+        world.answers { prompt in
+            try? Data().write(to: folder)
+            return try Self.good(prompt)
+        }
+        episodes.start(id, title: "链接")
+        for _ in 0..<5 { await episodes.finished(); episodes.resume() }
+        #expect(world.asked.count == 1 && episodes.halt != nil && episodes.job(id)?.state == .waiting, "\(world.asked.count)")
+    }
+
+    @Test func onlyTheUselessAnswerIsAskedForAgain() async throws {
+        world.answers { prompt in
+            if prompt.contains("单集标题：") || prompt.contains("你是转写编辑") { return try Self.good(prompt) }
+            return String(repeating: "全都翻译成了中文。", count: 40)
+        }
+        let session = session(), episodes = try #require(session.episodes)
+        try choose(session)
+        let id = try await podcast(session, words: String(repeating: "We talk about how to plan a quiet day and what to leave out of it.\n\n", count: 20))
+        episodes.start(id, title: "一期播客")
+        await episodes.finished()
+        #expect(episodes.job(id)?.state == .failed)
+        let first = world.asked.count
+        for _ in 0..<2 { episodes.retry(id); await episodes.finished() }
+        let later = world.asked.dropFirst(first)
+        #expect(later.count == 4 && !later.contains { $0.contains("单集标题：") || $0.contains("你是转写编辑") }, "\(later.count)")
+    }
+
+    @Test func aRefusalEndsTheTranslation() async throws {
+        let count = Counter()
+        let paragraphs = (0..<60).map { "Paragraph \($0) " + String(repeating: "tells something about a quiet day. ", count: 20) }
+        let found = try await SpeechScript.translate(paragraphs, langName: "英文") { prompt, _, _ in
+            if await count.next() == 1 {
+                return prompt.matches(of: /(?m)^\[(\d+)\] Paragraph/).map { "[\($0.1)] " + String(repeating: "这一段说的是安静的一天。", count: 22) }.joined(separator: "\n\n")
+            }
+            throw ModelClient.Failure("额度不足", isRefusal: true)
+        }
+        let asked = await count.value
+        #expect(asked <= 8 && found.count < 60, "\(asked)")
+    }
+
+    private actor Counter { private(set) var value = 0; func next() -> Int { value += 1; return value } }
+
+    @Test func aModelThatAlwaysThinksGetsRoomAtOnce() async throws {
+        let limits = Limits()
+        let client = ModelClient(choice: ModelChoice(provider: .openRouter, model: "m"), key: "synthetic") { request in
+            let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any], limit = body["max_tokens"] as! Int
+            await limits.add(limit)
+            if body["reasoning"] != nil { return (Data("{}".utf8), 400) }
+            return (try JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": limit < 20_000 ? "length" : "stop", "message": ["content": "好"]]]]), 200)
+        }
+        #expect(try await client.complete("问", limit: 4000) == "好")
+        #expect(await limits.all == [4000, 20_000])
+    }
+
+    private actor Limits { private(set) var all = [Int](); func add(_ limit: Int) { all.append(limit) } }
+
+    @Test func aListOfAnEarlierVersionIsStillRead() async throws {
+        let folder = root.appending(path: "Local")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"{"jobs":[{"id":"a","wish":"5B1E7C0E-0F0B-4C58-9E0D-1B9A3C1D2E3F","title":"旧的","state":"failed","words":"没有做成","isAutomatic":false,"isWordless":false,"changed":800000000}]}"#.utf8).write(to: folder.appending(path: "jobs.json"))
+        let session = session()
+        session.episodes!.resume()
+        #expect(session.episodes!.jobs.map(\.title) == ["旧的"])
+    }
+
+    @Test func unclosedMarksDoNotTakeForever() {
+        let clock = ContinuousClock()
+        for piece in ["[[a", "**a ", "==a ", "[^a", "![[a"] {
+            let took = clock.measure { _ = ArticleText.plain(String(repeating: piece, count: 8000)) }
+            #expect(took < .seconds(6), "\(piece) \(took)")
+        }
+        #expect(ArticleText.plain("**粗** ==亮== [[页|名]] [[页]] ![[图.png|300]]") == "粗 亮 名 页 ［图片：图.png］")
+    }
+
     @Test func rollingCaptionsAreReadOnce() {
         let lines = Transcript.cues("WEBVTT\n\n00:01.000 --> 00:02.000\nhello there\n\n00:02.000 --> 00:03.000\nhello there\nhow <c>are</c> you\n\n00:20,000 --> 00:21,000\n&gt;&gt; fine\n")
         #expect(lines.map(\.text) == ["hello there", "how are you", "fine"] && lines.last?.isTurn == true && lines.last?.at == 20)

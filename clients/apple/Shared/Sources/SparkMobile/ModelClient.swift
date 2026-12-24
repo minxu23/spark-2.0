@@ -50,11 +50,19 @@ struct ModelClient: Sendable {
 
     struct Failure: LocalizedError, Equatable {
         let errorDescription: String?
-        init(_ reason: String) { errorDescription = reason }
+        /// The service refuses, and would refuse the next question as well.
+        let isRefusal: Bool
+        init(_ reason: String, isRefusal: Bool = false) { (errorDescription, self.isRefusal) = (reason, isRefusal) }
     }
 
     /// No network, or a locked phone. The work goes on later and is no failure.
-    struct Interrupted: Error, Equatable { let reason: String }
+    struct Interrupted: Error, Equatable {
+        let reason: String
+        /// The connection broke off after the question was sent, which may have been paid for.
+        var isBroken = false
+        /// The answer came and could not be kept.
+        var isStorage = false
+    }
 
     let choice: ModelChoice
     let key: String
@@ -80,7 +88,7 @@ struct ModelClient: Sendable {
             guard !clean.isEmpty else { throw Failure("模型没有返回正文，请重试或换一个模型。") }
             return clean
         } catch let refused as Refused {
-            throw Failure(Self.words(refused))
+            throw Failure(Self.words(refused), isRefusal: [401, 402, 403, 404, 429].contains(refused.status))
         }
     }
 
@@ -97,7 +105,8 @@ struct ModelClient: Sendable {
         do { (data, status) = try await load(request) } catch let error as URLError {
             switch error.code {
             case .cancelled: throw CancellationError()
-            case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff: throw Interrupted(reason: "没有网络，连上后接着做。")
+            case .networkConnectionLost: throw Interrupted(reason: "连接断了，稍后接着做。", isBroken: true)
+            case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff: throw Interrupted(reason: "没有网络，连上后接着做。")
             case .timedOut: throw Failure("模型没有及时回应，请重试。")
             default: throw Failure("连不上模型服务，请检查网络和接口地址。")
             }
@@ -155,7 +164,8 @@ struct ModelClient: Sendable {
         do { answer = try await ask(limit, effort) } catch let refused as Refused where effort != nil && [400, 422].contains(refused.status) {
             // This one always thinks.
             effort = nil
-            answer = try await ask(limit, nil)
+            // What it thinks counts too. A small limit would cut the answer off, and the next one is paid again.
+            answer = try await ask(max(limit, 20_000), nil)
         }
         if answer.isCut, limit < 32_000 { answer = try await ask(32_000, effort ?? (isRouter ? "low" : nil)) }
         guard !answer.isCut else { throw Failure("模型的答复超过了长度上限，没有写完。请重试或换一个模型。") }

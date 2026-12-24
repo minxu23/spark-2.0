@@ -49,6 +49,8 @@ struct FeedSource: Sendable {
         /// Where the feed lies.
         var address: URL
         var items: [FeedItem]
+        /// The videos of a channel, without dates, and reaching further back than its feed.
+        var isNewestFirst = false
         var kind: String { items.contains(where: \.isEpisode) ? "播客" : "信息" }
     }
 
@@ -57,7 +59,7 @@ struct FeedSource: Sendable {
 
     // MARK: Network
 
-    private final class Redirects: NSObject, URLSessionTaskDelegate, Sendable {
+    final class Redirects: NSObject, URLSessionTaskDelegate, Sendable {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                         completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
             var request = request
@@ -79,6 +81,10 @@ struct FeedSource: Sendable {
     }()
 
     static let network: Load = { request in
+        // Also for the addresses that a feed names inside.
+        var request = request
+        guard let address = request.url.flatMap(encrypted) else { throw URLError(.badURL) }
+        request.url = address
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         guard http.statusCode == 200 else { throw Refused(status: http.statusCode) }
@@ -93,8 +99,16 @@ struct FeedSource: Sendable {
 
     /// Spark says that it looks for nothing but the paired computer in the network at home.
     private static func isPrivate(_ host: String) -> Bool {
-        host == "localhost" || host.hasSuffix(".local") || host.hasSuffix(".localhost") || host.contains(":")
-            || host.wholeMatch(of: /(?:0|10|127|169\.254|192\.168|172\.(?:1[6-9]|2[0-9]|3[01]))\.[0-9.]+/) != nil
+        let host = host.hasSuffix(".") ? String(host.dropLast()) : host
+        // Every way to write an address of version 4, such as 2130706433 and 0x7f.1.
+        var number = in_addr()
+        if inet_aton(host, &number) != 0 {
+            let value = UInt32(bigEndian: number.s_addr), first = value >> 24, second = value >> 16 & 255
+            return [0, 10, 127].contains(first) || first >= 224 || first == 169 && second == 254 || first == 192 && second == 168
+                || first == 172 && (16...31).contains(second) || first == 100 && (64...127).contains(second)
+        }
+        // Names without a dot are known at home only.
+        return !host.contains(".") || host.contains(":") || [".local", ".localhost", ".internal", ".home.arpa", ".lan"].contains(where: host.hasSuffix)
     }
 
     /// Nearly every address that is named without encryption also has it.
@@ -167,7 +181,7 @@ struct FeedSource: Sendable {
             } catch let refused as Refused where (refused.status == 404 || refused.status >= 500) && list != nil {
                 // Some lists have no feed, as Spark 1.0 found out, and at times YouTube answers for none of them.
                 let found = try await playlist(list!)
-                return Found(title: found.title, address: url, items: found.items)
+                return Found(title: found.title, address: url, items: found.items, isNewestFirst: list!.hasPrefix("UU"))
             }
         }
         if let list = query.first(where: { $0.name == "list" })?.value, list.wholeMatch(of: /[A-Za-z0-9_-]{5,120}/) != nil {

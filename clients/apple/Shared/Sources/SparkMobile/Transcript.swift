@@ -46,6 +46,27 @@ public struct Transcript: Codable, Sendable, Equatable {
         return SpeakerLabels.Result(mode: "multi", speakers: parts.map { $0.speaker ?? SpeakerLabels.unknown })
     }
 
+    /// The same words, without a part that is longer than a few pages. Cut after a sentence where there is one.
+    func inPieces(of most: Int = 3000) -> Transcript {
+        guard parts.contains(where: { $0.text.count > 2 * most }) else { return self }
+        var result = self
+        result.parts = parts.flatMap { part -> [Part] in
+            guard part.text.count > 2 * most else { return [part] }
+            var pieces = [Part](), rest = Substring(part.text)
+            while !rest.isEmpty {
+                let limit = rest.index(rest.startIndex, offsetBy: most, limitedBy: rest.endIndex) ?? rest.endIndex
+                var end = limit
+                if limit < rest.endIndex, let stop = rest[..<limit].lastIndex(where: { "。！？.!?；;\n".contains($0) }),
+                   rest.distance(from: rest.startIndex, to: stop) > most / 2 { end = rest.index(after: stop) }
+                let text = rest[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { pieces.append(Part(at: part.at, text: text, speaker: part.speaker)) }
+                rest = rest[end...]
+            }
+            return pieces
+        }
+        return result
+    }
+
     // MARK: Reading captions
 
     struct Line {
@@ -172,8 +193,10 @@ public enum Listener {
         settings.urlCache = nil
         settings.timeoutIntervalForRequest = 60
         settings.timeoutIntervalForResource = 3600
-        let session = URLSession(configuration: settings)
+        let session = URLSession(configuration: settings, delegate: FeedSource.Redirects(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
+        // A feed must not send Spark into the network at home.
+        guard let address = FeedSource.encrypted(address) else { throw ModelClient.Failure("音频地址不对，没有下载。") }
         var request = URLRequest(url: address)
         request.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
         let (file, response) = try await session.download(for: request)

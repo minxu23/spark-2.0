@@ -41,6 +41,7 @@ final class FeedReader: NSObject, XMLParserDelegate {
     private var level: Int?
     private var fields = [String: String]()
     private var buffer = ""
+    private var hasEntities = false
 
     private init(source: URL) { self.source = source }
 
@@ -52,7 +53,7 @@ final class FeedReader: NSObject, XMLParserDelegate {
         parser.shouldResolveExternalEntities = false
         parser.delegate = reader
         let isComplete = parser.parse()
-        guard reader.isFeed, isComplete || !reader.items.isEmpty else { return nil }
+        guard reader.isFeed, !reader.hasEntities, isComplete || !reader.items.isEmpty else { return nil }
         let links = Dictionary(reader.items.map { ($0.link, 1) }, uniquingKeysWith: +)
         return (reader.title, reader.items.map { item in
             var item = item
@@ -61,6 +62,9 @@ final class FeedReader: NSObject, XMLParserDelegate {
             return item
         })
     }
+
+    /// Also in an encoding that the search above does not see.
+    func parser(_ parser: XMLParser, foundInternalEntityDeclarationWithName name: String, value: String?) { hasEntities = true; parser.abortParsing() }
 
     func parser(_ parser: XMLParser, didStartElement element: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String]) {
         let name = element.lowercased()

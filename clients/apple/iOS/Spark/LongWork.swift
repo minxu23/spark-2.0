@@ -36,9 +36,20 @@ import UIKit
                 try? await Task.sleep(for: .seconds(3))
             }
         }
-        task.expirationHandler = { Task { @MainActor in episodes.pause() } }
+        task.expirationHandler = { 
+            Task { @MainActor in
+                episodes.pause()
+                await episodes.paused()
+                // Somebody may have gone on already, but not in the time that the system gave.
+                end()
+            }
+        }
         Task {
             await episodes.finished()
+            end()
+        }
+        func end() {
+            guard !clock.isCancelled else { return }
             clock.cancel()
             task.progress.completedUnitCount = 1000
             task.setTaskCompleted(success: episodes.open.isEmpty)

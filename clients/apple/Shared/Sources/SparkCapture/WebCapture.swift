@@ -117,7 +117,9 @@ public struct CaptureFailure: LocalizedError, Sendable {
             view.loadHTMLString(offline+fixture,baseURL:nil)
         } else { view.load(URLRequest(url:url,timeoutInterval:22)) }
         var last:[String] = [], stable = 0
-        for i in 0..<100 {
+        // A page whose scripts are always busy would otherwise hold up all the others for half an hour.
+        let end = ContinuousClock.now + .seconds(75)
+        for i in 0..<100 where ContinuousClock.now < end {
             try await Task.sleep(for:.milliseconds(300))
             if let failure { throw failure }
             guard finished || i > 30 else { continue }

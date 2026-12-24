@@ -457,6 +457,8 @@ public actor LocalLibrary {
         } catch { throw Problem.disk }
     }
 
+    func forget(answer question: String, for id: String) { try? FileManager.default.removeItem(at: folder(id).appending(path: "Answers").appending(path: question)) }
+
     func forgetAnswers(for id: String) { try? FileManager.default.removeItem(at: folder(id).appending(path: "Answers")) }
 
     /// Only for what already lies in the trash.

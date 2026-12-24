@@ -21,6 +21,8 @@ import SparkCore
         public internal(set) var isAutomatic = false
         /// It failed because there was nothing to read.
         public internal(set) var isWordless = false
+        /// How often the connection broke off since the model last answered. Each of these questions may have been paid for.
+        var broken: Int?
         public internal(set) var changed = Date.now
 
         public var isOpen: Bool { state == .waiting || state == .running }
@@ -72,6 +74,7 @@ import SparkCore
     init(library: LocalLibrary, assistant: Assistant, load: @escaping Subscriptions.Load, hear: @escaping Listener.Hear) {
         (self.library, self.assistant, self.load, self.hear) = (library, assistant, load, hear)
         file = library.root.appending(path: "jobs.json")
+        assistant.automaticEnded = { [weak self] in self?.dropAutomatic() }
     }
 
     public var running: Job? { jobs.first { $0.state == .running } }
@@ -90,6 +93,7 @@ import SparkCore
         } catch CocoaError.fileReadNoSuchFile {} catch { return false }
         for index in jobs.indices where jobs[index].state == .running { (jobs[index].state, jobs[index].words) = (.waiting, "上次被打断，接着做") }
         loaded = true
+        if !assistant.isAutomatic { dropAutomatic() }
         return true
     }
 
@@ -121,7 +125,14 @@ import SparkCore
 
     /// Puts an article on the list. `listens` names the language when the person wants its audio written down.
     public func start(_ id: String, title: String, listens: String? = nil) {
-        guard read(), job(id)?.isOpen != true else { return }
+        guard read() else { return }
+        if let open = job(id), open.isOpen {
+            // What Spark put on the list by itself becomes the person's own wish.
+            guard open.isAutomatic || listens != nil && open.state == .waiting else { return }
+            halt = nil
+            change(id) { ($0.isAutomatic, $0.listens) = (false, listens ?? $0.listens) }
+            return resume()
+        }
         jobs.removeAll { $0.id == id }
         jobs.append(Job(id: id, title: title, listens: listens))
         halt = nil
@@ -136,9 +147,15 @@ import SparkCore
         write()
     }
 
+    /// Nobody wants them any more. Whatever was asked for by hand stays.
+    func dropAutomatic() {
+        guard read() else { return }
+        for job in jobs where job.isAutomatic && job.isOpen { remove(job.id) }
+    }
+
     public func retry(_ id: String) {
         halt = nil
-        change(id) { ($0.state, $0.words, $0.isWordless) = (.waiting, "排队中", false) }
+        change(id) { ($0.state, $0.words, $0.isWordless, $0.isAutomatic, $0.broken) = (.waiting, "排队中", false, false, nil) }
         resume()
     }
 
@@ -179,6 +196,9 @@ import SparkCore
     /// Waits for the work that is going on, for a task of the system that keeps the app awake.
     public func finished() async { while let work { await work.value } }
 
+    /// Waits until the work that was paused has ended, whether or not somebody goes on with it afterwards.
+    public func paused() async { await work?.value }
+
     /// Leaves the rest for later.
     public func pause() {
         again = false
@@ -217,7 +237,18 @@ import SparkCore
                 // The latest twenty tell enough.
                 let old = jobs.filter { $0.state == .done }.dropLast(20).map(\.id)
                 if !old.isEmpty { jobs.removeAll { old.contains($0.id) && $0.state == .done }; write() }
-            case .failure(let error):
+            case .failure(var error):
+                if let broken = error as? ModelClient.Interrupted, broken.isStorage {
+                    // The next answer could not be kept either, and would be paid for again.
+                    change(id) { ($0.state, $0.words) = (.waiting, broken.reason) }
+                    halt = broken.reason
+                    write()
+                    return
+                }
+                if let broken = error as? ModelClient.Interrupted, broken.isBroken {
+                    change(id) { $0.broken = ($0.broken ?? 0) + 1 }
+                    if job(id)?.broken ?? 0 >= 3 { error = ModelClient.Failure("和模型服务的连接连续断了 3 次，先不再试，免得重复付费。请检查网络后重试。") }
+                }
                 if let reason = Self.interruption(error) ?? (Task.isCancelled ? "已暂停，打开 Spark 时接着做" : nil) {
                     change(id) { ($0.state, $0.words) = (.waiting, reason) }
                     return
@@ -241,8 +272,6 @@ import SparkCore
                 change(id) { ($0.state, $0.words, $0.isWordless) = (.failed, Self.message(error), error is Wordless) }
                 await look(id)
                 if error is Wordless { continue }
-                // An answer that was no use must not come again.
-                if error is SpeechScript.Failure { await library.forgetAnswers(for: id) }
                 failures += 1
                 if failures == 3, jobs.contains(where: { $0.state == .waiting }) {
                     halt = "连续 3 篇没有做成，先停下了。" + Self.message(error)
@@ -331,24 +360,33 @@ import SparkCore
 
     /// Asks the model, and takes the answer of an earlier attempt where there is one. A question that comes twice
     /// in one attempt wants another answer.
+    private nonisolated static func question(_ prompt: String, _ client: ModelClient) -> String {
+        SparkTransport.fingerprint(Data((client.choice.title + client.choice.base + "\n" + prompt).utf8))
+    }
+
     private func ask(_ id: String, _ client: ModelClient) -> SpeechScript.Ask {
         actor Asked {
             var all = Set<String>()
             func isNew(_ question: String) -> Bool { all.insert(question).inserted }
         }
         let asked = Asked(), library = library
-        return { prompt, limit, timeout in
-            let question = SparkTransport.fingerprint(Data((client.choice.title + client.choice.base + "\n" + prompt).utf8))
+        return { [weak self] prompt, limit, timeout in
+            let question = Self.question(prompt, client)
             if await asked.isNew(question), let answer = await library.answer(question, for: id) { return answer }
             let answer = try await client.complete(prompt, limit: limit, timeout: timeout)
             do { try await library.keep(answer: answer, to: question, for: id) } catch is LocalLibrary.Problem {
-                throw ModelClient.Interrupted(reason: "没有存下进度，请检查剩余空间")
+                throw ModelClient.Interrupted(reason: "没有存下进度，请检查剩余空间", isStorage: true)
             }
+            await self?.answered(id)
             return answer
         }
     }
 
+    private func answered(_ id: String) { if job(id)?.broken != nil { change(id) { $0.broken = nil } } }
+
     private func write(_ id: String, _ words: Transcript, _ material: LocalLibrary.Material, _ client: ModelClient) async throws -> String {
+        // A file without paragraphs would be one question that no answer is long enough for.
+        let words = words.inPieces()
         let ask = ask(id, client), title = Self.withoutTags(words.title.isEmpty ? material.title : material.title.hasPrefix("http") ? words.title : material.title)
         let seconds = material.seconds > 0 ? material.seconds : words.seconds
         // A short one is read as fast as its summary.
@@ -358,10 +396,12 @@ import SparkCore
             step(id, "正在写小结")
             summary = EpisodePrompt.parse(try await ask(EpisodePrompt.episode(title: title, seconds: seconds, paragraphs: words.paragraphs), 8000, 600))
         }
+        let isTooLong = Self.isTooLong(words.parts.map(\.text))
         step(id, "正在分辨发言人")
         var speakers = words.named
-        if speakers == nil, !isShort {
-            let about = words.about.isEmpty ? String(ArticleText.plain(String(material.text.prefix(20_000))).prefix(3000)) : words.about
+        // Every two hundred paragraphs are a question. A file with thousands of tiny ones is broken.
+        if speakers == nil, !isShort, !isTooLong, words.parts.count <= 4000 {
+            let about = words.about.isEmpty ? String(await Self.plain(material.text.prefix(20_000)).prefix(3000)) : words.about
             let guess = try await SpeakerLabels.label(title: title, paragraphs: words.paragraphs, description: about,
                                                       showTitle: material.isSubscribed ? material.source : words.show, hostName: "",
                                                       dialogue: material.isSubscribed, ask: ask)
@@ -369,8 +409,9 @@ import SparkCore
         }
         step(id, "正在写整理稿")
         var script: SpeechScript.Result?, failure: (any Error)?
-        let isTooLong = Self.isTooLong(words.parts.map(\.text))
         if !isTooLong { do { script = try await SpeechScript.generate(title: title, paragraphs: words.paragraphs, lang: words.language, speakers: speakers, ask: ask) } catch {
+            // An answer that was no use must not come again. The others are paid for and stay.
+            if let useless = error as? SpeechScript.Failure { for prompt in useless.prompts { await library.forget(answer: Self.question(prompt, client), for: id) } }
             // The summary is worth keeping without it, but not in the place of a whole one.
             guard Self.interruption(error) == nil, !Task.isCancelled, !(error is ModelClient.Interrupted), !isShort, material.writer == nil else { throw error }
             failure = error
@@ -394,6 +435,9 @@ import SparkCore
     /// About twelve hours of talk. A whole text costs a question for every few pages, and nobody asked what a broken file would cost.
     private static func isTooLong(_ texts: [String]) -> Bool { texts.reduce(0) { $0 + $1.count } > 600_000 }
 
+    /// Away from the screen, because a long text takes a while.
+    private nonisolated static func plain(_ text: Substring) async -> String { await Task.detached { ArticleText.plain(String(text)) }.value }
+
     private static func summary(_ summary: EpisodePrompt.Summary, video: String? = nil, by client: ModelClient, from source: String) -> String {
         var parts = ["## 小结"]
         if !summary.tldr.isEmpty { parts.append("**\(summary.tldr)**") }
@@ -411,7 +455,7 @@ import SparkCore
         let ask = ask(id, client)
         step(id, "正在写小结")
         guard material.isEpisode else {
-            let summary = EpisodePrompt.parseArticle(try await ask(EpisodePrompt.article(source: material.source, title: material.title, text: ArticleText.plain(String(material.text.prefix(2 * EpisodePrompt.most)))), 4000, 600))
+            let summary = EpisodePrompt.parseArticle(try await ask(EpisodePrompt.article(source: material.source, title: material.title, text: await Self.plain(material.text.prefix(2 * EpisodePrompt.most))), 4000, 600))
             try await put(id, Self.summary(summary, by: client, from: "原文"), tldr: summary.tldr, client)
             await library.forgetAnswers(for: id)
             return "已写好小结"
@@ -423,7 +467,8 @@ import SparkCore
         if !language.hasPrefix("zh"), material.writer == nil, !Self.isTooLong(paragraphs) {
             step(id, "正在翻译文字稿")
             // Pictures and rules look like the cues of a stage, which are not translated.
-            let texts = paragraphs.map { $0.hasPrefix("![") || $0.hasPrefix("---") || $0.hasPrefix("```") ? "[-]" : $0 }
+            // Nor is a paragraph that is longer than any answer.
+            let texts = paragraphs.map { $0.count > 12_000 || $0.hasPrefix("![") || $0.hasPrefix("---") || $0.hasPrefix("```") ? "[-]" : $0 }
             for (number, text) in try await SpeechScript.translate(texts, langName: SpeechScript.langName(language), ask: ask) where texts.indices.contains(number - 1) {
                 translations[paragraphs[number - 1]] = text
             }
