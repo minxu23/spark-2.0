@@ -421,15 +421,31 @@ import SparkCore
         }
     }
 
-    public func removeHighlight(_ id: UUID) {
+    /// Returns what was taken away, so that the person can put it back.
+    @discardableResult public func removeHighlight(_ id: UUID) -> Highlight? {
         writing[id] = nil
+        let old = record.highlights.first { $0.id == id }
         let done = store?.change(item.key) {
             guard let index = $0.highlights.firstIndex(where: { $0.id == id }) else { return }
             let old = $0.highlights.remove(at: index), notes = [old.agreed, old.sent].compactMap { $0 }
             if !notes.isEmpty { $0.removed = ($0.removed ?? [:]).merging([old.key: notes]) { $1 } }
         }
-        guard done == true else { return }
+        guard done == true else { return nil }
         spots[id] = nil
+        return old
+    }
+
+    /// The removal may have reached the service or be on its way, so this counts as a new one.
+    public func putBack(_ highlight: Highlight) {
+        var new = highlight
+        (new.agreed, new.sent) = (nil, nil)
+        store?.change(item.key) { record in
+            guard !record.highlights.contains(where: { $0.id == new.id }) else { return }
+            record.highlights.append(new)
+            record.removed?[new.key] = nil
+            if record.removed?.isEmpty == true { record.removed = nil }
+        }
+        spots.merge(Self.locate([new], in: blocks)) { $1 }
     }
 
     public func setReflection(_ text: String) { store?.change(item.key) { $0.reflection = text } }

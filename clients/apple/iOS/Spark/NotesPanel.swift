@@ -43,13 +43,13 @@ struct NotesPanel: View {
                         if let spot { page.go(to: highlight.section, block: spot.path[0]); follow() } else { marking.note = .init(id: highlight.id) }
                     }
                     .swipeActions {
-                        Button("删除", role: .destructive) { page.removeHighlight(highlight.id) }.tint(Color.tone(.warm))
+                        Button("删除", role: .destructive) { marking.remove(highlight.id, from: page) }.tint(Color.tone(.warm))
                         Button("编辑") { marking.note = .init(id: highlight.id) }.tint(Color.tone(.control))
                     }
                     .contextMenu {
                         if page.moved.contains(highlight.id) { Button("确认新位置") { page.confirmPlace(highlight.id) } }
                         Button("编辑笔记") { marking.note = .init(id: highlight.id) }
-                        Button("删除", role: .destructive) { page.removeHighlight(highlight.id) }
+                        Button("删除", role: .destructive) { marking.remove(highlight.id, from: page) }
                     }
                     if page.moved.contains(highlight.id) {
                         Button("位置对，就放在这里") { page.confirmPlace(highlight.id) }.buttonStyle(RoomyButton()).font(.callout).plainRow()
@@ -170,6 +170,7 @@ struct NotesPanel: View {
 struct NoteEditor: View {
     let page: ReaderPage
     let id: UUID
+    let marking: Marking
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @FocusState private var writing: Bool
@@ -201,7 +202,7 @@ struct NoteEditor: View {
             .navigationTitle("笔记").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("删除划线", role: .destructive) { page.removeHighlight(id); dismiss() }.foregroundStyle(Color.tone(.warm))
+                    Button("删除划线", role: .destructive) { marking.remove(id, from: page); dismiss() }.foregroundStyle(Color.tone(.warm))
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
             }

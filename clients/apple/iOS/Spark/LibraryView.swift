@@ -180,7 +180,7 @@ struct ShelfListing: View {
                 ForEach(shown, id: \.key) { item in
                     ItemRow(item: item, style: !connection.hasFilters ? .plain : list.onlyToday ? .today : .shelf,
                             selected: chosen(item))
-                        .itemRow(item.key, selected: chosen(item))
+                        .itemRow(item.key, selected: chosen(item)).modifier(ItemActions(connection: connection, item: item))
                 }
                 if list.hasMore, list.problem == nil {
                     HStack { Spacer(); ProgressView(); Spacer() }
@@ -208,6 +208,7 @@ struct ShelfListing: View {
                 Section {
                     ForEach(local, id: \.key) { item in
                         ItemRow(item: item, style: .shelf, selected: chosen(item)).itemRow(item.key, selected: chosen(item))
+                            .modifier(ItemActions(connection: connection, item: item))
                     }
                 } header: {
                     SectionTitle(connection.sync.isOn ? "刚在这台设备上加入" : "只在这台设备上")
