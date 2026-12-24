@@ -293,7 +293,7 @@ private actor ArticleService {
 
     @Test func untouchedSubscriptionsStayHere() async throws {
         let (session, sync) = try await connected(), library = try #require(session.library)
-        let feed = Feed(id: UUID(), title: "某刊", kind: "信息", address: "https://example.org/feed", added: Date(), start: 1)
+        let feed = Feed(title: "某刊", kind: "信息", address: "https://example.org/feed", start: 1)
         let item = FeedItem(title: "新文", link: "https://example.org/1", text: "正文", key: "1")
         let id = try #require(try await library.take(item, of: feed, at: Date()))
         await start(sync)
