@@ -2,12 +2,13 @@
 import json
 import re
 
+from . import nicknames
 from .public_marks import LIVE
 from .public_text import LIMIT
 from .workspace import check_revision, emit, require, string, uid
 
 OPERATIONS = {"publication_publish", "publication_history", "publication_withdraw", "publication_list",
-              "publication_prepare", "publication_hide", "publication_picture"}
+              "publication_prepare", "publication_hide", "publication_picture", "nickname_assign"}
 PAGE = 30
 # A page ends early after this many characters, so that long articles do not add up to a huge reply.
 PAGE_TEXT = 1_000_000
@@ -49,6 +50,7 @@ def initialize(c):
     c.execute("CREATE INDEX IF NOT EXISTS publication_article ON publications(item) WHERE item<>''")
     c.execute("CREATE INDEX IF NOT EXISTS publication_history ON publications(author,seq)")
     c.execute("CREATE INDEX IF NOT EXISTS publication_live ON publications(seq) WHERE withdrawn=0")
+    nicknames.initialize(c)
 
 
 def field(data, name, limit):
@@ -79,7 +81,7 @@ def prepare(c, user, data, now):
         # One paragraph for an annotation, without the inline notes that a synced copy may carry.
         material, quote, item, _ = public_marks.anchor(c, user, data["anchor"], now)
         video = material.get("video")
-        url = "https://www.youtube.com/watch?v=" + video if video else origin(material["body"][:4096].split("\n\n")[0])
+        url = "https://www.youtube.com/watch?v=" + video if video else material.get("page") or origin(material["body"][:4096].split("\n\n")[0])
         return dict(title=" ".join(material["title"].split())[:256], quote=quote, url=url, listed=bool(item))
     require(set(data) == {"id"} or set(data) == {"id", "placed"} and data["placed"] is True)
     row = own_document(c, user["id"], string(data, "id"), now)
@@ -120,7 +122,7 @@ def publish(c, user, data, now):
             and data["confirm"] is True and data["kind"] in ("annotation", "clip"))
     request = field(data, "request", 128)
     values = (data["kind"], field(data, "title", 256), field(data, "text", LIMIT if data["kind"] == "clip" else ANNOTATION),
-              field(data, "nickname", 64), "")
+              nicknames.clean(field(data, "nickname", 64)), "")
     if "url" in data:
         from .subscription_sources import address
         values = (*values[:-1], address(data))
@@ -132,9 +134,12 @@ def publish(c, user, data, now):
     previous = c.execute(f"SELECT {FIELDS},picked FROM publications WHERE author=? AND request=?",
                          (me, request)).fetchone()
     if previous:
-        require(tuple(previous[k] for k in ("kind", "title", "text", "nickname", "url")) == values
+        # Posts from before names were cleaned keep the original spelling.
+        same = {**dict(previous), "nickname": nicknames.clean(previous["nickname"])}
+        require(tuple(same[k] for k in ("kind", "title", "text", "nickname", "url")) == values
                 and previous["picked"] == picked, 409, "request_conflict")
         return view(previous, private=("picked",))
+    nicknames.claim(c, user, values[3], now)
     pictures, item, anchor = [], "", ""
     if "source" in data:
         # The confirmed preview came from this version of the author's own document.
@@ -173,7 +178,8 @@ def hide(c, data):
     return dict(id=key, hidden=data["hidden"])
 
 
-def page(c, data, author, now, hidden=0):
+def page(c, data, author, now, hidden=0, manage=False):
+    """The square, or one member's own history. Only the owner of the workspace learns who wrote a post."""
     require(set(data) <= {"before"})
     where, args = ("author=?", [author]) if author else (
         f"""withdrawn=0 AND hidden={hidden} AND author IN {LIVE}""", [now])
@@ -188,7 +194,8 @@ def page(c, data, author, now, hidden=0):
         if "before" in data:
             where += " AND seq<?"
             args.append(before)
-        rows = c.execute(f"SELECT {FIELDS} FROM publications WHERE {where} "
+        fields = FIELDS + ",author" if manage else FIELDS
+        rows = c.execute(f"SELECT {fields} FROM publications WHERE {where} "
                          "ORDER BY seq DESC LIMIT ?", (*args, PAGE + 1)).fetchall()
     if author and len(rows) <= PAGE:
         # New posts precede the historical archive. Never expose 1.0 identifiers.
@@ -212,6 +219,9 @@ def call(c, op, user, data, now):
     if op == "publication_hide":
         require(manage, 403, "owner_only")
         result = hide(c, data)
+    elif op == "nickname_assign":
+        require(manage, 403, "owner_only")
+        result = nicknames.assign(c, data, now)
     elif op == "publication_prepare":
         result = prepare(c, user, data, now)
     elif op == "publication_picture":
@@ -227,8 +237,8 @@ def call(c, op, user, data, now):
         hidden = data.get("hidden", False)
         require(type(hidden) is bool)
         require(manage or not hidden, 403, "owner_only")
-        result = page(c, {key: value for key, value in data.items() if key != "hidden"}, None, now, int(hidden))
+        result = page(c, {key: value for key, value in data.items() if key != "hidden"}, None, now, int(hidden), manage)
     # The owner can read the audit log. Reading the square or preparing a draft stays out of it.
-    if op in ("publication_publish", "publication_withdraw", "publication_hide"):
+    if op in ("publication_publish", "publication_withdraw", "publication_hide", "nickname_assign"):
         emit(c, me, op, result["id"], at=now)
     return result

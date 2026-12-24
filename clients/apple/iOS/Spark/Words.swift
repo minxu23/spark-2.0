@@ -43,9 +43,13 @@ extension EnvironmentValues {
     }
 
     var undo: Undo?
-    var note: Note?
-    var footnote: Footnote?
-    var file: File?
+    /// Why the words were not marked. Otherwise the tap would seem to do nothing.
+    var failure: String?
+    /// The sheet for the look of the text is open, and no other one could appear.
+    var isStyling = false
+    var note: Note? { didSet { if isStyling, note != nil { note = nil } } }
+    var footnote: Footnote? { didSet { if isStyling, footnote != nil { footnote = nil } } }
+    var file: File? { didSet { if isStyling, file != nil { file = nil } } }
 }
 
 /// One text of an article that can be selected, marked and tapped.
@@ -71,7 +75,7 @@ struct Words: View {
         }
         let drawing = Drawing(text: text, role: role, tone: tone, look: look, marks: marks, formulas: formulas)
         let ascender = drawing.font.ascender
-        MarkableText(drawing: drawing, mark: mark, open: open)
+        MarkableText(drawing: drawing, mark: mark, open: open, actions: actions)
             .alignmentGuide(.firstTextBaseline) { _ in ascender }
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -80,7 +84,10 @@ struct Words: View {
 
     private func mark(_ range: Range<Int>, _ note: Bool) -> Bool {
         let known = Set(page.record.highlights.map(\.id))
-        guard let id = page.highlight(range, at: path) else { return false }
+        guard let id = page.highlight(range, at: path) else {
+            marking.failure = page.notesProblem ?? "这里没有可以划线的文字，请选中几个字再试。"
+            return false
+        }
         if note { marking.note = .init(id: id) } else if !known.contains(id) { marking.undo = .init(highlight: id) }
         return true
     }
@@ -90,6 +97,15 @@ struct Words: View {
         case .mark(let id): marking.note = .init(id: id)
         case .footnote(let label): marking.footnote = .init(id: label)
         }
+    }
+
+    /// What can be done with a highlight that was tapped.
+    private func actions(_ id: UUID) -> [UIAction] {
+        guard let highlight = page.record.highlights.first(where: { $0.id == id }) else { return [] }
+        let words = page.spots[id]?.quote ?? highlight.quote
+        return [UIAction(title: highlight.note.isEmpty ? "写笔记" : "看笔记") { _ in marking.note = .init(id: id) }]
+            + (words.map { words in [UIAction(title: "复制文字") { _ in UIPasteboard.general.string = words }] } ?? [])
+            + [UIAction(title: highlight.note.isEmpty ? "删除划线" : "删除划线和笔记", attributes: .destructive) { _ in marking.remove(id, from: page) }]
     }
 }
 
@@ -136,11 +152,24 @@ struct Drawing: Equatable {
     /// The Mac counts whole lines. A system line is about 1.28 times the type size high.
     var spacing: Double { isHeading ? font.pointSize * 0.25 : max(0, font.pointSize * (look.style.line - 1.28)) }
 
+    private static func isLatin(_ text: AttributedString.CharacterView) -> Bool {
+        var latin = 0, chinese = 0
+        for character in text.prefix(600) {
+            guard let value = character.unicodeScalars.first?.value else { continue }
+            if (0x41...0x5a).contains(value) || (0x61...0x7a).contains(value) { latin += 1 } else if (0x2e80...0x9fff).contains(value) { chinese += 1 }
+        }
+        return latin >= 20 && chinese * 10 < latin
+    }
+
     func draw() -> (text: NSAttributedString, map: TextMap) {
         let result = NSMutableAttributedString(), base = font
         var map = TextMap()
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = spacing
+        // Latin letters are lower than Chinese ones and need less room between the lines.
+        let isLatin = Self.isLatin(text.characters)
+        let latin = max(0, font.pointSize * (look.style.line * 0.86 - 1.28))
+        paragraph.lineSpacing = isLatin && !isHeading ? latin : spacing
+        if isLatin, look.style.justified { paragraph.hyphenationFactor = 1 }
         paragraph.alignment = look.style.justified && !isHeading ? .justified : .natural
         paragraph.lineBreakStrategy = isHeading ? .pushOut : .standard
         let color = look.color(isHeading && look.style.tinted ? .accent : tone)
@@ -151,7 +180,7 @@ struct Drawing: Equatable {
             let words = String(text[run.range].characters), intent = run.inlinePresentationIntent ?? []
             var style: [NSAttributedString.Key: Any] = [.font: base, .foregroundColor: color, .paragraphStyle: paragraph,
                                                       // The text view does not take the language from SwiftUI.
-                                                      .languageIdentifier: "zh-Hans"]
+                                                      .languageIdentifier: isLatin ? "en" : "zh-Hans"]
             if thin { style[.strokeWidth] = -2 }
             if run[FormulaAttribute.self] != nil, let formula = formulas.first(where: { $0.tex == words }) {
                 let picture = NSTextAttachment(image: formula.image)
@@ -230,6 +259,7 @@ private struct MarkableText: UIViewRepresentable {
     let drawing: Drawing
     let mark: (Range<Int>, _ note: Bool) -> Bool
     let open: (Drawing.Target) -> Void
+    let actions: (UUID) -> [UIAction]
 
     final class Coordinator: NSObject, UITextViewDelegate {
         let storage = NSTextStorage(), layout = LineBackgrounds()
@@ -237,6 +267,7 @@ private struct MarkableText: UIViewRepresentable {
         var map = TextMap()
         var mark: (Range<Int>, Bool) -> Bool = { _, _ in false }
         var open: (Drawing.Target) -> Void = { _ in }
+        var actions: (UUID) -> [UIAction] = { _ in [] }
 
         func textView(_ view: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
             guard let words = map.text(range) else { return UIMenu(children: suggestedActions) }
@@ -252,11 +283,15 @@ private struct MarkableText: UIViewRepresentable {
         func textView(_ view: UITextView, primaryActionFor item: UITextItem, defaultAction: UIAction) -> UIAction? {
             guard case .link(let url) = item.content else { return nil }
             guard let target = Drawing.target(url) else { return ArticleBlock.webAddress(url.absoluteString) == nil ? nil : defaultAction }
+            // Without an action of its own a tap shows the menu.
+            if case .mark = target { return nil }
             return UIAction { [weak self] _ in self?.open(target) }
         }
 
         func textView(_ view: UITextView, menuConfigurationFor item: UITextItem, defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? {
-            guard case .link(let url) = item.content, Drawing.target(url) == nil else { return nil }
+            guard case .link(let url) = item.content else { return nil }
+            if case .mark(let id)? = Drawing.target(url) { return .init(preview: nil, menu: UIMenu(children: actions(id))) }
+            guard Drawing.target(url) == nil else { return nil }
             // No preview: it would load the page before anyone asked for it.
             return .init(preview: nil, menu: defaultMenu)
         }
@@ -285,7 +320,7 @@ private struct MarkableText: UIViewRepresentable {
 
     func updateUIView(_ view: UITextView, context: Context) {
         let coordinator = context.coordinator
-        (coordinator.mark, coordinator.open) = (mark, open)
+        (coordinator.mark, coordinator.open, coordinator.actions) = (mark, open, actions)
         guard coordinator.drawing != drawing else { return }
         coordinator.drawing = drawing
         let (text, map) = drawing.draw()

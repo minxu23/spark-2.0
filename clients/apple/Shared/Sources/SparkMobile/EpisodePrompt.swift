@@ -1,0 +1,156 @@
+import Foundation
+
+/// What a model is asked for the summary of an episode or an article, and how its answer is read.
+/// After Spark 1.0 (`FeedRunner.swift`, 547c105). The prompts are taken over word by word.
+enum EpisodePrompt {
+    struct Summary: Sendable, Equatable {
+        var tldr = "", body = ""
+        var guests = [String](), topics = [String]()
+    }
+
+    /// The most characters of a text that are sent.
+    static let most = 120_000
+
+    // MARK: Episodes
+
+    static let roleContext = "你是播客/视频节目内容编辑。下面是该节目其中一期内容（访谈/对谈/独白等）的自动语音转写文字记录，可能包含少量识别错误，请结合上下文合理理解。"
+    static let tiers: [(String, String)] = [
+        ("3-5 条，每条一句话", "2-4"),
+        ("6-9 条，每条 1-2 句话，写出具体的论据、数据或例子", "3-6"),
+        ("10-15 条，每条 2-3 句话展开：具体说了什么、依据是什么（数据/案例/人名/产品名保留原文）、为什么重要；要覆盖全期所有主要话题，不要只写前半段", "4-8"),
+    ]
+
+
+    static func clock(_ seconds: Int) -> String {
+        let h = seconds / 3600, m = seconds % 3600 / 60, s = seconds % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+
+    static func chineseShare(_ text: String) -> Double {
+        var chinese = 0, all = 0
+        for scalar in text.unicodeScalars {
+            if (0x4e00...0x9fff).contains(scalar.value) { chinese += 1; all += 1 }
+            else if (0x41...0x5a).contains(scalar.value) || (0x61...0x7a).contains(scalar.value) { all += 1 }
+        }
+        return all == 0 ? 0 : Double(chinese) / Double(all)
+    }
+
+    /// Longer episodes get more points.
+    static func tier(seconds: Int, text: String) -> Int {
+        var minutes = Double(seconds) / 60
+        if minutes == 0, !text.isEmpty {
+            let latin = text.prefix(5000).filter(\.isASCII).count
+            minutes = Double(text.count) / (latin > 2500 ? 900 : 250)
+        }
+        return minutes <= 35 ? 0 : minutes <= 75 ? 1 : 2
+    }
+
+    static func episode(title: String, seconds: Int, paragraphs: [(Double, String)]) -> String {
+        let plain = paragraphs.map(\.1).joined(separator: "\n"), zh = chineseShare(String(plain.prefix(5000))) > 0.5
+        let hasTimes = paragraphs.contains { $0.0 > 0 }
+        let text = hasTimes ? paragraphs.map { "[\(clock(Int($0.0)))] \($0.1)" }.joined(separator: "\n") : plain
+        let (points, segments) = tiers[tier(seconds: seconds, text: plain)]
+        let cap = most + (hasTimes ? 10 * paragraphs.count : 0)
+        let prompt = "{role_context}\n\n单集标题：{title}\n时长：{duration}\n\n请用中文输出，严格按下面的格式（不要开场白和解释；各节标题照抄）：{zh_rule}\n写法：直接陈述内容和观点本身；需要交代是谁说的，就写说话人的名字（如「Huberman 认为」「索金解释」）。不要用「节目指出」「节目开篇提到」「节目用某研究说明」「本期强调」「演讲提到」「视频介绍」这类以节目、本期、演讲、视频为主语的转述口吻，也不要写「本文未核实」之类的编者按。\n\nTLDR: <一句话核心结论，不超过40字，不要markdown>\n嘉宾: <出场的主持人和嘉宾，逗号分隔，名字保留原文，看得出身份就在括号里注明；看不出来写\"无\">\n话题: <3-6 个关键话题，逗号分隔，每个 2-8 个字，可以直接当标签用>\n\n### 本期要点\n<{points}>\n\n### 分段\n<按内容自然分成 {segments} 段。每段一个四级标题 \"#### {segment_heading}\"，下面 2-4 条要点。>\n\n### 观点与分歧\n<多人对谈：谁持什么立场、分歧在哪里，每人一条；单人独白或访谈没有明显分歧，就写主讲人或嘉宾（写名字）的核心主张 2-3 条>\n\n### 值得记下的话\n<2-4 句原话，{quote_rule}，句末注明说话人{quote_time}；没有值得引用的就省略这一节（连标题一起）>\n\n### 预测与判断\n<对未来的具体预测或可以日后验证的判断，每条注明是谁说的；没有就省略这一节（连标题一起），不要写\"没有明确预测\">\n\n文字记录{transcript_note}：\n\"\"\"\n{transcript}\n\"\"\"\n"
+        let values = [
+            "role_context": roleContext, "title": title, "duration": clock(seconds), "points": points, "segments": segments,
+            "segment_heading": hasTimes ? "[这一段开始的时间，照抄文字记录里的时间戳] 段落标题" : "段落标题",
+            "quote_time": hasTimes ? "和时间 [m:ss]" : "",
+            "zh_rule": zh ? "\n（这是中文节目：除了人名、公司名、产品名和业内通用的术语，不要夹英文词句。）" : "",
+            "quote_rule": zh ? "用中文写，嘉宾说的是英文就只写中文译文" : "保留原文，非中文的在后面括号里给出中文翻译",
+            "transcript_note": hasTimes ? "（每段开头方括号里是时间戳）" : "",
+            "transcript": String(text.prefix(cap))
+        ]
+        // In one pass, so that a title or a text that holds such a name stays as it is.
+        return SpeechScript.fill(prompt, values)
+    }
+
+    static func parse(_ raw: String) -> Summary {
+        var head = ["TLDR": "", "嘉宾": "", "话题": ""], body: [String] = [], inHead = true
+        for line in raw.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n") {
+            let clean = String(line.trimmingCharacters(in: .whitespaces).drop { "-*#> ".contains($0) })
+                .replacingOccurrences(of: "**", with: "").trimmingCharacters(in: .whitespaces)
+            if inHead, let c = clean.firstIndex(where: { $0 == ":" || $0 == "：" }) {
+                let key = clean[..<c].trimmingCharacters(in: .whitespaces).uppercased()
+                if head[key] != nil {
+                    head[key] = clean[clean.index(after: c)...].trimmingCharacters(in: .whitespaces)
+                    continue
+                }
+            }
+            if !line.trimmingCharacters(in: .whitespaces).isEmpty { inHead = false }
+            body.append(line)
+        }
+        func split(_ v: String) -> [String] {
+            var out: [String] = [], buf = "", depth = 0
+            for ch in v {
+                if "(（[【".contains(ch) { depth += 1 }
+                if ")）]】".contains(ch), depth > 0 { depth -= 1 }
+                if ",，、".contains(ch), depth == 0 { out.append(buf); buf = "" } else { buf.append(ch) }
+            }
+            out.append(buf)
+            return out.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && $0 != "无" }
+        }
+        let text = body.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let first = body.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty && !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }
+            .map { String($0.drop { "#-* ".contains($0) }).trimmingCharacters(in: .whitespaces) } ?? ""
+        return Summary(tldr: head["TLDR"]!.isEmpty ? String(first.prefix(60)) : head["TLDR"]!,
+                       body: text.isEmpty ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : text,
+                       guests: split(head["嘉宾"]!), topics: split(head["话题"]!))
+    }
+
+    /// The times in the summary lead to that place of the video.
+    static func linked(_ text: String, video: String?) -> String {
+        guard let video else { return text }
+        return text.replacing(/\[(\d{1,2}(?::\d{2}){1,2})\](?!\()/) { match in
+            "[\(match.1)](https://www.youtube.com/watch?v=\(video)&t=\(FeedReader.seconds(String(match.1)))s)"
+        }
+    }
+
+    // MARK: Articles
+
+    static let lengthInstruction = """
+    - <要点1：背景/问题>
+    - <要点2：核心方法或观点>
+    - <要点3：关键数据、案例或产品名（如有，保留英文原名）>
+    - <要点4，如有必要>
+    - <要点5，如有必要>
+    写 3-5 条要点，每条一句话即可，不用展开。
+    """
+
+    static func article(source: String, title: String, text: String) -> String {
+        """
+        你是资讯编辑。下面是一篇资讯/博客文章或一期节目的正文（来自网页抓取或语音转写，可能夹杂少量噪音）。只根据正文归纳，不要补充正文里没有的信息。
+
+        来源：\(source)
+        标题：\(title)
+
+        请用中文输出，严格按以下格式（不要输出多余的开场白或解释）：
+
+        TLDR: <一句话核心结论，不超过40字，不要markdown>
+        \(lengthInstruction)
+
+        正文：
+        \"\"\"
+        \(String(text.prefix(most)))
+        \"\"\"
+
+        """
+    }
+
+    static func parseArticle(_ raw: String) -> Summary {
+        var tldr = "", lines: [String] = []
+        for line in raw.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n") {
+            if line.trimmingCharacters(in: .whitespaces).uppercased().hasPrefix("TLDR:"), let colon = line.firstIndex(of: ":") {
+                tldr = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            } else {
+                lines.append(line)
+            }
+        }
+        let body = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if tldr.isEmpty, let first = lines.first {
+            let lead = String(String.UnicodeScalarView(first.unicodeScalars.drop { $0 == "-" || $0 == " " })).trimmingCharacters(in: .whitespaces)
+            tldr = String(String.UnicodeScalarView(lead.unicodeScalars.prefix(60)))
+        }
+        return Summary(tldr: tldr, body: body.isEmpty ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : body)
+    }
+}

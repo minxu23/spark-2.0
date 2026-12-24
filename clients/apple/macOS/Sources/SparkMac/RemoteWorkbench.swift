@@ -59,18 +59,20 @@ extension ServiceConnection {
 
     func recentJobs() async throws -> ListPage<Job> { try await call("jobs") }
 
-    private func submitBatch(_ batch: RemoteJobBatch, confirmed: Bool) async throws -> ListPage<Job> {
+    private func submitBatch(_ batch: RemoteJobBatch, model: String?, confirmed: Bool) async throws -> ListPage<Job> {
         guard !batch.action.requiresConfirmation || confirmed else { throw Failure(code: 400) }
-        return try await call("job_batch", [
+        var payload: [String: Any] = [
             "action": batch.action.rawValue,
             "items": batch.items.map { ["id": $0.id, "revision": $0.revision] as [String: Any] },
-        ])
+        ]
+        if batch.action == .retry, let model { payload["model"] = model }
+        return try await call("job_batch", payload)
     }
 
     /// A conflict yields a fresh page. The caller must obtain a new selection and confirmation.
-    func applyBatch(_ batch: RemoteJobBatch, confirmed: Bool) async throws -> (page: ListPage<Job>, conflict: Bool) {
+    func applyBatch(_ batch: RemoteJobBatch, model: String? = nil, confirmed: Bool) async throws -> (page: ListPage<Job>, conflict: Bool) {
         do {
-            return (try await submitBatch(batch, confirmed: confirmed), false)
+            return (try await submitBatch(batch, model: model, confirmed: confirmed), false)
         } catch let failure as Failure where failure.code == 409 {
             return (try await recentJobs(), true)
         }

@@ -278,6 +278,9 @@ import Testing
         connection.page(.sample("a")).setReflection("读后感")
         let text = await connection.exportNotes()
         #expect(text == "# 标题 a\n\n读后感\n\n> 甲乙\n\n想法 a\n\n# 标题 b\n\n想法 b\n")
+        let page = connection.page(.sample("a"))
+        await page.open()
+        #expect(page.notesText == "# 标题 a\n\n读后感\n\n> 甲乙\n\n想法 a\n")
     }
 
     @Test func anUnreadableFileIsNeverReplaced() async throws {
@@ -297,7 +300,10 @@ import Testing
         #expect(connection.store.problem != nil && page.place == 1)
         #expect(try Data(contentsOf: file) == newer)
         connection.store.erase()
-        #expect(connection.store.problem == nil && !FileManager.default.fileExists(atPath: file.path))
+        #expect(connection.store.problem == nil)
+        // Only the mark of the erasure is left, for what was compared with these notes before.
+        let left = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        #expect((left["records"] as? [String: Any])?.isEmpty == true && left["erasure"] is String && left["version"] as? Int == 1)
     }
 
     @Test func peopleAndSpacesAreKeptApart() {

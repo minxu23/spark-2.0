@@ -324,16 +324,18 @@ public enum ArticleText {
     public static func inline(_ source: String) -> AttributedString {
         // Composed, because the ranges of highlights count these characters.
         let clean = SparkText.nfc(String(String.UnicodeScalarView(source.unicodeScalars.filter { !(0xE000...0xE007).contains($0.value) })))
+        // No writer makes such a paragraph, and looking for styles in it could take minutes.
+        guard clean.utf16.count <= 20_000 else { return AttributedString(clean) }
         var formulas = [(tex: String, display: Bool)]()
         let prepared = outsideCode(clean) { text in
-            takeFormulas(text, &formulas).replacing(/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/) { "［图片：\($0.1)］" }
-                .replacing(/\[\[([^\]|]+)\|([^\]]+)\]\]/) { String($0.2) }
-                .replacing(/\[\[([^\]]+)\]\]/) { String($0.1) }
+            takeFormulas(text, &formulas).replacing(/!\[\[([^\[\]|\n]{1,400})(?:\|[^\[\]\n]{0,400})?\]\]/) { "［图片：\($0.1)］" }
+                .replacing(/\[\[([^\[\]|\n]{1,400})\|([^\[\]\n]{1,400})\]\]/) { String($0.2) }
+                .replacing(/\[\[([^\[\]\n]{1,400})\]\]/) { String($0.1) }
                 .replacing(/<br\s*\/?>/) { _ in "\n" }
                 // CommonMark refuses emphasis next to Chinese quotation marks, so bold is applied here.
-                .replacing(/\*\*(\S|\S.*?\S)\*\*/) { "\u{E000}\($0.1)\u{E001}" }
-                .replacing(/==(\S|\S.*?\S)==/) { "\u{E002}\($0.1)\u{E003}" }
-                .replacing(/\[\^([^\]\s]+)\]/) { "\u{E006}\($0.1)\u{E007}" }
+                .replacing(/\*\*(\S|\S.{0,1500}?\S)\*\*/) { "\u{E000}\($0.1)\u{E001}" }
+                .replacing(/==(\S|\S.{0,1500}?\S)==/) { "\u{E002}\($0.1)\u{E003}" }
+                .replacing(/\[\^([^\]\s]{1,100})\]/) { "\u{E006}\($0.1)\u{E007}" }
         }
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                               failurePolicy: .returnPartiallyParsedIfPossible)
@@ -359,7 +361,7 @@ public enum ArticleText {
 
     /// The same rules as on the Web. A dollar sign before a number that ends a pair is money.
     private static let formula = try! NSRegularExpression(pattern:
-        #"\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([^\n]+?)\\\)|(?<![\\$\d])\$(?!\s|\$)([^$\n]+?)(?<!\s)\$(?![\d$])"#)
+        #"\$\$([\s\S]{1,4000}?)\$\$|\\\[([\s\S]{1,4000}?)\\\]|\\\(([^\n]{1,2000}?)\\\)|(?<![\\$\d])\$(?!\s|\$)([^$\n]+?)(?<!\s)\$(?![\d$])"#)
 
     /// Clipped pages write an ordinary bracket as `\[`, so what stands between two of them must look like TeX.
     private static func looksLikeTeX(_ text: String) -> Bool { text.contains { "\\^_={}".contains($0) } }
@@ -391,9 +393,19 @@ public enum ArticleText {
 
     private static func outsideCode(_ text: String, _ change: (String) -> String) -> String {
         var result = "", cursor = text.startIndex
-        for match in text.matches(of: /(`+)[^`]+?\1/) {
-            result += change(String(text[cursor..<match.range.lowerBound])) + text[match.range]
-            cursor = match.range.upperBound
+        // As `(`+)[^`]+?\1` finds them, but in one pass.
+        var open: (count: Int, end: String.Index)?, place = text.startIndex
+        while let start = text[place...].firstIndex(of: "`") {
+            let end = text[start...].firstIndex { $0 != "`" } ?? text.endIndex
+            var count = text.distance(from: start, to: end)
+            if let before = open {
+                let shared = min(before.count, count), begin = text.index(before.end, offsetBy: -shared), stop = text.index(start, offsetBy: shared)
+                result += change(String(text[cursor..<begin])) + text[begin..<stop]
+                cursor = stop
+                count -= shared
+            }
+            open = count > 0 ? (count, end) : nil
+            place = end
         }
         return result + change(String(text[cursor...]))
     }

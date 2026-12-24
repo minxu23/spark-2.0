@@ -6,6 +6,24 @@ import WebKit
 @MainActor struct ArticleBodyTests {
     private let feedURL = URL(string:"https://example.org/feeds/archive.xml")!
 
+    @Test func footnotesAreMarksAndNoAddresses() async throws {
+        _ = NSApplication.shared
+        let page = try await WebCapture().capture(try #require(URL(string:"https://example.org/wiki/Paper")),requiresBody:true,fixture:"""
+        <title>纸</title><article><h1>纸</h1>
+          <h2>历史<span class="mw-editsection">[<a href="/edit">编辑</a>]</span></h2>
+          <p>第一句话有两处来源，写得足够长，才算是正文的一段。<sup><a href="#note-1">[1]</a></sup><sup><a href="/wiki/Paper#note-2">[2]</a></sup>
+            另见<a href="/wiki/Ink#use">墨 [用法]</a>和<a href="https://example.org/wiki/Pen">笔</a>。</p>
+          <ol><li id="note-1"><span class="mw-cite-backlink"><b><a href="#ref-1">^</a></b></span> <a href="https://books.example.net/a">某书</a>，第三页。</li>
+            <li id="note-2">另一本书。<a href="#ref-2" class="footnote-backref">↩</a></li></ol>
+        </article>
+        """)
+        #expect(page.markdown.contains("才算是正文的一段。[1][2] 另见"))
+        #expect(page.markdown.contains("[墨 （用法）](<https://example.org/wiki/Ink#use>)和[笔](<https://example.org/wiki/Pen>)"))
+        #expect(page.markdown.contains("1. [某书](<https://books.example.net/a>)，第三页。"))
+        #expect(page.markdown.contains("另一本书。"))
+        #expect(!page.markdown.contains("Paper#") && !page.markdown.contains("编辑") && !page.markdown.contains("^") && !page.markdown.contains("↩"))
+    }
+
     @Test func rssToApprovedBodyOnTheSameShelfItem() async throws {
         _ = NSApplication.shared
         let location = try LibraryLocation(WorkflowTests().root())

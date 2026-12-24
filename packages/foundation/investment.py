@@ -725,7 +725,7 @@ def from_source(c, me, data, now):
     require(type(source["rev"]) is int and source["rev"] == item["rev"], 409, "revision_conflict")
     header = item["body"][:4096]
     if source["kind"] == "job":
-        origin = "https://www.youtube.com/watch?v=" + item["video"] if "video" in item else ""
+        origin = "https://www.youtube.com/watch?v=" + item["video"] if "video" in item else item.get("page", "")
         kind = "transcript"
     else:
         origin, kind = header_value(header, r"链接|原文链接|url|source_url|link", r"(https?://[^\s\"'<>]+)"), "document"
@@ -947,12 +947,18 @@ def known_items(c, source):
     return {row[0] for row in c.execute("SELECT id FROM feed_items WHERE source=?", (source,))}
 
 
+def _split(item, checked):
+    """An old episode that shared the address of its show, and only got an identity of its own by an update of Spark."""
+    from .subscription_history import LATE, identity, timestamp
+    return identity(item["url"])[0] != item["id"] and (timestamp(item["published"]) or 0) < checked - LATE
+
+
 def discovered(c, target, known, now):
     """Runs in the transaction that records the check. A first check only sets the starting point."""
     if known is None or not target["checked"]:
         return
     fresh = [row for row in c.execute("SELECT * FROM feed_items WHERE source=? ORDER BY published,id", (target["id"],))
-             if row["id"] not in known]
+             if row["id"] not in known and not _split(row, target["checked"])]
     if not fresh:
         return
     for row in c.execute("""SELECT t.*,p.rev FROM investment_tracks t JOIN investment_projects p ON p.id=t.project

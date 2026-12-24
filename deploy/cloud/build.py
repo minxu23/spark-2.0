@@ -15,7 +15,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parents[1]
 # The service hard-codes these client files. Anything else in clients/web is for development.
-WEB = ("index.html", "subscription.css", "subscription.js", "markdown.js", "reader-text.js", "pairing.js", "access.js", "investment.css", "investment-analysis.js", "investment-reviews.js", "investment.js", "icon-cloud.png")
+WEB = ("index.html", "subscription.css", "subscription.js", "markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "investment.css", "investment-analysis.js", "investment-reviews.js", "investment.js", "icon-cloud.png")
 # Research projects read their field table from here.
 RULES = "contracts/schemas/investment/records.json"
 INSTALLER = ("install.sh", "python.sh", "manage.py", "spark-cloud.service",
@@ -29,6 +29,8 @@ def sources():
     yield PROJECT / "servers/cloud/__main__.py", "runtime/servers/cloud/__main__.py"
     for path in sorted((PROJECT / "packages/foundation").glob("*.py")):
         yield path, "runtime/packages/foundation/" + path.name
+    for path in sorted((PROJECT / "packages/episodes").glob("*.py")):
+        yield path, "runtime/packages/episodes/" + path.name
     yield PROJECT / RULES, "runtime/" + RULES
     for name in WEB:
         yield PROJECT / "clients/web" / name, "runtime/clients/web/" + name

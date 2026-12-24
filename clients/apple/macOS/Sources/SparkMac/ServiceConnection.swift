@@ -6,9 +6,14 @@ struct ServiceConnection: Sendable {
         let paidModel: Bool
         let modelCost, audioUploadBytes: Int
         let result: String
+        var payer: String? = nil
+        var model: String? = nil
 
-        var localOnly: Bool {
-            !paidModel && modelCost == 0 && audioUploadBytes == 0 && result == "private"
+        /// The model that the member chose and pays for directly. Nil while the service works without one.
+        var ownModel: String? { paidModel && payer == "member" && model?.isEmpty == false ? model : nil }
+        /// The service charges nothing itself. Any other price is unknown here and stops the task.
+        var acceptable: Bool {
+            (!paidModel || ownModel != nil) && modelCost == 0 && audioUploadBytes == 0 && result == "private"
         }
     }
     struct Info: Decodable, Sendable {
@@ -17,7 +22,7 @@ struct ServiceConnection: Sendable {
         let paired, episode: Bool
         var subscriptionSources: Bool? = nil
         var episodeTerms: EpisodeTerms? = nil
-        var canRunEpisodes: Bool { episode && episodeTerms?.localOnly == true && ["owner", "member"].contains(role) }
+        var canRunEpisodes: Bool { episode && episodeTerms?.acceptable == true && ["owner", "member"].contains(role) }
         var accountSelfService: Bool? = nil
         var publicationHistory: Bool? = nil
         var canPublish: Bool { service == "cloud" && !paired && ["owner","member"].contains(role) && publicationHistory == true }
@@ -88,6 +93,8 @@ struct ServiceConnection: Sendable {
         var title: String? = nil
         var revision: Int? = nil
         var execution: Execution? = nil
+        /// A finished task whose manuscript still lacks its summary.
+        var canSummarize: Bool? = nil
 
         struct Execution: Decodable, Sendable {
             let location, waitReason: String
@@ -126,6 +133,9 @@ struct ServiceConnection: Sendable {
         func allows(_ action: Action, info: Info, batch: Bool = false) -> Bool {
             guard info.canReadJobs else { return false }
             let receipt = executionReceipt(for: info)
+            if action == .retry, !batch, canSummarize == true, state == "done", receipt != nil {
+                return info.canSubmitJob && info.remaining > 0
+            }
             if action == .status { return receipt?.actions.contains("status") ?? true }
             guard receipt?.actions.contains(action.rawValue) == true,
                   !batch || info.canManageJobBatch else { return false }
@@ -183,11 +193,15 @@ struct ServiceConnection: Sendable {
         let paidModel, allowAudio: Bool
         let remaining: Int
         let modelCost, audioUploadBytes: Int
+        var payer: String? = nil
+        var model: String? = nil
+
+        var ownModel: String? { paidModel && payer == "member" && model?.isEmpty == false ? model : nil }
 
         func permits(service expected: String, video id: String?, audio: Bool) -> Bool {
             service == expected && !expected.isEmpty && video == id && allowAudio == audio &&
             policy == (audio ? "captions_then_confirmed_absence" : "captions_only") &&
-            result == "private" && !paidModel && modelCost == 0 && audioUploadBytes == 0 &&
+            result == "private" && (!paidModel || ownModel != nil) && modelCost == 0 && audioUploadBytes == 0 &&
             remaining > 0
         }
     }
@@ -204,6 +218,7 @@ struct ServiceConnection: Sendable {
             case 404: "内容已移除或不再共享。"
             case 409 where reason == "source_unreadable": SourceReach.refusal
             case 409: "版本已变化，请保留草稿并重新读取。"
+            case 413 where reason == "storage_limit": "你的存储空间已满，这次没有保存。请联系管理员提高上限。"
             case 413: "资料超过服务允许的大小。"
             case 429: "已达到本账号的任务限额。"
             case 503: "此服务尚未启用处理器。"
@@ -293,12 +308,13 @@ struct ServiceConnection: Sendable {
     func applyJobAction(_ action: Job.Action, to job: Job, info: Info, confirmed: Bool) async throws -> Job {
         guard action != .status, job.allows(action, info: info),
               !action.requiresConfirmation || confirmed else { throw Failure(code: 403) }
-        return try await requestJob(job.id, action: action)
+        // The service refuses when the member has chosen another model in the meantime.
+        return try await requestJob(job.id, action: action, model: action == .retry ? info.episodeTerms?.ownModel : nil)
     }
 
-    private func requestJob(_ id: String, action: Job.Action) async throws -> Job {
+    private func requestJob(_ id: String, action: Job.Action, model: String? = nil) async throws -> Job {
         try Task.checkCancellation()
-        let job: Job = try await call(action.rawValue, ["id": id])
+        let job: Job = try await call(action.rawValue, model.map { ["id": id, "model": $0] } ?? ["id": id])
         guard job.id.utf8.elementsEqual(id.utf8) else { throw Failure(code: 404) }
         return job
     }

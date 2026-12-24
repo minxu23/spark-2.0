@@ -32,6 +32,16 @@ public extension DeviceStore {
     var isEmpty: Bool { load() == nil }
 }
 
+enum Keychain {
+    /// Never takes the old one away before the new one is there, because a locked phone allows the one and not the other.
+    static func put(_ data: Data, at query: [String: Any], accessible: CFString) -> Bool {
+        let new: [String: Any] = [kSecValueData as String: data, kSecAttrAccessible as String: accessible]
+        let status = SecItemUpdate(query as CFDictionary, new as CFDictionary)
+        guard status == errSecItemNotFound else { return status == errSecSuccess }
+        return SecItemAdd(query.merging(new) { $1 } as CFDictionary, nil) == errSecSuccess
+    }
+}
+
 /// The keychain of this device only: no backup, no iCloud, nothing shared with Spark 1.0.
 public struct KeychainStore: DeviceStore {
     private let service: String
@@ -57,10 +67,8 @@ public struct KeychainStore: DeviceStore {
     public var isEmpty: Bool { SecItemCopyMatching(query as CFDictionary, nil) == errSecItemNotFound }
 
     @discardableResult public func save(_ device: SavedDevice) -> Bool {
-        guard clear(), let data = try? JSONEncoder().encode(device) else { return false }
-        let item = query.merging([kSecValueData as String: data,
-                                  kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]) { $1 }
-        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+        guard let data = try? JSONEncoder().encode(device) else { return false }
+        return Keychain.put(data, at: query, accessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly)
     }
 
     @discardableResult public func clear() -> Bool {

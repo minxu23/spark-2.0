@@ -18,7 +18,7 @@ import SparkCore
     @ObservationIgnored private var again = Set<ShelfItem.Key>()
     @ObservationIgnored private var retry: Task<Void, Never>?
     /// The service did not answer the last time.
-    @ObservationIgnored private var cutOff = false
+    @ObservationIgnored private(set) var cutOff = false
     /// Gone, or refused for a reason that asking again does not change. They wait until the app comes back to the front.
     @ObservationIgnored private var skipped = Set<ShelfItem.Key>()
     @ObservationIgnored private var leaving = Set<ShelfItem.Key>()
@@ -33,13 +33,13 @@ import SparkCore
     public var isPossible: Bool { connection.map { $0.canWrite && $0.info.continuity?.supportsPersonal == true } ?? false }
     public var isOn: Bool { !stopped && isPossible && store.syncs == true }
     /// Notes were written while Spark said that they stay on this phone, so the person decides.
-    public var asks: Bool { isPossible && store.syncs == nil && store.problem == nil && store.noted > 0 }
+    public var asks: Bool { isPossible && store.syncs == nil && store.problem == nil && (store.noted > 0 || waiting > 0) }
     /// Articles with something that the service has yet to hear of.
     public var waiting: Int { store.all.values.filter(\.waits).count }
 
     func start() {
         store.changed = { [weak self] in self?.touched($0) }
-        if isPossible, store.syncs == nil, store.problem == nil, store.noted == 0 { store.setSyncs(true) }
+        if isPossible, store.syncs == nil, store.problem == nil, store.noted == 0, waiting == 0 { store.setSyncs(true) }
         Task {
             await connection?.checkOffline()
             await drain()
@@ -218,7 +218,8 @@ import SparkCore
                     steps.removeFirst()
                 }
                 continue
-            } catch ReadingProblem.refused(413, _) {
+            } catch ReadingProblem.refused(413, let reason) where reason != "storage_limit" {
+                // A full account is no fault of these marks. They stay pending, and `failed` says why.
                 guard part.count == 1 else {
                     size = max(1, part.count / 2)
                     continue

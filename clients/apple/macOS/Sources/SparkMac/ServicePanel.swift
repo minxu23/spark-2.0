@@ -74,6 +74,7 @@ struct ServicePanel: View {
         let session: UUID
         let batch: RemoteJobBatch
         let remaining: Int
+        let model: String?
     }
 
     private struct JobConfirmation {
@@ -81,6 +82,7 @@ struct ServicePanel: View {
         let id: String
         let action: ServiceConnection.Job.Action
         let remaining: Int
+        let model: String?
     }
     @State private var draft = ""
     @State private var detailDraftSession: UUID?
@@ -1332,12 +1334,12 @@ struct ServicePanel: View {
             Button(plan.action == .retry ? "确认重试" : "取消任务",
                    role: plan.action == .cancel ? .destructive : nil) {
                 guard let link = current, link.connectionSession == plan.session else { return }
-                update(link, id: plan.id, action: plan.action, confirmed: true)
+                update(link, id: plan.id, action: plan.action, confirmed: plan)
             }
             Button("返回", role: .cancel) {}
         } message: { plan in
             if plan.action == .retry {
-                Text("当前剩余授权额度 \(plan.remaining) 次。重试将消耗 1 次额度。")
+                Text("当前剩余授权额度 \(plan.remaining) 次。重试将消耗 1 次额度。" + Self.price(plan.model))
             }
         }
         .alert("确认批量\(batchPlan?.batch.action == .retry ? "重试" : "取消")？", isPresented: Binding(
@@ -1346,16 +1348,20 @@ struct ServicePanel: View {
             Button(plan.batch.action == .retry ? "确认重试" : "取消任务",
                    role: plan.batch.action == .cancel ? .destructive : nil) {
                 guard let link = current, link.connectionSession == plan.session else { return }
-                executeBatch(plan.batch, on: link, confirmed: true)
+                executeBatch(plan.batch, on: link, confirmed: plan)
             }
             Button("返回", role: .cancel) {}
         } message: { plan in
             if plan.batch.action == .retry {
-                Text("已选 \(plan.batch.items.count) 项。预计使用 \(plan.batch.items.count) 次额度，当前剩余 \(plan.remaining) 次。")
+                Text("已选 \(plan.batch.items.count) 项。预计使用 \(plan.batch.items.count) 次额度，当前剩余 \(plan.remaining) 次。" + Self.price(plan.model))
             } else {
                 Text("将取消所选的 \(plan.batch.items.count) 项任务。")
             }
         }
+    }
+
+    private static func price(_ model: String?) -> String {
+        model.map { "翻译和小结用你选的 \($0)，费用由模型服务商向你收取。" } ?? ""
     }
 
     private func selectWorkSection(_ section: RemoteWorkSection) {
@@ -1393,7 +1399,7 @@ struct ServicePanel: View {
                             guard plan.video == id, plan.allowAudio == choice else {
                                 throw ServiceConnection.Failure(code:400)
                             }
-                            request = link.episodeRequest(video:id,audio:choice)
+                            request = link.episodeRequest(video:id,audio:choice,model:plan.ownModel)
                             preview = plan
                         }
                     }.disabled(!link.info.episode)
@@ -1409,7 +1415,8 @@ struct ServicePanel: View {
                 Text("授权额度剩余 \(plan.remaining) 次").font(.callout).foregroundStyle(Theme.muted)
                 let permitted = plan.permits(service:link.info.service, video:EpisodeIndex.video(video), audio:audio)
                 if permitted {
-                    Label("私人结果，不调用付费模型，模型费为零，不上传音频。服务端下载量未知。",
+                    Label(plan.ownModel.map { "私人结果，不上传音频。翻译和小结用你选的 \($0)，费用由模型服务商向你收取。" }
+                            ?? "私人结果，不调用付费模型，模型费为零，不上传音频。服务端下载量未知。",
                           systemImage:"exclamationmark.triangle")
                         .font(.callout).foregroundStyle(Theme.gold)
                 } else {
@@ -1428,7 +1435,9 @@ struct ServicePanel: View {
                         guard isCurrentTasks(link), preview == plan,
                             plan.permits(service:link.info.service, video:EpisodeIndex.video(video), audio:audio)
                         else { return }
-                        let job:ServiceConnection.Job = try await link.api.call("submit",["request":request,"video":plan.video,"allowAudio":plan.allowAudio])
+                        var payload:[String:Any] = ["request":request,"video":plan.video,"allowAudio":plan.allowAudio]
+                        if let model = plan.ownModel { payload["model"] = model }
+                        let job:ServiceConnection.Job = try await link.api.call("submit",payload)
                         guard isCurrentTasks(link) else { return }
                         taskInfo = currentInfo
                         taskSession = link.connectionSession
@@ -1480,7 +1489,7 @@ struct ServicePanel: View {
                                 .id("\(link.connectionSession)-\(job.id)-\(rev)")
                         }
                         if let material = openedJobResult, job.canOpenResult(info: currentTaskInfo(link)) {
-                            if job.transcript != nil {
+                            if job.transcript != nil, job.video.flatMap(EpisodeIndex.video) != nil {
                                 Button("收录到本机书架") { collect(link, job) }
                             }
                             if !material.summary.isEmpty { Text(verbatim: material.summary).textSelection(.enabled) }
@@ -1659,19 +1668,23 @@ struct ServicePanel: View {
                         runJob(link) { fresh in
                             try checkBatchPermission(batch, info: fresh)
                             batchPlan = BatchConfirmation(session: link.connectionSession, batch: batch,
-                                                          remaining: fresh.remaining)
+                                                          remaining: fresh.remaining, model: fresh.episodeTerms?.ownModel)
                         }
                     } else {
-                        executeBatch(batch, on: link, confirmed: false)
+                        executeBatch(batch, on: link)
                     }
                 }.disabled(batch == nil)
             }
         }.disabled(selected.isEmpty)
     }
 
-    private func executeBatch(_ batch: RemoteJobBatch, on link: ServiceLink, confirmed: Bool) {
+    private func executeBatch(_ batch: RemoteJobBatch, on link: ServiceLink, confirmed: BatchConfirmation? = nil) {
         runJob(link) { info in
             try checkBatchPermission(batch, info: info)
+            if batch.action == .retry, info.episodeTerms?.ownModel != confirmed?.model {
+                message = "你选的模型已变化，请重新确认。"
+                return
+            }
             if batch.action == .retry, info.remaining < batch.items.count {
                 message = "剩余额度 \(info.remaining) 次，所选任务需要 \(batch.items.count) 次。"
                 return
@@ -1688,7 +1701,7 @@ struct ServicePanel: View {
                 message = "任务状态或授权已变化，请核对后重新选择。"
                 return
             }
-            let update = try await link.api.applyBatch(batch, confirmed: confirmed)
+            let update = try await link.api.applyBatch(batch, model: confirmed?.model, confirmed: confirmed != nil)
             guard isCurrentTasks(link) else { return }
             jobs = update.page.items
             result = nil
@@ -1750,7 +1763,7 @@ struct ServicePanel: View {
         }, openResult: { loadJob(link, id: job.id, openResult: true) })
     }
 
-    private func update(_ link: ServiceLink, id: String, action: ServiceConnection.Job.Action, confirmed: Bool = false) {
+    private func update(_ link: ServiceLink, id: String, action: ServiceConnection.Job.Action, confirmed: JobConfirmation? = nil) {
         runJob(link) { info in
             let currentJob = try await link.api.job(id)
             guard isCurrentTasks(link) else { return }
@@ -1760,12 +1773,13 @@ struct ServicePanel: View {
                 return
             }
             guard action != .status else { return }
-            if action.requiresConfirmation && !confirmed {
+            // A model that was changed after the question needs a new answer.
+            if action.requiresConfirmation, confirmed == nil || action == .retry && confirmed?.model != info.episodeTerms?.ownModel {
                 retryPlan = JobConfirmation(session: link.connectionSession, id: id, action: action,
-                                            remaining: info.remaining)
+                                            remaining: info.remaining, model: info.episodeTerms?.ownModel)
                 return
             }
-            let updated = try await link.api.applyJobAction(action, to: currentJob, info: info, confirmed: confirmed)
+            let updated = try await link.api.applyJobAction(action, to: currentJob, info: info, confirmed: confirmed != nil)
             guard isCurrentTasks(link) else { return }
             showJob(updated)
         }
@@ -2279,7 +2293,7 @@ private struct ServiceTaskRow: View {
             if job.canOpenResult(info: info) { Button("打开成果", action: openResult) }
             ForEach(ServiceConnection.Job.Action.allCases, id: \.self) { command in
                 if job.allows(command, info: info) {
-                    Button(command == .cancel ? "取消…" : command.title) { action(command) }
+                    Button(command == .cancel ? "取消…" : command == .retry && job.canSummarize == true ? "补写小结…" : command.title) { action(command) }
                 }
             }
         }.controlSize(.small)

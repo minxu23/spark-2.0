@@ -17,6 +17,12 @@ public struct ServiceRoute: Codable, Sendable, Equatable {
     }
 }
 
+public extension ServiceRoute {
+    /// What stays the same as long as it is the same service: its own certificate, or the names that a public one proves.
+    /// The addresses of a computer at home change with its network.
+    var place: String { certificate ?? Set(addresses.map { ($0.host()?.lowercased() ?? "") + ":\($0.port ?? 443)" }).sorted().joined(separator: ",") }
+}
+
 /// The content of a pairing QR code: `spark2://pair?d=<base64url JSON>`.
 /// It holds a one-time code. Read it, drop the text, and never log or send the link itself.
 public struct PairingLink: Sendable, Equatable {

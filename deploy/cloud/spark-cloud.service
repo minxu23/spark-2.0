@@ -10,11 +10,15 @@ StartLimitBurst=10
 User=spark-cloud
 Group=spark-cloud
 EnvironmentFile=/etc/spark-cloud.env
-Environment=HOME=/var/lib/spark-cloud PYTHONUNBUFFERED=1
+Environment=HOME=/var/lib/spark-cloud PYTHONUNBUFFERED=1 TMPDIR=/var/tmp
 WorkingDirectory=/opt/spark-cloud/current/runtime
-ExecStart=@PYTHON@ -m servers.cloud --state /var/lib/spark-cloud/state --port ${SPARK_PORT} --quota ${SPARK_QUOTA}
+ExecStart=@PYTHON@ -m servers.cloud --state /var/lib/spark-cloud/state --port ${SPARK_PORT} --quota ${SPARK_QUOTA} --episodes /opt/spark-cloud/episodes
 # 服务收到 SIGINT 后会处理完正在进行的请求再退出
 KillSignal=SIGINT
+# 只通知服务本身，由它停下正在整理的节目，下次启动后接着做
+KillMode=mixed
+# 转写占内存最多。内存不够时只结束转写，服务照常运行
+OOMPolicy=continue
 TimeoutStopSec=90
 Restart=on-failure
 RestartSec=3

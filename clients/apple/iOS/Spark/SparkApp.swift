@@ -1,19 +1,19 @@
+import Network
 import SparkCore
 import SparkMobile
 import SwiftUI
 
 @main struct SparkApp: App {
     @State private var session = MobileSession(store: KeychainStore(service: "com.minxu.spark2.beta.device"),
-                                              notes: .applicationSupportDirectory.appending(path: "Reading"))
-    @State private var place = Place()
+                                              notes: .applicationSupportDirectory.appending(path: "Reading"),
+                                              library: LocalLibrary(.applicationSupportDirectory.appending(path: "Local")))
     @State private var inbox = Inbox(folder: (Bundle.main.object(forInfoDictionaryKey: "SparkAppGroup") as? String).flatMap(InboxFolder.shared(group:)))
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            SceneView()
                 .environment(session)
-                .environment(place)
                 .environment(inbox)
                 .tint(Color.tone(.accent))
                 .simplifiedChinese()
@@ -21,13 +21,35 @@ import SwiftUI
                 .onOpenURL { session.open($0.absoluteString) }
                 .onContinueUserActivity(SparkHandoffPayload.activityType) { session.take(SparkHandoffPayload(userInfo: $0.userInfo ?? [:])) }
                 .task { session.restore() }
+                .task {
+                    // Pages that waited while Spark stayed open.
+                    for await path in NWPathMonitor() where path.status == .satisfied {
+                        session.reconnect()
+                        session.episodes?.resume()
+                        await session.local?.clipper?.run()
+                        await session.librarySync?.resume()
+                    }
+                }
+                .onChange(of: session.episodes?.isWorking) { if let episodes = session.episodes { LongWork.follow(episodes) } }
                 .onChange(of: phase) {
                     switch phase {
                     case .active:
+                        session.reconnect()
                         session.connection?.store.refresh()
                         session.connection?.drafts.load()
+                        session.local?.store.refresh()
+                        session.local?.drafts.load()
                         inbox.reload()
-                        Task { await session.connection?.sync.resume() }
+                        Task {
+                            await session.connection?.sync.resume()
+                            await session.librarySync?.resume()
+                        }
+                        // Pages that waited for a network.
+                        Task {
+                            await session.local?.clipper?.run()
+                            await session.subscriptions?.checkIfDue()
+                            session.episodes?.resume()
+                        }
                     case .background: leave()
                     default: session.saveNotes()
                     }
@@ -57,6 +79,13 @@ import SwiftUI
     }
 }
 
+/// One window. On an iPad there may be several, and each has its own place and width.
+private struct SceneView: View {
+    @State private var place = Place()
+
+    var body: some View { RootView().environment(place) }
+}
+
 /// Where the person is. It lives above the layout, so folding, rotating or resizing changes the layout and nothing else.
 @Observable final class Place {
     enum Tab: Hashable { case today, shelf, review, mine }
@@ -73,16 +102,31 @@ import SwiftUI
     var wide = false
     /// Room for an article and its notes, when the list leaves.
     var roomy = false
+    /// No room for two columns: a list would lie over the article.
+    var narrow = false
+    /// Where the window is folded in the middle, when it stands half open.
+    var fold: Fold?
     /// The article on each tab whose notes stand beside it. They take the room of the overview, or of the list as well.
     var notesOwners = [Tab: UUID]()
 
     /// The narrowest window with that room.
     nonisolated static let threeColumns = 1100.0
+    /// The widest window with a single column.
+    nonisolated static let singleColumn = 740.0
     /// The narrowest window that leaves about 600 points for the text beside the notes.
     nonisolated static let notesColumn = 940.0
 
-    /// Whether the text and its notes leave no room for the list on this tab.
-    func leavesList(on tab: Tab) -> Bool { notesOwners[tab] != nil && !wide }
+    /// Whether the article, or the article and its notes, leave no room for the list on this tab.
+    func leavesList(on tab: Tab) -> Bool { notesOwners[tab] != nil && !wide || narrow && reads(on: tab) }
+
+    private func reads(on tab: Tab) -> Bool {
+        switch tab {
+        case .today: today != nil
+        case .shelf: shelf != nil
+        case .review: review != nil
+        case .mine: false
+        }
+    }
 
     func go(to destination: MobileSession.Destination) {
         switch destination {

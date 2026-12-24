@@ -107,6 +107,26 @@ extension ReaderPage {
 
     private enum Change { case save([ReadingMark]), done, refuse(String) }
 
+    private static func place(_ mark: ReadingMark) -> String { mark.section.rawValue + "/\(mark.paragraph)" }
+
+    /// What was typed for this paragraph before Spark was ended or the connection broke off.
+    /// It only takes the place of the note while the note and the paragraph are still the same.
+    public func unsavedNote(_ mark: ReadingMark) -> TypedNote? {
+        guard var typed = record.typed?[Self.place(mark)] else { return nil }
+        typed.fits = typed.note == mark.note && typed.quote == quote(of: mark)
+        return typed
+    }
+
+    /// Nil once it was saved or given up.
+    public func keepUnsaved(_ words: String?, for mark: ReadingMark) {
+        let quote = quote(of: mark)
+        connection?.store.change(item.key, shows: false) {
+            var all = $0.typed ?? [:]
+            all[Self.place(mark)] = words.map { TypedNote(words: $0, note: mark.note, quote: quote) }
+            $0.typed = all.isEmpty ? nil : all
+        }
+    }
+
     /// The service replaces the whole list, so every try starts from the list it has now.
     private func rewrite(settled: [String] = [], _ change: ([ReadingMark]) -> Change) async -> Bool {
         guard let connection, canEditMarks, let rev = document?.rev, !savingMark else { return false }
@@ -157,4 +177,15 @@ extension ReaderPage {
         markProblem = "另一台设备正在改同一篇，没有保存，请稍后再试。"
         return false
     }
+}
+
+/// What the person typed for a paragraph and has not saved.
+public struct TypedNote: Codable, Sendable, Equatable {
+    public let words: String
+    /// The note and the paragraph that the person saw.
+    let note: String
+    let quote: String?
+    public internal(set) var fits = true
+
+    private enum CodingKeys: CodingKey { case words, note, quote }
 }

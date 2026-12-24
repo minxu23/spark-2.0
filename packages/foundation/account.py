@@ -4,6 +4,7 @@ import io
 import secrets
 import zipfile
 
+from . import member_models, relays
 from .workspace import cancel_jobs, emit, fingerprint, require, string
 
 OPERATIONS = {"account_export", "account_delete_request", "account_delete_cancel"}
@@ -50,7 +51,7 @@ def export(c, me, now):
     return dict(zipBase64=base64.b64encode(buf.getbuffer()).decode(), scope=SCOPE, **counts)
 
 
-def call(c, op, user, data, now, state):
+def call(space, c, op, user, data, now, state):
     me = user["id"]
     if op == "account_delete_request":
         require(set(data) == {"primaryToken", "confirm"} and data["confirm"] is True)
@@ -58,6 +59,9 @@ def call(c, op, user, data, now, state):
                 403, "invalid_primary")
         c.execute("INSERT INTO account_deletions(member,due) VALUES(?,?)", (me, now + WAIT))
         cancel_jobs(c, me)
+        # Nobody could remove the key any more once the account is closed.
+        member_models.forget(space, c, me)
+        relays.clear(c, me)
     else:
         require(not data)
         if op == "account_export":

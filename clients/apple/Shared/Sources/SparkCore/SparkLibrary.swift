@@ -78,6 +78,8 @@ public struct TaskItem: Codable, Sendable, Equatable, Identifiable {
     public let updated: Int?
     public let title, video: String?
     public let execution: Execution?
+    /// The manuscript is finished, and the person's model can still write its summary.
+    public var canSummarize: Bool? = nil
 
     public var canRead: Bool { state == "done" && execution?.actions.contains("reader") == true }
 }

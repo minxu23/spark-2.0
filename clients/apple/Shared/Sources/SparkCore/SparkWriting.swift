@@ -23,8 +23,12 @@ public actor WritingClient {
         public let allowAudio, paidModel: Bool
         public let modelCost, audioUploadBytes, remaining: Int
 
-        /// Anything that costs money, uploads audio or is seen by others is not offered on a phone.
-        public var isFreeAndPrivate: Bool { !paidModel && modelCost == 0 && audioUploadBytes == 0 && result == "private" }
+        public let payer, model: String?
+
+        /// The model that the person chose and pays for directly.
+        public var ownModel: String? { paidModel && payer == "member" && model?.isEmpty == false ? model : nil }
+        /// A price of the service itself, an upload of audio or a result that others see is not offered on a phone.
+        public var isAcceptable: Bool { (!paidModel || ownModel != nil) && modelCost == 0 && audioUploadBytes == 0 && result == "private" }
     }
 
     private struct Written: Decodable { let id: String; let rev: Int }
@@ -64,22 +68,26 @@ public actor WritingClient {
 
     /// Stores a new private document. The same request with the same content is stored once, however often it is sent.
     public func create(id: String, request: String, title: String, body: String, label: (category: String, source: String)?,
-                       attachments: [Attachment]) async throws {
+                       attachments: [Attachment], of original: String? = nil) async throws {
         var payload: [String: Any] = ["id": id, "base": 0, "request": request, "title": title, "body": body]
+        // Only the library of a phone asks where a copy came from.
+        if let original { payload["of"] = original }
         if let label { (payload["category"], payload["source"]) = (label.category, label.source) }
-        if !attachments.isEmpty {
-            payload["attachments"] = attachments.map {
-                ["name": $0.name, "data": $0.data.base64EncodedString(), "sha256": SparkTransport.fingerprint($0.data)]
-            }
-        }
+        if !attachments.isEmpty { payload["attachments"] = Self.fields(attachments) }
         let written: Written = try await call(.put, payload)
         guard written.id == id, written.rev == 1 else { throw ReadingProblem.unreadable }
     }
 
+    private static func fields(_ attachments: [Attachment]) -> [[String: String]] {
+        attachments.map { ["name": $0.name, "data": $0.data.base64EncodedString(), "sha256": SparkTransport.fingerprint($0.data)] }
+    }
+
     /// Replaces the text of the person's own article and returns the new revision. The service stops sharing it.
-    /// Attachments and labels stay, because they are not named here.
-    public func save(id: String, base: Int, request: String, title: String, body: String) async throws -> Int {
-        let written: Written = try await call(.put, ["id": id, "base": base, "request": request, "title": title, "body": body])
+    /// Attachments stay unless new ones are given, which take the place of all of them. Labels stay, because they are not named here.
+    public func save(id: String, base: Int, request: String, title: String, body: String, attachments: [Attachment]? = nil) async throws -> Int {
+        var payload: [String: Any] = ["id": id, "base": base, "request": request, "title": title, "body": body]
+        if let attachments { payload["attachments"] = Self.fields(attachments) }
+        let written: Written = try await call(.put, payload)
         guard written.id == id, written.rev > base else { throw ReadingProblem.unreadable }
         return written.rev
     }
@@ -189,16 +197,18 @@ public actor WritingClient {
     }
 
     /// Returns the id of the task. The same request starts it once.
-    public func submit(request: String, video: String, allowAudio: Bool) async throws -> String {
-        let task: Task = try await call(.submit, ["request": request, "video": video, "allowAudio": allowAudio])
+    public func submit(request: String, video: String, allowAudio: Bool, model: String? = nil) async throws -> String {
+        var payload: [String: Any] = ["request": request, "video": video, "allowAudio": allowAudio]
+        if let model { payload["model"] = model }
+        let task: Task = try await call(.submit, payload)
         return task.id
     }
 
     public enum TaskAction: String, Sendable, CaseIterable { case pause, resume, cancel, retry }
 
-    public func act(_ action: TaskAction, on id: String) async throws {
+    public func act(_ action: TaskAction, on id: String, model: String? = nil) async throws {
         let operation: Operation = switch action { case .pause: .pause; case .resume: .resume; case .cancel: .cancel; case .retry: .retry }
-        let task: Task = try await call(operation, ["id": id])
+        let task: Task = try await call(operation, model.map { ["id": id, "model": $0] } ?? ["id": id])
         guard task.id == id else { throw ReadingProblem.unreadable }
     }
 }

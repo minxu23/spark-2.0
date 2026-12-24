@@ -76,6 +76,29 @@ import Testing
         #expect(folder.data(again.items[0].files[0], of: id) == nil)
     }
 
+    @Test func aReceiptKeepsNoWords() async throws {
+        let service = FakeService(), connection = try await self.connection(service), inbox = Inbox(folder: folder)
+        inbox.add(title: "随手记", text: "只给自己看", remark: "也是")
+        let id = inbox.items[0].id
+        await service.set { $0.answers["put"] = ["id": id.uuidString.lowercased(), "rev": 1] }
+        #expect(await inbox.submit(id, to: connection))
+        #expect(Inbox(folder: folder).items.first?.place == .sent)
+        let file = try String(contentsOf: folder.root.appending(path: id.uuidString).appending(path: ".item.json"), encoding: .utf8)
+        #expect(file.contains("随手记") && !file.contains("只给自己看") && !file.contains("也是"))
+    }
+
+    @Test func anUnfinishedNoteLeavesTheSettings() throws {
+        let name = "spark-draft-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set("没写完", forKey: "inbox.draft")
+        let inbox = Inbox(folder: folder, defaults: defaults)
+        #expect(inbox.draft == "没写完" && defaults.string(forKey: "inbox.draft") == nil)
+        inbox.draft = "接着写"
+        #expect(Inbox(folder: folder, defaults: defaults).draft == "接着写")
+        inbox.draft = ""
+        #expect(Inbox(folder: folder, defaults: defaults).draft == "" && inbox.items.isEmpty)
+    }
+
     @Test func aRefusedItemCanBeChanged() async throws {
         let service = FakeService()
         let connection = try await self.connection(service), inbox = Inbox(folder: folder)
@@ -85,6 +108,16 @@ import Testing
         #expect(await inbox.submit(id, to: connection) == false)
         #expect(inbox.items[0].submission == nil && inbox.edit(id) { $0.title = "新标题" })
         #expect(Inbox(folder: folder).items[0].title == "新标题" && !connection.ended)
+    }
+
+    @Test func aFullAccountIsNamedAsTheReason() async throws {
+        let service = FakeService()
+        let connection = try await self.connection(service), inbox = Inbox(folder: folder)
+        inbox.add(title: "随手记", text: "潮汐")
+        let id = inbox.items[0].id
+        await service.set { $0.refusals["put"] = (413, "storage_limit") }
+        #expect(await inbox.submit(id, to: connection) == false)
+        #expect(inbox.items[0].submission == nil && inbox.problem?.contains("存储空间已满") == true)
     }
 
     @Test func anotherPersonNeverReceivesWhatWasAsked() async throws {
@@ -116,11 +149,27 @@ import Testing
                                      "audioUploadBytes": 0, "remaining": 3, "policy": "captions_only", "service": "team"]
             $0.answers["submit"] = ["id": "job1", "state": "queued"]
         }
-        #expect(try await connection.offer("abcdefghijk", allowAudio: false).isFreeAndPrivate)
+        #expect(try await connection.offer("abcdefghijk", allowAudio: false).isAcceptable)
         #expect(await inbox.submit(id, to: connection, asEpisode: true))
         #expect(inbox.items[0].submission?.task == "job1")
         #expect(await sent(service, "submit").map { $0["video"] as? String } == ["abcdefghijk"])
         #expect(await sent(service, "put").isEmpty)
+        // The person's own model is named, and a price of the service itself is not accepted.
+        inbox.add(title: "另一期", address: "https://youtu.be/bbcdefghijk")
+        let other = inbox.items[0].id
+        await service.set {
+            $0.answers["preview"] = ["video": "bbcdefghijk", "allowAudio": false, "result": "private", "paidModel": true, "modelCost": 0,
+                                     "audioUploadBytes": 0, "remaining": 3, "payer": "member", "model": "some/model"]
+        }
+        let offer = try await connection.offer("bbcdefghijk", allowAudio: false)
+        #expect(offer.isAcceptable && offer.ownModel == "some/model")
+        #expect(await inbox.submit(other, to: connection, asEpisode: true, model: offer.ownModel))
+        #expect(await sent(service, "submit").last?["model"] as? String == "some/model")
+        await service.set {
+            $0.answers["preview"] = ["video": "bbcdefghijk", "allowAudio": false, "result": "private", "paidModel": true, "modelCost": 0,
+                                     "audioUploadBytes": 0, "remaining": 3]
+        }
+        #expect(try await !connection.offer("bbcdefghijk", allowAudio: false).isAcceptable)
         // The same kind of address sent as a link is a page from then on.
         inbox.add(title: "链接", address: "https://youtu.be/abcdefghijk")
         let link = inbox.items[0].id

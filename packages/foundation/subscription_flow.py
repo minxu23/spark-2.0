@@ -10,11 +10,11 @@ from xml.etree.ElementTree import ParseError
 import json
 import time
 
-from . import tasks
+from . import storage, tasks
 from . import subscription_fetch as fetch
 from . import subscription_history as history
 from .library import label_feed
-from .workspace import Problem, require, string, uid
+from .workspace import GROWING, Problem, require, string, uid
 
 OPERATIONS = {"subscription_" + op for op in ("inbox","schedule","clip","check","plan","confirm","start")}
 ACTIONABLE = {"new", "backlog", "unknown", "failed"}
@@ -34,13 +34,16 @@ def lanes(owner):
 
 
 @contextmanager
-def authorized(space, token):
+def authorized(space, token, op=""):
+    """A growing operation is checked against the member's storage limit before it is committed."""
     with space.transaction(token) as c:
         now = int(time.time())
         space.freeze_due(c, now)
         info = space.dispatch(c, "capabilities", token, {}, now, {})
         require(info["subscriptionSources"], 403, "access_denied")
+        before = storage.measure(c, info["member"], op) if op in GROWING else None
         yield c, info["member"], now
+        storage.settle(c, before)
 
 
 def _fetch(pair):
@@ -83,11 +86,20 @@ def _record_later(space, token, owner, target, started, future):
     """Apply the same identity and version checks as a result that arrives in time."""
     try:
         rows = future.result()
-        with authorized(space, token) as (c, current, _):
-            require(owner == current, 403, "access_denied")
-            latest = history.check_targets(history.inbox(c, owner, space), {"ids": [target["id"]]})
-            require(latest == [target], 409, "sources_changed")
-            history.record_check(c, target, rows, started)
+
+        def record(op, rows, *failure):
+            with authorized(space, token, op) as (c, current, _):
+                require(owner == current, 403, "access_denied")
+                latest = history.check_targets(history.inbox(c, owner, space), {"ids": [target["id"]]})
+                require(latest == [target], 409, "sources_changed")
+                history.record_check(c, target, rows, started, *failure)
+        try:
+            record("subscription_check", rows)
+        except Problem as problem:
+            if problem.reason != "storage_limit":
+                raise
+            # Nobody waits for this answer any more, so leave the reason beside the source.
+            record("", None, "storage_limit")
     except Problem:
         pass  # Access or the source changed while waiting, so the result no longer applies.
     finally:
@@ -116,7 +128,7 @@ def check(space, token, data):
         if future not in finished:
             history.CHECKING.add(target["id"])
             future.add_done_callback(partial(_record_later, space, token, owner, target, started))
-    with authorized(space, token) as (c, current, _):
+    with authorized(space, token, "subscription_check") as (c, current, _):
         require(owner == current, 403, "access_denied")
         if ready:
             latest = history.check_targets(history.inbox(c, owner, space),
@@ -128,8 +140,9 @@ def check(space, token, data):
 
 
 def _changes(data, items):
-    require(set(data) == {"version", "selected", "ignore", "restore", "allowAudio"})
-    require(type(data["allowAudio"]) is bool)
+    # `podcasts` says that the client counts the episodes of ordinary podcasts as tasks too.
+    require(set(data) - {"podcasts"} == {"version", "selected", "ignore", "restore", "allowAudio"})
+    require(type(data["allowAudio"]) is bool and type(data.get("podcasts", False)) is bool)
     seen = set()
     for field in ("selected", "ignore", "restore"):
         values = data[field]
@@ -149,18 +162,22 @@ def _changes(data, items):
 def preview(space, c, owner, now, data, snapshot):
     require(string(data, "version") == snapshot["version"], 409, "inbox_changed")
     chosen = _changes(data, {item["id"]:item for item in snapshot["items"]})
-    videos = sum(bool(item["video"]) for item in chosen)
+    videos = sum(history.is_episode(item, data) for item in chosen)
     require(not videos or space.enabled, 503, "worker_disabled")
-    terms = tasks.require_local_terms() if videos else {}
+    if videos:
+        tasks.require_local_terms()
+    # The plan runs with the model that this preview names, or not at all.
+    terms = tasks.episode_terms(space, c, owner) if videos else {}
     remaining = space.remaining(c, owner, now)
     require(videos <= remaining, 429, "quota_exceeded")
     groups = Counter(item["source"] for item in chosen)
     key = uid()
     c.execute("DELETE FROM feed_plans WHERE owner=? AND created<? AND receipt IS NULL", (owner, now-3600))
     c.execute("INSERT INTO feed_plans(owner,id,created,version,changes) VALUES(?,?,?,?,?)",
-              (owner, key, now, snapshot["version"], json.dumps(data)))
+              (owner, key, now, snapshot["version"], json.dumps(dict(data, model=terms.get("model")))))
+    model = terms.pop("model", "只存文字稿，不写小结" if space.own_models else "服务端本地整理") if videos else "仅抓取正文"
     return dict(plan=key, count=len(chosen), groups=[dict(source=k,count=v) for k,v in groups.items()],
-                **terms, service=space.mode, model="服务端本地整理" if videos else "仅抓取正文",
+                **terms, service=space.mode, model=model,
                 allowAudio=data["allowAudio"], remaining=remaining, expectedCalls=videos)
 
 
@@ -176,7 +193,8 @@ def unchanged(space, c, owner, row):
     current = history.inbox(c, owner, space)
     require(current["version"] == row["version"], 409, "inbox_changed")
     items = {item["id"]:item for item in current["items"]}
-    if any(items[key]["video"] for key in json.loads(row["changes"])["selected"]):
+    changes = json.loads(row["changes"])
+    if any(history.is_episode(items[key], changes) for key in changes["selected"]):
         tasks.require_local_terms()
     return items
 
@@ -196,12 +214,16 @@ def confirm(space, c, owner, row):
 
 def _publish(space, c, owner, now, key, changes, chosen, articles):
     jobs, docs, failures = [], [], []
+    room, left_out = storage.room(c, owner), 0
+    if room is not None:
+        # The result of the plan and a row for each entry are stored in any case.
+        room -= 2048 + len(chosen) * (storage.ROW + 256)
     for item in chosen:
         request = "feed-" + key + "-" + item["id"]
-        if item["video"]:
+        if history.is_episode(item, changes):
             require(space.enabled, 503, "worker_disabled")
-            result = space.job(c, "submit", owner, dict(video=item["video"], request=request,
-                                                       allowAudio=changes["allowAudio"]), now)
+            result = space.job(c, "submit", owner, dict(history.request(item), request=request,
+                                                       allowAudio=changes["allowAudio"], model=changes.get("model")), now)
             c.execute("INSERT INTO job_titles(job,title) VALUES(?,?)", (result["id"], item["title"]))
             label_feed(c, "job", result["id"], item["source"])
             jobs.append(dict(id=result["id"],state=result["state"]))
@@ -213,6 +235,13 @@ def _publish(space, c, owner, now, key, changes, chosen, articles):
             title = name[:500]
             c.execute("UPDATE feed_items SET title=? WHERE source=? AND id=?", (title, item["source"], item["id"]))
         document = ""
+        size = len(content.encode()) + 4096 if content else 0
+        if room is not None and size > room:
+            # Keep what fits. This entry stays in the list and can be chosen again.
+            left_out += 1
+            content = ""
+        elif room is not None:
+            room -= size
         if content and content.strip() and len(content) <= 7900000:
             document = uid()
             body = "链接: " + item["url"] + "\n\n" + content
@@ -225,7 +254,8 @@ def _publish(space, c, owner, now, key, changes, chosen, articles):
         c.execute("""INSERT INTO feed_history(owner,id,document,failed) VALUES(?,?,?,?)
                      ON CONFLICT(owner,id) DO UPDATE SET document=excluded.document,failed=excluded.failed""",
                   (owner,item["id"],document,int(not document)))
-    result = dict(jobs=jobs,documents=docs,failed=failures)
+    require(docs or jobs or not left_out, 413, "storage_limit")
+    result = dict(jobs=jobs,documents=docs,failed=failures,**({"leftOut": left_out} if left_out else {}))
     c.execute("UPDATE feed_plans SET receipt=? WHERE id=?", (json.dumps(result),key))
     return result
 
@@ -234,7 +264,7 @@ def call(space, op, token, data):
     require(type(data) is dict)
     if op == "subscription_check":
         return check(space, token, data)
-    with authorized(space, token) as (c, owner, now):
+    with authorized(space, token, op) as (c, owner, now):
         if op == "subscription_schedule":
             from .automation import configure
             configure(space, c, owner, data, now)
@@ -272,10 +302,12 @@ def start(space, token, data, owner):
         changes = json.loads(row["changes"])
         chosen = [items[key] for key in changes["selected"]]
         require(chosen)
+        # Fetching can take minutes, so find out first.
+        require(not storage.full(c, owner), 413, "storage_limit")
     # Don't hold a database lock during network I/O. Recheck identity and history before publication.
     articles = {}
     for item in chosen:
-        if item["video"]:
+        if history.is_episode(item, changes):
             continue
         with authorized(space, token) as (c, current, now):
             require(current == owner, 403, "access_denied")
@@ -286,7 +318,7 @@ def start(space, token, data, owner):
                 require(c.execute("SELECT 1 FROM subscription_sources WHERE id=? AND owner=? AND active",
                                   (item["source"],owner)).fetchone(),409,"sources_changed")
         articles[item["id"]] = _fetch((fetch.article,item["url"]))
-    with authorized(space, token) as (c, current, now):
+    with authorized(space, token, "subscription_start") as (c, current, now):
         require(current == owner, 403, "access_denied")
         row = load(c, owner, data, now)
         if row["receipt"]:

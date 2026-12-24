@@ -368,6 +368,9 @@ private struct PublicationServiceHistory: View {
                 Text(verbatim: item.title).font(.headline)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: PublicationDraft.Kind.label(for: item) + " · " + item.nickname)
+                    if manages, let author = item.author {
+                        Text(verbatim: author == link.info.member ? "由你发布" : "发布者 " + author).textSelection(.enabled)
+                    }
                     Text("发布于 \(date(item.created))")
                     if history.isWithdrawn(item) {
                         Text(item.withdrawn == 0 ? "已撤回" : "已撤回 · \(date(item.withdrawn))")

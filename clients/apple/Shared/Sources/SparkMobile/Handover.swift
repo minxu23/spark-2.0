@@ -39,7 +39,7 @@ extension MobileSession {
         waitingHandoff = handoff
         guard connection != nil || isConnecting else {
             waitingHandoff = nil
-            return handoffProblem = "请先在这台设备上配对同一个账号，才能接着看。"
+            return handoffProblem = Self.pairFirst
         }
         Task { await followHandoff() }
     }
@@ -51,6 +51,8 @@ extension MobileSession {
         do {
             let found = try await connection.client.resolve(handoff)
             guard connection === self.connection else { return }
+            // It belongs to the service.
+            showService()
             switch (found.type, found.target.id) {
             case (.reading, let id?):
                 guard let kind = ResourceKind(rawValue: found.target.kind) else { throw ReadingProblem.unreadable }

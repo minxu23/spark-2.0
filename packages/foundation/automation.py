@@ -2,7 +2,7 @@
 import threading
 import time
 
-from . import public_sources
+from . import public_sources, storage
 from . import subscription_history as history
 from .library import label_feed
 from .subscription_flow import _fetch, fetch
@@ -62,11 +62,14 @@ def due(db, now, served=None, source=None, youtube=None):
 
 def enqueue(space, db, rule, now, before):
     owner, source = rule["owner"], rule["source"]
+    from .tasks import automatic_model
     if not space.enabled:
         return "disabled", 0
     picked = []
+    # What arrives by itself is only read. Listening takes this server hours, so a member asks for it.
+    automatic = dict(allowAudio=False, podcasts=True)
     for item in history.inbox(db,owner,space)["items"]:
-        if item["source"] != source or not item["video"] or item["state"] != "new":
+        if item["source"] != source or not history.is_episode(item, automatic) or item["state"] != "new":
             continue
         published = history.timestamp(item["published"])
         if item["id"] in before or not published or not rule["enabled_at"] < published <= now:
@@ -74,8 +77,8 @@ def enqueue(space, db, rule, now, before):
         picked.append(item)
     remaining = space.remaining(db,owner,now)
     for item in picked[:remaining]:
-        job = space.job(db,"submit",owner,dict(video=item["video"],request="auto-"+uid(),
-                                               allowAudio=False),now)
+        job = space.job(db,"submit",owner,dict(history.request(item),request="auto-"+uid(),
+                                               allowAudio=False,model=automatic_model(space,db,owner)),now)
         db.execute("INSERT INTO job_titles(job,title) VALUES(?,?)",(job["id"],item["title"]))
         label_feed(db,"job",job["id"],source)
     return ("quota" if len(picked)>remaining else "queued" if picked else "checked",
@@ -89,6 +92,11 @@ def tick(space, clock=time.time, stop=None, served=None, youtube=None):
     started = int(clock())
     with space.transaction() as db:
         rule = due(db,started,served,youtube=youtube)
+        if rule and storage.full(db, rule["owner"]):
+            # Ask again at the usual time. Without a new date this rule would come up forever.
+            db.execute("UPDATE feed_rules SET due=?,outcome='storage_limit',queued=0 WHERE source=?",
+                       (started+rule["minutes"]*60,rule["source"]))
+            return True
     if not rule:
         return False
     rows = _fetch((fetch.discover,rule["url"]))

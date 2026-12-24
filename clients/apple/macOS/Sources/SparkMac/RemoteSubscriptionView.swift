@@ -569,7 +569,7 @@ struct RemoteSubscriptionView: View {
     return VStack(alignment: .leading, spacing: 8) {
       Text("忽略 \(m.choices.ids(.ignore).count) · 恢复 \(m.choices.ids(.restore).count)")
       if box.episode
-        && box.items.contains(where: { !$0.video.isEmpty && m.choices.actions[$0.id] == .select })
+        && box.items.contains(where: { $0.mayListen && m.choices.actions[$0.id] == .select })
       {
         Toggle("字幕优先，缺稿时允许转写", isOn: $m.choices.audio)
       }
@@ -579,7 +579,8 @@ struct RemoteSubscriptionView: View {
         }
         Text("\(p.service) · \(p.model) · \(p.count) 篇")
         if let calls = p.expectedCalls, calls > 0 {
-          Text("私人结果 · 模型费用为零 · 不上传本机音频").font(.caption)
+          Text(p.ownModel == nil ? "私人结果 · 模型费用为零 · 不上传本机音频"
+               : "私人结果 · 模型费用由模型服务商向你收取 · 不上传本机音频").font(.caption)
           Text("预计整理 \(calls) 期 · 字幕状态在处理时核实").font(.caption)
         }
         Text("剩余任务额度 " + p.remaining.formatted() + " 次")

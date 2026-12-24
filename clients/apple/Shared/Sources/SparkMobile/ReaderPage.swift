@@ -14,7 +14,13 @@ import SparkCore
     public private(set) var loading = false
     public private(set) var problem: String?
     public private(set) var section = ReadingSection.body
-    public private(set) var blocks = [ReadingSection: [ArticleBlock]]()
+    public private(set) var blocks = [ReadingSection: [ArticleBlock]]() { didSet { bilinguals = blocks.compactMapValues { Bilingual($0) } } }
+    private var bilinguals = [ReadingSection: Bilingual]()
+    /// Where translations stand below their paragraphs.
+    public var bilingual: Bilingual? { bilinguals[section] }
+    public func shows(_ block: Int, in language: Bilingual.Language) -> Bool { bilingual?.shows(block, in: language) ?? true }
+    /// The block to go to when this one is not on the screen.
+    public func visible(_ block: Int, in language: Bilingual.Language) -> Int { bilingual?.visible(block, in: language) ?? block }
     /// Read together with the blocks. A long text has too many headings to read them again on every update of a view.
     private var outlines = [ReadingSection: [Heading]]()
     public private(set) var pictures = Pictures.none
@@ -27,6 +33,8 @@ import SparkCore
     @ObservationIgnored var paragraphs = [ReadingSection: [String]]()
     /// Counts the jumps that the screen has to follow, as opposed to its own scrolling.
     public private(set) var jumps = 0
+    /// Somebody asked for the passage at the place of the page. It is not where another device stopped, and the screen has not shown it yet.
+    public var isAsked = false
     /// Where the highlights of this phone stand in the text. One that is missing here was not found again.
     public internal(set) var spots = [UUID: Spot]()
     /// Highlights whose words stand somewhere else since an edit. The person confirms the new place.
@@ -60,7 +68,10 @@ import SparkCore
     /// When this text was kept, while the service cannot be reached.
     public private(set) var offlineSince: Date?
     /// Whether a screen shows this page.
-    @ObservationIgnored public var isOpen = false
+    public var isOpen: Bool { openings > 0 }
+    /// The windows that show it.
+    @ObservationIgnored private var openings = 0
+    public func show(_ on: Bool) { openings = max(0, openings + (on ? 1 : -1)) }
 
     init(item: ShelfItem, connection: Connection) {
         self.item = item
@@ -163,6 +174,7 @@ import SparkCore
     private func go(to block: Int) {
         place = block
         jumps += 1
+        isAsked = true
     }
 
     /// Goes to a heading of the outline or to a note.
@@ -192,7 +204,28 @@ import SparkCore
     }
 
     private nonisolated static func headings(of blocks: [ArticleBlock]) -> [Heading] {
-        blocks.compactMap { if case .heading(let level, let text) = $0.kind { Heading(id: $0.id, level: level, title: ArticleText.plain(text)) } else { nil } }
+        blocks.compactMap {
+            switch $0.kind {
+            case .heading(let level, let text): Heading(id: $0.id, level: level, title: ArticleText.plain(text))
+            case .paragraph(let text): subheading(text).map { [id = $0.id] title in Heading(id: id, level: 3, title: title) }
+            default: nil
+            }
+        }
+    }
+
+    /// A short bold line that stands alone, as many writers mark their sections. One that ends in a colon names who speaks.
+    nonisolated static func subheading(_ text: String) -> String? {
+        guard text.count <= 48, let words = text.trimmingCharacters(in: .whitespaces).wholeMatch(of: /\*\*([^*\n]+)\*\*/)?.1 else { return nil }
+        let title = ArticleText.plain(String(words)).trimmingCharacters(in: .whitespaces)
+        guard !title.isEmpty, !title.hasSuffix("："), !title.hasSuffix(":") else { return nil }
+        return title.hasSuffix("。") ? String(title.dropLast()) : title
+    }
+
+    /// The heading above the place where the person reads.
+    public var currentHeading: Int? {
+        guard let place else { return nil }
+        let order = Dictionary(uniqueKeysWithValues: current.enumerated().map { ($1.id, $0) })
+        return outline.last { order[$0.id].map { $0 <= place } == true }?.id
     }
 
     /// The page or the video this text was made from, if it says so.
@@ -356,7 +389,7 @@ import SparkCore
             (paragraphs, spots, original, saved, offlineSince) = ([:], [:], nil, nil, nil)
             (moved, stuck, confirming, earlier, origin, writing) = ([], [], [], nil, nil, [:])
             // Thirty days are over, but the access to the article is not.
-            if error as? ReadingProblem != .expired {
+            if error as? ReadingProblem != .expired, !connection.isLocal {
                 connection.store.dropQuotes(item.key)
                 connection.offline.remove(item.key)
             }
@@ -388,6 +421,29 @@ import SparkCore
             guard highlight.section == section, let spot = spots[highlight.id]?.all.first(where: { $0.path == path }) else { return nil }
             return (highlight, spot.range)
         }
+    }
+
+    /// In the order of the text. What was not found again comes last.
+    public var highlightsInOrder: [Highlight] {
+        func order(_ highlight: Highlight) -> [Int] {
+            guard let spot = spots[highlight.id] else { return [2] }
+            return [highlight.section == .summary ? 0 : 1] + spot.path + [spot.range.lowerBound]
+        }
+        return record.highlights.sorted { order($0).lexicographicallyPrecedes(order($1)) }
+    }
+
+    /// All notes of this article as Markdown, to copy or to give to another app. Empty when there are none.
+    public var notesText: String {
+        var parts = [String]()
+        func add(_ quote: String?, _ note: String) {
+            if let quote { parts.append("> " + quote.replacing("\n", with: "\n> ")) }
+            if !note.isEmpty { parts.append(note) }
+        }
+        if !record.reflection.isEmpty { parts.append(record.reflection) }
+        for highlight in highlightsInOrder { add(spots[highlight.id]?.quote ?? highlight.quote, highlight.note) }
+        for mark in document?.marks ?? [] { add(quote(of: mark), mark.note) }
+        guard !parts.isEmpty else { return "" }
+        return (["# " + (document?.title ?? item.title)] + parts + (original.map { ["原网页：\($0.absoluteString)"] } ?? [])).joined(separator: "\n\n") + "\n"
     }
 
     /// Marks a range of the characters on the screen. The same range again gives the highlight that is there.
@@ -463,7 +519,13 @@ import SparkCore
         spots.merge(Self.locate([new], in: blocks)) { $1 }
     }
 
-    public func setReflection(_ text: String) { store?.change(item.key) { $0.reflection = text } }
+    public func setReflection(_ text: String) {
+        store?.change(item.key) {
+            $0.reflection = text
+            // What is written after that is the person's own.
+            if !SparkText.hasVisibleText(text) { $0.reflectionOrigin = nil }
+        }
+    }
 
     /// The item with the choices made on this phone.
     public var state: ShelfItem { connection?.merged(item) ?? item }
@@ -485,8 +547,22 @@ import SparkCore
         store?.change(item.key, shows: false) { ($0.pages[SparkTransport.fingerprint(data)], $0.moved) = (page, Date()) }
     }
 
-    public var showsPictures: Bool {
-        item.kind == .doc && blocks.values.joined().contains { if case .image(_, let source) = $0.kind { ArticleBlock.attachment(source) != nil } else { false } }
+    public var showsPictures: Bool { hasPicture { ArticleBlock.attachment($0) != nil } }
+
+    /// Whether the text names pictures that lie on the web.
+    public var hasWebPictures: Bool { hasPicture { ArticleBlock.webAddress($0) != nil } }
+
+    private func hasPicture(_ fits: (String) -> Bool) -> Bool {
+        func has(_ blocks: [ArticleBlock]) -> Bool {
+            blocks.contains {
+                switch $0.kind {
+                case .image(_, let source): fits(source)
+                case .quote(let inner): has(inner)
+                default: false
+                }
+            }
+        }
+        return item.kind == .doc && blocks.values.contains(where: has)
     }
 
     /// Attachments come with the whole document, up to about 14 MB, so only an article with pictures asks for them.

@@ -27,6 +27,8 @@ private struct Shared {
     var title = ""
     var address: String?
     var text = ""
+    /// What stood beside the address and is not the title.
+    var remark = ""
     var files = [(name: String, data: Data)]()
     var missed = 0
     /// Files left out because of the limits of the service.
@@ -42,8 +44,11 @@ private struct ShareView: View {
     @State private var title = ""
     @State private var remark = ""
     @State private var staysHere = false
+    @State private var later = false
     @State private var problem: String?
     @State private var saving = false
+    /// No service is connected, so there is nothing to choose.
+    private let goesToLibrary = (Bundle.main.object(forInfoDictionaryKey: "SparkAppGroup") as? String).flatMap(InboxFolder.shared(group:))?.goesToLibrary == true
 
     var body: some View {
         NavigationStack {
@@ -53,24 +58,27 @@ private struct ShareView: View {
                         TextField("标题", text: $title, axis: .vertical).lineLimit(1...4)
                         if let address = shared.address { Text(verbatim: address).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
                         if !shared.text.isEmpty { Text(verbatim: shared.text).font(.callout).lineLimit(5) }
-                        if shared.tooLarge > 0 { Text("有 \(shared.tooLarge) 个文件放不下，不会收录。一次合计不超过 10 MB，大文件请在 Mac 上收录。").foregroundStyle(.red) }
+                        if shared.tooLarge > 0 { Text("有 \(shared.tooLarge) 个文件放不下，不会收录。一次合计不超过 10 MB。").foregroundStyle(.red) }
                         if shared.tooMany > 0 { Text("有 \(shared.tooMany) 个文件不会收录。一次最多 32 个。").foregroundStyle(.red) }
                         if shared.missed > 0 { Text("有 \(shared.missed) 项没有读到，不会收录。").foregroundStyle(.red) }
                         ForEach(Array(shared.files.enumerated()), id: \.offset) { _, file in
                             LabeledContent(file.name) { Text(Int64(file.data.count), format: .byteCount(style: .file)) }
                         }
                     }
-                    Section("想放到哪里") {
-                        Picker("想放到哪里", selection: $staysHere) {
-                            Text("打开 Spark 后确认提交").tag(false)
-                            Text("只存在这台设备").tag(true)
+                    if !goesToLibrary {
+                        Section("想放到哪里") {
+                            Picker("想放到哪里", selection: $staysHere) {
+                                Text("打开 Spark 后确认提交").tag(false)
+                                Text("只存在这台设备").tag(true)
+                            }
+                            .pickerStyle(.inline).labelsHidden()
                         }
-                        .pickerStyle(.inline).labelsHidden()
                     }
                     Section {
                         TextField("备注（可选）", text: $remark, axis: .vertical).lineLimit(1...6)
+                        Toggle("稍后再读", isOn: $later)
                     } footer: {
-                        Text("现在只存在这台设备上，不上传。下次打开 Spark 时，核对内容和目标后再提交。")
+                        Text(goesToLibrary ? "只存在这台设备上，不上传。下次打开 Spark 时放进本机资料库。" : "现在只存在这台设备上，不上传。下次打开 Spark 时，核对内容和目标后再提交。")
                     }
                     if let problem { Section { Text(problem).foregroundStyle(.red) } }
                 } else {
@@ -88,6 +96,7 @@ private struct ShareView: View {
             guard shared == nil else { return }
             let new = await Self.read(items)
             title = new.title
+            if remark.isEmpty { remark = new.remark }
             shared = new
         }
     }
@@ -101,7 +110,7 @@ private struct ShareView: View {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             _ = try inbox.add(title: title.isEmpty ? shared.title : title, address: shared.address, text: shared.text,
-                              remark: remark.trimmingCharacters(in: .whitespacesAndNewlines), files: shared.files, staysHere: staysHere)
+                              remark: remark.trimmingCharacters(in: .whitespacesAndNewlines), files: shared.files, staysHere: staysHere, later: later)
             // Stays set while the sheet closes, so a second tap cannot store it twice.
             saving = true
             done(true)
@@ -132,6 +141,11 @@ private struct ShareView: View {
                 let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if result.address == nil, let url = URL(string: words), ["http", "https"].contains(url.scheme?.lowercased()), url.host() != nil {
                     result.address = words
+                } else if result.address == nil, let link = LinkText.only(in: words) {
+                    // Many apps share a title, the address and an invitation as one text.
+                    result.address = link.address
+                    if result.title.isEmpty || result.title == words { result.title = String(link.rest.prefix(120)) }
+                    if !link.rest.isEmpty, link.rest != result.title { result.remark = link.rest }
                 } else if words != result.title {
                     result.text += (result.text.isEmpty ? "" : "\n\n") + words
                 }

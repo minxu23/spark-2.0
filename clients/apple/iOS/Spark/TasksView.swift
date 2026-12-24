@@ -11,6 +11,7 @@ struct TasksView: View {
     @State private var acting: String?
     @State private var failure: (task: String, text: String)?
     @State private var cancelling: TaskItem?
+    @State private var paying: (task: TaskItem, model: String)?
 
     private enum Group: String, CaseIterable {
         case all = "全部", active = "进行中", failed = "失败", done = "已完成"
@@ -68,6 +69,13 @@ struct TasksView: View {
         } message: { task in
             Text(verbatim: task.name)
         }
+        .confirmationDialog(paying?.task.retryTitle ?? "", isPresented: Binding(get: { paying != nil }, set: { if !$0 { paying = nil } }),
+                            titleVisibility: .visible, presenting: paying) { offer in
+            Button(offer.task.retryTitle) { act(.retry, offer.task, model: offer.model) }
+            Button("返回", role: .cancel) {}
+        } message: { offer in
+            Text(verbatim: "翻译和小结用你选的 \(offer.model)，费用由模型服务商向你收取。")
+        }
         .navigationDestination(item: $opened) { ReaderView(page: $0).toolbar(width == .compact ? .hidden : .automatic, for: .tabBar) }
     }
 
@@ -76,9 +84,16 @@ struct TasksView: View {
         if !actions.isEmpty {
             HStack(spacing: 24) {
                 ForEach(actions, id: \.self) { action in
-                    Button(action.title) { if action == .cancel { cancelling = task } else { act(action, task) } }
+                    let title = action == .retry ? task.retryTitle : action.title
+                    Button(title) {
+                        switch action {
+                        case .cancel: cancelling = task
+                        case .retry: retry(task)
+                        default: act(action, task)
+                        }
+                    }
                         .buttonStyle(RoomyButton())
-                        .accessibilityLabel(action.title + "，" + task.name)
+                        .accessibilityLabel(title + "，" + task.name)
                 }
                 if acting == task.id { ProgressView() }
             }
@@ -86,11 +101,26 @@ struct TasksView: View {
         }
     }
 
-    private func act(_ action: WritingClient.TaskAction, _ task: TaskItem) {
+    /// Asks once more before the person's own model is used, because its provider charges for that.
+    private func retry(_ task: TaskItem) {
         guard acting == nil else { return }
         (acting, failure) = (task.id, nil)
         Task {
-            failure = await connection.act(action, on: task).map { (task.id, $0) }
+            do {
+                let model = try await connection.ownModel()
+                acting = nil
+                if let model { paying = (task, model) } else { act(.retry, task) }
+            } catch {
+                (acting, failure) = (nil, (task.id, "没有问到处理条件，请检查网络后再试。"))
+            }
+        }
+    }
+
+    private func act(_ action: WritingClient.TaskAction, _ task: TaskItem, model: String? = nil) {
+        guard acting == nil else { return }
+        (acting, failure) = (task.id, nil)
+        Task {
+            failure = await connection.act(action, on: task, model: model).map { (task.id, $0) }
             acting = nil
         }
     }
@@ -112,6 +142,8 @@ private extension WritingClient.TaskAction {
 private extension TaskItem {
     var name: String { title.flatMap { $0.isEmpty ? nil : $0 } ?? video.map { "YouTube 节目 " + $0 } ?? "节目" }
 
+    var retryTitle: String { canSummarize == true ? "补写小结" : "重试" }
+
     func status(on service: String) -> String {
         switch state {
         case "queued": execution?.waitReason == "worker_disabled" ? "排队中 · \(service) 没有开启节目处理" : "排队中 · 等 \(service) 处理"
@@ -132,7 +164,7 @@ private extension TaskItem {
         case "youtube_limited": "YouTube 暂时限流，请稍后重试。"
         case "captions_pending": "近期发布，字幕可能还在生成。"
         case "captions_incomplete": "字幕或转写没有覆盖完整节目。"
-        case "no_captions": "没有找到字幕。可以在 Mac 上用本机转写。"
+        case "no_captions": "没有找到字幕。提交时允许转写，才会听音频。"
         case "model_unavailable": "文稿已保留，小结模型暂时不可用。"
         case "worker_disabled": "失败，服务现在没有开启节目处理。"
         case "quota_exhausted": "失败，今天的提交次数已用完。"

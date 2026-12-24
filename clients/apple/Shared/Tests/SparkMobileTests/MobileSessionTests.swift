@@ -286,6 +286,101 @@ import Testing
         #expect(offline.connection == nil && store.load() == nil && offline.notice?.contains("设备列表") == true)
     }
 
+    @Test func anAnswerFromInBetweenEndsNothing() async throws {
+        let service = FakeService(), store = MemoryStore(), first = await connect(service, store: store, remember: true)
+        #expect(first.connection != nil)
+        await service.set { $0.refusals["pair_status"] = (401, "gateway") }
+        let session = makeSession(service, store: store)
+        session.restore()
+        #expect(await until { !session.restoring })
+        #expect(store.load() != nil && session.restoreProblem != nil)
+        await first.check(ReadingProblem.refused(status: 401, reason: nil), from: try #require(first.connection))
+        #expect(first.connection != nil)
+    }
+
+    @Test func aBusyServiceDoesNotEndAnAllowedPairing() async throws {
+        let service = FakeService(), session = makeSession(service)
+        await service.set { $0.state = "allowed"; $0.refusals["capabilities"] = (500, "busy") }
+        session.open(FakeService.link())
+        session.confirmPairing(label: "合成手机", remember: false)
+        #expect(await until { await service.operations.filter { $0 == "capabilities" }.count > 2 })
+        await service.set { $0.refusals = [:] }
+        #expect(await until { session.connection != nil })
+        #expect(await !service.operations.contains("pair_leave"))
+    }
+
+    @Test func disconnectingDuringARecheckStaysDisconnected() async throws {
+        let service = FakeService(), store = MemoryStore(), session = await connect(service, store: store, remember: true), old = try #require(session.connection)
+        old.unconfirmed = true
+        await service.set { $0.abilities["role"] = "reader"; $0.slow = ["capabilities"] }
+        let asked = await service.operations.filter { $0 == "capabilities" }.count
+        let check = Task { await session.recheck() }
+        #expect(await until { await service.operations.filter { $0 == "capabilities" }.count == asked + 2 })
+        await session.disconnect()
+        await check.value
+        #expect(session.connection == nil && store.load() == nil)
+    }
+
+    @Test func aRecheckDoesNotKeepACredentialThatThePersonGaveUp() async throws {
+        let service = FakeService(), store = MemoryStore(), session = await connect(service, store: store, remember: true)
+        session.connection?.unconfirmed = true
+        session.setRemember(false)
+        await service.set { $0.abilities["role"] = "reader" }
+        await session.recheck()
+        #expect(session.connection?.unconfirmed == false && store.load() == nil && !session.remembers)
+    }
+
+    @Test func anEarlierServiceThatDoesNotAnswerIsMentioned() async throws {
+        let old = FakeService(), new = FakeService(), store = MemoryStore()
+        let session = MobileSession(store: store, send: { request, certificate, limits in
+            try await (request.url?.host() == "new.local" ? new : old).send(request, certificate, limits)
+        }, pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
+        await old.set { $0.state = "allowed" }
+        await new.set { $0.state = "allowed" }
+        session.open(FakeService.link())
+        session.confirmPairing(label: "合成手机", remember: true)
+        #expect(await until { session.connection != nil })
+        await old.set { $0.down = true }
+        session.open(FakeService.link(host: "new.local"))
+        session.confirmPairing(label: "合成手机", remember: true)
+        #expect(await until { session.connection?.route.addresses.first?.host() == "new.local" })
+        #expect(await until { session.notice?.contains("没有答复") == true })
+    }
+
+    @Test func givingUpAlsoEndsTheDeviceThatWasToBeReplaced() async throws {
+        let service = FakeService(), route = try PairingLink(FakeService.link()).route
+        await service.set { $0.known = ["old", "new"] }
+        let store = MemoryStore(SavedDevice(service: .team, route: route, token: "new", earlier: SavedDevice(service: .team, route: route, token: "old")))
+        await makeSession(service, store: store).disconnect()
+        #expect(await service.revoked == ["old", "new"] && store.load() == nil)
+    }
+
+    @Test func aUsedCodeIsNotReportedAsUnreachable() async throws {
+        let service = FakeService()
+        let session = MobileSession(store: MemoryStore(), send: { request, certificate, limits in
+            if request.url?.lastPathComponent == "pair_status" { throw ReadingProblem.unreachable }
+            return try await service.send(request, certificate, limits)
+        }, pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
+        session.open(FakeService.link())
+        session.confirmPairing(label: "合成手机", remember: false)
+        #expect(await until { if case .uncertain = session.pairing { true } else { false } })
+    }
+
+    @Test func aSecondLinkDoesNotReplaceTheOneOnTheScreen() throws {
+        let session = makeSession(FakeService())
+        session.open(FakeService.link())
+        let shown = session.pairing
+        session.open(FakeService.link(host: "attacker.local"))
+        #expect(session.pairing == shown)
+    }
+
+    @Test func aSavedDeviceOfAnEarlierVersionIsStillRead() throws {
+        let old = #"{"service":"team","route":{"addresses":["https://a.local:18763"],"certificate":"\#(FakeService.certificate)"},"token":"t"}"#
+        let device = try JSONDecoder().decode(SavedDevice.self, from: Data(old.utf8))
+        #expect(device.route.place == FakeService.certificate)
+        #expect(try ServiceRoute(addresses: [URL(string: "https://Cloud.example")!]).place == "cloud.example:443")
+    }
+
     @Test func manualEntryNeedsHTTPSAndAWholeCode() {
         let session = makeSession(FakeService())
         session.open(service: .cloud, address: "http://cloud.example.com", code: FakeService.code)

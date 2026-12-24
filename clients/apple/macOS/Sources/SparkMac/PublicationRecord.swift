@@ -7,13 +7,16 @@ struct PublicationRecord: Decodable, Identifiable, Sendable, Equatable {
     let url: String?
     let hidden: Bool
     let pictures: Int
+    /// The member who posted it. The service tells only the owner.
+    let author: String?
 
     var isLegacy: Bool { seq < 0 }
     var link: URL? { url.flatMap(PublicLink.init)?.url }
 
     init(id: String, kind: String, title: String, text: String, nickname: String,
          created: Int, withdrawn: Int, seq: Int, legacyKind: String? = nil,
-         url: String? = nil, hidden: Bool = false, pictures: Int = 0) {
+         url: String? = nil, hidden: Bool = false, pictures: Int = 0,
+         author: String? = nil) {
         self.id = id
         self.kind = kind
         self.title = title
@@ -26,10 +29,11 @@ struct PublicationRecord: Decodable, Identifiable, Sendable, Equatable {
         self.url = url
         self.hidden = hidden
         self.pictures = pictures
+        self.author = author
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, title, text, nickname, created, withdrawn, seq, legacyKind, url, hidden, pictures
+        case id, kind, title, text, nickname, created, withdrawn, seq, legacyKind, url, hidden, pictures, author
     }
 
     init(from decoder: any Decoder) throws {
@@ -45,6 +49,7 @@ struct PublicationRecord: Decodable, Identifiable, Sendable, Equatable {
         legacyKind = try values.decodeIfPresent(String.self, forKey: .legacyKind)
         url = try values.decodeIfPresent(String.self, forKey: .url)
         pictures = try values.decodeIfPresent(Int.self, forKey: .pictures) ?? 0
+        author = try values.decodeIfPresent(String.self, forKey: .author)
         // The service returns its stored 0 or 1 here, and omits the field when the record is visible.
         if let flag = try? values.decodeIfPresent(Bool.self, forKey: .hidden) {
             hidden = flag

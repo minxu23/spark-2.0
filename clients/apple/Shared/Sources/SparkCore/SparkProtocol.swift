@@ -44,13 +44,18 @@ public struct EpisodeTerms: Codable, Sendable, Equatable {
     public let modelCost: Int
     public let audioUploadBytes: Int
     public let result: String
+    public let payer, model: String?
 
-    public init(paidModel: Bool, modelCost: Int, audioUploadBytes: Int, result: String) {
+    public init(paidModel: Bool, modelCost: Int, audioUploadBytes: Int, result: String, payer: String? = nil, model: String? = nil) {
+        (self.payer, self.model) = (payer, model)
         self.paidModel = paidModel
         self.modelCost = modelCost
         self.audioUploadBytes = audioUploadBytes
         self.result = result
     }
+
+    /// The model that the person chose and pays for directly.
+    public var ownModel: String? { paidModel && payer == "member" && model?.isEmpty == false ? model : nil }
 
     public var isLocalFreePrivate: Bool {
         !paidModel && modelCost == 0 && audioUploadBytes == 0 && result == "private"
@@ -444,6 +449,7 @@ public struct ServiceFailure: Error, LocalizedError, Equatable, Sendable {
         case 401, 403: "凭据已失效或权限不足，请重新连接。"
         case 404: "内容已移除或不再共享。"
         case 409: "版本已变化或请求冲突，请保留草稿并重新读取。"
+        case 413 where serverError == "storage_limit": "你的存储空间已满，这次没有保存。请联系管理员提高上限。"
         case 413: "资料超过服务允许的大小。"
         case 429: "已达到本账号的任务限额。"
         case 503: "此服务暂不可用。"

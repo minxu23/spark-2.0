@@ -347,7 +347,8 @@ class Stage18(unittest.TestCase):
         self.assertEqual(self.call("publication_history")["items"], [dict(post, hidden=1)])
         self.assertEqual(self.post(), dict(post, hidden=1))
         self.assertEqual(self.call("publication_list")["items"], [])
-        self.assertEqual(self.call("publication_list", self.owner, hidden=True)["items"], [dict(post, hidden=1)])
+        self.assertEqual(self.call("publication_list", self.owner, hidden=True)["items"],
+                         [dict(post, hidden=1, author=self.call("capabilities")["member"])])
         self.call("publication_hide", self.owner, hidden=False, **args)
         self.assertEqual(self.call("publication_list")["items"], [post])
         # Restoring never overrides the author's own withdrawal.
@@ -662,6 +663,7 @@ class Stage18(unittest.TestCase):
     def test_existing_database_gains_columns(self):
         post = self.post()
         with self.space.transaction() as c:
+            c.execute("DROP INDEX stored_publications")
             c.execute("ALTER TABLE publications DROP COLUMN url")
             c.execute("ALTER TABLE publications DROP COLUMN hidden")
         self.space = Workspace(self.root / "db", "cloud")

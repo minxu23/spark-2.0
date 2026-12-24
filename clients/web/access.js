@@ -12,7 +12,9 @@ globalThis.createAccess = host => {
   const choices = (list, chosen) => list.map(([value, name]) =>
     `<option value="${value}"${value === chosen ? " selected" : ""}>${esc(name)}</option>`).join("");
 
-  let people = null; // { members, invitations }
+  const size = bytes => bytes >= 1024 ** 3 ? `${Number((bytes / 1024 ** 3).toFixed(1))} GB` : `${Math.ceil(bytes / 1024 ** 2)} MB`;
+
+  let people = null; // { members, invitations, limit }
   let granted = null; // what one guest may read
   let issued = null; // a code that is shown once
 
@@ -29,13 +31,15 @@ globalThis.createAccess = host => {
     if (!Array.isArray(response?.items) || !response.items.every(valid)) throw host.fail(502, "成员清单格式不匹配");
     return response.items;
   };
-  const readMembers = async () => listed(await post("members"), item =>
+  const checked = response => listed(response, item =>
     typeof item?.id === "string" && Object.hasOwn(roles, item.role) && Number.isInteger(item.expires));
+  const readMembers = async () => checked(await post("members"));
 
   async function read() {
-    const members = await readMembers();
+    const response = await post("members"), members = checked(response);
     const invitations = listed(await post("invitations"), item => typeof item?.id === "string" && Number.isInteger(item.expires));
-    people = { members, invitations };
+    // Only Cloud limits what a member may store.
+    people = { members, invitations, limit: Number.isSafeInteger(response.storageLimit) ? response.storageLimit : null };
     // A code that was used or withdrawn has no reason to stay on screen.
     if (issued && !invitations.some(item => item.id === issued.id)) issued = null;
     if (granted && !members.some(item => item.id === granted.id && item.active)) granted = null;
@@ -45,6 +49,7 @@ globalThis.createAccess = host => {
 
   function leave() {
     issued = granted = null;
+    relayKey = "";
   }
 
   function change(operation, data, done) {
@@ -80,7 +85,9 @@ globalThis.createAccess = host => {
   function memberRow(item, actions) {
     const self = item.id === host.capabilities().member;
     return `<div class="row member-row"><div class="title"><strong>${roles[item.role]}${self ? "（你）" : ""}</strong>
-      <small><code>${esc(item.id)}</code>${memberState(item) ? ` · ${esc(memberState(item))}` : ""}</small></div>
+      <small><code>${esc(item.id)}</code>${memberState(item) ? ` · ${esc(memberState(item))}` : ""}</small>
+      ${Number.isSafeInteger(item.stored) ? `<small>${item.names?.length ? `广场昵称 ${esc(item.names.join("、"))} · ` : ""}已存 ${size(item.stored)}${
+        Number.isSafeInteger(item.storageLimit) ? `，上限 ${size(item.storageLimit)}` : ""}</small>` : ""}</div>
       <div class="actions">${actions}</div></div>
       ${granted?.id === item.id ? renderGranted() : ""}`;
   }
@@ -97,7 +104,7 @@ globalThis.createAccess = host => {
   function renderMembers() {
     if (!people) return `<div class="panel empty"><p role="status">还没有读到成员名单。</p>
       <div class="actions">${button("读取名单", "access-refresh")}</div></div>`;
-    const { members, invitations } = people;
+    const { members, invitations, limit } = people;
     const active = members.filter(item => item.active);
     const removed = members.filter(item => !item.active && item.role === "member");
     const ended = members.filter(item => !item.active && item.role === "guest");
@@ -114,14 +121,19 @@ globalThis.createAccess = host => {
         <p class="muted">成员有自己的私人空间${isTeam() ? "，也能读共享给整个团队的文章" : ""}，要在期限内加入，加入后不会到期。</p>
         <p class="muted">访客只能读单独共享的文章。期限到了，邀请码和访客账号一起失效。</p>
       </section>
+      ${limit === null ? "" : `<section class="panel" aria-labelledby="storage-title"><h2 id="storage-title">存储上限</h2>
+        <p>每位成员最多存 ${size(limit)}，单独设过上限的除外。你自己不受限制。</p>
+        <p class="muted">到达上限后不能再新增，仍可阅读、改短、归档和撤回。</p>
+        <div class="actions">${button("更改", "access-limit")}</div></section>`}
       ${invitations.length ? `<section class="bucket" aria-labelledby="pending-title"><div class="panel"><h2 id="pending-title">还没有使用的邀请</h2></div>
         ${invitations.map(item => `<div class="row"><div class="title"><strong>${item.recovery_member ?
           `恢复成员 ${esc(short(item.recovery_member))}` : `邀请${roles[item.role] ?? ""}`}</strong><small>到 ${esc(date(item.expires))}</small></div>
           <div class="actions">${button("撤回", "access-withdraw", item.id)}</div></div>`).join("")}</section>` : ""}
       <section class="bucket" aria-labelledby="active-title"><div class="panel"><h2 id="active-title">当前成员 · ${active.length} 人</h2>
         <p class="muted">这里只有身份和访问状态，看不到别人的私人资料。请让对方在「我的」复制编号，核对是谁。</p></div>
-        ${active.map(item => memberRow(item, item.role === "owner" ? "" :
-          (item.role === "guest" ? button("查看授权", "access-granted", item.id) : "") +
+        ${active.map(item => memberRow(item, item.role === "owner" ? limit === null ? "" : button("昵称归属", "access-name", item.id) :
+          (item.role === "guest" ? button("查看授权", "access-granted", item.id) :
+            limit === null ? "" : button("存储上限", "access-limit", item.id) + button("昵称归属", "access-name", item.id)) +
           button(item.role === "guest" ? "结束访问" : "移除", "access-revoke", item.id))).join("")}</section>
       ${removed.length ? `<section class="bucket" aria-labelledby="removed-title"><div class="panel"><h2 id="removed-title">已移除的成员</h2>
         <p class="muted">私人资料仍然保留。恢复需要对方提供原来的访问令牌。</p></div>
@@ -149,6 +161,23 @@ globalThis.createAccess = host => {
       if (receipt?.revoked !== true) throw host.fail(502, "移除回执格式不匹配");
       return guest ? "已结束访客的访问。" : "已移除成员，私人资料已保留。";
     });
+  }
+
+  // Without a person this is the limit that everybody has.
+  function askLimit(person) {
+    const now = person ? person.storageOwn ? person.storageLimit : null : people.limit;
+    host.modal(person ? `成员 ${short(person.id)} 的存储上限` : "每位成员的存储上限", `<form id="limit-form" data-id="${esc(person?.id ?? "")}">
+      <label>上限（GB）<input name="size" type="number" min="0" max="1000000" step="any" value="${now === null ? "" : now / 1024 ** 3}"></label>
+      <p class="muted">${person ? `留空则与其他成员相同，现在是 ${size(people.limit)}。` : "留空则恢复默认值。单独设过上限的成员不变。"}低于已存的大小时，资料不会删除，只是不能再新增。</p></form>`,
+      button("取消", "close") + '<button type="submit" class="primary" form="limit-form">保存</button>');
+  }
+
+  function askName(person) {
+    host.modal(person.id === host.capabilities().member ? "把昵称收归自己" : "把昵称判给这位成员", `<form id="name-form" data-id="${esc(person.id)}">
+      <p>有人占用或冒用昵称时，可以在这里改正。以后只有成员 ${esc(short(person.id))} 能用这个昵称和相近的昵称。</p>
+      <label>昵称<input name="nickname" maxlength="64" required></label>
+      <p class="muted">其他人用这个昵称发过的内容不会改动，需要的话请到广场下架。</p></form>`,
+      button("取消", "close") + '<button type="submit" class="primary" form="name-form">确认</button>');
   }
 
   function showGranted(id) {
@@ -272,6 +301,138 @@ globalThis.createAccess = host => {
       host.offline(error) ? "不确定共享是否已经更改，请关闭后重新打开这篇文章核对。" : "请关闭后重新打开这篇文章核对。");
   }
 
+  // ---- The model that works on this member's episodes
+
+  const picksModel = () => host.main(host.capabilities()) && host.capabilities().memberModels === true;
+  const providers = [["openrouter", "OpenRouter"], ["anthropic", "Anthropic"], ["compatible", "其他（兼容 OpenAI 接口）"]];
+  const modelProblems = { model_key: "密钥无效。", model_credit: "账户余额不足。", model_limited: "服务商限流，请稍后再试。",
+    model_refused: "服务商拒绝了请求，请检查模型名称和地址。", model_answer: "模型的回答不合格，建议换一个模型。", model_down: "服务商连不上，请稍后再试。" };
+
+  function renderModel() {
+    if (!picksModel()) return "";
+    const terms = host.capabilities().episodeTerms;
+    return `<section class="profile-section" aria-labelledby="profile-model">
+      <h3 id="profile-model">整理节目的模型</h3>
+      <p>${terms?.paidModel === true ? `现在使用 <strong>${esc(terms.model)}</strong>` : "还没有选模型，节目只存文字稿，不翻译也不写小结。"}</p>
+      <div class="actions">${button(terms?.paidModel === true ? "更改" : "选择模型", "model-edit")}
+        ${terms?.paidModel === true ? button("测试", "model-test") + button("移除", "model-remove") : ""}</div>
+    </section>`;
+  }
+
+  function editModel() {
+    run(async () => {
+      const now = await post("model_settings");
+      if (typeof now.provider !== "string" || typeof now.model !== "string" || typeof now.base !== "string") throw host.fail(502, "模型设置格式不匹配");
+      host.modal("整理节目的模型", `<form id="model-form" autocomplete="off" data-saved="${now.saved ? esc(now.provider + " " + now.base) : ""}">
+        <label>服务商 <select name="provider">${choices(providers, now.provider || "openrouter")}</select></label>
+        <label>模型名称，按服务商的写法 <input name="model" maxlength="200" required spellcheck="false" value="${esc(now.model)}"></label>
+        <label id="model-base">接口地址，以 https:// 开头 <input name="base" maxlength="500" spellcheck="false" value="${esc(now.base)}"></label>
+        <label>密钥 <input name="key" type="password" maxlength="1000" autocomplete="off" spellcheck="false"
+          placeholder="${now.saved ? "已保存，不改就留空" : ""}"></label>
+        <label><span><input type="checkbox" name="automatic"${now.automatic ? " checked" : ""}> 自动加工的节目也用它翻译和写小结</span></label>
+        <p class="muted">文字稿会发给这个服务商，费用由服务商向你收取。密钥存在这台服务器上，管理员有办法读到，建议单独建一把并设好限额。</p></form>`,
+        button("取消", "close") + '<button type="submit" class="primary" form="model-form">保存</button>');
+      showBase();
+    });
+  }
+
+  function showBase() {
+    const form = $("model-form");
+    if (form) $("model-base").hidden = form.querySelector('[name="provider"]').value !== "compatible";
+  }
+  $("dialog").addEventListener("change", showBase);
+  $("dialog").addEventListener("submit", event => {
+    const form = event.target;
+    if (form.id !== "model-form") return;
+    event.preventDefault();
+    const field = name => form.querySelector(`[name="${name}"]`), text = name => field(name).value.trim();
+    const provider = field("provider").value, base = provider === "compatible" ? text("base").replace(/\/+$/, "") : "";
+    const model = text("model"), key = text("key"), automatic = field("automatic").checked === true;
+    if (!model) return notify("请填写模型名称。", true);
+    if (provider === "compatible" && !base) return notify("请填写接口地址。", true);
+    if (!key && form.dataset.saved !== `${provider} ${base}`) return notify("请填写这个服务商的密钥。", true);
+    run(async () => {
+      const saved = await post("model_save", { provider, model, base, automatic, ...(key ? { key } : {}) });
+      if (saved.saved !== true || saved.model !== model) throw host.fail(502, "模型设置回执不匹配");
+      field("key").value = "";
+      $("dialog").close();
+      if (host.adopt(await post("capabilities"))) notify("已保存。可以点「测试」确认能用，测试会产生一次很小的调用费用。");
+    });
+  });
+
+  function testModel() {
+    run(async () => {
+      const { ok, reason } = await post("model_test");
+      notify(ok === true ? "模型可以使用。" : `模型不能使用。${modelProblems[reason] ?? "请检查设置。"}`, ok !== true);
+    });
+  }
+
+  function removeModel() {
+    if (!window.confirm("移除模型和保存的密钥？以后的节目只存文字稿。已经写好的小结不变。")) return;
+    run(async () => {
+      await post("model_remove");
+      if (host.adopt(await post("capabilities"))) notify("已移除模型和密钥。");
+    });
+  }
+
+  // ---- Computers at home that fetch captions for the server
+
+  let relays = null; // { items, waiting, everybody }
+  let relayKey = ""; // shown once
+
+  function renderRelays() {
+    if (!picksModel()) return "";
+    const row = item => `<li><div class="title"><strong>${esc(item.label)}</strong>
+      <small class="muted">${item.seen ? `最近联系 ${esc(date(item.seen))}` : "还没有连上"}</small></div>${button("撤销", "relay-remove", item.id)}</li>`;
+    return `<section class="profile-section" aria-labelledby="profile-relays">
+      <h3 id="profile-relays">代取字幕的电脑</h3>
+      <p class="muted">YouTube 常常拦截云服务器。可以让一台常开的 Mac 代取字幕，取到后推送到这里。</p>
+      ${relayKey ? `<div class="pairing-ticket" role="status"><p>在那台 Mac 上运行安装程序，填写这把密钥：</p>
+        <p><code id="relay-key">${esc(relayKey)}</code></p><p class="muted">只显示这一次。它只能用来代取，不能读你的资料。</p>
+        <div class="actions">${button("复制密钥", "relay-copy", "", "primary")}${button("隐藏", "relay-hide")}</div></div>` : ""}
+      ${relays ? `${relays.items.length ? `<ul class="device-list">${relays.items.map(row).join("")}</ul>` : "<p>还没有添加。</p>"}
+        ${relays.waiting ? `<p>有 ${Number(relays.waiting)} 期节目在等代取。</p>` : ""}
+        ${relays.everybody ? '<p class="muted">你添加的电脑会为所有成员代取。它只看到视频编号，看不到是谁提交的。</p>' : ""}` : ""}
+      <div class="actions">${button("添加电脑", "relay-add")}${button(relays ? "刷新" : "查看", "relay-list")}</div>
+    </section>`;
+  }
+
+  async function readRelays() {
+    const found = await post("relays");
+    listed(found, item => typeof item?.id === "string" && typeof item.label === "string" && Number.isInteger(item.seen));
+    relays = found;
+  }
+
+  function addRelay() {
+    host.modal("添加代取字幕的电脑", `<form id="relay-form"><label>名称，方便以后辨认 <input name="label" maxlength="100" required placeholder="例如：家里的 Mac mini"></label></form>`,
+      button("取消", "close") + '<button type="submit" class="primary" form="relay-form">生成密钥</button>');
+  }
+
+  $("dialog").addEventListener("submit", event => {
+    if (event.target.id !== "relay-form") return;
+    event.preventDefault();
+    const label = event.target.querySelector('[name="label"]').value.trim();
+    if (!label) return notify("请填写名称。", true);
+    run(async () => {
+      const added = await post("relay_add", { label });
+      if (typeof added.key !== "string") throw host.fail(502, "回执格式不匹配");
+      relayKey = added.key;
+      $("dialog").close();
+      await readRelays();
+    });
+  });
+
+  function removeRelay(id) {
+    const relay = relays?.items.find(item => item.id === id);
+    if (!relay || !window.confirm(`撤销「${relay.label}」？它立即不能再领任务。那台 Mac 上的程序会自己停下。`)) return;
+    run(async () => {
+      await post("relay_remove", { id });
+      relayKey = "";
+      await readRelays();
+      notify("已撤销。");
+    });
+  }
+
   // ---- The member's own Cloud account
 
   const ownsAccount = () => host.capabilities()?.accountSelfService === true;
@@ -280,7 +441,7 @@ globalThis.createAccess = host => {
     return ownsAccount() ? `<section class="profile-section" aria-labelledby="profile-account">
       <h3 id="profile-account">账号</h3>
       <p class="muted">导出包含你未归档的文章正文，和已完成节目的小结、整理稿与要点。不含附件、音视频、批注和别人共享的内容。最多 1000 份，合计 8 MiB。</p>
-      <div class="actions">${button("导出我的资料", "account-export")}${button("申请注销…", "account-delete")}</div>
+      <div class="actions">${host.capabilities().memberStorage === true ? button("查看已用空间", "account-storage") : ""}${button("导出我的资料", "account-export")}${button("申请注销…", "account-delete")}</div>
     </section>` : "";
   }
 
@@ -332,14 +493,38 @@ globalThis.createAccess = host => {
     }, error => error.status === 413 ? "资料超过 1000 份或 8 MiB，不能一次导出。" : "没有导出。");
   }
 
+  function showStorage() {
+    run(async () => {
+      const { used, limit } = await post("storage");
+      if (![used, limit].every(Number.isSafeInteger)) throw host.fail(502, "空间信息格式不匹配");
+      notify(`已用 ${size(used)}，上限 ${size(limit)}。${used >= limit ? "已经不能新增，请把文章改短、去掉图片，或请管理员提高上限。" : ""}`);
+    });
+  }
+
   function askDeletion() {
-    host.modal("申请注销账号？", `<p>提交后立即停止使用：不能再阅读和编辑，配对的手机也不能读，你共享的文章别人打不开，未完成的任务会取消。</p>
+    host.modal("申请注销账号？", `<p>提交后立即停止使用：不能再阅读和编辑，配对的手机也不能读，你共享的文章别人打不开，未完成的任务会取消，保存的模型密钥会删除。</p>
       <p>30 天内可以用同一个访问令牌登录撤回，已取消的任务不会自动重跑。到期后账号冻结，由管理员处理，不会自动删除数据。</p>
       <p>提交后就不能导出资料，需要的话请先导出。${host.unsaved() ? "本页没有保存的内容会清空。" : ""}</p>
       <form id="account-delete-form" autocomplete="off"><label>再次输入访问令牌
         <input id="account-delete-token" type="password" required autocomplete="off" spellcheck="false"></label>
         <div class="actions">${button("取消", "close")}<button type="submit">申请注销</button></div></form>`, "");
   }
+
+  $("dialog").addEventListener("submit", event => {
+    const form = event.target;
+    if (form.id !== "limit-form" && form.id !== "name-form") return;
+    event.preventDefault();
+    if (!manages()) return;
+    const id = form.dataset.id, finish = text => () => { $("dialog").close(); return text; };
+    if (form.id === "name-form") {
+      const name = form.querySelector('[name="nickname"]').value.trim();
+      if (!name) return notify("请填写昵称。", true);
+      return change("nickname_assign", { name, id, confirm: true }, finish("昵称已归这位成员。"));
+    }
+    const text = form.querySelector('[name="size"]').value.trim(), amount = Number(text);
+    if (text && !(amount >= 0 && amount <= 1000000)) return notify("请填写 0 到 1000000 之间的数字，或留空。", true);
+    change("storage_limit", { ...(id ? { id } : {}), bytes: text ? Math.round(amount * 1024 ** 3) : null }, finish("已更改存储上限。"));
+  });
 
   $("dialog").addEventListener("submit", event => {
     if (event.target.id !== "account-delete-form") return;
@@ -404,6 +589,17 @@ globalThis.createAccess = host => {
       case "access-granted": if (person) showGranted(value); return true;
       case "access-granted-close": granted = null; host.rerender(); return true;
       case "access-share-reload": if (host.reading()) openShare(host.reading()); return true;
+      case "access-limit": if (people && (person || !value)) askLimit(person); return true;
+      case "access-name": if (person) askName(person); return true;
+      case "relay-list": if (picksModel()) run(readRelays); return true;
+      case "relay-add": if (picksModel()) addRelay(); return true;
+      case "relay-remove": removeRelay(value); return true;
+      case "relay-copy": copy(relayKey, "已复制密钥。", "无法自动复制，请手动选择上面的密钥。"); return true;
+      case "relay-hide": relayKey = ""; host.rerender(); return true;
+      case "model-edit": if (picksModel()) editModel(); return true;
+      case "model-test": if (picksModel()) testModel(); return true;
+      case "model-remove": if (picksModel()) removeModel(); return true;
+      case "account-storage": if (ownsAccount()) showStorage(); return true;
       case "account-export": if (ownsAccount()) exportAccount(); return true;
       case "account-delete": if (ownsAccount()) askDeletion(); return true;
       default: return false;
@@ -411,12 +607,12 @@ globalThis.createAccess = host => {
   }
 
   function reset() {
-    people = null;
+    people = relays = null;
     leave();
     if ($("suspended").hidden) return;
     $("suspended").hidden = true;
     $("credentials").hidden = false;
   }
 
-  return { manages, enter, leave, renderMembers, shares, openShare, renderShare, share, renderAccount, suspend, act, reset };
+  return { manages, enter, leave, renderMembers, shares, openShare, renderShare, share, renderModel, renderRelays, renderAccount, suspend, act, reset };
 };
