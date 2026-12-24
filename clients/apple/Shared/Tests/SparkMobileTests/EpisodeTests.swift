@@ -549,6 +549,36 @@ import Testing
         #expect(world.asked.filter { $0.contains("单集标题：") }.count == 1)
     }
 
+    @Test func aParagraphThatTheModelRefusesCostsOnlyItself() async throws {
+        let one = [1, 2, 3].map { "Paragraph number \($0) speaks about quiet work and clear plans for the coming day." }
+        let (found, problem) = try await SpeechScript.translated(one, langName: "英语") { prompt, _, _ in
+            if prompt.contains("number 2") { throw ModelClient.Failure("不写", isAboutText: true) }
+            return prompt.matches(of: /(?m)^\[(\d+)\]\s/).map { "[\($0.1)] 这一段说的是安静的工作和清楚的安排，每天都是这样。" }.joined(separator: "\n\n")
+        }
+        #expect(problem == nil && found[2] == nil && !found.isEmpty)
+    }
+
+    @Test func aMissingTranslationIsRememberedWhenTheListIsCleared() async throws {
+        let session = session(), episodes = try #require(session.episodes), id = try await english(session)
+        try choose(session)
+        world.answers { prompt in
+            if prompt.contains("单集标题：") { return try Self.good(prompt) }
+            throw URLError(.timedOut)
+        }
+        episodes.start(id, title: "一期")
+        await episodes.finished()
+        #expect(episodes.job(id)?.state == .failed)
+        episodes.clearDone()
+        world.answers { prompt in
+            if prompt.contains("单集标题：") { return try Self.good(prompt) }
+            return prompt.matches(of: /(?m)^\[(\d+)\]\s/).map { "[\($0.1)] 这一段说的是好的工作需要安静的时间和清楚的安排，每天都是这样。" }.joined(separator: "\n\n")
+        }
+        episodes.start(id, title: "一期")
+        await episodes.finished()
+        #expect(try await body(session, id).body.contains("> 这一段说的是好的工作"))
+        #expect(world.asked.filter { $0.contains("单集标题：") }.count == 1)
+    }
+
     @Test func hostileTextDoesNotHoldUpTheScreen() {
         let clock = ContinuousClock()
         func took(_ work: () -> Void) -> Duration { clock.measure(work) }

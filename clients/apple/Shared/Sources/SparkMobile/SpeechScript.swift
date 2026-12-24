@@ -328,6 +328,8 @@ enum SpeechScript {
                 return (out, nil)
             } catch {
                 if Task.isCancelled || error is CancellationError || error is ModelClient.Interrupted || error is Episodes.Gone { throw error }
+                // 模型不肯译这一段：和答了不能用一样，拆小了再问，最后只缺这一段，别的译文照样留下
+                if (error as? ModelClient.Failure)?.isAboutText == true { return ([:], nil) }
                 return ([:], error)      // 一批报错不连累别的批次，后面拆小了再试
             }
         }

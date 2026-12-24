@@ -26,6 +26,8 @@ private actor ArticleService {
     var breaksOff = false
     /// Another member of the workspace has these.
     var taken = Set<String>()
+    /// Texts do not get through, and everything small does.
+    var isWeak = false, uploads = 0
     /// These are too long for the network.
     var endless = Set<String>()
     private(set) var operations = [String]()
@@ -73,6 +75,7 @@ private actor ArticleService {
         case "put":
             if isFull { return try reply(413, ["error": "storage_limit"]) }
             if let refusesPut { return try reply(refusesPut, ["error": "too_large"]) }
+            if isWeak { uploads += 1; throw ReadingProblem.lost }
             if taken.contains(id) { return try reply(403, ["error": "not_owner"]) }
             guard input["base"] as? Int == article?.rev ?? 0, article?.archived != true else { return try conflict() }
             var new = article ?? Article(title: "", body: "", rev: 0)
@@ -701,6 +704,37 @@ private actor ArticleService {
         #expect(await service.articles.count == 1)
         #expect(try await library.all().count == 1)
         #expect(try await library.whole(id)?.body == "二")
+    }
+
+    /// The Mac takes back its change, and by chance has the text again that this phone sent long ago.
+    @Test func anOldLostReplyDoesNotUndoALaterChange() async throws {
+        let (session, sync) = try await connected(), library = try #require(session.library), id = try await collect(session, "甲", "零")
+        await start(sync)
+        try await edit(session, id, "一")
+        await service.set { $0.losing = ["put"] }
+        await sync.run(whole: true)
+        for text in ["二", "一"] {
+            await service.set { $0.articles[id]?.body = text; $0.articles[id]?.rev += 1 }
+            await sync.run(whole: true)
+            await sync.run(whole: true)
+            #expect(await service.articles[id]?.body == text)
+            #expect(try await library.whole(id)?.body == text)
+        }
+        #expect(try await library.all().count == 1)
+    }
+
+    @Test func aLongChangeOnAWeakNetworkIsSentOnceInARound() async throws {
+        let (session, sync) = try await connected(), id = try await collect(session, "甲", "零")
+        await start(sync)
+        try await edit(session, id, "一")
+        #expect(await until { !sync.isWorking })
+        await service.set { $0.isWeak = true; $0.uploads = 0 }
+        await sync.run(whole: true)
+        #expect(await service.uploads == 1)
+        #expect(sync.problem != nil)
+        await service.set { $0.isWeak = false }
+        await sync.run(whole: true)
+        #expect(await service.articles[id]?.body == "一" && sync.problem == nil)
     }
 
     @Test func aStarFromElsewhereStaysWithoutAList() async throws {

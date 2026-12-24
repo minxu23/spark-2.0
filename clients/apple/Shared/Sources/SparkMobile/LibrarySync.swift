@@ -59,8 +59,10 @@ import SparkCore
     private struct Outgoing: Codable {
         let remote, digest, fileDigest, title: String
         let local: Int
-        /// It arrived, and only the record of it is not written yet.
+        /// It arrived, and only the record of it is not written yet. That stays out of the file: after a sudden end the record is missing.
         var isKnown = false
+
+        private enum CodingKeys: CodingKey { case remote, digest, fileDigest, title, local }
     }
 
     /// An article that waits for the person.
@@ -115,6 +117,8 @@ import SparkCore
     /// One article did not get through, although the service answers. Each time in a row the next try waits longer.
     @ObservationIgnored private var isSlow = false
     @ObservationIgnored private var slow = 0
+    /// These wait for the next round.
+    @ObservationIgnored private var tired = Set<String>()
     @ObservationIgnored private var rows = [String: ShelfItem]()
     /// The service that is connected now, and whether this phone was connected with it before this version of Spark.
     @ObservationIgnored private let present: (place: String, isKnown: Bool)
@@ -257,7 +261,8 @@ import SparkCore
         isWorking = true
         defer { (isWorking, progress) = (false, nil) }
         var whole = whole || last == nil
-        (isFull, isSlow) = (false, false)
+        (isFull, isSlow, tired) = (false, false, [])
+        var isFetched = false
         // What still moves after that many passes waits for the next round.
         var passes = 5
         repeat {
@@ -265,7 +270,7 @@ import SparkCore
             passes -= 1
             do {
                 if try await noticeRestore() { whole = true }
-                if whole { try await fetch() }
+                if whole { try await fetch(); isFetched = true }
                 try await send()
                 try await joinStates()
                 // The first articles are here, so from now on a restore shows.
@@ -274,9 +279,10 @@ import SparkCore
                 if whole { (contents.last, last) = (Date(), Date()) }
                 problem = isFull ? MobileSession.message(ReadingProblem.refused(status: 413, reason: "storage_limit")) : nil
                 try save(always: true)
-                if !again {
-                    slow = isSlow ? slow + 1 : 0
-                    if isSlow {
+                if !again || passes == 0 {
+                    if isSlow { slow += 1 } else if isFetched { slow = 0 }
+                    // A round that only sends says nothing about what did not arrive here, and it ended the wait for that.
+                    if slow > 0 {
                         problem = "网络太慢，有文章没有传完，过一会儿再试。"
                         waitForService(true, times: min(60, 1 << min(slow, 6)))
                     }
@@ -483,6 +489,8 @@ import SparkCore
             (pair.rev, pair.local, pair.shared, pair.archived, pair.gone, pair.unsure) = (content.rev, local, content.shared == true, false, false, false)
             (pair.digest, pair.title, pair.fileDigest) = (there.digest, content.title, there.fileDigest)
             contents.pairs[id] = pair
+            // Both sides know each other again, so a later text there that happens to be the same did not come from here.
+            outgoing[id]?.isKnown = true
         }
         func bring(_ id: String, over rev: Int?, copy title: String? = nil) async throws -> Bool {
             let isMissing = rev == nil
@@ -522,7 +530,6 @@ import SparkCore
         if !isSame, let sent = outgoing[id], !sent.isKnown, sent.remote == remote, sent.digest == there.digest, sent.fileDigest == there.fileDigest {
             // This phone sent it and heard no answer. What was written here since goes there next.
             agree(id, sent.local)
-            outgoing[id]?.isKnown = true
             again = true
             return false
         }
@@ -575,6 +582,7 @@ import SparkCore
         // A refused text is not sent again before it changes.
         let refused = earlier.filter { if case .refused = $0.reason { true } else { false } }
         for entry in entries where isOurs(entry) && (contents.pairs[entry.id] != nil || isWanted(entry, states[entry.id])) {
+            guard !tired.contains(entry.id) else { continue }
             visited.insert(entry.id)
             func wait(_ reason: String) { waiting.append(Held(id: entry.id, title: entry.title, reason: .refused(reason), rev: entry.rev)) }
             if let old = refused.first(where: { $0.id == entry.id && $0.rev == entry.rev }), !entry.archived { waiting.append(old); continue }
@@ -596,6 +604,7 @@ import SparkCore
                 wait("服务上的这一篇内容不完整，没有同步。请在电脑上打开它，重新保存一次。")
             } catch ReadingProblem.refused(let status, _) where [400, 403, 404, 413].contains(status) {
                 // One article that is refused must not stop the others, unless this device may do nothing at all.
+                outgoing[entry.id]?.isKnown = true
                 _ = try await connection.client.status()
                 wait(status == 413 ? "正文或附件太大，服务没有收下。请删掉一些内容，改动后会再试。" : "服务没有收下这一篇。改动后会再试。")
             }
@@ -734,6 +743,8 @@ import SparkCore
             try await compare(id)
         } catch ReadingProblem.lost {
             try await compare(id)
+            // Too long for this network. Sending all of it again at once would end the same way.
+            if let now = contents.pairs[id], !now.archived, now.digest != whole.digest { (isSlow, tired) = (true, tired.union([id])) }
         }
         try save()
         return true

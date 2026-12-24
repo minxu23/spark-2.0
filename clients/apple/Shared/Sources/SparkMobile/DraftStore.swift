@@ -64,14 +64,23 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
     /// Those that are only in memory, because the phone was locked or full.
     @ObservationIgnored private var unwritten = Set<String>()
 
+    /// Where each draft was found. The first pairing names its files another way than later starts do.
+    @ObservationIgnored private var found = [String: Set<URL>]()
+
+    private func removeFiles(_ id: String, except kept: URL? = nil) {
+        for file in found.removeValue(forKey: id) ?? [] where file.lastPathComponent != kept?.lastPathComponent { try? FileManager.default.removeItem(at: file) }
+    }
+
     /// Also tries again what could not be read or written while the phone was locked or full.
     public func load() {
         for draft in drafts where unwritten.contains(draft.id) { write(draft) }
         let read = Self.files(in: folder).compactMap { file -> Draft? in
-            Self.contents(of: file).flatMap { $0.identity == identity && ($0.place.map { $0 == place } ?? isKnown) ? $0.draft : nil }
+            guard let contents = Self.contents(of: file), contents.identity == identity, contents.place.map({ $0 == place }) ?? isKnown else { return nil }
+            found[contents.draft.id, default: []].insert(file)
+            return contents.draft
         }
-        let known = Set(drafts.map(\.id))
-        let all = (drafts + read.filter { !known.contains($0.id) }).sorted { $0.updated > $1.updated }
+        var known = Set(drafts.map(\.id))
+        let all = (drafts + read.sorted { $0.updated > $1.updated }.filter { known.insert($0.id).inserted }).sorted { $0.updated > $1.updated }
         if all != drafts { drafts = all }
     }
 
@@ -93,7 +102,9 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
             #if os(iOS)
             options.insert(.completeFileProtection)
             #endif
-            try JSONEncoder().encode(Contents(identity: identity, draft: draft, place: place)).write(to: folder.appending(path: name(draft.id)), options: options)
+            let file = folder.appending(path: name(draft.id))
+            try JSONEncoder().encode(Contents(identity: identity, draft: draft, place: place)).write(to: file, options: options)
+            removeFiles(draft.id, except: file)
             unwritten.remove(draft.id)
             if unwritten.isEmpty { problem = nil }
             return true
@@ -107,6 +118,7 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
         drafts.removeAll { $0.id == id }
         unwritten.remove(id)
         if unwritten.isEmpty { problem = nil }
+        removeFiles(id)
         if let folder { try? FileManager.default.removeItem(at: folder.appending(path: name(id))) }
     }
 

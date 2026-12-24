@@ -52,7 +52,9 @@ struct ModelClient: Sendable {
         let errorDescription: String?
         /// The service refuses, and would refuse the next question as well.
         let isRefusal: Bool
-        init(_ reason: String, isRefusal: Bool = false) { (errorDescription, self.isRefusal) = (reason, isRefusal) }
+        /// The model does not want to write about this text. Asking the same again brings nothing.
+        let isAboutText: Bool
+        init(_ reason: String, isRefusal: Bool = false, isAboutText: Bool = false) { (errorDescription, self.isRefusal, self.isAboutText) = (reason, isRefusal, isAboutText) }
     }
 
     /// No network, or a locked phone. The work goes on later and is no failure.
@@ -134,7 +136,7 @@ struct ModelClient: Sendable {
                     guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let parts = value["content"] as? [[String: Any]]
                     else { throw Failure("读不懂模型服务的答复。") }
                     let reason = value["stop_reason"] as? String
-                    if ["refusal", "model_context_window_exceeded"].contains(reason) { throw Failure(reason == "refusal" ? "模型拒绝写完这一段，请换一个模型。" : "文字超过了这个模型能读的长度，请换一个模型。") }
+                    if ["refusal", "model_context_window_exceeded"].contains(reason) { throw Failure(reason == "refusal" ? "模型拒绝写完这一段，请换一个模型。" : "文字超过了这个模型能读的长度，请换一个模型。", isAboutText: reason == "refusal") }
                     return Answer(text: parts.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined(),
                                   isCut: reason == "max_tokens", limit: used)
                 } catch let refused as Refused where refused.status == 400 && thinking != nil && refused.detail.lowercased().contains("thinking") {
@@ -170,7 +172,7 @@ struct ModelClient: Sendable {
             guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let first = (value["choices"] as? [[String: Any]])?.first,
                   let message = first["message"] as? [String: Any] else { throw Failure("读不懂模型服务的答复，这个接口可能不兼容。") }
             let text = message["content"] as? String ?? (message["content"] as? [[String: Any]])?.compactMap { $0["text"] as? String }.joined() ?? ""
-            if ["content_filter", "error"].contains(first["finish_reason"] as? String) { throw Failure("模型中途停下了，没有写完。请重试或换一个模型。") }
+            if ["content_filter", "error"].contains(first["finish_reason"] as? String) { throw Failure("模型中途停下了，没有写完。请重试或换一个模型。", isAboutText: first["finish_reason"] as? String == "content_filter") }
             return Answer(text: text, isCut: first["finish_reason"] as? String == "length")
         }
         var effort: String? = isRouter ? "none" : nil, answer: Answer

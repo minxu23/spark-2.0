@@ -56,7 +56,13 @@ import SparkCore
     /// The article was deleted, or lies in the trash.
     struct Gone: Error {}
 
-    private struct Saved: Codable { var jobs: [Job]; var halt: String? }
+    private struct Saved: Codable {
+        var jobs: [Job]
+        var halt: String?
+        /// Articles that left the list while a part of their translation was missing.
+        var lacking: Set<String>?
+    }
+    @ObservationIgnored private var lacking = Set<String>()
 
     /// Articles that a screen asked about.
     public private(set) var offers = [String: Offer]()
@@ -95,7 +101,7 @@ import SparkCore
         guard !loaded else { return true }
         do {
             let data = try Data(contentsOf: file)
-            if let saved = try? JSONDecoder().decode(Saved.self, from: data) { (jobs, halt) = (saved.jobs, saved.halt) }
+            if let saved = try? JSONDecoder().decode(Saved.self, from: data) { (jobs, halt, lacking) = (saved.jobs, saved.halt, saved.lacking ?? []) }
         } catch CocoaError.fileReadNoSuchFile {} catch { return false }
         for index in jobs.indices where jobs[index].state == .running { (jobs[index].state, jobs[index].words) = (.waiting, "上次被打断，接着做") }
         loaded = true
@@ -107,7 +113,7 @@ import SparkCore
         guard loaded else { return }
         // Its loss would only empty the list of work.
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(Saved(jobs: jobs, halt: halt)).write(to: file, options: LocalLibrary.workOptions)
+        try? JSONEncoder().encode(Saved(jobs: jobs, halt: halt, lacking: lacking.isEmpty ? nil : lacking)).write(to: file, options: LocalLibrary.workOptions)
     }
 
     private func change(_ id: String, keeps: Bool = true, _ change: (inout Job) -> Void) {
@@ -139,9 +145,9 @@ import SparkCore
             wish()
             return resume()
         }
-        let old = job(id)
+        let lacks = job(id)?.lacksTranslation == true || lacking.remove(id) != nil
         jobs.removeAll { $0.id == id }
-        jobs.append(Job(id: id, title: title, listens: listens, lacksTranslation: old?.lacksTranslation))
+        jobs.append(Job(id: id, title: title, listens: listens, lacksTranslation: lacks ? true : nil))
         wish()
         write()
         resume()
@@ -182,11 +188,13 @@ import SparkCore
     /// Stops it, or takes it off the list. What it brought stays, also the answers that were paid for, so another start asks only for the rest.
     public func remove(_ id: String) {
         if job(id)?.state == .running { current?.cancel() }
+        if job(id)?.lacksTranslation == true { lacking.insert(id) }
         jobs.removeAll { $0.id == id }
         write()
     }
 
     public func clearDone() {
+        lacking.formUnion(jobs.filter { !$0.isOpen && $0.lacksTranslation == true }.map(\.id))
         jobs.removeAll { !$0.isOpen }
         write()
     }
@@ -272,7 +280,8 @@ import SparkCore
                 if let broken = error as? ModelClient.Interrupted, broken.isStorage {
                     // The next answer could not be kept either, and would be paid for again.
                     change(id) { ($0.state, $0.words) = (.waiting, broken.reason) }
-                    halt = broken.reason
+                    // An earlier wish does not count against what stopped the work now.
+                    (halt, wished) = (broken.reason, false)
                     write()
                     return
                 }
@@ -316,7 +325,7 @@ import SparkCore
                 if error is Wordless { continue }
                 failures += 1
                 if failures == 3, jobs.contains(where: { $0.state == .waiting }) {
-                    halt = "连续 3 篇没有做成，先停下了。" + Self.message(error)
+                    (halt, wished) = ("连续 3 篇没有做成，先停下了。" + Self.message(error), false)
                     write()
                     return
                 }

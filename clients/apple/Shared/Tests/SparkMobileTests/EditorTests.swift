@@ -151,6 +151,18 @@ private actor DocumentService {
         #expect(connection.drafts.drafts.isEmpty)
     }
 
+    @Test func aDraftOfTheFirstPairingDoesNotComeBack() throws {
+        let identity = ReadingStore.Identity(service: "team", workspace: "w", member: "m")
+        func store(_ isKnown: Bool) -> DraftStore { DraftStore(folder: folder, identity: identity, place: "one", isKnown: isKnown) }
+        store(false).keep(Draft(id: "a", base: 1, text: .init(title: "甲", body: "旧"), updated: Date(timeIntervalSince1970: 1)))
+        let later = store(true)
+        later.keep(Draft(id: "a", base: 1, text: .init(title: "甲", body: "新"), updated: Date()))
+        #expect(store(true).drafts.map(\.text.body) == ["新"])
+        later.remove("a")
+        later.load()
+        #expect(later.drafts.isEmpty && store(true).drafts.isEmpty)
+    }
+
     @Test func draftsStayAwayFromAServiceThatOnlyHasTheSameNames() throws {
         let identity = ReadingStore.Identity(service: "team", workspace: "w", member: "m")
         let first = DraftStore(folder: folder, identity: identity, place: "one", isKnown: false)
