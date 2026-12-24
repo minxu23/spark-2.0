@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS feed_checks(
 CREATE TABLE IF NOT EXISTS feed_items(
     source TEXT, id TEXT, guid TEXT, title TEXT, url TEXT, published TEXT, video TEXT,
     initial TEXT, PRIMARY KEY(source,id));
+CREATE TABLE IF NOT EXISTS feed_audio(
+    source TEXT, id TEXT, audio TEXT NOT NULL, captions TEXT NOT NULL, form TEXT NOT NULL, PRIMARY KEY(source,id));
 CREATE INDEX IF NOT EXISTS feed_guid ON feed_items(source,guid);
 CREATE TABLE IF NOT EXISTS feed_history(
     owner TEXT, id TEXT, ignored INTEGER DEFAULT 0, document TEXT DEFAULT '', failed INTEGER DEFAULT 0,
@@ -97,7 +99,8 @@ def jobs(c, owner):
     result = {}
     rank = {"failed": 0, "processing": 1, "collected": 2}
     for row in c.execute("SELECT id,state,payload FROM jobs WHERE owner=? ORDER BY rowid", (owner,)):
-        key = "yt:" + json.loads(row["payload"])["video"]
+        payload = json.loads(row["payload"])
+        key = payload.get("episode") or "yt:" + payload["video"]
         state = row["state"]
         status = ("collected" if state == "done" else "failed" if state in ("failed","cancelled")
                   else "processing")
@@ -119,6 +122,26 @@ def clip(c, owner, data):
                   (source,key,"",url[:500],url,"",video,"unknown"))
 
 
+# Where the entries of a member come from. Only podcasts have episodes: an article may also carry a sound file.
+_MEDIA = """feed_audio a JOIN (SELECT id FROM subscription_sources WHERE owner=? AND active AND kind='podcast'
+                               UNION ALL SELECT source FROM feed_single WHERE owner=?) s ON s.id=a.source"""
+
+
+def media(c, owner, key):
+    """The addresses of an episode that has no YouTube number."""
+    return c.execute(f"SELECT a.audio,a.captions,a.form FROM {_MEDIA} WHERE a.id=? ORDER BY a.audio='',a.source LIMIT 1",
+                     (owner, owner, key)).fetchone()
+
+
+def is_episode(item, changes):
+    """Whether this entry becomes a task. A podcast without permission to listen gives the text of its page instead."""
+    return bool(item["video"] or changes.get("podcasts") and (item.get("captions") or item.get("audio") and changes["allowAudio"]))
+
+
+def request(item):
+    return dict(video=item["video"]) if item["video"] else dict(video="", episode=item["id"])
+
+
 def inbox(c, owner, space):
     sources = manage(c, "subscription_sources", owner, {})["sources"]
     for row in c.execute("SELECT source,kind FROM feed_single WHERE owner=? ORDER BY kind", (owner,)):
@@ -138,6 +161,9 @@ def inbox(c, owner, space):
     documents = library(c, owner)
     tasks = jobs(c, owner)
     items = {}
+    # Only the worker of this server can fetch from a podcast.
+    sound = {row["id"]: row for row in c.execute(f"SELECT a.id,max(a.audio!='') AS audio,max(a.captions!='') AS captions FROM {_MEDIA} GROUP BY a.id",
+                                                 (owner, owner))} if space.enabled and space.own_models else {}
     rows = c.execute("""SELECT i.* FROM feed_items i JOIN
                         (SELECT id,kind,url FROM subscription_sources WHERE owner=? AND active
                          UNION ALL SELECT source,kind,'' FROM feed_single WHERE owner=?) s
@@ -160,6 +186,8 @@ def inbox(c, owner, space):
                 state = "failed"
         items[key] = dict(id=key, source=row["source"], url=row["url"], video=row["video"],
                           title=row["title"], published=row["published"], state=state, job=job, document=doc)
+        if key in sound and not row["video"]:
+            items[key].update(audio=bool(sound[key]["audio"]), captions=bool(sound[key]["captions"]))
     result = dict(sources=sources, items=sorted(items.values(), key=lambda item: item["published"], reverse=True), service=space.mode, episode=space.enabled)
     result["version"] = fingerprint(json.dumps([checks, result], sort_keys=True))
     # Progress is not part of the version: a plan stays valid until results are recorded.
@@ -209,11 +237,15 @@ def ingest(c, target, rows, now):
         c.execute("""INSERT INTO feed_items VALUES(?,?,?,?,?,?,?,?)
                      ON CONFLICT(source,id) DO UPDATE SET title=excluded.title,url=excluded.url,
                      published=excluded.published""", (source, key, guid, title, url, published, video, initial))
+        if not video and (item.get("audio") or item.get("captions")):
+            c.execute("INSERT OR REPLACE INTO feed_audio VALUES(?,?,?,?,?)",
+                      (source, key, item.get("audio", ""), item.get("captions", ""), item.get("form", "")))
         accepted += 1
     require(not rows or accepted, 400, "invalid_feed")
     c.execute("""DELETE FROM feed_items WHERE source=? AND rowid IN (
                  SELECT rowid FROM feed_items WHERE source=? ORDER BY rowid DESC LIMIT -1 OFFSET ?)""",
               (source, source, ITEMS_KEPT))
+    c.execute("DELETE FROM feed_audio WHERE source=? AND id NOT IN (SELECT id FROM feed_items WHERE source=?)", (source, source))
 
 
 def record_check(c, target, rows, now, failure="check_failed"):

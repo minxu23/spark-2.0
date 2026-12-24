@@ -54,6 +54,43 @@ class SubscriptionFetchTests(unittest.TestCase):
         self.stream.makefile.return_value = ok(b"<rss><channel/></rss>")
         self.assertEqual(fetch.discover(URL), [])
 
+    def test_podcast_media(self):
+        def item(name, link, more):
+            return f"<item><title>{name}</title><guid>{name}</guid>{link}{more}</item>"
+        show = "<link>https://show.example/</link>"
+        self.stream.makefile.return_value = ok(("""<rss xmlns:podcast="https://podcastindex.org/namespace/1.0"><channel>"""
+            + item("a", show, '<enclosure url="http://cdn.example/a.mp3" type="audio/mpeg"/>'
+                   '<podcast:transcript url="/a.html" type="text/html"/><podcast:transcript url="/a.srt" type="application/srt"/>'
+                   '<podcast:transcript url="/a.vtt" type="text/vtt"/>')
+            + item("b", show, '<enclosure url="https://cdn.example/b.mp3?x=1" type=""/>')
+            + item("c", "", '<enclosure url="https://cdn.example/c" type="audio/x-m4a"/>')
+            + item("d", "<link>https://show.example/d</link>", '<enclosure url="https://127.0.0.1/d.mp3" type="audio/mpeg"/>')
+            + item("e", "<link>https://show.example/e</link>", '<enclosure url="https://cdn.example/e.mp4" type="video/mp4"/>')
+            + "</channel></rss>").encode())
+        rows = [{key: value for key, value in row.items() if key in ("url", "audio", "captions", "form")} for row in fetch.discover(URL)]
+        self.assertEqual(rows, [
+            dict(url="https://cdn.example/a.mp3", audio="https://cdn.example/a.mp3", captions="https://news.example/a.vtt", form="vtt"),
+            dict(url="https://cdn.example/b.mp3?x=1", audio="https://cdn.example/b.mp3?x=1"),
+            dict(url="https://cdn.example/c", audio="https://cdn.example/c"),
+            dict(url="https://show.example/d"), dict(url="https://show.example/e")])
+
+    def test_audio_goes_to_a_file(self):
+        path = os.path.join(os.environ["HOME"], "audio")
+        moved = BytesIO(b"HTTP/1.1 302 Found\r\nLocation: http://cdn.example/a.mp3\r\n\r\n")
+        self.stream.makefile.side_effect = [moved, ok(b"sound", b"Content-Length: 5\r\n")]
+        fetch.save("http://count.example/a.mp3", path, 5, 60)
+        with open(path, "rb") as file:
+            self.assertEqual(file.read(), b"sound")
+        self.assertEqual([call.kwargs["server_hostname"] for call in self.wrap.call_args_list], ["count.example", "cdn.example"])
+        for body, headers in ((b"sou", b"Content-Length: 5\r\n"), (b"sounds", b""), (b"", b"")):
+            with self.subTest(body):
+                self.stream.makefile.side_effect = [ok(body, headers)]
+                with self.assertRaises(Exception):
+                    fetch.save("https://cdn.example/a.mp3", path, 5, 60)
+        self.dns.return_value = [answer("169.254.169.254")]
+        with self.assertRaises(ValueError):
+            fetch.save("https://cdn.example/a.mp3", path, 5, 60)
+
     def test_http_entry_links_are_upgraded(self):
         links = {"http://news.example/a?b=1": "https://news.example/a?b=1", "http://news.example:80/c": "https://news.example/c",
                  "http://news.example:8080/d": None, "http://localhost/e": None, "http://127.0.0.1/f": None,

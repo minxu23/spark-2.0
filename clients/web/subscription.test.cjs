@@ -260,7 +260,7 @@ test("来源编辑携带版本，选择与忽略互斥，陈旧计划保留仍�
   await app.click("restore", "ignored");
   await app.click("preview");
   assert.deepEqual(app.calls.find(call => call.operation === "subscription_plan").body,
-    { version: "v1", selected: ["backlog"], ignore: ["news"], restore: ["ignored"], allowAudio: false });
+    { version: "v1", selected: ["backlog"], ignore: ["news"], restore: ["ignored"], allowAudio: false, podcasts: true });
   assert.match(app.$("selection").textContent, /已选 1[\s\S]*待忽略 1[\s\S]*待恢复 1/);
   assert.match(app.$("feedback").textContent, /重新读取清单/);
 });
@@ -1667,6 +1667,32 @@ test("费用、上传、归属、额度或服务不匹配，不能保存节目�
     assert.ok(!app.$("dialog").open);
     assert.match(app.$("feedback").textContent,/无法确认/);
     assert.ok(!app.calls.some(c => c.operation === "subscription_confirm"));
+  }
+});
+
+test("普通播客：允许转写才成为节目任务，自带文字稿的总是节目任务", async () => {
+  for (const [media, allowed, calls] of [[{audio:true}, false, 0], [{audio:true}, true, 1], [{audio:true, captions:true}, false, 1]]) {
+    const snapshot = fixture();
+    snapshot.episode = true;
+    Object.assign(snapshot.items.find(item => item.id === "backlog"), media);
+    const app = page(snapshot, (op, body) => {
+      if (op === "capabilities") return { subscriptionSources:true, service:"team", remaining:3, episodeTerms:freeTerms };
+      if (op === "subscription_plan") return { plan:"p", groups:[], count:1, service:"team", remaining:3,
+        allowAudio:body.allowAudio, expectedCalls:media.captions || body.allowAudio ? 1 : 0, ...freeTerms };
+    });
+    await app.connect();
+    const checkbox = app.$("main-list").querySelector('[data-select="backlog"]');
+    checkbox.checked = true;
+    await app.fire(checkbox, "change");
+    await app.click("preview");
+    if (allowed) {
+      const listen = app.$("allow-audio");
+      listen.checked = true;
+      await app.fire(listen, "change");
+    }
+    assert.ok(app.$("dialog").open);
+    assert.match(app.$("dialog").textContent, new RegExp(`节目任务 ${calls} 个`));
+    assert.equal(/服务器下载音频并转写/.test(app.$("dialog").textContent), allowed);
   }
 });
 

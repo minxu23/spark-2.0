@@ -140,8 +140,9 @@ def check(space, token, data):
 
 
 def _changes(data, items):
-    require(set(data) == {"version", "selected", "ignore", "restore", "allowAudio"})
-    require(type(data["allowAudio"]) is bool)
+    # `podcasts` says that the client counts the episodes of ordinary podcasts as tasks too.
+    require(set(data) - {"podcasts"} == {"version", "selected", "ignore", "restore", "allowAudio"})
+    require(type(data["allowAudio"]) is bool and type(data.get("podcasts", False)) is bool)
     seen = set()
     for field in ("selected", "ignore", "restore"):
         values = data[field]
@@ -161,7 +162,7 @@ def _changes(data, items):
 def preview(space, c, owner, now, data, snapshot):
     require(string(data, "version") == snapshot["version"], 409, "inbox_changed")
     chosen = _changes(data, {item["id"]:item for item in snapshot["items"]})
-    videos = sum(bool(item["video"]) for item in chosen)
+    videos = sum(history.is_episode(item, data) for item in chosen)
     require(not videos or space.enabled, 503, "worker_disabled")
     if videos:
         tasks.require_local_terms()
@@ -192,7 +193,8 @@ def unchanged(space, c, owner, row):
     current = history.inbox(c, owner, space)
     require(current["version"] == row["version"], 409, "inbox_changed")
     items = {item["id"]:item for item in current["items"]}
-    if any(items[key]["video"] for key in json.loads(row["changes"])["selected"]):
+    changes = json.loads(row["changes"])
+    if any(history.is_episode(items[key], changes) for key in changes["selected"]):
         tasks.require_local_terms()
     return items
 
@@ -218,9 +220,9 @@ def _publish(space, c, owner, now, key, changes, chosen, articles):
         room -= 2048 + len(chosen) * (storage.ROW + 256)
     for item in chosen:
         request = "feed-" + key + "-" + item["id"]
-        if item["video"]:
+        if history.is_episode(item, changes):
             require(space.enabled, 503, "worker_disabled")
-            result = space.job(c, "submit", owner, dict(video=item["video"], request=request,
+            result = space.job(c, "submit", owner, dict(history.request(item), request=request,
                                                        allowAudio=changes["allowAudio"], model=changes.get("model")), now)
             c.execute("INSERT INTO job_titles(job,title) VALUES(?,?)", (result["id"], item["title"]))
             label_feed(c, "job", result["id"], item["source"])
@@ -305,7 +307,7 @@ def start(space, token, data, owner):
     # Don't hold a database lock during network I/O. Recheck identity and history before publication.
     articles = {}
     for item in chosen:
-        if item["video"]:
+        if history.is_episode(item, changes):
             continue
         with authorized(space, token) as (c, current, now):
             require(current == owner, 403, "access_denied")

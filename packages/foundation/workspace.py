@@ -704,6 +704,7 @@ class Workspace:
                 self.check_quota(c,me,now)
                 c.execute("INSERT INTO jobs(id,owner,request,payload,state,created) VALUES(?,?,?,?,'queued',?)",
                           (key,me,request,payload,now))
+                tasks.remember_podcast(self, c, me, key, json.loads(payload))
                 tasks.agree(self, c, me, key, data.get("model"))
                 emit(c,me,"submit",key)
                 created = True
@@ -733,6 +734,8 @@ class Workspace:
         if op=="retry":
             require(state in ("failed","cancelled") or tasks.unfinished(self, c, me, row),409,"not_retryable")
             self.check_quota(c,me,now)
+            if not row["transcript"]:
+                tasks.remember_podcast(self, c, me, key, json.loads(row["payload"]))
             tasks.agree(self, c, me, key, data.get("model"))
             require(state != "done" or tasks.agreed(self, c, me, key), 409, "terms_changed")
             state="queued"

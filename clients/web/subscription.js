@@ -444,7 +444,7 @@ function adopt(snapshot) {
   for (const id of ignored) if (!runnable.has(available.get(id)?.state)) ignored.delete(id);
   for (const id of restored) if (available.get(id)?.state !== "ignored") restored.delete(id);
   if (!available.has(focused)) focused = "";
-  if (!snapshot.episode || !snapshot.items.some(item => item.video && selected.has(item.id))) allowAudio = false;
+  if (!snapshot.episode || !snapshot.items.some(item => mayListen(item) && selected.has(item.id))) allowAudio = false;
 }
 
 // A guest has no subscriptions, and the service refuses the question.
@@ -463,8 +463,11 @@ function adoptJobs(response) {
 }
 const getSource = id => inbox.sources.find(source => source.id === id);
 const getItem = id => inbox.items.find(item => item.id === id);
-const hasVideoJob = item => Boolean(item.video && item.job);
-const selectable = item => runnable.has(item?.state) && (!item.video || (inbox.episode && canProcessEpisodes && !hasVideoJob(item)));
+const hasJob = item => Boolean(item.job);
+// A podcast becomes a task when it publishes its transcript or may be listened to. Otherwise the text of its page is saved.
+const mayListen = item => Boolean(item?.video || item?.audio);
+const isEpisode = (item, listen) => Boolean(item?.video || item?.captions || (item?.audio && listen));
+const selectable = item => runnable.has(item?.state) && !hasJob(item) && (!item.video || (inbox.episode && canProcessEpisodes));
 const groupKey = source => source.group ? `group:${source.group}` : "ungrouped";
 const labelState = item => ignored.has(item.id) ? "待保存忽略" : restored.has(item.id) ? "待保存恢复" : states[item.state];
 const needsAttention = item => ["new", "unknown", "failed"].includes(item.state);
@@ -599,7 +602,7 @@ function renderInbox(items) {
 }
 
 function renderItem(item) {
-  const failedJob = item.state === "failed" && hasVideoJob(item);
+  const failedJob = item.state === "failed" && hasJob(item);
   const action = item.state === "collected" && item.document ? readingButton("doc", item.document) :
     (item.state === "processing" || item.state === "collected") && item.job ?
       button(item.state === "collected" ? "打开任务" : "查看任务", "job", item.job) :
@@ -620,7 +623,7 @@ function detail(item, headingId = "") {
     ${item.published ? `<p class="muted">${esc(item.published)}</p>` : ""}
     <p class="muted">${esc(item.url)}</p>
     ${item.video && (!inbox.episode || !canProcessEpisodes) ? "<p>节目处理未启用或无法确认费用，请检查服务版本。</p>" : ""}
-    <div class="actions">${actions}${item.job ? button(item.state === "failed" && hasVideoJob(item) ? "查看原任务" : "查看任务", "job", item.job) : ""}</div>`;
+    <div class="actions">${actions}${item.job ? button(item.state === "failed" && hasJob(item) ? "查看原任务" : "查看任务", "job", item.job) : ""}</div>`;
 }
 
 function renderSources() {
@@ -3210,7 +3213,7 @@ function showPlan() {
   const plan = staged.preview;
   const count = staged.payload.selected.length;
   const items = staged.payload.selected.map(getItem).filter(Boolean);
-  const audioEligible = inbox.episode && items.some(item => item.video);
+  const audioEligible = inbox.episode && items.some(mayListen);
   const rows = plan.groups.map(group => `<li>${esc(getSource(group.source)?.name ?? group.source)} · ${esc(group.count)} 篇</li>`).join("");
   const confirmed = staged.phase === "saved";
   const location = executionLocations.get(plan.service) ?? "服务位置未提供";
@@ -3221,11 +3224,12 @@ function showPlan() {
       <div><dt>执行位置</dt><dd>${esc(count ? location : "无需执行采集或整理")}</dd></div>
       <div><dt>结果去向</dt><dd>${esc(destination)}</dd></div>
     </dl>
-    <p>节目任务 ${items.filter(item => item.video).length} 个 · 剩余任务额度 ${esc(plan.remaining)} 次</p>
+    <p>节目任务 ${items.filter(item => isEpisode(item, plan.allowAudio)).length} 个 · 剩余任务额度 ${esc(plan.remaining)} 次</p>
     <p>待忽略 ${staged.payload.ignore.length} 条 · 待恢复 ${staged.payload.restore.length} 条</p>
     ${audioEligible ? `<p>${ownModel(plan) ? "翻译和小结由你选的模型完成，费用由模型服务商向你收取" : "模型费用 0"} · 不上传本机音频。优先使用字幕。</p>
     ${confirmed ? `<p>${plan.allowAudio ? "已授权无字幕时转写" : "仅使用可用字幕"}</p>` :
-      `<p><label><span><input type="checkbox" id="allow-audio" ${plan.allowAudio ? "checked" : ""}> 无字幕时允许转写 · 更改后重新预览</span></label></p>`}` : ""}
+      `<p><label><span><input type="checkbox" id="allow-audio" ${plan.allowAudio ? "checked" : ""}> 无字幕时允许转写 · 更改后重新预览</span></label></p>`}${
+      items.some(item => item.audio && !item.captions) ? `<p>${plan.allowAudio ? "普通播客由服务器下载音频并转写，一小时的节目可能要转写一小时。" : "没有文字稿的播客，不允许转写就只收录网页正文。"}</p>` : ""}` : ""}
     <p>${confirmed ? "保存未启动处理。选择「确认启动」后才开始处理。" : "保存计划不会启动处理，只应用本计划的忽略与恢复记录。"}</p>`,
     confirmed ? button("返回清单", "abandon") + button(`确认启动 ${count} 条`, "start", "", "primary") :
       button("返回选择", "close") + button("保存计划", "confirm-plan", "", "primary"));
@@ -3233,7 +3237,7 @@ function showPlan() {
 
 async function preview() {
   const payload = {
-    version: inbox.version, selected: [...selected], ignore: [...ignored], restore: [...restored], allowAudio
+    version: inbox.version, selected: [...selected], ignore: [...ignored], restore: [...restored], allowAudio, podcasts: true
   };
   if (!(payload.selected.length + payload.ignore.length + payload.restore.length)) return;
   staged = null;
@@ -3242,7 +3246,7 @@ async function preview() {
     if (!plan.plan || !Array.isArray(plan.groups) || plan.allowAudio !== payload.allowAudio || plan.count !== payload.selected.length) {
       throw new APIError(502, "计划预览与本次选择不一致");
     }
-    const videos = payload.selected.filter(id => getItem(id)?.video).length;
+    const videos = payload.selected.filter(id => isEpisode(getItem(id), payload.allowAudio)).length;
     if (plan.service !== inbox.service || (videos && (!canProcessEpisodes || !localTerms(plan) ||
         plan.expectedCalls !== videos || !Number.isSafeInteger(plan.remaining) || plan.remaining < videos))) {
       throw new APIError(422, "无法确认执行服务、节目额度或费用，请检查服务版本");
@@ -4206,7 +4210,7 @@ document.addEventListener("click", event => {
       });
       return;
     case "preview":
-      if (!inbox.items.some(entry => entry.video && selected.has(entry.id))) allowAudio = false;
+      if (!inbox.items.some(entry => mayListen(entry) && selected.has(entry.id))) allowAudio = false;
       preview(); return;
     case "confirm-plan": confirmPlan(); return;
     case "start": startPlan(); return;

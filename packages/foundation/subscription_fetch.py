@@ -1,5 +1,6 @@
 """Stateless HTTPS subscription preview and selected article extraction."""
 from codecs import getincrementaldecoder
+from collections import Counter
 from concurrent.futures import Future
 from contextlib import ExitStack
 from .article_text import article as extract
@@ -70,8 +71,13 @@ class _EnterYouTube(Exception):
     """Return to the caller to wait outside the network worker pool."""
 
 
-def _download(url, end, active, gated, hops, feed):
-    limit = _FEED_LIMIT if feed else _LIMIT
+def _download(url, end, active, gated, hops, feed, sink=None, most=0):
+    """The body as bytes. With a `sink` it goes there instead, because audio must not fill the memory."""
+    limit = most if sink else _FEED_LIMIT if feed else _LIMIT
+
+    def patience():
+        # Audio may take long as a whole, but not without a sign of life.
+        return min(_remaining(end), _TIMEOUT * 2) if sink else _remaining(end)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.load_default_certs()
     for hop in range(hops):
@@ -97,12 +103,12 @@ def _download(url, end, active, gated, hops, feed):
                    "User-Agent: Spark/1.0\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n")
         # Connect directly to the validated sockaddr. Keep DNS name for TLS and Host.
         with socket.socket(family, kind, proto) as raw:
-            raw.settimeout(_remaining(end))
+            raw.settimeout(patience())
             raw.connect(address)
-            raw.settimeout(_remaining(end))
+            raw.settimeout(patience())
             with context.wrap_socket(raw, server_hostname=host) as stream:
                 active[0] = stream
-                stream.settimeout(_remaining(end))
+                stream.settimeout(patience())
                 stream.sendall(request.encode("ascii"))
                 with HTTPResponse(stream) as response:
                     response.begin()
@@ -114,11 +120,26 @@ def _download(url, end, active, gated, hops, feed):
                         if not location:
                             raise ValueError("Missing redirect target")
                         url = urljoin(url, location)
+                        if sink and url.startswith("http://"):
+                            # Counting services in front of podcasts often name the old address.
+                            url = secure(url)
                         continue
                     if response.status != 200 or headers.get("Content-Encoding", "identity").lower() != "identity":
                         raise ValueError("Unsupported HTTP response")
                     size = int(headers.get("Content-Length", "0"))
                     if size < 0 or size > limit and not feed:
+                        raise ValueError("Response too large")
+                    if sink:
+                        size = 0
+                        while size <= limit:
+                            stream.settimeout(patience())
+                            chunk = response.read1(65536)
+                            if not chunk:
+                                if response.length or not size:
+                                    raise ValueError("Incomplete response")
+                                return url, headers, b""
+                            sink.write(chunk)
+                            size += len(chunk)
                         raise ValueError("Response too large")
                     body = bytearray()
                     while len(body) <= limit:
@@ -134,6 +155,20 @@ def _download(url, end, active, gated, hops, feed):
                         return url, headers, bytes(body)
                     raise ValueError("Response too large")
     raise ValueError("Too many redirects")
+
+
+def secure(url):
+    """Old feeds still print http links. Nothing is ever requested without TLS."""
+    parts = urlsplit(url)
+    if parts.scheme == "http" and parts.port in (None, 80):
+        return parts._replace(scheme="https", netloc=parts.netloc.removesuffix(":80")).geturl()
+    return url
+
+
+def save(url, path, most, seconds):
+    """Download one file of a podcast. The caller runs in a process of its own, which can be ended at any time."""
+    with open(path, "wb") as file:
+        _download(secure(url), monotonic() + seconds, [None], False, 10, False, file, most)
 
 
 def _fetch(url, feed=False):
@@ -310,6 +345,32 @@ def _field(node, *names):
     return ""
 
 
+def _media(node, base):
+    """The addresses of the sound and of a published transcript, as far as this entry names them."""
+    found = {}
+
+    def keep(name, address):
+        try:
+            target = secure(urljoin(base, (address or "").strip()))
+            _target(target)
+        except ValueError:
+            return
+        if len(target) <= 2048:
+            found.setdefault(name, target)
+    for sound in [*node.findall("{*}enclosure"), *(link for link in node.findall("{*}link") if link.get("rel") == "enclosure")]:
+        address = sound.get("url") or sound.get("href") or ""
+        kind = (sound.get("type") or "").lower()
+        if kind.startswith("audio/") or not kind.startswith("video/") and re.search(r"\.(?:mp3|m4a|aac|ogg|opus|wav|flac)(?:\?|$)", address, re.I):
+            keep("audio", address)
+    for form, kinds in (("vtt", ("text/vtt",)), ("srt", ("application/srt", "application/x-subrip", "text/srt"))):
+        for text in node.findall("{*}transcript"):
+            if "captions" not in found and (text.get("type") or "").split(";")[0].strip().lower() in kinds:
+                keep("captions", text.get("url"))
+                if "captions" in found:
+                    found["form"] = form
+    return found
+
+
 def _head(xml):
     """The tree of a feed that was cut off, and the elements that were read to their end."""
     parser = ET.XMLPullParser(("start", "end"))
@@ -356,15 +417,12 @@ def discover(url):
         has_entries = True
         link = next((a.get("href") for a in node.findall("{*}link")
                      if a.get("href") and a.get("rel", "alternate") == "alternate"), "")
-        link = link or _field(node, "link")
+        media = _media(node, base)
+        link = link or _field(node, "link") or media.get("audio")
         if not link:
             continue
         try:
-            target = urljoin(base, link)
-            p = urlsplit(target)
-            if p.scheme == "http" and p.port in (None, 80):
-                # Old feeds still print http links. Nothing is ever requested without TLS.
-                target = p._replace(scheme="https", netloc=p.netloc.removesuffix(":80")).geturl()
+            target = secure(urljoin(base, link))
             _target(target)
         except ValueError:
             continue
@@ -374,7 +432,12 @@ def discover(url):
             summary = _field(group, "description")
         rows.append(dict(title=_plain(_field(node, "title")), url=target,
                          published=_date(_field(node, "published", "pubDate", "updated", "date")),
-                         guid=_field(node, "guid", "id"), summary=_plain(summary)))
+                         guid=_field(node, "guid", "id"), summary=_plain(summary), **media))
+    pages = Counter(row["url"] for row in rows)
+    for row in rows:
+        # Some shows give every episode the address of the show. Only the sound tells these apart.
+        if pages[row["url"]] > 1 and "audio" in row:
+            row["url"] = row["audio"]
     if has_entries and not rows:
         raise ValueError("No usable feed entries")
     if partial:

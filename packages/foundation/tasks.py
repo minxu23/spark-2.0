@@ -19,6 +19,7 @@ REASONS = frozenset({
 LANES = ("collect", "transcribe", "summarize")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS job_audio(job TEXT PRIMARY KEY REFERENCES jobs(id));
+CREATE TABLE IF NOT EXISTS job_podcast(job TEXT PRIMARY KEY REFERENCES jobs(id), audio TEXT NOT NULL, captions TEXT NOT NULL, form TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS job_media(job TEXT PRIMARY KEY REFERENCES jobs(id), duration INTEGER NOT NULL, starts TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS job_models(job TEXT PRIMARY KEY REFERENCES jobs(id), choice TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS job_steps(job TEXT REFERENCES jobs(id), key TEXT, value TEXT NOT NULL, PRIMARY KEY(job,key));
@@ -32,7 +33,7 @@ def original_caption(result):
     if CAPTION_FIELDS.isdisjoint(result):
         return None
     fmt = string(result, "rawTranscriptFormat", 3)
-    require(fmt in ("txt", "vtt", "srt") and (result["source"] == "youtube" or fmt == "txt"))
+    require(fmt in ("txt", "vtt", "srt") and (result["source"] in ("youtube", "podcast") or fmt == "txt"))
     digest = string(result, "rawTranscriptSHA256", 64)
     encoded = string(result, "rawTranscriptBase64", 4 * ((MAX_CAPTION_BYTES + 2) // 3))
     data = base64.b64decode(encoded, validate=True)
@@ -97,11 +98,29 @@ def add_caption(db, result):
 
 
 def describe(data):
-    video = string(data, "video")
     audio = data.get("allowAudio", False)
-    require(re.fullmatch(r"[A-Za-z0-9_-]{11}", video) and type(audio) is bool)
-    require(set(data) <= {"request", "video", "allowAudio", "model"})
+    require(type(audio) is bool and set(data) <= {"request", "video", "allowAudio", "model", "episode"})
+    if "episode" in data:
+        # An entry of the member's own subscriptions. It has no number, and older clients read an empty one.
+        require(data.get("video", "") == "" and re.fullmatch(r"url:[0-9a-f]{64}", string(data, "episode")))
+        return dict(video="", episode=data["episode"], allowAudio=audio)
+    video = string(data, "video")
+    require(re.fullmatch(r"[A-Za-z0-9_-]{11}", video))
     return dict(video=video, allowAudio=audio)
+
+
+def remember_podcast(space, db, member, key, payload):
+    """Keep the addresses with the task, because a feed drops old episodes. A retry takes the current ones."""
+    if "episode" not in payload:
+        return
+    from .subscription_history import media
+    require(space.own_models, 503, "worker_disabled")
+    found = media(db, member, payload["episode"])
+    if found:
+        db.execute("INSERT OR REPLACE INTO job_podcast VALUES(?,?,?,?)", (key, *found))
+        if payload["allowAudio"] and found["audio"] and not found["captions"]:
+            db.execute("INSERT OR IGNORE INTO job_audio VALUES(?)", (key,))
+    require(db.execute("SELECT 1 FROM job_podcast WHERE job=?", (key,)).fetchone(), 404, "item_not_found")
 
 
 def episode_terms(space=None, db=None, member=None):
@@ -318,7 +337,10 @@ def _claim(space, lane):
             if reuse_asr(c, row):
                 record()
                 return row, None
-            if relays.hand_over(c, row, now):
+            podcast = c.execute("SELECT audio,captions,form FROM job_podcast WHERE job=?", (key,)).fetchone()
+            if podcast:
+                task["podcast"] = dict(podcast)
+            elif relays.hand_over(c, row, now):
                 return row, None
             task.update(relays.given(space, c, key))
         c.execute("UPDATE jobs SET state='running' WHERE id=?", (key,))
@@ -334,7 +356,7 @@ def _claim(space, lane):
 def _checked(task, result, own):
     """Return the caption of a collected manuscript. Raise for anything a worker must not store."""
     if task["stage"] != "summarize":
-        require(result.get("source") == "youtube" or (task["allowAudio"] and result.get("source") == "local_asr"))
+        require(result.get("source") == ("podcast" if "podcast" in task else "youtube") or (task["allowAudio"] and result.get("source") == "local_asr"))
         string(result, "transcript", 8_000_000)
         string(result, "highlights", 20000)
         # Only the manuscript goes back through the worker's 16 MiB stdin.

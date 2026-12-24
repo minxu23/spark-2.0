@@ -185,6 +185,9 @@ def collect(c, me, data):
     c.execute("""UPDATE feed_items SET title=?,published=? WHERE id=? AND title=substr(url,1,500)
                  AND source IN (SELECT source FROM feed_single WHERE owner=?)""",
               (item["title"], item["published"], key, me))
+    c.execute("""INSERT OR REPLACE INTO feed_audio SELECT f.source,?,a.audio,a.captions,a.form FROM feed_audio a,feed_single f
+                 WHERE a.source=? AND a.id=? AND f.owner=? AND f.kind='info'
+                   AND EXISTS (SELECT 1 FROM public_sources WHERE id=a.source AND kind='podcast')""", (key, source, item["id"], me))
     return {"item": key}
 
 
