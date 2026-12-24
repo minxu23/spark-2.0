@@ -356,7 +356,7 @@ import SparkCore
             (paragraphs, spots, original, saved, offlineSince) = ([:], [:], nil, nil, nil)
             (moved, stuck, confirming, earlier, origin, writing) = ([], [], [], nil, nil, [:])
             // Thirty days are over, but the access to the article is not.
-            if error as? ReadingProblem != .expired {
+            if error as? ReadingProblem != .expired, !connection.isLocal {
                 connection.store.dropQuotes(item.key)
                 connection.offline.remove(item.key)
             }

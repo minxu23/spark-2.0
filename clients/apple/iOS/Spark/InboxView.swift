@@ -8,6 +8,7 @@ struct InboxView: View {
     /// Without one the items can still be read, exported and deleted.
     let connection: Connection?
     @Environment(Inbox.self) private var inbox
+    @Environment(MobileSession.self) private var session
     @State private var checking: Checked?
     @State private var removing: InboxItem?
 
@@ -20,7 +21,7 @@ struct InboxView: View {
             if let problem = inbox.problem { Note(text: problem).plainRow() }
             if inbox.damaged > 0 { Note(text: "有 \(inbox.damaged) 项暂时读不出来，内容仍在这台设备上。").plainRow() }
             if inbox.items.isEmpty {
-                Note(text: "还没有待提交的内容。在其他 App 里点「分享」，选「收录到 Spark」，或在「今天」点＋。").plainRow()
+                Note(text: session.connection == nil && session.hasLibrary ? "没有待提交的内容。没有连接服务时，收录的内容直接进本机资料库。" : "还没有待提交的内容。在其他 App 里点「分享」，选「收录到 Spark」，或在「今天」点＋。").plainRow()
             }
             part("等你核对", waiting)
             part("只存在这台设备", here)
@@ -94,6 +95,8 @@ private struct SubmitView: View {
     @State private var allowAudio = false
     @State private var offer: WritingClient.EpisodeOffer?
     @State private var problem: String?
+    @State private var collecting = false
+    @Environment(MobileSession.self) private var session
 
     private var item: InboxItem? { inbox.items.first { $0.id == id } }
     private var episode: Bool { item?.video != nil && asEpisode && connection?.canSubmitEpisodes == true }
@@ -108,10 +111,11 @@ private struct SubmitView: View {
                 if let item {
                     content(item).listRowBackground(Color.tone(.soft))
                     if item.submission?.state != .sent {
-                        if let connection {
+                        if session.hasLibrary, item.submission == nil { keeping.listRowBackground(Color.tone(.soft)) }
+                        if let connection, !connection.isLocal {
                             target(item, connection).listRowBackground(Color.tone(.soft))
-                        } else {
-                            Section { Text("连接服务后才能提交。").foregroundStyle(Color.tone(.muted)) }.listRowBackground(Color.tone(.soft))
+                        } else if !session.hasLibrary || item.submission != nil {
+                            Section { Text(connection == nil ? "连接服务后才能提交。" : "切换到原来的服务后才能核对。").foregroundStyle(Color.tone(.muted)) }.listRowBackground(Color.tone(.soft))
                         }
                     }
                     if let problem = problem ?? inbox.problem { Section { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }.listRowBackground(Color.tone(.soft)) }
@@ -157,6 +161,23 @@ private struct SubmitView: View {
             if item.submission?.state != .sent, !item.files.isEmpty, let folder = inbox.folder {
                 ShareLink("导出文件", items: item.files.map { folder.url($0, of: item.id) })
             }
+        }
+    }
+
+    private var keeping: some View {
+        Section {
+            Button("存进本机资料库") {
+                keep()
+                collecting = true
+                Task {
+                    let isThere = await session.collect(id, from: inbox)
+                    collecting = false
+                    if isThere { dismiss() }
+                }
+            }
+            .fontWeight(.semibold).disabled(collecting || busy || blank)
+        } footer: {
+            FormWords("只存在这台设备上，不会发给任何服务。" + (item?.address != nil && item?.text.isEmpty == true && item?.video == nil ? "会读取网页正文。" : ""))
         }
     }
 
@@ -236,6 +257,7 @@ struct AddView: View {
     @State private var files = [URL]()
     @State private var problem: String?
     @State private var saved = false
+    @Environment(MobileSession.self) private var session
 
     var body: some View {
         NavigationStack {
@@ -250,7 +272,7 @@ struct AddView: View {
                     ForEach(files, id: \.self) { Text(verbatim: $0.lastPathComponent) }.onDelete { files.remove(atOffsets: $0) }
                     Button("选择文件") { picking = true }
                 } footer: {
-                    FormWords("文件合计不超过 10 MB，点「存下」后才会留在这里。")
+                    FormWords("文件合计不超过 10 MB，点「存下」后才会留在这台设备上。")
                 }
                 .listRowBackground(Color.tone(.soft))
                 if let problem = problem ?? inbox.problem { Section { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }.listRowBackground(Color.tone(.soft)) }
@@ -291,8 +313,10 @@ struct AddView: View {
         }
         let title = address.flatMap { URL(string: $0)?.host() } ?? trimmed.split(separator: "\n").first.map { String($0.prefix(60)) }
             ?? read.first?.name ?? "未命名"
-        if inbox.add(title: title, address: address, text: address == nil ? trimmed : "", files: read) {
+        if let id = inbox.store(title: title, address: address, text: address == nil ? trimmed : "", files: read) {
             (words, saved) = ("", true)
+            // Where the person is reading, it is on the list at once. If that fails it stays in 「待提交」.
+            if connection.isLocal { Task { await session.collect(id, from: inbox) } }
             dismiss()
         }
     }

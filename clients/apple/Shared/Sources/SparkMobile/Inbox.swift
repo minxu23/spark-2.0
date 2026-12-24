@@ -42,6 +42,8 @@ public struct InboxItem: Codable, Sendable, Equatable, Identifiable {
     /// The person wants it only here.
     public var staysHere: Bool
     public internal(set) var submission: Submission?
+    /// It was stored while no service was there, and the share sheet said that it goes into the library of this phone.
+    var goesToLibrary: Bool?
 
     public enum Place: Sendable { case waiting, here, sent }
 
@@ -89,7 +91,7 @@ public struct InboxItem: Codable, Sendable, Equatable, Identifiable {
         var parts = [String]()
         if !remark.isEmpty { parts.append(remark) }
         if !text.isEmpty { parts.append(address == nil ? text : text.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n")) }
-        if let address { parts.append("原网页：\(address)"); if text.isEmpty { parts.append("这里只存了链接，没有抓取正文。") } }
+        if let address { parts.append("原网页：\(address)"); if text.isEmpty { parts.append(LocalLibrary.placeholder) } }
         parts += files.map { "![[\($0.name)]]" }
         return parts.joined(separator: "\n\n")
     }
@@ -111,6 +113,18 @@ public struct InboxFolder: Sendable {
     public static func shared(group: String) -> InboxFolder? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group).map { InboxFolder($0.appending(path: "Inbox")) }
     }
+
+    /// Whether Spark puts what is shared straight into the library of this phone, because there is no service to choose.
+    /// Spark notes it for the share sheet, which knows of no connection.
+    public var goesToLibrary: Bool {
+        get { FileManager.default.fileExists(atPath: mark.path) }
+        nonmutating set {
+            guard newValue != goesToLibrary else { return }
+            if newValue { FileManager.default.createFile(atPath: mark.path, contents: nil) } else { try? FileManager.default.removeItem(at: mark) }
+        }
+    }
+
+    private var mark: URL { root.deletingLastPathComponent().appending(path: "library-only") }
 
     private static var options: Data.WritingOptions {
         #if os(iOS)
@@ -148,9 +162,10 @@ public struct InboxFolder: Sendable {
         guard files.reduce(0, { $0 + $1.data.count }) <= Self.maxBytes else { throw Problem.tooLarge }
         guard address != nil || SparkText.hasVisibleText(text) || !files.isEmpty else { throw Problem.empty }
         let names = Self.names(files.map(\.name))
-        let item = InboxItem(title: title, address: address, text: text, remark: remark, files: zip(names, files).map {
+        var item = InboxItem(title: title, address: address, text: text, remark: remark, files: zip(names, files).map {
             .init(name: $0, size: $1.data.count, digest: SparkTransport.fingerprint($1.data))
         }, staysHere: staysHere)
+        item.goesToLibrary = goesToLibrary
         let making = root.appending(path: "." + item.id.uuidString)
         do {
             try FileManager.default.createDirectory(at: making, withIntermediateDirectories: true)
@@ -238,17 +253,24 @@ public struct InboxFolder: Sendable {
 
     @discardableResult public func add(title: String, address: String? = nil, text: String = "", remark: String = "",
                                        files: [(name: String, data: Data)] = []) -> Bool {
-        guard let folder else { return false }
+        store(title: title, address: address, text: text, remark: remark, files: files) != nil
+    }
+
+    /// The same, and names the new item.
+    public func store(title: String, address: String? = nil, text: String = "", remark: String = "", files: [(name: String, data: Data)] = []) -> UUID? {
+        guard let folder else { return nil }
         do {
-            _ = try folder.add(title: title, address: address, text: text, remark: remark, files: files)
+            let item = try folder.add(title: title, address: address, text: text, remark: remark, files: files)
             problem = nil
             reload()
-            return true
+            return item.id
         } catch {
             problem = Self.message(error)
-            return false
+            return nil
         }
     }
+
+    func report(_ problem: String) { self.problem = problem }
 
     /// Changes what is not on its way yet.
     @discardableResult public func edit(_ id: UUID, _ change: (inout InboxItem) -> Void) -> Bool {
@@ -277,7 +299,7 @@ public struct InboxFolder: Sendable {
 
     public static func message(_ error: Error) -> String {
         switch error as? InboxFolder.Problem {
-        case .tooLarge: "文件合计超过 10 MB，没有存下。大文件请在 Mac 上收录。"
+        case .tooLarge: "文件合计超过 10 MB，没有存下。"
         case .tooMany: "一次最多收录 32 个文件。"
         case .empty: "没有可以收录的内容。"
         default: "没有存进这台设备，请检查剩余空间后重试。"

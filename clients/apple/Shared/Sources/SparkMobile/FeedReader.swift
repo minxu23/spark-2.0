@@ -1,0 +1,166 @@
+import Foundation
+import SparkCore
+
+/// One article or episode as its feed names it.
+struct FeedItem: Sendable, Equatable {
+    var title = ""
+    var link = ""
+    var text = ""
+    /// False when the feed gives only the beginning, so the page itself has to be read.
+    var isWhole = true
+    var published: Date?
+    /// The mark that the feed itself gives the item.
+    var key = ""
+    var audio = ""
+    var video = ""
+    var seconds = 0
+    /// False when the address belongs to the whole show or site and not to this item alone.
+    var hasOwnLink = true
+
+    var isEpisode: Bool { !audio.isEmpty || !video.isEmpty }
+    var isShort: Bool { link.contains("youtube.com/shorts/") }
+
+    /// Stays the same as long as the feed gives the item the same mark.
+    var stamp: String { Self.stamp([video, key, hasOwnLink ? link : "", audio, title].first { !$0.isEmpty } ?? "") }
+    /// The same item under its address, for feeds that change their marks.
+    var stamps: [String] { [stamp] + (link.isEmpty || !hasOwnLink ? [] : [Self.stamp(link)]) }
+
+    static func stamp(_ text: String) -> String { String(SparkTransport.fingerprint(Data(text.utf8)).prefix(20)) }
+}
+
+/// Reads RSS and Atom. What came before a mistake in the file counts.
+final class FeedReader: NSObject, XMLParserDelegate {
+    private(set) var title = ""
+    private(set) var items = [FeedItem]()
+    private var isFeed = false
+    private let source: URL
+    private var path = [String]()
+    /// How deep the open item lies.
+    private var level: Int?
+    private var fields = [String: String]()
+    private var buffer = ""
+
+    private init(source: URL) { self.source = source }
+
+    /// Nil when this is no feed.
+    static func read(_ data: Data, from source: URL) -> (title: String, items: [FeedItem])? {
+        // Entities of a file's own can grow without end, and no feed needs them.
+        guard data.count <= FeedSource.limit, data.range(of: Data("<!ENTITY".utf8)) == nil else { return nil }
+        let reader = FeedReader(source: source), parser = XMLParser(data: data)
+        parser.shouldResolveExternalEntities = false
+        parser.delegate = reader
+        let isComplete = parser.parse()
+        guard reader.isFeed, isComplete || !reader.items.isEmpty else { return nil }
+        let links = Dictionary(reader.items.map { ($0.link, 1) }, uniquingKeysWith: +)
+        return (reader.title, reader.items.map { item in
+            var item = item
+            // Many shows name their own page for every episode, and an old one may be alone in the feed.
+            item.hasOwnLink = item.audio.isEmpty && links[item.link] == 1 && ["", "/"].contains(URL(string: item.link)?.path() ?? "") == false
+            return item
+        })
+    }
+
+    func parser(_ parser: XMLParser, didStartElement element: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String]) {
+        let name = element.lowercased()
+        path.append(name)
+        if path.count == 1 { isFeed = ["rss", "feed", "rdf:rdf"].contains(name) }
+        guard let level else {
+            buffer = ""
+            if name == "item" || name == "entry" { (self.level, fields) = (path.count, [:]) }
+            return
+        }
+        let depth = path.count - level
+        if depth == 1 || depth == 2 && path[level] == "media:group" {
+            buffer = ""
+            switch name {
+            case "link" where attributes["href"] != nil:
+                let kind = attributes["rel"] ?? "alternate"
+                if kind == "alternate" { keep("link", attributes["href"]!) }
+                if kind == "enclosure", attributes["type"]?.hasPrefix("audio") == true { keep("audio", attributes["href"]!) }
+            case "enclosure":
+                if attributes["type"]?.hasPrefix("audio") == true || attributes["url"]?.contains(/\.(?:mp3|m4a)(?:\?|$)/) == true { keep("audio", attributes["url"] ?? "") }
+            default: break
+            }
+        } else {
+            // Atom may write its text as marks of its own instead of hiding them.
+            let address = attributes["href"].map { " href=\"" + $0.replacing("\"", with: "&quot;") + "\"" } ?? ""
+            buffer += "<\(name)\(address)>"
+        }
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) { buffer += string }
+    func parser(_ parser: XMLParser, foundCDATA data: Data) { buffer += String(decoding: data, as: UTF8.self) }
+
+    func parser(_ parser: XMLParser, didEndElement element: String, namespaceURI: String?, qualifiedName: String?) {
+        let name = element.lowercased()
+        defer { if !path.isEmpty { path.removeLast() } }
+        guard let level else {
+            if name == "title", title.isEmpty, path.count >= 2, ["channel", "feed"].contains(path[path.count - 2]) { title = Self.line(buffer) }
+            return
+        }
+        let depth = path.count - level
+        if depth == 0 { finish(); self.level = nil }
+        else if depth == 1 || depth == 2 && path[level] == "media:group" { keep(name, buffer) }
+        else { buffer += "</\(name)>" }
+    }
+
+    /// The first one counts.
+    private func keep(_ name: String, _ text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.isEmpty, fields[name] == nil { fields[name] = text }
+    }
+
+    private func finish() {
+        var item = FeedItem()
+        item.key = fields["guid"] ?? fields["id"] ?? ""
+        let link = fields["link"] ?? (ArticleBlock.webAddress(item.key) == nil ? nil : item.key)
+        item.link = link.flatMap(address) ?? ""
+        item.audio = fields["audio"].flatMap(address) ?? ""
+        item.video = fields["yt:videoid"] ?? ""
+        item.title = Self.line(fields["title"] ?? "")
+        item.published = ["pubdate", "published", "dc:date", "issued", "updated"].lazy.compactMap { self.fields[$0].flatMap(Self.date) }.first
+        item.seconds = Self.seconds(fields["itunes:duration"] ?? "")
+        let base = URL(string: item.link) ?? source
+        let long = FeedText.markdown(fields["content:encoded"] ?? fields["content"] ?? "", base: base)
+        let short = FeedText.markdown(fields["description"] ?? fields["summary"] ?? fields["media:description"] ?? fields["itunes:summary"] ?? "", base: base)
+        item.text = long.count >= short.count ? long : short
+        // A feed does not say whether it holds the whole article.
+        let isCut = item.text.suffix(80).contains(/(?:\[?(?:…|\.\.\.|&#8230;)\]?|(?i:read more|continue reading)\W*|阅读全文\W*|阅读更多\W*)(?:\]\(<[^>]*>\))?$/)
+        item.isWhole = item.isEpisode || item.link.isEmpty || !isCut && (long.count >= 800 || short.count >= 2000)
+        guard !item.title.isEmpty || !item.text.isEmpty, !(item.link + item.key + item.audio + item.title).isEmpty else { return }
+        if item.title.isEmpty { item.title = String(LocalLibrary.excerpt(item.text).prefix(60)) }
+        // Videos without a name are private, deleted or not out yet.
+        if !item.video.isEmpty, ["", "[Private video]", "[Deleted video]"].contains(item.title) { return }
+        if item.title.isEmpty { item.title = "未命名" }
+        items.append(item)
+    }
+
+    private func address(_ text: String) -> String? {
+        URL(string: text, relativeTo: source)?.absoluteURL.absoluteString.split(separator: "#", maxSplits: 1).first.map(String.init)
+            .flatMap { ArticleBlock.webAddress($0) == nil ? nil : $0 }
+    }
+
+    private static func line(_ text: String) -> String {
+        FeedText.entities(String(text.prefix(4000)).replacing(/<[^<>]*>/, with: "")).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    static func seconds(_ text: String) -> Int {
+        let parts = text.split(separator: ":").map { Int($0.prefix { $0 != "." }) }
+        guard (1...3).contains(parts.count), !parts.contains(nil) else { return 0 }
+        return min(parts.reduce(0) { ($0 &* 60) &+ min($1!, 1_000_000) }, 1_000_000)
+    }
+
+    static func date(_ text: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        // For the few that name no zone.
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        for format in ["EEE, d MMM yyyy HH:mm:ss Z", "EEE, d MMM yyyy HH:mm:ss zzz", "EEE, d MMM yyyy HH:mm Z", "d MMM yyyy HH:mm:ss Z", "yyyy-MM-dd'T'HH:mm:ssXXXXX",
+                       "yyyy-MM-dd'T'HH:mm:ss.SSSXXXXX", "yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXXXX", "yyyy-MM-dd HH:mm:ss Z", "yyyy-MM-dd'T'HH:mm:ss",
+                       "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd"] {
+            formatter.dateFormat = format
+            if let date = formatter.date(from: text) { return date }
+        }
+        return nil
+    }
+}

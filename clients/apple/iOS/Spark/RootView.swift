@@ -2,14 +2,22 @@ import SparkMobile
 import SwiftUI
 
 struct RootView: View {
+    @Environment(\.verticalSizeClass) private var height
     @Environment(MobileSession.self) private var session
     @Environment(Place.self) private var place
+    @Environment(Inbox.self) private var inbox
     @Environment(\.scenePhase) private var phase
+
+    private struct Collecting: Equatable {
+        let library: Bool
+        let service: Connection.ID?
+        let waiting: Int
+    }
 
     var body: some View {
         @Bindable var place = place
         Group {
-            if let connection = session.connection {
+            if let connection = session.current {
                 TabView(selection: $place.tab) {
                     LibraryView(connection: connection, list: connection.today, selection: $place.today)
                         .tabItem { Label("今天", image: "TabToday") }.tag(Place.Tab.today)
@@ -21,7 +29,7 @@ struct RootView: View {
                         }
                     }
                     .tabItem { Label("书架", image: "TabShelf") }.tag(Place.Tab.shelf)
-                    if connection.hasReviews || connection.hasFilters {
+                    if !connection.isLocal, connection.hasReviews || connection.hasFilters {
                         ReviewView(connection: connection)
                             .tabItem { Label("复盘", image: "TabReview") }.tag(Place.Tab.review)
                     }
@@ -35,13 +43,20 @@ struct RootView: View {
             }
         }
         .background(Color.tone(.paper))
+        .onGeometryChange(for: Bool.self) { $0.size.width <= Place.singleColumn } action: { place.narrow = $0 }
         .onGeometryChange(for: Bool.self) { $0.size.width >= Place.threeColumns } action: { place.wide = $0 }
-        .onGeometryChange(for: Bool.self) { $0.size.width >= Place.notesColumn } action: { place.roomy = $0 }
+        // On a tall screen with the controls beside the text, their room counts too: the text is as wide as it is beside the list.
+        // A phone on its side is too low for two texts.
+        .onGeometryChange(for: Bool.self) { [height] view in
+            view.size.width + (height == .regular ? view.safeAreaInsets.leading + view.safeAreaInsets.trailing : 0) >= Place.notesColumn
+        } action: { place.roomy = $0 }
+        .onFold { place.fold = $0 }
         .onChange(of: phase) {
             // Access may have ended while the app was away.
             if phase == .active { Task { await session.recheck() } }
         }
-        .onChange(of: session.connection?.id) { place.reset() }
+        .onChange(of: session.current?.id) { place.reset() }
+        .task(id: Collecting(library: session.showsLocal, service: session.connection?.id, waiting: inbox.waiting)) { await session.collectAll(from: inbox) }
         // After the reset above, which a new connection brings.
         .task(id: session.destination) {
             guard let destination = session.destination else { return }
@@ -71,8 +86,8 @@ struct WelcomeView: View {
                     Text("Spark").font(.custom("Georgia-Bold", size: 23, relativeTo: .title2))
                 }
                 .accessibilityElement(children: .combine)
-                Text("在手机上接着读").font(.pageTitle).accessibilityAddTraits(.isHeader)
-                Text("连接你的 Spark Team 或 Spark Cloud，搜索并阅读里面的文章和节目。划线、笔记和进度可以在你的设备之间同步。")
+                Text("收集、阅读和做笔记").font(.pageTitle).accessibilityAddTraits(.isHeader)
+                Text("可以直接用，网页、文件和笔记都存在这台设备上，不需要电脑和账号。也可以连接你的 Spark Team 或 Spark Cloud，阅读里面的文章和节目，在你的设备之间同步划线和进度。")
                     .foregroundStyle(Color.tone(.muted))
                 if let notice = session.notice { Note(text: notice) }
                 if session.restoring {
@@ -81,13 +96,15 @@ struct WelcomeView: View {
                     Note(text: problem, action: ("重新连接", session.restore))
                     Button("放弃这个连接", role: .destructive) { Task { await session.disconnect() } }.buttonStyle(RoomyButton())
                 }
-                Button("扫码连接") { adding = true }.buttonStyle(PrimaryButton())
+                if session.hasLibrary { Button("直接使用", action: session.showLibrary).buttonStyle(PrimaryButton()) }
+                Button("扫码连接 Team 或 Cloud") { adding = true }.buttonStyle(RoomyButton())
                 if !inbox.items.isEmpty {
                     Button("查看这台设备上的待提交内容") { showingInbox = true }.buttonStyle(RoomyButton())
                 }
                 VStack(alignment: .leading, spacing: 10) {
+                    Text("怎么连接").fontWeight(.semibold)
                     step(1, "在 Mac 版打开「成员与设备」，或在网页版打开「我的」里的「配对移动设备」，生成配对码。")
-                    step(2, "用这里的「扫码连接」或系统相机扫描二维码。")
+                    step(2, "用这里的「扫码连接 Team 或 Cloud」或系统相机扫描二维码。")
                     step(3, "核对两边显示的数字，在电脑上点「允许」。")
                 }
                 .foregroundStyle(Color.tone(.muted))
@@ -103,7 +120,7 @@ struct WelcomeView: View {
             NavigationStack {
                 InboxView(connection: nil).toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { showingInbox = false } } }
             }
-            .environment(inbox)
+            .environment(inbox).environment(session)
         }
     }
 
