@@ -1379,13 +1379,13 @@ globalThis.createInvestment = host => {
   }
 
   function snapshot(id) {
-    const { records: kept, materials: files } = record("decision", id).data.snapshot;
+    const { records: kept, materials: files, subjects: named } = record("decision", id).data.snapshot;
     const frozen = (type, name) => versions(type, name).find(item => item.data && kept.some(entry => entry[0] === type && entry[1] === name && entry[2] === item.rev));
     const rows = kept.map(([type, name, rev]) => versions(type, name).find(item => item.rev === rev)).filter(item => item?.data && ["thesis", "condition", "observation", "task", "option", "outlook"].includes(item.type));
     modal("当时的依据", `<p>保存这个决定时的版本。之后的修改不会改变这里的内容。</p>${["thesis", "condition", "observation", "task", "option", "outlook"].map(type => {
       const items = rows.filter(item => item.type === type);
       return items.length ? `<h3>${types[type]}</h3><ul class="inv-brief">${items.map(item => {
-        const latest = versions(type, item.id).at(-1), text = type === "observation" ? `${periodName(item.data.period)}　${label("metric:" + item.data.metric)}　${locked(item) ? reviews.withheld : figure(item)}` : type === "outlook" ? analysis.outlookLines(item, frozen).join("；") : item.data.statement ?? item.data.text ?? item.data.question ?? item.data.name;
+        const latest = versions(type, item.id).at(-1), text = type === "observation" ? `${periodName(item.data.period)}　${label("metric:" + item.data.metric)}　${locked(item) ? reviews.withheld : figure(item)}` : type === "outlook" ? analysis.outlookLines(item, frozen, named).join("；") : item.data.statement ?? item.data.text ?? item.data.question ?? item.data.name;
         return `<li>${esc(text)}${type === "thesis" ? `（${word("status", item.data.status)}）` : ""}${latest.rev !== item.rev ? ' <span class="muted">后来改过</span>' : ""}</li>`;
       }).join("")}</ul>` : "";
     }).join("")}<h3>材料</h3><ul class="inv-brief">${files.map(([name]) => {

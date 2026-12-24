@@ -133,7 +133,7 @@ def load(c, row, types=None):
     details = json.loads(row["data"])
     target = rules.Project(row["kind"], row["lead"], row["state"], details["timezone"],
                            external=details.get("external", False), secrets=details.get("secrets", ()),
-                           named=rules.subject_ids(details))
+                           named=rules.subject_names(details))
     if types:
         # A report record that was changed or deleted still says what the text was made from.
         found = c.execute(f"""SELECT r.* FROM investment_records r JOIN (

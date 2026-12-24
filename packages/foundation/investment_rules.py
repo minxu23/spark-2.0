@@ -331,6 +331,10 @@ def subject_ids(data):
     return [item["id"] for item in data.get("subjects", ()) if "id" in item]
 
 
+def subject_names(data):
+    return {item["id"]: item["name"] for item in data.get("subjects", ()) if "id" in item}
+
+
 def validate(kind, data):
     need(kind in RECORD_TYPES, "type")
     found = References()
@@ -448,12 +452,12 @@ def spoken(words, text):
 class Project:
     """All versions of one project. Materials are plain dicts with id, digest, resource, origin, withdrawn and model."""
 
-    def __init__(self, kind, lead, state="active", zone="UTC", seq=0, external=False, secrets=(), named=()):
+    def __init__(self, kind, lead, state="active", zone="UTC", seq=0, external=False, secrets=(), named=None):
         self.kind, self.lead, self.state, self.zone, self.seq = kind, lead, state, zone, seq
         # Whether an investigation may ask outside sources, and the words no such question may contain.
         self.external, self.secrets = external, tuple(secrets)
-        # The subjects of the project that a record may name.
-        self.named = frozenset(named)
+        # The names of the subjects that a record may point at, by number.
+        self.named = dict(named or {})
         self.history, self.materials, self.latest = defaultdict(list), {}, defaultdict(dict)
         # What each report text was made from, by any version of its record.
         self.cited = defaultdict(set)
@@ -1045,7 +1049,9 @@ class Project:
         """Opinions that are still sealed are left out, also those of the person who writes."""
         records = sorted((item for item in self.everything() if _key(item) != excluding and self.shown(item, None, now)), key=_key)
         return {"records": [[item["type"], item["id"], item["rev"]] for item in records],
-                "materials": [[key, item["digest"]] for key, item in sorted(self.materials.items()) if not item["withdrawn"]]}
+                "materials": [[key, item["digest"]] for key, item in sorted(self.materials.items()) if not item["withdrawn"]],
+                # Subjects have no versions of their own, so what they were called is kept here.
+                **({"subjects": [[key, name] for key, name in sorted(self.named.items())]} if self.named else {})}
 
     # Independent review
 
