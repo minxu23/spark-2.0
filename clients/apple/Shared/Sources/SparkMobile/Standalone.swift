@@ -9,7 +9,8 @@ extension MobileSession {
     /// What the screens show: the library of this phone or the connected service.
     public var current: Connection? { showsLocal ? local : connection }
 
-    public func showLibrary() {
+    /// Makes the library ready without showing it.
+    func openLibrary() {
         guard let library else { return }
         if local == nil {
             // As the connection names it.
@@ -23,6 +24,11 @@ extension MobileSession {
             clipper.connection = new
             local = new
         }
+    }
+
+    public func showLibrary() {
+        guard let library else { return }
+        openLibrary()
         showsLocal = true
         library.wasOpen = true
         Task {
