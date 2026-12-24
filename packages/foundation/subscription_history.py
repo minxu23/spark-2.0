@@ -92,10 +92,11 @@ def header_item(header):
 
 def library(c, owner):
     found = {}
+    # Of two articles with one address the one written last counts.
     # An older version of the service may have replaced the text without noting its address. Then the text decides.
     for row in c.execute("""SELECT d.id,l.item,CASE WHEN l.item IS NULL THEN substr(d.body,1,4096) END AS header
                             FROM docs d LEFT JOIN doc_texts t ON t.doc=d.id
-                            LEFT JOIN doc_links l ON l.doc=d.id AND l.since=t.since WHERE d.owner=?""", (owner,)):
+                            LEFT JOIN doc_links l ON l.doc=d.id AND l.since=t.since WHERE d.owner=? ORDER BY d.rowid""", (owner,)):
         key = header_item(row["header"]) if row["item"] is None else row["item"]
         if key:
             found[key] = row["id"]

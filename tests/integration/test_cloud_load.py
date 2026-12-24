@@ -151,6 +151,13 @@ class Load(unittest.TestCase):
         with sqlite3.connect(self.path) as c:
             self.assertEqual(c.execute("SELECT since,item FROM doc_links").fetchall(), [(3, history.identity(first)[0])])
 
+    def test_the_article_written_last_stands_for_its_address(self):
+        url = "https://example.com/1"
+        for key, body in (("z", "短"), ("a", "更长的正文"), ("m", "正文")):
+            self.put(self.alice, key, f"链接: {url}\n\n{body}")
+            with self.space.reading(OWNER) as c:
+                self.assertEqual(history.library(c, self.alice["id"]), {history.identity(url)[0]: key})
+
     def test_the_stress_tool_runs(self):
         done = subprocess.run([sys.executable, PROJECT / "tools/stress-cloud.py", "--members", "3", "--docs", "4", "--jobs", "2",
                                "--sources", "1", "--active", "3", "--seconds", "1", "--pause", "0.1"],
