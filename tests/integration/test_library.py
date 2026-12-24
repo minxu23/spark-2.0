@@ -278,6 +278,14 @@ class LibraryCases:
         self.assertEqual(self.related_to("咖啡烘焙入门", greeting + "聊聊咖啡烘焙。", ("围棋", greeting), ("咖啡烘焙机", "选购")),
                          {"咖啡烘焙机": ["咖啡烘焙"]})
 
+    def test_two_characters_have_to_be_in_both_titles(self):
+        self.assertEqual(self.related_to("城市里的观鸟指南", "咖啡馆的窗外也能看鸟。", ("北宋汴京的夜市", "城市的灯火。"), ("手冲咖啡", "水温。")), {})
+
+    def test_common_characters_inside_names(self):
+        self.assertEqual(self.related_to("公司法与维也纳、第一性原理", "这周重读百年孤独与拉丁美洲文学。",
+            ("新公司法解读", "正文"), ("维也纳三日", "正文"), ("第一性原理", "正文"), ("百年孤独与拉丁美洲文学", "正文"), ("某公司", "正文")),
+            {"新公司法解读": ["公司法"], "维也纳三日": ["维也纳"], "第一性原理": ["第一性原理"], "百年孤独与拉丁美洲文学": ["百年孤独与拉丁美洲文学"]})
+
     def test_other_alphabets_and_long_headers(self):
         header = "---\nnotes: " + "x" * 3000 + "\n---\n"
         self.assertEqual(self.related_to("Квантовая физика", "正文", ("Физика: квантовая", header + "Schrödinger")),

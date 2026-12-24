@@ -12,7 +12,6 @@ LISTS = ("starred", "later", "unread", "notes")
 BRIEF_ITEMS = 3
 EXCERPT = 160
 RELATED = 5           # materials named beside an article
-SHOWN = 8             # characters of a shared phrase that is in no title
 COMPARED = 1000       # the newest ones that are looked at for it
 
 SCHEMA = """
@@ -275,13 +274,12 @@ _COMMON = frozenset("""a able about above across actually after again against ag
  together too took top toward towards try trying turn two under until up upon us use used useful using usually various version very via want wants
  was way ways we week weeks well went were what whatever when where whether which while who whole whose why will with within without work works
  would year years yes yet you your yours don doesn didn isn aren wasn weren won wouldn couldn shouldn hasn haven hadn ain
- article episode podcast""".split())
-_EMPTY = re.compile("(" + "|".join("""就业 就职 就医 就诊 成就 成都 首都 都市 京都 古都 在线 存在 潜在 内在 在职 在校 目的 了解 着陆 着重 执着 是非
- 那不勒斯 也门 酒吧 吧台""".split()) + ")|" + "|".join("""我们 你们 他们 它们 自己 大家 可以 一个 一些 一种 一样 一直 这个 这些 这种 这样 这里 那个 那些 那样
+ article episode podcast interview review newsletter conversation daily weekly""".split())
+_EMPTY = re.compile("|".join("""我们 你们 他们 它们 自己 大家 可以 一个 一些 一种 一样 一直 这个 这些 这种 这样 这里 那个 那些 那样
  什么 怎么 如何 为何 为什么 因为 所以 但是 不过 而且 或者 以及 如果 虽然 然后 还是 只是 就是 不是 没有 已经 正在 开始 通过 进行 需要 可能 应该 非常
  比较 更多 很多 其他 其中 之后 之前 时候 今天 昨天 今年 去年 目前 现在 最近 关于 对于 由于 问题 认为 表示 使用 提到 内容 文章 第一 第二 第三 是否
  公司 市场 增长 下降 公布 发布 超过 影响 预期 报告 持续 提高 提升 达到 继续 成为 出现 带来 包括 主要 重要 不同 相关 情况 方面 方式 工作 发展
- 未来 时间 部分 其实 觉得 知道 看到 一次 两个 三个 每天 每年 几个 同时 之间 左右 以上 以下 以来 仍然 不会 不能 不要 只有 只要 还有 除了 为了 根据 作为""".split())
+ 未来 时间 部分 其实 觉得 知道 看到 一次 两个 三个 每天 每年 几个 同时 之间 左右 以上 以下 以来 仍然 不会 不能 不要 只有 只要 还有 除了 为了 根据 作为 目的 了解 存在 建议 记录""".split())
     + "|[的了是在也都就着吗呢吧这那]")
 _ADDRESS = re.compile(r"(?:https?://|www\.)[^\s<>()\u3000-\u9fff]+|data:[^\s<>()]+")
 # Words of letters, and runs of Chinese characters. Japanese syllables are left out, because nothing separates words there.
@@ -316,9 +314,9 @@ def _shared_words(text, other, latin):
             while end <= len(run) and run[start:end] in other:
                 end += 1
             if end - 1 - start > 1:
-                words.append(run[start:end - 1])
+                words.append(re.sub("^[的了]+(?=..)|[的了吗呢吧]+$", "", run[start:end - 1]) if end - 1 - start > 2 else run[start:end - 1])
             start = max(end - 1, start + 1)
-    return sorted(dict.fromkeys(words), key=len, reverse=True)
+    return words
 
 
 def _openings(db, data, args):
@@ -337,25 +335,25 @@ def _openings(db, data, args):
                               ORDER BY updated DESC,kind,id LIMIT {COMPARED}""")
 
 
-def _tell(words, own_title, title):
-    """Whether shared words are a sign of a common subject, or may be chance."""
-    if len(words) == 1 and _is_chinese(words[0]) and len(words[0]) == 2:
-        return words[0] in own_title and words[0] in title
-    if any(word in (_latin(heading) if not _is_chinese(word) else heading) for word in words for heading in (own_title, title)):
+def _tells(word, heading, title):
+    """Whether a word from one of the titles, which the other material has too, names a subject."""
+    if not _is_chinese(word):
         return True
-    return sum(_is_chinese(word) and len(word) > 2 for word in words) > 1
+    left = len(_EMPTY.sub("", word))
+    # A short word is often chance, unless both are named after it.
+    return left > 0 and (left > 1 and len(word) > 2 or word in heading and word in title)
 
 
 def related(focus, others):
     """Materials about the same things, by the words they share. No model reads them.
 
+    A word counts when it is in one of the two titles. What only the texts share may be the greeting of a show.
     Comparing takes a while on a full shelf, so it happens after the transaction."""
-    def subject(text):
-        return _EMPTY.sub(lambda found: found[1] or " ", _ADDRESS.sub(" ", text.casefold()))
-    heading = subject(focus["title"])
-    own = heading + "\n" + subject(_excerpt(focus["text"], 500))
-    title = _terms(heading)
-    terms = list(dict.fromkeys([*title, *_terms(own)]))[:160]
+    heading = focus["title"].casefold()
+    own = heading + "\n" + _ADDRESS.sub(" ", _excerpt(focus["text"], 500)).casefold()
+    own_latin, title = _latin(own), _terms(heading)
+    names = "\n".join(row["title"] for row in others).casefold()
+    terms = [term for term in _terms(own) if (term in title or term in names) and _EMPTY.sub("", term)][:300]
     chinese = [term for term in terms if _is_chinese(term)]
     known, compared = dict.fromkeys(terms, 0), []
     for row in others:
@@ -373,18 +371,21 @@ def related(focus, others):
     # What much of the shelf says is no sign of a common subject. A word of the title may be more frequent.
     rare = {term: (2 if term in title else 1) * math.log(1 + len(others) / count) for term, count in known.items()
             if 0 < count <= max(8, len(others) // (3 if term in title else 10))}
-    compared.sort(key=lambda entry: -sum(rare.get(term, 0) for term in entry[3]))
     found = []
-    for row, text, latin, hits in compared[:100]:
+    for row, text, latin, hits in compared:
         if not any(term in rare for term in hits):
-            break
-        # A long run that is in no title is a sentence, such as the greeting of a show, and not a subject.
-        words = [word for word in _shared_words(own, text, latin) if any(term in word for term in rare)
-                 and (len(word) <= SHOWN or not _is_chinese(word) or word in heading)]
-        if words and _tell(words, heading, row["title"].casefold()):
-            weight = {word: sum(value for term, value in rare.items() if (term in word if _is_chinese(word) else term == word)) for word in words}
-            words.sort(key=lambda word: -weight[word])
-            found.append((sum(weight.values()), row, words))
+            continue
+        name = row["title"].casefold()
+        weight = {}
+        for word in dict.fromkeys(_shared_words(heading, text, latin) + _shared_words(name, own, own_latin)):
+            if _tells(word, heading, name):
+                value = sum(value for term, value in rare.items() if (term in word if _is_chinese(word) else term == word))
+                if value:
+                    weight[word] = value
+        # A piece of a longer shared word says nothing more.
+        words = sorted((word for word in weight if not any(word != other and word in other for other in weight)), key=lambda word: -weight[word])
+        if words:
+            found.append((sum(weight[word] for word in words), row, words))
     found.sort(key=lambda entry: -entry[0])
     items = []
     for _, row, words in found[:RELATED]:

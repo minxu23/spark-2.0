@@ -6309,13 +6309,32 @@ test("文章还在保存时打的字归搜索，不会变成快捷键", async ()
   await key("s");
   assert.equal(await key("/"), true);
   assert.equal(app.$("dialog").open, true);
-  for (const letter of ["4", " ", "L", "x", "Backspace", "m"]) assert.equal(await key(letter), true);
+  for (const letter of ["4", " ", "L", "x", "Backspace", "m", "Enter", "x"]) assert.equal(await key(letter), true);
   finish();
   await app.settle();
   await app.settle();
-  assert.deepEqual([app.$("dialog").open, app.focus().id, app.$("shelf-query").value], [false, "shelf-query", "4 Lm"]);
+  assert.deepEqual([app.$("dialog").open, app.$("shelf-query").value], [false, "4 Lm"]);
+  assert.equal(callsFor(app, "shelf").at(-1).query, "4 Lm");
   assert.deepEqual(callsFor(app, "personal_patch").map(call => Object.keys(call.set)), [["starred"]]);
   assert.equal(app.$("workspace-title").textContent, "书架");
+});
+
+test("没存成时留在文章里，后面打的字不会改动星标", async () => {
+  let finish;
+  const { app, key } = comfortable(op => op === "personal_patch" ? new Promise(resolve => { finish = resolve; }) : undefined);
+  await app.connect({ stay: true });
+  await app.click("view", "shelf");
+  await app.click("document", "a");
+  await key("s");
+  await key("/");
+  assert.equal(app.focus().id, "dialog-title");
+  await key("g");
+  assert.equal(await key("k", { ctrlKey: true }), true);
+  for (let i = 0; i < 4; i++) { finish({ status: 503, body: { error: "busy" } }); await app.settle(); }
+  assert.equal(app.$("dialog").open, true);
+  const sent = callsFor(app, "personal_patch").length;
+  for (const letter of ["l", "m", "4"]) assert.equal(await key(letter), true);
+  assert.deepEqual([callsFor(app, "personal_patch").length, app.$("dialog").open], [sent, true]);
 });
 
 test("只显示一次的密钥不会因为误按一个键就丢", async () => {
@@ -6332,6 +6351,7 @@ test("只显示一次的密钥不会因为误按一个键就丢", async () => {
   await key("1");
   await key("/");
   await key("k", { metaKey: true });
+  await key("4");
   assert.equal(asked.length, 3);
   assert.equal(app.$("relay-key").textContent, "relay-secret");
   app.confirmWith(() => true);

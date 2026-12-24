@@ -8,7 +8,7 @@ globalThis.createComfort = host => {
   const keep = (key, value) => { try { localStorage.setItem(key, value); } catch { /* See above. */ } };
 
   // Letters typed while an article is still being saved belong to the search that comes next.
-  let early = null;
+  let early = null, sent = false, typedAt = 0;
   const mac = /mac|iphone|ipad/i.test(globalThis.navigator?.platform ?? "");
 
   let look = "", single = read(keysKey) !== "off";
@@ -80,17 +80,27 @@ globalThis.createComfort = host => {
 
   function search() {
     early = "";
+    sent = false;
+    typedAt = Date.now();
+    // Text from an input method would still go into a note, and Enter would press the button with the focus.
+    if ($("dialog").open) {
+      document.getElementById("dialog-title")?.focus();
+      globalThis.getSelection?.()?.removeAllRanges?.();
+    }
     const started = host.search(() => {
-      const words = early;
+      const found = { words: early, sent };
       early = null;
-      return words;
+      return found;
     });
     if (!started) early = null;
     return started;
   }
 
   function collect(event) {
-    if (event.key.length === 1) early += event.key;
+    typedAt = Date.now();
+    if (event.key === "Enter") sent = true;
+    else if (sent) return event.preventDefault();
+    else if (event.key.length === 1) early += event.key;
     else if (event.key === "Backspace") early = [...early].slice(0, -1).join("");
     else return;
     event.preventDefault();
@@ -102,19 +112,26 @@ globalThis.createComfort = host => {
     // A window that asks something has the keyboard for itself.
     if ($("dialog").open && !page) return;
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
     if (host.leaving()) {
-      if (early !== null && !event.metaKey && !event.ctrlKey && !event.altKey) collect(event);
+      if (early !== null && (plain || key === "k")) plain ? collect(event) : event.preventDefault();
       return;
+    }
+    // The article could not be left. The rest of the words must not turn into shortcuts.
+    if (early !== null) {
+      if (plain && !typing(event.target) && Date.now() - typedAt < 1000) return collect(event);
+      early = null;
     }
     // On a Mac, Ctrl K deletes to the end of the line.
     if (key === "k" && event.ctrlKey && mac && typing(event.target)) return;
     if (key === "k" && (event.metaKey !== event.ctrlKey) && !event.altKey && !event.shiftKey) {
-      if (host.mayLeave() && search()) event.preventDefault();
+      if (!host.busy() && !host.mayLeave() || search()) event.preventDefault();
       return;
     }
     if (!single || event.metaKey || event.ctrlKey || event.altKey || event.repeat && !["j", "k"].includes(key) || typing(event.target)) return;
     const views = { 1: "today", 2: "shelf", 3: "review", 4: "profile" };
-    if ((key === "/" || Object.hasOwn(views, key)) && !host.mayLeave()) return event.preventDefault();
+    const tab = Object.hasOwn(views, key) ? $("navigation").querySelector(`[data-value="${views[key]}"]`) : null;
+    if (!host.busy() && (key === "/" || tab && tab.getAttribute("aria-current") !== "page") && !host.mayLeave()) return event.preventDefault();
     const done = key === "/" ? search() : Object.hasOwn(views, key) ? press($("navigation"), `[data-value="${views[key]}"]`) :
       $("dialog").open ? inReader(key) : onList(key);
     if (done) event.preventDefault();

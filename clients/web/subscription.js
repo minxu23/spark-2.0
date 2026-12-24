@@ -4193,10 +4193,11 @@ comfort = globalThis.createComfort({
       if (!isShelf()) return;
       // The step of a closed article is taken back when the page stays the same.
       stepView();
-      const words = typed();
+      const { words, sent } = typed();
       if (words) $("shelf-query").value = words;
       $("shelf-query").focus();
       if (!words) $("shelf-query").select?.();
+      else if (sent) $("shelf-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     };
     if ($("dialog").open) returnFromReader(go);
     else go();

@@ -277,6 +277,7 @@ dialog .reader-tabs, dialog .reader-tools { justify-content: flex-start; margin-
 .reader-tools button { font-size: .875rem; color: var(--muted); background: transparent; }
 #reader-note { width: 100%; resize: vertical; }
 .reader-text .exact-mark { background: var(--mark); cursor: pointer; border-radius: 2px; }
+.reader-text blockquote .exact-mark { color: var(--ink); }
 .reader-text .exact-mark.noted { text-decoration: underline 2px var(--warning-line, #b98a2f); text-underline-offset: .2em; }
 .exact-bar {
   position: fixed; z-index: 5; display: flex; gap: .3rem; padding: .3rem;

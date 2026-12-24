@@ -314,6 +314,7 @@ class Workspace:
         if op == "model_test":
             from .member_models import test
             return test(self, token, data)
+        began = time.monotonic()
         event = {"actor": "", "target": "", "action": op if op in AUDITED_MEMBERSHIP or op in publications.OPERATIONS else None}
         failure = None
         with self.transaction(token) as c:
@@ -339,7 +340,7 @@ class Workspace:
             from .library import related
             caller, focus, others = result
             # Comparing keeps the processor busy, so members take turns.
-            with COMPARING.turn(caller, TURN_WAIT, Problem(500, "busy")):
+            with COMPARING.turn(caller, max(0, TURN_WAIT - (time.monotonic() - began)), Problem(500, "busy")):
                 return related(focus, others)
         return result
 
