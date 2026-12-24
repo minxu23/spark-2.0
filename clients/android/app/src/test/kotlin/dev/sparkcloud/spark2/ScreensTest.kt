@@ -258,7 +258,9 @@ let x = 1
         screen.onNodeWithText("书架").performClick()
         waitFor("全部资料")
         screen.onNodeWithText("全部资料").performClick()
-        waitFor("旧的第 19 篇")
+        // Those of the same second stand in any order.
+        waitFor("旧的第")
+        Thread.sleep(1100)
         screen.onNodeWithText("我的").performClick()
         screen.waitForIdle()
         collect("新的一篇", "正文")
@@ -270,7 +272,9 @@ let x = 1
     @Test fun anArticleInTheTrashIsNotOfferedAgain() {
         start()
         val id = collect("读到一半", "正文")
-        screen.runOnUiThread { app.session.openLibrary()!!.page(ShelfItem.Key(ResourceKind.DOC, id))!!.let { page -> app.session.work { page.open(); page.keepPlace(page.state.value.section, 0) } } }
+        var isKept = false
+        screen.runOnUiThread { app.session.openLibrary()!!.page(ShelfItem.Key(ResourceKind.DOC, id))!!.let { page -> app.session.work { page.open(); page.keepPlace(page.state.value.section, 0); isKept = true } } }
+        wait { isKept }
         collect("另一篇", "正文")
         waitFor("继续阅读")
         screen.runOnUiThread { app.session.work { app.session.openLibrary()!!.setArchived(id, true) } }

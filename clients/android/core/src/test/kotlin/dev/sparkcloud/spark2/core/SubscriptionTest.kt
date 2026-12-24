@@ -555,6 +555,13 @@ class SubscriptionTest {
         assertEquals(setOf("假的", "真的"), session.titles().toSet())
     }
 
+    @Test fun aLinkThatNeverEndsHidesNoPicture() {
+        val text = "[![a](<https://x.example/a.png>)](https://x.example/b[![b](<https://x.example/b.png>)](https://x.example/c) 后面"
+        assertTrue("后面" in PagePictures.apart(text))
+        val places = PagePictures.references(text).map { it.range }
+        assertTrue(places.zipWithNext().all { (one, two) -> one.last < two.first })
+    }
+
     @Test fun listsWithEmptyNamesGetOne() {
         val list = FeedSource.list("<opml><outline title=' ' text='名字' xmlUrl='https://a.example/f'/><outline title='' xmlUrl='https://b.example/f'/></opml>".toByteArray())!!
         assertEquals(listOf("名字", "b.example"), list.feeds.map { it.title })

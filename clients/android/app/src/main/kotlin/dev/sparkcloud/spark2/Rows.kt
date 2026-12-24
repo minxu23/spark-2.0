@@ -365,7 +365,10 @@ fun ItemActions(connection: Connection, item: ShelfItem, work: RowWork? = null, 
         DropdownMenuItem({ Text("选择多篇") }, { close(); work.picked = setOf(item.key) })
         val folded = connection.folded
         val source = item.source.orEmpty()
-        if (folded != null && source.isNotEmpty() && source !in folded.names.value) DropdownMenuItem({ Text("把「${source.take(16)}」折成一行") }, { close(); folded.set(source, true) })
+        if (folded != null && source.isNotEmpty()) {
+            val names by folded.names.collectAsStateWithLifecycle()
+            if (source !in names) DropdownMenuItem({ Text("把「${source.take(16)}」折成一行") }, { close(); folded.set(source, true) })
+        }
     }
     DropdownMenuItem({ Text("移到废纸篓", color = Spark.colors.warm) }, {
         close()
