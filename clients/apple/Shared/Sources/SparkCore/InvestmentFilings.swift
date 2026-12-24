@@ -334,7 +334,9 @@ public enum InvestmentFilings {
                 skipping = ""
                 continue
             }
-            guard bytes[index] == 60 else {
+            // `<` before anything but a name, as in 「毛利率 < 30%」, is only a sign.
+            let next = index + 1 < bytes.count ? bytes[index + 1] : 32
+            guard bytes[index] == 60, next == 47 || next == 33 || next == 63 || (65...90).contains(next) || (97...122).contains(next) else {
                 if skipping.isEmpty { output.append([9, 10, 13].contains(bytes[index]) ? 32 : bytes[index]) }
                 index += 1
                 continue
@@ -349,8 +351,15 @@ public enum InvestmentFilings {
             let name = String(decoding: tag.dropFirst(closing ? 1 : 0).prefix { $0 != 32 && $0 != 47 && $0 != 10 && $0 != 13 && $0 != 9 }, as: UTF8.self).lowercased()
             index = end + 1
             if !skipping.isEmpty {
-                if closing && name == skipping { skipping = "" }
-                continue
+                if closing && name == skipping { skipping = ""; continue }
+                if !closing, name == "script" || name == "style" {
+                    if tag.last == 47 { continue }
+                    index = find(">", in: bytes, from: find("</" + name, in: bytes, from: index)) + 1
+                    continue
+                }
+                // The closing tag of a head may be left out. Anything that belongs on the page ends it.
+                guard skipping == "head", !closing, !["title", "meta", "link", "base", "noscript", "template"].contains(name), tag.first != 33, tag.first != 63 else { continue }
+                skipping = ""
             }
             switch name {
             case "script", "style", "head", "ix:header", "ix:hidden": if !closing && tag.last != 47 { skipping = name }

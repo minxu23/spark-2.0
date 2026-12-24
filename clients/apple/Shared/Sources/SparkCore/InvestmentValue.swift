@@ -111,6 +111,7 @@ public struct InvestmentProblem: Error, Equatable, LocalizedError, Sendable {
         case "system_only": "信号只能由系统生成。"
         case "not_responsible": "只有负责人或这一项的责任人能做这个修改。"
         case "project_limit": "已达到项目的容量上限，这次没有保存。已有内容不受影响。"
+        case "storage_full": "服务器的存储空间不足，这次没有保存。请联系管理员。"
         case "project_readonly": "项目的负责人已离开团队，指定新的负责人之前只能查看。"
         case "archived": "项目已归档。恢复后才能修改。"
         case "material_withdrawn": "材料已撤回。"

@@ -1,0 +1,172 @@
+import Foundation
+
+/// The HTML inside a feed as the Markdown that the reading page shows. After the converter of Spark 1.0 for the phone.
+/// Pictures are left out, as in the text of a web page.
+enum FeedText {
+    private struct Open {
+        enum Kind: Equatable { case text, link(String), quote, code, bold }
+        let kind: Kind
+        var text = ""
+    }
+
+    private static let blocks: Set<String> = ["p", "div", "section", "article", "header", "footer", "figure", "figcaption", "table", "tr", "ul", "ol",
+                                              "dl", "dd", "dt", "center", "main", "aside", "h1", "h2", "h3", "h4", "h5", "h6", "hr"]
+    private static let skipped: Set<String> = ["script", "style", "noscript", "svg", "iframe", "form", "button", "select", "textarea", "template", "nav"]
+    /// At most this much of one text is read.
+    private static let limit = 1_000_000
+    /// Deeper marks are read as if they were not there. Without a limit a small hostile text grows without end.
+    private static let depth = 64, quotes = 8
+    /// Each of these passes over a character once, whatever is left open.
+    private static let tags = try! NSRegularExpression(pattern: #"<!--(?:[\s\S]*?-->|[\s\S]*+$)|<(/?)([A-Za-z][A-Za-z0-9-]*+)((?:[^>"']|"[^"]*+(?:"|$)|'[^']*+(?:'|$))*+)(?:(>)|$)"#)
+    private static let plainTags = try! NSRegularExpression(pattern: #"<(/?)([A-Za-z][A-Za-z0-9-]*+)([^<>]*+)>"#)
+
+    private static func marks(in html: String, _ source: NSString) -> [NSTextCheckingResult] {
+        let all = NSRange(location: 0, length: source.length)
+        var found = tags.matches(in: html, range: all)
+        // A mark or a quotation that never ends would take the rest of the text with it.
+        if let last = found.last, last.range(at: 4).location == NSNotFound, last.range(at: 2).location != NSNotFound || !html.hasSuffix("-->"), last.range.upperBound == source.length {
+            found.removeLast()
+            found += plainTags.matches(in: html, range: NSRange(location: last.range.location, length: source.length - last.range.location))
+        }
+        return found
+    }
+
+    static func markdown(_ html: String, base: URL?) -> String {
+        guard html.utf16.count <= limit else { return "" }
+        // Show notes are often plain lines.
+        guard html.contains(/<[A-Za-z\/!]/) else {
+            return tidy(entities(html).split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: "\n\n"))
+        }
+        let source = html as NSString
+        var open = [Open(kind: .text)], lists = [String](), hidden: (tag: String, depth: Int)?, code = 0, last = 0
+
+        func add(_ text: String) { open[open.count - 1].text += text }
+        func endBlock() {
+            let text = open[open.count - 1].text
+            guard !text.isEmpty, !text.hasSuffix("\n\n") else { return }
+            add(text.hasSuffix("\n") ? "\n" : "\n\n")
+        }
+        func write(_ raw: String) {
+            guard hidden == nil, !raw.isEmpty else { return }
+            let text = entities(raw)
+            guard code == 0 else { return add(text) }
+            var words = text.replacing(/\s+/, with: " ")
+            let before = open[open.count - 1].text
+            if before.isEmpty || before.hasSuffix("\n") || before.hasSuffix(" ") { words = String(words.drop { $0 == " " }) }
+            add(words)
+        }
+        /// Ends the innermost element of this kind and everything that the page left open inside it.
+        func close(_ matches: (Open.Kind) -> Bool) {
+            guard let start = open.lastIndex(where: { matches($0.kind) }) else { return }
+            while open.count > start {
+                let ended = open.removeLast(), inner = ended.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trail = ended.text.hasSuffix(" ") ? " " : ""
+                switch ended.kind {
+                case .text: add(ended.text)
+                case .link(let address):
+                    add(inner.isEmpty || address.isEmpty || inner.contains("\n") || inner.contains("](") ? ended.text
+                        : "[" + inner.replacing("[", with: "（").replacing("]", with: "）") + "](<\(address)>)" + trail)
+                case .bold: add(inner.isEmpty || inner.contains("\n") || inner.contains("**") ? ended.text : "**\(inner)**" + trail)
+                case .code: add(inner.isEmpty || inner.contains("`") || inner.contains("\n") ? ended.text : "`\(inner)`" + trail)
+                case .quote:
+                    endBlock()
+                    if !inner.isEmpty { add(inner.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n")) }
+                    endBlock()
+                }
+            }
+        }
+
+        func begin(_ kind: Open.Kind) { if open.count < depth { open.append(Open(kind: kind)) } }
+
+        for match in marks(in: html, source) {
+            write(source.substring(with: NSRange(location: last, length: match.range.location - last)))
+            last = match.range.upperBound
+            guard match.range(at: 2).location != NSNotFound else { continue }
+            let isEnd = match.range(at: 1).length > 0, name = source.substring(with: match.range(at: 2)).lowercased()
+            let more = source.substring(with: match.range(at: 3))
+            if let now = hidden {
+                if name == now.tag {
+                    let depth = now.depth + (isEnd ? -1 : more.hasSuffix("/") ? 0 : 1)
+                    hidden = depth == 0 ? nil : (name, depth)
+                }
+                continue
+            }
+            if skipped.contains(name) {
+                if !isEnd, !more.hasSuffix("/") { hidden = (name, 1) }
+                continue
+            }
+            switch name {
+            case "br": add("\n")
+            case "h1", "h2", "h3", "h4", "h5", "h6":
+                endBlock()
+                if !isEnd { add(name <= "h2" ? "## " : "### ") }
+            case "hr": endBlock(); add("---"); endBlock()
+            case "pre":
+                if isEnd, code > 0 { code -= 1; add("\n```"); endBlock() } else if !isEnd { endBlock(); code += 1; add("```\n") }
+            case "strong", "b":
+                if isEnd { close { $0 == .bold } } else if code == 0 { begin(.bold) }
+            case "code":
+                if isEnd { close { $0 == .code } } else if code == 0 { begin(.code) }
+            case "a":
+                if isEnd { close { if case .link = $0 { true } else { false } } } else if code == 0 {
+                    let address = attribute("href", more).flatMap { URL(string: $0, relativeTo: base)?.absoluteURL }
+                    let isWeb = ["http", "https"].contains(address?.scheme?.lowercased() ?? "")
+                    begin(.link(isWeb ? address!.absoluteString : ""))
+                }
+            case "blockquote":
+                if isEnd { close { $0 == .quote } } else { endBlock(); if open.count(where: { $0.kind == .quote }) < quotes { begin(.quote) } }
+            case "ul", "ol":
+                if isEnd { _ = lists.popLast() } else { lists.append(name) }
+                if lists.isEmpty || !isEnd && lists.count == 1 { endBlock() }
+            case "li":
+                guard !isEnd else { continue }
+                let text = open[open.count - 1].text
+                if !text.isEmpty, !text.hasSuffix("\n") { add("\n") }
+                add(String(repeating: "  ", count: min(8, max(0, lists.count - 1))) + (lists.last == "ol" ? "1. " : "- "))
+            case "td", "th": if !isEnd, !open[open.count - 1].text.hasSuffix("\n") { add("　") }
+            // A paragraph inside a list item would tear it from its mark.
+            default: if blocks.contains(name), lists.isEmpty || !["p", "div"].contains(name) { endBlock() }
+            }
+        }
+        write(source.substring(from: last))
+        while open.count > 1 { let kind = open[open.count - 1].kind; close { $0 == kind } }
+        if code > 0 { add("\n```") }
+        return tidy(open[0].text)
+    }
+
+    static func attribute(_ name: String, _ attributes: String) -> String? {
+        let pattern = try! NSRegularExpression(pattern: "(?:^|\\s)" + NSRegularExpression.escapedPattern(for: name) + #"\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#,
+                                               options: .caseInsensitive)
+        let text = attributes as NSString
+        guard let match = pattern.firstMatch(in: attributes, range: NSRange(location: 0, length: text.length)) else { return nil }
+        for group in 1...3 where match.range(at: group).location != NSNotFound {
+            return entities(text.substring(with: match.range(at: group))).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return nil
+    }
+
+    private static func tidy(_ text: String) -> String {
+        var isCode = false
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+            if line.hasPrefix("```") { isCode.toggle(); return String(line) }
+            guard !isCode else { return String(line) }
+            var line = String(line)
+            while line.last?.isWhitespace == true { line.removeLast() }
+            return line.wholeMatch(of: /#{1,6}|\s*(?:-|1\.)/) != nil ? "" : line
+        }
+        return lines.joined(separator: "\n").replacing(/\n{3,}/, with: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static let names = ["nbsp": " ", "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "ldquo": "“", "rdquo": "”", "lsquo": "‘",
+                                "rsquo": "’", "mdash": "—", "ndash": "–", "hellip": "…", "middot": "·", "bull": "•", "copy": "©"]
+
+    static func entities(_ text: String) -> String {
+        guard text.contains("&") else { return text }
+        // In one pass, so that an escaped mark is not read a second time.
+        return text.replacing(/&(?:#[xX]([0-9a-fA-F]{1,6})|#([0-9]{1,7})|([A-Za-z]{2,8}));/) { match -> String in
+            if let name = match.3 { return names[String(name)] ?? String(match.0) }
+            let number = match.1.flatMap { UInt32($0, radix: 16) } ?? match.2.flatMap { UInt32($0) }
+            return number.flatMap(Unicode.Scalar.init).map { String(Character($0)) } ?? String(match.0)
+        }
+    }
+}

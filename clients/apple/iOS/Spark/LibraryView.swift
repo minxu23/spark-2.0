@@ -16,12 +16,12 @@ struct LibraryView: View {
         NavigationSplitView(columnVisibility: $columns) {
             ShelfListing(connection: connection, list: list, marks: width != .compact, selection: $selection)
                 .paperBehindTabs()
-                .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 420)
+                .listWidth(upTo: place.fold)
         } detail: {
             ReadingColumn(connection: connection, selection: selection)
         }
         .navigationSplitViewStyle(.balanced)
-        .columns($columns, fitting: place.leavesList(on: list.onlyToday ? .today : .shelf) ? .detailOnly : .all)
+        .columns($columns, fitting: place.leavesList(on: list.onlyToday ? .today : .shelf) ? .detailOnly : .all, article: selection)
         .task { if list.onlyToday, !list.loaded { await connection.refreshToday() } }
         .reads(list.onlyToday ? nil : list, of: connection)
         // Back from an article on a phone, or on to another one.
@@ -36,29 +36,45 @@ struct LibraryView: View {
     }
 }
 
+/// Only the search gives up the keyboard. A note that is being written keeps it.
+private func leaveSearch() {
+    func leave(_ view: UIView) {
+        if view is UISearchTextField { view.endEditing(true) } else { view.subviews.forEach(leave) }
+    }
+    for case let scene as UIWindowScene in UIApplication.shared.connectedScenes { scene.windows.forEach(leave) }
+}
+
 /// Shows the columns that fit. What the person hides or shows by hand stays until something else fits.
 private struct FittingColumns: ViewModifier {
     @Binding var columns: NavigationSplitViewVisibility
     let fitting: NavigationSplitViewVisibility
+    let article: AnyHashable?
     @State private var shown: Fit?
     @Environment(Place.self) private var place
+    @Environment(\.horizontalSizeClass) private var width
     @Environment(\.accessibilityReduceMotion) private var still
 
     private struct Fit: Equatable {
         let columns: NavigationSplitViewVisibility
-        let wide: Bool
+        let wide, folded, compact: Bool
+        /// A list that lies over the article leaves for the next one too.
+        let article: AnyHashable?
     }
 
     func body(content: Content) -> some View {
-        let fit = Fit(columns: fitting, wide: place.wide)
+        // Folding or opening the phone makes the system choose the columns anew.
+        let fit = Fit(columns: fitting, wide: place.wide, folded: place.fold != nil, compact: width == .compact,
+                      article: place.narrow ? article : nil)
         // A task also starts again when its tab comes back, where nothing has changed.
         content.task(id: fit) {
             // The list would stand beside the notes again, though.
             guard shown != fit || fitting == .detailOnly else { return }
+            // Until this one has settled, going back to the one before needs its columns set again.
+            shown = nil
             withAnimation(still ? nil : .default) { columns = fitting }
             // The system drops what is set while the window turns or a tab appears, and hides or shows columns by itself.
             // The same value again would change nothing, so another one comes first.
-            guard (try? await Task.sleep(for: .milliseconds(500))) != nil else { return }
+            guard (try? await Task.sleep(for: .milliseconds(900))) != nil else { return }
             columns = fitting == .doubleColumn ? .automatic : .doubleColumn
             guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
             columns = fitting
@@ -94,6 +110,7 @@ private struct ListReading: ViewModifier {
         }
         // What only this phone put on a list, such as a star.
         .task(id: Kept(list: list.map(ObjectIdentifier.init), stamp: connection.store.stamp)) {
+            if connection.isLocal, connection.facets.value != nil { await connection.facets.load() }
             guard let list, [.starred, .later, .notes].contains(list.base.list),
                   (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
             await connection.loadLocal(list.base.list)
@@ -108,6 +125,10 @@ struct ReadingColumn: View {
     @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
+        article.besideFold()
+    }
+
+    @ViewBuilder private var article: some View {
         if let selection, let page = connection.page(selection) {
             // An article opens others on top of itself. Without a stack of its own the column would ignore that.
             NavigationStack { ReaderView(page: page) }
@@ -131,6 +152,9 @@ struct ShelfListing: View {
     let marks: Bool
     @Binding var selection: ShelfItem.Key?
     @Environment(Place.self) private var place
+    @Environment(MobileSession.self) private var session
+    /// The layout in which the search has already left.
+    @State private var settled: Bool?
     @State private var adding = false
 
     @ViewBuilder var body: some View {
@@ -162,6 +186,7 @@ struct ShelfListing: View {
     private var rows: some View {
         List(selection: $selection) {
             if list.onlyToday { ExpiryNote(); SyncQuestion(connection: connection) }
+            if list.onlyToday, connection.isLocal, let subscriptions = session.subscriptions { FeedStatus(subscriptions: subscriptions).plainRow() }
             if list.onlyToday, connection.hasFilters {
                 header.plainRow()
                 TodaySections(connection: connection, marks: marks, selection: selection)
@@ -222,10 +247,22 @@ struct ShelfListing: View {
         .overlay { if list.loading, !list.loaded { ProgressView("正在读取…") } }
         .onChange(of: selection) {
             // Beside the article the search keeps the keyboard, which would cover the text.
-            guard $1 != nil, marks else { return }
-            for case let scene as UIWindowScene in UIApplication.shared.connectedScenes { scene.keyWindow?.endEditing(true) }
+            if $1 != nil, marks { leaveSearch() }
         }
-        .refreshable { if list.onlyToday { await connection.refreshToday() } else { await refresh() } }
+        .task(id: marks) {
+            // Opening the phone builds the list anew, and a search that was left takes the keyboard back a moment later.
+            // A tab that comes back has nothing new, and someone may be typing in its search.
+            guard settled != marks else { return }
+            settled = marks
+            guard marks, selection != nil, (try? await Task.sleep(for: .milliseconds(1300))) != nil else { return }
+            leaveSearch()
+        }
+        .refreshable {
+            guard list.onlyToday else { return await refresh() }
+            await connection.refreshToday()
+            // Goes on by itself when the person leaves the page.
+            if connection.isLocal, let subscriptions = session.subscriptions { Task { await subscriptions.check() } }
+        }
     }
 
     /// The rows of the service with the choices made on this phone.
@@ -247,7 +284,7 @@ struct ShelfListing: View {
 
     private var header: some View {
         HStack {
-            Text(connection.service.title)
+            PlaceMenu(connection: connection)
             Spacer()
             if list.onlyToday {
                 Text(Date(), format: .dateTime.month().day().weekday(.wide))
@@ -269,10 +306,10 @@ struct ShelfListing: View {
         } else if list.query.isEmpty, list.filter != ShelfFilter() {
             Note(text: "这里还没有资料。", action: list.filter == list.base ? nil : ("取消筛选", { Task { await list.choose(list.base) } }))
         } else if list.query.isEmpty {
-            Note(text: "这个空间里还没有资料。在电脑上收录或整理后，会显示在这里。")
+            Note(text: connection.isLocal ? "还没有资料。在「今天」点＋，或在其他 App 里点「分享」，选「收录到 Spark」。" : "这个空间里还没有资料。收录或整理后，会显示在这里。")
         } else {
             Note(text: "没有找到「\(list.query)」。" + (list.filter == ShelfFilter()
-                ? "搜索范围是你在 \(connection.service.title) 上有权限阅读的标题和正文。" : "现在只搜索筛选出的资料。"))
+                ? "搜索范围是" + (connection.isLocal ? "这台设备上的标题和正文。" : "你在 \(connection.title) 上有权限阅读的标题和正文。") : "现在只搜索筛选出的资料。"))
         }
     }
 
@@ -292,9 +329,35 @@ struct ShelfListing: View {
     }
 }
 
+/// Names the place that is shown and leads to the other one.
+struct PlaceMenu: View {
+    let connection: Connection
+    @Environment(MobileSession.self) private var session
+
+    var body: some View {
+        if session.hasLibrary, connection.isLocal ? session.connection != nil : true {
+            Menu {
+                Picker("位置", selection: Binding(get: { connection.isLocal }, set: { $0 ? session.showLibrary() : session.showService() })) {
+                    Text("本机资料库").tag(true)
+                    if let service = session.connection { Text(service.title).tag(false) }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(connection.title)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2).accessibilityHidden(true)
+                }
+                .frame(minHeight: 44).contentShape(.rect)
+            }
+            .accessibilityLabel("现在是\(connection.title)，更换位置")
+        } else {
+            Text(connection.title)
+        }
+    }
+}
+
 extension View {
-    func columns(_ columns: Binding<NavigationSplitViewVisibility>, fitting: NavigationSplitViewVisibility) -> some View {
-        modifier(FittingColumns(columns: columns, fitting: fitting))
+    func columns(_ columns: Binding<NavigationSplitViewVisibility>, fitting: NavigationSplitViewVisibility, article: AnyHashable?) -> some View {
+        modifier(FittingColumns(columns: columns, fitting: fitting, article: article))
     }
 
     func reads(_ list: ShelfList?, of connection: Connection) -> some View { modifier(ListReading(connection: connection, list: list)) }

@@ -18,21 +18,23 @@ struct ReviewView: View {
         NavigationSplitView(columnVisibility: $columns) {
             listing
                 .paperBehindTabs()
-                .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 420)
+                .listWidth(upTo: place.fold)
         } detail: {
             switch place.review {
             case .report(let key): ReadingColumn(connection: connection, selection: key)
             case .session(let id):
                 NavigationStack { SessionView(connection: connection, id: id, review: connection.review(id)) }
+                    .besideFold()
                     .id(id)
                     .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
             case nil:
                 ContentUnavailableView("选一次讨论或一篇报告", image: "TabReview")
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.tone(.paper))
+                    .besideFold()
             }
         }
         .navigationSplitViewStyle(.balanced)
-        .columns($columns, fitting: place.leavesList(on: .review) ? .detailOnly : .all)
+        .columns($columns, fitting: place.leavesList(on: .review) ? .detailOnly : .all, article: place.review)
         .task { if !connection.reports.loaded, connection.sessions.value == nil { await load() } }
     }
 

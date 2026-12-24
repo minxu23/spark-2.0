@@ -4,11 +4,13 @@
 
 > 目前仍是 Beta。真实域名、真实账号和长时间运行尚未验收。先读[已知限制](#已知限制)，再决定是否放到公网。
 
+部署到 Google Cloud 时，先看[部署到 Google Cloud](Spark%20Cloud%20部署到%20Google%20Cloud.md)，那里有从创建虚拟机开始的完整步骤。
+
 ## 需要准备
 
 | 项目 | 要求 |
 |---|---|
-| 系统 | 使用 systemd 的 Linux。已在 Ubuntu 24.04 和 22.04 上测试，其他发行版未测 |
+| 系统 | 使用 systemd 的 Linux。已在 Ubuntu 22.04、24.04、26.04 和 Debian 12、13 的容器中测试。Rocky Linux 10 测过安装、升级、备份和恢复，未测 nginx。其他发行版未测 |
 | Python | 3.11 或更新版本，不需要安装第三方库 |
 | HTTPS | nginx，以及一个指向这台服务器的域名。自动申请证书还需要 certbot |
 | 磁盘 | `/var/lib/spark-cloud` 须在本机磁盘上，不能放在 NFS 等网络盘，数据库锁在网络盘上不可靠 |

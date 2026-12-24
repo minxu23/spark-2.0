@@ -1,0 +1,224 @@
+import Foundation
+import SparkCore
+import Testing
+@testable import SparkMobile
+
+/// The phone without any service.
+@MainActor @Suite final class LocalLibraryTests {
+    private nonisolated let root = FileManager.default.temporaryDirectory.appending(path: "spark-local-" + UUID().uuidString)
+    private var pages = [String: Result<(title: String, text: String), any Error>]()
+    private var held = [MobileSession]()
+
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    private var inbox: Inbox { Inbox(folder: InboxFolder(root.appending(path: "Inbox"))) }
+
+    private func session(_ service: FakeService = FakeService(), store: any DeviceStore = MemoryStore()) -> MobileSession {
+        let session = MobileSession(store: store, notes: root.appending(path: "Reading"), library: LocalLibrary(root.appending(path: "Local")),
+                                    readPage: { [weak self] in
+                                        guard let page = self?.pages[$0.absoluteString] else { throw URLError(.notConnectedToInternet) }
+                                        return try page.get()
+                                    }, send: service.send, pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
+        held.append(session)
+        return session
+    }
+
+    private func opened(_ session: MobileSession) async throws -> Connection {
+        session.showLibrary()
+        let library = try #require(session.current)
+        await library.shelf.reload()
+        return library
+    }
+
+    @Test func notesAreKeptFoundAndReadWithoutAService() async throws {
+        let session = session(), inbox = inbox, library = try await opened(session)
+        #expect(library.isLocal && library.shelf.loaded && library.shelf.items.isEmpty)
+        let id = try #require(inbox.store(title: "想法", text: "# 标题\n\n关于海边书房的想法。", files: [("图.png", Data("一".utf8))]))
+        #expect(await session.collect(id, from: inbox))
+        #expect(inbox.items.isEmpty)
+        await library.shelf.reload(query: "海边")
+        let item = try #require(library.shelf.items.first)
+        #expect(item.title == "想法" && item.category == "随手记" && item.summary == "关于海边书房的想法。")
+        let page = library.page(item)
+        await page.open()
+        #expect(page.document?.body.contains("海边书房") == true && page.canEdit && page.problem == nil)
+        await page.loadFiles()
+        #expect(page.files["图.png"] == Data("一".utf8))
+        await library.shelf.reload(query: "没有这些字")
+        #expect(library.shelf.items.isEmpty && library.shelf.problem == nil)
+        #expect(session.connection == nil)
+    }
+
+    @Test func aRestartOpensTheLibraryAgain() async throws {
+        let first = session(), inbox = inbox, library = try await opened(first)
+        let id = try #require(inbox.store(title: "一", text: "正文"))
+        #expect(await first.collect(id, from: inbox))
+        library.page(kind: .doc, id: id.uuidString.lowercased(), title: "", updated: 0).set(.starred, true)
+        first.saveNotes()
+
+        let second = session()
+        second.restore()
+        let again = try #require(second.current)
+        await again.shelf.reload()
+        #expect(again.isLocal && again.shelf.items.map(\.title) == ["一"] && again.shelf.items.first?.starred == true)
+        second.showService()
+        let third = session()
+        third.restore()
+        #expect(third.current == nil)
+    }
+
+    @Test func theTextOfAPageArrivesLater() async throws {
+        let session = session(), inbox = inbox, library = try await opened(session), address = "https://example.org/story"
+        let id = try #require(inbox.store(title: "example.org", address: "http://example.org/story", remark: "给自己的话"))
+        #expect(await session.collect(id, from: inbox))
+        let clipper = try #require(library.clipper), key = ShelfItem.Key(kind: .doc, id: id.uuidString.lowercased())
+        #expect(await until { clipper.states[key.id] == .waiting })
+        let page = library.page(kind: .doc, id: key.id, title: "", updated: 0)
+        await page.open()
+        #expect(page.document?.body.contains(LocalLibrary.placeholder) == true)
+
+        pages[address] = .success(("原题", "第一段。\n\n第二段。"))
+        await clipper.run()
+        #expect(clipper.states[key.id] == nil)
+        #expect(page.document?.title == "原题" && page.document?.rev == 2)
+        #expect(page.document?.body == "给自己的话\n\n原网页：http://example.org/story\n\n第一段。\n\n第二段。")
+        #expect(page.original?.absoluteString == "http://example.org/story")
+    }
+
+    @Test func aPageThatRefusesSaysWhyAndMayBeAskedAgain() async throws {
+        struct Refusal: Error {}
+        let session = session(), inbox = inbox, library = try await opened(session), clipper = try #require(library.clipper)
+        pages["https://example.org/a"] = .failure(Refusal())
+        let id = try #require(inbox.store(title: "我的标题", address: "https://example.org/a")), name = id.uuidString.lowercased()
+        #expect(await session.collect(id, from: inbox))
+        #expect(await until { if case .failed = clipper.states[name] { true } else { false } })
+        pages["https://example.org/a"] = .success(("原题", "正文。"))
+        await clipper.run()
+        // It is not asked for again by itself.
+        #expect(clipper.states[name] != nil)
+        await clipper.retry(name)
+        await library.shelf.reload()
+        #expect(clipper.states[name] == nil && library.shelf.items.first?.title == "我的标题" && library.shelf.items.first?.rev == 2)
+    }
+
+    @Test func listsAndCountsFollowTheChoicesOfThisPhone() async throws {
+        let session = session(), inbox = inbox, library = try await opened(session)
+        for name in ["一", "二"] { #expect(await session.collect(try #require(inbox.store(title: name, text: name)), from: inbox)) }
+        await library.shelf.reload()
+        let page = library.page(try #require(library.shelf.items.first { $0.title == "一" }))
+        await page.open()
+        page.set(.starred, true)
+        let starred = library.list(ShelfFilter(list: .starred))
+        await starred.reload()
+        await library.facets.load()
+        #expect(starred.items.map(\.title) == ["一"])
+        #expect(library.count(.starred, service: try #require(library.facets.value?.lists).starred) == 1)
+        page.set(.starred, false)
+        #expect(page.state.starred == false)
+        await library.loadLocal(.starred)
+        #expect(starred.items.isEmpty)
+    }
+
+    @Test func editingAndTheTrashWorkAsOnAService() async throws {
+        let session = session(), inbox = inbox, library = try await opened(session)
+        let id = try #require(inbox.store(title: "一", text: "旧文")), name = id.uuidString.lowercased()
+        #expect(await session.collect(id, from: inbox))
+        let editor = library.editor(name)
+        await editor.open()
+        #expect(editor.ready && editor.plan == .directSave)
+        editor.body = "新文"
+        await editor.save()
+        #expect(editor.saved != nil && editor.problem == nil)
+        let page = library.page(kind: .doc, id: name, title: "", updated: 0)
+        await page.open()
+        #expect(page.document?.body == "新文" && page.document?.rev == 2)
+        page.setReflection("留着")
+
+        #expect(await page.archive() == nil)
+        await library.shelf.reload()
+        await library.loadTrash()
+        let gone = try #require(library.trash.value?.first)
+        #expect(library.shelf.items.isEmpty && gone.id == name)
+        #expect(await library.setArchived(false, id: name, rev: gone.rev) == nil)
+        await library.shelf.reload()
+        #expect(library.shelf.items.map(\.id) == [name] && library.store.record(.init(kind: .doc, id: name)).reflection == "留着")
+
+        #expect(await library.setArchived(true, id: name, rev: gone.rev) == nil)
+        #expect(await library.deleteForever(name) == nil)
+        #expect(try await session.librarySize()?.count == 0)
+        #expect(library.store.record(.init(kind: .doc, id: name)) == ReadingRecord())
+    }
+
+    @Test func aLongShelfComesInPages() async throws {
+        let library = LocalLibrary(root.appending(path: "Local"))
+        for index in 0..<105 { try await library.collect(InboxItem(title: "\(index)", text: "正文"), files: []) }
+        let shelf = try await opened(session()).shelf
+        #expect(shelf.items.count == 100 && shelf.hasMore)
+        await shelf.loadMore()
+        #expect(Set(shelf.items.map(\.id)).count == 105 && !shelf.hasMore)
+    }
+
+    /// Only what lies on the service leaves with the access to it.
+    @Test func losingAServiceTouchesNothingOfTheLibrary() async throws {
+        let service = FakeService(), session = session(service), inbox = inbox, library = try await opened(session)
+        let id = try #require(inbox.store(title: "一", text: "自己的正文")), key = ShelfItem.Key(kind: .doc, id: id.uuidString.lowercased())
+        #expect(await session.collect(id, from: inbox))
+        let page = library.page(kind: .doc, id: key.id, title: "", updated: 0)
+        await page.open()
+        #expect(page.highlight(0..<2, at: try #require(Passage.all(in: page.current).first).path) != nil)
+
+        await service.set { $0.state = "allowed" }
+        session.open(FakeService.link())
+        session.confirmPairing(label: "合成手机", remember: true)
+        #expect(await until { session.connection != nil })
+        // The person asked for the service, and both stay.
+        #expect(session.current === session.connection)
+        session.showLibrary()
+        #expect(session.current === library)
+        await session.disconnect()
+        #expect(session.connection == nil && session.current === library)
+        #expect(library.store.record(key).highlights.first?.quote == "自己")
+        await library.shelf.reload()
+        #expect(library.shelf.items.map(\.key) == [key])
+    }
+
+    @Test func whatIsSharedGoesInByItselfOnlyWithoutAService() async throws {
+        let service = FakeService(), session = session(service), inbox = inbox
+        _ = inbox.store(title: "一", text: "一")
+        await session.collectAll(from: inbox)
+        #expect(inbox.waiting == 1)
+        _ = try await opened(session)
+        await session.collectAll(from: inbox)
+        #expect(inbox.waiting == 1 && inbox.folder?.goesToLibrary == true)
+        _ = inbox.store(title: "一乙", text: "一乙")
+        await session.collectAll(from: inbox)
+        #expect(inbox.items.map(\.title) == ["一"])
+
+        await service.set { $0.state = "allowed" }
+        session.open(FakeService.link())
+        session.confirmPairing(label: "合成手机", remember: false)
+        #expect(await until { session.connection != nil })
+        session.showLibrary()
+        // As the screens do whenever the connection changes.
+        await session.collectAll(from: inbox)
+        _ = inbox.store(title: "二", text: "二")
+        await session.collectAll(from: inbox)
+        #expect(inbox.waiting == 2 && inbox.folder?.goesToLibrary == false)
+        // What waited for the service still asks when that one is gone.
+        await session.disconnect()
+        await session.collectAll(from: inbox)
+        #expect(inbox.waiting == 2 && inbox.folder?.goesToLibrary == true)
+    }
+
+    @Test func aBrokenEntryStaysAndHidesNothingElse() async throws {
+        let library = LocalLibrary(root.appending(path: "Local")), good = InboxItem(title: "好", text: "好"), bad = InboxItem(title: "坏", text: "坏")
+        for item in [good, bad] { try await library.collect(item, files: []) }
+        let file = root.appending(path: "Local/Documents/\(bad.id.uuidString.lowercased())/entry.json")
+        try Data("{".utf8).write(to: file)
+        let shelf = try await opened(session()).shelf
+        #expect(shelf.items.map(\.title) == ["好"])
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        // The same request must not write over it either.
+        await #expect(throws: LocalLibrary.Problem.disk) { try await LocalLibrary(self.root.appending(path: "Local")).collect(bad, files: []) }
+    }
+}
