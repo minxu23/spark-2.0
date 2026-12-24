@@ -22,20 +22,22 @@ def deadline(due, now, frozen=False):
     return dict(deletionState="pending" if not frozen and now < due else "frozen", deletionDueAt=due)
 
 
-def export(c, me):
+def export(c, me, now):
+    from .reading import CLOSED
     buf = io.BytesIO()
     total = 0
     counts = {}
     queries = {
-        "documents": """SELECT title,body FROM docs d WHERE owner=?
-                        AND NOT EXISTS (SELECT 1 FROM trash WHERE doc=d.id)""",
+        # A report that quotes what this member may no longer read stays out.
+        "documents": f"""SELECT title,body FROM docs d WHERE owner=:me
+                         AND NOT EXISTS (SELECT 1 FROM trash WHERE doc=d.id) AND NOT {CLOSED}""",
         "programs": """SELECT t.title,j.summary,j.transcript,j.highlights FROM jobs j
-                       LEFT JOIN job_titles t ON t.job=j.id WHERE j.owner=? AND j.state='done'"""
+                       LEFT JOIN job_titles t ON t.job=j.id WHERE j.owner=:me AND j.state='done'"""
     }
     with zipfile.ZipFile(buf, "w") as archive:
         for folder, query in queries.items():
             counts[folder] = 0
-            for row in c.execute(query, (me,)):
+            for row in c.execute(query, dict(me=me, guest=False, now=now)):
                 counts[folder] += 1
                 require(sum(counts.values()) <= MAX_FILES, 413, "export_too_large")
                 parts = [value or "" for value in row]
@@ -59,7 +61,7 @@ def call(c, op, user, data, now, state):
     else:
         require(not data)
         if op == "account_export":
-            result = export(c, me)
+            result = export(c, me, now)
             emit(c, me, op, me, at=now)
             return result
         require(op == "account_delete_cancel" and state == "pending", 409, "not_pending")

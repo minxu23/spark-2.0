@@ -147,7 +147,7 @@ class Stage17G4:
         self.assertEqual(receipt["version"], 1)
         self.assertEqual(self.ok("personal_patch", self.main, **winner), receipt)
         self.assertEqual(self.send("personal_patch", self.phone, **dict(loser, request=winner["request"])), CHANGED)
-        expected = dict(version=1, sourceRev=self.rev, fields={"positions": {"body": position}})
+        expected = dict(version=1, sourceRev=self.rev, rev=self.rev, fields={"positions": {"body": position}})
         for token in (self.main, self.phone, self.tablet):
             self.assertEqual(self.ok("personal_get", token, target=DOC), expected)
             self.assertEqual(self.ok("reader", token, **DOC)["version"], 0)
@@ -264,11 +264,11 @@ class Stage17G4:
             self.resume_recent(token, payload, receipt)
         return payload, receipt, issued, late_route
 
-    def assert_review_hidden(self, token, issued, late_route):
+    def assert_review_hidden(self, token, issued, late_route, answer=NOT_FOUND):
         self.assertEqual(self.send("handoff_resolve", token, ref=issued["ref"]), NOT_FOUND)
         # Simulate delivery of an earlier routing callback after invalidation.
         # Its target must still pass a fresh authorized snapshot lookup.
-        self.assertEqual(self.send("review_get", token, target=late_route["target"]), NOT_FOUND)
+        self.assertEqual(self.send("review_get", token, target=late_route["target"]), answer)
         self.assertEqual(self.ok("continuity_list", token, type="review"), EMPTY)
 
     def test_review_race_cross_device_recovery_and_old_version(self):
@@ -326,7 +326,8 @@ class Stage17G4:
         self.assertEqual(rev, self.rev + 1)
         for token in (self.main, self.phone):
             self.assertEqual(self.ok("reader", token, **DOC)["body"], body)
-            self.assert_review_hidden(token, issued, late_route)
+            # The answer tells a changed text from a lost permission.
+            self.assert_review_hidden(token, issued, late_route, (404, {"error": "not_found", "changed": True}))
             self.assertEqual(self.send("review_save", token, **dict(payload, baseVersion=receipt["version"],
                                                                    request="g4-old-anchor-queue")), CONFLICT)
 

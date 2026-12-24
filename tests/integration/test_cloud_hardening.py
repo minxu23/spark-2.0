@@ -305,6 +305,8 @@ class Hardening(unittest.TestCase):
                            nickname="n", confirm=True)["id"] for i in range(3)]
         lost, phone = (self.space.call("redeem", self.call(self.alice, "pair")["pairing"], dict(label="p")) for _ in range(2))
         unused = self.owner("invite", role="member")["invitation"]
+        target = dict(kind="doc", id="kept")
+        self.assertNotIn("restored", self.call(self.alice, "personal_get", target=target))
         with self.space.transaction() as c:
             backup = self.root / "backup.sqlite"
             shutil.copy(self.root / "state/service.sqlite", backup)
@@ -325,6 +327,8 @@ class Hardening(unittest.TestCase):
         self.assertEqual(result, dict(same=True, removed=0))
 
         self.open()
+        # Clients learn from this that what they synced since the backup is missing.
+        self.assertEqual(len(self.call(self.alice, "personal_get", target=target)["restored"]), 32)
         self.refused(403, "access_denied", self.call, self.bob, "capabilities")
         self.assertEqual(self.space.call("capabilities", replacement, {})["member"], self.bob["id"])
         self.refused(403, "access_denied", self.call, lost, "capabilities")
@@ -335,6 +339,25 @@ class Hardening(unittest.TestCase):
         self.assertEqual([item["title"] for item in self.owner("publication_list")["items"]], ["t2"])
         # Carol joined after the backup, so she is not part of it.
         self.refused(403, "access_denied", self.call, carol, "capabilities")
+
+    def test_restored_report_stays_closed_after_a_later_withdrawal(self):
+        self.put(self.bob, "source", "原文")
+        rev = self.call(self.bob, "share", id="source", rev=1, scope="member", members=[self.alice["id"]], seconds=3600)["rev"]
+        self.call(self.alice, "report_save", id="report", base=0, title="报告", body="结论。[1]", request="report",
+                  sources=[dict(kind="doc", id="source", rev=rev, section="body", paragraph=0, quote="原文")])
+        with self.space.transaction():
+            backup = self.root / "backup.sqlite"
+            shutil.copy(self.root / "state/service.sqlite", backup)
+        self.call(self.bob, "share", id="source", rev=rev, scope="private")
+        self.refused(404, "not_found", self.call, self.alice, "read", id="report")
+        self.close()
+        (self.root / "state/service.sqlite").rename(self.root / "previous.sqlite")
+        shutil.copy(backup, self.root / "state/service.sqlite")
+        settle(Workspace(self.root / "state/service.sqlite", "cloud"), self.root / "previous.sqlite")
+        self.open()
+        for op, data in (("read", dict(id="report")), ("report_get", dict(id="report")),
+                         ("reader", dict(kind="doc", id="report"))):
+            self.refused(404, "not_found", self.call, self.alice, op, **data)
 
     def test_removed_member_stays_removed_and_other_workspaces_are_left_alone(self):
         self.close()

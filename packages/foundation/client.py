@@ -117,7 +117,8 @@ class Replica:
             try:
                 result = self.call("put", id=key, base=base, title=title, body=body, request=request, attachments=self.attachments(key))
             except Problem as exc:
-                if exc.code in (400, 413):
+                # One article that is refused, such as a report whose source was withdrawn, must not stop the others.
+                if exc.code in (400, 404, 413):
                     self.rejected[key] = exc.reason
                     continue
                 if exc.reason != "revision_conflict":

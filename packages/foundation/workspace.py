@@ -21,7 +21,7 @@ TURN_WAIT = 20
 # A full disk would also stop sign-in, withdrawals and backups. Stop adding content before that.
 DISK_RESERVE = 512 * 1024 * 1024
 GROWING = frozenset({
-    "put", "submit", "publication_publish", "review_save", "personal_patch", "reading_save", "public_collect",
+    "put", "submit", "publication_publish", "review_save", "report_save", "personal_patch", "reading_save", "public_collect",
     "subscription_clip", "subscription_check", "subscription_plan", "subscription_start",
 })
 AUDITED_MEMBERSHIP = frozenset({
@@ -33,8 +33,9 @@ AUDITED_MEMBERSHIP = frozenset({
 
 
 class Problem(Exception):
-    def __init__(self, code, reason):
-        self.code, self.reason = code, reason
+    def __init__(self, code, reason, **detail):
+        """Detail goes out beside the reason, where older clients ignore it."""
+        self.code, self.reason, self.detail = code, reason, detail
         super().__init__(reason)
 
 
@@ -105,7 +106,7 @@ class Workspace:
         self.turns, self.callers = Turns(), {}
         with self.transaction() as c:
             from .subscription_history import SCHEMA
-            from . import continuity, investment, library, reading
+            from . import continuity, investment, library, reading, reports
             c.executescript(SCHEMA + """
             CREATE TABLE IF NOT EXISTS subscription_sources(
                 id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
@@ -145,7 +146,7 @@ class Workspace:
             CREATE TABLE IF NOT EXISTS trash(doc TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS grants(doc TEXT,member TEXT,expires INTEGER,PRIMARY KEY(doc,member));
             CREATE TABLE IF NOT EXISTS writes(owner TEXT,request TEXT,hash TEXT,result TEXT,PRIMARY KEY(owner,request));
-            """ + reading.SCHEMA + library.SCHEMA + continuity.SCHEMA + investment.SCHEMA)
+            """ + reading.SCHEMA + library.SCHEMA + reports.SCHEMA + continuity.SCHEMA + investment.SCHEMA)
             from . import devices
             c.execute("BEGIN IMMEDIATE")
             if "frozen" not in {r[1] for r in c.execute("PRAGMA table_info(account_deletions)")}:
@@ -164,6 +165,7 @@ class Workspace:
                 public_marks.initialize(c)
             devices.initialize(c)
             library.initialize(c)
+            reading.initialize(c)
             investment.initialize(c)
             self.record_guest_expirations(c, int(time.time()))
 
@@ -350,6 +352,8 @@ class Workspace:
         if not user and not paired and row["role"] == "guest" and row["active"] and 0 < row["expires"] <= now:
             event["actor"] = row["id"]
         require(user or not devices.waiting(c, digest, now), 403, "pairing_pending")
+        if not user and paired and devices.expired(c, digest, now, self.member):
+            raise Problem(403, "access_denied", expired=True)
         require(user, 403, "access_denied")
         me, role = user["id"], user["role"]
         event["actor"] = me
@@ -377,13 +381,18 @@ class Workspace:
             return account.call(c, op, user, data, now, state)
         if op == "rotate":
             event["target"] = me
-        from . import continuity, library, reading
+        from . import continuity, library, reading, reports
         if op in library.OPERATIONS:
             return reading.call(c, op, user, data, now)
         if op in reading.OPERATIONS:
             result = reading.call(c, op, user, data, now, device_label=device_label)
             if op == "reading_save" and self.mode == "cloud":
                 public_marks.sync(c, user, data, now)
+            return result
+        if op in reports.OPERATIONS:
+            result = reports.call(self, c, op, user, data, now)
+            if op == "report_save" and self.mode == "cloud":
+                public_marks.sync(c, user, dict(kind="doc", id=data["id"]), now)
             return result
         if op in continuity.OPERATIONS:
             require(self.mode in ("team", "cloud"), 403, "local_only")
@@ -425,6 +434,7 @@ class Workspace:
                         publicManage=can_publish and role == "owner", accountSelfService=eligible, **info,
                         continuity=continuity.capabilities(available, self.mode, role),
                         library=library.capabilities(available, self.mode, role),
+                        reports=reports.capabilities(available, self.mode, role), readingEarlier=available,
                         investment=investment.capabilities(can_manage_sources, self.mode),
                         documentImport=available and not paired and role in ("owner", "member"),
                         reading=available, taskExecution=available, episodeTerms=tasks.episode_terms(), subscriptionSources=can_manage_sources,
@@ -815,12 +825,33 @@ class Workspace:
             continuity.record_activity(c, me, "task", "job", key, tasks.revision(c, key), 0, int(time.time()), None)
         return True
 
+    def write(self, c, me, row, data, now):
+        """Store one checked article. The caller keeps the receipt."""
+        from . import assets, library, reading, reports
+        key, rev = data["id"], row["rev"] if row else 0
+        require(not c.execute("SELECT 1 FROM trash WHERE doc=?", (key,)).fetchone(), 409, "revision_conflict")
+        base = data.get("base")
+        require(type(base) is int and base == rev, 409, "revision_conflict")
+        require(not row or not reports.closed(c, key, me, False, now), 404, "not_found")
+        title, body = string(data, "title", 500), string(data, "body", 8_000_000)
+        if "attachments" in data:
+            assets.save(c, key, data["attachments"])
+        reading.text_replaced(c, key, me, row["body"] if row else "", body, base + 1)
+        # New revisions are private. A previous grant never exposes new edits.
+        c.execute("INSERT OR REPLACE INTO docs VALUES(?,?,?,?,?,0)", (key, me, title, body, base + 1))
+        c.execute("DELETE FROM grants WHERE doc=?", (key,))
+        library.label(c, key, data)
+        emit(c, me, "put", fingerprint(key))
+        return {"id": key, "rev": base + 1}
+
     def documents(self,c,op,user,data,now):
-        from . import assets, library
+        from . import assets, reports
         me,role=user["id"],user["role"]
         def archived(key):
             return bool(c.execute("SELECT 1 FROM trash WHERE doc=?", (key,)).fetchone())
         def visible(row):
+            return allowed(row) and not reports.closed(c, row["id"], me, role=="guest", now)
+        def allowed(row):
             if row["owner"]==me:
                 return True
             if archived(row["id"]) or not self.member(c,row["owner"],now):
@@ -887,20 +918,9 @@ class Workspace:
                 require(digest==prev["hash"],409,"request_changed")
                 return json.loads(prev["result"])
             require(not row or row["owner"]==me,403,"not_owner")
-            require(not archived(key),409,"revision_conflict")
-            base=data.get("base")
-            require(type(base) is int and base==(row["rev"] if row else 0),409,"revision_conflict")
-            title,body=string(data,"title",500),string(data,"body",8_000_000)
             require(set(data)-{"attachments","category","source"}=={"id","base","title","body","request"})
-            if "attachments" in data:
-                assets.save(c, key, data["attachments"])
-            # New revisions are private. A previous grant never exposes new edits.
-            c.execute("INSERT OR REPLACE INTO docs VALUES(?,?,?,?,?,0)",(key,me,title,body,base+1))
-            c.execute("DELETE FROM grants WHERE doc=?",(key,))
-            library.label(c, key, data)
-            result={"id":key,"rev":base+1}
+            result=self.write(c,me,row,data,now)
             c.execute("INSERT INTO writes VALUES(?,?,?,?)",(me,req,digest,json.dumps(result)))
-            emit(c,me,op,fingerprint(key))
             return result
         require(row and row["owner"]==me,403,"not_owner")
         require(not archived(key),409,"revision_conflict")

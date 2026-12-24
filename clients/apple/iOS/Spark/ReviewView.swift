@@ -23,7 +23,7 @@ struct ReviewView: View {
             switch place.review {
             case .report(let key): ReadingColumn(connection: connection, selection: key)
             case .session(let id):
-                NavigationStack { SessionView(connection: connection, review: connection.review(id)) }
+                NavigationStack { SessionView(connection: connection, id: id, review: connection.review(id)) }
                     .besideFold()
                     .id(id)
                     .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
@@ -104,6 +104,7 @@ struct ReviewView: View {
 /// One discussion as it was synced, with the passages it quotes.
 private struct SessionView: View {
     let connection: Connection
+    let id: String
     let review: Remote<ReviewSession>
     @State private var opened: ReaderPage?
 
@@ -151,6 +152,7 @@ private struct SessionView: View {
         .background(Color.tone(.paper))
         .navigationBarTitleDisplayMode(.inline)
         .task { await review.load() }
+        .handsOver(review.value == nil ? nil : id) { [connection, id] in await connection.handOver(review: id) }
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
     }
 

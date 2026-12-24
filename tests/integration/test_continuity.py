@@ -66,7 +66,7 @@ class ContinuityCases:
             "version": 1,
             "recent": True,
             "personal": True,
-            "exactMarks": False,
+            "exactMarks": True,
             "review": True,
             "handoff": True,
         }
@@ -287,9 +287,9 @@ class ContinuityCases:
         r0 = self.call("reader", member, kind="doc", id=DOC_ID)
         rs0 = self.call("reading_save", member, **reading_change(r0, 1, [mark(0, "保留批注")]))
         init = self.call("personal_get", member, target={"kind": "doc", "id": DOC_ID})
-        self.assertEqual(init, {"version": 0, "sourceRev": doc["rev"], "fields": {}})
+        self.assertEqual(init, {"version": 0, "sourceRev": doc["rev"], "rev": doc["rev"], "fields": {}})
 
-        # Patch appearance on doc rejected; marksByID rejected as capability_disabled
+        # Patch appearance on doc rejected; a mark must name its words
         self.reject(
             "personal_patch",
             member,
@@ -304,8 +304,8 @@ class ContinuityCases:
         self.reject(
             "personal_patch",
             member,
-            403,
-            "capability_disabled",
+            400,
+            "invalid_request",
             target={"kind": "doc", "id": DOC_ID},
             sourceRev=doc["rev"],
             baseVersion=0,

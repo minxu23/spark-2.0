@@ -1,5 +1,5 @@
 {
- "note": "手机端共用样例。clients/apple/Shared 与 clients/android 的测试都读取本文件，paragraphs 另由服务测试核对。配对码和指纹均为合成值。",
+ "note": "手机端共用样例。clients/apple/Shared 与 clients/android 的测试都读取本文件，paragraphs 和 marks 另由服务测试核对。配对码和指纹均为合成值。",
  "links": [
   {"text": "spark2://pair?d=eyJzcGFyayI6MSwic2VydmljZSI6InRlYW0iLCJhdCI6WyJodHRwczovL2EubG9jYWw6MTg3NjMiLCJodHRwczovLzE5Mi4xNjguMS4yMDoxODc2MyJdLCJjZXJ0IjoiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiIsImNvZGUiOiJjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjIn0", "result": {"service": "team", "at": ["https://a.local:18763", "https://192.168.1.20:18763"], "cert": "abababababababababababababababababababababababababababababababab"}},
   {"text": "  spark2://pair?d=eyJzcGFyayI6MSwic2VydmljZSI6InRlYW0iLCJhdCI6WyJodHRwczovL2EubG9jYWw6MTg3NjMiLCJodHRwczovLzE5Mi4xNjguMS4yMDoxODc2MyJdLCJjZXJ0IjoiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYiIsImNvZGUiOiJjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjIn0\n", "result": {"service": "team", "at": ["https://a.local:18763", "https://192.168.1.20:18763"], "cert": "abababababababababababababababababababababababababababababababab"}},
@@ -92,5 +92,20 @@
   {"source": "/etc/a.png", "name": null},
   {"source": "data:image/png;base64,AA", "name": null},
   {"source": "file:///a.png", "name": null}
- ]
+ ],
+  "marks": [
+    {"why": "正文没改", "text": "示例第一段，先列出两项安排。\n\n第二段。", "paragraph": 0, "start": 9, "end": 13, "quote": "两项安排", "edited": "示例第一段，先列出两项安排。\n\n第二段。", "state": "current", "now": {"paragraph": 0, "start": 9, "end": 13}},
+    {"why": "只改了别的段落", "text": "示例第一段，先列出两项安排。\n\n第二段。", "paragraph": 0, "start": 9, "end": 13, "quote": "两项安排", "edited": "示例第一段，先列出两项安排。\n\n第二段改过。", "state": "current", "now": {"paragraph": 0, "start": 9, "end": 13}},
+    {"why": "前面插入一段，位置后移", "text": "示例第一段，先列出两项安排。\n\n第二段。", "paragraph": 0, "start": 9, "end": 13, "quote": "两项安排", "edited": "新开头。\n\n示例第一段，先列出两项安排。\n\n第二段。", "state": "moved", "now": {"paragraph": 1, "start": 9, "end": 13}},
+    {"why": "表情按 Unicode 标量计数", "text": "👨‍👩‍👧 一家三口出门。", "paragraph": 0, "start": 8, "end": 10, "quote": "三口", "edited": "👨‍👩‍👧 一家三口出门。", "state": "current", "now": {"paragraph": 0, "start": 8, "end": 10}},
+    {"why": "组合字符先合成再计数", "text": "Café 今天开门。", "paragraph": 0, "start": 0, "end": 4, "quote": "Café", "edited": "今天，Café 今天开门。", "state": "moved", "now": {"paragraph": 0, "start": 3, "end": 7}},
+    {"why": "换行统一为 LF", "text": "甲\r\n乙丙丁", "paragraph": 0, "start": 2, "end": 4, "quote": "乙丙", "edited": "甲\n乙丙丁", "state": "current", "now": {"paragraph": 0, "start": 2, "end": 4}},
+    {"why": "段首空格也计数", "text": "开头。\n\n  缩进的一段", "paragraph": 1, "start": 2, "end": 4, "quote": "缩进", "edited": "开头。\n\n  缩进的一段", "state": "current", "now": {"paragraph": 1, "start": 2, "end": 4}},
+    {"why": "引文重复，靠前后文认出", "text": "甲说可以。乙说不行。", "paragraph": 0, "start": 1, "end": 2, "quote": "说", "edited": "丙也说了。\n\n甲说可以。乙说不行。", "state": "moved", "now": {"paragraph": 1, "start": 1, "end": 2}},
+    {"why": "引文重复，前后文也变了", "text": "甲说可以。", "paragraph": 0, "start": 1, "end": 2, "quote": "说", "edited": "乙说不行。丙说再议。", "state": "changed"},
+    {"why": "段首的字不能对到别的句子中间", "text": "说可以。", "paragraph": 0, "start": 0, "end": 1, "quote": "说", "edited": "开头。\n\n他没有说可以。后来又说不行。", "state": "changed"},
+    {"why": "整段都划了，只认同样完整的一段", "text": "好的", "paragraph": 0, "start": 0, "end": 2, "quote": "好的", "edited": "新开头。\n\n好的\n\n第二段，好的，继续", "state": "moved", "now": {"paragraph": 1, "start": 0, "end": 2}},
+    {"why": "引文已删去", "text": "示例第一段，先列出两项安排。\n\n第二段。", "paragraph": 0, "start": 9, "end": 13, "quote": "两项安排", "edited": "第二段。", "state": "changed"},
+    {"why": "引文被拆成两段", "text": "前半句后半句", "paragraph": 0, "start": 1, "end": 5, "quote": "半句后半", "edited": "前半句\n\n后半句", "state": "changed"}
+  ]
 }

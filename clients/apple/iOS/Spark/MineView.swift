@@ -11,6 +11,7 @@ struct MineView: View {
     @State private var erasing = false
     /// Made on request, because it asks the service for the titles.
     @State private var export: String?
+    @State private var editor: DocumentEditor?
 
     var body: some View {
         NavigationStack {
@@ -25,29 +26,55 @@ struct MineView: View {
                     }
                     .listRowBackground(Color.tone(.soft))
                 }
-                Section {
-                    LabeledContent("服务", value: connection.service.title)
-                    LabeledContent("地址", value: connection.route.addresses.first?.host() ?? "")
-                    LabeledContent("工作空间", value: String(connection.info.workspace.prefix(8)))
-                    LabeledContent("身份", value: connection.info.parsedRole?.title ?? connection.info.role)
-                    LabeledContent("授权到期", value: expiry)
-                } header: {
-                    FormWords("已连接的服务")
+                if connection.isLocal {
+                    LibrarySection(connection: connection) { adding = true }
+                } else {
+                    Section {
+                        LabeledContent("服务", value: connection.service.title)
+                        LabeledContent("地址", value: connection.route.addresses.first?.host() ?? "")
+                        LabeledContent("工作空间", value: String(connection.info.workspace.prefix(8)))
+                        LabeledContent("身份", value: connection.info.parsedRole?.title ?? connection.info.role)
+                        LabeledContent("授权到期", value: expiry)
+                    } header: {
+                        FormWords("已连接的服务")
+                    }
+                    .listRowBackground(Color.tone(.soft))
                 }
-                .listRowBackground(Color.tone(.soft))
+                if connection.isLocal, let subscriptions = session.subscriptions {
+                    Section {
+                        NavigationLink { SubscriptionsView(subscriptions: subscriptions) } label: {
+                            LabeledContent("订阅", value: subscriptions.feeds.isEmpty ? "" : "\(subscriptions.feeds.count) 个")
+                        }
+                    }
+                    .listRowBackground(Color.tone(.soft))
+                }
                 Section {
                     NavigationLink { InboxView(connection: connection) } label: {
                         LabeledContent("待提交", value: inbox.waiting == 0 ? "" : "\(inbox.waiting)")
                     }
                 }
                 .listRowBackground(Color.tone(.soft))
+                if !connection.drafts.drafts.isEmpty {
+                    Section {
+                        ForEach(connection.drafts.drafts) { draft in Button(draft.title) { editor = connection.editor(draft.id) } }
+                    } header: {
+                        FormWords("没保存的修改")
+                    }
+                    .listRowBackground(Color.tone(.soft))
+                }
                 if connection.hasTasks {
                     Section { NavigationLink { TasksView(connection: connection) } label: { Label("任务中心", image: "Tasks") } }
                         .listRowBackground(Color.tone(.soft))
                 }
                 Section { NavigationLink("阅读与外观") { StyleView(sample: true) } }.listRowBackground(Color.tone(.soft))
                 Section {
-                    if let problem = connection.store.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
+                    if let problem = connection.store.problem ?? connection.sync.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
+                    if connection.sync.isPossible {
+                        Toggle("在我的设备之间同步", isOn: Binding(get: { connection.sync.isOn }, set: connection.sync.turn)).tint(Color.tone(.control))
+                        if connection.sync.isOn, connection.sync.waiting > 0 {
+                            LabeledContent("还没有同步", value: "\(connection.sync.waiting) 篇")
+                        }
+                    }
                     LabeledContent("有笔记的文章", value: "\(connection.store.noted) 篇")
                     if let export {
                         ShareLink("导出笔记", item: export, preview: SharePreview("Spark 笔记"))
@@ -59,7 +86,9 @@ struct MineView: View {
                 } header: {
                     FormWords("笔记与进度")
                 } footer: {
-                    FormWords("划线、笔记、星标、已读和读到的位置只存在这台设备上，还不会同步。断开连接后仍会保留，重新连接同一个账号就能看到。")
+                    FormWords(connection.isLocal ? "划线、笔记、星标、已读和读到的位置只存在这台设备上。" : connection.sync.isOn
+                        ? "划线、笔记、读后感、星标、已读和读到的位置会存到 \(connection.service.title)，只有你自己能看到。没有网络时先存在这台设备上，连上后再同步。"
+                        : "新的划线、笔记、星标、已读和读到的位置只存在这台设备上，以前同步过的仍在服务上。断开连接后仍会保留，重新连接同一个账号就能看到。")
                 }
                 .listRowBackground(Color.tone(.soft))
                 if let expiry = Installation.expiry {
@@ -70,20 +99,36 @@ struct MineView: View {
                     }
                     .listRowBackground(Color.tone(.soft))
                 }
-                Section {
-                    Toggle("在这台设备上保持连接", isOn: Binding(get: { session.remembers }, set: session.setRemember))
-                        .tint(Color.tone(.control))
-                } footer: {
-                    FormWords("打开后，凭据存入这台设备的钥匙串，不会同步到 iCloud。文章不会保存在手机上，只有你自己文章里划线的那几句会存下来。")
+                if !connection.isLocal, connection.offline.isPossible, connection.canWrite {
+                    Section {
+                        if let problem = connection.offline.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
+                        Toggle("离线保存我自己的文章", isOn: Binding(get: { connection.offline.isOn }, set: connection.offline.turn)).tint(Color.tone(.control))
+                            .disabled(!session.remembers)
+                        if connection.offline.isOn {
+                            LabeledContent("已保存", value: "\(connection.offline.entries.count) 篇，" + Int64(connection.offline.bytes).formatted(.byteCount(style: .file)))
+                        }
+                    } footer: {
+                        FormWords("打开后，你在这里读过的自己的文章会加密存在这台设备上，没有网络时也能读，不含图片、附件、节目和报告。别人共享给你的不会保存。关闭、断开连接，或联网后得知授权被解除时，会全部删掉。需要先打开下面的「保持连接」。")
+                    }
+                    .listRowBackground(Color.tone(.soft))
                 }
-                .listRowBackground(Color.tone(.soft))
-                Section {
-                    Button("连接其他服务") { adding = true }
-                    Button("断开连接", role: .destructive) { leaving = true }
-                } footer: {
-                    FormWords("除了你确认提交的内容和任务操作，这个版本不会改动服务上的资料。版本 \(version)")
+                if !connection.isLocal {
+                    Section {
+                        Toggle("在这台设备上保持连接", isOn: Binding(get: { session.remembers }, set: session.setRemember))
+                            .tint(Color.tone(.control))
+                    } footer: {
+                        FormWords("打开后，凭据存入这台设备的钥匙串，不会同步到 iCloud。除了你打开离线保存的文章，手机上只存你自己文章里划线的那几句，和没保存完的修改。")
+                    }
+                    .listRowBackground(Color.tone(.soft))
+                    Section {
+                        if session.hasLibrary { Button("打开本机资料库", action: session.showLibrary) }
+                        Button("连接其他服务") { adding = true }
+                        Button("断开连接", role: .destructive) { leaving = true }
+                    } footer: {
+                        FormWords("只有你确认的提交、保存、移到废纸篓、任务操作和你自己的阅读记录，会改动服务上的资料。版本 \(version)")
+                    }
+                    .listRowBackground(Color.tone(.soft))
                 }
-                .listRowBackground(Color.tone(.soft))
                 Section { NavigationLink("开源许可") { LicensesView() } }.listRowBackground(Color.tone(.soft))
             }
             .labeledContentStyle(QuietContent())
@@ -93,17 +138,20 @@ struct MineView: View {
             .confirmationDialog("断开 \(connection.service.title)？", isPresented: $leaving, titleVisibility: .visible) {
                 Button("断开连接", role: .destructive) { Task { await session.disconnect() } }
             } message: {
-                Text("服务会解除这台设备的授权。再次使用时需要重新配对，服务上的资料不受影响。")
+                Text("服务会解除这台设备的授权。再次使用时需要重新配对，服务上的资料不受影响。"
+                     + (connection.drafts.drafts.isEmpty ? "" : "这台设备上有 \(connection.drafts.drafts.count) 篇没保存的修改，会一起删掉。"))
             }
             .confirmationDialog("删除这台设备上的笔记和进度？", isPresented: $erasing, titleVisibility: .visible) {
                 Button(connection.store.problem == nil ? "删除 \(connection.store.noted) 篇的笔记和全部进度" : "删除全部笔记和进度", role: .destructive) { connection.store.erase(); export = nil }
             } message: {
-                Text(connection.store.problem == nil ? "删除后不能恢复。需要的话，先导出笔记。服务上的资料不受影响。"
+                Text(connection.store.problem == nil ? connection.sync.isOn
+                     ? "只删除这台设备上的。已经同步的仍在服务上，打开文章时会再次显示。还没有同步的不能恢复。" : "删除后不能恢复。需要的话，先导出笔记。服务上的资料不受影响。"
                      : "读不出来的笔记也会删掉，不能恢复。服务上的资料不受影响。")
             }
             .onChange(of: connection.store.stamp) { export = nil }
         }
         .sheet(isPresented: $adding) { AddServiceView().environment(session) }
+        .sheet(item: $editor) { EditorView(editor: $0) }
     }
 
     private var expiry: String {
@@ -112,6 +160,36 @@ struct MineView: View {
 
     private var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+    }
+}
+
+/// How much the library of this phone holds, and the way to a service.
+private struct LibrarySection: View {
+    let connection: Connection
+    let add: () -> Void
+    @Environment(MobileSession.self) private var session
+    @State private var size: (count: Int, bytes: Int)?
+
+    var body: some View {
+        Section {
+            if let size {
+                LabeledContent("资料", value: "\(size.count) 篇，" + Int64(size.bytes).formatted(.byteCount(style: .file)))
+            }
+        } header: {
+            FormWords("本机资料库")
+        } footer: {
+            FormWords("只存在这台设备上，会随设备备份。删除 App 会一起删掉。")
+        }
+        .listRowBackground(Color.tone(.soft))
+        .task(id: connection.facets.value?.total) { size = await session.librarySize() }
+        Section {
+            if let service = session.connection {
+                Button("切换到 \(service.title)", action: session.showService)
+            } else {
+                Button("连接 Team 或 Cloud", action: add)
+            }
+        }
+        .listRowBackground(Color.tone(.soft))
     }
 }
 

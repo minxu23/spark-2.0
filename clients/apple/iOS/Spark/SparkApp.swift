@@ -4,7 +4,8 @@ import SwiftUI
 
 @main struct SparkApp: App {
     @State private var session = MobileSession(store: KeychainStore(service: "com.minxu.spark2.beta.device"),
-                                              notes: .applicationSupportDirectory.appending(path: "Reading"))
+                                              notes: .applicationSupportDirectory.appending(path: "Reading"),
+                                              library: LocalLibrary(.applicationSupportDirectory.appending(path: "Local")))
     @State private var place = Place()
     @State private var inbox = Inbox(folder: (Bundle.main.object(forInfoDictionaryKey: "SparkAppGroup") as? String).flatMap(InboxFolder.shared(group:)))
     @Environment(\.scenePhase) private var phase
@@ -19,10 +20,47 @@ import SwiftUI
                 .simplifiedChinese()
                 // The system camera opens the same link as the scanner inside Spark. It is read once and never stored.
                 .onOpenURL { session.open($0.absoluteString) }
+                .onContinueUserActivity(SparkHandoffPayload.activityType) { session.take(SparkHandoffPayload(userInfo: $0.userInfo ?? [:])) }
                 .task { session.restore() }
                 .onChange(of: phase) {
-                    if phase == .active { session.connection?.store.refresh(); inbox.reload() } else { session.saveNotes() }
+                    switch phase {
+                    case .active:
+                        session.connection?.store.refresh()
+                        session.connection?.drafts.load()
+                        session.local?.store.refresh()
+                        session.local?.drafts.load()
+                        inbox.reload()
+                        Task { await session.connection?.sync.resume() }
+                        // Pages that waited for a network.
+                        Task {
+                            await session.local?.clipper?.run()
+                            if session.showsLocal { await session.subscriptions?.checkIfDue() }
+                        }
+                    case .background: leave()
+                    default: session.saveNotes()
+                    }
                 }
+        }
+    }
+
+    /// The system lets an app finish within a few seconds.
+    private func leave() {
+        session.saveNotes()
+        let ending = Ending()
+        ending.task = UIApplication.shared.beginBackgroundTask { ending.finish() }
+        Task {
+            await session.leave()
+            ending.finish()
+        }
+    }
+
+    private final class Ending {
+        var task = UIBackgroundTaskIdentifier.invalid
+
+        func finish() {
+            guard task != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(task)
+            task = .invalid
         }
     }
 }
@@ -69,9 +107,31 @@ import SwiftUI
         }
     }
 
+    func go(to destination: MobileSession.Destination) {
+        switch destination {
+        case .article(let key): (tab, today) = (.today, key)
+        case .review(let id): (tab, review) = (.review, .session(id))
+        case .tasks: tab = .mine
+        }
+    }
+
     func reset() {
         (tab, today, shelf, search, searching) = (.today, nil, nil, "", false)
         (base, review) = (nil, nil)
+    }
+
+    /// Leaves an article that is gone. False when the open tab shows it on top of something else.
+    func close(_ key: ShelfItem.Key) -> Bool {
+        let shows = switch tab {
+        case .today: today == key
+        case .shelf: shelf == key
+        case .review: review == .report(key)
+        case .mine: false
+        }
+        if today == key { today = nil }
+        if shelf == key { shelf = nil }
+        if review == .report(key) { review = nil }
+        return shows
     }
 
     /// Searches everything, wherever the person was.

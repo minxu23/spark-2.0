@@ -64,10 +64,11 @@ def view(row, private=()):
             if key not in private and (key not in ("url", "hidden", "pictures") or row[key])}
 
 
-def own_document(c, me, key):
+def own_document(c, me, key, now):
+    from . import reports
     row = c.execute("SELECT * FROM docs WHERE id=? AND owner=? AND id NOT IN (SELECT doc FROM trash)",
                     (key, me)).fetchone()
-    require(row, 404, "not_found")
+    require(row and not reports.closed(c, key, me, False, now), 404, "not_found")
     return row
 
 
@@ -81,7 +82,7 @@ def prepare(c, user, data, now):
         url = "https://www.youtube.com/watch?v=" + video if video else origin(material["body"][:4096].split("\n\n")[0])
         return dict(title=" ".join(material["title"].split())[:256], quote=quote, url=url, listed=bool(item))
     require(set(data) == {"id"} or set(data) == {"id", "placed"} and data["placed"] is True)
-    row = own_document(c, user["id"], string(data, "id"))
+    row = own_document(c, user["id"], string(data, "id"), now)
     pictures = public_pictures.available(c, row["id"])
     if "placed" in data:
         # Number 1 in the text is the first picture in the list. Pictures without a place come last.
@@ -100,7 +101,7 @@ def picture(c, user, data, now):
     me = user["id"]
     if "document" in data:
         require(set(data) == {"document", "rev", "name"})
-        row = own_document(c, me, string(data, "document"))
+        row = own_document(c, me, string(data, "document"), now)
         check_revision(row, data)
         return public_pictures.encoded(*public_pictures.load(c, row["id"], string(data, "name", 180)))
     require(set(data) == {"id", "position"} and type(data["position"]) is int and 0 <= data["position"] < 100)
@@ -139,7 +140,7 @@ def publish(c, user, data, now):
         # The confirmed preview came from this version of the author's own document.
         source = data["source"]
         require(type(source) is dict and set(source) == {"id", "rev"})
-        row = own_document(c, me, string(source, "id"))
+        row = own_document(c, me, string(source, "id"), now)
         check_revision(row, source)
         pictures = [public_pictures.load(c, row["id"], name) for name in names]
     if "anchor" in data:

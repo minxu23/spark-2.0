@@ -36,17 +36,18 @@ _ROWS = f"""
  LEFT JOIN material_labels l ON l.kind=x.kind AND l.id=x.id
  LEFT JOIN personal_state p ON p.member=:me AND p.kind=x.kind AND p.resource=x.id
 """
-# Notes belong to one version of the text. The unary plus keeps SQLite from hashing texts without any notes.
+# Paragraph notes belong to one version of the text, exact marks to all of them. The unary plus keeps SQLite from hashing texts without any notes.
 _NOTES = """COALESCE((SELECT json_array_length(r.state,'$.marks') FROM reading_state r
  WHERE r.member=:me AND r.kind=x.kind AND r.resource=x.id AND +r.content=CASE x.kind
   WHEN 'doc' THEN (SELECT content_hash(body,'') FROM docs WHERE id=x.id)
-  ELSE (SELECT content_hash(transcript,summary) FROM jobs WHERE id=x.id) END),0)"""
+  ELSE (SELECT content_hash(transcript,summary) FROM jobs WHERE id=x.id) END),0)
+ +(SELECT count(*) FROM exact_marks e WHERE e.member=:me AND e.kind=x.kind AND e.resource=x.id)"""
 _LIST = {
     "": "1",
     "starred": "starred",
     "later": "later",
     "unread": "NOT read",
-    "notes": _NOTES + ">0",
+    "notes": f"({_NOTES})>0",
 }
 
 
@@ -205,7 +206,7 @@ def _prepare(db, args, query=""):
 def _facets(db, data, args):
     require(not data)
     _prepare(db, args)
-    rows = db.execute(f"""SELECT category,source,read,starred,later,owner=:me mine,{_NOTES}>0 notes
+    rows = db.execute(f"""SELECT category,source,read,starred,later,owner=:me mine,({_NOTES})>0 notes
                           FROM ({_ROWS}) x""", args).fetchall()
 
     def count(name):

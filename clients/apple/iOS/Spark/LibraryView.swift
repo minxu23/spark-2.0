@@ -110,6 +110,7 @@ private struct ListReading: ViewModifier {
         }
         // What only this phone put on a list, such as a star.
         .task(id: Kept(list: list.map(ObjectIdentifier.init), stamp: connection.store.stamp)) {
+            if connection.isLocal, connection.facets.value != nil { await connection.facets.load() }
             guard let list, [.starred, .later, .notes].contains(list.base.list),
                   (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
             await connection.loadLocal(list.base.list)
@@ -129,7 +130,8 @@ struct ReadingColumn: View {
 
     @ViewBuilder private var article: some View {
         if let selection, let page = connection.page(selection) {
-            ReaderView(page: page)
+            // An article opens others on top of itself. Without a stack of its own the column would ignore that.
+            NavigationStack { ReaderView(page: page) }
                 .id(selection)
                 .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
         } else {
@@ -150,6 +152,7 @@ struct ShelfListing: View {
     let marks: Bool
     @Binding var selection: ShelfItem.Key?
     @Environment(Place.self) private var place
+    @Environment(MobileSession.self) private var session
     /// The layout in which the search has already left.
     @State private var settled: Bool?
     @State private var adding = false
@@ -182,7 +185,8 @@ struct ShelfListing: View {
 
     private var rows: some View {
         List(selection: $selection) {
-            if list.onlyToday { ExpiryNote() }
+            if list.onlyToday { ExpiryNote(); SyncQuestion(connection: connection) }
+            if list.onlyToday, connection.isLocal, let subscriptions = session.subscriptions { FeedStatus(subscriptions: subscriptions).plainRow() }
             if list.onlyToday, connection.hasFilters {
                 header.plainRow()
                 TodaySections(connection: connection, marks: marks, selection: selection)
@@ -212,13 +216,26 @@ struct ShelfListing: View {
             } header: {
                 if list.onlyToday, connection.hasFilters { SectionTitle("最新更新") } else { header }
             }
+            if list.problem != nil, !connection.offline.entries.isEmpty {
+                Section {
+                    ForEach(connection.offline.entries, id: \.key) { entry in
+                        let chosen = marks && selection == entry.key
+                        Text(verbatim: entry.title).font(.rowTitle).fontWeight(chosen ? .bold : nil).foregroundStyle(Color.tone(.ink))
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .accessibilityAddTraits(.isButton)
+                            .itemRow(entry.key, selected: chosen)
+                    }
+                } header: {
+                    SectionTitle("离线可读")
+                }
+            }
             if !local.isEmpty {
                 Section {
                     ForEach(local, id: \.key) { item in
                         ItemRow(item: item, style: .shelf, selected: chosen(item)).itemRow(item.key, selected: chosen(item))
                     }
                 } header: {
-                    SectionTitle("只在这台设备上")
+                    SectionTitle(connection.sync.isOn ? "刚在这台设备上加入" : "只在这台设备上")
                 }
             }
         }
@@ -239,7 +256,12 @@ struct ShelfListing: View {
             guard marks, selection != nil, (try? await Task.sleep(for: .milliseconds(1300))) != nil else { return }
             leaveSearch()
         }
-        .refreshable { if list.onlyToday { await connection.refreshToday() } else { await refresh() } }
+        .refreshable {
+            guard list.onlyToday else { return await refresh() }
+            await connection.refreshToday()
+            // Goes on by itself when the person leaves the page.
+            if connection.isLocal, let subscriptions = session.subscriptions { Task { await subscriptions.check() } }
+        }
     }
 
     /// The rows of the service with the choices made on this phone.
@@ -261,7 +283,7 @@ struct ShelfListing: View {
 
     private var header: some View {
         HStack {
-            Text(connection.service.title)
+            PlaceMenu(connection: connection)
             Spacer()
             if list.onlyToday {
                 Text(Date(), format: .dateTime.month().day().weekday(.wide))
@@ -283,10 +305,10 @@ struct ShelfListing: View {
         } else if list.query.isEmpty, list.filter != ShelfFilter() {
             Note(text: "这里还没有资料。", action: list.filter == list.base ? nil : ("取消筛选", { Task { await list.choose(list.base) } }))
         } else if list.query.isEmpty {
-            Note(text: "这个空间里还没有资料。在电脑上收录或整理后，会显示在这里。")
+            Note(text: connection.isLocal ? "还没有资料。在「今天」点＋，或在其他 App 里点「分享」，选「收录到 Spark」。" : "这个空间里还没有资料。在电脑上收录或整理后，会显示在这里。")
         } else {
             Note(text: "没有找到「\(list.query)」。" + (list.filter == ShelfFilter()
-                ? "搜索范围是你在 \(connection.service.title) 上有权限阅读的标题和正文。" : "现在只搜索筛选出的资料。"))
+                ? "搜索范围是" + (connection.isLocal ? "这台设备上的标题和正文。" : "你在 \(connection.title) 上有权限阅读的标题和正文。") : "现在只搜索筛选出的资料。"))
         }
     }
 
@@ -302,6 +324,32 @@ struct ShelfListing: View {
             await list.loadMore()
         } else {
             await list.reload(query: list.onlyToday ? nil : place.search.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+}
+
+/// Names the place that is shown and leads to the other one.
+struct PlaceMenu: View {
+    let connection: Connection
+    @Environment(MobileSession.self) private var session
+
+    var body: some View {
+        if session.hasLibrary, connection.isLocal ? session.connection != nil : true {
+            Menu {
+                Picker("位置", selection: Binding(get: { connection.isLocal }, set: { $0 ? session.showLibrary() : session.showService() })) {
+                    Text("本机资料库").tag(true)
+                    if let service = session.connection { Text(service.title).tag(false) }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(connection.title)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2).accessibilityHidden(true)
+                }
+                .frame(minHeight: 44).contentShape(.rect)
+            }
+            .accessibilityLabel("现在是\(connection.title)，更换位置")
+        } else {
+            Text(connection.title)
         }
     }
 }
