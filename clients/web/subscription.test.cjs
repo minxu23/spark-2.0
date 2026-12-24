@@ -3716,7 +3716,22 @@ test("对象对照：优先取各方都有的最近一期，截止日不同时�
   const app = await pairedPage([margin("m1", "s1"), margin("m2", "s2"), reading("o1", "m1", 2, "40"), reading("o2", "m1", 3, "42"), reading("o3", "m2", 1, "36"),
     reading("o4", "m2", 2, "38", { period: { type: "quarter", year: 2026, n: 2, end: "2026-08-31" } })]);
   await app.click("inv-tab", "metrics");
-  assert.match(content(app), /毛利率截止日不同，不能直接比较 ?40%2026 年第 2 季度 · 截至 2026-06-30 · 已有更新的 2026 年第 3 季度 ?38%2026 年第 2 季度 · 截至 2026-08-31/);
+  assert.match(content(app), /毛利率截止日不同，不能直接比较 ?40%2026 年第 2 季度 · 截至 2026-06-30 · 更新的一期：2026 年第 3 季度 ?38%2026 年第 2 季度 · 截至 2026-08-31/);
+});
+
+test("对象对照：按对象找共同的一期，未披露不盖住能比的数值，同名同口径的指标会提示", async () => {
+  const year = { period: { type: "year", year: 2025, n: 1, end: "2025-12-31" } };
+  const strong = noted("outlook", "u1", { title: "较早", subject: "s1", strength: "认证最全", upside: "甲", downside: "乙" }), later = { ...noted("outlook", "u2", { title: "较新", subject: "s1", upside: "丙", downside: "丁" }), seq: 9 };
+  const app = await pairedPage([margin("m1", "s1"), margin("m2", "s1", { span: "cumulative" }), margin("m3", "s2"), strong, later,
+    reading("o1", "m1", 1, "40"), reading("o2", "m1", 2, "41"), reading("o3", "m2", 1, "39", year), reading("o4", "m3", 1, "36"), reading("o5", "m3", 3, undefined, { missing: "undisclosed" })]);
+  await app.click("inv-tab", "metrics");
+  assert.match(content(app), /40%2026 年第 1 季度 · 单期 · 更新的一期：2026 年第 2 季度/);
+  assert.match(content(app), /36%2026 年第 1 季度 · 单期 · 更新的一期：2026 年第 3 季度未披露/);
+  assert.match(content(app), /认证最全 ?取自最近写了这一项的一份「较早」，共 2 份/);
+  assert.doesNotMatch(content(app), /请核对/);
+  const twins = await pairedPage([margin("m1", "s1"), margin("m2", "s1"), margin("m3", "s2"), reading("o1", "m1", 1, "40"), reading("o2", "m2", 1, "44"), reading("o3", "m3", 1, "36")]);
+  await twins.click("inv-tab", "metrics");
+  assert.match(content(twins), /两个同名同口径的指标，数值不同，请核对/);
 });
 
 test("对象对照：看不到的数值不显示", async () => {
@@ -3756,8 +3771,8 @@ test("管理对象：改名保留编号，旧对象补上编号，清空名称�
 test("成败设想：两面都能写，决策材料显示提交时的版本", async () => {
   const claim = noted("thesis", "t1", { statement: "需求持续", status: "pending", owner: "m1" });
   const later = { ...claim, rev: 2, seq: 40, data: { ...claim.data, statement: "需求翻倍" } };
-  const outlook = noted("outlook", "u1", { title: "独立发展", upside: "占三成份额", downside: "投入全部损失", premises: ["t1"] });
-  const memo = { ...noted("memo", "b1", { title: "第一版", request: "批准投入", snapshot: { records: [["outlook", "u1", 1], ["thesis", "t1", 1]], materials: [] } }), seq: 30 };
+  const outlook = noted("outlook", "u1", { title: "独立发展", upside: "占三成份额", downside: "投入全部损失", premises: ["t1"], subject: "s1" });
+  const memo = { ...noted("memo", "b1", { title: "第一版", request: "批准投入", snapshot: { records: [["outlook", "u1", 1], ["thesis", "t1", 1]], materials: [], subjects: [["s1", "甲厂"]] } }), seq: 30 };
   const parts = { options: [], outlooks: [["outlook", "u1", 1]], valuations: [], assumptions: [], prerequisites: [], gaps: [], dissent: [], replies: [], waiting: [], changes: null };
   const app = await pairedPage([claim, outlook, memo, later], { memos: { b1: parts }, project: { kind: "enterprise" } });
   await app.click("inv-tab", "judgement");
@@ -3770,7 +3785,7 @@ test("成败设想：两面都能写，决策材料显示提交时的版本", as
   assert.deepEqual(sentChange(app).data, { title: "并入", subject: "s2", upside: "五年翻倍", premises: ["t1"], downside: "损失一半" });
   await app.click("inv-tab", "review");
   await app.click("inv-memo", "b1");
-  assert.match(app.$("dialog").textContent, /成败设想独立发展\n做成了会怎样：占三成份额\n要同时成立：「需求持续」（待验证）\n最坏会怎样：投入全部损失/);
+  assert.match(app.$("dialog").textContent, /成败设想独立发展（甲厂）\n做成了会怎样：占三成份额\n要同时成立：「需求持续」（待验证）\n最坏会怎样：投入全部损失/);
   await app.click("inv-tab", "judgement");
   await app.click("inv-history", "outlook:u1");
   assert.doesNotMatch(app.$("dialog").textContent, /undefined|object Object|\bt1\b/);

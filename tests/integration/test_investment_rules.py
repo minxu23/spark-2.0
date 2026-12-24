@@ -16,7 +16,7 @@ def load(name):
 
 
 def project(kind="security", external=False, secrets=(), named=()):
-    return rules.Project(kind, "m1", zone="Asia/Shanghai", seq=1, external=external, secrets=secrets, named=named)
+    return rules.Project(kind, "m1", zone="Asia/Shanghai", seq=1, external=external, secrets=secrets, named={key: key for key in named})
 
 
 def write(target, changes, now, texts=None, author="m1"):

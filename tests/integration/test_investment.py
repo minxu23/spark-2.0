@@ -463,7 +463,12 @@ class Projects(Base):
         self.write(self.lead, project, ("metric", "gm", 0, dict(METRIC, subject="s1")))
         self.assertEqual(self.reject("invalid_request", self.lead, "write", id=project, request=self.request(), changes=[
             dict(type="metric", id="x", base=0, data=dict(METRIC, subject="s3"))]).field, "subject")
+        diary = lambda key: self.write(self.lead, project, ("decision", key, 0, dict(kind="diary", action="track", reason="先看")))
+        frozen = lambda key: next(item for item in self.lead("investment_get", id=project)["records"] if item["id"] == key)["data"]["snapshot"]["subjects"]
+        diary("d1")
         save(dict(alpha, name="甲集团"), beta)
+        diary("d2")
+        self.assertEqual((frozen("d1"), frozen("d2")), ([["s1", "甲"], ["s2", "乙"]], [["s1", "甲集团"], ["s2", "乙"]]))
         for kept in ([beta], [dict(name="甲集团"), beta]):
             refused = self.reject("subject_in_use", self.lead, "project_save", id=project, rev=seq(), request=self.request(), data=data(*kept))
             self.assertEqual(refused.records, ["metric:gm"])

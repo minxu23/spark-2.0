@@ -486,9 +486,9 @@ globalThis.createInvestmentAnalysis = page => {
   const subjectName = id => subjects().find(item => item.id === id)?.name ?? "已移除的对象";
 
   /** One outlook as lines of plain text. A memo passes in the versions of the records it was submitted with. */
-  function outlookLines({ data }, find = (type, id) => page.record(type, id)) {
+  function outlookLines({ data }, find = (type, id) => page.record(type, id), named = []) {
     const name = (type, id) => { const found = find(type, id); return found ? found.data.name ?? `「${found.data.statement}」（${word("status", found.data.status)}）` : "已删除的记录"; };
-    return [data.title + (data.subject ? `（${subjectName(data.subject)}）` : ""), data.strength && "最突出的强项：" + data.strength, "做成了会怎样：" + data.upside,
+    return [data.title + (data.subject ? `（${named.find(([id]) => id === data.subject)?.[1] ?? subjectName(data.subject)}）` : ""), data.strength && "最突出的强项：" + data.strength, "做成了会怎样：" + data.upside,
       data.premises?.length && "要同时成立：" + data.premises.map(id => name("thesis", id)).join("、"), "最坏会怎样：" + data.downside,
       data.calculation && "依据的测算：" + name("calculation", data.calculation), data.option && "对应方案：" + name("option", data.option), data.note && "备注：" + data.note].filter(Boolean);
   }
@@ -523,7 +523,7 @@ globalThis.createInvestmentAnalysis = page => {
     return found.sort((a, b) => b.data.period.end.localeCompare(a.data.period.end) || b.seq - a.seq);
   }
 
-  /** Metrics of the same name in one row, in the latest period that all of them have, or else each in its own latest.
+  /** Metrics of the same name in one row, in the latest period for which every subject has a figure, or else each in its own latest.
    *  Tells what differs between their figures and never ranks them. */
   function comparison(people = subjects()) {
     const rows = new Map();
@@ -535,15 +535,21 @@ globalThis.createInvestmentAnalysis = page => {
     }
     const named = ({ data }) => page.periodName(data.period);
     return [...rows.values()].map(row => {
-      const filled = row.cells.filter(cell => cell.found.length), shared = filled[0]?.found.find(item => filled.every(cell => cell.found.some(other => named(other) === named(item))));
+      const filled = row.cells.filter(cell => cell.found.length), owners = new Map(), told = item => item.data.value !== undefined && !page.locked(item);
+      for (const cell of filled) owners.set(cell.metric.data.subject, [...owners.get(cell.metric.data.subject) ?? [], ...cell.found.filter(told)]);
+      const all = [...owners.values()].filter(items => items.length);
+      const shared = all.flat().sort((a, b) => b.data.period.end.localeCompare(a.data.period.end)).find(item => all.every(items => items.some(other => named(other) === named(item))));
       for (const cell of filled) {
-        cell.observation = shared ? cell.found.find(item => named(item) === named(shared)) : cell.found[0];
+        cell.observation = (shared && cell.found.find(item => told(item) && named(item) === named(shared))) ?? cell.found.find(told) ?? cell.found[0];
         Object.assign(cell.traits, { period: named(cell.observation), end: cell.observation.data.period.end });
-        if (cell.found[0] !== cell.observation) cell.newer = named(cell.found[0]);
+        const [last] = cell.found;
+        if (last !== cell.observation) cell.newer = named(last) + (last.data.missing && !page.locked(last) ? word("missing", last.data.missing) : "");
       }
       const known = row.cells.filter(cell => cell.observation);
       const differ = Object.keys(traits).filter(name => new Set(known.map(cell => cell.traits[name])).size > 1);
-      return { ...row, differ: differ.includes("period") ? differ.filter(name => name !== "end") : differ };
+      return { ...row, differ: differ.includes("period") ? differ.filter(name => name !== "end") : differ,
+        twins: known.some((cell, index) => known.slice(index + 1).some(other => other.metric.data.subject === cell.metric.data.subject && Object.keys(traits).every(name => other.traits[name] === cell.traits[name])
+          && other.observation.data.value !== cell.observation.data.value)) };
     });
   }
 
@@ -555,19 +561,19 @@ globalThis.createInvestmentAnalysis = page => {
     if (people.length < 2) return head + nothing(all.length < 2 ? "有两个以上的研究对象时，可以在这里并排比较。" + (lead ? "" : "对象由负责人添加。") : lead ? "请打开「管理对象」保存一次，就可以开始对照。" : "请负责人打开「管理对象」保存一次，就可以开始对照。");
     const outlooks = page.current("outlook"), own = id => outlooks.filter(item => item.data.subject === id).sort((a, b) => b.seq - a.seq);
     const words = (title, name) => outlooks.some(item => item.data[name] && people.some(({ id }) => id === item.data.subject)) ? `<tr><th scope="row">${title}</th>${people.map(({ id }) => {
-      const found = own(id), more = found.length > 1 ? `<br><small>取自最近改动的一份，共 ${found.length} 份</small>` : "";
-      return `<td class="inv-note">${found[0]?.data[name] ? esc(found[0].data[name]) + more : '<span class="muted">没有写</span>'}</td>`;
+      const found = own(id), chosen = found.find(item => item.data[name]), more = found.length > 1 ? `<br><small>取自最近写了这一项的一份「${esc(chosen?.data.title)}」，共 ${found.length} 份</small>` : "";
+      return `<td class="inv-note">${chosen ? esc(chosen.data[name]) + more : '<span class="muted">没有写</span>'}</td>`;
     }).join("")}</tr>` : "";
     const cell = ({ observation, newer, traits: own }, differ) => {
       if (!observation) return '<span class="muted">没有已确认的数值</span>';
       const value = page.locked(observation) ? `<span class="muted">${page.withheld}</span>` : esc(page.figure(observation));
-      return `${value}<br><small>${esc([own.period, ...["end", "scope", "span", "currency"].filter(name => differ.includes(name)).map(name => name === "end" ? "截至 " + own.end : own[name] || "未写币种"), newer && "已有更新的 " + newer].filter(Boolean).join(" · "))}</small>`;
+      return `${value}<br><small>${esc([own.period, ...["end", "scope", "span", "currency"].filter(name => differ.includes(name)).map(name => name === "end" ? "截至 " + own.end : own[name] || "未写币种"), newer && "更新的一期：" + newer].filter(Boolean).join(" · "))}</small>`;
     };
     const rows = comparison(people);
     return `${head}<div class="inv-scroll"><table><thead><tr><th>对比项</th>${people.map(item => `<th>${esc(item.name)}</th>`).join("")}</tr></thead><tbody>
       ${people.some(item => item.standing) ? `<tr><th scope="row">进展</th>${people.map(item => `<td>${esc(word("standing", item.standing) || "—")}</td>`).join("")}</tr>` : ""}
       ${words("最突出的强项", "strength")}${words("做成了会怎样", "upside")}${words("最坏会怎样", "downside")}
-      ${rows.map(row => `<tr><th scope="row">${esc(row.name)}${row.differ.length ? `<br><small class="inv-alert">${esc(row.differ.map(name => traits[name]).join("、"))}不同，不能直接比较</small>` : ""}</th>${people.map(({ id }) =>
+      ${rows.map(row => `<tr><th scope="row">${esc(row.name)}${row.differ.length ? `<br><small class="inv-alert">${esc(row.differ.map(name => traits[name]).join("、"))}不同，不能直接比较</small>` : ""}${row.twins ? '<br><small class="inv-alert">同一对象有两个同名同口径的指标，数值不同，请核对</small>' : ""}</th>${people.map(({ id }) =>
         `<td class="inv-number">${row.cells.filter(item => item.metric.data.subject === id).map(item => cell(item, row.differ)).join("<br>") || '<span class="muted">—</span>'}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
       ${nothing(rows.length ? "只列已确认的实际数值，优先取各方都有的最近一期，不排名。名称相同的指标排在一行。" : "还没有属于这些对象的指标。新增指标时选择对象，或把已有的指标指定给对象。")}`;
   }

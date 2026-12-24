@@ -249,7 +249,7 @@ globalThis.createInvestmentReviews = page => {
     add("方案对比", kept("options").map(item => (item.id === data.option ? "【建议】" : "") + item.data.name + (item.data.baseline && item.data.name !== "维持现状或暂缓" ? "（维持现状或暂缓）" : "")
       + page.forms.option.filter(([name]) => !["name", "baseline"].includes(name) && item.data[name]).map(([name, text]) => `\n${text}：${item.data[name]}`).join("")), "尚未记录");
     add("战略依据", [data.strategy], "尚未填写");
-    add("成败设想", kept("outlooks").map(item => page.outlookLines(item, frozen).join("\n")), parts?.outlooks ? "尚未填写" : "");
+    add("成败设想", kept("outlooks").map(item => page.outlookLines(item, frozen, data.snapshot?.subjects).join("\n")), parts?.outlooks ? "尚未填写" : "");
     add("关键假设", kept("assumptions").map(item => `「${word("status", item.data.status)}」${item.data.statement}`), "尚未记录");
     add("财务结果", kept("valuations").map(item => page.figures(item)), "没有测算");
     add("最坏情景", [data.worst], parts?.outlooks?.length ? "见上面的「成败设想」" : "尚未填写");
