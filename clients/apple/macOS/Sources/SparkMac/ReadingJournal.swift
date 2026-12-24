@@ -364,16 +364,14 @@ extension ReadingJournal {
         let values = defaults.dictionaryRepresentation()
         guard !values.keys.contains(where: { $0 == key || $0.hasPrefix(key + ".") }) else { return }
         if let bytes = try? files.read(legacy) { files.write(bytes, key) }
-        for (name, value) in values where (name == legacy || name.hasPrefix(legacy + ".")) && !BindingFiles.isPointer(name) {
+        for (name, value) in values where (name == legacy || name.hasPrefix(legacy + ".")) && name != legacy + ".bindings" {
             defaults.set(value, forKey: key + String(name.dropFirst(legacy.count)))
         }
     }
 
     static func exportState(_ location:LibraryLocation,defaults:UserDefaults = .standard)throws ->Data {
         let key=ReadingJournal(location,defaults:nil).key
-        let values=defaults.dictionaryRepresentation().filter {
-            ($0.key==key || $0.key.hasPrefix(key+".")) && !BindingFiles.isPointer($0.key)
-        }
+        let values=defaults.dictionaryRepresentation().filter { $0.key==key || $0.key.hasPrefix(key+".") }
         var data=Dictionary(uniqueKeysWithValues:values.map { (String($0.key.dropFirst(key.count)),$0.value) })
         data[".bindings"]=try BindingFiles(defaults).read(key)
         return try PropertyListSerialization.data(fromPropertyList:data,format:.binary,options:0)
@@ -453,7 +451,7 @@ extension ReadingJournal {
 }
 
 fileprivate struct DocumentBinding: Codable, Equatable {
-    let id: String
+    var id: String
     let digest: String
     let title: String
     var inode: UInt64?
@@ -502,6 +500,48 @@ fileprivate struct DocumentBinding: Codable, Equatable {
         }
     }
 
+    static func merging(_ file: Data, _ newer: Data) -> Data? {
+        let decoder = JSONDecoder()
+        guard let file = try? decoder.decode([String: Self].self, from: file) else { return nil }
+        guard let newer = try? decoder.decode([String: Self].self, from: newer) else { return try? JSONEncoder().encode(file) }
+        return try? JSONEncoder().encode(merged(file, newer))
+    }
+
+    /// An older Spark knows nothing of the file and has started again: it knows the present contents, the file knows
+    /// which document each one was before it was renamed.
+    private static func merged(_ file: [String: Self], _ newer: [String: Self]) -> [String: Self] {
+        var result = file
+        let present = newer.filter { $0.value.active != false }
+        func source(_ path: String, _ entry: Self) -> String? {
+            if let prior = file[path], prior.active != false || prior.id == entry.id { return path }
+            // Renamed since. Only one that has left its place comes into question.
+            let left = file.filter { $0.value.active != false && present[$0.key] == nil }
+            for isSame in [{ entry.id != "local:" + path && $0.id == entry.id }, { entry.sparkID != nil && $0.sparkID == entry.sparkID },
+                           { entry.inode != nil && $0.inode == entry.inode && $0.title == entry.title }, { $0.digest == entry.digest }] as [(Self) -> Bool] {
+                let hits = left.filter { isSame($0.value) }
+                if hits.count == 1 { return hits.first?.key }
+            }
+            return nil
+        }
+        var taken = Set<String>()
+        for path in present.keys.sorted() {
+            guard var entry = present[path] else { continue }
+            if let place = source(path, entry), let prior = file[place], taken.insert(prior.id).inserted {
+                entry.id = prior.id
+                entry.initialDigest = prior.initialDigest ?? prior.digest
+                entry.articleParts = prior.articleParts ?? entry.articleParts
+                if prior.hasOwnedMultipleDrafts { entry.wasGrouped = true }
+                if place != path { result[place] = nil }
+            } else if taken.contains(entry.id) || file.values.contains(where: { $0.id == entry.id }) {
+                entry.id = "local:" + path + "#" + UUID().uuidString
+            }
+            taken.insert(entry.id)
+            if let away = result[path], away.id != entry.id, away.active == false { result["\0" + away.id] = away }
+            result[path] = entry
+        }
+        return result
+    }
+
     var hasOwnedMultipleDrafts: Bool { wasGrouped == true || (articleParts?.count ?? 0) > 1 }
 }
 
@@ -512,10 +552,10 @@ extension LocalLibrary {
         guard let defaults else { return copy }
         let key = ReadingJournal(location, defaults: nil).key
         let files = BindingFiles(defaults)
-        files.moveOut()
+        files.moveOut(merging: DocumentBinding.merging)
         ReadingJournal.migrateLegacyState(self, to: key, defaults: defaults)
-        var stored: Data?, isReadable = true
-        do { stored = try files.read(key) } catch { isReadable = false }
+        var stored: Data?, isReadable = true, isAway = false
+        do { stored = try files.read(key) } catch { isAway = !BindingFiles.isMissing(error) }
         let decoded = stored.flatMap { try? JSONDecoder().decode([String:DocumentBinding].self, from: $0) }
         if stored != nil, decoded == nil { isReadable = false }
         let old = decoded ?? [:]
@@ -641,7 +681,8 @@ extension LocalLibrary {
             let slot = updated[path] == nil ? path : "\0" + prior.id
             updated[slot] = archived
         }
-        if updated != old || decoded == nil, let data = try? JSONEncoder().encode(updated) { files.write(data, key, replacing: isReadable) }
+        // A file that cannot be read now may be readable at the next scan. Writing would cut it off for good.
+        if !isAway, updated != old || decoded == nil, let data = try? JSONEncoder().encode(updated) { files.write(data, key, replacing: isReadable) }
         return copy
     }
 }
