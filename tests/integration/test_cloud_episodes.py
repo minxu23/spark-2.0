@@ -218,6 +218,19 @@ class Tasks(Server):
         with self.space.transaction() as c:
             self.assertEqual(c.execute("SELECT count(*) FROM job_steps").fetchone()[0], 0)
 
+    def test_a_retry_that_names_no_model_pays_for_none(self):
+        self.choose(self.alice)
+        key = self.submit(self.alice)
+        with self.space.transaction() as c:
+            c.execute("UPDATE jobs SET state='failed' WHERE id=?", (key,))
+        self.call(self.alice, "retry", id=key)
+        with self.space.transaction() as c:
+            self.assertIsNone(tasks.agreed(self.space, c, self.call_member(c), key))
+            c.execute("UPDATE jobs SET state='failed' WHERE id=?", (key,))
+        self.call(self.alice, "retry", id=key, model="some/model")
+        with self.space.transaction() as c:
+            self.assertEqual(tasks.agreed(self.space, c, self.call_member(c), key)["model"], "some/model")
+
     def test_a_worker_cannot_change_the_manuscript(self):
         self.choose(self.alice)
         for number, text in enumerate(("Something else.", WORDS + "\n\nadded", "> 只有译文")):
