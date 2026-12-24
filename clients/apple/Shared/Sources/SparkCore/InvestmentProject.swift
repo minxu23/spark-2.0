@@ -49,10 +49,12 @@ public struct InvestmentMaterial: Codable, Equatable, Identifiable, Sendable {
     public var viewers: [String]?
     /// Passages kept when the material was withdrawn, by the evidence that quotes them.
     public var excerpts: [String: String]?
+    /// One of `InvestmentSorting.categories`. Nil for materials nobody has sorted yet.
+    public var category: String?
 
     public init(id: String, owner: String, kind: String, resource: String, sourceRev: Int = 0, digest: String,
                 title: String, origin: String = "", published: String = "", added: Int, model: Processing,
-                export: Bool = false, withdrawn: Int = 0, seq: Int, file: String? = nil) {
+                export: Bool = false, withdrawn: Int = 0, seq: Int, file: String? = nil, category: String? = nil) {
         self.id = id
         self.owner = owner
         self.kind = kind
@@ -68,6 +70,7 @@ public struct InvestmentMaterial: Codable, Equatable, Identifiable, Sendable {
         self.withdrawn = withdrawn
         self.seq = seq
         self.file = file
+        self.category = category
     }
 
     public var available: Bool { withdrawn == 0 }

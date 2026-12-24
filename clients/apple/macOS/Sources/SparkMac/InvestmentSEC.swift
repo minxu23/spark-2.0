@@ -284,7 +284,7 @@ struct InvestmentImportSheet: View {
         ForEach(Array(zip(found, merges)), id: \.0.id) { item, merge in
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Text(item.concept.name).fontWeight(.semibold)
+                    Text(item.concept.name).fontWeight(.semibold).fixedSize()
                     if let series = item.series {
                         Text(series.unit).foregroundStyle(Theme.muted)
                         // Companies use several tags for one thing, and which one fits is for the person to see.
@@ -293,19 +293,19 @@ struct InvestmentImportSheet: View {
                                 Button(Self.short(tag) + (tag == series.tag ? "（正在使用）" : "")) { change(item, tag, entry) }.disabled(tag == series.tag)
                             }
                         }.fixedSize().disabled(work != nil).help(series.tag)
-                        Spacer()
-                        let own = entry.project.current("metric").filter {
-                            $0.id != InvestmentFilings.metricID(series) && InvestmentFilings.fits(series, item.concept, $0)
-                        }
-                        if !own.isEmpty {
-                            Picker("放入", selection: Binding(get: { target(item, entry) }, set: { targets[item.id] = $0 })) {
-                                Text("单独的指标").tag("")
-                                ForEach(own) { Text($0.text("name")).tag($0.id) }
-                            }.secondaryPicker().fixedSize()
-                        }
+                        Spacer(minLength: 0)
                     }
                 }
                 if let series = item.series {
+                    let own = entry.project.current("metric").filter {
+                        $0.id != InvestmentFilings.metricID(series) && InvestmentFilings.fits(series, item.concept, $0)
+                    }
+                    if !own.isEmpty {
+                        Picker("放入", selection: Binding(get: { target(item, entry) }, set: { targets[item.id] = $0 })) {
+                            Text("单独的指标").tag("")
+                            ForEach(own) { Text($0.text("name")).tag($0.id) }
+                        }.secondaryPicker().fixedSize()
+                    }
                     ForEach(series.figures.prefix(periods), id: \.accessionAndEnd) { figure in
                         HStack(spacing: 12) {
                             Text(InvestmentLabel.period(figure.period)).frame(width: 130, alignment: .leading)
