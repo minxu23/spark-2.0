@@ -284,7 +284,8 @@ import SparkCore
     func refreshLists() async {
         // The results of a search do not change under the person, and a round over many articles would search again for each.
         // One that found nothing looks again, because what has just come may be what was looked for.
-        for list in [today, shelf, reports] + lists.values where list.loaded && (list.wanted.query.isEmpty || list.foundNothing) { await list.reload() }
+        for list in [today, shelf, reports] + lists.values { list.lookAgain() }
+        for list in [today, shelf, reports] + lists.values where list.loaded && list.wanted.query.isEmpty { await list.reload() }
         if facets.value != nil { await facets.load() }
         if brief.value != nil { await brief.load() }
         folded.load()

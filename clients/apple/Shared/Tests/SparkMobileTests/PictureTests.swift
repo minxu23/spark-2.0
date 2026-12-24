@@ -63,6 +63,12 @@ import UniformTypeIdentifiers
         #expect(await pictures.take("![](\(address))", beside: [], isNew: true).missing == 1)
     }
 
+    /// Two places that lay over each other ended the app, and again at every start.
+    @Test func aLinkThatLooksLikeTheNextPictureDoesNoHarm() {
+        let text = "[![](https://a.b/c.png)](x[![](https://a.b/d.png) end"
+        #expect(PagePictures.references(in: text).map(\.address) == ["https://a.b/c.png"] && PagePictures.apart(text) == text)
+    }
+
     @Test func onlyPicturesOfTheTextAreFound() {
         let text = """
         前 ![甲](<https://a.example/1.png>) 后

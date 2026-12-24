@@ -170,7 +170,7 @@ import SparkCore
         do {
             let found = try await source.find(url)
             let title = found.title.isEmpty ? url.host() ?? "" : found.title
-            if let known = feeds.first(where: { Self.isSame($0, url.absoluteString) || Self.isSame($0, found.address.absoluteString) }) {
+            if let known = feeds.first(where: { Self.isSame($0, url.absoluteString) || Self.isSame($0, found.address.absoluteString) || Self.isSame($0, found.final?.absoluteString ?? "") }) {
                 throw FeedSource.Failure("已经订阅了「\(known.title)」。")
             }
             return Offer(title: String(title.prefix(200)), kind: found.kind, recent: found.items.prefix(5).map(\.title), address: url.absoluteString, found: found)
@@ -327,7 +327,7 @@ import SparkCore
                 // What was there before the subscription is not new today.
                 let at = Date.now.addingTimeInterval(Double(-place))
                 let isOwn = [found.address.absoluteString, feed.address].contains { FeedSource.isSite(of: $0, item.link) }
-                if let new = try await library.take(item, of: feed, at: isFirst ? min(item.published ?? at, at) : at, isOwn: isOwn) {
+                if let new = try await library.take(item, of: feed, at: isFirst ? min(item.published ?? at, at) : at, isOwn: isOwn, others: Set(feeds.map(\.id)).subtracting([id])) {
                     count += 1
                     // What comes with a new subscription is old, and a whole list of them would cost a lot.
                     if !isFirst, item.isEpisode, item.published.map({ $0 > feed.latest ?? .distantPast }) ?? isAnchored { session?.episodes?.arrived(new, title: item.title) }
@@ -365,7 +365,7 @@ import SparkCore
 
     // MARK: Words
 
-    static func isOffline(_ error: any Error) -> Bool {
+    nonisolated static func isOffline(_ error: any Error) -> Bool {
         [.notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff].contains((error as? URLError)?.code)
     }
 

@@ -271,15 +271,17 @@ public actor LocalLibrary {
     }
 
     /// Takes in what a subscription brought. Nil when it is there already.
-    func take(_ item: FeedItem, of feed: Feed, at date: Date, isOwn: Bool = true) throws -> String? {
+    func take(_ item: FeedItem, of feed: Feed, at date: Date, isOwn: Bool = true, others: Set<UUID> = []) throws -> String? {
         try load()
         let id = "feed-" + FeedItem.stamp(feed.id.uuidString + "\n" + item.stamp), link = item.link.isEmpty ? nil : item.link
         // The person may have collected the page before, or had the same subscription.
         let published = item.published.map { Int($0.timeIntervalSince1970) }, title = String(item.title.prefix(300))
         guard entries[id] == nil, !entries.values.contains(where: {
-            // Another subscription may name the pages of this site, and must not keep the real article away.
-            if isOwn, $0.isGuest == true, $0.feed != feed.id { return false }
-            return item.hasOwnLink && link != nil && $0.link == link || !item.audio.isEmpty && $0.audio == item.audio
+            // Another subscription may name the pages and the episodes of this one, and must not keep the real ones away.
+            // What came from a source that was left is known, or it would come again with the next one.
+            let isOther = $0.feed.map(others.contains) ?? false
+            if isOther, isOwn, $0.isGuest == true { return false }
+            return item.hasOwnLink && link != nil && $0.link == link || !isOther && !item.audio.isEmpty && $0.audio == item.audio
                 // A show that moves gives its episodes new marks and new addresses.
                 || item.isEpisode && published != nil && $0.feed == feed.id && $0.published == published && $0.title == title
         })

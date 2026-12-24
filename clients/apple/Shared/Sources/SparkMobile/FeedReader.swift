@@ -45,6 +45,8 @@ final class FeedReader: NSObject, XMLParserDelegate {
     private var hasEntities = false
     /// What the addresses in all the texts may add to them.
     private var room = 8_000_000
+    /// The same for the addresses of the items themselves.
+    private var places = 8_000_000
 
     private init(source: URL) { self.source = source }
 
@@ -167,7 +169,7 @@ final class FeedReader: NSObject, XMLParserDelegate {
         // A feed does not say whether it holds the whole article.
         let isCut = item.text.suffix(80).contains(/(?:\[?(?:…|\.\.\.|&#8230;)\]?|(?i:read more|continue reading)\W*|阅读全文\W*|阅读更多\W*)(?:\]\(<[^>]*>\))?$/)
         // Addresses of pictures are long and say nothing.
-        func size(_ text: String) -> Int { text.replacing(/!\[[^\]]*\]\(<[^>]*>\)/, with: "").count }
+        func size(_ text: String) -> Int { text.replacing(/!\[[^\[\]\n]{0,2000}\]\(<[^<>\n]{0,2000}>\)/, with: "").count }
         item.isWhole = item.isEpisode || item.link.isEmpty || !isCut && (size(long) >= 800 || size(short) >= 2000)
         guard !item.title.isEmpty || !item.text.isEmpty, !(item.link + item.key + item.audio + item.title).isEmpty else { return }
         if item.title.isEmpty { item.title = String(LocalLibrary.excerpt(item.text).prefix(60)) }
@@ -179,7 +181,11 @@ final class FeedReader: NSObject, XMLParserDelegate {
 
     private func address(_ text: String) -> String? {
         URL(string: text, relativeTo: source)?.absoluteURL.absoluteString.split(separator: "#", maxSplits: 1).first.map(String.init)
-            .flatMap { ArticleBlock.webAddress($0) == nil || $0.utf8.count > FeedSource.longest ? nil : $0 }
+            .flatMap {
+                places -= $0.utf8.count
+                // Some lead through a counting site and are long. They stand once and not in every link.
+                return ArticleBlock.webAddress($0) == nil || $0.utf8.count > 4 * FeedSource.longest || places < 0 ? nil : $0
+            }
     }
 
     private static func line(_ text: String) -> String {

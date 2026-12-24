@@ -4,7 +4,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// Fetches the pictures that a page shows, so that the article keeps them without the network.
-/// They are asked for once, without cookies and without saying where they were seen.
+/// They are asked for without cookies. Only a site that refuses learns on which site they were seen.
 struct PagePictures: Sendable {
     /// The text names the stored pictures. One that is missing keeps its address there.
     struct Taken: Sendable {
@@ -54,8 +54,8 @@ struct PagePictures: Sendable {
         let original = text, plain = text.contains("![") ? text.replacing("\r\n", with: "\n") : text
         let text = isNew ? Self.apart(plain) : plain
         let references = Self.references(in: text).filter { isNew || $0.isAlone }
-        var addresses = [String]()
-        for reference in references where !addresses.contains(reference.address) { addresses.append(reference.address) }
+        var addresses = [String](), known = Set<String>()
+        for reference in references where known.insert(reference.address).inserted { addresses.append(reference.address) }
         let found = await load(Array(addresses.prefix(max(0, min(Self.most, InboxFolder.maxFiles - files.count)))), of: page)
 
         var taken = Taken(text: text), names = [String: String?]()
@@ -159,13 +159,19 @@ struct PagePictures: Sendable {
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             if line.drop(while: { $0 == " " || $0 == ">" }).hasPrefix("```") { isCode.toggle(); continue }
             guard !isCode, line.contains("![") else { continue }
-            for match in line.matches(of: /!\[([^\]]*)\]\((?:<(https?:[^>]+)>|(https?:[^)\s]+))(?:\s+"[^"]*")?\)/) {
-                guard line[..<match.range.lowerBound].count(where: { $0 == "`" }).isMultiple(of: 2) else { continue }
+            // No part goes on over the beginning of another picture, so text that is made to look like many costs little.
+            var ticks = 0, place = line.startIndex, end = line.startIndex
+            let quote = line.prefix { $0 == " " || $0 == ">" }
+            for match in line.matches(of: /!\[([^\[\]]{0,2000})\]\((?:<(https?:[^<>]{1,4000})>|(https?:[^)\s\[\]]{1,4000}))(?:\s{1,8}"[^"\[\]]{0,1000}")?\)/) {
+                ticks += line[place..<match.range.lowerBound].count { $0 == "`" }
+                place = match.range.lowerBound
+                // The address of a link can look like the next picture.
+                guard ticks.isMultiple(of: 2), place >= end else { continue }
                 var range = match.range
-                if line[..<range.lowerBound].last == "[", let link = line[range.upperBound...].prefixMatch(of: /\]\((?:<[^>]*>|[^)\s]*)\)/) {
+                if line[..<range.lowerBound].last == "[", let link = line[range.upperBound...].prefixMatch(of: /\]\((?:<[^<>]{0,8000}>|[^)\s]{0,8000})\)/) {
                     range = line.index(before: range.lowerBound)..<link.range.upperBound
                 }
-                let quote = line.prefix { $0 == " " || $0 == ">" }
+                end = range.upperBound
                 let isAlone = line[quote.endIndex..<max(quote.endIndex, range.lowerBound)].allSatisfy(\.isWhitespace) && line[range.upperBound...].allSatisfy(\.isWhitespace)
                 found.append(.init(range: range, alt: String(match.1), address: String(match.2 ?? match.3 ?? ""), isAlone: isAlone, quote: quote.contains(">") ? String(quote) : ""))
             }

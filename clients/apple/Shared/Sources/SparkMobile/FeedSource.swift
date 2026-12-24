@@ -50,6 +50,8 @@ struct FeedSource: Sendable {
         var title: String
         /// Where the feed lies.
         var address: URL
+        /// Where it was read this time.
+        var final: URL?
         var items: [FeedItem]
         /// The videos of a channel, without dates, and reaching further back than its feed.
         var isNewestFirst = false
@@ -159,14 +161,14 @@ struct FeedSource: Sendable {
         if let found = try await known(url, skipsShorts: skipsShorts) { return found }
         let answer = try await get(url)
         if let read = FeedReader.read(answer.data, from: answer.address) {
-            return Found(title: read.title.isEmpty ? url.host() ?? "" : read.title, address: answer.lasting, items: read.items)
+            return Found(title: read.title.isEmpty ? url.host() ?? "" : read.title, address: answer.lasting, final: answer.address, items: read.items)
         }
         guard let next = Self.named(in: String(decoding: answer.data, as: UTF8.self), of: answer.address) else {
             throw Failure("这个网页没有提供订阅地址。可以换成它的 RSS 或 Atom 地址再试。")
         }
         let feed = try await get(next)
         guard let read = FeedReader.read(feed.data, from: feed.address) else { throw Failure("这个网页给出的订阅地址读不出来。") }
-        return Found(title: read.title.isEmpty ? url.host() ?? "" : read.title, address: feed.lasting, items: read.items)
+        return Found(title: read.title.isEmpty ? url.host() ?? "" : read.title, address: feed.lasting, final: feed.address, items: read.items)
     }
 
     /// Reads a subscription again.
@@ -174,8 +176,11 @@ struct FeedSource: Sendable {
         guard let url = URL(string: feed.feed ?? feed.address) else { throw Failure("地址不对。") }
         do { return try await find(url, skipsShorts: feed.skipsShorts) } catch where Self.isGone(error) && feed.feed != nil && feed.feed != feed.address {
             // The place that was found once is no longer right. What the person entered may lead to the new one.
-            guard let first = URL(string: feed.address), let found = try? await find(first, skipsShorts: feed.skipsShorts) else { throw error }
-            return found
+            guard let first = URL(string: feed.address) else { throw error }
+            do { return try await find(first, skipsShorts: feed.skipsShorts) } catch let second {
+                // Without a network nobody knows whether the source is gone.
+                throw second is CancellationError || (second as? URLError)?.code == .cancelled || Subscriptions.isOffline(second) ? second : error
+            }
         }
     }
 
@@ -187,15 +192,19 @@ struct FeedSource: Sendable {
         }
     }
 
-    /// Whether a page lies on the site of this feed, or on a part of it.
+    /// Hosts where every author has a part of the path.
+    private static let shared: Set<String> = ["medium.com", "github.com", "gitlab.com", "reddit.com", "youtube.com", "sites.google.com", "zhihu.com", "weibo.com", "bsky.app", "x.com", "twitter.com"]
+
+    /// Whether a page lies on the site of this feed, or on a part of it. False where nobody can tell.
     static func isSite(of feed: String, _ page: String) -> Bool {
-        func host(_ address: String) -> String {
-            var name = URL(string: address)?.host()?.lowercased() ?? ""
-            for part in ["www.", "feeds.", "feed.", "rss."] where name.hasPrefix(part) && name.dropFirst(part.count).contains(".") { name.removeFirst(part.count); break }
-            return name
-        }
-        let site = host(feed), place = host(page)
-        return !site.isEmpty && (place == site || place.hasSuffix("." + site))
+        guard let feed = URL(string: feed), let page = URL(string: page), let site = feed.host()?.lowercased(), let host = page.host()?.lowercased() else { return false }
+        func plain(_ name: String) -> String { name.hasPrefix("www.") ? String(name.dropFirst(4)) : name }
+        func author(_ url: URL) -> Substring? { url.path().split(separator: "/").first { $0.hasPrefix("@") } }
+        let whole = plain(site), place = plain(host)
+        guard !shared.contains(whole), author(feed) == nil || author(feed) == author(page) else { return false }
+        // feeds.example.com speaks for example.com, but perhaps not for everything below it.
+        let short = ["feeds.", "feed.", "rss."].first { whole.hasPrefix($0) }.map { String(whole.dropFirst($0.count)) }
+        return place == whole || place == short || short == nil && place.hasSuffix("." + whole)
     }
 
     /// Places that do not name their feeds on the page. Nil for all others.

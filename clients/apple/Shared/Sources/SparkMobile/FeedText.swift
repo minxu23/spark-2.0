@@ -43,13 +43,12 @@ enum FeedText {
         var left = min(room, limit)
         let whole = left
         defer { room -= whole - left }
+        /// Counted where an address is written, because a picture inside a link has it written once more.
+        func pays(_ address: String) -> Bool { left -= address.utf8.count; return left > 0 }
         func address(_ name: String, _ attributes: String) -> URL? {
             guard left > 0, let text = attribute(name, attributes), text.utf8.count <= FeedSource.longest,
                   let url = URL(string: text, relativeTo: base)?.absoluteURL else { return nil }
-            let size = url.absoluteString.utf8.count
-            guard size <= FeedSource.longest else { return nil }
-            left -= size
-            return url
+            return url.absoluteString.utf8.count <= FeedSource.longest ? url : nil
         }
         // Show notes are often plain lines.
         guard html.contains(/<[A-Za-z\/!]/) else {
@@ -82,7 +81,7 @@ enum FeedText {
                 switch ended.kind {
                 case .text: add(ended.text)
                 case .link(let address):
-                    add(inner.isEmpty || address.isEmpty || inner.contains("\n") || inner.contains("](") ? ended.text
+                    add(inner.isEmpty || address.isEmpty || inner.contains("\n") || inner.contains("](") || !pays(address) ? ended.text
                         : "[" + inner.replacing("[", with: "（").replacing("]", with: "）") + "](<\(address)>)" + trail)
                 case .bold: add(inner.isEmpty || inner.contains("\n") || inner.contains("**") || inner.hasPrefix("![") ? ended.text : "**\(inner)**" + trail)
                 case .code: add(inner.isEmpty || inner.contains("`") || inner.contains("\n") ? ended.text : "`\(inner)`" + trail)
@@ -125,7 +124,7 @@ enum FeedText {
                 if attribute("class", more)?.contains(/emoji|smiley/) == true { write(alt); continue }
                 guard code == 0, !["width", "height"].contains(where: { attribute($0, more).flatMap { Int($0) }.map { $0 < 40 } == true }),
                       let address = address("src", more), address.scheme?.lowercased() == "https",
-                      !address.absoluteString.contains(where: { "<>".contains($0) || $0.isWhitespace }) else { continue }
+                      !address.absoluteString.contains(where: { "<>".contains($0) || $0.isWhitespace }), pays(address.absoluteString) else { continue }
                 let picture = "![\(alt)](<\(address.absoluteString)>)"
                 guard lists.isEmpty else { add(picture); continue }
                 // It stands alone, so the link or the bold words around it end before it and go on after it.
