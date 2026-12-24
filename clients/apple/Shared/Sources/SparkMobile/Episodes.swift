@@ -8,8 +8,16 @@ import SparkCore
     public struct Job: Codable, Sendable, Equatable, Identifiable {
         public enum State: String, Codable, Sendable { case waiting, running, failed, done }
 
+        /// What is done. Nil for the summary and the edited text of an article.
+        public enum Work: Codable, Sendable, Equatable {
+            case translation
+            /// The job has the name of the report that it writes.
+            case review(Review)
+        }
+
         /// The article.
         public let id: String
+        public internal(set) var work: Work?
         /// The same article may be started again before the earlier work has ended.
         var wish = UUID()
         public internal(set) var title: String
@@ -29,6 +37,10 @@ import SparkCore
         var delayed: Date?
         public internal(set) var changed = Date.now
 
+        public var isReview: Bool { if case .review = work { true } else { false } }
+        /// Whether there is an article to open. A report is there once it is written.
+        public var hasPage: Bool { !isReview || state == .done }
+        var desk: LocalLibrary.Desk { isReview ? .report(id) : .article(id) }
         public var isOpen: Bool { state == .waiting || state == .running }
     }
 
@@ -50,6 +62,12 @@ import SparkCore
         public let seconds: Int
         /// What the episode is probably spoken in.
         public let language: String
+        /// Whether a summary makes sense. A short text and a report need none.
+        public let canSum: Bool
+        /// Most of the text is in another language and has no translation yet.
+        public var canTranslate: Bool { untranslated > 0 }
+        /// So many paragraphs have no translation.
+        public let untranslated: Int
     }
 
     public private(set) var jobs = [Job]()
@@ -70,8 +88,9 @@ import SparkCore
     public private(set) var halt: String?
     public let assistant: Assistant
 
+    @ObservationIgnored var discussions = [Discussion.Subject: Discussion]()
     @ObservationIgnored weak var session: MobileSession?
-    @ObservationIgnored private let library: LocalLibrary
+    @ObservationIgnored let library: LocalLibrary
     @ObservationIgnored private let load: Subscriptions.Load
     @ObservationIgnored private let hear: Listener.Hear
     @ObservationIgnored private let file: URL
@@ -92,6 +111,9 @@ import SparkCore
     public var running: Job? { jobs.first { $0.state == .running } }
     public var open: [Job] { jobs.filter(\.isOpen) }
     public var isWorking: Bool { running != nil }
+    /// So many questions wait for an answer. A phone that locks itself meanwhile breaks the connection.
+    var asking = 0
+    public var isAwaited: Bool { isWorking || asking > 0 }
     public func job(_ id: String) -> Job? { jobs.first { $0.id == id } }
 
     // MARK: The list
@@ -106,8 +128,21 @@ import SparkCore
         for index in jobs.indices where jobs[index].state == .running { (jobs[index].state, jobs[index].words) = (.waiting, "上次被打断，接着做") }
         loaded = true
         if !assistant.isAutomatic { dropAutomatic() }
+        // The app may have ended before a report that was stopped was thrown away.
+        library.forgetReports(but: Set(jobs.filter(\.isReview).map(\.id)))
         return true
     }
+
+    func loadList() -> Bool { read() }
+
+    /// After something was put on the list.
+    func begin() {
+        wish()
+        write()
+        resume()
+    }
+
+    func rename(_ id: String, _ title: String) { change(id, keeps: false) { $0.title = title } }
 
     private func write() {
         guard loaded else { return }
@@ -128,9 +163,22 @@ import SparkCore
     /// Tells the open article what can be done with it.
     public func look(_ id: String) async {
         read()
-        guard let material = try? await library.material(id), material.isWorkable, let kind = Self.kind(of: material) else { return offers[id] = nil }
-        offers[id] = Offer(kind: kind, writer: material.writer, hasWords: material.hasWords,
-                           hasAudio: material.audio != nil, seconds: material.seconds, language: Transcript.language(of: material.title + "\n" + material.text))
+        guard let material = try? await library.material(id), !material.isWaiting, let kind = Self.kind(of: material) else { return offers[id] = nil }
+        offers[id] = await Task.detached {
+            Offer(kind: kind, writer: material.writer, hasWords: material.hasWords, hasAudio: material.audio != nil, seconds: material.seconds,
+                  language: Transcript.language(of: material.title + "\n" + material.text), canSum: material.isWorkable, untranslated: Self.untranslated(material))
+        }.value
+    }
+
+    /// Spark 1.0 leaves out what is hardly longer than a title.
+    private nonisolated static func untranslated(_ material: LocalLibrary.Material) -> Int {
+        !material.isEpisode && material.text.count >= 200 && !Transcript.language(of: material.text).hasPrefix("zh") ? ArticleTranslation.missing(material.text) : 0
+    }
+
+    public func translate(_ id: String, title: String) {
+        guard read(), job(id)?.isOpen != true else { return }
+        add(id, title: title, work: .translation)
+        begin()
     }
 
     /// Puts an article on the list. `listens` names the language when the person wants its audio written down.
@@ -144,9 +192,7 @@ import SparkCore
             return resume()
         }
         add(id, title: title, listens: listens)
-        wish()
-        write()
-        resume()
+        begin()
     }
 
     /// What would happen with several articles at once. The person sees the numbers before anything is sent.
@@ -186,15 +232,13 @@ import SparkCore
         let articles = await plan(articles.map(\.id)).articles
         guard !articles.isEmpty, read() else { return }
         for article in articles where job(article.id)?.isOpen != true { add(article.id, title: article.title) }
-        wish()
-        write()
-        resume()
+        begin()
     }
 
-    private func add(_ id: String, title: String, listens: String? = nil) {
+    func add(_ id: String, title: String, listens: String? = nil, work: Job.Work? = nil) {
         let lacks = job(id)?.lacksTranslation == true || lacking.remove(id) != nil
         jobs.removeAll { $0.id == id }
-        jobs.append(Job(id: id, title: title, listens: listens, lacksTranslation: lacks ? true : nil))
+        jobs.append(Job(id: id, work: work, title: title, listens: listens, lacksTranslation: lacks ? true : nil))
     }
 
     /// Nil when there is nothing to read or to hear.
@@ -240,14 +284,25 @@ import SparkCore
     public func remove(_ id: String) {
         if job(id)?.state == .running { current?.cancel() }
         if job(id)?.lacksTranslation == true { lacking.insert(id) }
+        // Nobody can start a report again that has left the list.
+        if let job = job(id), job.isReview { forget([id], after: job.state == .running ? current : nil) }
         jobs.removeAll { $0.id == id }
         write()
     }
 
     public func clearDone() {
         lacking.formUnion(jobs.filter { !$0.isOpen && $0.lacksTranslation == true }.map(\.id))
+        forget(jobs.filter { !$0.isOpen && $0.isReview }.map(\.id))
         jobs.removeAll { !$0.isOpen }
         write()
+    }
+
+    /// Only after its work has ended, which may still be writing.
+    private func forget(_ reports: [String], after work: Task<String, any Error>? = nil) {
+        Task { [library] in
+            _ = await work?.result
+            for id in reports { await library.forgetAnswers(for: .report(id)) }
+        }
     }
 
     public func goOn() {
@@ -385,7 +440,7 @@ import SparkCore
     }
 
     /// Why the work waits, for everything that is no failure.
-    private static func interruption(_ error: any Error) -> String? {
+    static func interruption(_ error: any Error) -> String? {
         switch error {
         case let error as ModelClient.Interrupted: error.reason
         case LocalLibrary.Problem.missing: nil
@@ -401,7 +456,7 @@ import SparkCore
     /// A host that breaks off says nothing about the network, and must not hold up the others.
     private static func isPaused(_ error: any Error) -> Bool { (error as? URLError)?.code != .networkConnectionLost && interruption(error) != nil }
 
-    private static func message(_ error: any Error) -> String {
+    static func message(_ error: any Error) -> String {
         switch error {
         case is FeedSource.Failure, is FeedSource.Refused, is URLError: Subscriptions.message(error)
         case let error as any LocalizedError: error.errorDescription ?? "没有做成，请重试。"
@@ -409,19 +464,57 @@ import SparkCore
         }
     }
 
-    private func step(_ id: String, _ words: String) { change(id, keeps: false) { if $0.state == .running { $0.words = words } } }
+    func step(_ id: String, _ words: String) { change(id, keeps: false) { if $0.state == .running { $0.words = words } } }
 
     private func work(on job: Job) async throws -> String {
         let id = job.id
+        if case .review(let review) = job.work { return try await write(review, as: job) }
         guard let material = try await library.material(id) else { throw Gone() }
+        if job.work == .translation { return try await translate(id, material) }
         guard !material.isEpisode || material.isSpoken && material.video == nil && material.transcript == nil && !material.hasWords else {
             let words = try await words(of: job, material)
             guard let client = assistant.client else { return "已存下文字记录。选好模型后可以整理" }
             // The words may have brought a title. With another one every question would be new after an interruption.
             return try await write(id, words, try await library.material(id) ?? material, client)
         }
+        return try await sum(up: id, material, try chosen())
+    }
+
+    func chosen() throws -> ModelClient {
         guard let client = assistant.client else { throw ModelClient.Failure("还没有选好模型。请到「我的」里的「助手与模型」设置。") }
-        return try await sum(up: id, material, client)
+        return client
+    }
+
+    /// Every paragraph in Chinese below its original. What was translated earlier is not sent again.
+    private func translate(_ id: String, _ material: LocalLibrary.Material) async throws -> String {
+        guard Self.untranslated(material) > 0 else { return "没有要翻译的段落" }
+        let client = try chosen(), pieces = await Task.detached { ArticleTranslation.pieces(material.text) }.value
+        let places = pieces.indices.filter { pieces[$0].wants }, language = Transcript.language(of: material.text)
+        guard !Self.isTooLong(places.map { pieces[$0].source }) else { throw ModelClient.Failure("这篇太长，不翻译。") }
+        step(id, "正在翻译 \(places.count) 段")
+        // Nor is a paragraph that is longer than any answer.
+        let texts = places.map { pieces[$0].source.count > 12_000 ? "[-]" : pieces[$0].source }, name = language.hasPrefix("en") ? "英文" : SpeechScript.langName(language)
+        let (found, problem) = try await SpeechScript.translated(texts, langName: name, batch: ArticleTranslation.batch, prompt: { ArticleTranslation.prompt($0, from: name) }, ask: ask(.article(id), client))
+        try Task.checkCancellation()
+        var translations = [Int: String]()
+        for (number, text) in found where places.indices.contains(number - 1) {
+            let place = places[number - 1]
+            if TranslationRule.plausible(source: pieces[place].source, translated: text, heading: pieces[place].marker.hasPrefix("#")), ArticleTranslation.fits(text, pieces[place]) { translations[place] = SpeechScript.zhPunctuation(text) }
+        }
+        guard !translations.isEmpty else {
+            await library.forgetAnswers(for: .article(id))
+            throw problem ?? ModelClient.Failure("模型给的译文不能用，没有写进文章。可以换一个模型再试。")
+        }
+        // What is there is worth keeping. Another try asks for the rest only, because it finds these in the text.
+        let result = try await library.rewrite(id, material.text, to: ArticleTranslation.joined(pieces, translations))
+        if case .gone = result { throw Gone() }
+        guard case .written(let title, let rev) = result else { throw ModelClient.Failure("翻译时正文改过了，译文没有写进去。请重试。") }
+        await library.forgetAnswers(for: .article(id))
+        await look(id)
+        await session?.local?.changed(.init(kind: .doc, id: id), title: title, rev: rev)
+        let missing = places.count - translations.count
+        if let problem { throw ModelClient.Failure("已配上 \(translations.count) 段译文，还缺 \(missing) 段：" + Self.message(problem) + "重试只补缺的部分。") }
+        return "已配上中文译文" + (missing == 0 ? "" : "，有 \(missing) 段模型没有译出")
     }
 
     /// The words of an episode: from earlier, from YouTube, from the podcast, and from its audio only when the person said so.
@@ -480,11 +573,11 @@ import SparkCore
 
     /// Asks the model, and takes the answer of an earlier attempt where there is one. A question that comes twice
     /// in one attempt wants another answer.
-    private nonisolated static func question(_ prompt: String, _ client: ModelClient) -> String {
+    nonisolated static func question(_ prompt: String, _ client: ModelClient) -> String {
         SparkTransport.fingerprint(Data((client.choice.title + client.choice.base + "\n" + prompt).utf8))
     }
 
-    private func ask(_ id: String, _ client: ModelClient) -> SpeechScript.Ask {
+    func ask(_ desk: LocalLibrary.Desk, _ client: ModelClient) -> SpeechScript.Ask {
         actor Asked {
             var all = Set<String>()
             func isNew(_ question: String) -> Bool { all.insert(question).inserted }
@@ -492,15 +585,16 @@ import SparkCore
         let asked = Asked(), library = library
         return { [weak self] prompt, limit, timeout in
             let question = Self.question(prompt, client)
-            if await asked.isNew(question), let answer = await library.answer(question, for: id) { return answer }
+            if await asked.isNew(question), let answer = await library.answer(question, for: desk) { return answer }
             // The article may be in the trash by now, and the person may have changed or removed the model.
-            guard await library.isKept(id) else { throw Gone() }
+            if case .article(let id) = desk, await !library.isKept(id) { throw Gone() }
             guard await self?.assistant.choice == client.choice else { throw ModelClient.Failure("模型或密钥刚刚改过，请重试。", isRefusal: true) }
             let answer = try await client.complete(prompt, limit: limit, timeout: timeout)
-            do { try await library.keep(answer: answer, to: question, for: id) } catch is LocalLibrary.Problem {
-                throw ModelClient.Interrupted(reason: "没有存下进度，请检查剩余空间", isStorage: true)
+            if !answer.isEmpty {
+                // An answer to a question goes on the screen, also when there is no room for it.
+                if case .questions = desk { try? await library.store(answer, as: question, for: desk) } else { try await library.store(answer, as: question, for: desk) }
             }
-            await self?.answered(id)
+            if case .article(let id) = desk { await self?.answered(id) } else if case .report(let id) = desk { await self?.answered(id) }
             return answer
         }
     }
@@ -510,7 +604,7 @@ import SparkCore
     private func write(_ id: String, _ words: Transcript, _ material: LocalLibrary.Material, _ client: ModelClient) async throws -> String {
         // A file without paragraphs would be one question that no answer is long enough for.
         let words = words.inPieces()
-        let ask = ask(id, client), title = Self.withoutTags(words.title.isEmpty ? material.title : material.title.hasPrefix("http") ? words.title : material.title)
+        let ask = ask(.article(id), client), title = Self.withoutTags(words.title.isEmpty ? material.title : material.title.hasPrefix("http") ? words.title : material.title)
         let seconds = material.seconds > 0 ? material.seconds : words.seconds
         // A short one is read as fast as its summary.
         let isShort = material.isSubscribed && (1...180).contains(seconds)
@@ -552,7 +646,7 @@ import SparkCore
         // What was answered stays, so another try asks only for the rest.
         if let failure { throw ModelClient.Failure("已写好小结。整理稿没有写成：" + Self.message(failure)) }
         if let problem = script?.problem { throw ModelClient.Failure("已写好小结和整理稿，译文没有写全：" + Self.message(problem) + "重试只补缺的部分。") }
-        await library.forgetAnswers(for: id)
+        await library.forgetAnswers(for: .article(id))
         return isTooLong ? "文字太长，只写了小结" : isShort ? "已写好整理稿" : "已写好小结和整理稿"
     }
 
@@ -578,12 +672,12 @@ import SparkCore
     /// An article, or an episode whose words stand in the article itself.
     private func sum(up id: String, _ material: LocalLibrary.Material, _ client: ModelClient) async throws -> String {
         guard material.isWorkable else { throw ModelClient.Failure("正文太短，不用写小结。") }
-        let ask = ask(id, client)
+        let ask = ask(.article(id), client)
         step(id, "正在写小结")
         guard material.isEpisode else {
-            let summary = EpisodePrompt.parseArticle(try await ask(EpisodePrompt.article(source: material.source, title: material.title, text: await Self.plain(material.text.prefix(2 * EpisodePrompt.most))), 4000, 600))
+            let summary = EpisodePrompt.parseArticle(try await ask(EpisodePrompt.article(source: material.source, title: material.title, text: await Self.plain(ArticleTranslation.original(material.text).prefix(2 * EpisodePrompt.most))), 4000, 600))
             try await put(id, Self.summary(summary, by: client, from: "原文", of: material.text.count), tldr: summary.tldr, client)
-            await library.forgetAnswers(for: id)
+            await library.forgetAnswers(for: .article(id))
             return "已写好小结"
         }
         let paragraphs = SpeechScript.splitParagraphs(material.text)
@@ -612,7 +706,7 @@ import SparkCore
         }
         try await put(id, made, tldr: summary.tldr, client, translations)
         change(id) { $0.lacksTranslation = nil }
-        await library.forgetAnswers(for: id)
+        await library.forgetAnswers(for: .article(id))
         if translations.isEmpty { return missing == 0 ? "已写好小结" : "已写好小结，模型给的译文不能用，没有配上" }
         return "已写好小结，文字稿配了译文" + (missing == 0 ? "" : "，有 \(missing) 段模型没有译出")
     }

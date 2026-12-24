@@ -6,6 +6,8 @@ import SwiftUI
 struct ReadingEnd: View {
     let page: ReaderPage
     let openNotes: () -> Void
+    /// Only for the library of this phone, which has a model of its own.
+    let ask: (() -> Void)?
     @State private var writing = false
 
     var body: some View {
@@ -28,6 +30,7 @@ struct ReadingEnd: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            if let ask { Button("追问这一篇", action: ask).buttonStyle(RoomyButton()) }
             if marks > 0 {
                 Button(action: openNotes) {
                     HStack {
