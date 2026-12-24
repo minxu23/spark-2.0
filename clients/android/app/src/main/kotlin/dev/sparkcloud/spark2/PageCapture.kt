@@ -14,6 +14,7 @@ import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import dev.sparkcloud.spark2.core.ArticleFacts
 import dev.sparkcloud.spark2.core.PageReader
 import dev.sparkcloud.spark2.core.WebAddress
 import java.io.ByteArrayInputStream
@@ -104,12 +105,13 @@ class PageCapture(private val context: Context) : PageReader {
                 } ?: throw IOException("the page is busy")
                 visit.check()
                 val values = try { JSONArray(answer).let { list -> List(list.length()) { list.getString(it) } } } catch (_: JSONException) { continue }
-                if (values.size != 4 || view.url != now) continue
+                if (values.size < 4 || view.url != now) continue
                 same = if (values == last) same + 1 else 0
                 last = values
                 if (same < 4 || round < 10) continue
                 if (values[3].isNotEmpty()) throw PageReader.Refused(values[3])
-                if (values[1].isNotEmpty() && values[2] == "body") return@withTimeoutOrNull PageReader.Page(values[0], values[1])
+                if (values[1].isNotEmpty() && values[2] == "body") return@withTimeoutOrNull PageReader.Page(
+                    values[0], values[1], ArticleFacts(ArticleFacts.name(values.getOrElse(4) { "" }), ArticleFacts.moment(values.getOrElse(5) { "" })))
             }
             null
         }

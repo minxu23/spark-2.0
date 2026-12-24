@@ -91,6 +91,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val files: List<Attached> = emptyList(),
         val page: Page? = null,
         val link: String? = null,
+        val author: String? = null,
+        val published: Long? = null,
         /** The digest of the collected item that it was made of. */
         val collected: String? = null,
     ) {
@@ -256,7 +258,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     internal suspend fun entry(id: String): Entry? = work { entries[id] }
 
     /** Puts the text of the page where it belongs. Null when the person took that place out of the article meanwhile. */
-    internal suspend fun arrived(id: String, title: String, text: String, files: List<NamedFile> = emptyList()): Entry? = work {
+    internal suspend fun arrived(id: String, title: String, text: String, facts: ArticleFacts = ArticleFacts(), files: List<NamedFile> = emptyList()): Entry? = work {
         val entry = entries[id] ?: return@work null
         val page = entry.page ?: return@work null
         val old = text(entry)
@@ -269,7 +271,16 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val isPlain = entry.title.isEmpty() || entry.title == page.address || entry.title == WebAddress.host(page.address)
         val name = if (isPlain && SparkText.hasVisibleText(title)) title.trim().firstPoints(TITLE_LIMIT) else entry.title
         val more = add(files, id)
-        replace(entry, name, old.replaceRange(place, place + PLACEHOLDER.length, text)) { it.copy(page = null, files = it.files + more) }
+        var body = old.replaceRange(place, place + PLACEHOLDER.length, text)
+        // What is known already stands there.
+        val line = ArticleFacts(facts.author.takeIf { entry.author == null }, facts.published.takeIf { entry.published == null }).line
+        if (line.isNotEmpty()) {
+            val origin = body.indexOf("原网页：" + page.address)
+            body = if (origin in 0 until place) body.substring(0, origin) + line + "\n\n" + body.substring(origin) else line + "\n\n" + body
+        }
+        replace(entry, name, body) {
+            it.copy(page = null, files = it.files + more, author = entry.author ?: facts.author, published = entry.published ?: facts.published)
+        }
     }
 
     internal suspend fun missed(id: String, reason: String) = work {
@@ -496,7 +507,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             return (if (start > 0) "…" else "") + plain.substring(start, end) + if (end < plain.length) "…" else ""
         }
 
-        private val SKIPPED = listOf("#", "![", "原网页：", "作者：", "发表于：", "时长：", "```")
+        private val SKIPPED = listOf("#", "![", "```")
 
         /** The beginning of the text without headings, pictures and addresses. */
         internal fun excerpt(body: String): String {
@@ -508,7 +519,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             val words = StringBuilder()
             for (line in lines) {
                 if (words.length >= 160) break
-                if (line == PLACEHOLDER || SKIPPED.any(line::startsWith)) continue
+                if (line == PLACEHOLDER || ArticleFacts.isFact(line) || SKIPPED.any(line::startsWith)) continue
                 val plain = ArticleText.plain(line.take(600)).trim { it in ">-*| \t" }.trim()
                 if (plain.isNotEmpty()) words.append(if (words.isEmpty()) "" else " ").append(plain)
             }

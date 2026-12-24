@@ -12,7 +12,7 @@ import kotlinx.coroutines.launch
 
 /** Reads the text of one web page. The app does it in a web view, because many pages write themselves with scripts. */
 fun interface PageReader {
-    class Page(val title: String, val text: String)
+    class Page(val title: String, val text: String, val facts: ArticleFacts = ArticleFacts())
     /** The page is there but its text is not for us. The words are shown to the person. */
     class Refused(message: String) : Exception(message)
     /** There is no network, so the other pages would only wait as well. */
@@ -91,7 +91,7 @@ class Clipper internal constructor(
             val page = reader.read(url)
             val entry = library.entry(id) ?: return true
             val taken = pictures.take(page.text, entry.files, isNew = true)
-            val new = library.arrived(id, page.title, taken.text, taken.files)
+            val new = library.arrived(id, page.title, taken.text, page.facts, taken.files)
             step = State.Step.READY
             set(id) { it.copy(pictures = taken.note) }
             if (new != null) changed(new)

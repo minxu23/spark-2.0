@@ -115,6 +115,25 @@ class LocalLibraryTest {
         assertTrue("![家](<图片-2.png>)" in page.state.value.document!!.body)
     }
 
+    @Test fun whoWroteAPageStandsAboveIt() = runTest {
+        val day = ArticleFacts.moment("2026-03-04")
+        read = { PageReader.Page("题", "正文", ArticleFacts(ArticleFacts.name(" 甲  ·  乙 "), day)) }
+        val connection = connection()
+        val id = connection.collect(Clip("a.example", "https://a.example/story"))
+        val page = connection.page(key(id))!!
+        page.open()
+        until("text") { page.state.value.document?.rev == 2 }
+        assertEquals("发表于：2026-03-04 · 作者：甲 乙\n\n原网页：https://a.example/story\n\n正文", page.state.value.document!!.body)
+        assertEquals(ArticleFacts("甲 乙", day), page.state.value.facts)
+        assertEquals("https://a.example/story", page.state.value.original)
+        connection.ids()
+        assertEquals("正文", connection.list(ShelfFilter()).state.value.items.single().summary)
+        assertEquals(ArticleFacts("Ann", null, 3723), ArticleFacts.of("---\nauthor: \"Ann\"\n时长：1:02:03\n---\n"))
+        assertEquals("1:02:03", ArticleFacts.duration(3723))
+        assertNull(ArticleFacts.name("https://a.example/ann"))
+        assertNull(ArticleFacts.moment("2026-13-04"))
+    }
+
     @Test fun withoutANetworkPagesWaitAndARefusalIsShown() = runTest {
         val connection = connection()
         val one = connection.collect(Clip("甲", "https://a.example/1"))

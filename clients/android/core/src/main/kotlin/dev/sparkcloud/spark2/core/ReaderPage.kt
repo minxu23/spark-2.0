@@ -34,6 +34,8 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
         val jump: Jump? = null,
         /** The page or the video this text was made from, if it says so. */
         val original: String? = null,
+        /** Who wrote it and when, as the text says. */
+        val facts: ArticleFacts = ArticleFacts(),
     ) {
         /** The drafts that have text, in reading order. */
         val sections get() = ReadingSection.entries.filter { !blocks[it].isNullOrEmpty() }
@@ -74,7 +76,7 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
             document: ReaderDocument? = this.document, loading: Boolean = this.loading, problem: String? = this.problem,
             section: ReadingSection = this.section, pictures: Pictures = this.pictures, files: Map<String, ByteArray> = this.files,
             record: ReadingRecord = this.record, spots: Map<String, Spot> = this.spots, jump: Jump? = this.jump,
-        ) = State(document, loading, problem, section, blocks, outlines, paragraphs, pictures, files, record, spots, jump, original)
+        ) = State(document, loading, problem, section, blocks, outlines, paragraphs, pictures, files, record, spots, jump, original, facts)
     }
 
     private val store get() = connection.store
@@ -147,7 +149,7 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
         val texts = mapOf(ReadingSection.SUMMARY to new.summary, ReadingSection.BODY to new.body)
         val blocks = texts.mapValues { ArticleBlock.parse(it.value, new.title) }
         return State(new, blocks = blocks, outlines = blocks.mapValues { headings(it.value) }, paragraphs = texts.mapValues { SparkText.paragraphs(it.value) },
-                     record = record, spots = located(record.highlights, blocks), original = original(new.body))
+                     record = record, spots = located(record.highlights, blocks), original = original(new.body), facts = ArticleFacts.of(new.body))
     }
 
     private fun located(highlights: List<Highlight>, blocks: Map<ReadingSection, List<ArticleBlock>>) =

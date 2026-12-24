@@ -61,6 +61,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.sparkcloud.spark2.core.ArticleFacts
 import dev.sparkcloud.spark2.core.ArticleText
 import dev.sparkcloud.spark2.core.Clipper
 import dev.sparkcloud.spark2.core.Connection
@@ -188,7 +189,9 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
             Column(Modifier.widthIn(max = 666.dp).fillMaxWidth().padding(top = 16.dp, bottom = 24.dp), Arrangement.spacedBy(10.dp)) {
                 val document = state.document
                 SelectionContainer { Heading(document?.title ?: page.item.title, Spark.title.copy(fontSize = 27.sp, lineHeight = 38.sp)) }
-                Meta(page.item.kind.title + " · " + dayText(document?.updated ?: page.item.updated))
+                val facts = state.facts
+                Meta(listOfNotNull(page.item.source?.ifEmpty { null } ?: page.item.kind.title, facts.author?.takeIf { it != page.item.source },
+                                   facts.published?.let(::dayText) ?: ("更新于 " + dayText(document?.updated ?: page.item.updated)), facts.seconds?.let(ArticleFacts::duration)).joinToString(" · "))
                 state.problem?.let { Note(it, "重试", open) }
                 if (connection.isLocal && page.item.kind == ResourceKind.DOC) Clipping(connection, page)
                 if (state.current.isEmpty()) Note("这份资料没有可读的文字。")
