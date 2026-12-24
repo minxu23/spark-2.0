@@ -128,7 +128,10 @@ class ReadingClient(val route: ServiceRoute, private val token: String, private 
                     val receipt = decode<Receipt>(transport.send(
                         message(link.route, index, "redeem", link.code, fields, tried = false, once = true)))
                     // A service that ignores the chosen credential names its own. Follow the service.
-                    return client(receipt.token, index).confirmed(link.service)
+                    return try { client(receipt.token, index).confirmed(link.service) } catch (failure: ReadingProblem) {
+                        // The code is used up. Only asking again with the same credential helps now.
+                        throw if (failure.kind == Kind.UNREACHABLE) ReadingProblem(Kind.LOST) else failure
+                    }
                 } catch (failure: ReadingProblem) {
                     when {
                         failure.kind == Kind.UNREACHABLE -> continue

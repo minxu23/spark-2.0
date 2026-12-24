@@ -304,4 +304,78 @@ class LocalLibraryTest {
         assertNull(connection.known("https://example.com/b"))
         assertNotNull(connection.size())
     }
+
+    @Test fun aWeakNetworkIsAskedAgainBeforeAPageCountsAsLost() = runTest {
+        read = { throw IOException("timeout") }
+        val connection = connection()
+        val id = connection.collect(Clip("甲", "https://a.example/1"))
+        val clipper = connection.clipper!!
+        for (round in 1..2) {
+            until("round $round") { clipper.states.value[id]?.step == Clipper.State.Step.WAITING }
+            testScheduler.advanceUntilIdle()
+            assertEquals(Clipper.State.Step.WAITING, clipper.states.value[id]?.step)
+            clipper.run()
+        }
+        until("lost") { clipper.states.value[id]?.step == Clipper.State.Step.FAILED }
+    }
+
+    @Test fun aShareBeforeTheAppOpensLeavesTheLibraryOpen() = runTest {
+        session().showLibrary()
+        val session = session()
+        session.openLibrary()!!.collect(Clip("分享", text = "正文"))
+        assertNull(session.current.value)
+        session.resume()
+        assertTrue(session.current.value!!.isLocal)
+    }
+
+    @Test fun listsOfChoicesKnowThatTheyAreOld() = runTest {
+        val connection = connection()
+        val one = connection.collect(Clip("甲", text = "一"))
+        val starred = connection.list(ShelfFilter(list = ShelfFilter.Collected.STARRED))
+        starred.reload()
+        assertFalse(starred.isStale)
+        connection.set(ReadingFlag.STARRED, true, key(one))
+        assertTrue(starred.isStale)
+        starred.reload()
+        assertFalse(starred.isStale)
+        assertEquals(listOf(one), starred.state.value.items.map { it.id })
+    }
+
+    @Test fun aCopyKeepsThePicturesAndDeletingTakesTheDraft() = runTest {
+        val connection = connection()
+        val id = connection.collect(Clip("甲", text = "![](图.png)", files = listOf(NamedFile("图.png", byteArrayOf(1, 2, 3)))))
+        val editor = connection.editor(id)!!
+        editor.open()
+        editor.change(title = "乙")
+        editor.saveCopy()
+        val copy = editor.state.value.saved!!
+        assertNotEquals(id, copy)
+        val page = connection.page(key(copy))!!
+        page.open()
+        page.loadPictures()
+        assertArrayEquals(byteArrayOf(1, 2, 3), page.state.value.files["图.png"])
+
+        val other = connection.editor(id)!!
+        other.open()
+        other.change(body = "没有保存")
+        assertTrue(other.keep())
+        assertEquals(1, File(root, "Drafts").listFiles()!!.size)
+        assertNull(connection.setArchived(id, true))
+        assertNull(connection.deleteForever(id))
+        assertEquals(0, File(root, "Drafts").listFiles()!!.size)
+        page.open()
+        assertEquals("乙", page.state.value.document?.title)
+    }
+
+    @Test fun aJumpIsFollowedOnce() = runTest {
+        val connection = connection()
+        val id = connection.collect(Clip("甲", text = "# 一\n\n正文\n\n# 二"))
+        val page = connection.page(key(id))!!
+        page.open()
+        page.go(ReadingSection.BODY, 2)
+        page.followed(page.state.value.jump!!)
+        assertNull(page.state.value.jump)
+        assertEquals(2, page.place(ReadingSection.BODY))
+    }
+
 }

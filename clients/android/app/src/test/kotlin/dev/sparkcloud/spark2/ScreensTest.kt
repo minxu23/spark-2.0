@@ -179,4 +179,19 @@ let x = 1
         assertEquals(1, own.missed)
         assertTrue(own.isEmpty)
     }
+
+    @Test fun aLargePictureBecomesSmaller() = runBlocking {
+        val noise = Bitmap.createBitmap(2400, 1800, Bitmap.Config.ARGB_8888)
+        val random = java.util.Random(1)
+        noise.setPixels(IntArray(2400 * 1800) { random.nextInt() or (0xff shl 24) }, 0, 2400, 0, 0, 2400, 1800)
+        val data = ByteArrayOutputStream().also { noise.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        assertTrue(data.size > 600_000)
+        val answer = Pictures.fit(data) as dev.sparkcloud.spark2.core.PictureFitter.Answer.Picture
+        val small = android.graphics.BitmapFactory.decodeByteArray(answer.data, 0, answer.data.size)
+        assertEquals(1600, small.height)
+        assertEquals("jpg", answer.ending)
+        // The same words as title and as text are still a note.
+        val twice = Incoming.from(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_SUBJECT, "明天买牛奶").putExtra(Intent.EXTRA_TEXT, "明天买牛奶"), app)
+        assertEquals("明天买牛奶", twice.text)
+    }
 }

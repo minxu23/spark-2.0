@@ -39,6 +39,10 @@ class Clipper internal constructor(
     private val pictures = PagePictures(loader, fitter)
     private var work: Job? = null
     private var again = false
+    /** How often a page did not answer since Spark was opened. */
+    private val tries = mutableMapOf<String, Int>()
+    /** Was asked for in this round. */
+    private val tried = mutableSetOf<String>()
     /** The article that is open, which goes before the others. */
     private var wanted: String? = null
 
@@ -59,6 +63,8 @@ class Clipper internal constructor(
     suspend fun retry(id: String) {
         try { library.tryAgain(id) } catch (_: LocalLibrary.Problem) { return }
         wanted = id
+        tries.remove(id)
+        tried.remove(id)
         set(id) { it.copy(step = State.Step.WAITING, reason = null) }
         run()
     }
@@ -68,9 +74,9 @@ class Clipper internal constructor(
         again = true
         if (work?.isActive == true) return
         work = scope.launch {
+            tried.clear()
             while (again) {
                 again = false
-                val tried = mutableSetOf<String>()
                 while (true) {
                     val rest = try { library.waiting() } catch (_: LocalLibrary.Problem) { return@launch }.filter { it.id !in tried }
                     val next = rest.firstOrNull { it.id == wanted } ?: rest.firstOrNull() ?: break
@@ -104,6 +110,11 @@ class Clipper internal constructor(
             return true
         } catch (problem: Exception) {
             if (problem !is IOException && problem !is PageReader.Refused) throw problem
+            // A weak network looks like this. The others go on, and this one is asked again when Spark is opened.
+            if (problem is IOException && (tries[id] ?: 0) < 2) {
+                tries[id] = (tries[id] ?: 0) + 1
+                return true
+            }
             step = State.Step.FAILED
             reason = (problem as? PageReader.Refused)?.message ?: "网页没有打开，请检查网络和地址后重试。"
             try { library.missed(id, reason) } catch (_: LocalLibrary.Problem) {}

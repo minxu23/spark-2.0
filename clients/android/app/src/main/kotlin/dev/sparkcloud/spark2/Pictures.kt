@@ -5,10 +5,13 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
 import android.graphics.RectF
+import android.media.ExifInterface
 import android.os.Build
 import dev.sparkcloud.spark2.core.PictureFitter
 import dev.sparkcloud.spark2.core.PictureFitter.Answer
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -45,9 +48,10 @@ object Pictures : PictureFitter {
     private fun smaller(data: ByteArray, width: Int, height: Int): ByteArray? = try {
         // A long picture keeps its width, or its words could not be read.
         val scale = min(1.0, min(1600.0 / min(width, height), sqrt(10_000_000.0 / (width.toDouble() * height))))
-        val options = BitmapFactory.Options().apply { inSampleSize = generateSequence(1) { it * 2 }.last { it * scale <= 1.0 } }
-        BitmapFactory.decodeByteArray(data, 0, data.size, options)?.let { source ->
-            val page = Bitmap.createBitmap(max(1, (width * scale).toInt()), max(1, (height * scale).toInt()), Bitmap.Config.ARGB_8888)
+        val options = BitmapFactory.Options().apply { inSampleSize = generateSequence(1) { it * 2 }.takeWhile { it * scale <= 1.0 }.last() }
+        BitmapFactory.decodeByteArray(data, 0, data.size, options)?.let { upright(it, data) }?.let { source ->
+            val turned = (source.width > source.height) != (width > height) && source.width != source.height
+            val page = Bitmap.createBitmap(max(1, ((if (turned) height else width) * scale).toInt()), max(1, ((if (turned) width else height) * scale).toInt()), Bitmap.Config.ARGB_8888)
             Canvas(page).run {
                 // JPEG knows no clear places, which would turn black.
                 drawColor(Color.WHITE)
@@ -57,6 +61,24 @@ object Pictures : PictureFitter {
             ByteArrayOutputStream().also { page.compress(Bitmap.CompressFormat.JPEG, 80, it); page.recycle() }.toByteArray()
         }
     } catch (_: OutOfMemoryError) { null }
+
+    /** A camera writes how it was held beside the picture, and a new file would lose that. */
+    private fun upright(source: Bitmap, data: ByteArray): Bitmap {
+        val held = try { ExifInterface(ByteArrayInputStream(data)).getAttributeInt(ExifInterface.TAG_ORIENTATION, 0) } catch (_: IOException) { 0 }
+        val turn = Matrix().apply {
+            when (held) {
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE -> { postRotate(90f); postScale(-1f, 1f) }
+                ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+                ExifInterface.ORIENTATION_TRANSVERSE -> { postRotate(270f); postScale(-1f, 1f) }
+                ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(270f)
+            }
+        }
+        if (turn.isIdentity) return source
+        return Bitmap.createBitmap(source, 0, 0, source.width, source.height, turn, true).also { if (it !== source) source.recycle() }
+    }
 
     /** For the screen. A small file can claim to be huge, so decode no more than a screen needs. */
     fun shown(data: ByteArray): Bitmap? = try {
@@ -71,7 +93,7 @@ object Pictures : PictureFitter {
             val scale = shrink(options.outWidth, options.outHeight)
             options.inSampleSize = generateSequence(1) { it * 2 }.first { it * scale >= 1 }
             options.inJustDecodeBounds = false
-            BitmapFactory.decodeByteArray(data, 0, data.size, options)
+            BitmapFactory.decodeByteArray(data, 0, data.size, options)?.let { upright(it, data) }
         }
     } catch (_: IOException) { null } catch (_: OutOfMemoryError) { null }
 

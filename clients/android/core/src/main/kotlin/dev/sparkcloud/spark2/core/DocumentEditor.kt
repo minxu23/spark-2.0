@@ -31,7 +31,7 @@ class DocumentEditor internal constructor(private val id: String, private val co
     val state: StateFlow<State> = _state.asStateFlow()
     private var original = LocalLibrary.Content("", "", 0)
     private var base = 0
-    private val file = File(File(library.root, "Drafts"), "$id.json")
+    private val file = library.draft(id)
     private var keeping: Job? = null
 
     val isChanged get() = state.value.let { it.ready && it.saved == null && (it.title != original.title || it.body != original.body) }
@@ -85,17 +85,17 @@ class DocumentEditor internal constructor(private val id: String, private val co
     suspend fun save() = store { library.save(id, base, state.value.title, state.value.body); id }
 
     /** Leaves the article alone, and stores these words as an article of their own. */
-    suspend fun saveCopy() = store { library.collect(Clip(state.value.title, text = state.value.body)) }
+    suspend fun saveCopy() = store { library.duplicate(id, state.value.title, state.value.body) }
 
-    private suspend fun store(write: suspend () -> String) {
+    private suspend fun store(write: suspend () -> String) = connection.whole {
         val now = state.value
-        if (!now.ready || now.saving) return
+        if (!now.ready || now.saving) return@whole
         val fault = when {
             now.title.isBlank() -> "请先写标题。"
             !SparkText.hasVisibleText(now.body) -> "正文不能为空。不要这篇的话，可以移到废纸篓。"
             else -> null
         }
-        if (fault != null) return _state.update { it.copy(problem = fault) }
+        if (fault != null) return@whole _state.update { it.copy(problem = fault) }
         _state.update { it.copy(saving = true, problem = null) }
         try {
             val saved = write()

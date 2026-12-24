@@ -174,7 +174,10 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
     BackHandler(!covered && connection.hasFacets) { place.open(null) }
     LaunchedEffect(list, words) {
         val now = list.state.value
-        if (now.loaded && words == now.query && now.problem == null) return@LaunchedEffect
+        if (now.loaded && words == now.query && now.problem == null) {
+            if (list.isStale) list.reload()
+            return@LaunchedEffect
+        }
         if (now.loaded || words.isNotEmpty()) delay(300)
         list.reload(words)
         rows.scrollToItem(0)

@@ -99,6 +99,8 @@ object WebAddress {
     internal fun isAtHome(address: InetAddress): Boolean {
         if (address.isLoopbackAddress || address.isAnyLocalAddress || address.isLinkLocalAddress || address.isSiteLocalAddress || address.isMulticastAddress) return true
         val bytes = address.address
+        // Shared addresses of a provider or of a private overlay network, 100.64.0.0/10.
+        if (bytes.size == 4 && bytes[0].toInt() == 100 && bytes[1].toInt() and 0xC0 == 0x40) return true
         // Local addresses of version 6, fc00::/7.
         return bytes.size == 16 && bytes[0].toInt() and 0xFE == 0xFC
     }

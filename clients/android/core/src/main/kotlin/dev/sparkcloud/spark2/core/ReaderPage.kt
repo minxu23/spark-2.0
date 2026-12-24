@@ -110,6 +110,9 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
         _state.update { it.copy(section = section, jump = Jump(section, block)) }
     }
 
+    /** The screen went there. Coming back to the page must not lead there again. */
+    fun followed(jump: Jump) = _state.update { if (it.jump === jump) it.copy(jump = null) else it }
+
     /** Also asks again for a page that was read before, because its owner may have changed or withdrawn it. */
     suspend fun open() {
         if (connection.ended || state.value.loading) return

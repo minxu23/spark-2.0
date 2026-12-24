@@ -33,6 +33,10 @@ class ShelfList internal constructor(
     private val cursors = mutableSetOf<String>()
     private var round = 0
     private var start = 0L
+    private var stamp = 0
+
+    /** The person marked or read something since, which can bring articles into this list or take them out. */
+    val isStale get() = state.value.loaded && state.value.filter.list != ShelfFilter.Collected.ALL && stamp != connection.store.stamp.value
 
     /** Reads the first page. The current list stays until the new one arrives. */
     suspend fun reload(query: String = state.value.query, now: Instant = Instant.now()) {
@@ -64,6 +68,7 @@ class ShelfList internal constructor(
         if (connection.ended) return
         _state.update { it.copy(loading = true, problem = null) }
         val before = state.value
+        val stamp = connection.store.stamp.value
         try {
             val page = connection.client.shelf(query, start, after, before.filter)
             var rows = page.items
@@ -79,6 +84,7 @@ class ShelfList internal constructor(
             if (after.isEmpty()) {
                 cursors.clear()
                 this.start = start
+                this.stamp = stamp
             }
             _state.update { old ->
                 val items = (if (after.isEmpty()) emptyList() else old.items) + rows

@@ -46,13 +46,15 @@ class Incoming(
             for (uri in uris.take(LocalLibrary.MOST_FILES)) {
                 // Another app may name a file of Spark itself, which it could not read.
                 val file = if (uri.scheme != ContentResolver.SCHEME_CONTENT || uri.authority?.startsWith(context.packageName) == true) null else read(uri, room, context)
+                val written = file?.takeIf { it.data.size <= room && isText(it.name) }?.let { decoded(it.data) }
                 when {
                     file == null -> missed += 1
                     file.data.size > room -> tooLarge += 1
                     // Written text becomes an article and not an attachment.
-                    isText(file.name) && decoded(file.data) != null -> {
-                        texts += decoded(file.data)!!
+                    written != null -> {
+                        texts += written
                         name = name ?: file.name.substringBeforeLast('.')
+                        room -= file.data.size
                     }
                     else -> { files += file; room -= file.data.size }
                 }
@@ -70,6 +72,8 @@ class Incoming(
                 if (texts.isEmpty() && link == null) texts += title
                 title = NoteDraft.title(title)
             }
+            // Some apps send the same words as the title and as the text.
+            if (texts.isEmpty() && link == null && files.isEmpty() && words.isNotEmpty()) texts += words
             val text = texts.joinToString("\n\n")
             if (title.isEmpty()) title = name ?: NoteDraft.title(text).ifEmpty { files.firstOrNull()?.name ?: link?.address?.let(WebAddress::host) ?: "未命名" }
             return Incoming(title, link?.address, text, remark, files, missed, tooLarge, maxOf(0, uris.size - LocalLibrary.MOST_FILES))

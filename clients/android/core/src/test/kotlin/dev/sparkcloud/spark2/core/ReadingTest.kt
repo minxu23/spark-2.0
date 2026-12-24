@@ -235,6 +235,11 @@ class ReadingTest {
         assertEquals("pairing_used", problem { ReadingClient.pair(link, "手机", credential, taken) }.reason)
     }
 
+    @Test fun aNetworkThatGoesAwayAfterTheCodeWasUsedCanBeTriedAgain() = runTest {
+        val gone = Script { operation, _, _ -> if (operation == "redeem") """{"token":"t"}""" else Kind.UNREACHABLE }
+        assertEquals(Kind.LOST, problem { ReadingClient.pair(link, "手机", DeviceCredential.make(), gone) }.kind)
+    }
+
     @Test fun aDifferentServiceIsLeftAndACertificateIsNeverExcused() = runTest {
         val other = Script { operation, _, _ ->
             when (operation) {

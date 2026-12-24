@@ -137,6 +137,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     /** Remembers what the person deleted for good. A folder that is merely missing or broken says nothing about that. */
     private fun grave(id: String) = File(File(root, "Deleted"), id)
+    internal fun draft(id: String) = File(File(root, "Drafts"), "$id.json")
     private fun folder(id: String) = File(documents, id)
     private fun file(entry: Entry, rev: Int = entry.rev) = File(folder(entry.id), "body-$rev.md")
 
@@ -223,7 +224,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     /** Takes in something that was collected on this phone. The same item again is there already. */
     suspend fun collect(clip: Clip): String {
         if (clip.files.size > MOST_FILES) throw Problem(Problem.Kind.TOO_MANY)
-        if (clip.files.sumOf { it.data.size.toLong() } > MOST_BYTES) throw Problem(Problem.Kind.TOO_LARGE)
+        if (clip.files.sumOf { it.data.size.toLong() } + clip.text.length > MOST_BYTES) throw Problem(Problem.Kind.TOO_LARGE)
         if (clip.address == null && clip.files.isEmpty() && !SparkText.hasVisibleText(clip.text)) throw Problem(Problem.Kind.EMPTY)
         val names = safeNames(clip.files.map { it.name })
         val named = Clip(clip.title, clip.address, clip.text, clip.remark, clip.files.zip(names) { file, name -> NamedFile(name, file.data) }, clip.id)
@@ -244,6 +245,16 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                          link = clip.address, collected = mark), body, named.files.map { it.data })
             id
         }
+    }
+
+    /** Stores other words of an article beside it, with all that lies beside the text. */
+    internal suspend fun duplicate(id: String, title: String, body: String): String = work {
+        val old = named(id)
+        val files = old.files.map { file ->
+            try { File(File(folder(id), "files"), file.digest).contents() } catch (_: IOException) { null } ?: throw Problem(Problem.Kind.MISSING)
+        }
+        create(old.copy(id = UUID.randomUUID().toString(), title = title.trim().firstPoints(TITLE_LIMIT), rev = 1, created = clock(), updated = clock(), summary = excerpt(body),
+                        archived = false, page = null, collected = null), body, files).id
     }
 
     internal class Waiting(val id: String, val address: String)
@@ -340,6 +351,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val gone = File(documents, ".new-" + UUID.randomUUID())
         writing { Files.move(folder(id).toPath(), gone.toPath(), StandardCopyOption.ATOMIC_MOVE) }
         gone.deleteRecursively()
+        // An edit that was never saved is part of it.
+        draft(id).delete()
         entries.remove(id)
         true
     }

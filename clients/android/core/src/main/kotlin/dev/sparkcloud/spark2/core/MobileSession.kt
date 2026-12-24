@@ -10,7 +10,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** One authorized service, or the library of this phone. Everything read through it lives here and disappears with it. */
 class Connection internal constructor(
@@ -78,6 +80,9 @@ class Connection internal constructor(
 
     // Changing the library of this phone
 
+    /** A change that has begun is finished, also when its screen closes meanwhile. */
+    internal suspend fun <T> whole(run: suspend CoroutineScope.() -> T): T = withContext(NonCancellable, run)
+
     /** An item with the choices made on this phone since the list was read. */
     fun merged(item: ShelfItem): ShelfItem {
         if (!isLocal) return item
@@ -92,13 +97,13 @@ class Connection internal constructor(
     }
 
     /** Stores something and starts to read its page. Returns the new article. */
-    suspend fun collect(clip: Clip, later: Boolean = false): String {
+    suspend fun collect(clip: Clip, later: Boolean = false): String = whole {
         val library = library ?: throw LocalLibrary.Problem(LocalLibrary.Problem.Kind.CLOSED)
         val id = library.collect(clip)
         if (later) set(ReadingFlag.LATER, true, ShelfItem.Key(ResourceKind.DOC, id))
         refreshLists()
         clipper?.run()
-        return id
+        id
     }
 
     suspend fun known(address: String): ShelfItem? = try { library?.known(address) } catch (_: LocalLibrary.Problem) { null }
@@ -106,26 +111,26 @@ class Connection internal constructor(
     fun editor(id: String): DocumentEditor? = library?.let { DocumentEditor(id, this, it) }
 
     /** Returns what went wrong. */
-    suspend fun setArchived(id: String, archived: Boolean): String? {
-        try { library?.setArchived(id, archived) } catch (problem: LocalLibrary.Problem) { return problem.words }
+    suspend fun setArchived(id: String, archived: Boolean): String? = whole {
+        try { library?.setArchived(id, archived) } catch (problem: LocalLibrary.Problem) { return@whole problem.words }
         val key = ShelfItem.Key(ResourceKind.DOC, id)
         if (archived) {
             forget(key)
             pages.remove(key)
         }
         refreshLists()
-        return null
+        null
     }
 
     suspend fun trash(): List<LocalLibrary.Trashed> = library?.trash().orEmpty()
 
     /** Takes an article out of the trash for good, with its notes. */
-    suspend fun deleteForever(id: String): String? {
-        val library = library ?: return "这里不能彻底删除。"
-        try { if (!library.delete(id)) return "这篇已经不在废纸篓里，没有删除。" } catch (problem: LocalLibrary.Problem) { return problem.words }
+    suspend fun deleteForever(id: String): String? = whole {
+        val library = library ?: return@whole "这里不能彻底删除。"
+        try { if (!library.delete(id)) return@whole "这篇已经不在废纸篓里，没有删除。" } catch (problem: LocalLibrary.Problem) { return@whole problem.words }
         store.change(ShelfItem.Key(ResourceKind.DOC, id)) { ReadingRecord() }
         store.flush()
-        return null
+        null
     }
 
     suspend fun size(): LocalLibrary.Size? = try { library?.size() } catch (_: LocalLibrary.Problem) { null }
@@ -234,7 +239,7 @@ class MobileSession(
 
     /** The app comes to the front again. */
     fun resume() {
-        if (local == null && library?.wasOpen == true) showLibrary() else if (showsLocal) local?.clipper?.run()
+        if (!showsLocal && library?.wasOpen == true) showLibrary() else if (showsLocal) local?.clipper?.run()
     }
 
     /** Work that must not stop when its screen closes. */

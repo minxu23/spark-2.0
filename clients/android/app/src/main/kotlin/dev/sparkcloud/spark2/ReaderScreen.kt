@@ -171,7 +171,7 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
         snapshotFlow { !rows.canScrollForward }.first { it }
         page.reachedEnd()
     }
-    LaunchedEffect(state.jump) { state.jump?.takeIf { it.section == section }?.let { rows.scrollToItem(it.block + 1) } }
+    LaunchedEffect(state.jump) { state.jump?.takeIf { it.section == section }?.let { rows.scrollToItem(it.block + 1); page.followed(it) } }
     LaunchedEffect(state.document?.rev) { page.loadPictures() }
     val touch = remember(page) {
         val links: (String) -> Unit = { context.browse(it) }

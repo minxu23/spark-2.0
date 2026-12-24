@@ -57,9 +57,10 @@ class KeystoreStore(context: Context, name: String = "device") : DeviceStore {
     }
 
     override fun save(device: SavedDevice): Boolean {
-        if (!clear()) return false
+        // It is written again at every start, so a fault must not cost the pairing that works.
+        val old = load()
         val next = File(file.path + ".new")
-        return try {
+        val saved = try {
             val cipher = Cipher.getInstance(CIPHER)
             cipher.init(Cipher.ENCRYPT_MODE, key() ?: newKey())
             next.writeBytes(cipher.iv + cipher.doFinal(device.encoded()))
@@ -71,6 +72,8 @@ class KeystoreStore(context: Context, name: String = "device") : DeviceStore {
         } catch (_: ProviderException) {
             false
         }
+        if (!saved && old?.token != device.token) clear()
+        return saved
     }
 
     override fun clear(): Boolean {
