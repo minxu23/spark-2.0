@@ -66,7 +66,8 @@ struct ReadingJournal {
         groupedArticleIDs = Set(bindings.values.lazy.filter(\.hasOwnedMultipleDrafts).map(\.id))
     }
     fileprivate static func loadBindings(_ key: String, defaults: UserDefaults?) -> [String:DocumentBinding] {
-        defaults?.readable([String:DocumentBinding].self, key + ".bindings") ?? [:]
+        guard let defaults, let bytes = try? BindingFiles(defaults).read(key) else { return [:] }
+        return (try? JSONDecoder().decode([String:DocumentBinding].self, from: bytes)) ?? [:]
     }
     private var memoryMarks: [String:[LocalMark]] = [:]
     fileprivate static func digest(_ text: String) -> String {
@@ -351,7 +352,8 @@ struct ReadingImport: View {
 extension ReadingJournal {
     // Adopt a pre-rename namespace only at its original location and with a verified source file.
     fileprivate static func migrateLegacyState(_ library: LocalLibrary, to key: String, defaults: UserDefaults) {
-        guard defaults.data(forKey: key + ".bindings") == nil else { return }
+        let files = BindingFiles(defaults)
+        guard !files.exist(key) else { return }
         let legacy = "spark2.reading." + digest(library.location.storageID)
         guard legacy != key else { return }
         let old = loadBindings(legacy, defaults: defaults)
@@ -361,15 +363,19 @@ extension ReadingJournal {
         }) else { return }
         let values = defaults.dictionaryRepresentation()
         guard !values.keys.contains(where: { $0 == key || $0.hasPrefix(key + ".") }) else { return }
-        for (name, value) in values where name == legacy || name.hasPrefix(legacy + ".") {
+        if let bytes = try? files.read(legacy) { files.write(bytes, key) }
+        for (name, value) in values where (name == legacy || name.hasPrefix(legacy + ".")) && !BindingFiles.isPointer(name) {
             defaults.set(value, forKey: key + String(name.dropFirst(legacy.count)))
         }
     }
 
     static func exportState(_ location:LibraryLocation,defaults:UserDefaults = .standard)throws ->Data {
         let key=ReadingJournal(location,defaults:nil).key
-        let values=defaults.dictionaryRepresentation().filter { $0.key==key || $0.key.hasPrefix(key+".") }
-        let data=Dictionary(uniqueKeysWithValues:values.map { (String($0.key.dropFirst(key.count)),$0.value) })
+        let values=defaults.dictionaryRepresentation().filter {
+            ($0.key==key || $0.key.hasPrefix(key+".")) && !BindingFiles.isPointer($0.key)
+        }
+        var data=Dictionary(uniqueKeysWithValues:values.map { (String($0.key.dropFirst(key.count)),$0.value) })
+        data[".bindings"]=try BindingFiles(defaults).read(key)
         return try PropertyListSerialization.data(fromPropertyList:data,format:.binary,options:0)
     }
     static func validateBackupState(_ data: Data) throws {
@@ -436,8 +442,13 @@ extension ReadingJournal {
     static func importState(_ data: Data, into location: LibraryLocation, defaults: UserDefaults = .standard) throws {
         let key = ReadingJournal(location, defaults: nil).key
         let values = try decodedBackupState(data, clearInodes: true)
-        guard values.keys.allSatisfy({ defaults.object(forKey: key + $0) == nil }) else { throw LibraryIssue.changed }
-        for (suffix, value) in values { defaults.set(value, forKey: key + suffix) }
+        let files = BindingFiles(defaults)
+        guard values.keys.allSatisfy({ defaults.object(forKey: key + $0) == nil }),
+              values[".bindings"] == nil || !files.exist(key) else { throw LibraryIssue.changed }
+        for (suffix, value) in values {
+            if suffix == ".bindings", let bytes = value as? Data { files.write(bytes, key) }
+            else { defaults.set(value, forKey: key + suffix) }
+        }
     }
 }
 
@@ -500,8 +511,14 @@ extension LocalLibrary {
         for i in copy.articles.indices { copy.articles[i].recountExcerptOccurrences() }
         guard let defaults else { return copy }
         let key = ReadingJournal(location, defaults: nil).key
+        let files = BindingFiles(defaults)
+        files.moveOut()
         ReadingJournal.migrateLegacyState(self, to: key, defaults: defaults)
-        let old = ReadingJournal.loadBindings(key, defaults: defaults)
+        var stored: Data?, isReadable = true
+        do { stored = try files.read(key) } catch { isReadable = false }
+        let decoded = stored.flatMap { try? JSONDecoder().decode([String:DocumentBinding].self, from: $0) }
+        if stored != nil, decoded == nil { isReadable = false }
+        let old = decoded ?? [:]
         var current: [String:DocumentBinding] = [:]
         for item in articles {
             for doc in item.documents {
@@ -624,7 +641,7 @@ extension LocalLibrary {
             let slot = updated[path] == nil ? path : "\0" + prior.id
             updated[slot] = archived
         }
-        if let data = try? JSONEncoder().encode(updated) { defaults.set(data, forKey: key + ".bindings") }
+        if updated != old || decoded == nil, let data = try? JSONEncoder().encode(updated) { files.write(data, key, replacing: isReadable) }
         return copy
     }
 }
