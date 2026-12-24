@@ -30,6 +30,8 @@ struct InvestmentSheetView: View {
             case .sources: InvestmentSourcesSheet()
             case .importing: InvestmentImportSheet(store: store, project: project)
             case .intake: InvestmentIntakeSheet(store: store, project: project)
+            case .subjects: InvestmentSubjectsForm(store: store, entry: entry)
+            case .assign: InvestmentAssignForm(store: store, entry: entry)
             case .starters: InvestmentStarterSheet(store: store, project: project)
             case .preview: InvestmentPreviewForm(store: store, project: project)
             case .calculation(let record): InvestmentCalculationForm(store: store, project: project, record: record)
@@ -401,6 +403,10 @@ private struct InvestmentSnapshotSheet: View {
                         Text(project.label(item) + "　" + (project.isLocked(item) ? project.withheld(item) : InvestmentLabel.figure(item, metric: project.record("metric", item.text("metric")))))
                         change(item, project)
                     }
+                    ForEach(records.filter { $0.type == "outlook" }) { item in
+                        Text(project.outlookLines(item, find: project.frozen(decision)).joined(separator: "；")).textSelection(.enabled)
+                        change(item, project)
+                    }
                     if records.isEmpty { Text("当时没有其他记录").foregroundStyle(Theme.muted) }
                 }
                 column("实际做了什么") {
@@ -508,6 +514,9 @@ struct InvestmentInfoForm: View {
             if listed {
                 HStack { line("市场", detail("market")); line("代码", detail("code")); line("币种", detail("currency")) }
             }
+            if subject["id"] != nil {
+                Text("改名后，属于这个对象的指标和设想跟着新名称。要换成另一家公司，请在「指标」页的「管理对象」里新增。").font(.caption).foregroundStyle(Theme.muted)
+            }
             InvestmentLabelled("复核周期") {
                 Picker("复核周期", selection: Binding(get: { data.text("cycle") }, set: { data = data.setting("cycle", .text($0)) })) {
                     Text("不设定").tag("")
@@ -592,11 +601,7 @@ struct InvestmentInfoForm: View {
         var value = data
         let rest = value["subjects"]?.array.dropFirst().map { $0 } ?? []
         var first = subject.tidied
-        // The number belongs to the company it was chosen for. Without a code the name says which one that is.
-        let before = data["subjects"]?.array.first, named = (before?.text("code") ?? "").isEmpty && first.text("code").isEmpty
-        if first["cik"] != nil, named ? first.text("name") != before?.text("name") : first.text("code").uppercased() != before?.text("code").uppercased() {
-            first = first.setting("cik", nil)
-        }
+        if !InvestmentSubject.isSame(data["subjects"]?.array.first ?? .null, first) { first = first.setting("cik", nil) }
         let subjects = (first["name"] == nil ? [] : [first]) + rest
         value = value.setting("subjects", subjects.isEmpty ? nil : .list(subjects))
         if entry?.analysis == true {
