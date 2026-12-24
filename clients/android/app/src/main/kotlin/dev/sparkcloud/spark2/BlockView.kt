@@ -150,7 +150,7 @@ private fun PictureView(image: Kind.Image, page: ReaderPage, state: ReaderPage.S
     val scope = rememberCoroutineScope()
     LaunchedEffect(data) {
         if (data == null) return@LaunchedEffect
-        picture = withContext(Dispatchers.Default) { Pictures.shown(data) }
+        if (size != null) picture = withContext(Dispatchers.Default) { Pictures.shown(data) }
         damaged = picture == null
     }
     val shown = picture

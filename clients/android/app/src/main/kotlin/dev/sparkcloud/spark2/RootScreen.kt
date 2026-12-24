@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
@@ -113,6 +114,9 @@ class Place {
         over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "edit" -> box.getString("id")?.let(Over::Edit); else -> null }
     }
 
+    /** The first row of each list when it was last shown. */
+    val tops = mutableMapOf<LazyListState, Any>()
+
     fun rows(part: ShelfFilter) = rows.getOrPut(part) { LazyListState() }
 
     fun open(filter: ShelfFilter?, search: Boolean = false) {
@@ -153,6 +157,9 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
         onDispose { entry?.unregister() }
     }
     val covered = pairing != null || adding || place.over != null
+    val focus = LocalFocusManager.current
+    // The keyboard and the selected words belong to the page below.
+    LaunchedEffect(covered) { if (covered) focus.clearFocus(force = true) }
     val writing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Box(Modifier.fillMaxSize().background(Spark.colors.paper)) {
         // What lies below keeps its place, and a screen reader does not reach it.

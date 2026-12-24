@@ -3,6 +3,8 @@ package dev.sparkcloud.spark2.core
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -441,4 +443,56 @@ class LocalLibraryTest {
         assertEquals("{\"newer\":1}", File(drafts, "$id.json.kept").readText())
     }
 
+    @Test fun aMarkAcrossTheCutOfALongParagraphStaysInsideItsText() = runTest {
+        val connection = connection()
+        val first = "甲".repeat(2489) + "从这里开始划线到"
+        val id = connection.collect(Clip("长", text = "$first\n下一行" + "乙".repeat(390)))
+        val page = connection.page(key(id))!!
+        page.open()
+        assertEquals(1, page.state.value.lines.size)
+        val mark = page.highlight(listOf(0), 2490, 2501)!!
+        val editor = connection.editor(id)!!
+        editor.open()
+        editor.change(body = editor.state.value.body + "丙".repeat(400))
+        editor.save()
+        until("cut") { page.state.value.lines.size > 1 }
+        val state = page.state.value
+        assertTrue(mark in state.spots)
+        for (line in state.lines) for (found in state.marks(listOf(0), line.part!!)) assertTrue(found.spot.end <= line.part!!.text.text.points().size)
+        assertEquals(2, state.lines.count { state.marks(listOf(0), it.part!!).isNotEmpty() })
+    }
+
+    @Test fun aPlaceInALongTextRightBelowAHeadingIsKept() = runTest {
+        val connection = connection()
+        val id = connection.collect(Clip("小说", text = "# 第一章\n" + "这是一行。".repeat(3000)))
+        val page = connection.page(key(id))!!
+        page.open()
+        page.keepPlace(ReadingSection.BODY, 5)
+        connection.store.flush()
+        val again = connection().page(key(id))!!
+        again.open()
+        assertEquals(5, again.place(ReadingSection.BODY))
+    }
+
+    @Test fun aSearchThatWasTakenBackDoesNotReturn() = runTest {
+        val connection = connection()
+        connection.collect(Clip("甲", text = "一"))
+        val list = connection.shelf
+        list.reload("")
+        val search = launch(start = CoroutineStart.UNDISPATCHED) { list.reload("zzz") }
+        search.cancel()
+        search.join()
+        connection.collect(Clip("乙", text = "二"))
+        assertEquals(2, list.state.value.items.size)
+        assertTrue(list.answers(""))
+    }
+
+    @Test(timeout = 20_000) fun onePictureThatIsNamedThousandsOfTimesIsQuick() = runTest {
+        val pictures = PagePictures({ byteArrayOf(1) }, { PictureFitter.Answer.Picture(it, "png") })
+        val few = pictures.take("前![a](https://a.example/1.png)中![b](https://a.example/2.png)后\n第二行\n\n> 引![c](https://a.example/1.png)文\n\n尾", emptyList(), isNew = true)
+        assertEquals("前中后\n第二行\n\n![a](<图片-1.png>)\n\n![b](<图片-2.png>)\n\n> 引文\n> \n> ![c](<图片-1.png>)\n\n尾", few.text)
+        val many = "x![a](https://a.example/1.png)".repeat(1999) + "\n" + "y\n".repeat(500_000)
+        assertEquals(1, pictures.take(many, emptyList(), isNew = true).files.size)
+        assertTrue(ReaderPage.parts(ArticleText("字".repeat(8_000_000), emptyList())).size > 1000)
+    }
 }

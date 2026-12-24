@@ -37,6 +37,9 @@ class Connection internal constructor(
     val brief = Remote(this) { it.brief(ShelfList.midnight(java.time.Instant.now())) }
     internal val pages = mutableMapOf<ShelfItem.Key, ReaderPage>()
     internal var ended = false
+    private val _changes = MutableStateFlow(0)
+    /** Counts what came, went or got new words in the library. */
+    val changes: StateFlow<Int> = _changes.asStateFlow()
     var clipper: Clipper? = null
         internal set
 
@@ -65,6 +68,7 @@ class Connection internal constructor(
 
     /** What was read before, read again after an article came or went. */
     suspend fun refreshLists() {
+        _changes.value += 1
         for (list in listOf(today) + lists.values) if (list.state.value.loaded) list.reload()
         if (facets.state.value.value != null) facets.load()
         if (brief.state.value.value != null) brief.load()
@@ -343,6 +347,8 @@ class MobileSession(
         val old = _connection.value
         if (remember) {
             _remembers.value = store.save(SavedDevice(service, client.route, token))
+            // What is still there belongs to the device that is given back now.
+            if (!_remembers.value && store.load()?.let { it.token != token } == true) store.clear()
         } else {
             _remembers.value = !store.clear()
         }
@@ -478,7 +484,8 @@ class MobileSession(
         if (!busy) replaced = null
         forget(connection?.token ?: saved?.token, null)
         return scope.launch {
-            earlier?.let { try { ReadingClient(it.route, it.token, transport).leave() } catch (_: ReadingProblem) {} }
+            // Its service may not answer for a long time.
+            earlier?.let { launch { try { ReadingClient(it.route, it.token, transport).leave() } catch (_: ReadingProblem) {} } }
             try {
                 client?.leave()
             } catch (problem: ReadingProblem) {

@@ -96,7 +96,7 @@ class PageCapture(private val context: Context) : PageReader {
         }
         // These connect past it as well.
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) WebViewCompat.addDocumentStartJavaScript(
-            view, "for (const name of ['RTCPeerConnection','webkitRTCPeerConnection','WebSocket','WebTransport']) try { delete window[name] } catch {}", setOf("*"))
+            view, "for (const name of ['RTCPeerConnection','webkitRTCPeerConnection','WebSocket','WebTransport','Worker','SharedWorker']) try { delete window[name] } catch {}", setOf("*"))
         view.setDownloadListener { _, _, _, _, _ -> visit.refuse(UNREADABLE) }
         // It is on no screen, but the scripts ask what can be seen.
         view.measure(View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY))
@@ -166,9 +166,8 @@ class PageCapture(private val context: Context) : PageReader {
                 refuse("网页跳转到了其他网站，可能需要登录或验证。请打开原网页，或手动粘贴。")
                 return refused()
             }
-            if (!WebAddress.isOwnPart(origin, url)) return refused()
             // The view does not tell where a redirect leads, so Spark loads the parts of a page itself. The content of a form is not given to it.
-            if (request.method != "GET") return null
+            if (request.method != "GET" || !WebAddress.isOwnPart(origin, url)) return refused()
             return try {
                 val part = WebLoader.part(origin, url, request.requestHeaders)
                 WebResourceResponse(part.type, part.charset, part.status, "Loaded", part.headers, ByteArrayInputStream(part.data))

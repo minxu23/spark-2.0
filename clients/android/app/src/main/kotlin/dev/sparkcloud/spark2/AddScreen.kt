@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -38,24 +39,37 @@ fun AddScreen(connection: Connection, place: Place, note: NoteDraft) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var incoming by remember { mutableStateOf<Incoming?>(null) }
-    var link by remember { mutableStateOf("") }
+    var link by rememberSaveable { mutableStateOf("") }
+    /** The address of the form that is open. */
+    var asked by rememberSaveable { mutableStateOf<String?>(null) }
     var words by remember { mutableStateOf(note.text) }
     var problem by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
-    val close = { place.over = null }
+    val close = {
+        place.over = null
+        // Files that are still being read must not come up the next time.
+        place.picked = null
+    }
+    val back = {
+        incoming = null
+        asked = null
+    }
+    LaunchedEffect(asked) { asked?.let { if (incoming?.address != it) incoming = Incoming.of(it, "", emptyList(), context) } }
     // They arrive in the window, because Spark may be ended while the person chooses.
     LaunchedEffect(place.picked) {
         val uris = place.picked ?: return@LaunchedEffect
         incoming = Incoming.of("", "", uris, context)
+        asked = null
         place.picked = null
     }
-    BackHandler { if (incoming != null) incoming = null else close() }
+    BackHandler { if (incoming != null) back() else close() }
     val chosen = incoming
     Sheet("收录", "关闭", close) {
         if (chosen != null) {
-            CollectForm(connection, chosen, close = { incoming = null }) { close(); tell(context, if (chosen.address != null) "已存进本机资料库，正在取正文" else "已存进本机资料库") }
+            CollectForm(connection, chosen, close = back) { close(); tell(context, if (chosen.address != null) "已存进本机资料库，正在取正文" else "已存进本机资料库") }
             return@Sheet
         }
+        if (place.picked != null) { Working("正在读取文件…"); return@Sheet }
         problem?.let { Note(it) }
         Part {
             Text("网页", fontWeight = FontWeight.SemiBold)
@@ -64,7 +78,7 @@ fun AddScreen(connection: Connection, place: Place, note: NoteDraft) {
                 if (link.isBlank()) return@PlainButton
                 val address = LinkText.typed(link)
                 if (address == null) problem = "没有看懂这个地址。请粘贴完整的网页链接。"
-                else scope.launch { incoming = Incoming.of(address, "", emptyList(), context) }
+                else asked = address
             }
         }
         Part {

@@ -40,6 +40,9 @@ class ShelfList internal constructor(
     /** The person marked or read something since, which can bring articles into this list or take them out. */
     val isStale get() = state.value.loaded && state.value.filter.list != ShelfFilter.Collected.ALL && stamp != connection.store.stamp.value
 
+    /** Whether the list is the answer to this search, and no other one is on its way. */
+    fun answers(query: String) = state.value.let { it.loaded && it.problem == null && it.query == query } && wanted == query
+
     /** Reads the first page. The current list stays until the new one arrives. */
     suspend fun reload(query: String = wanted, now: Instant = Instant.now()) {
         round += 1
@@ -95,7 +98,10 @@ class ShelfList internal constructor(
                 State(items.distinctBy { it.key }, loaded = true, query = query, filter = old.filter, next = next?.takeIf(cursors::add))
             }
         } catch (stopped: CancellationException) {
-            if (round == this.round) _state.update { it.copy(loading = false) }
+            if (round == this.round) {
+                wanted = state.value.query
+                _state.update { it.copy(loading = false) }
+            }
             throw stopped
         } catch (problem: ReadingProblem) {
             if (round != this.round) return

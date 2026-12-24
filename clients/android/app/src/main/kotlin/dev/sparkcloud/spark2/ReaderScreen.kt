@@ -309,7 +309,11 @@ fun Context.share(title: String, text: String) {
 
 /** Opens one attachment in the app for it, which may read this file and nothing else. */
 private fun Context.lend(name: String, data: ByteArray) = (applicationContext as SparkApp).session.work {
-    val file = File(File(cacheDir, "lent"), name.substringAfterLast('/').ifEmpty { "file" })
+    val whole = name.substringAfterLast('/').ifEmpty { "file" }
+    val ending = whole.substringAfterLast('.', "").take(16)
+    // A name in the file system has at most 255 bytes, and a Chinese letter takes three.
+    val stem = whole.removeSuffix(".$ending").let { long -> (120 downTo 0 step 5).map(long::firstPoints).first { it.toByteArray().size <= 200 } }
+    val file = File(File(cacheDir, "lent"), if (ending.isEmpty()) stem else "$stem.$ending")
     val written = withContext(Dispatchers.IO) {
         try {
             file.parentFile?.run { deleteRecursively(); mkdirs() }

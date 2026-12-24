@@ -155,19 +155,32 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
             }
         }
         if (names.isEmpty()) return Taken(if (isNew) text else source, files, missing, tiny)
-        val result = StringBuilder(text)
-        for (reference in references.reversed()) {
+        // Once from the front to the back, because a page may name one picture thousands of times in one paragraph.
+        val result = StringBuilder()
+        val below = StringBuilder()
+        var at = 0
+        var stop = 0
+        fun close() {
+            result.append(text, at, stop).append(below)
+            below.clear()
+            at = stop
+        }
+        for (reference in references) {
             if (reference.address !in names) continue
+            if (below.isNotEmpty() && reference.range.first >= stop) close()
+            result.append(text, at, reference.range.first)
+            at = reference.range.last + 1
             val picture = names[reference.address]?.let { "![${reference.alt}](<$it>)" }
             if (picture != null && !reference.isAlone) {
                 // Below the paragraph, the list or the table, and in the same quote.
-                result.insert(end(reference, result), "\n${reference.quote}\n${reference.quote}$picture")
-                result.delete(reference.range.first, reference.range.last + 1)
+                if (below.isEmpty()) stop = end(reference, text)
+                below.append("\n${reference.quote}\n${reference.quote}$picture")
             } else {
-                result.replace(reference.range.first, reference.range.last + 1, picture.orEmpty())
+                result.append(picture.orEmpty())
             }
         }
-        return Taken(result.toString(), files, missing, tiny)
+        if (below.isNotEmpty()) close()
+        return Taken(result.append(text, at, text.length).toString(), files, missing, tiny)
     }
 
     private suspend fun load(addresses: List<String>): Map<String, ByteArray> {

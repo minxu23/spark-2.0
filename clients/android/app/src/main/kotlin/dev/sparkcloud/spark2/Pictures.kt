@@ -27,6 +27,7 @@ object Pictures : PictureFitter {
     private const val PLAIN = 600_000
     private const val MOVING = 3_000_000
     private const val SHOWN = 2400
+    private const val LONGEST = 30_000
 
     override suspend fun fit(data: ByteArray): Answer = withContext(Dispatchers.Default) {
         val facts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -38,7 +39,7 @@ object Pictures : PictureFitter {
             width <= 0 || height <= 0 -> Answer.Missing
             width < 40 || height < 40 -> Answer.Tiny
             // A small file can claim to be huge.
-            width > 30_000 || height > 30_000 || width.toLong() * height > 40_000_000 -> Answer.Missing
+            width > LONGEST || height > LONGEST || width.toLong() * height > 40_000_000 -> Answer.Missing
             // Only the first picture of a moving one could be made smaller.
             ending != null && data.size <= (if (ending == "gif") MOVING else PLAIN) -> Answer.Picture(data, ending)
             else -> smaller(data, width, height)?.let { Answer.Picture(it, "jpg") } ?: Answer.Missing
@@ -66,7 +67,8 @@ object Pictures : PictureFitter {
     fun size(data: ByteArray): Pair<Int, Int>? {
         val facts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(data, 0, data.size, facts)
-        if (facts.outWidth <= 0 || facts.outHeight <= 0) return null
+        // No screen has room for a line of a million points.
+        if (facts.outWidth !in 1..LONGEST || facts.outHeight !in 1..LONGEST) return null
         return if (held(data) in 5..8) facts.outHeight to facts.outWidth else facts.outWidth to facts.outHeight
     }
 

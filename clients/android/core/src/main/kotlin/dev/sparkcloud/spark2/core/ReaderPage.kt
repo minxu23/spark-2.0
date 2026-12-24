@@ -55,8 +55,12 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
         }
 
         /** The same inside one part of a paragraph, counted from its beginning. */
-        fun marks(path: List<Int>, part: Part): List<Marked> = marks(path).filter { it.spot.start < part.end && it.spot.end > part.start }
-            .map { Marked(it.highlight, it.spot.copy(start = maxOf(it.spot.start, part.start) - part.start, end = minOf(it.spot.end, part.end) - part.start)) }
+        fun marks(path: List<Int>, part: Part): List<Marked> {
+            // The end of the line where the paragraph was cut counts and is not shown.
+            val size = part.text.text.codePointCount(0, part.text.text.length)
+            return marks(path).map { Marked(it.highlight, it.spot.copy(start = maxOf(it.spot.start - part.start, 0), end = minOf(it.spot.end - part.start, size))) }
+                .filter { it.spot.start < it.spot.end }
+        }
 
         internal fun row(section: ReadingSection, block: Int, offset: Int = 0): Int {
             val rows = rows[section].orEmpty()
@@ -297,13 +301,17 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
             fun isSame(index: Int) = SparkText.nfc(paragraphs[index]).points().let { it.size == place.seal.length && place.seal.matches(it, 0) }
             val paragraph = if (place.paragraph in paragraphs.indices && isSame(place.paragraph)) place.paragraph
                 else paragraphs.indices.filter(::isSame).minByOrNull { kotlin.math.abs(it - place.paragraph) } ?: place.paragraph
+            // A heading may stand right above the long text, in the same paragraph.
+            if (place.offset > 0) blocks.indexOfFirst { it.paragraph == paragraph && long(it) != null }.let { if (it >= 0) return it }
             return blocks.indexOfFirst { it.paragraph >= paragraph }.let { if (it < 0) blocks.lastIndex else it }
         }
 
         private const val PART = 1500
 
+        private fun long(block: ArticleBlock) = (block.kind as? ArticleBlock.Kind.Paragraph)?.text?.takeIf { it.length > 2 * PART }
+
         private fun rows(blocks: List<ArticleBlock>): List<Row> = blocks.flatMapIndexed { index, block ->
-            val source = (block.kind as? ArticleBlock.Kind.Paragraph)?.text?.takeIf { it.length > 2 * PART } ?: return@flatMapIndexed listOf(Row(index))
+            val source = long(block) ?: return@flatMapIndexed listOf(Row(index))
             parts(ArticleText.inline(source)).map { Row(index, it) }
         }
 
@@ -316,8 +324,8 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
             while (start < text.length || parts.isEmpty()) {
                 var end = text.length
                 if (end - start > 2 * PART) {
-                    val near = text.lastIndexOf('\n', start + 2 * PART).takeIf { it >= start + PART / 2 }
-                        ?: (start + 2 * PART downTo start + PART / 2).firstOrNull { text[it] in "。！？.!?" }
+                    val range = start + 2 * PART downTo start + PART / 2
+                    val near = range.firstOrNull { text[it] == '\n' } ?: range.firstOrNull { text[it] in "。！？.!?" }
                     end = if (near != null) near + 1 else start + PART + if (text[start + PART].isLowSurrogate()) 1 else 0
                 }
                 val shown = if (end < text.length && text[end - 1] == '\n') end - 1 else end

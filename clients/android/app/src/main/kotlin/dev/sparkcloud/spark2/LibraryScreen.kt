@@ -83,8 +83,9 @@ fun TodayScreen(connection: Connection, place: Place, covered: Boolean) {
     var resumed by remember(connection) { mutableStateOf<ShelfItem?>(null) }
     val stamp by connection.store.stamp.collectAsStateWithLifecycle()
     val shown by list.state.collectAsStateWithLifecycle()
+    val changes by connection.changes.collectAsStateWithLifecycle()
     // It may have been read to its end or moved to the trash.
-    LaunchedEffect(connection, stamp, shown.items) { resumed = connection.resumed() }
+    LaunchedEffect(connection, stamp, changes, shown.items) { resumed = connection.resumed() }
     LaunchedEffect(connection) { if (connection.hasBrief) connection.brief.load() }
     LaunchedEffect(list) { if (!list.state.value.loaded) list.reload() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { list.refreshAfterMidnight() } }
@@ -94,15 +95,16 @@ fun TodayScreen(connection: Connection, place: Place, covered: Boolean) {
             Meta(connection.title)
             Meta(todayText())
         }
-        Rows(connection, list, place, place.todayRows, Modifier.weight(1f), today = true, reload = {
+        val picked = brief.value?.let { value -> listOfNotNull(value.edition) + value.items }.orEmpty()
+        // With so little there is nothing to choose from.
+        val hasBrief = picked.isNotEmpty() && (brief.value?.total ?: 0) > 3
+        Rows(connection, list, place, place.todayRows, Modifier.weight(1f), today = true, head = if (hasBrief) "brief" else resumed?.let { "resumed" }, reload = {
             list.reload()
             if (connection.hasBrief) connection.brief.load()
         }, empty = {
             Note(if (connection.isLocal) "今天还没有收录。点右上角的加号存一个网页或写一条随手记，也可以在其他应用里分享到 Spark。" else "今天还没有更新的资料。", "看全部资料") { place.open(ShelfFilter()) }
         }, show = { place.today = it.key }) {
-            val picked = brief.value?.let { value -> listOfNotNull(value.edition) + value.items }.orEmpty()
-            // With so little there is nothing to choose from.
-            if (picked.isNotEmpty() && (brief.value?.total ?: 0) > 3) {
+            if (hasBrief) {
                 item("brief") { SectionTitle("今日简报", "未读 ${brief.value?.unread} 篇") }
                 items(picked, { "brief ${it.key}" }) { ItemRow(connection, it, today = true) { place.today = it.key } }
             }
@@ -110,7 +112,7 @@ fun TodayScreen(connection: Connection, place: Place, covered: Boolean) {
                 item("resumed title") { SectionTitle("继续阅读") }
                 item("resumed") { ItemRow(connection, item, today = false) { place.today = item.key } }
             }
-            if (picked.isNotEmpty() || resumed != null) item("today") { SectionTitle("今天更新") }
+            if (hasBrief || resumed != null) item("today") { SectionTitle("今天更新") }
         }
     }
 }
@@ -177,7 +179,7 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
     BackHandler(!covered && connection.hasFacets) { place.open(null) }
     LaunchedEffect(list, words) {
         val now = list.state.value
-        if (now.loaded && words == now.query && now.problem == null) {
+        if (list.answers(words)) {
             if (list.isStale) list.reload()
             return@LaunchedEffect
         }
@@ -247,17 +249,17 @@ private fun Bar(title: String, connection: Connection, place: Place, back: (() -
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListState, modifier: Modifier, today: Boolean, reload: suspend () -> Unit,
+private fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListState, modifier: Modifier, today: Boolean, head: Any? = null, reload: suspend () -> Unit,
                  empty: @Composable () -> Unit, show: (ShelfItem) -> Unit, above: LazyListScope.() -> Unit = {}) {
     val state by list.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var pulled by remember { mutableStateOf(false) }
     // The list would hold on to the row that was the first one, and hide what is new above it.
-    val top = remember(rows) { arrayOfNulls<Any>(1) }
-    val first = state.items.firstOrNull()?.key
-    if (top[0] != first) {
-        if (top[0] != null && Snapshot.withoutReadObservation { rows.firstVisibleItemIndex == 0 && rows.firstVisibleItemScrollOffset == 0 }) rows.requestScrollToItem(0)
-        top[0] = first
+    val first = head ?: state.problem?.let { "problem" } ?: state.items.firstOrNull()?.key
+    val before = place.tops[rows]
+    if (before != first) {
+        if (before != null && Snapshot.withoutReadObservation { rows.firstVisibleItemIndex == 0 && rows.firstVisibleItemScrollOffset == 0 }) rows.requestScrollToItem(0)
+        if (first == null) place.tops.remove(rows) else place.tops[rows] = first
     }
     PullToRefreshBox(pulled, {
         pulled = true

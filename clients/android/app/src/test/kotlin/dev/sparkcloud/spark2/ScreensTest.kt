@@ -10,6 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -21,11 +22,14 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.sparkcloud.spark2.core.Clip
 import dev.sparkcloud.spark2.core.NamedFile
+import dev.sparkcloud.spark2.core.ShelfItem
+import dev.sparkcloud.spark2.core.ResourceKind
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -225,5 +229,51 @@ let x = 1
         assertTrue(text.createAccessibilityNodeInfo().actionList.any { it.label == "给整段划线" })
         screen.activityRule.scenario.recreate()
         wait { texts().any { it.text.toString() == "正文" } }
+    }
+
+    @Test fun aFormThatIsBeingFilledInComesBackAndDoesNotFillInAnotherOne() {
+        start()
+        waitFor("今天还没有收录")
+        screen.onNodeWithContentDescription("收录").performClick()
+        fun ask(address: String, before: String = "https://…") {
+            screen.onNode(hasSetTextAction() and hasText(before, substring = true)).performTextReplacement(address)
+            screen.onNodeWithText("收录网页").performClick()
+            waitFor("收录到 Spark")
+        }
+        ask("https://a.example.com/1")
+        screen.onNode(hasSetTextAction() and hasText("备注（可选）", substring = true)).performTextInput("关于甲")
+        screen.activityRule.scenario.recreate()
+        waitFor("收录到 Spark")
+        waitFor("https://a.example.com/1")
+        waitFor("关于甲")
+        screen.onNodeWithText("取消").performClick()
+        waitFor("选择文件")
+        ask("https://b.example.org/2", before = "a.example.com")
+        screen.onAllNodesWithText("关于甲", substring = true).assertCountEquals(0)
+    }
+
+    @Test fun whatIsNewStandsOnTopWhenThePersonComesBack() {
+        start()
+        repeat(20) { collect("旧的第 $it 篇", "正文") }
+        screen.onNodeWithText("书架").performClick()
+        waitFor("全部资料")
+        screen.onNodeWithText("全部资料").performClick()
+        waitFor("旧的第 19 篇")
+        screen.onNodeWithText("我的").performClick()
+        screen.waitForIdle()
+        collect("新的一篇", "正文")
+        screen.onNodeWithText("书架").performClick()
+        waitFor("新的一篇")
+        screen.onNodeWithText("新的一篇").assertIsDisplayed()
+    }
+
+    @Test fun anArticleInTheTrashIsNotOfferedAgain() {
+        start()
+        val id = collect("读到一半", "正文")
+        screen.runOnUiThread { app.session.openLibrary()!!.page(ShelfItem.Key(ResourceKind.DOC, id))!!.let { page -> app.session.work { page.open(); page.keepPlace(page.state.value.section, 0) } } }
+        collect("另一篇", "正文")
+        waitFor("继续阅读")
+        screen.runOnUiThread { app.session.work { app.session.openLibrary()!!.setArchived(id, true) } }
+        waitFor("继续阅读", gone = true)
     }
 }

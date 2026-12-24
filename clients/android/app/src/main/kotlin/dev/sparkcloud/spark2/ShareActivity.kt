@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -82,7 +83,12 @@ class ShareActivity : ComponentActivity() {
 
 /** What will be stored, before it is. */
 @Composable
-fun CollectForm(library: Connection, incoming: Incoming, close: () -> Unit, done: (String) -> Unit) {
+fun CollectForm(library: Connection, incoming: Incoming, close: () -> Unit, done: (String) -> Unit) =
+    // What was written is kept over a new start, but only for the same content.
+    key(incoming.address, incoming.text, incoming.files.map { it.name to it.data.size }) { Form(library, incoming, close, done) }
+
+@Composable
+private fun Form(library: Connection, incoming: Incoming, close: () -> Unit, done: (String) -> Unit) {
     // The same item twice is stored once, also when the first answer is not seen.
     val id = rememberSaveable { java.util.UUID.randomUUID().toString() }
     var title by rememberSaveable { mutableStateOf(incoming.title) }
