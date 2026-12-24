@@ -2105,6 +2105,7 @@ async function holdReader(reader) {
 async function reopenShared(reader, rev, shared) {
   const row = shelfPage?.items.find(item => item.kind === reader.kind && item.id === reader.id);
   if (row) row.shared = shared;
+  if (reader.kind === "doc") editor.shared(reader.id, reader.data.rev, rev, shared);
   if (!savedReview && !pendingReview) {
     for (const pick of picks) if (pick.kind === reader.kind && pick.id === reader.id && pick.rev === reader.data.rev) pick.rev = rev;
   }
@@ -3365,14 +3366,18 @@ function clipLinks(urls) {
   if (!urls.length) return notify("请先填写链接。", true);
   let episodes = false;
   return run(async () => {
-    const before = new Set(inbox.items.map(item => item.id));
-    adopt(await post("subscription_clip", { urls }));
-    const found = inbox.items.filter(item => selectable(item) && (!before.has(item.id) || urls.includes(item.url)));
+    const reply = await post("subscription_clip", { urls });
+    adopt(reply);
+    // Only what was asked for. Other new entries wait for their own choice.
+    const clipped = Array.isArray(reply.clipped) ? reply.clipped.map(getItem).filter(Boolean) : null;
+    const found = clipped?.filter(selectable) ?? [];
+    const barred = clipped?.filter(item => item.video && runnable.has(item.state) && !hasJob(item) && !selectable(item)).length;
+    const unable = barred ? `${barred} 个视频链接留在待处理，这台服务现在不能整理节目。` : "";
     if (!found.length || found.some(item => isEpisode(item, true))) {
       $("dialog").close();
       setView("inbox");
       resetFilters();
-      if (!found.length) return notify("这些链接已收录过，沿用已有条目。");
+      if (!found.length) return notify(!clipped ? "已加入待处理，请选择后收录。" : unable || "这些链接已收录过或正在处理，沿用已有条目。", Boolean(unable));
       for (const item of found) changeSelection(item.id, true);
       episodes = true;
       return;
@@ -3393,8 +3398,9 @@ function clipLinks(urls) {
     await load();
     addedToShelf();
     const bad = failed.length ? `${failed.length} 个链接没有抓到，可在「订阅与待处理」重试。` : "";
+    const rest = bad + unable;
     notify(leftOut > 0 ? `存储空间不够，有 ${Number(leftOut)} 条没有收录。请腾出空间，或请管理员提高上限后重试。` :
-      `${documents.length ? `已收录 ${documents.length} 篇。` : ""}${bad}`, Boolean(bad || leftOut));
+      `${documents.length ? `已收录 ${documents.length} 篇。` : ""}${rest}`, Boolean(rest || leftOut));
   }, reconcile).then(() => { if (episodes) return preview(); });
 }
 

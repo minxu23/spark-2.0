@@ -5406,6 +5406,7 @@ function keeper({ feed = [] } = {}) {
     if (op === "subscription_clip") {
       state.items = body.urls.map((url, index) => ({ id: `c${index}`, source: "single-1", state: "unknown", title: url, url, video: url.includes("youtube") ? "abcdefghijk" : "", document: "", job: "", published: "" }));
     }
+    if (op === "subscription_clip") return { ...fixture(), items: [{ ...state.items[0], id: "stranger", title: "别的新条目" }, ...state.items], clipped: state.items.map(item => item.id) };
     if (op === "subscription_plan") return { plan: "p1", count: body.selected.length, allowAudio: false, service: "team", groups: [], model: "仅抓取正文",
       ...freeTerms, expectedCalls: 0, remaining: 5 };
     if (op === "subscription_confirm") return { plan: "p1" };
@@ -5516,6 +5517,7 @@ test("收录网页链接一步完成，含节目时先看计划", async () => {
   app.$("clip-form").querySelector('[name="urls"]').value = "https://a.invalid/1\nhttps://a.invalid/2";
   await app.fire(app.$("clip-form"), "submit");
   await settle();
+  assert.deepEqual(callsFor(app, "subscription_plan")[0].selected, ["c0", "c1"]);
   assert.deepEqual(callsFor(app, "subscription_start"), [{ plan: "p1" }]);
   assert.match(app.$("feedback").textContent, /已收录 1 篇。1 个链接没有抓到/);
   await app.fire(app.$("capture"), "click");

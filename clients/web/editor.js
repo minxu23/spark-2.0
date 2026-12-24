@@ -115,7 +115,7 @@ globalThis.createEditor = host => {
     if (!body) return notify("请先写内容。", true);
     if (tooLong(body)) return;
     const first = body.split("\n").find(line => line.trim()).replace(/^[#>\s*+-]+/, "").trim();
-    const title = draft.title.trim() || (first.length > 40 ? first.slice(0, 40) + "…" : first) || "随手记";
+    const title = draft.title.trim() || ([...first].length > 40 ? [...first].slice(0, 40).join("") + "…" : first) || "随手记";
     // A heading that became the title is not shown twice.
     const rest = body.replace(/^#{1,6}\s[^\n]*\n+/, "");
     const text = !draft.title.trim() && first === title && rest.trim() && rest !== body ? rest : body;
@@ -141,7 +141,8 @@ globalThis.createEditor = host => {
   // ---- Editing an own article
 
   function edit(id) {
-    if (edits.has(id)) return editForm(edits.get(id));
+    if (edits.has(id) && changed(edits.get(id))) return editForm(edits.get(id));
+    edits.delete(id); // Nothing was written, so the latest text is read.
     const active = ticket;
     run(async () => {
       const doc = await post("read", { id });
@@ -249,6 +250,7 @@ globalThis.createEditor = host => {
 
   function askArchive({ id, title, rev, shared }) {
     modal("移到废纸篓", `<p>「${esc(title)}」会从书架和所有设备上消失，可以随时从废纸篓恢复。</p>
+      ${edits.has(id) && changed(edits.get(id)) ? '<p class="error">这篇文章有未保存的修改，会一起丢掉。</p>' : ""}
       ${shared ? "<p>共享会立即停止，恢复后需要重新共享。</p>" : ""}`,
       button("取消", "label-close", id) + button("移到废纸篓", "archive-confirm", JSON.stringify([id, rev]), "primary"));
   }
@@ -322,8 +324,16 @@ globalThis.createEditor = host => {
     }
   }
 
+  // Sharing raises the revision and leaves the text as it was, so a kept draft goes on from there.
+  function shared(id, from, to, on) {
+    const draft = edits.get(id);
+    if (!draft || draft.pending || draft.base !== from) return;
+    draft.base = to;
+    draft.shared = on;
+  }
+
   return {
-    act, capture, edit, labelForm, askArchive, loadBin, renderBin, unsaved, labels,
+    shared, act, capture, edit, labelForm, askArchive, loadBin, renderBin, unsaved, labels,
     drafted: id => edits.has(id) && changed(edits.get(id)),
     available: () => host.canImport(),
     reset: () => { ticket++; note = open = bin = null; edits.clear(); }
