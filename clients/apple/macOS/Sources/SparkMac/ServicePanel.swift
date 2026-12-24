@@ -1437,7 +1437,13 @@ struct ServicePanel: View {
                         else { return }
                         var payload:[String:Any] = ["request":request,"video":plan.video,"allowAudio":plan.allowAudio]
                         if let model = plan.ownModel { payload["model"] = model }
-                        let job:ServiceConnection.Job = try await link.api.call("submit",payload)
+                        let job:ServiceConnection.Job
+                        do { job = try await link.api.call("submit",payload) }
+                        catch let error as ServiceConnection.Failure where error.modelChanged {
+                            // The question on screen names the old model.
+                            if preview == plan { preview = nil }
+                            throw error
+                        }
                         guard isCurrentTasks(link) else { return }
                         taskInfo = currentInfo
                         taskSession = link.connectionSession
@@ -1575,7 +1581,10 @@ struct ServicePanel: View {
             } catch {
                 guard isCurrentTasks(link) else { return }
                 clearJobs()
-                switch (error as? ServiceConnection.Failure)?.code {
+                let failure = error as? ServiceConnection.Failure
+                switch failure?.code {
+                case 409 where failure?.modelChanged == true:
+                    message = "整理节目的模型或费用条件已变化，请刷新任务后重新确认。"
                 case 404, 409:
                     message = "任务状态已变化，请刷新核对。"
                 case 401, 403, 429, 503:
