@@ -105,6 +105,7 @@ class Workspace:
         self.enabled = enabled
         # The worker of a Linux server asks the model of each member. The Mac's worker uses a local one for everybody.
         self.own_models, self.listening, self.worker, self.progress, self.served = False, True, None, {}, {}
+        self.answers, self.answering = {}, {}
         # When YouTube last refused this server.
         self.turned_away = 0
         require(mode in ("local","team", "cloud") and quota > 0)
@@ -301,12 +302,14 @@ class Workspace:
         return shutil.disk_usage(os.path.dirname(os.path.abspath(self.path))).free >= DISK_RESERVE
 
     def call(self, op, token, data):
-        from . import devices, publications, relays, storage, subscription_flow
+        from . import devices, publications, relays, review_answers, storage, subscription_flow
         require(op not in GROWING or self.has_room(), 507, "storage_full")
         if op in subscription_flow.OPERATIONS:
             return subscription_flow.call(self, op, token, data)
         if op in relays.WORK:
             return relays.work(self, op, token, data)
+        if op in review_answers.OPERATIONS:
+            return review_answers.call(self, op, token, data)
         if op == "model_test":
             from .member_models import test
             return test(self, token, data)
@@ -453,7 +456,7 @@ class Workspace:
             require(can_manage_sources, 403, "access_denied")
             return investment.call(c, op, user, data, now, self.mode)
         if op == "capabilities":
-            from . import assets, tasks
+            from . import assets, review_answers, tasks
             available = state == "active"
             return dict(version=1, publicationHistory=can_publish, publicSources=can_publish,
                         publicMarks=can_publish, publicationPictures=can_publish,
@@ -464,7 +467,9 @@ class Workspace:
                         reports=reports.capabilities(available, self.mode, role), readingEarlier=available,
                         investment=investment.capabilities(can_manage_sources, self.mode),
                         documentImport=available and not paired and role in ("owner", "member"),
-                        reading=available, taskExecution=available, episodeTerms=tasks.episode_terms(self, c, me), memberModels=available and self.own_models and role != "guest" and not paired, subscriptionSources=can_manage_sources,
+                        reading=available, taskExecution=available, episodeTerms=tasks.episode_terms(self, c, me), reviewAnswers=available and review_answers.available(self, role, paired),
+                        reviewChoice=review_answers.shown(self, c, me, role, paired) if available else "",
+                        memberModels=available and self.own_models and role != "guest" and not paired, subscriptionSources=can_manage_sources,
                         subscriptionAutomation=can_manage_sources, jobBatch=available and role != "guest", jobPause=available and self.enabled and role != "guest", service=self.mode, member=me, role=role, paired=paired,
                         workspace=c.execute("SELECT id FROM identity").fetchone()[0],
                         episode=available and self.enabled and role != "guest", quota=self.quota,

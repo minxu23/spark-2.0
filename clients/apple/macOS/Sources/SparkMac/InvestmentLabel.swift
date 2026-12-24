@@ -11,7 +11,7 @@ enum InvestmentLabel {
         "thesis": "判断", "condition": "条件", "metric": "指标", "observation": "数值", "evidence": "证据", "link": "关联",
         "option": "方案", "task": "待办", "event": "事件", "decision": "决策", "signal": "提醒", "suggestion": "模型建议", "report": "报告",
         "preview": "发布前预期", "promise": "管理层承诺", "variance": "偏差说明", "calculation": "测算", "investigation": "调查", "finding": "调查结果",
-        "project": "项目信息", "round": "评审轮次", "opinion": "评审意见", "memo": "决策材料"
+        "project": "项目信息", "round": "评审轮次", "opinion": "评审意见", "memo": "决策材料", "outlook": "成败设想"
     ]
     static let unseen = "存在你无权查看的材料"
     static func type(_ value: String) -> String { types[value] ?? value }
@@ -39,7 +39,9 @@ enum InvestmentLabel {
         "type": ["year": "年度", "half": "半年", "quarter": "季度", "month": "月度"],
         "period": ["year": "年", "half": "半年", "quarter": "季度", "month": "个月"],
         "cycle": ["weekly": "每周", "monthly": "每月", "quarterly": "每季度", "semiannual": "每半年", "yearly": "每年"],
-        "standing": ["current": "待处理", "superseded": "已有更新的提醒", "withdrawn": "已不再成立", "resolved": "已处理"],
+        "standing": ["current": "待处理", "superseded": "已有更新的提醒", "withdrawn": "已不再成立", "resolved": "已处理",
+                     "watch": "关注中", "focus": "重点", "paused": "暂缓", "excluded": "已排除"],
+        "informant": ["customer": "已买的客户", "prospect": "没买的客户", "former": "前员工", "peer": "同行", "expert": "专家", "company": "公司自己"],
         "result": ["triggered": "已触发", "unverified": "待核实", "ready": "数量已够，等待确认", "untriggered": "未触发",
                    "counting": "数量还不够", "empty": "还没有数值", "manual": "由责任人判断"],
         "cell": ["meets": "符合条件", "fails": "不符合条件", "unrecorded": "未录入", "undisclosed": "未披露", "incomparable": "不可比",
@@ -104,7 +106,7 @@ enum InvestmentLabel {
         let count = rule["periods"]?.integer ?? 1
         let span = count == 1 ? "最近一期" : "连续 \(count) " + (["half": "个半年", "month": "个月", "year": "年"][rule.text("period")] ?? "个季度")
         let basis = metric.map { value("scope", $0.text("scope")) + value("span", $0.text("span")) } ?? ""
-        return (metric?.text("name") ?? "指标") + "（" + basis + "）" + span + value("op", rule.text("op")) + " " + amount(rule.text("threshold"), metric)
+        return (metric.map(project.label) ?? "指标") + "（" + basis + "）" + span + value("op", rule.text("op")) + " " + amount(rule.text("threshold"), metric)
     }
 
     static func position(_ value: InvestmentValue?) -> String {

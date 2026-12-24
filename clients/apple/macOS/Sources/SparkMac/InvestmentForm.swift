@@ -4,7 +4,7 @@ import SwiftUI
 /// How one field of a record is filled in. What it accepts comes from the shared schema.
 struct InvestmentField {
     enum Control {
-        case line, text, decimal, choice, date, flag, period, member
+        case line, text, decimal, choice, date, flag, period, member, subject
         case one(String), many(String)
     }
     let key: String
@@ -42,6 +42,7 @@ struct InvestmentField {
             .init("name", "名称", .line, "例如：毛利率"), .init("unit", "单位", .line, "例如：%、亿元、万片"),
             .init("currency", "币种", .line, "金额类指标填写，例如 CNY"),
             .init("scope", "口径", .choice), .init("span", "期间口径", .choice, "累计数和单季数分成两个指标"),
+            .init("subject", "属于哪个对象", .subject, "选择后会出现在「对象对照」里"),
             .init("note", "备注", .text)
         ]
         case "observation": [
@@ -55,9 +56,16 @@ struct InvestmentField {
             .init("note", "备注", .text)
         ]
         case "evidence": [
-            .init("nature", "性质", .choice), .init("subject", "对象", .line, "例如：客户甲。计数条件按对象去重"),
+            .init("nature", "性质", .choice), .init("informant", "访谈来源", .choice, "来自访谈时填写。没买的客户和前员工常常说得最直接"),
+            .init("subject", "对象", .line, "例如：客户甲。计数条件按对象去重"),
             .init("verdict", "核实结果", .choice), .init("published", "发布日期", .date),
             .init("origin", "归为同一来源", .line, "几条证据填相同的名称，就只算一个独立来源"), .init("note", "备注", .text)
+        ]
+        case "outlook": [
+            .init("title", "标题", .line, "例如：独立发展的情形"), .init("subject", "对象", .subject), .init("option", "对应方案", .one("option")),
+            .init("strength", "最突出的强项", .text, "只写一项。没有突出的强项，也请写明"),
+            .init("upside", "做成了会怎样", .text, "能有多大，凭什么这样估计"), .init("premises", "要同时成立的判断", .many("thesis")),
+            .init("downside", "最坏会怎样", .text, "会损失多少，能不能承受"), .init("calculation", "依据的测算", .one("calculation")), .init("note", "备注", .text)
         ]
         case "option": [
             .init("name", "方案", .line), .init("baseline", "这是「维持现状或暂缓」方案", .flag),
@@ -153,6 +161,9 @@ struct InvestmentFields: View {
                 control(field)
                 if !field.hint.isEmpty { Text(field.hint).font(.caption).foregroundStyle(Theme.muted) }
             }.frame(maxWidth: .infinity, alignment: .leading)
+            if type == "metric", field.key == "name" {
+                ForEach(InvestmentStarters.hints(for: draft.text("name")), id: \.self) { Text($0).font(.caption).foregroundStyle(Theme.gold).fixedSize(horizontal: false, vertical: true) }
+            }
             if type == "condition", field.key == "kind", draft.text("kind") != "manual" {
                 InvestmentRuleFields(kind: draft.text("kind"), rule: value("rule"), project: entry.project)
             }
@@ -160,8 +171,26 @@ struct InvestmentFields: View {
     }
 
     /// With one person in the project there is nobody else to choose.
-    private func hidden(_ field: InvestmentField) -> Bool {
+    /// Records the draft names that have been deleted, by a Mac that didn't know they were in use. They stay in sight, or saving would fail without a way out.
+    func missing(_ key: String, _ kind: String) -> [String] {
+        let named = draft[key]?.string.map { [$0] } ?? draft.strings(key), known = Set(entry.project.current(kind).map(\.id))
+        return named.filter { !known.contains($0) }
+    }
+
+    private func chosen(_ id: String, _ key: String) -> Binding<Bool> {
+        Binding(get: { draft.strings(key).contains(id) }, set: { on in
+            let kept = draft.strings(key).filter { $0 != id } + (on ? [id] : [])
+            draft = draft.setting(key, kept.isEmpty ? nil : .list(kept.map { .text($0) }))
+        })
+    }
+
+    func hidden(_ field: InvestmentField) -> Bool {
         if case .member = field.control { return entry.members.count < 2 }
+        // One that has been removed stays in sight, so that the record can be put right.
+        if case .subject = field.control { return !entry.outlook || entry.project.subjects.isEmpty && draft[field.key] == nil }
+        if field.key == "informant" { return !entry.outlook }
+        if type == "outlook", field.key == "premises" { return entry.project.current("thesis").isEmpty && draft[field.key] == nil }
+        if type == "outlook", field.key == "option" { return !entry.project.info.enterprise }
         // An older service refuses what it doesn't know.
         if type == "decision", ["memo", "cause", "lesson"].contains(field.key) { return !entry.reviews || field.key == "memo" && entry.project.current("memo").isEmpty }
         return false
@@ -202,19 +231,24 @@ struct InvestmentFields: View {
         case .one(let kind):
             let items = entry.project.current(kind)
             Picker(field.label, selection: text(field.key)) {
-                Text("请选择").tag("")
+                Text(type == "outlook" ? "不填" : "请选择").tag("")
                 ForEach(items) { Text(entry.project.label($0)).tag($0.id) }
+                ForEach(missing(field.key, kind), id: \.self) { Text("已删除的记录").tag($0) }
+            }.secondaryPicker().labelsHidden().accessibilityLabel(field.label)
+        case .subject:
+            let subjects = entry.project.subjects, chosen = draft.text(field.key)
+            Picker(field.label, selection: text(field.key)) {
+                Text("不填").tag("")
+                ForEach(subjects) { Text($0.name).tag($0.id) }
+                if !chosen.isEmpty, !subjects.contains(where: { $0.id == chosen }) { Text(entry.project.subjectName(chosen)).tag(chosen) }
             }.secondaryPicker().labelsHidden().accessibilityLabel(field.label)
         case .many(let kind):
-            let items = entry.project.current(kind)
-            if items.isEmpty { Text("项目里还没有\(InvestmentLabel.type(kind))。").foregroundStyle(Theme.muted) }
-            ForEach(items) { item in
-                Toggle(entry.project.label(item), isOn: Binding(
-                    get: { draft.strings(field.key).contains(item.id) },
-                    set: { on in
-                        let kept = draft.strings(field.key).filter { $0 != item.id } + (on ? [item.id] : [])
-                        draft = draft.setting(field.key, kept.isEmpty ? nil : .list(kept.map { .text($0) }))
-                    }))
+            let items = entry.project.current(kind), gone = missing(field.key, kind)
+            if items.isEmpty, gone.isEmpty { Text("项目里还没有\(InvestmentLabel.type(kind))。").foregroundStyle(Theme.muted) }
+            ForEach(items) { Toggle(entry.project.label($0), isOn: chosen($0.id, field.key)) }
+            if !gone.isEmpty {
+                ForEach(gone, id: \.self) { Toggle("已删除的记录", isOn: chosen($0, field.key)) }
+                Text("取消勾选「已删除的记录」后才能保存。").font(.caption).foregroundStyle(Theme.gold)
             }
         }
     }
@@ -476,7 +510,7 @@ enum InvestmentMessage {
                          "items": "指标和预期", "low": "指引下限", "high": "指引上限", "expected": "我的预期", "inputs": "填写的数值", "peers": "可比公司", "multiple": "倍数",
                          "scenarios": "情景", "changes": "情景里的改动", "rows": "敏感性取值", "columns": "敏感性取值", "unit": "单位", "currency": "币种",
                          "limits": "上限", "cost": "费用上限", "steps": "步骤", "materials": "步骤的材料", "query": "步骤的数据", "question": "问题", "secrets": "保密词",
-                         "reviewers": "评审人", "due": "截止日期", "points": "意见", "text": "内容", "stance": "结论", "request": "决策请求"]
+                         "reviewers": "评审人", "due": "截止日期", "points": "意见", "text": "内容", "stance": "结论", "request": "决策请求", "subject": "对象", "subjects": "研究对象"]
             let key = problem.field.split(separator: ".").last.map(String.init) ?? ""
             let label = names[key] ?? InvestmentSchema.recordTypes.lazy.flatMap { InvestmentField.all($0, editing: true) }.first { $0.key == key }?.label
             if key == "observation" { return "选中的数值已不能使用，请重新选择。" }
@@ -486,6 +520,11 @@ enum InvestmentMessage {
             text += "\n" + problem.records.prefix(5).map(project.label).joined(separator: "、")
         }
         return text
+    }
+
+    /// For a sheet that edits what it showed when it was opened, and has no second version to show.
+    static func reopening(_ error: Error, _ project: InvestmentProject?) -> String {
+        (error as? InvestmentProblem)?.reason == "revision_conflict" ? "打开这个窗口后，内容又被改过，这次没有保存。请取消，再重新打开查看和修改。" : text(error, project)
     }
 
     static func text(_ error: Error, _ project: InvestmentProject?) -> String {
@@ -503,7 +542,8 @@ enum InvestmentHistory {
         "steps": "步骤", "limits": "上限", "entity": "对象", "round": "轮次", "elapsed": "用时（秒）", "reason": "说明", "text": "内容", "step": "步骤",
         "investigation": "调查", "used": "已采用", "materials": "引用的材料", "asOf": "资料截至", "period": "期间", "timezone": "时区",
         "reviewers": "评审人", "due": "截止日期", "cancelled": "取消原因", "points": "意见", "stance": "结论", "role": "角色", "to": "针对的意见", "point": "第几条", "reply": "回应",
-        "memo": "决策材料", "cause": "主要原因", "lesson": "经验", "request": "决策请求", "amount": "金额及用途", "strategy": "战略依据", "worst": "最坏情景", "plan": "执行计划", "summary": "摘要"
+        "memo": "决策材料", "cause": "主要原因", "lesson": "经验", "request": "决策请求", "amount": "金额及用途", "strategy": "战略依据", "worst": "最坏情景", "plan": "执行计划", "summary": "摘要",
+        "subject": "对象", "calculation": "测算"
     ]
 
     /// Describes what one version says differently from an earlier one.
@@ -524,7 +564,7 @@ enum InvestmentHistory {
         if record.type == "investigation" { return item.text("question") + "（" + InvestmentLabel.value("step", item.text("state")) + "）" }
         if let metric = item["metric"]?.string {
             let numbers = ["low": "下限", "high": "上限", "expected": "预期"].sorted { $0.key > $1.key }.compactMap { pair in item[pair.key]?.string.map { pair.value + " " + $0 } }
-            return (project.record("metric", metric)?.text("name") ?? "指标") + " " + (numbers + [item.text("guidance"), item.text("question")].filter { !$0.isEmpty }).joined(separator: "，")
+            return project.metricName(metric) + " " + (numbers + [item.text("guidance"), item.text("question")].filter { !$0.isEmpty }).joined(separator: "，")
         }
         if record.type == "opinion" { return InvestmentLabel.value("point", item.text("kind")) + "：" + (project.isMuted(record) ? project.gone : item.text("text")) }
         if let changes = item["changes"]?.array { return item.text("name") + "（" + changes.map { summary($0, record, project) }.joined(separator: "，") + "）" }
@@ -541,7 +581,8 @@ enum InvestmentHistory {
         case .text(let text):
             if key == "owner" { return entry.name(text) }
             if key == "value", record.type == "observation", project.isLocked(record) { return project.withheld(record) }
-            if key == "metric" { return project.record("metric", text)?.text("name") ?? "指标" }
+            if key == "metric" { return project.metricName(text) }
+            if key == "subject", ["metric", "outlook"].contains(record.type) { return project.subjectName(text) }
             if key == "about" { return project.label("decision:" + text) }
             if key == "signal" { return project.label("signal:" + text) }
             if key == "evidence", record.type == "link" { return project.label("evidence:" + text) }
@@ -549,7 +590,7 @@ enum InvestmentHistory {
             if key == "round" { return project.label("round:" + text) }
             if key == "to" { return project.label("opinion:" + text) }
             if key == "memo" { return project.label("memo:" + text) }
-            if key == "option" { return project.label("option:" + text) }
+            if ["option", "calculation"].contains(key) { return project.label(key + ":" + text) }
             if key == "investigation" { return project.versions("investigation", text).last { $0.data != nil }?.text("question") ?? "调查" }
             if key == "step", record.type == "finding" {
                 let steps = project.record("investigation", record.text("investigation"))?.data?["steps"]?.array ?? []
@@ -562,7 +603,7 @@ enum InvestmentHistory {
                 return items.map { entry.name($0.text("member")) + "（" + InvestmentLabel.value("role", $0.text("role")) + "）" }.joined(separator: "、")
             }
             if items.contains(where: { !$0.fields.isEmpty }) { return items.map { summary($0, record, project) }.joined(separator: "；") }
-            let type = String(key.dropLast())
+            let type = key == "premises" ? "thesis" : String(key.dropLast())
             return items.compactMap(\.string).map { project.label(type + ":" + $0) }.joined(separator: "、")
         case .object:
             if key == "rule" { return InvestmentLabel.rule(record, in: project) }

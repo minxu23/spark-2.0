@@ -3,12 +3,11 @@ import SwiftUI
 
 extension InvestmentStore {
     /// Adds the common metrics the project does not have yet.
-    func start(_ id: String, _ chosen: Set<String>) async throws {
+    func start(_ id: String, _ chosen: Set<String>, for subject: String = "") async throws {
         guard let project = entry(id)?.project else { return }
-        let existing = Set(project.current("metric").map { $0.text("name") })
-        let currency = project.info.data["subjects"]?.array.first?.text("currency") ?? ""
+        let (existing, currency) = project.starting(for: subject)
         let changes = InvestmentStarters.metrics.filter { chosen.contains($0.name) && !existing.contains($0.name) }
-            .map { InvestmentChange("metric", Self.newID("m"), $0.data(currency: currency)) }
+            .map { InvestmentChange("metric", Self.newID("m"), $0.data(currency: currency).setting("subject", subject.isEmpty ? nil : .text(subject))) }
         if !changes.isEmpty { try await write(id, changes) }
     }
 
@@ -24,10 +23,20 @@ extension InvestmentStore {
     }
 }
 
+extension InvestmentProject {
+    /// Names of the metrics this subject has, or the project as a whole, and the currency new ones are counted in.
+    func starting(for subject: String) -> (existing: Set<String>, currency: String) {
+        let data = subject.isEmpty ? info.data["subjects"]?.array.first : subjects.first { $0.id == subject }?.data
+        return (Set(current("metric").filter { $0.text("subject") == subject }.map { $0.text("name") }), data?.text("currency") ?? "")
+    }
+}
+
 struct InvestmentStarterSheet: View {
     let store: InvestmentStore
     let project: String
     @State private var chosen = Set<String>()
+    @State private var subject = ""
+    @State private var started = false
     @State private var error = ""
     @State private var saving = false
     @Environment(\.dismiss) private var dismiss
@@ -35,10 +44,17 @@ struct InvestmentStarterSheet: View {
 
     var body: some View {
         if let entry = store.entry(project) {
-            let existing = Set(entry.project.current("metric").map { $0.text("name") })
-            let currency = entry.project.info.data["subjects"]?.array.first?.text("currency") ?? ""
+            let subjects = entry.outlook ? entry.project.subjects : [], (existing, currency) = entry.project.starting(for: subject)
             InvestmentFrame("加入常用指标", error: error) {
                 Text("只建立指标，不填数值。单位和口径之后可以修改。").foregroundStyle(Theme.muted)
+                if !subjects.isEmpty {
+                    InvestmentLabelled("对象") {
+                        Picker("对象", selection: Binding(get: { subject }, set: { choose($0, entry.project) })) {
+                            Text("不指定").tag("")
+                            ForEach(subjects) { Text($0.name).tag($0.id) }
+                        }.secondaryPicker().labelsHidden()
+                    }
+                }
                 ForEach(InvestmentStarters.metrics, id: \.name) { item in
                     let added = existing.contains(item.name), data = item.data(currency: currency)
                     Toggle(isOn: Binding(get: { added || chosen.contains(item.name) }, set: { if $0 { chosen.insert(item.name) } else { chosen.remove(item.name) } })) {
@@ -50,12 +66,22 @@ struct InvestmentStarterSheet: View {
                     saving = true
                     Task {
                         defer { saving = false }
-                        do { try await store.start(project, chosen); dismiss() } catch { self.error = InvestmentMessage.text(error, entry.project) }
+                        do { try await store.start(project, chosen, for: subject); dismiss() } catch { self.error = InvestmentMessage.text(error, entry.project) }
                     }
                 }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).tint(prefs.control).disabled(saving || chosen.isEmpty)
             }
-            .onAppear { if chosen.isEmpty { chosen = Set(InvestmentStarters.metrics.map(\.name)).subtracting(existing) } }
+            .onAppear {
+                guard !started else { return }
+                started = true
+                let all = Set(InvestmentStarters.metrics.map(\.name))
+                choose(subjects.first { !all.isSubset(of: entry.project.starting(for: $0.id).existing) }?.id ?? "", entry.project)
+            }
         }
+    }
+
+    private func choose(_ id: String, _ project: InvestmentProject) {
+        subject = id
+        chosen = Set(InvestmentStarters.metrics.map(\.name)).subtracting(project.starting(for: id).existing)
     }
 }
 

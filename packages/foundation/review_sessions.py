@@ -22,11 +22,12 @@ def target(raw):
     return raw
 
 
-def check_sources(db, member, sources, now, *, saving=False, spent=None, least=1, most=20, limit=None):
+def check_sources(db, member, sources, now, *, saving=False, spent=None, least=1, most=20, limit=None, items=None):
     """Return the sources with their present revisions.
 
     Older clients clear a session only on 404, so a changed text is 404 as well, marked as changed.
-    Spent collects how many characters had to be read, so that a list can limit its work."""
+    Spent collects how many characters had to be read, so that a list can limit its work.
+    Items collects whose each source is and how it is called."""
     require(type(sources) is list and least <= len(sources) <= most)
     args = dict(me=member, guest=False, now=now)
     sections = {}
@@ -41,6 +42,8 @@ def check_sources(db, member, sources, now, *, saving=False, spent=None, least=1
         if key not in sections:
             item = reading.material(db, args, source, now=now)
             sections[key] = item, reading.paragraphs(item[section])
+            if items is not None:
+                items[key[:2]] = item["owner"], item["title"]
             if spent is not None:
                 spent.append(len(item["body"]) + len(item["summary"]))
                 require(limit is None or sum(spent) <= limit, 413, "too_large")
