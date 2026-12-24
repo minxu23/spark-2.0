@@ -6,7 +6,10 @@ struct MeetingButton: View {
     @State private var shown = false
 
     var body: some View {
-        Button(articles.isEmpty ? "整理会议…" : "补充议题…", systemImage: "checklist") { shown = true }
+        // The gap between the symbol and the words belongs to the button as well.
+        Button { shown = true } label: {
+            Label(articles.isEmpty ? "整理会议…" : "补充议题…", systemImage: "checklist").contentShape(Rectangle())
+        }
             .font(.system(size: 12)).accessibilityIdentifier("meeting.collect")
             .sheet(isPresented: $shown) {
                 if let jobs = workspace.jobs {
@@ -22,7 +25,7 @@ struct MeetingSummaryButton: View {
     @State private var shown = false
 
     var body: some View {
-        Button("大会总结…", systemImage: "text.document") { shown = true }
+        Button { shown = true } label: { Label("大会总结…", systemImage: "text.document").contentShape(Rectangle()) }
             .font(.system(size: 12)).accessibilityIdentifier("meeting.summarize")
             .sheet(isPresented: $shown) {
                 if let jobs = workspace.jobs { MeetingSummarySheet(workspace: workspace, jobs: jobs, articles: articles) }
