@@ -49,6 +49,9 @@ import SparkCore
     @ObservationIgnored private var lists = [ShelfFilter: ShelfList]()
     @ObservationIgnored private var reviews = [String: Remote<ReviewSession>]()
     var ended = false
+    /// Open editors, which write down the last second of typing before this connection ends.
+    @ObservationIgnored let editors = NSHashTable<DocumentEditor>.weakObjects()
+    func keepEdits() { for editor in editors.allObjects { editor.keep() } }
     @ObservationIgnored weak var session: MobileSession?
 
     public struct Resumed: Sendable, Equatable {
@@ -511,6 +514,8 @@ public extension ShelfItem {
     public internal(set) var destination: Destination?
     public internal(set) var handoffProblem: String?
     @ObservationIgnored var waitingHandoff: SparkHandoffPayload?
+    /// The days of the saved device are over, so it connects to nothing until the person pairs again.
+    @ObservationIgnored private var isExpired = false
     /// Whether this phone kept a credential, perhaps one that expired.
     public var hasSavedDevice: Bool { store.load() != nil }
     /// Changes of articles that would be deleted if somebody else paired now.
@@ -518,7 +523,7 @@ public extension ShelfItem {
     /// No service could take what was collected, so it may go into the library without a question.
     var isAlone: Bool { connection == nil && store.isEmpty && pairing?.isBusy != true }
     /// A saved device may still connect, or a pairing is on its way.
-    var isConnecting: Bool { store.load() != nil || pairing?.isBusy == true }
+    var isConnecting: Bool { store.load() != nil && !isExpired || pairing?.isBusy == true }
 
     private let store: any DeviceStore
     /// Where the reading state of this phone lies. Without it the state ends with the app.
@@ -665,6 +670,7 @@ public extension ShelfItem {
         let remember = instead == nil ? remember : remembers
         guard info.parsedService == service, info.paired else { throw ReadingProblem.wrongService }
         let old = connection
+        old?.keepEdits()
         let new = Connection(client: client, token: token, info: info, service: service, expires: status.expires, notes: notes,
                              isKnown: isKnown || [replaced?.route.place, old?.route.place].contains(client.route.place), earlier: old?.store, send: send)
         new.session = self
@@ -686,6 +692,7 @@ public extension ShelfItem {
         DraftStore.erase(in: notes, except: new.store.identity)
         OfflineShelf.erase(in: notes, except: new.store.identity)
         connection = new
+        isExpired = false
         waiting = nil
         replaced = nil
         // A link opened while a saved connection was being checked still waits for its answer.
@@ -786,7 +793,8 @@ public extension ShelfItem {
                     return restore()
                 } else if error as? ReadingProblem == .expired {
                     // Kept, so that a later start learns when the access itself was taken away.
-                    remembers = false
+                    (remembers, isExpired) = (false, true)
+                    if waitingHandoff != nil { (waitingHandoff, handoffProblem) = (nil, Self.pairFirst) }
                     notice = Self.expiredNotice
                 } else if (error as? ReadingProblem)?.endsSession == true {
                     store.clear()
@@ -803,6 +811,12 @@ public extension ShelfItem {
             }
             work = nil
         }
+    }
+
+    /// The network or the person came back. Asks again for a service that could not be reached at the start.
+    public func reconnect() {
+        guard connection == nil, restoreProblem != nil, !restoring else { return }
+        restore()
     }
 
     /// Opens what this phone kept. The first answer of the service decides whether it may stay.
@@ -869,6 +883,8 @@ public extension ShelfItem {
             work?.cancel()
             work = nil
         }
+        if expired { connection?.keepEdits() }
+        isExpired = expired
         connection?.ended = true
         librarySync?.stop()
         librarySync = nil
@@ -940,6 +956,7 @@ public extension ShelfItem {
 
     // MARK: Messages
 
+    static let pairFirst = "请先在这台设备上配对同一个账号，才能接着看。"
     static let expiredNotice = "这台设备的授权满 30 天，已经到期。重新配对同一个账号后，这里的划线、笔记和待提交内容都还在。"
 
     static func pairingMessage(_ error: Error, _ link: PairingLink) -> String {

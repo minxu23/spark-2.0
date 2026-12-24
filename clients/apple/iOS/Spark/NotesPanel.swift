@@ -214,7 +214,8 @@ struct NoteEditor: View {
             writing = text.isEmpty
         }
         .onChange(of: text) {
-            if text.count > Highlight.noteLimit { text = String(text.prefix(Highlight.noteLimit)) }
+            // Counted as the service counts them. Otherwise words would stand here that are not kept.
+            if text.unicodeScalars.count > Highlight.noteLimit { text = String(String.UnicodeScalarView(text.unicodeScalars.prefix(Highlight.noteLimit))) }
             page.setNote(id, text)
         }
         // Another device wrote something else meanwhile. Those words stand here now, and what was typed is a note of its own.
@@ -252,7 +253,7 @@ private struct MarkEditor: View {
             .disabled(page.savingMark)
             .navigationTitle("段落批注").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { page.keepUnsaved(nil, for: mark); dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     if page.savingMark { ProgressView() } else { Button("保存") { save(words) }.disabled(words.isEmpty || words == mark.note) }
                 }
@@ -263,11 +264,13 @@ private struct MarkEditor: View {
         }
         .presentationDetents([.medium, .large])
         .interactiveDismissDisabled(words != mark.note)
-        .onAppear { text = mark.note; page.forgetMarkProblem() }
-        .onChange(of: text) { if text.unicodeScalars.count > 2000 { text = String(String.UnicodeScalarView(text.unicodeScalars.prefix(2000))) } }
+        .onAppear { text = page.unsavedNote(mark) ?? mark.note; page.forgetMarkProblem() }
+        .onChange(of: text) { if text.unicodeScalars.count > 2000 { text = String(String.UnicodeScalarView(text.unicodeScalars.prefix(2000))) }
+            page.keepUnsaved(words == mark.note ? nil : text, for: mark)
+        }
     }
 
     private var words: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private func save(_ note: String) { Task { if await page.change(mark, to: note) { dismiss() } } }
+    private func save(_ note: String) { Task { if await page.change(mark, to: note) { page.keepUnsaved(nil, for: mark); dismiss() } } }
 }

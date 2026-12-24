@@ -55,7 +55,10 @@ struct EditorView: View {
                 Button("丢掉", role: .destructive) { editor.dropDraft() }
             } message: { Text("不能恢复。") }
             .confirmationDialog("还有没保存的修改", isPresented: $discarding, titleVisibility: .visible) {
-                Button("先留在这台设备上") { editor.keep(); dismiss() }
+                Button("先留在这台设备上") {
+                    // Without room the words are only in memory, and the editor says so.
+                    if editor.keep() { dismiss() }
+                }
                 Button("放弃修改", role: .destructive) { editor.discard(); dismiss() }
             } message: { Text("留下的修改，下次打开这篇时可以接着改。") }
         }
@@ -99,25 +102,30 @@ struct EditorView: View {
                      action: editor.isReport ? nil : ("另存为副本", { Task { await editor.saveCopy() } }))
             }
             if editor.conflict != nil {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(editor.isLocal ? "编辑期间读到了网页正文，两份都还在。" : "另一台设备改过这篇，两份都还在。").fontWeight(.semibold)
-                    Button(editor.isLocal ? "看更新后的版本" : "看服务上的版本") { comparing = true }
-                    Button("用我的版本接着改") { editor.keepMine() }
-                    if !editor.isReport { Button("把我的另存为副本") { Task { await editor.saveCopy() } } }
-                    Button(editor.isLocal ? "放弃我的，用更新后的" : "放弃我的，用服务上的", role: .destructive) { editor.takeTheirs() }.foregroundStyle(Color.tone(.warm))
-                }
-                .buttonStyle(RoomyButton()).font(.callout)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-                .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 8))
+                // On a low screen or with very large letters the choices would not fit otherwise.
+                ViewThatFits(in: .vertical) { choices; ScrollView { choices } }.layoutPriority(1)
             }
             TextField("标题", text: $editor.title, axis: .vertical).font(.rowTitle).lineLimit(1...4)
             Color.tone(.rule).frame(height: 1)
-            MarkdownField(text: $editor.body).accessibilityLabel("正文")
+            MarkdownField(text: $editor.body).accessibilityLabel("正文").frame(minHeight: 60)
         }
         .foregroundStyle(Color.tone(.ink))
         .disabled(editor.saving)
         .padding(.horizontal, 21).padding(.top, 16)
         .frame(maxWidth: 760).frame(maxWidth: .infinity)
+    }
+
+    private var choices: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(editor.isLocal ? "编辑期间读到了网页正文，两份都还在。" : "另一台设备改过这篇，两份都还在。").fontWeight(.semibold)
+            Button(editor.isLocal ? "看更新后的版本" : "看服务上的版本") { comparing = true }
+            Button("用我的版本接着改") { editor.keepMine() }
+            if !editor.isReport { Button("把我的另存为副本") { Task { await editor.saveCopy() } } }
+            Button(editor.isLocal ? "放弃我的，用更新后的" : "放弃我的，用服务上的", role: .destructive) { editor.takeTheirs() }.foregroundStyle(Color.tone(.warm))
+        }
+        .buttonStyle(RoomyButton()).font(.callout)
+        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+        .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 

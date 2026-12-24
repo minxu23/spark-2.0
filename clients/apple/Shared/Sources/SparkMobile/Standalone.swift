@@ -67,8 +67,13 @@ extension MobileSession {
             inbox.report(Self.message(error))
             return false
         }
-        inbox.remove(id)
         await local?.refreshLists()
+        guard inbox.items.first(where: { $0.id == id }) == item else {
+            // Written on while it was stored. The library has the earlier words, and these stay.
+            inbox.report("存进本机资料库后你又改了内容，改过的这一份仍在「待提交」里。")
+            return false
+        }
+        inbox.remove(id)
         if let local, showsLocal { Task { await local.clipper?.run() } }
         return true
     }
@@ -91,7 +96,12 @@ extension Connection {
     /// Takes an article out of the trash of this phone for good.
     public func deleteForever(_ id: String) async -> String? {
         guard isLocal, let library = session?.library else { return "这里不能彻底删除。" }
-        do { try await library.delete(id) } catch { return MobileSession.message(error) }
+        do {
+            guard try await library.delete(id) else {
+                await trash.load()
+                return "这篇已经不在废纸篓里，没有删除。"
+            }
+        } catch { return MobileSession.message(error) }
         store.change(.init(kind: .doc, id: id)) { $0 = ReadingRecord() }
         drafts.remove(id)
         trash.change { $0.filter { $0.id != id } }

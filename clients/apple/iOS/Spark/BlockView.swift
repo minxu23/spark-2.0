@@ -34,7 +34,8 @@ struct BlockView: View {
             }
             .padding(.leading, Double(depth) * size * 1.2).padding(.bottom, gap * 0.6)
         case .quote(let blocks):
-            VStack(alignment: .leading, spacing: 0) {
+            // Hundreds of paragraphs at once would hold up the screen.
+            Stack(isLazy: blocks.count > 40) {
                 ForEach(blocks) { AnyView(BlockView(block: $0, page: page, path: place, quoted: true, last: $0.id == blocks.last?.id)) }
             }
             .padding(.leading, 14)
@@ -90,6 +91,16 @@ struct BlockView: View {
     }
 }
 
+/// Below each other, and made only when they come into sight where there are many.
+private struct Stack<Content: View>: View {
+    let isLazy: Bool
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if isLazy { LazyVStack(alignment: .leading, spacing: 0) { content } } else { VStack(alignment: .leading, spacing: 0) { content } }
+    }
+}
+
 /// A row becomes a card, because the cells of a report are often whole paragraphs.
 private struct TableView: View {
     let header: [String]
@@ -99,7 +110,7 @@ private struct TableView: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        Stack(isLazy: rows.count > 40) {
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                 VStack(alignment: .leading, spacing: look.size * 0.6) {
                     ForEach(Array(row.enumerated()), id: \.offset) { column, cell in

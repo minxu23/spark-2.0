@@ -16,7 +16,10 @@ struct InboxView: View {
 
     var body: some View {
         let waiting = inbox.items.filter { $0.place == .waiting }
-        let here = inbox.items.filter { $0.place == .here }, sent = inbox.items.filter { $0.place == .sent }
+        let here = inbox.items.filter { $0.place == .here }, sent = inbox.items.filter { item in
+            // What another account sent is none of this one's business.
+            item.place == .sent && (connection.map { $0.isLocal || inbox.belongs(item, to: $0) } ?? true)
+        }
         List {
             if let problem = inbox.problem { Note(text: problem).plainRow() }
             if inbox.damaged > 0 { Note(text: "有 \(inbox.damaged) 项暂时读不出来，内容仍在这台设备上。").plainRow() }
@@ -146,7 +149,7 @@ private struct SubmitView: View {
     }
 
     @ViewBuilder private func content(_ item: InboxItem) -> some View {
-        let fixed = item.submission != nil
+        let fixed = item.submission != nil || collecting
         Section {
             TextField("标题", text: $title, axis: .vertical).disabled(fixed)
             if let address = item.address { Text(verbatim: address).font(.meta).foregroundStyle(Color.tone(.muted)).textSelection(.enabled) }
@@ -177,7 +180,7 @@ private struct SubmitView: View {
             }
             .fontWeight(.semibold).disabled(collecting || busy || blank)
         } footer: {
-            FormWords("只存在这台设备上，不会发给任何服务。" + (item?.address != nil && item?.text.isEmpty == true && item?.video == nil ? "会读取网页正文。" : ""))
+            FormWords((session.librarySync?.isOn == true ? "存在这台设备上。你打开了资料库同步，所以也会存到 \(session.connection?.service.title ?? "服务")，只有你能看到。" : "只存在这台设备上，不会发给任何服务。") + (item?.address != nil && item?.text.isEmpty == true && item?.video == nil ? "会读取网页正文。" : ""))
         }
     }
 
@@ -251,8 +254,6 @@ struct AddView: View {
     let connection: Connection
     @Environment(Inbox.self) private var inbox
     @Environment(\.dismiss) private var dismiss
-    /// An unfinished note survives when the app is ended.
-    @AppStorage("inbox.draft") private var words = ""
     @State private var picking = false
     @State private var files = [URL]()
     @State private var problem: String?
@@ -260,10 +261,11 @@ struct AddView: View {
     @Environment(MobileSession.self) private var session
 
     var body: some View {
+        @Bindable var inbox = inbox
         NavigationStack {
             Form {
                 Section {
-                    TextField("写一条随手记，或贴一个链接", text: $words, axis: .vertical).lineLimit(5...16)
+                    TextField("写一条随手记，或贴一个链接", text: $inbox.draft, axis: .vertical).lineLimit(5...16)
                 } footer: {
                     FormWords(address == nil ? "没写完也会留在这里。" : "会作为链接收录。")
                 }
@@ -291,7 +293,7 @@ struct AddView: View {
         }
     }
 
-    private var trimmed: String { words.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmed: String { inbox.draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var address: String? {
         guard !trimmed.contains(where: \.isWhitespace), ArticleBlock.webAddress(trimmed) != nil else { return nil }
@@ -314,7 +316,7 @@ struct AddView: View {
         let title = address.flatMap { URL(string: $0)?.host() } ?? trimmed.split(separator: "\n").first.map { String($0.prefix(60)) }
             ?? read.first?.name ?? "未命名"
         if let id = inbox.store(title: title, address: address, text: address == nil ? trimmed : "", files: read) {
-            (words, saved) = ("", true)
+            (inbox.draft, saved) = ("", true)
             // Where the person is reading, it is on the list at once. If that fails it stays in 「待提交」.
             if connection.isLocal { Task { await session.collect(id, from: inbox) } }
             dismiss()

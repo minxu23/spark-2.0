@@ -60,6 +60,7 @@ actor FakeService {
             return try reply(200, ["id": "phone", "token": token, "expires": soon, "state": "waiting", "digits": "4821", "service": kind])
         }
         guard known.contains(bearer), !revoked.contains(bearer) else { return try reply(403, ["error": "access_denied"]) }
+        if closed == "device_expired" { return try reply(403, ["error": "access_denied", "expired": true]) }
         if let closed { return try reply(403, ["error": operation == "pair_status" ? "access_denied" : closed]) }
         if slow.contains(operation) { try await Task.sleep(for: .milliseconds(50)) }
         if lost.contains(operation) { throw ReadingProblem.lost }

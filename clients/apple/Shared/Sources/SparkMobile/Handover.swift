@@ -39,7 +39,7 @@ extension MobileSession {
         waitingHandoff = handoff
         guard connection != nil || isConnecting else {
             waitingHandoff = nil
-            return handoffProblem = "请先在这台设备上配对同一个账号，才能接着看。"
+            return handoffProblem = Self.pairFirst
         }
         Task { await followHandoff() }
     }

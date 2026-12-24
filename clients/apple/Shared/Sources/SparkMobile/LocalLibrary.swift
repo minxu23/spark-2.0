@@ -69,6 +69,8 @@ public actor LocalLibrary {
         var hasWords: Bool?
         /// The account of a service that it came from. It does not go on to another one.
         var origin: String?
+        /// The digest of the collected item that it was made of.
+        var collected: String?
 
         var bytes: Int { files.reduce(0) { $0 + $1.size } }
     }
@@ -215,16 +217,22 @@ public actor LocalLibrary {
     // MARK: Collecting
 
     /// Takes in something that was collected on this phone. The same item again is there already.
+    /// One that was changed after it came here, such as when Spark was ended before it left the inbox, becomes another article.
     func collect(_ item: InboxItem, files: [Data]) throws {
         try load()
-        let id = item.id.uuidString.lowercased()
-        guard entries[id] == nil else { return }
+        var id = item.id.uuidString.lowercased()
+        let words = Self.digest(item.title, item.body)
+        if let known = entries[id] {
+            // An entry of an earlier version does not say what it was made of.
+            if let collected = known.collected { if collected == words { return } } else if known.title == String(item.title.prefix(300)), (try? text(known)) == item.body { return }
+            id = UUID().uuidString.lowercased()
+        }
         let page = item.address.flatMap { item.text.isEmpty && item.video == nil ? $0 : nil }
         let body = item.body
         let entry = Entry(id: id, title: String(item.title.prefix(300)), rev: 1, created: Self.now, updated: Self.now,
                           category: item.address == nil ? "随手记" : "剪藏", source: String((item.address.flatMap { URL(string: $0)?.host() } ?? "").prefix(200)),
                           summary: Self.excerpt(body), files: item.files.map { .init(name: $0.name, digest: $0.digest, size: $0.size) },
-                          page: page.map { .waiting($0) }, link: item.address)
+                          page: page.map { .waiting($0) }, link: item.address, collected: words)
         try create(entry, body: body, files: files)
     }
 
@@ -461,10 +469,11 @@ public actor LocalLibrary {
 
     func forgetAnswers(for id: String) { try? FileManager.default.removeItem(at: folder(id).appending(path: "Answers")) }
 
-    /// Only for what already lies in the trash.
-    func delete(_ id: String) throws {
+    /// Only for what already lies in the trash. False when it does not, such as after another device took it out.
+    @discardableResult func delete(_ id: String) throws -> Bool {
         try load()
-        guard let entry = entries[id], entry.archived else { return }
+        guard let entry = entries[id] else { return true }
+        guard entry.archived else { return false }
         do {
             try FileManager.default.createDirectory(at: grave(id).deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(entry.title.utf8).write(to: grave(id), options: Self.options)
@@ -472,6 +481,7 @@ public actor LocalLibrary {
         do { try FileManager.default.removeItem(at: folder(id)) } catch CocoaError.fileNoSuchFile {} catch { throw Problem.disk }
         entries[id] = nil
         changed?()
+        return true
     }
 
     public func size() throws -> (count: Int, bytes: Int) {

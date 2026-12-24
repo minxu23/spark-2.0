@@ -149,6 +149,24 @@ import Testing
         #expect(library.store.record(.init(kind: .doc, id: name)) == ReadingRecord())
     }
 
+    /// Spark was ended after the article was stored and before the item left the inbox. Then the person wrote on.
+    @Test func whatWasWrittenAfterwardsIsNotDropped() async throws {
+        let session = session(), inbox = inbox, library = try await opened(session)
+        let id = try #require(inbox.store(title: "一", text: "旧文"))
+        try await session.library?.collect(try #require(inbox.items.first), files: [])
+        #expect(await session.collect(id, from: inbox) && inbox.items.isEmpty)
+        #expect(try await session.librarySize()?.count == 1)
+
+        let next = try #require(inbox.store(title: "二", text: "旧文"))
+        try await session.library?.collect(try #require(inbox.items.first), files: [])
+        inbox.edit(next) { $0.text = "旧文，又写了一段" }
+        #expect(await session.collect(next, from: inbox))
+        await library.shelf.reload()
+        #expect(library.shelf.items.count == 3)
+        let texts = try await library.shelf.items.asyncBodies(library)
+        #expect(texts.contains("旧文，又写了一段"))
+    }
+
     @Test func aLongShelfComesInPages() async throws {
         let library = LocalLibrary(root.appending(path: "Local"))
         for index in 0..<105 { try await library.collect(InboxItem(title: "\(index)", text: "正文"), files: []) }
@@ -156,6 +174,13 @@ import Testing
         #expect(shelf.items.count == 100 && shelf.hasMore)
         await shelf.loadMore()
         #expect(Set(shelf.items.map(\.id)).count == 105 && !shelf.hasMore)
+        // Something new arrives while the person is further down.
+        await shelf.reload()
+        #expect(shelf.items.count == 105)
+        async let more: Void = shelf.loadMore()
+        async let again: Void = shelf.reload()
+        _ = await (more, again)
+        #expect(Set(shelf.items.map(\.id)).count == 105)
     }
 
     /// Only what lies on the service leaves with the access to it.
@@ -220,5 +245,13 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: file.path))
         // The same request must not write over it either.
         await #expect(throws: LocalLibrary.Problem.disk) { try await LocalLibrary(self.root.appending(path: "Local")).collect(bad, files: []) }
+    }
+}
+
+private extension [ShelfItem] {
+    @MainActor func asyncBodies(_ connection: Connection) async throws -> [String] {
+        var all = [String]()
+        for item in self { all.append(try await connection.client.content(item.id).body ?? "") }
+        return all
     }
 }

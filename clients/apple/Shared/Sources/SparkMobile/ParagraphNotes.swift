@@ -107,6 +107,20 @@ extension ReaderPage {
 
     private enum Change { case save([ReadingMark]), done, refuse(String) }
 
+    private static func place(_ mark: ReadingMark) -> String { mark.section.rawValue + "/\(mark.paragraph)" }
+
+    /// What was typed for this paragraph before Spark was ended or the connection broke off.
+    public func unsavedNote(_ mark: ReadingMark) -> String? { record.unsaved?[Self.place(mark)] }
+
+    /// Nil once it was saved or given up.
+    public func keepUnsaved(_ words: String?, for mark: ReadingMark) {
+        connection?.store.change(item.key, shows: false) {
+            var all = $0.unsaved ?? [:]
+            all[Self.place(mark)] = words
+            $0.unsaved = all.isEmpty ? nil : all
+        }
+    }
+
     /// The service replaces the whole list, so every try starts from the list it has now.
     private func rewrite(settled: [String] = [], _ change: ([ReadingMark]) -> Change) async -> Bool {
         guard let connection, canEditMarks, let rev = document?.rev, !savingMark else { return false }

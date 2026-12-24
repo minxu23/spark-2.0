@@ -21,6 +21,7 @@ struct ReaderView: View {
     @State private var styling = false
     @State private var listing = false
     @State private var wording = false
+    @State private var rewriting = false
     @State private var citing = false
     @State private var editor: DocumentEditor?
     @State private var archiving = false
@@ -29,6 +30,7 @@ struct ReaderView: View {
     /// An article that this report quotes.
     @State private var cited: ReaderPage?
     @Environment(Place.self) private var place
+    @Environment(MobileSession.self) private var session
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var system
     /// Percent, because the metric rounds to parts of a point.
@@ -102,10 +104,15 @@ struct ReaderView: View {
                     if key != page.item.key { cited = page.sibling(key) }
                 }
             }
+            .confirmationDialog("用模型重新写一次？", isPresented: $rewriting, titleVisibility: .visible) {
+                Button("重新写") { page.episodes?.start(page.item.id, title: page.document?.title ?? page.item.title) }
+            } message: {
+                Text("文字会再发给 \(page.episodes?.assistant.choice?.model ?? "模型")，可能再产生一次费用。写好后替换现在的内容，你自己改过的地方也会被替换。")
+            }
             .confirmationDialog("移到废纸篓？", isPresented: $archiving, titleVisibility: .visible) {
                 Button("移到废纸篓", role: .destructive, action: archive)
             } message: {
-                Text(page.clipper != nil ? "可以在书架底部的废纸篓里恢复。" : page.isShared ? "所有设备上都不再显示，共享也会停止。以后恢复，要在 Mac 或网页版重新共享。" : "所有设备上都不再显示。可以在书架底部的废纸篓里恢复。")
+                Text(page.clipper != nil ? (session.librarySync?.isOn == true ? "同步过的文章，在服务上也会移到废纸篓。" : "") + "可以在书架底部的废纸篓里恢复。" : page.isShared ? "所有设备上都不再显示，共享也会停止。以后恢复，要在 Mac 或网页版重新共享。" : "所有设备上都不再显示。可以在书架底部的废纸篓里恢复。")
                     + Text(page.hasDraft ? "没保存的修改会留在「我的」里。" : "")
             }
             .sheet(item: $marking.footnote) { footnote in
@@ -207,7 +214,7 @@ struct ReaderView: View {
                         Button("编辑标题和正文") { editor = page.editor() }
                         Button("移到废纸篓", role: .destructive) { archiving = true }
                     }
-                    if let episodes = page.episodes { EpisodeActions(page: page, episodes: episodes) { wording = true } }
+                    if let episodes = page.episodes { EpisodeActions(page: page, episodes: episodes, showWords: { wording = true }, again: { rewriting = true }) }
                     if let original = page.original {
                         Link(page.item.kind == .job ? "在浏览器打开视频" : "在浏览器打开原网页", destination: original)
                     }

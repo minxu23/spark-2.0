@@ -56,8 +56,12 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
         load()
     }
 
-    /// Also tries again what could not be read while the phone was locked.
+    /// Those that are only in memory, because the phone was locked or full.
+    @ObservationIgnored private var unwritten = Set<String>()
+
+    /// Also tries again what could not be read or written while the phone was locked or full.
     public func load() {
+        for draft in drafts where unwritten.contains(draft.id) { write(draft) }
         let read = Self.files(in: folder).compactMap { file -> Draft? in
             Self.contents(of: file).flatMap { $0.identity == identity ? $0.draft : nil }
         }
@@ -72,7 +76,12 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
     @discardableResult func keep(_ draft: Draft) -> Bool {
         drafts.removeAll { $0.id == draft.id }
         drafts.insert(draft, at: 0)
+        return write(draft)
+    }
+
+    @discardableResult private func write(_ draft: Draft) -> Bool {
         guard let folder else { return true }
+        unwritten.insert(draft.id)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var options: Data.WritingOptions = .atomic
@@ -80,7 +89,8 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
             options.insert(.completeFileProtection)
             #endif
             try JSONEncoder().encode(Contents(identity: identity, draft: draft)).write(to: folder.appending(path: name(draft.id)), options: options)
-            problem = nil
+            unwritten.remove(draft.id)
+            if unwritten.isEmpty { problem = nil }
             return true
         } catch {
             problem = "修改没有存进这台设备。请检查剩余空间，先不要关闭 Spark。"
@@ -90,6 +100,8 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
 
     public func remove(_ id: String) {
         drafts.removeAll { $0.id == id }
+        unwritten.remove(id)
+        if unwritten.isEmpty { problem = nil }
         if let folder { try? FileManager.default.removeItem(at: folder.appending(path: name(id))) }
     }
 

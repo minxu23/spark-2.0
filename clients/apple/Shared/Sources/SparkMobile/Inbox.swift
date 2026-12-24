@@ -134,6 +134,19 @@ public struct InboxFolder: Sendable {
         #endif
     }
 
+    /// Nil while the phone is locked.
+    var draft: String? {
+        get {
+            do { return try String(contentsOf: root.appending(path: ".draft.txt"), encoding: .utf8) } catch CocoaError.fileReadNoSuchFile { return "" } catch { return nil }
+        }
+        nonmutating set {
+            let file = root.appending(path: ".draft.txt")
+            guard let newValue, !newValue.isEmpty else { try? FileManager.default.removeItem(at: file); return }
+            try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try? Data(newValue.utf8).write(to: file, options: Self.options)
+        }
+    }
+
     private func folder(_ id: UUID) -> URL { root.appending(path: id.uuidString) }
 
     /// Safe names that differ, because the service refuses paths and repeated names.
@@ -234,10 +247,18 @@ public struct InboxFolder: Sendable {
     public private(set) var sending = Set<UUID>()
 
     @ObservationIgnored public let folder: InboxFolder?
+    /// The note that is being written. It survives when Spark is ended, in a file that is closed while the phone is locked.
+    public var draft = "" { didSet { if draft != oldValue, isDraftRead { folder?.draft = draft } } }
+    @ObservationIgnored private var isDraftRead = false
 
-    public init(folder: InboxFolder?) {
+    public init(folder: InboxFolder?, defaults: UserDefaults = .standard) {
         self.folder = folder
         reload()
+        // Where earlier versions kept it, outside that protection.
+        if let old = defaults.string(forKey: "inbox.draft"), isDraftRead {
+            if draft.isEmpty { draft = old; folder?.draft = old }
+            if draft != old || folder?.draft == old { defaults.removeObject(forKey: "inbox.draft") }
+        }
     }
 
     public var waiting: Int { items.filter { $0.place == .waiting }.count }
@@ -246,6 +267,10 @@ public struct InboxFolder: Sendable {
     public func reload() {
         guard let folder else { return problem = "这个安装包不能与系统分享共用存储，收录暂时不可用。" }
         (items, damaged) = folder.load()
+        if !isDraftRead, let words = folder.draft {
+            if draft.isEmpty { draft = words }
+            isDraftRead = true
+        }
     }
 
     /// A message belongs to the step that caused it, not to the next item that is opened.
@@ -357,6 +382,11 @@ public struct InboxFolder: Sendable {
             }
             item.submission?.state = .sent
             item.submission?.at = Date()
+            // The service has the words now. The receipt only says what it was, whoever uses this phone next.
+            (item.text, item.remark) = ("", "")
+            if case .document(let id, let title, _, let category, let source) = submission.content {
+                item.submission = .init(identity: submission.identity, request: submission.request, content: .document(id: id, title: title, body: "", category: category, source: source), state: .sent, at: Date())
+            }
             // Without this note the item would be asked again, which changes nothing on the service.
             if save(item) { folder.dropFiles(of: item) }
             return true

@@ -76,6 +76,29 @@ import Testing
         #expect(folder.data(again.items[0].files[0], of: id) == nil)
     }
 
+    @Test func aReceiptKeepsNoWords() async throws {
+        let service = FakeService(), connection = try await self.connection(service), inbox = Inbox(folder: folder)
+        inbox.add(title: "随手记", text: "只给自己看", remark: "也是")
+        let id = inbox.items[0].id
+        await service.set { $0.answers["put"] = ["id": id.uuidString.lowercased(), "rev": 1] }
+        #expect(await inbox.submit(id, to: connection))
+        #expect(Inbox(folder: folder).items.first?.place == .sent)
+        let file = try String(contentsOf: folder.root.appending(path: id.uuidString).appending(path: ".item.json"), encoding: .utf8)
+        #expect(file.contains("随手记") && !file.contains("只给自己看") && !file.contains("也是"))
+    }
+
+    @Test func anUnfinishedNoteLeavesTheSettings() throws {
+        let name = "spark-draft-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set("没写完", forKey: "inbox.draft")
+        let inbox = Inbox(folder: folder, defaults: defaults)
+        #expect(inbox.draft == "没写完" && defaults.string(forKey: "inbox.draft") == nil)
+        inbox.draft = "接着写"
+        #expect(Inbox(folder: folder, defaults: defaults).draft == "接着写")
+        inbox.draft = ""
+        #expect(Inbox(folder: folder, defaults: defaults).draft == "" && inbox.items.isEmpty)
+    }
+
     @Test func aRefusedItemCanBeChanged() async throws {
         let service = FakeService()
         let connection = try await self.connection(service), inbox = Inbox(folder: folder)

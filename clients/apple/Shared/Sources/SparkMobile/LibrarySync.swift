@@ -59,6 +59,8 @@ import SparkCore
         public enum Reason: Sendable, Equatable {
             /// The service would stop sharing it.
             case shared
+            /// It was deleted here, and would leave the service and everyone who reads it there.
+            case sharedAndDeleted
             case refused(String)
             /// Both sides wrote a note, and together they are longer than one note may be.
             case notes
@@ -517,7 +519,7 @@ import SparkCore
             if let old = refused.first(where: { $0.id == entry.id && $0.rev == entry.rev }), !entry.archived { waiting.append(old); continue }
             do {
                 if let pair = contents.pairs[entry.id] {
-                    if try await !update(entry, pair) { waiting.append(Held(id: entry.id, title: entry.title, reason: .shared, rev: contents.pairs[entry.id]?.rev ?? pair.rev)) }
+                    if try await !update(entry, pair) { waiting.append(Held(id: entry.id, title: entry.title, reason: entry.archived ? .sharedAndDeleted : .shared, rev: contents.pairs[entry.id]?.rev ?? pair.rev)) }
                 } else if !isFull, let reason = try await create(entry) {
                     wait(reason)
                 }
@@ -544,7 +546,7 @@ import SparkCore
                 continue
             }
             if !pair.archived {
-                guard mayEnd(id, pair) else { visited.insert(id); waiting.append(Held(id: id, title: title, reason: .shared, rev: pair.rev)); continue }
+                guard mayEnd(id, pair) else { visited.insert(id); waiting.append(Held(id: id, title: title, reason: .sharedAndDeleted, rev: pair.rev)); continue }
                 try await archive(id, pair)
             }
             // Its notes went away with it, which says nothing about those on the service.
@@ -692,15 +694,18 @@ import SparkCore
             guard let pair = contents.pairs[id], !pair.archived, !pair.gone, let entry = entries[id], !entry.archived, isOurs(entry), entry.rev == pair.local else { continue }
             let own = ShelfItem.Key(kind: .doc, id: id), far = ShelfItem.Key(kind: .doc, id: pair.remote), row = rows[pair.remote]
             let base = pair.state ?? Personal(), listed = row.map { Listed(read: $0.read == true, starred: $0.starred == true, later: $0.later == true, notes: $0.notes ?? 0) }
-            let mine = here.record(own).personal(nil), record = there.record(far)
-            guard mine != base || record != ReadingRecord() && record.personal(row) != base || listed != nil && listed != pair.listed ?? Listed() else { continue }
+            let account = connection.identity.file, foreign = here.record(own).foreign(to: account)
+            let mine = here.record(own).personal(nil).without(foreign), record = there.record(far)
+            guard mine != base || record != ReadingRecord() && record.personal(row).without(foreign) != base || listed != nil && listed != pair.listed ?? Listed() else { continue }
             await connection.sync.settle(far)
             try check()
             guard !connection.sync.cutOff else { throw ReadingProblem.unreachable }
             // Only a reading of this article tells what the service has.
             guard there.record(far).version != nil else { continue }
+            // Deleted for good meanwhile, its notes are gone here too. That must not reach those of the service.
+            guard let still = try await library.entry(id), !still.archived, still.rev == entry.rev else { again = true; continue }
             guard let now = contents.pairs[id], now.local == entry.rev, !now.archived else { continue }
-            guard let state = Self.join(here, own, there, far, row, now.state) else {
+            guard let state = Self.join(here, own, there, far, row, now.state, account) else {
                 unjoined.append(Held(id: id, title: entry.title, reason: .notes, rev: entry.rev))
                 continue
             }
@@ -716,8 +721,10 @@ import SparkCore
     }
 
     /// Joins the two records and returns what both have now. Nil, and nothing changed, when a note would be too long.
-    private static func join(_ here: ReadingStore, _ own: ShelfItem.Key, _ there: ReadingStore, _ far: ShelfItem.Key, _ row: ShelfItem?, _ base: Personal?) -> Personal? {
-        let one = here.record(own), other = there.record(far), mine = one.personal(nil), theirs = other.personal(row)
+    private static func join(_ here: ReadingStore, _ own: ShelfItem.Key, _ there: ReadingStore, _ far: ShelfItem.Key, _ row: ShelfItem?, _ base: Personal?, _ account: String) -> Personal? {
+        let one = here.record(own), other = there.record(far)
+        // What came from another account stays as it is on both sides.
+        let foreign = one.foreign(to: account), mine = one.personal(nil).without(foreign), theirs = other.personal(row).without(foreign)
         var result = Personal()
         /// A choice that changed on one side counts. Without a common state, one that was made counts.
         func flag(_ path: KeyPath<Personal, Bool>) -> Bool {
@@ -729,7 +736,7 @@ import SparkCore
         result.reflection = reflection
 
         var highlights = [String: Highlight]()
-        for highlight in other.highlights + one.highlights where highlight.seal.length > 0 { highlights[highlight.key] = highlight }
+        for highlight in other.highlights + one.highlights where highlight.seal.length > 0 && !foreign.notes.contains(highlight.key) { highlights[highlight.key] = highlight }
         for name in highlights.keys {
             let known = base?.notes[name]
             switch (mine.notes[name], theirs.notes[name]) {
@@ -744,22 +751,26 @@ import SparkCore
         }
         result.moved = [mine.moved, theirs.moved].compactMap { $0 }.max()
 
-        func write(_ store: ReadingStore, _ key: ShelfItem.Key, _ now: Personal, _ item: ShelfItem, _ source: ReadingRecord) {
+        func write(_ store: ReadingStore, _ key: ShelfItem.Key, _ now: Personal, _ item: ShelfItem, _ source: ReadingRecord, origin: String?) {
             for (flag, value, old) in [(ReadingFlag.read, result.read, now.read), (.starred, result.starred, now.starred), (.later, result.later, now.later)] where value != old {
                 store.set(flag, value, of: item)
             }
             store.change(key) { record in
-                record.reflection = result.reflection
-                for old in record.highlights where old.seal.length > 0 && result.notes[old.key] == nil {
+                if !foreign.reflection, record.reflection != result.reflection {
+                    (record.reflection, record.reflectionOrigin) = (result.reflection, result.reflection.isEmpty ? nil : origin)
+                }
+                for old in record.highlights where old.seal.length > 0 && !foreign.notes.contains(old.key) && result.notes[old.key] == nil {
                     let notes = [old.agreed, old.sent].compactMap { $0 }
                     if !notes.isEmpty { record.removed = (record.removed ?? [:]).merging([old.key: notes]) { $1 } }
                     record.highlights.removeAll { $0.id == old.id }
                 }
                 for (name, note) in result.notes.sorted(by: { $0.key < $1.key }) {
                     if let index = record.highlights.firstIndex(where: { $0.key == name }) {
-                        if record.highlights[index].note != note { (record.highlights[index].note, record.highlights[index].updated) = (note, Date()) }
+                        if record.highlights[index].note != note {
+                            (record.highlights[index].note, record.highlights[index].updated, record.highlights[index].origin) = (note, Date(), origin)
+                        }
                     } else if var new = highlights[name] {
-                        (new.note, new.agreed, new.sent) = (note, nil, nil)
+                        (new.note, new.agreed, new.sent, new.origin) = (note, nil, nil, origin)
                         record.highlights.append(new)
                         record.removed?[name] = nil
                         if record.removed?.isEmpty == true { record.removed = nil }
@@ -772,8 +783,8 @@ import SparkCore
                 }
             }
         }
-        write(here, own, mine, ShelfItem(kind: .doc, id: own.id, title: "", rev: 0, updated: 0), other)
-        write(there, far, theirs, row ?? ShelfItem(kind: .doc, id: far.id, title: "", rev: 0, updated: 0), one)
+        write(here, own, mine, ShelfItem(kind: .doc, id: own.id, title: "", rev: 0, updated: 0), other, origin: account)
+        write(there, far, theirs, row ?? ShelfItem(kind: .doc, id: far.id, title: "", rev: 0, updated: 0), one, origin: nil)
         return result
     }
 
@@ -787,7 +798,27 @@ import SparkCore
     }
 }
 
+private struct Foreign {
+    var reflection = false
+    var notes = Set<String>()
+}
+
+private extension LibrarySync.Personal {
+    func without(_ foreign: Foreign) -> Self {
+        var new = self
+        if foreign.reflection { new.reflection = "" }
+        for name in foreign.notes { new.notes[name] = nil }
+        return new
+    }
+}
+
 private extension ReadingRecord {
+    /// The words that came from an account other than this one.
+    func foreign(to account: String) -> Foreign {
+        .init(reflection: !reflection.isEmpty && reflectionOrigin.map { $0 != account } == true,
+              notes: Set(highlights.filter { $0.origin.map { $0 != account } == true }.map(\.key)))
+    }
+
     /// `row` is what the service listed, for choices that this phone knows nothing about.
     func personal(_ row: ShelfItem?) -> LibrarySync.Personal {
         .init(read: read?.value ?? row?.read ?? false, starred: starred?.value ?? row?.starred ?? false, later: later?.value ?? row?.later ?? false, reflection: reflection,

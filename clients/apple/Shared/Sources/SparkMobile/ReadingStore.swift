@@ -67,6 +67,10 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     var reported: SentPlace?
     /// The places of the drafts and the pages of the files that the service has from this phone.
     var filed: [String: Int]?
+    /// The account whose words the thoughts have, in the library of this phone.
+    var reflectionOrigin: String?
+    /// Notes of paragraphs that are being written and are not on the service yet, by their places.
+    var unsaved: [String: String]?
 
     subscript(flag: ReadingFlag) -> LocalFlag? {
         get { switch flag { case .read: read; case .starred: starred; case .later: later } }

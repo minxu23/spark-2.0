@@ -7,15 +7,13 @@ import SwiftUI
     @State private var session = MobileSession(store: KeychainStore(service: "com.minxu.spark2.beta.device"),
                                               notes: .applicationSupportDirectory.appending(path: "Reading"),
                                               library: LocalLibrary(.applicationSupportDirectory.appending(path: "Local")))
-    @State private var place = Place()
     @State private var inbox = Inbox(folder: (Bundle.main.object(forInfoDictionaryKey: "SparkAppGroup") as? String).flatMap(InboxFolder.shared(group:)))
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            SceneView()
                 .environment(session)
-                .environment(place)
                 .environment(inbox)
                 .tint(Color.tone(.accent))
                 .simplifiedChinese()
@@ -26,6 +24,7 @@ import SwiftUI
                 .task {
                     // Pages that waited while Spark stayed open.
                     for await path in NWPathMonitor() where path.status == .satisfied {
+                        session.reconnect()
                         session.episodes?.resume()
                         await session.local?.clipper?.run()
                         await session.librarySync?.resume()
@@ -35,6 +34,7 @@ import SwiftUI
                 .onChange(of: phase) {
                     switch phase {
                     case .active:
+                        session.reconnect()
                         session.connection?.store.refresh()
                         session.connection?.drafts.load()
                         session.local?.store.refresh()
@@ -77,6 +77,13 @@ import SwiftUI
             task = .invalid
         }
     }
+}
+
+/// One window. On an iPad there may be several, and each has its own place and width.
+private struct SceneView: View {
+    @State private var place = Place()
+
+    var body: some View { RootView().environment(place) }
 }
 
 /// Where the person is. It lives above the layout, so folding, rotating or resizing changes the layout and nothing else.

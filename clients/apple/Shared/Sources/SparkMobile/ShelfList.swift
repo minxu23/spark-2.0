@@ -21,6 +21,7 @@ import SparkCore
     private var next: String?
     private var cursors = Set<String>()
     private var round = 0
+    private var loadingMore = false
     private var start = 0
 
     init(onlyToday: Bool, base: ShelfFilter = ShelfFilter()) {
@@ -50,6 +51,11 @@ import SparkCore
     }
 
     public func loadMore() async {
+        // The row that asks for more does so once, so it waits for a reload that is going on.
+        guard !loadingMore else { return }
+        loadingMore = true
+        defer { loadingMore = false }
+        while loading, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
         guard !loading, let next else { return }
         await load(query: query, after: next, start: start, round: round)
     }
@@ -75,6 +81,14 @@ import SparkCore
         problem = nil
         do {
             let page = try await connection.client.shelf(query: query, today: start, after: after, filter: filter)
+            var rows = page.items, following = page.next
+            // Something arrived in the library of this phone while the person was further down. The place must not be lost.
+            let shown = after.isEmpty && connection.isLocal && loaded && query == self.query && start == self.start ? items.count : 0
+            while rows.count < shown, let next = following, round == self.round {
+                let more = try await connection.client.shelf(query: query, today: start, after: next, filter: filter)
+                rows += more.items
+                following = more.next == next ? nil : more.next
+            }
             guard round == self.round, !connection.ended else { return }
             if after.isEmpty {
                 items = []
@@ -82,11 +96,11 @@ import SparkCore
                 self.query = query
                 self.start = start
             }
-            connection.remember(page.items, asked: asked)
+            connection.remember(rows, asked: asked)
             var known = Set(items.map(\.key))
-            items += page.items.filter { known.insert($0.key).inserted }
+            items += rows.filter { known.insert($0.key).inserted }
             // A repeated cursor would go round for ever.
-            next = page.next.flatMap { cursors.insert($0).inserted ? $0 : nil }
+            next = following.flatMap { cursors.insert($0).inserted ? $0 : nil }
             loaded = true
             loading = false
         } catch {

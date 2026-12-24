@@ -137,6 +137,34 @@ private actor DocumentService {
         #expect(await service.writes == 1)
     }
 
+    @Test func aDraftWithoutRoomIsWrittenLater() async throws {
+        let service = DocumentService(), connection = try await phone(service), editor = connection.editor("a")
+        await editor.open()
+        // Something stands where the drafts belong.
+        let place = folder.appending(path: "Drafts")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: place)
+        try Data().write(to: place)
+        editor.body = "没存完"
+        #expect(!editor.keep() && editor.draftProblem != nil)
+        try FileManager.default.removeItem(at: place)
+        connection.drafts.load()
+        #expect(connection.drafts.problem == nil)
+        #expect(DraftStore(folder: folder, identity: connection.identity).drafts.map(\.text.body) == ["没存完"])
+    }
+
+    @Test func theLastWordsAreKeptWhenTheDaysAreOver() async throws {
+        let service = DocumentService(), connection = try await phone(service), editor = connection.editor("a")
+        await editor.open()
+        editor.body = "刚写的"
+        await service.base.set { $0.closed = "device_expired" }
+        await held[0].recheck()
+        #expect(held[0].connection == nil)
+        #expect(DraftStore(folder: folder, identity: connection.identity).drafts.map(\.text.body) == ["刚写的"])
+        // Nothing can be handed over to a phone that connects to nothing.
+        #expect(!held[0].isConnecting)
+    }
+
     @Test func aVersionInBetweenIsNeverReplacedSilently() async throws {
         let service = DocumentService(), connection = try await phone(service), editor = connection.editor("a")
         await editor.open()

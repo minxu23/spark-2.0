@@ -37,7 +37,10 @@ import SparkCore
     @ObservationIgnored private var keeping: Task<Void, Never>?
     @ObservationIgnored private var filling = false
 
-    init(id: String, connection: Connection) { (self.id, self.connection) = (id, connection) }
+    init(id: String, connection: Connection) {
+        (self.id, self.connection) = (id, connection)
+        connection.editors.add(self)
+    }
 
     private var text: Draft.Text { .init(title: title, body: body) }
     private var original: Draft.Text? { content.map { .init(title: $0.title, body: $0.body ?? "") } }
@@ -128,16 +131,18 @@ import SparkCore
     }
 
     /// Keeps what is not saved yet, also when the app is put away.
-    public func keep() {
+    /// False when it is only in memory.
+    @discardableResult public func keep() -> Bool {
         keeping?.cancel()
         keeping = nil
-        guard ready, saved == nil, let connection, !connection.ended else { return }
+        guard ready, saved == nil, let connection, !connection.ended else { return true }
         if isChanged || sent != nil {
             let draft = Draft(id: id, base: base, text: text, sent: sent, updated: Date(), isReport: isReport, origin: origin, copy: copy)
-            if let old = connection.drafts.draft(id), (old.text, old.base, old.sent, old.copy) == (draft.text, base, sent, copy), old.origin == origin, connection.drafts.problem == nil { return }
-            connection.drafts.keep(draft)
+            if let old = connection.drafts.draft(id), (old.text, old.base, old.sent, old.copy) == (draft.text, base, sent, copy), old.origin == origin, connection.drafts.problem == nil { return true }
+            return connection.drafts.keep(draft)
         } else {
             connection.drafts.remove(id)
+            return true
         }
     }
 
@@ -172,7 +177,7 @@ import SparkCore
                 let now = try await connection.client.content(id), known = plan
                 guard !connection.ended else { return }
                 compare(with: now)
-                guard conflict == nil else { return keep() }
+                guard conflict == nil else { keep(); return }
                 guard plan == known else { return problem = Self.sharingChanged }
             }
             let attempt = sent ?? Draft.Attempt(request: "phone-edit-" + UUID().uuidString.lowercased(), base: base, text: text)

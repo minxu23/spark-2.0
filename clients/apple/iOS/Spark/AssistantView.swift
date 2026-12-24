@@ -39,7 +39,7 @@ struct AssistantView: View {
             } header: {
                 FormWords("默认模型")
             } footer: {
-                FormWords("小结、整理稿和译文都用这个模型。Spark 不会自动换成别的。")
+                FormWords("小结、整理稿和译文都用这个模型。整理时，会把那篇文章的正文或节目的文字稿发给这个模型服务。Spark 不会自动换成别的。")
             }
             .listRowBackground(Color.tone(.soft))
             Section {

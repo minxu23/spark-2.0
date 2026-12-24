@@ -107,11 +107,12 @@ private actor ArticleService {
 
     private var inbox: Inbox { Inbox(folder: InboxFolder(root.appending(path: "Inbox"))) }
 
-    private func connected(_ place: String = "Local", certificate: String = FakeService.certificate) async throws -> (MobileSession, LibrarySync) {
+    private func connected(_ place: String = "Local", certificate: String = FakeService.certificate, member: String? = nil) async throws -> (MobileSession, LibrarySync) {
         await service.base.set {
             $0.state = "allowed"
             $0.abilities = ["library": ["version": 1, "labels": true, "filters": true, "lists": true, "brief": false] as [String: Any],
                             "continuity": ["version": 1, "personal": true] as [String: Any]]
+            if let member { $0.abilities["member"] = member }
         }
         let session = MobileSession(store: MemoryStore(), notes: root.appending(path: place + "-Reading"), library: LocalLibrary(root.appending(path: place)),
                                     readPage: { _ in throw URLError(.notConnectedToInternet) }, send: service.send, pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
@@ -347,6 +348,39 @@ private actor ArticleService {
         await again.disconnect()
         let (_, third) = try await connected(certificate: String(repeating: "ab", count: 32))
         #expect(!third.asks && third.isOn)
+    }
+
+    /// The notes of one account must not reach another through an article that belongs to the phone.
+    @Test func notesOfOneAccountDoNotGoToAnother() async throws {
+        let (session, sync) = try await connected()
+        let id = try await collect(session, "甲", "自己的正文"), key = ShelfItem.Key(kind: .doc, id: id)
+        await start(sync)
+        await service.set { $0.articles[id]?.remark = "只给公司看"; $0.articles[id]?.version += 1 }
+        await sync.run(whole: true)
+        #expect(session.local?.store.record(key).reflection == "只给公司看")
+        await session.disconnect()
+
+        await service.set { $0.articles = [:]; $0.forgetOperations() }
+        let (again, other) = try await connected(member: "someone")
+        await start(other)
+        await other.run(whole: true)
+        #expect(await service.articles[id]?.body == "自己的正文")
+        #expect(await service.articles[id]?.remark == "")
+        #expect(again.local?.store.record(key).reflection == "只给公司看")
+    }
+
+    /// Deleting for good while the notes are being compared must not take them from the service.
+    @Test func notesOfAnArticleThatIsBackAreNotErased() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "一", remark: "读后感") }
+        let (session, sync) = try await connected()
+        await start(sync)
+        let local = try #require(session.local), library = try #require(session.library)
+        #expect(await local.setArchived(true, id: "a", rev: 1) == nil)
+        // Another part of Spark took it out again, and the trash on the screen does not know.
+        try await library.setArchived("a", false)
+        #expect(await local.deleteForever("a") != nil)
+        #expect(try await library.entry("a")?.archived == false)
+        #expect(local.store.record(.init(kind: .doc, id: "a")).reflection == "读后感")
     }
 
     private func rewrite(_ id: String, _ body: String, rev: Int) async {
@@ -609,7 +643,7 @@ private actor ArticleService {
         await service.set { $0.articles["a"]?.shared = true; $0.articles["a"]?.rev = 2 }
         await sync.run(whole: true)
         #expect(try await library.entry("a") == nil)
-        #expect(sync.held.map(\.reason) == [.shared])
+        #expect(sync.held.map(\.reason) == [.sharedAndDeleted])
         #expect(await service.articles["a"]?.shared == true)
     }
 
