@@ -21,7 +21,9 @@ _TIMEOUT = 12
 _LIMIT = 2 * 1024 * 1024
 # Podcast feeds often carry every episode with full notes. Past this size only the first entries are read.
 _FEED_LIMIT = 8 * 1024 * 1024
-_SLOTS = BoundedSemaphore(8)
+# Podcasts with decades of episodes fit. A hostile feed must not add more than this at once.
+_ENTRIES = 5000
+_SLOTS = BoundedSemaphore(16)
 _TRANSITION = tuple(map(ip_network, ("64:ff9b::/96", "2001::/32", "2002::/16")))
 
 
@@ -164,7 +166,8 @@ def _request(url, budget, gated, hops, feed):
     try:
         if gated:
             resources.enter_context(channel_gate())
-        if not _SLOTS.acquire(blocking=False):
+        # Other members' checks may hold every slot for a moment. That says nothing about this source.
+        if not _SLOTS.acquire(timeout=budget):
             raise TimeoutError("Too many pending requests")
         resources.callback(_SLOTS.release)
         end = monotonic() + budget
@@ -344,9 +347,12 @@ def discover(url):
     if len(base) > 8192:
         raise ValueError("Invalid feed base")
     has_entries = False
+    entries = [node for node in entries if not partial or node in complete]
+    if len(entries) > _ENTRIES:
+        first, last = (_date(_field(entries[index], "published", "pubDate", "updated", "date")) for index in (0, -1))
+        oldest_first = first and last and datetime.fromisoformat(first) < datetime.fromisoformat(last)
+        entries = entries[-_ENTRIES:] if oldest_first else entries[:_ENTRIES]
     for node in entries:
-        if partial and node not in complete:
-            continue
         has_entries = True
         link = next((a.get("href") for a in node.findall("{*}link")
                      if a.get("href") and a.get("rel", "alternate") == "alternate"), "")

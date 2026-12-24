@@ -227,5 +227,7 @@ def call(c, op, user, data, now):
         require(type(hidden) is bool)
         require(manage or not hidden, 403, "owner_only")
         result = page(c, {key: value for key, value in data.items() if key != "hidden"}, None, now, int(hidden))
-    emit(c, me, op, result.get("id", ""), at=now)
+    # The owner can read the audit log. Reading the square or preparing a draft stays out of it.
+    if op in ("publication_publish", "publication_withdraw", "publication_hide"):
+        emit(c, me, op, result["id"], at=now)
     return result

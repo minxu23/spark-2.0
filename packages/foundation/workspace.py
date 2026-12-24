@@ -1,17 +1,29 @@
 """One database per workspace. Transactions recheck the caller on every operation."""
 import hashlib
 import json
+import os
 import secrets
 import re
+import shutil
 import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
 
+from .turns import Turns
+
 
 DEFAULT_QUOTA = 100
 # Anyone can cause rejected requests, so each kind keeps only its latest audit rows.
 REJECTIONS_KEPT = 200
+# Clients give up after 30 seconds.
+TURN_WAIT = 20
+# A full disk would also stop sign-in, withdrawals and backups. Stop adding content before that.
+DISK_RESERVE = 512 * 1024 * 1024
+GROWING = frozenset({
+    "put", "submit", "publication_publish", "review_save", "personal_patch", "reading_save", "public_collect",
+    "subscription_clip", "subscription_check", "subscription_plan", "subscription_start",
+})
 AUDITED_MEMBERSHIP = frozenset({
     "account_export", "account_delete_request", "account_delete_cancel",
     "invite", "invitations", "withdraw", "join", "revoke", "recover_member",
@@ -90,6 +102,7 @@ class Workspace:
         self.enabled = enabled
         require(mode in ("local","team", "cloud") and quota > 0)
         self.path, self.mode, self.quota = path, mode, quota
+        self.turns, self.callers = Turns(), {}
         with self.transaction() as c:
             from .subscription_history import SCHEMA
             from . import continuity, investment, reading
@@ -198,15 +211,24 @@ class Workspace:
         """, (now,))
 
     @contextmanager
-    def transaction(self):
-        c = sqlite3.connect(self.path, timeout=10)
-        c.row_factory = sqlite3.Row
-        try:
-            c.execute("BEGIN IMMEDIATE")
-            yield c
-            c.commit()
-        finally:
-            c.close()
+    def transaction(self, token=None):
+        """SQLite lets waiting writers in at random, so requests queue here first and members take turns."""
+        caller = self.callers.get(token, token)
+        with self.turns.turn(caller, TURN_WAIT, sqlite3.OperationalError("busy")):
+            c = sqlite3.connect(self.path, timeout=10)
+            c.row_factory = sqlite3.Row
+            try:
+                c.execute("BEGIN IMMEDIATE")
+                yield c
+                c.commit()
+            finally:
+                c.close()
+
+    def remember_caller(self, token, member):
+        """All credentials of one member share their turns."""
+        if len(self.callers) > 10_000:
+            self.callers.clear()
+        self.callers[token] = member
 
     @staticmethod
     def member(c, who, now=None):
@@ -253,13 +275,27 @@ class Workspace:
             c.commit()
             c.execute("BEGIN IMMEDIATE")
 
+    def recognizes(self, token):
+        """Whether a member or a paired device holds this credential. Reads only, without the write lock."""
+        digest = fingerprint(token)
+        c = sqlite3.connect(self.path, timeout=10)
+        try:
+            return bool(c.execute("SELECT 1 FROM members WHERE token=? UNION ALL SELECT 1 FROM devices WHERE secret=?",
+                                  (digest, digest)).fetchone())
+        finally:
+            c.close()
+
+    def has_room(self):
+        return shutil.disk_usage(os.path.dirname(os.path.abspath(self.path))).free >= DISK_RESERVE
+
     def call(self, op, token, data):
         from . import devices, publications, subscription_flow
+        require(op not in GROWING or self.has_room(), 507, "storage_full")
         if op in subscription_flow.OPERATIONS:
             return subscription_flow.call(self, op, token, data)
         event = {"actor": "", "target": "", "action": op if op in AUDITED_MEMBERSHIP or op in publications.OPERATIONS else None}
         failure = None
-        with self.transaction() as c:
+        with self.transaction(token) as c:
             now = int(time.time())
             self.freeze_due(c, now)
             self.record_guest_expirations(c, now)
@@ -316,6 +352,7 @@ class Workspace:
         require(user, 403, "access_denied")
         me, role = user["id"], user["role"]
         event["actor"] = me
+        self.remember_caller(token, me)
         from . import account
         eligible = self.mode == "cloud" and role == "member" and not paired
         info = account.status(c, me, now)

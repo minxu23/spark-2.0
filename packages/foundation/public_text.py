@@ -14,7 +14,8 @@ INLINE = re.compile(r"(?<!`)(`{1,2})(?!`)[^\n`]{1,500}\1(?!`)")
 SOURCE = re.compile(r'''(?im)^(?:链接|原文链接|url|source_url|link)[:：]\s*["']?(https?://[^\s"'<>]+)["']?[ \t]*$''')
 # Headings of the sections that hold private notes, in the spellings a Markdown reader treats alike.
 PRIVATE = r"(?:读后感|以前的划线)"
-CLOSING = r"[ \t]*[：:]?[ \t]*#*[ \t]*"
+# Possessive, so that a long run of spaces cannot be divided in countless ways.
+CLOSING = r"[ \t]*+[：:]?+[ \t]*+#*+[ \t]*+"
 UNRESOLVED = re.compile(rf"(?m)<!--|%%|\[\^note-|^[ \t>]*#+[ \t]*[*_]{{0,3}}{PRIVATE}|^[ \t>]*{PRIVATE}{CLOSING}\n[ \t>]*(?:=+|-+)[ \t]*$")
 INDENTED = r"(?:\n(?:[ \t]+\S.*|[ \t]*(?=\n[ \t]+\S)))*\n?"
 # A label may hold one pair of brackets, such as [图 [1]](a.png).

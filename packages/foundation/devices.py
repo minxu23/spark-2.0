@@ -1,5 +1,6 @@
 """Device credentials are short lived, revocable and never grant account administration."""
 import secrets
+import unicodedata
 
 LIFETIME = 30 * 86400
 WINDOW = 300
@@ -68,7 +69,9 @@ def redeem(db, digest, data, now, member, service):
     # A phone that chose the credential itself can ask for its status after a lost reply.
     secret = string(data, "next") if "next" in data else secrets.token_urlsafe(32)
     replacement = new_credential(db, secret)
-    label = string(data, "label", 60)
+    # The label stands beside the button that lets the phone in. Invisible characters could disguise it.
+    label = "".join(char for char in string(data, "label", 60) if unicodedata.category(char) not in ("Cc", "Cf", "Zl", "Zp"))
+    require(label.strip())
     if request:
         expires, digits = now + WINDOW, f"{secrets.randbelow(10000):04d}"
         db.execute("UPDATE pair_requests SET state='waiting',secret=?,label=?,digits=?,expires=? WHERE id=?",

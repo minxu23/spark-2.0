@@ -5,6 +5,7 @@ import time
 from . import public_sources
 from . import subscription_history as history
 from .subscription_flow import _fetch, fetch
+from .youtube_gate import on_youtube
 from .workspace import emit, require, uid
 
 
@@ -43,14 +44,19 @@ def configure(space, db, owner, data, now):
         emit(db,owner,"schedule",key,at=now)
 
 
-def due(db, now):
+def due(db, now, served=None, source=None, youtube=None):
+    """The next rule to run. Members take turns, so that one with hundreds of slow sources cannot delay the rest."""
+    served = served or {}
+    db.create_function("served", 1, lambda owner: served.get(owner, 0))
+    db.create_function("on_youtube", 1, on_youtube)
     return db.execute("""SELECT r.*,s.owner,s.url,s.revision AS source_version,
                          coalesce(f.generation,0) AS generation, coalesce(f.checked,0) AS checked
                          FROM feed_rules r JOIN subscription_sources s ON s.id=r.source
                          JOIN members m ON m.id=s.owner LEFT JOIN feed_checks f ON f.source=r.source
                          WHERE r.minutes>0 AND r.due<=? AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE member=m.id) AND s.active AND m.active
                          AND m.role IN ('owner','member') AND (m.expires=0 OR m.expires>?)
-                         ORDER BY r.due,r.source LIMIT 1""", (now,now)).fetchone()
+                         AND (? IS NULL OR r.source=?) AND (? IS NULL OR on_youtube(s.url)=?)
+                         ORDER BY served(s.owner),r.due,r.source LIMIT 1""", (now,now,source,source,youtube,youtube)).fetchone()
 
 
 def enqueue(space, db, rule, now, before):
@@ -74,11 +80,13 @@ def enqueue(space, db, rule, now, before):
             min(remaining,len(picked)))
 
 
-def tick(space, clock=time.time, stop=None):
+def tick(space, clock=time.time, stop=None, served=None, youtube=None):
     """Fetch one due source without holding a write lock. Publish only if its grant still matches."""
+    if not space.has_room():
+        return False
     started = int(clock())
     with space.transaction() as db:
-        rule = due(db,started)
+        rule = due(db,started,served,youtube=youtube)
     if not rule:
         return False
     rows = _fetch((fetch.discover,rule["url"]))
@@ -86,7 +94,10 @@ def tick(space, clock=time.time, stop=None):
     with space.transaction() as db:
         if stop and stop.is_set():
             return False
-        current = due(db,now)
+        # Another member's rule may have come due meanwhile. It must not discard this result.
+        current = due(db,now,source=rule["source"])
+        if served is not None:
+            served[rule["owner"]] = time.monotonic()
         if current != rule:
             return True
         key = rule["source"]
@@ -106,17 +117,23 @@ def tick(space, clock=time.time, stop=None):
 
 
 def start(space, stop):
-    def poll():
+    """YouTube can ask for minutes of silence, so its sources wait in a thread of their own."""
+    def poll(youtube):
+        served = {}
         while not stop.is_set():
             try:
                 # Private rules and the public directory take turns, so neither can starve the other.
-                private = tick(space,stop=stop)
-                if not (public_sources.tick(space,stop=stop) or private):
+                private = tick(space,stop=stop,served=served,youtube=youtube)
+                if not (public_sources.tick(space,stop=stop,youtube=youtube) or private):
                     stop.wait(5)
             except Exception as exc:
+                if stop.is_set():
+                    return
                 # Never include feed links, bearer credentials or downloaded text in diagnostics.
                 print("订阅调度异常", type(exc).__name__, flush=True)
                 stop.wait(60)
-    thread = threading.Thread(target=poll,name="subscription-scheduler",daemon=True)
+    # Nobody waits for this one at shutdown. It checks the stop flag before it writes anything.
+    threading.Thread(target=poll,args=(True,),name="youtube-scheduler",daemon=True).start()
+    thread = threading.Thread(target=poll,args=(False,),name="subscription-scheduler",daemon=True)
     thread.start()
     return thread

@@ -35,6 +35,8 @@ BACKUP_TIMER = UNIT.with_name("spark-cloud-backup.timer")
 COMMAND = Path("/usr/local/bin/spark-cloud")
 NGINX = Path("/etc/nginx/conf.d/spark-cloud.conf")
 WEBROOT = Path("/var/www/spark-cloud")
+# Backups share the disk with the data by default. They must never use its last space.
+DISK_RESERVE = 1024 * 1024 * 1024
 STATE_FILES = ("service.sqlite", "owner.token")
 DEFAULTS = {"SPARK_PORT": "18762", "SPARK_QUOTA": "100"}
 
@@ -201,9 +203,9 @@ def own(path):
         os.chown(item, account.pw_uid, account.pw_gid, follow_symlinks=False)
 
 
-def as_service(*args, cwd):
+def as_service(*args, cwd, **options):
     account = pwd.getpwnam(USER)
-    run(*args, cwd=cwd, user=account.pw_uid, group=account.pw_gid, extra_groups=[], umask=0o077,
+    return run(*args, cwd=cwd, **options, user=account.pw_uid, group=account.pw_gid, extra_groups=[], umask=0o077,
         env={"PATH": os.defpath, "HOME": str(DATA)})
 
 
@@ -250,6 +252,16 @@ def replace_token():
                cwd=CURRENT.resolve() / "runtime")
 
 
+def settle_restore(previous):
+    """Apply to the restored data what was withdrawn after the backup. Return None if that is unknown."""
+    try:
+        done = as_service(sys.executable, "-B", "-m", "servers.cloud", "--state", STATE, "--settle-restore", previous,
+                          cwd=CURRENT.resolve() / "runtime", stdout=subprocess.PIPE, text=True)
+        return json.loads(done.stdout)
+    except (subprocess.CalledProcessError, ValueError):
+        return None
+
+
 def revives_retired_token(previous):
     """Tell whether the restored data would accept an owner token that was replaced on this server."""
     database = open_database(STATE)
@@ -268,6 +280,10 @@ def backup(directory):
     need((STATE / "service.sqlite").is_file(), "没有可备份的数据。")
     if not directory.exists():
         directory.mkdir(mode=0o700, parents=True)
+    # The copy and its compressed archive exist side by side for a moment.
+    size = (STATE / "service.sqlite").stat().st_size
+    need(shutil.disk_usage(directory).free >= size * 2 + DISK_RESERVE,
+         f"磁盘空间不足，没有备份。{directory} 至少需要 {(size * 2 + DISK_RESERVE) / 1073741824:.1f} GiB 可用空间。")
     name = f"spark-cloud-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}.tar.gz"
     with tempfile.TemporaryDirectory(prefix=".backup-", dir=directory) as tmp:
         tmp = Path(tmp)
@@ -600,6 +616,7 @@ def restore(args):
             pass  # The previous data is missing or damaged, so its history is unknown.
         if replaced:
             replace_token()
+        settled = settle_restore(previous)
         start()
         wait_ready(port(), CURRENT.resolve())
     except (Failure, subprocess.CalledProcessError):
@@ -610,7 +627,13 @@ def restore(args):
             start()
             raise Failure("恢复后的服务没有正常启动，已换回原来的数据。") from None
         raise
-    print("已恢复。成员和他们的令牌以备份时的为准，备份之后移除的成员需要重新移除。")
+    if settled and settled["same"]:
+        print("已恢复。备份之后移除的成员、更换的成员令牌、解除的设备、取消的共享和撤回的公开内容继续有效，没有随备份恢复。")
+        if settled["removed"]:
+            print(f"其中有 {settled['removed']} 位成员在备份之后被移除，仍保持移除。")
+    else:
+        print("已恢复。无法核对备份之后的变动：成员、令牌、设备、共享和公开内容都回到了备份时的状态。\n"
+              "备份之后移除过的成员、撤回过的共享和公开内容，需要重新处理。")
     if replaced:
         print("备份里的管理员令牌已经作废，因此换成了新的。查看：sudo spark-cloud token")
     elif replaced is None:
