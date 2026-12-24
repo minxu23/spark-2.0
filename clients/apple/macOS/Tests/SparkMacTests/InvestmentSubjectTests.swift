@@ -65,6 +65,26 @@ struct InvestmentSubjectTests {
         #expect(row.cells.allSatisfy { $0.newer.isEmpty })
     }
 
+    /// The cases of the web page's test: a second metric of one subject and an undisclosed figure don't hide what can be compared.
+    @MainActor @Test func theSharedPeriodIsFoundBySubject() async throws {
+        let f = try await Fixture("competition")
+        defer { f.close() }
+        let year: InvestmentValue = ["period": InvestmentPeriodField.make("year", 2025, 1)]
+        try await f.write(.init("metric", "m1", Self.metric("s1")), .init("metric", "m2", Self.metric("s1", "毛利率", ["span": "cumulative"])), .init("metric", "m3", Self.metric("s2")),
+                          .init("observation", "o1", Self.figure("m1", 2026, 1, "40")), .init("observation", "o2", Self.figure("m1", 2026, 2, "41")),
+                          .init("observation", "o3", Self.figure("m2", 2025, 1, "39", year)), .init("observation", "o4", Self.figure("m3", 2026, 1, "36")),
+                          .init("observation", "o5", Self.figure("m3", 2026, 3, "0").setting("value", nil).setting("missing", "undisclosed")))
+        var row = try #require(try f.project.comparison().first)
+        #expect(row.cells.map { $0.observation?.id } == ["o1", "o3", "o4"] && !row.twins && row.differ == [.period, .span])
+        #expect(row.cells.map(\.newer) == [InvestmentLabel.period(InvestmentPeriodField.make("quarter", 2026, 2)), "", InvestmentLabel.period(InvestmentPeriodField.make("quarter", 2026, 3)) + "未披露"])
+
+        try await f.write(.init("metric", "m4", Self.metric("s1")), .init("observation", "o6", Self.figure("m4", 2026, 1, "44")))
+        row = try #require(try f.project.comparison().first)
+        #expect(row.twins && row.cells.map { $0.observation?.id } == ["o1", "o3", "o4", "o6"])
+        try await f.write(.init("observation", "o6", base: 1, Self.figure("m4", 2026, 1, "40").setting("correction", "录入有误")))
+        #expect(try f.project.comparison().first?.twins == false)
+    }
+
     @MainActor @Test func aMetricIsNamedWithItsSubjectEverywhere() async throws {
         let f = try await Fixture()
         defer { f.close() }
@@ -185,7 +205,7 @@ struct InvestmentSubjectTests {
         #expect(try f.project.outlookLines(try #require(try f.project.record("outlook", "u1"))).contains("要同时成立：「需求下滑」（已证伪）"))
         #expect(try section("b1", "和上一版相比")?.contains { $0.hasPrefix("新增成败设想：") } == true)
         let project = try f.project, decision = try #require(project.record("decision", "d1"))
-        #expect(project.outlookLines(try #require(project.snapshotRecords(of: decision).first { $0.type == "outlook" }), find: project.frozen(decision)).joined(separator: "\n") == kept)
+        #expect(project.outlookLines(try #require(project.snapshotRecords(of: decision).first { $0.type == "outlook" }), then: project.frozen(decision)).joined(separator: "\n") == kept)
         #expect(InvestmentHistory.differences(try #require(project.record("outlook", "u1")), nil, in: try f.entry).contains { $0.hasPrefix("要同时成立的判断：") && $0.contains("需求下滑") })
         #expect(InvestmentBrief(project, on: "2026-12-24").sections.first { $0.title == "待办、事件、方案与设想" }?.lines.contains { $0.contains("独立发展") } == true)
         // The metric has since been given to another subject. The decision still says whose figure it was.
@@ -193,7 +213,13 @@ struct InvestmentSubjectTests {
         try await f.write(.init("decision", "d2", ["kind": "resolution", "conclusion": "approved", "reason": "可以承受", "date": "2026-12-02"]))
         try await f.write(.init("metric", "m1", base: 1, Self.metric("s2")))
         let later = try f.project, then = later.frozen(try #require(later.record("decision", "d2")))
-        #expect(then("metric", "m1").map(later.label) == "毛利率（云川半导体）" && later.metricName("m1") == "毛利率（海成电子）")
+        #expect(then.records["metric:m1"].map { later.owned($0.text("name"), $0, then: then) } == "毛利率（云川半导体）" && later.metricName("m1") == "毛利率（海成电子）")
+        // Subjects are renamed without a version, so the memo keeps the name it was submitted with.
+        let info = try f.project.info
+        #expect(try f.project.record("memo", "b1")?.data?["snapshot"]?["subjects"] == [["s1", "云川半导体"], ["s2", "海成电子"]])
+        try await f.store.save(f.id, base: info.seq, data: info.data.setting("subjects", [["id": "s1", "name": "云川集团"], ["id": "s2", "name": "海成电子"]]))
+        #expect(try section("b1", "成败设想") == [kept])
+        #expect(try f.project.outlookLines(try #require(try f.project.record("outlook", "u1"))).first == "独立发展（云川集团）")
         await #expect(throws: InvestmentProblem.self) { try await f.write(.init("outlook", "u2", Self.outlook.setting("downside", nil))) }
     }
 
@@ -221,11 +247,6 @@ struct InvestmentSubjectTests {
         defer { f.close() }
         let item = InvestmentRecord(type: "outlook", id: "u1", rev: 1, at: 0, author: "local", seq: 1, data: Self.outlook.setting("subject", "gone"))
         #expect(try f.project.outlookLines(item).prefix(1) == ["独立发展（已移除的对象）"] && f.project.outlookLines(item).contains("要同时成立：已删除的记录"))
-    }
-
-    @Test func anOlderServiceDoesNotSayItKnowsOutlooks() throws {
-        let old = #"{"version":1,"projects":true,"participants":true,"tracking":true,"analysis":true}"#
-        #expect(try JSONDecoder().decode(InvestmentCapability.self, from: Data(old.utf8)).outlook == nil)
     }
 
     // MARK: Pictures

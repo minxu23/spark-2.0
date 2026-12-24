@@ -171,7 +171,7 @@ struct InvestmentFields: View {
     }
 
     /// With one person in the project there is nobody else to choose.
-    private func hidden(_ field: InvestmentField) -> Bool {
+    func hidden(_ field: InvestmentField) -> Bool {
         if case .member = field.control { return entry.members.count < 2 }
         // One that has been removed stays in sight, so that the record can be put right.
         if case .subject = field.control { return !entry.outlook || entry.project.subjects.isEmpty && draft[field.key] == nil }
@@ -513,7 +513,7 @@ enum InvestmentMessage {
 
     /// For a sheet that edits what it showed when it was opened, and has no second version to show.
     static func reopening(_ error: Error, _ project: InvestmentProject?) -> String {
-        (error as? InvestmentProblem)?.reason == "revision_conflict" ? "打开这个窗口后，内容又被改过，所以没有保存。请取消，再重新打开修改。" : text(error, project)
+        (error as? InvestmentProblem)?.reason == "revision_conflict" ? "打开这个窗口后，内容又被改过，这次没有保存。请取消，再重新打开查看和修改。" : text(error, project)
     }
 
     static func text(_ error: Error, _ project: InvestmentProject?) -> String {
