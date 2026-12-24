@@ -106,7 +106,7 @@ struct RowQuestions: ViewModifier {
         }
         // Large letters need two lines.
         return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 18) { count; Spacer(minLength: 0); buttons }.lineLimit(1).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 18) { count; Spacer(minLength: 0); buttons.fixedSize() }
             VStack(alignment: .leading, spacing: 0) { count; buttons }.frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(RoomyButton()).font(.callout).foregroundStyle(Color.tone(.ink))
