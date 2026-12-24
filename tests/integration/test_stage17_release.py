@@ -104,6 +104,8 @@ class Stage17ReleaseTests(unittest.TestCase):
             "clients/web/shelf.js": '"use strict";\n',
             "clients/web/editor.js": '"use strict";\n',
             "clients/web/answers.js": '"use strict";\n',
+            "clients/web/comfort.js": '"use strict";\n',
+            "clients/web/look.js": '"use strict";\n',
             "clients/web/investment.css": "p { margin: 0; }\n",
             "clients/web/investment-analysis.js": '"use strict";\n',
             "clients/web/investment-reviews.js": '"use strict";\n',

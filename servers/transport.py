@@ -16,6 +16,8 @@ from packages.foundation.workspace import require
 
 class Listener(ThreadingHTTPServer):
     daemon_threads = False
+    # Requests that arrive together wait to be accepted. With the usual five, the next ones are turned away.
+    request_queue_size = 128
     # Tells a paired page how phones reach this service. Only Team on a local network sets it.
     phone_entry = None
 

@@ -187,6 +187,23 @@ private actor ArticleService {
         #expect(sync.problem == nil && sync.held.isEmpty)
     }
 
+    /// A report of this phone goes to the service once. One with the words of another account does not.
+    @Test func reportsOfThisPhoneGoThere() async throws {
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        _ = try await library.report("report-own", title: "综合小结", body: "正文", summary: "", writer: "m", sources: ["x"], accounts: [])
+        _ = try await library.report("report-other", title: "别人的", body: "正文", summary: "", writer: "m", sources: ["x"], accounts: ["other"])
+        _ = try await library.report("report-both", title: "两边的", body: "正文", summary: "", writer: "m", sources: ["x"], accounts: ["other", "third"])
+        await sync.run(whole: true)
+        #expect(await service.articles["report-own"]?.category == "报告")
+        #expect(await service.articles.count == 1)
+        await service.forgetOperations()
+        await sync.run(whole: true)
+        #expect(await !service.operations.contains { ["put", "read", "archive"].contains($0) })
+        #expect(sync.problem == nil && sync.held.isEmpty)
+        #expect(try await library.entry("report-own")?.sources == ["x"])
+    }
+
     @Test func theSideThatChangedCounts() async throws {
         await service.set { $0.articles["a"] = .init(title: "甲", body: "旧"); $0.articles["b"] = .init(title: "乙", body: "旧") }
         let (session, sync) = try await connected()
@@ -321,6 +338,26 @@ private actor ArticleService {
         try #require(session.local).store.set(.starred, true, of: ShelfItem(kind: .doc, id: id, title: "", rev: 0, updated: 0))
         await sync.run(whole: false)
         #expect(await service.articles[id]?.starred == true)
+    }
+
+    /// Whoever had one translated or kept answers in it worked on it.
+    @Test func subscriptionsWithATranslationOrAnswersGoThere() async throws {
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        let feed = Feed(title: "某刊", kind: "信息", address: "https://example.org/feed", start: 1)
+        var ids = [String]()
+        for key in ["1", "2"] { ids.append(try #require(try await library.take(FeedItem(title: "新文 " + key, link: "https://example.org/" + key, text: "正文", key: key), of: feed, at: Date()))) }
+        await start(sync)
+        #expect(await service.articles.isEmpty)
+        #expect(try await library.rewrite(ids[0], "正文", to: "正文\n\n> 译文") != .gone)
+        _ = try await library.append([.init(q: "问", a: "答")], to: ids[1], accounts: [])
+        await sync.run(whole: true)
+        #expect(await Set(service.articles.keys) == Set(ids))
+        #expect(sync.held.isEmpty)
+        // An answer made of another account's words stays here, and the person is told.
+        _ = try await library.append([.init(q: "再问", a: "别处的话")], to: ids[1], accounts: ["other"])
+        await sync.run(whole: true)
+        #expect(await service.articles[ids[1]]?.body.contains("别处的话") == false)
+        #expect(sync.held.map(\.id) == [ids[1]] && sync.held.first?.reason == .refused("里面有另一个账号的内容，不再同步到这里。"))
     }
 
     @Test func articlesOfOneAccountDoNotGoToAnother() async throws {

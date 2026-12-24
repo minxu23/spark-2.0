@@ -11,7 +11,6 @@ import UIKit
 
     /// Called while Spark is still on the screen, as the system demands.
     static func follow(_ episodes: Episodes) {
-        UIApplication.shared.isIdleTimerDisabled = episodes.isWorking
         guard #available(iOS 26.0, *), episodes.isWorking, !isAsked, UIApplication.shared.applicationState == .active else { return }
         if !isRegistered {
             isRegistered = BGTaskScheduler.shared.register(forTaskWithIdentifier: name, using: .main) { task in
@@ -20,7 +19,7 @@ import UIKit
             }
         }
         guard isRegistered else { return }
-        let request = BGContinuedProcessingTaskRequest(identifier: name, title: "整理节目", subtitle: episodes.running?.title ?? "")
+        let request = BGContinuedProcessingTaskRequest(identifier: name, title: episodes.running?.title ?? "整理", subtitle: episodes.running?.words ?? "")
         request.strategy = .fail
         isAsked = (try? BGTaskScheduler.shared.submit(request)) != nil
     }

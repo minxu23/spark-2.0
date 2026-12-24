@@ -31,6 +31,7 @@ import SwiftUI
                     }
                 }
                 .onChange(of: session.episodes?.isWorking) { if let episodes = session.episodes { LongWork.follow(episodes) } }
+                .onChange(of: session.episodes?.isAwaited) { UIApplication.shared.isIdleTimerDisabled = $1 == true }
                 .onChange(of: phase) {
                     switch phase {
                     case .active:

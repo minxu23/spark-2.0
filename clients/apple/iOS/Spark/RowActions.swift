@@ -15,6 +15,8 @@ import SwiftUI
     var problem: String?
     /// Articles that the person wants summaries of.
     var wanted: [String]?
+    /// Articles that one report is wanted about.
+    var review: ReviewWish?
 
     struct Shared: Identifiable {
         let id = UUID()
@@ -36,6 +38,8 @@ struct ItemActions: ViewModifier {
     let connection: Connection
     let item: ShelfItem
     var work: RowWork?
+    /// Whether several rows can be chosen here and sources fold.
+    var choosesMany = true
 
     func body(content: Content) -> some View {
         let starred = item.starred == true, later = item.later == true, read = item.read == true
@@ -54,10 +58,10 @@ struct ItemActions: ViewModifier {
                 Button(read ? "标为未读" : "标为已读") { connection.set(.read, !read, of: item) }
                 if let work {
                     Button("分享…") { work.share(item, of: connection) }
-                    Button("选择多篇") { work.picked = [item.key] }
+                    if choosesMany { Button("选择多篇") { work.picked = [item.key] } }
                     if connection.canArchive(item) { Button("移到废纸篓", role: .destructive) { work.discarding = [item] } }
                 }
-                if let source = item.source, !source.isEmpty { Button("把「\(source)」折成一行") { connection.folded.set(source, true) } }
+                if choosesMany, let source = item.source, !source.isEmpty { Button("把「\(source)」折成一行") { connection.folded.set(source, true) } }
             }
     }
 }
@@ -83,6 +87,15 @@ struct RowQuestions: ViewModifier {
             .alert("没有完成", isPresented: Binding(get: { work.problem != nil }, set: { if !$0 { work.problem = nil } })) {} message: { Text(simplified: work.problem ?? "") }
             .sheet(item: $work.shared) { ShareSheet(item: $0.item).presentationDetents([.medium, .large]) }
             .modifier(SummaryQuestion(wanted: $work.wanted) { work.picked = nil })
+            .sheet(item: $work.review) { wish in
+                if let episodes = session.episodes {
+                    ReviewSheet(wish: wish, episodes: episodes) {
+                        work.picked = nil
+                        // An open report would hide the one that is being written.
+                        (place.tab, place.review) = (.review, nil)
+                    }
+                }
+            }
     }
 
     private var chosen: [ShelfItem] { items.filter { work.picked?.contains($0.key) == true } }
@@ -97,7 +110,10 @@ struct RowQuestions: ViewModifier {
                 Button("稍后再读") { mark(.later, true) }
                 Button("标为已读") { mark(.read, true) }
                 Button("标为未读") { mark(.read, false) }
-                if connection.isLocal { Button("整理或写小结…") { work.wanted = chosen.map(\.id) } }
+                if connection.isLocal {
+                    Button("整理或写小结…") { work.wanted = chosen.map(\.id) }
+                    if chosen.count > 1 { Button("综合小结…") { work.review = ReviewWish(kind: .picked, articles: chosen.map(\.id)) } }
+                }
                 let own = chosen.filter(connection.canArchive)
                 if !own.isEmpty { Button(own.count == chosen.count ? "移到废纸篓" : "把自己的 \(own.count) 篇移到废纸篓", role: .destructive) { work.discarding = own } }
             }

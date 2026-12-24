@@ -91,9 +91,9 @@ def record_activity(db, member, activity_type, kind, target_id, state_version, s
 
 
 def _register_reading_functions(db):
-    from .reading import has_text
+    from .reading import doc_hash, has_text
 
-    db.create_function("doc_hash", 1, fingerprint)
+    db.create_function("doc_hash", 1, doc_hash)
     db.create_function("has_text", 1, has_text)
 
 

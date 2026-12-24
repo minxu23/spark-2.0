@@ -8,6 +8,7 @@ struct EpisodeBar: View {
     let episodes: Episodes
     @State private var choosing = false
     @State private var listening = false
+    @State private var translating = false
     /// What to do once a model is chosen.
     @State private var wish: (() -> Void)?
 
@@ -26,36 +27,44 @@ struct EpisodeBar: View {
                 }
                 .font(.callout).foregroundStyle(Color.tone(.muted))
             } else if let offer = episodes.offers[id] {
-                if let job = episodes.job(id), job.state == .failed {
-                    Note(text: job.words, action: job.isWordless && offer.hasAudio && Listener.isPossible ? ("转写", { listening = true }) : ("重试", { begin(offer) }))
-                } else if offer.writer == nil {
-                    if offer.kind == .audio {
-                        if Listener.isPossible { Button("转写并整理") { listening = true }.buttonStyle(RoomyButton()).font(.callout) } else {
-                            Note(text: "这一期只有音频。这台设备不能在本机转写：需要 iOS 26 或更新的系统，而且部分机型不支持。")
-                        }
-                    } else {
-                        Button(offer.kind == .article ? "写小结" : "整理") { begin(offer) }.buttonStyle(RoomyButton()).font(.callout)
+                let failed = episodes.job(id).flatMap { $0.state == .failed ? $0 : nil }
+                if let failed {
+                    let listens = failed.isWordless && offer.hasAudio && Listener.isPossible
+                    Note(text: failed.words, action: listens ? ("转写", { listening = true }) : ("重试", { withModel { episodes.retry(id) } }))
+                }
+                if offer.writer == nil, offer.kind == .audio, failed == nil {
+                    if Listener.isPossible { Button("转写并整理") { listening = true }.buttonStyle(RoomyButton()).font(.callout) } else {
+                        Note(text: "这一期只有音频。这台设备不能在本机转写：需要 iOS 26 或更新的系统，而且部分机型不支持。")
                     }
                 }
+                HStack(spacing: 18) {
+                    if offer.writer == nil, offer.canSum, offer.kind != .audio, failed == nil || failed?.work == .translation {
+                        Button(offer.kind == .article ? "写小结" : "整理") { withModel { episodes.start(id, title: title) } }
+                    }
+                    if offer.canTranslate, failed?.work != .translation {
+                        Button(page.bilingual == nil ? "翻译成中文" : "补上译文") { withModel { translating = true } }
+                    }
+                }
+                .buttonStyle(RoomyButton()).font(.callout)
             }
         }
         .task(id: page.document?.rev) { await episodes.look(id) }
         .modifier(ListenQuestion(shown: $listening, offer: episodes.offers[id]) { language in
             episodes.start(id, title: title, listens: language)
         })
-        .sheet(isPresented: $choosing) {
-            NavigationStack {
-                AssistantView(assistant: episodes.assistant) {
-                    choosing = false
-                    wish?()
-                }
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { choosing = false } } }
-            }
+        .confirmationDialog("翻译这一篇？", isPresented: $translating, titleVisibility: .visible) {
+            Button("翻译") { episodes.translate(id, title: title) }
+        } message: {
+            Text("还没有译文的 \(episodes.offers[id]?.untranslated ?? 0) 段会分批发给 \(episodes.assistant.choice?.model ?? "模型")，可能产生费用。译文写在每段原文下面，原文不变。")
         }
+        // The next question can only come once the sheet is gone.
+        .sheet(isPresented: $choosing) {
+            if episodes.assistant.choice != nil { wish?() }
+            wish = nil
+        } content: { ModelSheet(assistant: episodes.assistant) {} }
     }
 
-    private func begin(_ offer: Episodes.Offer) {
-        let start = { episodes.start(id, title: title) }
+    private func withModel(_ start: @escaping () -> Void) {
         if episodes.assistant.choice != nil { start() } else { (wish, choosing) = (start, true) }
     }
 }
@@ -96,7 +105,7 @@ struct EpisodeActions: View {
             if offer.hasWords { Button("文字记录", action: showWords) }
             // The words may be in the wrong language, or not those of the episode.
             if offer.hasWords, offer.hasAudio, Listener.isPossible, episodes.job(page.item.id)?.isOpen != true { Button("重新转写…", action: listen) }
-            if offer.writer != nil, episodes.assistant.choice != nil, episodes.job(page.item.id)?.isOpen != true {
+            if offer.writer != nil, offer.canSum, episodes.assistant.choice != nil, episodes.job(page.item.id)?.isOpen != true {
                 Button(offer.kind == .article ? "重新写小结" : "重新整理", action: again)
             }
         }
@@ -196,13 +205,14 @@ struct JobsView: View {
     var body: some View {
         List {
             if let halt = episodes.halt { Note(text: halt, action: ("继续", episodes.goOn)).plainRow() }
-            if episodes.jobs.isEmpty { Note(text: "还没有整理任务。打开一篇节目或文章，点「整理」或「写小结」。").plainRow() }
+            if episodes.jobs.isEmpty { Note(text: "还没有整理任务。打开一篇节目或文章，点「整理」「写小结」或「翻译成中文」，也可以在「复盘」里写一篇。").plainRow() }
             ForEach(episodes.jobs.filter(\.isOpen) + episodes.jobs.filter { !$0.isOpen }.reversed()) { job in
                 VStack(alignment: .leading, spacing: 5) {
                     Button { opened = episodes.page(of: job) } label: {
                         Text(verbatim: job.title).font(.rowTitle).foregroundStyle(Color.tone(.ink)).multilineTextAlignment(.leading)
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                     }
+                    .disabled(!job.hasPage)
                     .buttonStyle(.plain).accessibilityHint("打开这一篇")
                     HStack(spacing: 8) {
                         if job.state == .running { ProgressView().controlSize(.small) }
