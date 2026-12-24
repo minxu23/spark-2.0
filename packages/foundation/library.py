@@ -1,15 +1,18 @@
 """What a phone needs around the shelf: labels, collected lists, counts and today's brief. No model runs here."""
 import json
+import math
 import re
 
 from . import reading
 from .workspace import require
 
-OPERATIONS = ("shelf_facets", "brief", "label")
+OPERATIONS = ("shelf_facets", "brief", "label", "related")
 CATEGORIES = ("播客", "会议", "信息", "论文", "剪藏", "简报", "随手记", "报告")
 LISTS = ("starred", "later", "unread", "notes")
 BRIEF_ITEMS = 3
 EXCERPT = 160
+RELATED = 5           # materials named beside an article
+COMPARED = 1000       # the newest ones that are looked at for it
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS material_labels(
@@ -118,14 +121,14 @@ def relabel(db, data, args):
 def capabilities(available, mode, role):
     enabled = bool(available and mode in ("team", "cloud"))
     return dict(version=1, labels=enabled and role != "guest", filters=enabled,
-                lists=enabled and role != "guest", brief=enabled)
+                lists=enabled and role != "guest", brief=enabled, related=enabled, series=enabled)
 
 
 def _content_hash(body, summary):
     return reading.content_key(reading.normalized(body), reading.normalized(summary))
 
 
-def _excerpt(text):
+def _excerpt(text, limit=EXCERPT):
     """The first words a reader would see: no front matter, headings, pictures, quote marks or link addresses."""
     text = reading.normalized(text)
     text = re.sub(r"\A\ufeff?---\n.*?\n---\n", "", text, flags=re.S)
@@ -139,10 +142,10 @@ def _excerpt(text):
         if re.match(r"#{1,6}\s|\|", line) or re.fullmatch(r"(?:链接|来源|url|URL)[:：]\s*\S+\s*|[-*_\s]*", line):
             continue
         lines.append(re.sub(r"[*`]+|==|~~", "", line))
-        if sum(map(len, lines)) > EXCERPT:
+        if sum(map(len, lines)) > limit:
             break
     words = " ".join(" ".join(lines).split())
-    return words if len(words) <= EXCERPT else words[:EXCERPT - 1].rstrip() + "…"
+    return words if len(words) <= limit else words[:limit - 1].rstrip() + "…"
 
 
 def _finish(db, args, rows):
@@ -203,10 +206,21 @@ def _prepare(db, args, query=""):
     db.create_function("content_hash", 2, _content_hash)
 
 
+def _series(rows):
+    """The shows and conferences of the shelf, the one with the newest material first."""
+    found = {}
+    for row in rows:
+        if row["category"] in ("播客", "会议") and row["source"]:
+            entry = found.setdefault((row["category"], row["source"]), dict(count=0, updated=0))
+            entry.update(count=entry["count"] + 1, updated=max(entry["updated"], row["updated"]))
+    ordered = sorted(found.items(), key=lambda pair: (-pair[1]["updated"], pair[0]))
+    return [dict(category=category, name=name, **entry) for (category, name), entry in ordered[:400]]
+
+
 def _facets(db, data, args):
     require(not data)
     _prepare(db, args)
-    rows = db.execute(f"""SELECT category,source,read,starred,later,owner=:me mine,({_NOTES})>0 notes
+    rows = db.execute(f"""SELECT category,source,updated,read,starred,later,owner=:me mine,({_NOTES})>0 notes
                           FROM ({_ROWS}) x""", args).fetchall()
 
     def count(name):
@@ -218,7 +232,8 @@ def _facets(db, data, args):
     result = dict(total=len(rows), mine=sum(row["mine"] for row in rows),
                   categories=[dict(name=name, count=kinds[name]) for name in (*CATEGORIES, "") if name in kinds],
                   sources=[dict(name=name, count=n) for name, n in
-                           sorted(sources.items(), key=lambda pair: (-pair[1], pair[0])) if name][:200])
+                           sorted(sources.items(), key=lambda pair: (-pair[1], pair[0])) if name][:200],
+                  series=_series(rows))
     if not args["guest"]:
         result["lists"] = dict(starred=sum(row["starred"] for row in rows), later=sum(row["later"] for row in rows),
                                unread=sum(not row["read"] for row in rows), notes=sum(row["notes"] for row in rows))
@@ -244,7 +259,90 @@ def _brief(db, data, args):
                 edition=_finish(db, args, [edition])[0] if edition else None)
 
 
+# Words that say nothing about a subject.
+_COMMON = frozenset("""the and for with from that this are was were not you your our how why what when who will can has have had but its
+ into over about more than they their there then them his her she him all one two new out now get use using via per
+ podcast episode part http https www com""".split())
+_WORDS = re.compile(r"[a-z][a-z0-9.+#-]{2,}|[\u3400-\u9fff]{2,}")
+
+
+def _terms(text):
+    """Latin words, and pairs of neighbouring Chinese characters, because Chinese has no spaces to split at."""
+    found = {}
+    for word in _WORDS.findall(text):
+        word = word.rstrip(".-+") if word[0] < "\u3400" else word
+        if word[0] >= "\u3400":
+            for index in range(len(word) - 1):
+                found.setdefault(word[index:index + 2])
+        elif len(word) > 2 and word not in _COMMON:
+            found.setdefault(word)
+    return found
+
+
+def _shared_words(text, other):
+    """The longest pieces of this text that the other one has too."""
+    pieces = []
+    for word in _WORDS.findall(text):
+        if word[0] < "\u3400":
+            word = word.rstrip(".-+")
+            pieces += [word] if word not in _COMMON and len(word) > 2 and word in other else []
+            continue
+        start = 0
+        while start < len(word) - 1:
+            end = start + 2
+            while end <= len(word) and word[start:end] in other:
+                end += 1
+            if end - 1 - start > 1:
+                pieces.append(word[start:end - 1])
+            start = max(end - 1, start + 1)
+    return sorted(dict.fromkeys(pieces), key=len, reverse=True)
+
+
+def _related(db, data, args):
+    """Materials about the same things, by the words they share. No model reads them."""
+    require(set(data) == {"kind", "id"} and data["kind"] in ("doc", "job") and isinstance(data["id"], str))
+    _prepare(db, args)
+    rows = db.execute(f"SELECT * FROM ({_ROWS}) x ORDER BY updated DESC,kind,id", args).fetchall()
+    focus = next((row for row in rows if (row["kind"], row["id"]) == (data["kind"], data["id"])), None)
+    require(focus, 404, "not_found")
+
+    def opening(row):
+        text = db.execute("SELECT substr(body,1,2000) FROM docs WHERE id=?" if row["kind"] == "doc" else
+                          "SELECT substr(CASE WHEN has_text(summary) THEN summary ELSE transcript END,1,2000) FROM jobs WHERE id=?",
+                          (row["id"],)).fetchone()[0]
+        return " ".join(row["title"].split()).casefold(), text
+    heading, text = opening(focus)
+    title = _terms(heading)
+    own = heading + "\n" + _excerpt(text, 500).casefold()
+    terms = list(_terms(own))[:160]   # those of the title come first
+    others, known = [], dict.fromkeys(terms, 0)
+    for row in rows[:COMPARED]:
+        if row is focus or row["category"] in ("简报", "报告"):
+            continue
+        text = "\n".join(opening(row)).casefold()
+        hits = [term for term in terms if term in text]
+        for term in hits:
+            known[term] += 1
+        others.append((row, text, hits))
+    # What a tenth of the shelf says is no sign of a common subject.
+    rare = {term: (2 if term in title else 1) * math.log(1 + len(others) / count) for term, count in known.items()
+            if 0 < count <= max(3, len(others) // 10)}
+    ranked = sorted(((sum(rare.get(term, 0) for term in hits), row, text) for row, text, hits in others), key=lambda entry: -entry[0])
+    chosen = []
+    for score, row, text in ranked[:100]:
+        if not score or len(chosen) == RELATED:
+            break
+        words = [word for word in _shared_words(own, text) if any(term in word for term in rare)]
+        # One pair of characters is often chance. One longer word, or two different ones, is not.
+        if words and (len(words) > 1 or len(words[0]) > 2):
+            chosen.append((score, row, words[:2]))
+    items = _finish(db, args, [row for _, row, _ in chosen])
+    return dict(items=[dict(item, words=words) for item, (_, _, words) in zip(items, chosen)])
+
+
 def call(db, op, data, args):
+    if op == "related":
+        return _related(db, data, args)
     if op == "label":
         return relabel(db, data, args)
     return _facets(db, data, args) if op == "shelf_facets" else _brief(db, data, args)

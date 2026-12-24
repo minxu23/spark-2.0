@@ -8,7 +8,7 @@ const { parseHTML } = require("linkedom");
 
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 const code = fs.readFileSync(path.join(__dirname, "subscription.js"), "utf8");
-const research = ["markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "shelf.js", "editor.js", "answers.js", "investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
+const research = ["markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "shelf.js", "editor.js", "answers.js", "comfort.js", "investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
 
 const execution = actions => ({ location: "team", waitReason: "", actions: ["status", ...actions] });
 const freeTerms = { result: "private", paidModel: false, modelCost: 0, audioUploadBytes: 0 };
@@ -6185,4 +6185,105 @@ test("主动断开时先停止正在回答的问题", async () => {
   await app.fire(app.$("disconnect"), "click");
   await settle();
   assert.deepEqual(callsFor(app, "review_stop"), [{ id }]);
+});
+
+function comfortable(reply = () => undefined, kept) {
+  const items = [labelled("a"), labelled("b")];
+  const app = page(fixture(), (op, body) => reply(op, body) ?? ({
+    capabilities: { ...shelfCaps, library: { ...shelfCaps.library, related: true, series: true } },
+    shelf_facets: { ...shelfFacets, series: [
+      { category: "播客", name: "节目甲", count: 12, updated: 5 }, { category: "会议", name: "示例大会 2026", count: 3, updated: 4 }] },
+    shelf: { items, next: null }, continuity_list: { items: [] }, brief: { today: 1, total: 0, unread: 0, items: [], edition: null },
+    versions: { a: 3, b: 3 }, reader: readingItem("doc", body.id, { rev: 3, title: "文章 " + body.id, body: "正文" }),
+    personal_get: { version: 0, fields: {} }, related: { items: body.id === "a" ? [{ ...labelled("b"), words: ["数据中心"] }] : [] }
+  })[op], false, undefined, undefined, undefined, kept);
+  const key = async (key, more = {}, target = app.document) => {
+    const event = Object.assign(new app.window.Event("keydown", { bubbles: true, cancelable: true }), { key, ...more });
+    target.dispatchEvent(event);
+    await app.settle();
+    return event.defaultPrevented;
+  };
+  return { app, key };
+}
+
+test("播客和会议先列节目，点开只看这一档，再回到全部", async () => {
+  const { app } = comfortable();
+  await app.connect({ stay: true });
+  await app.click("view", "shelf");
+  assert.equal(app.document.querySelector(".series"), null);
+  await app.click("shelf-category", "播客");
+  assert.match(app.document.querySelector(".series").textContent, /节目 1 档.*节目甲.*12 期/s);
+  await app.click("shelf-series", "节目甲");
+  assert.deepEqual([callsFor(app, "shelf").at(-1).category, callsFor(app, "shelf").at(-1).source], ["播客", "节目甲"]);
+  assert.match(app.document.querySelector(".series-head").textContent, /节目甲 共 12 期/);
+  await app.click("shelf-series", "");
+  assert.equal(callsFor(app, "shelf").at(-1).source, undefined);
+  await app.click("shelf-category", "会议");
+  const cover = app.document.querySelector(".cover");
+  assert.deepEqual([cover.querySelector("b").textContent, cover.querySelector("i").textContent], ["示例大会", "2026"]);
+});
+
+test("文末列出相关阅读和理由，点开后关闭仍回到原来的列表", async () => {
+  let versions = { a: 3, b: 3 };
+  const { app } = comfortable(op => op === "versions" ? versions : undefined);
+  await app.connect({ stay: true });
+  await app.click("view", "shelf");
+  await app.click("document", "a");
+  assert.match(app.$("reader-related").textContent, /b.*都提到「数据中心」/s);
+  await app.click("reader-related", '["doc","b"]');
+  assert.equal(app.$("dialog-title").textContent, "文章 b");
+  assert.equal(app.$("reader-related").hidden, true);
+  await app.click("close");
+  assert.equal(app.focus().dataset.value, "a");
+  // What was taken back disappears from the end of the other article too.
+  await app.click("document", "a");
+  versions = { a: 3 };
+  await app.fire(app.document, "visibilitychange");
+  assert.equal(app.$("reader-related").hidden, true);
+  assert.doesNotMatch(app.$("reader-related").textContent, /数据中心/);
+});
+
+test("快捷键照页面上的按钮做事，打字、窗口和组合键不受影响", async () => {
+  const { app, key } = comfortable();
+  assert.equal(await key("2"), false);
+  await app.connect({ stay: true });
+  assert.equal(await key("2"), true);
+  assert.equal(app.$("workspace-title").textContent, "书架");
+  await key("j");
+  assert.equal(app.focus().dataset.value, "a");
+  await key("j");
+  await key("k");
+  assert.equal(app.focus().dataset.value, "a");
+  assert.equal(await key("1", {}, app.$("shelf-query")), false);
+  assert.equal(await key("1", { metaKey: true }), false);
+  assert.equal(await key("1", { isComposing: true }), false);
+  await app.click("document", "a");
+  assert.equal(await key("f"), true);
+  assert.equal(app.document.body.classList.contains("focused"), true);
+  await key("f");
+  assert.equal(await key("k", { ctrlKey: true }), true);
+  assert.equal(app.$("dialog").open, false);
+  assert.equal(app.focus().id, "shelf-query");
+  await key("?");
+  assert.match(app.$("dialog").textContent, /键盘快捷键/);
+  assert.equal(await key("1"), false);
+  app.$("keys-single").checked = false;
+  await app.fire(app.$("keys-single"), "change");
+  await app.click("close");
+  assert.equal(await key("1"), false);
+  assert.equal(await key("k", { metaKey: true }), true);
+});
+
+test("外观跟随系统，自己选的保存在浏览器", async () => {
+  const stored = new Map(), store = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, String(value)), removeItem: key => stored.delete(key) };
+  const kept = { session: { getItem: () => null, setItem() {}, removeItem() {} }, local: store, history: { state: null, pushState() {}, replaceState() {}, back() {} } };
+  const { app } = comfortable(undefined, kept);
+  assert.equal(app.document.documentElement.dataset.look, undefined);
+  await app.connect({ stay: true });
+  await app.click("view", "profile");
+  await app.change("look", "dark");
+  assert.equal(app.document.documentElement.dataset.look, "dark");
+  assert.equal(comfortable(undefined, kept).app.document.documentElement.dataset.look, "dark");
+  await app.change("look", "");
+  assert.equal(app.document.documentElement.dataset.look, undefined);
 });

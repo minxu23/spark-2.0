@@ -5,11 +5,14 @@ globalThis.createShelf = host => {
   const categories = ["信息", "播客", "会议", "论文", "剪藏", "随手记", "简报", "报告"];
   const lists = { later: "稍后再读", starred: "星标", notes: "我的笔记" };
   const flags = { starred: ["星标", "加星标", "取消星标"], later: ["稍后再读", "稍后再读", "移出稍后再读"] };
-  const pinnedSources = 6, todayRows = 20;
+  const pinnedSources = 6, todayRows = 20, firstSeries = 12;
+  const units = { "播客": ["节目", "档", "期"], "会议": ["会议", "场", "篇"] };
+  // As on the covers of the Mac.
+  const covers = 10;
   const blank = () => ({ category: "", source: "", owned: "", list: "" });
 
   let chosen = blank();
-  let facets = null, brief = null, ticket = 0;
+  let facets = null, brief = null, ticket = 0, allSeries = false;
   const saving = new Set();
 
   const can = feature => {
@@ -141,6 +144,29 @@ globalThis.createShelf = host => {
   // With a category chosen the list must hold everything of it.
   const leads = () => brief && !narrowed() ? new Set([...(brief.edition ? [brief.edition] : brief.items)].map(keyOf)) : new Set();
 
+  // Podcasts and conferences are found by the show, so its covers come before the list.
+  const seriesOf = category => Object.hasOwn(units, category) && Array.isArray(facets?.series) ? facets.series.filter(entry => entry.category === category) : [];
+  function series(page) {
+    const [name, measure, unit] = units[chosen.category] ?? [], found = seriesOf(chosen.category);
+    if (!found.length || page?.query || chosen.list || chosen.owned) return "";
+    if (chosen.source) {
+      const entry = found.find(entry => entry.name === chosen.source);
+      return entry ? `<div class="series-head">${button(`‹ 全部${name}`, "shelf-series", "", "link")}
+        <p><strong>${esc(entry.name)}</strong> <span class="muted">共 ${entry.count} ${unit}</span></p></div>` : "";
+    }
+    const shown = allSeries ? found : found.slice(0, firstSeries);
+    return `<section class="series" aria-label="${name}"><h2>${name} <small class="muted">${found.length} ${measure}</small></h2>
+      <ul>${shown.map(entry => {
+        // The year of a conference stands apart from its name, as on a book.
+        const year = chosen.category === "会议" ? /(?:19|20)\d{2}(?!\d)/.exec(entry.name)?.[0] ?? "" : "";
+        const words = (year && entry.name.replace(year, " ").replace(/\s+/g, " ").replace(/^[\s·_-]+|[\s·_-]+$/g, "")) || entry.name;
+        const cover = [...entry.name].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)) % covers, 0);
+        return `<li><button type="button" data-action="shelf-series" data-value="${esc(entry.name)}" title="${esc(entry.name)}">
+          <span class="cover" data-cover="${cover}" aria-hidden="true"><b>${esc(words)}</b>${year ? `<i>${year}</i>` : ""}</span>
+          <span class="series-name">${esc(entry.name)}</span><small class="muted">${entry.count} ${unit}</small></button></li>`;
+      }).join("")}</ul>${found.length > shown.length ? button(`全部 ${found.length} ${measure}`, "shelf-all-series", "", "link") : ""}</section>`;
+  }
+
   function heading(page) {
     if (!facets || page.loading || page.error || page.query || narrowed()) return "";
     return `<p class="shelf-count">共 ${facets.total} 篇 · 最近更新在前</p>`;
@@ -165,7 +191,7 @@ globalThis.createShelf = host => {
       ${isToday ? `<div class="shelf-lead">${agenda}${briefCard()}</div>` : ""}
       <div class="shelf-main">${isToday ? "<h2>最近收录</h2>" : ""}
         <div class="shelf-bar">${tabs()}${isToday ? "" : choices()}</div>
-        ${isToday ? "" : heading(page ?? { loading: true })}
+        ${isToday ? "" : series(page) + heading(page ?? { loading: true })}
         <section class="reading-list" aria-labelledby="workspace-title">${list}${rest}</section></div>
       ${rail ? `<aside class="shelf-rail" aria-label="相关内容">${rail}</aside>` : ""}</div>`;
   }
@@ -260,11 +286,36 @@ globalThis.createShelf = host => {
       case "shelf-reports": open({ category: "报告" }); return true;
       case "shelf-source": open({ source: value }); return true;
       case "shelf-category": change({ category: value }); return true;
+      case "shelf-series": change({ source: value }); return true;
+      case "shelf-all-series": allSeries = true; redraw(); return true;
       case "shelf-unread": change({ list: chosen.list === "unread" ? "" : "unread" }); return true;
       case "shelf-clear": change({ category: "", source: "", owned: "", list: Object.hasOwn(lists, chosen.list) ? chosen.list : "" }); return true;
       case "shelf-flag": { const [kind, id, flag] = JSON.parse(value); toggle(kind, id, flag); return true; }
       default: return false;
     }
+  }
+
+  // ---- Beside an article: others about the same things
+
+  async function related(reader, drawn) {
+    if (!can("related") || reader.related) return;
+    const active = ticket, own = reader.related = { items: [] };
+    try {
+      const { items } = await post("related", { kind: reader.kind, id: reader.id });
+      if (active !== ticket || reader.related !== own || !Array.isArray(items)) return;
+      own.items = items;
+      drawn();
+    } catch (error) {
+      // An article reads well without this. The next check finds out about a lost session.
+    }
+  }
+
+  function relatedList(reader) {
+    const items = (reader.related?.items ?? []).filter(host.readable);
+    if (!items.length) return "";
+    return `<h2>相关阅读</h2><ul>${items.map(item => `<li>${badge(item)}<div>
+      <button type="button" class="open" data-action="reader-related" data-value="${esc(JSON.stringify([item.kind, item.id]))}">${esc(item.title || "未命名")}</button>
+      <small class="muted">${[item.source, Array.isArray(item.words) && item.words.length ? `都提到${item.words.map(word => `「${word}」`).join("")}` : ""].filter(Boolean).map(esc).join(" · ")}</small></div></li>`).join("")}</ul>`;
   }
 
   // A reader that saved the marks of a material tells the lists about it.
@@ -275,9 +326,9 @@ globalThis.createShelf = host => {
   }
 
   return {
-    available: () => can("filters"), filters, sources: () => (facets?.sources ?? []).map(({ name }) => name), loadFacets, loadBrief, render, side, title, collected, narrowed, today, act, note, choice, choose, find: host.find,
+    available: () => can("filters"), filters, sources: () => (facets?.sources ?? []).map(({ name }) => name), loadFacets, loadBrief, render, related, relatedList, side, title, collected, narrowed, today, act, note, choice, choose, find: host.find,
     pick: (name, value) => { if (["source", "owned"].includes(name)) change({ [name]: value }); },
     clear: () => { chosen = blank(); },
-    reset: () => { ticket++; chosen = blank(); facets = brief = null; saving.clear(); }
+    reset: () => { ticket++; chosen = blank(); facets = brief = null; allSeries = false; saving.clear(); }
   };
 };

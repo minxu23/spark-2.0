@@ -214,13 +214,41 @@ class LibraryCases:
         for bad in ({}, dict(today=0), dict(today=True), dict(today=1, x=1)):
             self.reject(400, "invalid_request", self.device, "brief", **bad)
 
+    def test_series_name_the_shows_and_conferences_of_the_reader(self):
+        now = int(time.time())
+        for key, category, source, age in (("a", "播客", "节目甲", 90), ("b", "播客", "节目甲", 10), ("c", "会议", "示例大会 2026", 50), ("d", "信息", "信息源", 1)):
+            self.put(key, category=category, source=source)
+            self.move(key, now - age)
+        self.assertEqual(self.device("shelf_facets")["series"], [
+            dict(category="播客", name="节目甲", count=2, updated=now - 10), dict(category="会议", name="示例大会 2026", count=1, updated=now - 50)])
+        self.assertEqual(self.owner("shelf_facets")["series"], [])
+
+    def test_related_materials_share_words_and_say_which(self):
+        def put(key, title, body, session=None, **labels):
+            return (session or self.member)("put", id=key, title=title, body=body, base=0, request=key, **labels)
+        put("focus", "数据中心的电力瓶颈", "数据中心正在争夺稳定的电力，Transformer 训练也受影响。")
+        put("power", "电网如何接入新的数据中心", "接入周期很长。")
+        put("latin", "Transformer 十年", "一种模型结构。")
+        put("chance", "散步", "今天的天气很稳定。")
+        put("issue", "数据中心简报", "数据中心的电力。", category="简报")
+        put("foreign", "数据中心的秘密", "数据中心的电力。", session=self.owner)
+        found = self.device("related", kind="doc", id="focus")["items"]
+        self.assertEqual([item["id"] for item in found], ["power", "latin"])
+        self.assertIn("数据中心", found[0]["words"][0])
+        self.assertEqual(found[1]["words"], ["transformer"])
+        self.job("episode", self.me, summary="这一期谈数据中心的电力瓶颈。")
+        self.assertIn(("job", "episode"), [(item["kind"], item["id"]) for item in self.device("related", kind="doc", id="focus")["items"]])
+        self.reject(404, "not_found", self.member, "related", kind="doc", id="foreign")
+        for bad in ({}, dict(kind="x", id="focus"), dict(kind="doc", id=1), dict(kind="doc", id="focus", x=1)):
+            self.reject(400, "invalid_request", self.device, "related", **bad)
+
     def test_invalid_filters(self):
         for bad in (dict(category="投资"), dict(owned="all"), dict(list="tags"), dict(source=1), dict(list=["a"])):
             self.reject(400, "invalid_request", self.device, "shelf", **bad)
         self.reject(400, "invalid_request", self.device, "shelf_facets", x=1)
 
     def test_capabilities_and_revoked_device(self):
-        everything = dict(version=1, labels=True, filters=True, lists=True, brief=True)
+        everything = dict(version=1, labels=True, filters=True, lists=True, brief=True, related=True, series=True)
         for session in (self.owner, self.member, self.device):
             self.assertEqual(session("capabilities")["library"], everything)
         self.assertEqual(self.join("guest")("capabilities")["library"], dict(everything, labels=False, lists=False))

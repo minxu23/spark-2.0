@@ -35,6 +35,7 @@ let exact = null;
 let shelf = null;
 let editor = null;
 let answers = null;
+let comfort = null;
 const readingViews = new Set(["today", "shelf", "review"]);
 const workbenchViews = new Map([["inbox", "待处理"], ["overview", "工作概览"], ["sources", "管理来源"],
   ["jobs", "任务中心"], ["results", "成果"], ["research", "研究项目"], ["members", "成员管理"]]);
@@ -195,6 +196,7 @@ function renderProfile(caps) {
         ${access.renderModel()}
         ${access.renderRelays()}
         ${access.renderAccount()}
+        ${comfort.section()}
         <section class="profile-section" aria-labelledby="profile-session">
           <h3 id="profile-session">会话</h3>
           <p class="muted">${guest ? "断开后清空本页内容。" : "断开后清空本页选材和报告。"}</p>
@@ -1790,6 +1792,7 @@ async function loadReader(reader) {
   reader.sections = null;
   reader.editing = null;
   reader.share = null;
+  reader.related = null;
   reader.returning = false;
   // The document may have changed. What was prepared for the last version must not stand in for the new one.
   releasePictures(reader);
@@ -1865,6 +1868,7 @@ async function loadReader(reader) {
     }
     loadPersonal(reader);
     loadPublicMarks(reader);
+    shelf.related(reader, () => drawRelated(reader));
   } catch (error) {
     if (reading === reader && $("dialog").open) failReader(reader, error);
   }
@@ -2220,7 +2224,9 @@ function renderReader(reader, focusAction) {
       ${reader.draft.copies.length ? draftCopies(reader) : ""}
       ${content || '<p class="empty muted">暂无可阅读内容。</p>'}
       <footer class="reader-end"><button type="button" data-action="reader-flag" data-value="read" hidden></button></footer>
+      <section id="reader-related" class="reader-related" aria-label="相关阅读" hidden></section>
     </div>${exact.bar}</div>`);
+  drawRelated(reader);
   exact.render(reader);
   renderPersonal(reader);
   access.renderShare(reader);
@@ -2248,6 +2254,15 @@ function renderReader(reader, focusAction) {
     .find(el => el.dataset.action === action && el.dataset.value === String(value));
   $("dialog-title").setAttribute("tabindex", "-1");
   (target ?? (anchor?.classList.contains("review-focus") ? anchor : $("dialog-title"))).focus({ preventScroll: action !== "editor" });
+}
+
+function drawRelated(reader) {
+  const place = $("reader-related");
+  if (reading !== reader || !reader.data || !place) return;
+  const held = place.contains(document.activeElement);
+  place.innerHTML = shelf.relatedList(reader);
+  place.hidden = !place.innerHTML;
+  if (held) (place.querySelector("button") ?? $("reader-scroll")).focus({ preventScroll: true });
 }
 
 function updateReaderProgress(reader) {
@@ -4162,6 +4177,21 @@ function linkTo(id) {
   return link;
 }
 
+comfort = globalThis.createComfort({
+  $, esc, button, option, modal, connected: () => Boolean(inbox),
+  search: () => {
+    if (!canOpenView("shelf") || busy) return false;
+    const go = () => {
+      if (!isShelf()) $("navigation").querySelector('[data-value="shelf"]').click();
+      if (!isShelf()) return;
+      $("shelf-query").focus();
+      $("shelf-query").select?.();
+    };
+    if ($("dialog").open) returnFromReader(go);
+    else go();
+    return true;
+  }
+});
 answers = globalThis.createAnswers({
   $, esc, button, modal, notify, post, run, errorText, offline: connectionFailure, rerender: () => { if (inbox && view === "review") render(); },
   fail: (status, message) => new APIError(status, message),
@@ -4439,7 +4469,7 @@ function discardUnavailableReading(kind, ids) {
     // Detach the old reader so pending loads and saves cannot restore it.
     reading = { kind, id, key, opener, unavailable: true };
     readerMessage(readerUnavailable);
-  }
+  } else if (reading) drawRelated(reading);
   if (shelfPage) shelfPage.items = shelfPage.items.filter(item => item.kind !== kind || !ids.has(item.id));
   recentReading = { ...recentReading, loading: false,
     items: recentReading.items.filter(item => item.target.kind !== kind || !ids.has(item.target.id)) };
@@ -4452,6 +4482,7 @@ async function verifyDocumentAccess() {
   const ids = new Set(shelfPage?.items.filter(item => item.kind === "doc").map(item => item.id));
   for (const item of recentReading.items) if (item.target.kind === "doc") ids.add(item.target.id);
   if (reading?.kind === "doc" && !reading.unavailable) ids.add(reading.id);
+  for (const item of reading?.related?.items ?? []) if (item.kind === "doc") ids.add(item.id);
   const found = answers.found();
   for (const id of found) ids.add(id);
   if (!ids.size) return;
@@ -4888,7 +4919,7 @@ document.addEventListener("click", event => {
   }
   const item = getItem(value);
   const source = getSource(value);
-  if (publicAction(action, value) || access.act(action, value) || exact.act(action, value) || research?.act(action, value) || shelf.act(action, value) || answers.act(action, value) || editor.act(action, value)) return;
+  if (publicAction(action, value) || access.act(action, value) || exact.act(action, value) || research?.act(action, value) || shelf.act(action, value) || answers.act(action, value) || comfort.act(action) || editor.act(action, value)) return;
   switch (action) {
     case "profile-disconnect": leaveSession(); return;
     case "profile-refresh":
@@ -5051,6 +5082,15 @@ document.addEventListener("click", event => {
       return;
     case "document": openReader("doc", control); return;
     case "episode-reader": openReader("job", control); return;
+    case "reader-related": {
+      const [kind, id] = JSON.parse(value), { opener } = reading ?? {};
+      returnFromReader(() => {
+        openReader(kind, linkTo(id));
+        // Closing the last one leads back to where the first was opened.
+        if (reading) reading.opener = opener ?? null;
+      });
+      return;
+    }
     case "reader-panel":
       if (!reading?.data) return;
       keepPlace(reading, () => {
