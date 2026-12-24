@@ -2,7 +2,7 @@
   "version": 1,
   "objects": {
     "period": {"type": "enum:year|half|quarter|month", "year": "int:1900:2200", "n": "int:1:12", "end": "date"},
-    "subject": {"name": "line:120", "market": "line:40?", "code": "line:40?", "class": "line:40?", "currency": "line:3?", "cik": "line:10?"},
+    "subject": {"id": "id?", "name": "line:120", "market": "line:40?", "code": "line:40?", "class": "line:40?", "currency": "line:3?", "cik": "line:10?", "standing": "enum:watch|focus|paused|excluded?"},
     "target": {"type": "enum:thesis|condition|observation|option|task|promise", "id": "id"},
     "position": {"section": "enum:body|summary?", "paragraph": "int:0:1000000?", "through": "int:0:1000000?", "page": "int:1:100000?", "ms": "int:0:1000000000?", "start": "int:0:2000000?", "end": "int:0:2000000?"},
     "rule": {"metric": "ref:metric?", "op": "enum:lt|le|gt|ge?", "threshold": "decimal?", "periods": "int:1:12?", "period": "enum:year|half|quarter|month?", "needed": "int:1:100?", "unit": "line:40?"},
@@ -32,9 +32,9 @@
   "types": {
     "thesis": {"statement": "text:2000", "status": "enum:pending|partial|supported|challenged|refuted|retired", "owner": "member", "due": "date?", "nextReview": "date?", "conditions": "refs:condition?", "reason": "text:2000?", "signal": "ref:signal?"},
     "condition": {"text": "text:1000", "kind": "enum:metric|count|manual", "purpose": "enum:refute|review|prerequisite", "rule": "object:rule?", "owner": "member", "blocking": "bool?", "met": "bool?", "metReason": "text:2000?"},
-    "metric": {"name": "line:120", "unit": "line:40", "currency": "line:3?", "scope": "enum:consolidated|parent|segment|entity", "span": "enum:single|cumulative|instant", "note": "text:2000?"},
+    "metric": {"name": "line:120", "unit": "line:40", "currency": "line:3?", "scope": "enum:consolidated|parent|segment|entity", "span": "enum:single|cumulative|instant", "subject": "id?", "note": "text:2000?"},
     "observation": {"metric": "ref:metric", "period": "object:period", "kind": "enum:actual|forecast|scenario", "value": "decimal?", "missing": "enum:undisclosed|incomparable|absent?", "confirmed": "bool", "scope": "enum:consolidated|parent|segment|entity?", "span": "enum:single|cumulative|instant?", "scenario": "line:120?", "correction": "text:2000?", "feed": "object:feed?", "note": "text:2000?"},
-    "evidence": {"material": "material", "position": "object:position", "nature": "enum:disclosed|party|third|computed|inferred", "subject": "line:120?", "verdict": "enum:valid|insufficient?", "period": "object:period?", "published": "date?", "origin": "line:120?", "note": "text:2000?"},
+    "evidence": {"material": "material", "position": "object:position", "nature": "enum:disclosed|party|third|computed|inferred", "subject": "line:120?", "verdict": "enum:valid|insufficient?", "period": "object:period?", "published": "date?", "origin": "line:120?", "informant": "enum:customer|prospect|former|peer|expert|company?", "note": "text:2000?"},
     "link": {"evidence": "ref:evidence", "target": "object:target", "relation": "enum:supports|opposes|context", "note": "text:2000?"},
     "option": {"name": "line:120", "baseline": "bool?", "investment": "text:2000?", "funding": "text:2000?", "timing": "text:2000?", "benefits": "text:4000?", "risks": "text:4000?", "exit": "text:2000?"},
     "task": {"question": "text:2000", "evidence": "text:2000?", "owner": "member", "due": "date?", "blocking": "bool", "state": "enum:open|closed", "closing": "text:2000?"},
@@ -51,6 +51,7 @@
     "finding": {"investigation": "ref:investigation", "step": "id", "kind": "enum:fact|inference|counter|unknown|next", "text": "text:2000", "material": "material?", "position": "object:position?", "materials": "materials?", "used": "bool?"},
     "round": {"question": "text:2000", "materials": "materials", "reviewers": "objects:reviewer:20", "due": "date", "timezone": "zone", "cancelled": "text:1000?"},
     "opinion": {"round": "ref:round", "state": "enum:draft|submitted", "role": "enum:industry|technology|customer|finance|strategy|risk?", "stance": "enum:support|conditional|oppose|undecided?", "points": "objects:point:20", "model": "line:120?", "materials": "materials?", "cost": "line:40?", "to": "ref:opinion?", "point": "int:0:19?", "reply": "enum:accept|partly|reject?"},
-    "memo": {"title": "line:200", "request": "text:4000", "amount": "text:2000?", "option": "ref:option?", "strategy": "text:4000?", "worst": "text:4000?", "plan": "text:4000?", "summary": "text:4000?"}
+    "memo": {"title": "line:200", "request": "text:4000", "amount": "text:2000?", "option": "ref:option?", "strategy": "text:4000?", "worst": "text:4000?", "plan": "text:4000?", "summary": "text:4000?"},
+    "outlook": {"title": "line:120", "subject": "id?", "option": "ref:option?", "strength": "text:2000?", "upside": "text:4000", "premises": "refs:thesis?", "downside": "text:4000", "calculation": "ref:calculation?", "note": "text:2000?"}
   }
 }

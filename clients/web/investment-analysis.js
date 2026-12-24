@@ -1,4 +1,5 @@
-// Valuations, expectations beside results, plans, promises, investigations and lists of companies.
+// Valuations, expectations beside results, plans, promises, investigations, lists of companies,
+// what could go right and wrong, who was interviewed, and subjects side by side.
 // Loaded before investment.js, which passes in its own helpers.
 globalThis.createInvestmentAnalysis = page => {
   "use strict";
@@ -12,20 +13,30 @@ globalThis.createInvestmentAnalysis = page => {
     investigation: { draft: "草稿", approved: "已批准", running: "运行中", paused: "已暂停", completed: "已完成", stopped: "已停止" },
     step: { pending: "等待", running: "进行中", done: "完成", failed: "没有完成", skipped: "已跳过" },
     finding: { fact: "事实", counter: "反证", inference: "推断", unknown: "未知项", next: "后续行动" },
-    guidance: { below: "低于指引", above: "高于指引", within: "在指引内" }
+    guidance: { below: "低于指引", above: "高于指引", within: "在指引内" },
+    informant: { customer: "已买的客户", prospect: "没买的客户", former: "前员工", peer: "同行", expert: "专家", company: "公司自己" },
+    standing: { watch: "关注中", focus: "重点", paused: "暂缓", excluded: "已排除" }
   });
-  Object.assign(page.types, { preview: "发布前预期", promise: "管理层承诺", variance: "偏差说明", calculation: "测算", investigation: "调查", finding: "调查结果" });
+  Object.assign(page.types, { preview: "发布前预期", promise: "管理层承诺", variance: "偏差说明", calculation: "测算", investigation: "调查", finding: "调查结果", outlook: "成败设想" });
   Object.assign(page.fieldNames, {
     topic: "主题", speaker: "谁说的", cause: "主要原因", action: "措施", items: "指标和预期", low: "指引下限", high: "指引上限", expected: "我的预期", guidance: "公司的说法",
     method: "方法", currency: "币种", year: "基准年", option: "对应方案", terminal: "终值", basis: "倍数的口径", inputs: "填写的数值", peers: "可比公司", multiple: "倍数",
     scenarios: "情景", changes: "情景", sensitivity: "敏感性", rows: "敏感性取值", columns: "敏感性取值", note: "备注", steps: "步骤", limits: "上限", entity: "对象",
-    round: "轮次", elapsed: "用时（秒）", step: "步骤", investigation: "调查", used: "已采用", feed: "数据来源", observation: "引用的数值", secrets: "保密词"
+    round: "轮次", elapsed: "用时（秒）", step: "步骤", investigation: "调查", used: "已采用", feed: "数据来源", observation: "引用的数值", secrets: "保密词",
+    strength: "最突出的强项", upside: "做成了会怎样", premises: "要同时成立的判断", downside: "最坏会怎样", calculation: "测算", subject: "对象", subjects: "研究对象", informant: "访谈来源"
   });
   Object.assign(page.reasons, {
     external_off: "项目设置里没有允许外部查询。", secret_in_query: "查询内容含有项目的保密词，没有保存。", plan_locked: "计划批准后不能修改，请另建一次调查。",
     investigation_state: "调查的状态刚有变化，请重新打开项目。", investigation_running: "这次调查正在一台 Mac 上运行，请等它结束，或在那台 Mac 上暂停。",
-    source_closed: "这个来源的条款不允许把内容交给模型。"
+    source_closed: "这个来源的条款不允许把内容交给模型。", subject_in_use: "还有指标或成败设想属于这个对象，不能移除。请先把它们改到别的对象，或删除它们。"
   });
+  /** Older services refuse these fields, so nothing offers them there. */
+  const paired = () => page.capabilities()?.investment?.outlook === true;
+  page.forms.metric.splice(-1, 0, ["subject", "属于哪个对象", "subject?", "选择后会出现在「对象对照」里", paired]);
+  page.forms.evidence.splice(1, 0, ["informant", "访谈来源", "informant?", "来自访谈时填写。没买的客户和前员工常常说得最直接", paired]);
+  page.forms.outlook = [["title", "标题", "line", "例如：独立发展的情形"], ["subject", "对象", "subject?"], ["option", "对应方案", "option#", "", () => page.project().info.kind === "enterprise"],
+    ["strength", "最突出的强项", "text", "只写一项。没有突出的强项，也请写明"], ["upside", "做成了会怎样", "text", "能有多大，凭什么这样估计"],
+    ["premises", "要同时成立的判断", "thesis[]"], ["downside", "最坏会怎样", "text", "会损失多少，能不能承受"], ["calculation", "依据的测算", "calculation#"], ["note", "备注", "text"]];
   Object.assign(page.forms, {
     promise: [["topic", "主题", "line", "例如：毛利率"], ["statement", "承诺的内容", "text", "写明做到什么、到什么时候"], ["speaker", "谁说的", "line", "例如：首席财务官，第二季度说明会"],
       ["due", "兑现期限", "date", "到期后会出现在日历里"], ["status", "状态", "promise"], ["reason", "这样判断的依据", "text", "", draft => draft.status !== "open"]],
@@ -41,6 +52,23 @@ globalThis.createInvestmentAnalysis = page => {
     { name: "资本开支", unit: "亿元", money: true, span: "single" }, { name: "研发费用率", unit: "%", money: false, span: "single" },
     { name: "存货周转天数", unit: "天", money: false, span: "single" }, { name: "资产负债率", unit: "%", money: false, span: "instant" }
   ];
+  // What to write down so that a number means the same to everyone. Also from starters.json.
+  const definitions = [
+    { words: ["签约额", "订单额", "新签"], hint: "签下的合同总额，不等于收入。收入要在交付之后分期确认，两者分成两个指标。" },
+    { words: ["ARR", "MRR", "年度经常性", "月度经常性", "经常性收入"], hint: "只算会自动续下去的订阅收入。一次性费用、实施费和还没生效的合同不算。" },
+    { words: ["累计"], hint: "累计数只会上升，看不出放慢。请另记每一期新增的数。" },
+    { words: ["获客成本", "CAC"], hint: "写明是否包含自然流量带来的客户。把免费来的客户算进去，付费渠道的成本会显得偏低。" },
+    { words: ["活跃用户", "DAU", "MAU", "日活", "月活"], hint: "写明做了什么才算活跃，按天、周还是月计算。只是打开过和真正用过差别很大。" },
+    { words: ["流失率", "留存率", "续约率"], hint: "写明按客户数还是按金额，按月还是按年。扩容带来的收入会掩盖流失。" },
+    { words: ["GMV", "成交额", "交易额"], hint: "平台上的成交总额，不是公司的收入。收入只是其中抽成的部分。" },
+    { words: ["毛利"], hint: "写明成本里包括什么。客服、云服务和支付手续费不计入，毛利率会偏高。" },
+    { words: ["市场规模", "TAM", "市场空间"], hint: "写明按客户数乘以价格算，还是引用机构的总数。只算真正可能购买的客户。" },
+    { words: ["LTV", "客户终身价值", "生命周期价值"], hint: "用毛利而不是收入计算，并写明假设客户会留多久。" },
+    { words: ["增长率", "增速", "同比", "环比"], hint: "写明和哪一期比。基数很小时，百分比会显得很高，请同时记录绝对数。" },
+    { words: ["现金消耗", "烧钱", "可用月数"], hint: "写明是否扣除了收入，有没有计入一次性的融资或付款。" }
+  ];
+  /** Hints for a metric that goes by a name people define in different ways. */
+  const defined = name => definitions.filter(item => item.words.some(word => name.toLowerCase().includes(word.toLowerCase()))).map(item => item.hint);
   const currencies = { CNY: "元", HKD: "港元", USD: "美元" }, markets = { 内地: "CNY", 香港: "HKD", 美国: "USD" };
   const regions = { A股: "内地", 港股: "香港", 美股: "美国" }, region = market => regions[market] ?? market;
 
@@ -221,7 +249,7 @@ globalThis.createInvestmentAnalysis = page => {
       ${enterprise ? nothing(plan.some(row => row.approved) ? "标有「批准时」的计划取自最近一次通过的决议，之后改动预测不影响对照。" : "还没有通过的决议，暂时和当前的预测对照。") : ""}
       <div class="inv-scroll"><table><thead><tr><th>指标</th><th>期间</th><th>计划</th><th>实际</th><th>差异</th><th>说明</th></tr></thead><tbody>${plan.map((row, index) => {
         const reason = page.record("variance", row.variance), own = planMetric(row);
-        return `<tr><th scope="row">${esc(own?.data.name ?? "指标")}</th><td>${esc(page.periodName(row.period))}</td><td>${row.approved ? "批准时 " : ""}${esc(known(row.plan, row.metric, own))}</td>
+        return `<tr><th scope="row">${esc(own ? page.label(page.key(own)) : "指标")}</th><td>${esc(page.periodName(row.period))}</td><td>${row.approved ? "批准时 " : ""}${esc(known(row.plan, row.metric, own))}</td>
           <td>${esc(known(row.actual, row.metric, own))}</td><td>${esc(change(row.difference, row.metric, own))}</td>
           <td class="inv-note">${reason ? esc(`${word("cause", reason.data.cause)}：${reason.data.reason}${reason.data.action ? "　措施：" + reason.data.action : ""}${reason.data.due ? "　期限 " + reason.data.due : ""}`) + menu(reason)
             : page.editable() && row.difference && row.difference.change !== "0" ? button("说明偏差", "inv-variance", String(index), "inv-small") : ""}</td></tr>`;
@@ -311,7 +339,7 @@ globalThis.createInvestmentAnalysis = page => {
   const line = (name, title, value = "", hint = "", more = "") => `<label>${esc(title)}<input name="${name}" value="${esc(value)}" autocomplete="off" placeholder="${esc(hint)}"${more}></label>`;
 
   function previewForm() {
-    const id = page.newID("p"), metrics = page.current("metric"), choices = [["", "请选择指标"], ...metrics.map(entry => [entry.id, `${entry.data.name}（${entry.data.unit}）`])];
+    const id = page.newID("p"), metrics = page.current("metric"), choices = [["", "请选择指标"], ...metrics.map(entry => [entry.id, `${page.label(page.key(entry))}（${entry.data.unit}）`])];
     const row = index => `<fieldset data-row="${index}"><legend>指标 ${index + 1}</legend><label>指标${select(`metric-${index}`, choices, "")}</label><div class="inv-inline">
       ${line(`low-${index}`, "指引下限")}${line(`high-${index}`, "指引上限")}${line(`expected-${index}`, "我的预期")}</div>
       ${line(`guidance-${index}`, "公司的说法", "", "例如：毛利率大致持平")}${line(`question-${index}`, "要看的问题", "", "例如：降价影响有多大？")}</fieldset>`;
@@ -431,13 +459,155 @@ globalThis.createInvestmentAnalysis = page => {
   }
 
   function startersForm() {
-    const existing = new Set(page.current("metric").map(entry => entry.data.name)), currency = page.project().info.data.subjects?.[0]?.currency ?? "";
-    const ready = starterChanges(currency, existing);
+    const named = paired() ? subjects() : [], first = page.project().info.data.subjects?.[0]?.currency ?? "";
+    /** The ones that this subject, or the project as a whole, doesn't have yet. */
+    const missing = id => starterChanges(id ? subjects().find(item => item.id === id).currency ?? "" : first,
+      new Set(page.current("metric").filter(entry => (entry.data.subject ?? "") === id).map(entry => entry.data.name)))
+      .map(change => id ? { ...change, data: { ...change.data, subject: id } } : change);
+    const choices = () => ready.map((change, index) => `<label class="inv-flag"><input type="checkbox" data-starter="${index}" checked><span>${esc(`${change.data.name}（${change.data.unit}，${word("span", change.data.span)}）`)}</span></label>`).join("") || nothing("常用指标都已经在项目里。");
+    const start = named.find(item => missing(item.id).length)?.id ?? "";
+    let ready = missing(start);
     if (!ready.length) return page.notify("常用指标都已经在项目里。");
-    page.dialog("加入常用指标", `<p>只建立指标，不填数值。单位和口径之后可以修改。</p>${ready.map((change, index) => `<label class="inv-flag"><input type="checkbox" data-starter="${index}" checked><span>${esc(`${change.data.name}（${change.data.unit}，${word("span", change.data.span)}）`)}</span></label>`).join("")}`, "加入", () => {
+    page.dialog("加入常用指标", `<p>只建立指标，不填数值。单位和口径之后可以修改。</p>${named.length ? `<label>对象${select("starterSubject", [["", "不指定"], ...named.map(item => [item.id, item.name])], start)}</label>` : ""}<div id="inv-picks">${choices()}</div>`, "加入", () => {
       const changes = ready.filter((_, index) => $("inv-form").querySelector(`[data-starter="${index}"]`).checked);
       if (!changes.length) return page.done();
       page.perform(async () => { await page.send("write", { id: page.project().id, changes }); page.done(`已加入 ${changes.length} 个指标。`); await page.refresh(); });
+    });
+    field("starterSubject")?.addEventListener("change", event => {
+      ready = missing(event.target.value);
+      $("inv-picks").innerHTML = choices();
+    });
+  }
+
+  // What could go right and wrong
+
+  /** The subjects that a record can name. Older ones get their number when they are next saved in the dialog below. */
+  const subjects = () => (page.project().info.data.subjects ?? []).filter(item => item.id);
+  const subjectName = id => subjects().find(item => item.id === id)?.name ?? "已移除的对象";
+
+  /** One outlook as lines of plain text. A memo passes in the versions of the records it was submitted with. */
+  function outlookLines({ data }, find = (type, id) => page.record(type, id)) {
+    const name = (type, id) => { const found = find(type, id); return found ? found.data.name ?? `「${found.data.statement}」（${word("status", found.data.status)}）` : "已删除的记录"; };
+    return [data.title + (data.subject ? `（${subjectName(data.subject)}）` : ""), data.strength && "最突出的强项：" + data.strength, "做成了会怎样：" + data.upside,
+      data.premises?.length && "要同时成立：" + data.premises.map(id => name("thesis", id)).join("、"), "最坏会怎样：" + data.downside,
+      data.calculation && "依据的测算：" + name("calculation", data.calculation), data.option && "对应方案：" + name("option", data.option), data.note && "备注：" + data.note].filter(Boolean);
+  }
+
+  function renderOutlooks() {
+    if (!paired()) return "";
+    return heading("成败设想", add("outlook", "新增设想")) + (page.current("outlook").map(item => {
+      const [title, ...lines] = outlookLines(item);
+      return `<article class="inv-item"><div class="inv-line"><strong>${esc(title)}</strong>${menu(item)}</div>${lines.map(line => `<p class="inv-prose">${esc(line)}</p>`).join("")}</article>`;
+    }).join("") || nothing("还没有写。把做成了能有多大和最坏会怎样写在一起，免得只看到其中一面。"));
+  }
+
+  /** How many talks there were with each kind of person. Several passages from one talk count once. */
+  function renderInformants() {
+    const talks = page.current("evidence").filter(item => page.readable(item.data.material)), kinds = Object.keys(words.informant);
+    const interview = item => page.material(item.data.material)?.category === "interview";
+    if (!paired() || !talks.some(item => item.data.informant || interview(item))) return "";
+    const count = found => new Set(found.map(({ data }) => JSON.stringify([data.material, data.subject ?? ""]))).size;
+    const unknown = count(talks.filter(item => !item.data.informant && interview(item)));
+    return `<p class="muted">${esc("访谈来源　" + [...kinds.map(kind => `${words.informant[kind]} ${count(talks.filter(item => item.data.informant === kind))}`), ...(unknown ? [`未注明 ${unknown}`] : [])].join(" · "))}</p>`;
+  }
+
+  // Subjects side by side
+
+  const plain = name => name.normalize("NFKC").trim().toLowerCase();
+  const traits = { period: "期间", scope: "口径", span: "期间口径", unit: "单位", currency: "币种" };
+
+  /** The latest confirmed result of a metric, on the basis it says it has. */
+  function latest(metric) {
+    const found = page.current("observation").filter(({ data }) => data.metric === metric.id && data.kind === "actual" && data.confirmed
+      && (data.scope ?? metric.data.scope) === metric.data.scope && (data.span ?? metric.data.span) === metric.data.span);
+    return found.sort((a, b) => b.data.period.end.localeCompare(a.data.period.end) || b.seq - a.seq)[0];
+  }
+
+  /** Metrics of the same name in one row. Tells what differs between their figures and never ranks them. */
+  function comparison(people = subjects()) {
+    const rows = new Map();
+    for (const metric of page.current("metric").filter(item => people.some(({ id }) => id === item.data.subject))) {
+      const name = plain(metric.data.name), row = rows.get(name) ?? { name: metric.data.name, cells: [] }, observation = latest(metric);
+      row.cells.push({ metric, observation, traits: { period: observation && page.periodName(observation.data.period), scope: word("scope", metric.data.scope), span: word("span", metric.data.span),
+        unit: metric.data.unit, currency: metric.data.currency ?? "" } });
+      rows.set(name, row);
+    }
+    return [...rows.values()].map(row => {
+      const known = row.cells.filter(cell => cell.observation);
+      return { ...row, differ: Object.keys(traits).filter(name => new Set(known.map(cell => cell.traits[name])).size > 1) };
+    });
+  }
+
+  function renderComparison() {
+    if (!paired()) return "";
+    const people = subjects(), all = page.project().info.data.subjects ?? [], lead = page.editable() && page.project().info.access === "lead";
+    const loose = page.current("metric").filter(item => !item.data.subject).length;
+    const head = heading("对象对照", (lead ? button("管理对象", "inv-subjects") : "") + (page.editable() && people.length && loose ? button("指定指标的对象", "inv-subject-assign") : ""));
+    if (people.length < 2) return head + nothing(all.length < 2 ? "有两个以上的研究对象时，可以在这里并排比较。" + (lead ? "" : "对象由负责人添加。") : lead ? "请打开「管理对象」保存一次，就可以开始对照。" : "请负责人打开「管理对象」保存一次，就可以开始对照。");
+    const outlooks = page.current("outlook"), own = id => outlooks.filter(item => item.data.subject === id).sort((a, b) => b.seq - a.seq);
+    const words = (title, name) => outlooks.some(item => item.data[name] && people.some(({ id }) => id === item.data.subject)) ? `<tr><th scope="row">${title}</th>${people.map(({ id }) => {
+      const found = own(id), more = found.length > 1 ? `<br><small>取自最近改动的一份，共 ${found.length} 份</small>` : "";
+      return `<td class="inv-note">${found[0]?.data[name] ? esc(found[0].data[name]) + more : '<span class="muted">没有写</span>'}</td>`;
+    }).join("")}</tr>` : "";
+    const cell = ({ metric, observation, traits: own }, differ) => {
+      if (!observation) return '<span class="muted">没有已确认的数值</span>';
+      const value = page.locked(observation) ? `<span class="muted">${page.withheld}</span>` : esc(page.figure(observation));
+      return `${value}<br><small>${esc([own.period, ...["scope", "span", "currency"].filter(name => differ.includes(name)).map(name => own[name] || "未写币种")].join(" · "))}</small>`;
+    };
+    const rows = comparison(people);
+    return `${head}<div class="inv-scroll"><table><thead><tr><th>对比项</th>${people.map(item => `<th>${esc(item.name)}</th>`).join("")}</tr></thead><tbody>
+      ${people.some(item => item.standing) ? `<tr><th scope="row">进展</th>${people.map(item => `<td>${esc(word("standing", item.standing) || "—")}</td>`).join("")}</tr>` : ""}
+      ${words("最突出的强项", "strength")}${words("做成了会怎样", "upside")}${words("最坏会怎样", "downside")}
+      ${rows.map(row => `<tr><th scope="row">${esc(row.name)}${row.differ.length ? `<br><small class="inv-alert">${esc(row.differ.map(name => traits[name]).join("、"))}不同，不能直接比较</small>` : ""}</th>${people.map(({ id }) =>
+        `<td class="inv-number">${row.cells.filter(item => item.metric.data.subject === id).map(item => cell(item, row.differ)).join("<br>") || '<span class="muted">—</span>'}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+      ${nothing(rows.length ? "只列已确认的最近一期实际数值，不排名。名称相同的指标排在一行。" : "还没有属于这些对象的指标。新增指标时选择对象，或把已有的指标指定给对象。")}`;
+  }
+
+  const limit = 20;
+  /** Edits all subjects. Each keeps its number, so a new name takes its metrics along. */
+  function subjectsForm() {
+    const info = page.project().info, kept = new Map();
+    const row = item => {
+      const id = item.id ?? page.newID("s"), cell = (name, title, size) => `<label>${title}<input name="${name}" value="${esc(item[name])}" maxlength="${size}" autocomplete="off"></label>`;
+      kept.set(id, item);
+      return `<fieldset data-subject="${esc(id)}"><legend>对象</legend><div class="inv-inline">${cell("name", "名称", 120)}<label>进展${select("standing", [["", "不填"], ...Object.entries(words.standing)], item.standing)}</label>
+        ${cell("market", "市场", 40)}${cell("code", "代码", 40)}${cell("currency", "币种", 3)}</div></fieldset>`;
+    };
+    page.dialog("管理对象", `<p>改名不影响已有的指标和设想。要移除一个对象，请清空它的名称。</p><div id="inv-subject-rows">${[...info.data.subjects ?? [], {}].map(row).join("")}</div>
+      <div class="actions">${button("再加一个", "inv-subject-row")}</div>`, "保存", () => {
+      const next = [...$("inv-form").querySelectorAll("[data-subject]")].map(block => {
+        const id = block.dataset.subject, before = kept.get(id), item = { ...before, id };
+        for (const name of ["name", "standing", "market", "code", "currency"]) {
+          const value = block.querySelector(`[name="${name}"]`).value.trim();
+          if (value) item[name] = value; else delete item[name];
+        }
+        if (!page.sameCompany(before, item)) delete item.cik;
+        return item;
+      });
+      const nameless = next.find(item => !item.name && !kept.get(item.id).name && ["standing", "market", "code", "currency"].some(name => item[name]));
+      if (nameless) return page.notify("有一个对象没有名称。", true);
+      const found = next.filter(item => item.name), { subjects: _, ...rest } = info.data;
+      if (found.length > limit) return page.notify(`一个项目最多 ${limit} 个对象。`, true);
+      if (new Set(found.map(item => plain(item.name))).size < found.length) return page.notify("有两个对象的名称相同。", true);
+      page.perform(async () => {
+        await page.send("project_save", { id: page.project().id, rev: info.seq, data: found.length ? { ...rest, subjects: found } : rest });
+        page.done("已保存。");
+        await page.refresh();
+      });
+    });
+    page.subjectRow = () => {
+      if ($("inv-form").querySelectorAll("[data-subject]").length >= limit) return page.notify(`一个项目最多 ${limit} 个对象。`, true);
+      $("inv-subject-rows").insertAdjacentHTML("beforeend", row({}));
+      $("inv-subject-rows").lastElementChild.querySelector("input").focus();
+    };
+  }
+
+  function assignForm() {
+    const loose = page.current("metric").filter(item => !item.data.subject), choices = [["", "不指定"], ...subjects().map(item => [item.id, item.name])];
+    page.dialog("指定指标的对象", loose.map((item, index) => `<label>${esc(`${item.data.name}（${item.data.unit}）`)}${select("assign" + index, choices, "")}</label>`).join(""), "保存", () => {
+      const changes = loose.flatMap((item, index) => input("assign" + index) ? [{ type: "metric", id: item.id, base: item.rev, data: { ...item.data, subject: input("assign" + index) } }] : []);
+      if (!changes.length) return page.done();
+      page.perform(async () => { await page.send("write", { id: page.project().id, changes }); page.done(`已指定 ${changes.length} 个指标。`); await page.refresh(); });
     });
   }
 
@@ -496,7 +666,7 @@ globalThis.createInvestmentAnalysis = page => {
   }
 
   const actions = {
-    "inv-preview": previewForm, "inv-row": () => addRow(), "inv-calculation": () => calculationForm(), "inv-recalculate": recalculate, "inv-starters": startersForm, "inv-batch": listForm,
+    "inv-preview": previewForm, "inv-row": () => addRow(), "inv-calculation": () => calculationForm(), "inv-recalculate": recalculate, "inv-starters": startersForm, "inv-subjects": subjectsForm, "inv-subject-row": () => page.subjectRow(), "inv-subject-assign": assignForm, "inv-batch": listForm,
     "inv-variance": value => {
       const row = page.project().analysis.plan[Number(value)];
       page.edit("variance", null, { metric: row.metric, period: row.period });
@@ -514,5 +684,5 @@ globalThis.createInvestmentAnalysis = page => {
       ...entry.problems.map(text => problem(text, data.method))].join("；")].filter(Boolean).join("："))].join("\n");
   }
 
-  return { actions, brief, figures, companies, describe, feedText, renderInvestigations, renderMetrics, calculationForm, short, starters };
+  return { actions, brief, figures, companies, describe, feedText, renderInvestigations, renderMetrics, calculationForm, short, starters, defined, definitions, paired, subjects, subjectName, outlookLines, renderOutlooks, renderInformants, renderComparison };
 };

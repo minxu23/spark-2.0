@@ -92,7 +92,7 @@ class TeamProjects(Base, unittest.TestCase):
         guest, _ = self.join("guest")
         device = Session(self.space, self.space.call("redeem", self.lead("pair")["pairing"], {"label": "平板"})["token"])
         for session, reason in ((guest, "access_denied"), (device, "primary_only")):
-            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, analysis=False, review=False, excerpts=False, categories=False, competition=False, participants=False, tracking=False))
+            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, outlook=False, analysis=False, review=False, excerpts=False, categories=False, competition=False, participants=False, tracking=False))
             self.reject(reason, session, "list")
         self.assertTrue(self.peer("capabilities")["investment"]["participants"])
         for session in (self.owner, self.peer):
@@ -451,6 +451,26 @@ class Projects(Base):
         self.assertEqual(self.reject("invalid_request", self.lead, "create", request=self.request(), kind="security",
                                      data=dict(data, topic="长" * 41)).field, "topic")
 
+    def test_a_subject_keeps_its_records_under_a_new_name(self):
+        project = self.create(kind="competition")
+        seq = lambda: self.lead("investment_get", id=project)["project"]["seq"]
+        data = lambda *subjects: dict(name="封装产线", timezone=ZONE, subjects=list(subjects))
+        save = lambda *subjects: self.lead("investment_project_save", id=project, rev=seq(), request=self.request(), data=data(*subjects))
+        alpha, beta = dict(id="s1", name="甲"), dict(id="s2", name="乙", standing="focus")
+        self.assertEqual(self.reject("invalid_request", self.lead, "project_save", id=project, rev=seq(), request=self.request(),
+                                     data=data(alpha, dict(beta, id="s1"))).field, "subjects.id")
+        save(alpha, beta)
+        self.write(self.lead, project, ("metric", "gm", 0, dict(METRIC, subject="s1")))
+        self.assertEqual(self.reject("invalid_request", self.lead, "write", id=project, request=self.request(), changes=[
+            dict(type="metric", id="x", base=0, data=dict(METRIC, subject="s3"))]).field, "subject")
+        save(dict(alpha, name="甲集团"), beta)
+        for kept in ([beta], [dict(name="甲集团"), beta]):
+            refused = self.reject("subject_in_use", self.lead, "project_save", id=project, rev=seq(), request=self.request(), data=data(*kept))
+            self.assertEqual(refused.records, ["metric:gm"])
+        save(alpha)
+        self.write(self.lead, project, ("metric", "gm", 1, METRIC))
+        save(beta)
+
     def test_archived_projects_are_read_only(self):
         project = self.create(kind="security")
         self.add(self.lead, project, text="甲", kind="manual", title="摘录")
@@ -756,6 +776,13 @@ class Reviews(Base, unittest.TestCase):
             self.assertEqual(view["reviews"]["r1"]["tally"]["people"], 2)
             again = self.view(session, since=view["project"]["rev"], view=view["view"])
             self.assertEqual((again["records"], again.get("reset")), ([], None))
+
+    def test_who_was_interviewed_stays_hidden_with_the_material(self):
+        self.add(self.lead, self.project, text="客户说考虑过但没有买", kind="manual", title="访谈", viewers=[self.peer_id])
+        proof = dict(material="m1", position=dict(section="body", paragraph=0), nature="party", informant="prospect")
+        self.write(self.lead, self.project, ("evidence", "e1", 0, proof))
+        self.assertIn("prospect", self.everything(self.peer))
+        self.assertNotIn("prospect", self.everything(self.third))
 
     def test_exporting_a_memo_does_not_tell_of_a_sealed_opinion(self):
         self.add(self.peer, self.project, text="甲", title="公告", kind="manual")

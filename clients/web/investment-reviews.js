@@ -230,6 +230,8 @@ globalThis.createInvestmentReviews = page => {
     const parts = project().memos?.[memo.id], { data } = memo, result = [];
     const add = (name, lines, empty = "") => { const kept = lines.filter(Boolean); if (kept.length || empty) result.push([name, kept.length ? kept : [empty]]); };
     const kept = name => (parts?.[name] ?? []).map(([type, id, rev]) => versions(type, id).find(item => item.rev === rev)).filter(item => item?.data);
+    const pinned = new Map((data.snapshot?.records ?? []).map(([type, id, rev]) => [`${type}:${id}`, rev]));
+    const frozen = (type, id) => versions(type, id).find(item => item.rev === pinned.get(`${type}:${id}`) && item.data);
     const replies = kept("replies"), used = new Set();
     const hidden = new Set(options.hidden ?? []);
     /** Where a statement comes from, so that a decision can be traced to its sources. */
@@ -247,6 +249,7 @@ globalThis.createInvestmentReviews = page => {
     add("方案对比", kept("options").map(item => (item.id === data.option ? "【建议】" : "") + item.data.name + (item.data.baseline && item.data.name !== "维持现状或暂缓" ? "（维持现状或暂缓）" : "")
       + page.forms.option.filter(([name]) => !["name", "baseline"].includes(name) && item.data[name]).map(([name, text]) => `\n${text}：${item.data[name]}`).join("")), "尚未记录");
     add("战略依据", [data.strategy], "尚未填写");
+    add("成败设想", kept("outlooks").map(item => page.outlookLines(item, frozen).join("\n")), parts?.outlooks ? "尚未填写" : "");
     add("关键假设", kept("assumptions").map(item => `「${word("status", item.data.status)}」${item.data.statement}`), "尚未记录");
     add("财务结果", kept("valuations").map(item => page.figures(item)), "没有测算");
     add("最坏情景", [data.worst], "尚未填写");
