@@ -352,6 +352,12 @@ private actor ArticleService {
         _ = try await library.append([.init(q: "问", a: "答")], to: ids[1], accounts: [])
         await sync.run(whole: true)
         #expect(await Set(service.articles.keys) == Set(ids))
+        #expect(sync.held.isEmpty)
+        // An answer made of another account's words stays here, and the person is told.
+        _ = try await library.append([.init(q: "再问", a: "别处的话")], to: ids[1], accounts: ["other"])
+        await sync.run(whole: true)
+        #expect(await service.articles[ids[1]]?.body.contains("别处的话") == false)
+        #expect(sync.held.map(\.id) == [ids[1]] && sync.held.first?.reason == .refused("里面有另一个账号的内容，不再同步到这里。"))
     }
 
     @Test func articlesOfOneAccountDoNotGoToAnother() async throws {
