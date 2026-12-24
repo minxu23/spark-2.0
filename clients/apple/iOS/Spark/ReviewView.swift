@@ -30,10 +30,11 @@ struct ReviewView: View {
             case nil:
                 ContentUnavailableView("选一次讨论或一篇报告", image: "TabReview")
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.tone(.paper))
+                    .besideFold()
             }
         }
         .navigationSplitViewStyle(.balanced)
-        .columns($columns, fitting: place.leavesList(on: .review) ? .detailOnly : .all)
+        .columns($columns, fitting: place.leavesList(on: .review) ? .detailOnly : .all, article: place.review)
         .task { if !connection.reports.loaded, connection.sessions.value == nil { await load() } }
     }
 

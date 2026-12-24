@@ -21,7 +21,7 @@ struct LibraryView: View {
             ReadingColumn(connection: connection, selection: selection)
         }
         .navigationSplitViewStyle(.balanced)
-        .columns($columns, fitting: place.leavesList(on: list.onlyToday ? .today : .shelf) ? .detailOnly : .all)
+        .columns($columns, fitting: place.leavesList(on: list.onlyToday ? .today : .shelf) ? .detailOnly : .all, article: selection)
         .task { if list.onlyToday, !list.loaded { await connection.refreshToday() } }
         .reads(list.onlyToday ? nil : list, of: connection)
         // Back from an article on a phone, or on to another one.
@@ -48,6 +48,7 @@ private func leaveSearch() {
 private struct FittingColumns: ViewModifier {
     @Binding var columns: NavigationSplitViewVisibility
     let fitting: NavigationSplitViewVisibility
+    let article: AnyHashable?
     @State private var shown: Fit?
     @Environment(Place.self) private var place
     @Environment(\.horizontalSizeClass) private var width
@@ -56,15 +57,20 @@ private struct FittingColumns: ViewModifier {
     private struct Fit: Equatable {
         let columns: NavigationSplitViewVisibility
         let wide, folded, compact: Bool
+        /// A list that lies over the article leaves for the next one too.
+        let article: AnyHashable?
     }
 
     func body(content: Content) -> some View {
         // Folding or opening the phone makes the system choose the columns anew.
-        let fit = Fit(columns: fitting, wide: place.wide, folded: place.fold != nil, compact: width == .compact)
+        let fit = Fit(columns: fitting, wide: place.wide, folded: place.fold != nil, compact: width == .compact,
+                      article: place.narrow ? article : nil)
         // A task also starts again when its tab comes back, where nothing has changed.
         content.task(id: fit) {
             // The list would stand beside the notes again, though.
             guard shown != fit || fitting == .detailOnly else { return }
+            // Until this one has settled, going back to the one before needs its columns set again.
+            shown = nil
             withAnimation(still ? nil : .default) { columns = fitting }
             // The system drops what is set while the window turns or a tab appears, and hides or shows columns by itself.
             // The same value again would change nothing, so another one comes first.
@@ -144,6 +150,8 @@ struct ShelfListing: View {
     let marks: Bool
     @Binding var selection: ShelfItem.Key?
     @Environment(Place.self) private var place
+    /// The layout in which the search has already left.
+    @State private var settled: Bool?
     @State private var adding = false
 
     @ViewBuilder var body: some View {
@@ -225,6 +233,9 @@ struct ShelfListing: View {
         }
         .task(id: marks) {
             // Opening the phone builds the list anew, and a search that was left takes the keyboard back a moment later.
+            // A tab that comes back has nothing new, and someone may be typing in its search.
+            guard settled != marks else { return }
+            settled = marks
             guard marks, selection != nil, (try? await Task.sleep(for: .milliseconds(1300))) != nil else { return }
             leaveSearch()
         }
@@ -296,8 +307,8 @@ struct ShelfListing: View {
 }
 
 extension View {
-    func columns(_ columns: Binding<NavigationSplitViewVisibility>, fitting: NavigationSplitViewVisibility) -> some View {
-        modifier(FittingColumns(columns: columns, fitting: fitting))
+    func columns(_ columns: Binding<NavigationSplitViewVisibility>, fitting: NavigationSplitViewVisibility, article: AnyHashable?) -> some View {
+        modifier(FittingColumns(columns: columns, fitting: fitting, article: article))
     }
 
     func reads(_ list: ShelfList?, of connection: Connection) -> some View { modifier(ListReading(connection: connection, list: list)) }

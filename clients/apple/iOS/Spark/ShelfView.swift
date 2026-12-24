@@ -31,7 +31,7 @@ struct ShelfView: View {
         .reads(place.base == nil && width == .compact ? nil : list, of: connection)
         .task { if connection.facets.value == nil { await connection.facets.load() } }
         // The system's own choice hides the overview where all three fit, and the list as well where they do not.
-        .columns($columns, fitting: fitting)
+        .columns($columns, fitting: fitting, article: place.shelf)
         .onChange(of: place.base) {
             // Every part of the shelf keeps its own search words.
             (place.shelf, place.search) = (nil, connection.list(place.base ?? ShelfFilter()).query)

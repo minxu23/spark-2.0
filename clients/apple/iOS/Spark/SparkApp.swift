@@ -52,8 +52,8 @@ import SwiftUI
 
     /// The narrowest window with that room.
     nonisolated static let threeColumns = 1100.0
-    /// The narrowest window for a list and an article beside it.
-    nonisolated static let twoColumns = 700.0
+    /// The widest window with a single column.
+    nonisolated static let singleColumn = 740.0
     /// The narrowest window that leaves about 600 points for the text beside the notes.
     nonisolated static let notesColumn = 940.0
 
