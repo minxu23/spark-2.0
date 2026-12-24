@@ -170,7 +170,7 @@ struct ManagementJobs: View {
         guard let library = workspace.local, let jobs = workspace.jobs,
               jobs.accepts(library.location) else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.audio, .movie]
+        panel.allowedContentTypes = Transcription.pickable
         guard panel.runModal() == .OK, let file = panel.url,
               workspace.jobs === jobs, workspace.local?.location == library.location else { return }
         jobs.run([], workspace: workspace, media: file)

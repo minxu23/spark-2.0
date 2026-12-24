@@ -3,24 +3,30 @@ import Darwin
 import CryptoKit
 import AVFoundation
 import Synchronization
+import UniformTypeIdentifiers
 
 enum Transcription {
     enum YouTubeStep: String, Sendable {
         case list = "读取字幕列表"
+        case playlist = "读取视频列表"
         case captions = "下载字幕"
         case audio = "下载音轨"
         case video = "下载视频"
     }
+
+    /// Everything 1.0 could transcribe. Not every ending is known to macOS as audio.
+    static let pickable = [UTType.audio, .movie] + ["opus", "ogg", "mpga", "mpeg", "webm", "amr"].compactMap { UTType(filenameExtension: $0) }
 
     @discardableResult static func command(_ path:String,_ arguments:[String],timeout:TimeInterval,
                                            youtube: YouTubeStep?=nil, gate:YouTubeGate = .shared) async throws -> Data {
         guard let youtube else {
             return try await runCommand(path,arguments,timeout:timeout,youtube:nil,capture:false)
         }
-        return try await gate.perform(resetOnSuccess: youtube != .list) {
+        let lists = youtube == .list || youtube == .playlist
+        return try await gate.perform(resetOnSuccess: !lists) {
             let pacing = ["--concurrent-fragments","1","--retries","0","--fragment-retries","0",
                           "--extractor-retries","0","--sleep-requests","1"]
-            return try await runCommand(path,pacing + arguments,timeout:timeout,youtube:youtube.rawValue,capture:youtube == .list)
+            return try await runCommand(path,pacing + arguments,timeout:timeout,youtube:youtube.rawValue,capture:lists)
         }
     }
 
@@ -99,6 +105,15 @@ enum Transcription {
         }
     }
 
+    private static func input(_ url:URL) -> [String] {
+        ["-nostdin","-v","error","-protocol_whitelist","file",
+         "-format_whitelist","mov,mp4,m4a,3gp,3g2,mj2,mp3,wav,flac,ogg,aac,matroska,webm,aiff,mpeg,amr","-i",url.path]
+    }
+
+    static func decode(_ url:URL, to audio:URL) async throws {
+        try await command("/opt/homebrew/bin/ffmpeg",input(url)+["-vn","-ar","16000","-ac","1",audio.path],timeout:900)
+    }
+
     static func recognize(_ url:URL, mode:SpeakerMode = .plain) async throws -> String {
         try await recognizeWithSource(url,mode:mode).text
     }
@@ -109,10 +124,8 @@ enum Transcription {
         defer { try? FileManager.default.removeItem(at:temp) } // 仅本次生成的私有中间文件
         let audio = temp.appendingPathComponent("audio.wav")
         let tool = NSHomeDirectory() + "/.local/bin/mlx-qwen3-asr"
-        let input = ["-nostdin","-v","error","-protocol_whitelist","file","-format_whitelist","mov,mp4,m4a,3gp,3g2,mj2,mp3,wav,flac,ogg,aac,matroska,webm,aiff","-i",url.path]
-        if mode != .channels {
-            try await command("/opt/homebrew/bin/ffmpeg",input+["-vn","-ar","16000","-ac","1",audio.path],timeout:900)
-        }
+        let input = Self.input(url)
+        if mode != .channels { try await decode(url,to:audio) }
         if mode != .plain {
             return try await SpeakerTranscript.recognizeWithSource(audio,mode:mode,tool:tool,temp:temp,input:input)
         }

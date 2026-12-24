@@ -1,0 +1,142 @@
+import AppKit
+import CryptoKit
+import Observation
+
+/// Waiting time after wrong passwords, the same as in 1.0. Closing the panel does not reset it.
+struct VaultThrottle {
+    private(set) var failures = 0
+    private(set) var until: ContinuousClock.Instant?
+
+    mutating func fail(at now: ContinuousClock.Instant) {
+        failures += 1
+        guard failures >= 5 else { return }
+        until = now + .seconds(min(30 * pow(2, Double(min(failures - 5, 10))), 600))
+    }
+
+    mutating func reset() { self = .init() }
+
+    func wait(at now: ContinuousClock.Instant) -> Int {
+        guard let until, until > now else { return 0 }
+        return Int((until - now).components.seconds) + 1
+    }
+}
+
+/// An open vault. The key and the texts live in memory only, and go when it locks.
+@MainActor @Observable
+final class VaultSession {
+    static let idle = Duration.seconds(600)
+    private static var throttles = [String: VaultThrottle]()
+
+    private(set) var box: VaultBox?
+    private(set) var items = [VaultItem.Summary]()
+    private(set) var item: VaultItem?
+    private(set) var damaged = 0
+    private(set) var waiting = 0
+    private(set) var busy = false
+    private(set) var unlocked = false
+    var message = ""
+
+    @ObservationIgnored private var key: SymmetricKey?
+    @ObservationIgnored private var used = ContinuousClock.now
+    @ObservationIgnored private var work: Task<Void, Never>?
+    @ObservationIgnored private let now: () -> ContinuousClock.Instant
+    @ObservationIgnored private let weakest: Int
+
+    init(near folder: URL?, weakest: Int = 100_000, now: @escaping () -> ContinuousClock.Instant = { .now }) {
+        self.now = now
+        self.weakest = weakest
+        box = folder.flatMap(VaultBox.init)
+    }
+
+    func choose(_ folder: URL) {
+        lock()
+        guard let found = VaultBox(near: folder) else {
+            message = "所选文件夹里没有 1.0 的保险箱。请选包含「Spark」的资料库文件夹。"
+            return
+        }
+        message = ""
+        box = found
+    }
+
+    func unlock(_ password: String) async {
+        guard let box, !busy, !unlocked else { return }
+        let place = box.folder.path
+        let delay = Self.throttles[place]?.wait(at: now()) ?? 0
+        guard delay == 0 else {
+            message = "输错次数太多，请 \(delay) 秒后再试。"
+            return
+        }
+        message = ""
+        damaged = 0
+        busy = true
+        let weakest = weakest
+        let task = Task {
+            defer { busy = false }
+            do {
+                let key = try await Task.detached(priority: .userInitiated) { try box.unlock(password, weakest: weakest) }.value
+                guard !Task.isCancelled else { return }
+                Self.throttles[place] = nil
+                self.key = key
+                unlocked = true
+                touch()
+                let found = try await Task.detached(priority: .userInitiated) { try box.list() }.value
+                guard !Task.isCancelled else { return }
+                waiting = found.waiting
+                // One at a time: a package may take 36 MB, and only its title is kept.
+                for id in found.ids {
+                    let summary = await Task.detached(priority: .userInitiated) {
+                        autoreleasepool { try? box.open(id, key: key).summary }
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    if let summary { items.append(summary) } else { damaged += 1 }
+                }
+                items.sort { ($0.added, $0.title) > ($1.added, $1.title) }
+            } catch {
+                guard !Task.isCancelled else { return }
+                if error as? VaultBox.Issue == .wrongPassword {
+                    var throttle = Self.throttles[place] ?? .init()
+                    throttle.fail(at: now())
+                    Self.throttles[place] = throttle
+                    let delay = throttle.wait(at: now())
+                    message = delay > 0 ? "密码不对。输错次数太多，请 \(delay) 秒后再试。" : "密码不对。"
+                } else { message = error.localizedDescription }
+            }
+        }
+        work = task
+        await task.value
+    }
+
+    func open(_ id: String) async {
+        guard let box, let key else { return }
+        touch()
+        message = ""
+        do {
+            let opened = try await Task.detached(priority: .userInitiated) { try box.open(id, key: key) }.value
+            guard self.key != nil, self.box == box else { return }
+            item = opened
+        } catch {
+            guard self.key != nil else { return }
+            item = nil
+            message = error.localizedDescription
+        }
+    }
+
+    func touch() { used = now() }
+
+    func lockIfIdle() {
+        guard unlocked, now() - used >= Self.idle else { return }
+        lock()
+        message = "10 分钟没有操作，已自动锁定。"
+    }
+
+    func lock() {
+        work?.cancel()
+        work = nil
+        key = nil
+        unlocked = false
+        items = []
+        item = nil
+        damaged = 0
+        waiting = 0
+    }
+}

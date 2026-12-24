@@ -245,9 +245,13 @@ enum OfflineCapture {
     var request = URLRequest(url: url)
     request.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
     let (bytes, response) = try await session.bytes(for: request)
+    if let reply = response as? HTTPURLResponse, [301, 302, 303, 307, 308].contains(reply.statusCode),
+       let place = reply.value(forHTTPHeaderField: "Location").flatMap({ URL(string: $0, relativeTo: url)?.absoluteURL }) {
+      throw MediaMoved(url: place)
+    }
     guard (response as? HTTPURLResponse)?.statusCode == 200,
       response.expectedContentLength <= limit,
-      let mime = response.mimeType, mime.hasPrefix(type),
+      let mime = response.mimeType.map(LibraryAsset.commonType), mime.hasPrefix(type),
       let ext = LibraryAsset.types.keys.sorted().first(where: { LibraryAsset.types[$0] == mime })
     else { throw LibraryWriter.Failure("附件类型、大小或下载地址不符合要求。") }
     var data = Data()

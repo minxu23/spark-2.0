@@ -340,7 +340,7 @@ enum EpisodeWriter {
     }
 
     @discardableResult static func save(_ row:FeedResult,feed:Subscription,library:LocalLibrary,mode:EpisodeMode,
-                     localModel:String="",translationRoot:URL?=nil,approvedCloud:ModelConnection?=nil,
+                     extraFields:String="",localModel:String="",translationRoot:URL?=nil,approvedCloud:ModelConnection?=nil,
                      checkPodcastWrite:@MainActor @Sendable () throws -> Void = {},
                      progress:@escaping @MainActor @Sendable (String)->Void = {_ in},
                      captionFailure:@MainActor @Sendable (any Error)->Void = {_ in},
@@ -395,7 +395,7 @@ enum EpisodeWriter {
         let clip = downloadVideo ? try await video(url):nil
         try Task.checkCancellation()
         var text=old ?? LibraryWriter.document(row.title,kind:feed.archiveCategory,source:feed.title,body:"[原文](<"+url.absoluteString+">)",link:url.absoluteString,published:row.published)
-        var fields=old == nil ? feed.groupField : ""
+        var fields=old == nil ? feed.groupField + extraFields : ""
         var transcriptAttachment: EpisodeTranscript?
         if short,old?.contains("\nshort: true\n") != true {fields+="short: true\n"}
         if let duration=row.duration,duration.wholeMatch(of:/[0-9:.]{1,16}/) != nil,old?.contains("\nduration:") != true {

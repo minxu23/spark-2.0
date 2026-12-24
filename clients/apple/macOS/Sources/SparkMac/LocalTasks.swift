@@ -24,6 +24,8 @@ struct Subscription: Identifiable,Codable,Sendable,Equatable {
     var priorURLs:[URL]?
     var interval:Int?
     var captionsSince:Date?
+    /// Nil leaves the decision to the address.
+    var privateFeed:Bool?
     var attempted:Date?
     var minutes:Int {
         guard automatic else {return 0}
@@ -65,6 +67,7 @@ struct Subscription: Identifiable,Codable,Sendable,Equatable {
             next.ignored=current.ignored == old.ignored ? ignored : Self.mergeIgnored(ignored,keeping:current.ignored)
         }
         if imported != old.imported {next.imported=imported}
+        if privateFeed != old.privateFeed {next.privateFeed=privateFeed}
         if skipShorts != old.skipShorts {next.skipShorts=skipShorts}
         return next
     }
@@ -253,14 +256,16 @@ enum LocalTasks {
             guard candidates.accepts(entry),seen.insert(entry.identity).inserted else {continue}
             if entry.key.isEmpty,entry.enclosure.isEmpty,let address=EpisodeIndex.address(entry.link),
                !seenLinks.insert(address).inserted {continue}
-            var body = entry.body
-            for (name,address) in [("原文",entry.link),("媒体",entry.enclosure)] where !address.isEmpty {
+            let shown=feed.withoutKeys(entry)
+            var body = shown.body
+            for (name,address) in [("原文",shown.link),("媒体",shown.enclosure)] where !address.isEmpty {
                 if let url = URL(string:address,relativeTo:feed.url)?.absoluteURL, valid(url) {
                     body += "\n\n[\(name)](<\(url.absoluteString)>)"
                 }
             }
             let archiveKey=entry.identityHash(feed)
-            var text = LibraryWriter.document(entry.title,kind:feed.archiveCategory,source:feed.title,body:body,link:entry.link,published:entry.published)
+            var text = LibraryWriter.document(shown.title,kind:feed.archiveCategory,source:feed.title,body:body,link:shown.link,published:entry.published)
+            if feed.isPrivate, !entry.enclosure.isEmpty {text="---\nspark_media: private\n"+text.dropFirst(4)}
             text="---\n"+feed.groupField+entry.identityField(feed)+text.dropFirst(4)
             if let fingerprint=entry.fingerprint(feed) {
                 text="---\nspark_feed_id: "+fingerprint+"\n"+text.dropFirst(4)
@@ -294,7 +299,7 @@ enum LocalTasks {
                 }
                 if published {
                     var result=FeedResult(entry,path:path,status:.stored)
-                    result.link=EpisodeIndex.address(entry.link)
+                    result.link=EpisodeIndex.address(shown.link)
                     result.fingerprint=entry.fingerprint(feed)
                     result.subscriptionKey=archiveKey
                     saved.append(result)
@@ -352,21 +357,20 @@ enum LocalTasks {
         if let incomplete {throw LibraryWriter.Failure(incomplete.message)}
         guard feed.download==true else {return count}
         var failures=0
+        var reason:String?
         var conflict:LibraryWriter.Conflict?
         var remaining=250_000_000
         for item in entriesToSave where remaining>0 && !item.enclosure.isEmpty {
             try checkAuthorization()
             guard let url=URL(string:item.enclosure,relativeTo:feed.url)?.absoluteURL,
-                  let host=url.host?.lowercased(),
-                  (host==feed.url.host?.lowercased() && url.port==feed.url.port) ||
-                  (host==feed.mediaHost && (url.port==nil || url.port==443)) else {continue}
+                  feed.allowsMedia(url) else {continue}
             guard let path=pathsByKey[item.identityHash(feed)] ?? lookup.savedPath(item,feed:feed,library:library) else {continue}
             if !Set(feed.ignored ?? []).isDisjoint(with:item.ids(for:feed)) {continue}
             let (dir,name)=try LibraryWriter.directory(library.location,path,create:false)
             defer {try? dir.close()}
             let bytes=try LibraryWriter.read(dir.fileDescriptor,name)
             guard let original=String(data:bytes,encoding:.utf8),original.hasPrefix("---\n"),
-                  original.contains("[媒体](<"+url.absoluteString+">)"),!original.contains("\naudio_file:") else { continue }
+                  original.contains("[媒体](<"+url.absoluteString+">)") || (feed.isPrivate && original.contains("\nspark_media: private\n")),!original.contains("\naudio_file:") else { continue }
             try checkAuthorization()
             let row=reported.firstIndex(where:{$0.path==path}) ?? reported.endIndex
             if row==reported.endIndex {
@@ -375,7 +379,7 @@ enum LocalTasks {
             let allowance=min(remaining,120_000_000)
             do {
                 let audio:OfflineCapture.Asset
-                do {audio=try await fetch(url,"audio/",allowance)}
+                do {audio=try await media(url,feed:feed,limit:allowance,fetch:fetch)}
                 catch {remaining-=allowance;throw error}
                 remaining-=audio.data.count
                 try checkAuthorization()
@@ -389,14 +393,15 @@ enum LocalTasks {
                     conflict=changed
                     reported[row].error="正文已修改，保留了编辑，可重新刷新补音频。"
                 } else {
-                    reported[row].error="音频未保存，可重新刷新重试。"
+                    reported[row].error=(error as? LibraryWriter.Failure)?.errorDescription ?? "音频未保存，可重新刷新重试。"
+                    reason=reason ?? (error as? LibraryWriter.Failure)?.errorDescription
                 }
                 failures+=1
             }
             record?(reported)
         }
         if failures==1,let conflict {throw conflict}
-        if failures>0 {throw LibraryWriter.Failure("有 \(failures) 期音频未下载，可重新刷新。")}
+        if failures>0 {throw LibraryWriter.Failure("有 \(failures) 期音频未下载，可重新刷新。"+(reason ?? ""))}
         return count
     }
 

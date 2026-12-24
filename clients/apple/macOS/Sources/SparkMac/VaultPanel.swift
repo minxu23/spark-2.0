@@ -1,0 +1,269 @@
+import AppKit
+import PDFKit
+import SparkMobile
+import SwiftUI
+
+/// Reads the vault of Spark 1.0 after the password is entered. It never changes the vault.
+struct VaultPanel: View {
+    let library: URL?
+    @State private var session: VaultSession
+    @State private var password = ""
+    @State private var selection: String?
+    @State private var showsPDF = false
+    @State private var exported: URL?
+    @State private var monitor: Any?
+    @FocusState private var typing: Bool
+    @Environment(\.dismiss) private var dismiss
+    @Environment(ReaderPreferences.self) private var prefs
+
+    init(library: URL?, session: VaultSession? = nil) {
+        self.library = library
+        _session = State(initialValue: session ?? VaultSession(near: library))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text("保险箱").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                if session.unlocked { Text("\(session.items.count) 篇 · 只读").foregroundStyle(Theme.muted) }
+                Spacer()
+                if session.unlocked {
+                    Button("锁定", systemImage: "lock") { session.lock() }.accessibilityIdentifier("vault.lock")
+                }
+                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction).accessibilityIdentifier("vault.close")
+            }.padding(18)
+            Divider()
+            if session.unlocked { reading } else { door }
+        }
+        .frame(width: 860, height: 600)
+        .background(Theme.paper).foregroundStyle(Theme.ink).tint(prefs.control)
+        .onAppear {
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) { event in
+                MainActor.assumeIsolated { session.touch() }
+                return event
+            }
+        }
+        .onDisappear {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            password = ""
+            session.lock()
+        }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                session.lockIfIdle()
+            }
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in session.lock() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in session.lock() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in session.lock() }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: .init("com.apple.screenIsLocked"))) { _ in session.lock() }
+        .onChange(of: session.unlocked) {
+            selection = nil
+            exported = nil
+            showsPDF = false
+        }
+        .onChange(of: selection) { _, id in
+            exported = nil
+            showsPDF = false
+            if let id { Task { await session.open(id) } }
+        }
+    }
+
+    private var door: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "lock").font(.system(size: 34)).foregroundStyle(prefs.signal).accessibilityHidden(true)
+            if let box = session.box {
+                Text("输入在 Spark 1.0 设置的保险箱密码").font(.headline)
+                Text(verbatim: box.folder.path).font(.caption).foregroundStyle(Theme.muted).textSelection(.enabled)
+                    .lineLimit(2).truncationMode(.middle)
+                SecureField("保险箱密码", text: $password).textFieldStyle(.roundedBorder).frame(width: 280)
+                    .focused($typing).onSubmit(unlock).disabled(session.busy).accessibilityIdentifier("vault.password")
+                HStack {
+                    Button("换一个资料库…", action: choose).disabled(session.busy)
+                    Button("解锁", action: unlock).buttonStyle(.borderedProminent)
+                        .disabled(password.isEmpty || session.busy).accessibilityIdentifier("vault.unlock")
+                }
+                if session.busy { ProgressView().controlSize(.small) }
+            } else {
+                Text("当前资料库里没有保险箱").font(.headline)
+                Text("迁移资料库时不会复制保险箱。请选择 1.0 正在使用的资料库文件夹，Spark 2.0 只读取，不会改动。")
+                    .foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+                Button("选择 1.0 的资料库…", action: choose).buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("vault.choose")
+            }
+            if !session.message.isEmpty { Text(session.message).foregroundStyle(Theme.gold) }
+            Text("解开的内容只留在内存里，不进入搜索、备份、同步，也不会发给模型。忘记密码无法找回。")
+                .font(.caption).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: 460, maxHeight: .infinity)
+        .onAppear { typing = true }
+    }
+
+    private var reading: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                List(session.items, selection: $selection) { item in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: item.title).lineLimit(2)
+                        Text(verbatim: [item.kind, item.source, item.date].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(Theme.muted).lineLimit(1)
+                    }.padding(.vertical, 3).tag(item.id)
+                }
+                .scrollContentBackground(.hidden)
+                VStack(alignment: .leading, spacing: 4) {
+                    if session.busy { Label("正在读取标题…", systemImage: "ellipsis") }
+                    if session.damaged > 0 { Text("\(session.damaged) 篇打不开，文件可能已损坏或来自更新版本。") }
+                    if session.waiting > 0 { Text("\(session.waiting) 篇还没从 iCloud 下载到这台 Mac。") }
+                }.font(.caption).foregroundStyle(Theme.muted).padding(10)
+            }
+            .frame(width: 270).background(Theme.sidebar)
+            Divider()
+            if let item = session.item, item.id == selection { article(item) } else {
+                Text(session.message.isEmpty ? (session.items.isEmpty && !session.busy ? "保险箱是空的" : "选择一篇阅读") : session.message)
+                    .foregroundStyle(Theme.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func article(_ item: VaultItem) -> some View {
+        let pdf = item.files.dropFirst().first { $0.path.lowercased().hasSuffix(".pdf") }
+        return VStack(spacing: 0) {
+            HStack {
+                if pdf != nil {
+                    Picker("显示", selection: $showsPDF) {
+                        Text("正文").tag(false)
+                        Text("PDF 原件").tag(true)
+                    }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                }
+                Spacer()
+                if let exported {
+                    Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([exported]) }.buttonStyle(.link)
+                }
+                Button("导出原件…") { export(item) }.accessibilityIdentifier("vault.export")
+            }.padding(.horizontal, 18).padding(.vertical, 10)
+            if !session.message.isEmpty { Text(session.message).foregroundStyle(Theme.gold).padding(.bottom, 6) }
+            Divider()
+            if showsPDF, let pdf { VaultPDF(bytes: pdf.bytes) } else { VaultArticle(item: item).id(item.id) }
+        }
+    }
+
+    private func unlock() {
+        let text = password
+        password = ""
+        Task { await session.unlock(text) }
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = "选择"
+        panel.message = "选择 Spark 1.0 的资料库文件夹。"
+        if panel.runModal() == .OK, let url = panel.url { session.choose(url) }
+    }
+
+    private func export(_ item: VaultItem) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "导出到这里"
+        panel.message = "导出的正文、附件、备注和摘录没有加密。保险箱里的原件保留不动。"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        session.message = ""
+        do { exported = try item.export(to: url, outside: library) } catch { session.message = error.localizedDescription }
+    }
+}
+
+private struct VaultPDF: NSViewRepresentable {
+    let bytes: Data
+
+    func makeNSView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.document = PDFDocument(data: bytes)
+        return view
+    }
+
+    func updateNSView(_ view: PDFView, context: Context) {}
+}
+
+/// The text with its own pictures. Pictures on the web stay unloaded.
+private struct VaultArticle: View {
+    let item: VaultItem
+    @State private var blocks = [ArticleBlock]()
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                Text(verbatim: item.summary.title).font(.title.bold()).accessibilityAddTraits(.isHeader)
+                Text(verbatim: [item.summary.source, item.summary.date].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .foregroundStyle(Theme.muted)
+                if let url = item.url { Link("查看原文", destination: url) }
+                ForEach(blocks) { VaultBlock(block: $0, item: item) }
+                if let remark = item.remark {
+                    Text("备注").font(.headline).padding(.top, 10)
+                    LongText(text: remark)
+                }
+                if !item.excerpts.isEmpty {
+                    Text("摘录").font(.headline).padding(.top, 10)
+                    ForEach(Array(item.excerpts.enumerated()), id: \.offset) { LongText(text: $0.element) }
+                }
+            }
+            .frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity).padding(24)
+        }
+        .textSelection(.enabled)
+        .task { blocks = ArticleBlock.parse(item.body, title: item.summary.title) }
+    }
+}
+
+private struct VaultBlock: View {
+    let block: ArticleBlock
+    let item: VaultItem
+
+    var body: some View {
+        switch block.kind {
+        case .heading(let level, let text): Text(ArticleText.inline(text)).font(level <= 2 ? .title2.bold() : .headline)
+        case .paragraph(let text): Text(ArticleText.inline(text)).lineSpacing(5)
+        case .item(let text, let marker, let depth):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(verbatim: marker).foregroundStyle(Theme.muted)
+                Text(ArticleText.inline(text)).lineSpacing(5)
+            }.padding(.leading, Double(depth) * 18)
+        case .quote(let blocks):
+            VStack(alignment: .leading, spacing: 8) { ForEach(blocks) { AnyView(VaultBlock(block: $0, item: item)) } }
+                .foregroundStyle(Theme.muted).padding(.leading, 12)
+                .overlay(alignment: .leading) { Rectangle().fill(Theme.rule).frame(width: 2) }
+        case .code(let text), .formula(let text):
+            Text(verbatim: text).font(.system(size: 13, design: .monospaced)).padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading).background(Theme.sidebar, in: .rect(cornerRadius: 6))
+        case .table(let header, let rows):
+            Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 8) {
+                ForEach(Array(([header] + rows).enumerated()), id: \.offset) { row, cells in
+                    GridRow {
+                        ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
+                            Text(ArticleText.inline(cell)).fontWeight(row == 0 ? .semibold : nil)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+            }.font(.callout).padding(10).background(Theme.sidebar, in: .rect(cornerRadius: 6))
+        case .image(let alt, let source):
+            if let file = item.attachment(source), let image = NSImage(data: file.bytes) {
+                Image(nsImage: image).resizable().scaledToFit()
+                    .frame(maxWidth: min(image.size.width, 640), maxHeight: 560, alignment: .leading)
+                    .accessibilityLabel(alt.isEmpty ? "图片" : alt)
+            } else {
+                Text(verbatim: "［图片：\(alt.isEmpty ? "未随文章保存" : alt)］").foregroundStyle(Theme.muted)
+            }
+        case .rule: Divider()
+        case .footnote(let label, let text):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(verbatim: label).font(.caption).foregroundStyle(Theme.accent)
+                Text(ArticleText.inline(text)).font(.callout)
+            }
+        }
+    }
+}

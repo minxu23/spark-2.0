@@ -230,6 +230,8 @@ private struct SubscriptionLine:View {
     let remove:()->Void
     let editGroup:()->Void
     @State private var confirmCaptions=false
+    @State private var editingHost=false
+    @State private var hostDraft=""
     private func schedule(_ minutes:Int,captions:Bool) {
         guard jobs.canEditSources,jobs.service.permits(jobs.service.location),let i=jobs.subscriptions.firstIndex(of:feed) else {return}
         var next=feed
@@ -292,7 +294,16 @@ private struct SubscriptionLine:View {
                     }
                 }
                 if feed.kind=="信息" {Button("设置分组…",action:editGroup)}
-                if feed.supportsMedia { Button(feed.download==true ? "关闭音频下载":"更新时下载音频"){toggle(\.download)} }
+                if feed.supportsMedia {
+                    Button(feed.download==true ? "关闭音频下载":"更新时下载音频"){toggle(\.download)}
+                    Button("音频托管域名…"){hostDraft=feed.mediaHost ?? "";editingHost=true}
+                }
+                if !feed.isYouTube {
+                    Button(feed.isPrivate ? "不再按私人订阅处理":"按私人订阅处理") {
+                        guard let i=jobs.subscriptions.firstIndex(where:{$0.id==feed.id}) else {return}
+                        jobs.subscriptions[i].privateFeed = !feed.isPrivate
+                    }.help("私人订阅的音频地址和密钥不写进笔记")
+                }
                 Divider()
                 Button("退订…",role:.destructive,action:remove)
             } label:{Image(systemName:"ellipsis").frame(width:26,height:28)}
@@ -302,7 +313,23 @@ private struct SubscriptionLine:View {
         .confirmationDialog("允许「"+feed.title+"」自动收录此后发布的新视频字幕？",isPresented:$confirmCaptions,titleVisibility:.visible) {
             Button("允许自动收录字幕"){schedule(feed.minutes,captions:true)}
         } message:{Text("只保存字幕，不下载音轨、不调用模型。发布时间无法确认的节目留待手选。")}
+        .alert("音频托管域名",isPresented:$editingHost) {
+            TextField("例如 media.example.com",text:$hostDraft)
+            Button("取消",role:.cancel){}
+            Button("保存"){
+                guard let host=SubscriptionDesk.mediaHost(hostDraft),let i=jobs.subscriptions.firstIndex(where:{$0.id==feed.id}) else {return}
+                jobs.subscriptions[i].mediaHost=host
+            }.disabled(SubscriptionDesk.mediaHost(hostDraft)==nil)
+        } message:{Text("音频和订阅地址不在同一个网站时填写。留空表示只从订阅地址所在的网站下载。")}
         .onHover{hover=$0}
+    }
+}
+
+extension SubscriptionDesk {
+    /// Empty is allowed. Nil when the text is not a domain.
+    static func mediaHost(_ text:String)->String? {
+        let host=text.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        return host.isEmpty || host.wholeMatch(of:/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,63}/) != nil ? host:nil
     }
 }
 
@@ -353,6 +380,13 @@ private struct AddSubscription:View {
             if kind != "信息" && format=="rss" {
                 TextField("可选的音频托管域名",text:$host)
             }
+            if let url=URL(string:address.trimmingCharacters(in:.whitespacesAndNewlines)) {
+                if url.user != nil || url.password != nil {
+                    Text("不支持在地址里写用户名和密码。请到节目网站复制带密钥的私人订阅地址。").foregroundStyle(Theme.gold).font(.callout)
+                } else if format=="rss",Subscription.looksPrivate(url) {
+                    Text("这是带密钥的私人订阅。地址只保存在这台 Mac 的订阅设置里，笔记里不写音频地址。").foregroundStyle(.secondary).font(.callout)
+                }
+            }
             Text("添加后默认手动刷新。可在来源右侧的更多菜单里开启自动刷新。").foregroundStyle(.secondary).font(.callout)
             if !message.isEmpty {Text(message).foregroundStyle(.red)}
             HStack{
@@ -363,8 +397,7 @@ private struct AddSubscription:View {
                     guard !title.isEmpty, let url=URL(string:address.trimmingCharacters(in:.whitespacesAndNewlines)), LocalTasks.valid(url) else {message="请填写名称和有效的 HTTPS 地址。";return}
                     guard !jobs.subscriptions.contains(where:{$0.url==url}) else {message="已订阅此地址。";return}
                     guard !SourceReach.isUnreadable(url) else {message=SourceReach.refusal;return}
-                    let domain=(kind=="信息" || format != "rss") ? "" : host.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
-                    if !domain.isEmpty && domain.wholeMatch(of:/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,63}/)==nil {message="请检查托管域名。";return}
+                    guard let domain=(kind=="信息" || format != "rss") ? "" : SubscriptionDesk.mediaHost(host) else {message="请检查托管域名。";return}
                     jobs.subscriptions.insert(.init(title:title,kind:kind,url:url,mediaHost:domain,format:format,legacyGroup:kind=="信息" ? SubscriptionDesk.normalizedGroup(group):nil),at:0)
                     added();dismiss()
                 }.keyboardShortcut(.defaultAction)
@@ -432,7 +465,7 @@ private struct SubscriptionActions:View {
                 }
                 Button("转写音视频…"){
                     let panel=NSOpenPanel()
-                    panel.allowedContentTypes=[.audio,.movie]
+                    panel.allowedContentTypes=Transcription.pickable
                     if panel.runModal() == .OK,let file=panel.url {jobs.run([],workspace:workspace,media:file);dismiss()}
                 }.disabled(jobs.busy)
                 Toggle("更新时自动转写其他音视频（跳过 YouTube 和已有文字稿）",isOn:$jobs.autoTranscribe).disabled(jobs.busy)
