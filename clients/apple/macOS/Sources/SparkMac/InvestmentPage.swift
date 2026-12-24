@@ -5,7 +5,7 @@ enum InvestmentSheet: Identifiable {
     case form(InvestmentForm.Request), quote(InvestmentRecord), excerpt(InvestmentRecord), material(InvestmentMaterial), review(InvestmentRecord)
     case history(String, String), snapshot(InvestmentRecord), info, manual, permission(InvestmentMaterial), withdraw(InvestmentMaterial)
     case members, track(InvestmentTrack?), export, suggest, questions
-    case sources, importing, starters, preview, calculation(InvestmentRecord?), plan(InvestmentRecord?)
+    case sources, importing, intake, starters, preview, calculation(InvestmentRecord?), plan(InvestmentRecord?)
     case round, cancelRound(InvestmentRecord), opinion(InvestmentRecord), critique(InvestmentRecord), reply(InvestmentRecord, Int)
     case writeMemo, memo(InvestmentRecord)
 
@@ -29,6 +29,7 @@ enum InvestmentSheet: Identifiable {
         case .questions: "questions"
         case .sources: "sources"
         case .importing: "importing"
+        case .intake: "intake"
         case .starters: "starters"
         case .preview: "preview"
         case .calculation(let item): "calculation" + (item?.id ?? "")
@@ -767,19 +768,37 @@ private struct InvestmentOptions: View {
 
 private struct InvestmentMaterials: View {
     let context: InvestmentContext
+    /// Empty for all of them.
+    @State private var category = ""
+    private static let unsorted = "none"
+
     var body: some View {
         let materials = context.project.materials.values.sorted { ($0.added, $0.id) > ($1.added, $1.id) }
+        let kinds = Set(materials.map { $0.category ?? Self.unsorted })
+        // The last material of the chosen kind may just have been moved to another one.
+        let chosen = kinds.contains(category) ? category : ""
         InvestmentHeading("材料　\(materials.filter(\.available).count)") {
-            if context.editable { Button("手工录入…") { context.present(.manual) } }
+            if kinds.count > 1 {
+                Picker("分类", selection: Binding(get: { chosen }, set: { category = $0 })) {
+                    Text("全部分类").tag("")
+                    ForEach(InvestmentSorting.categories.filter { kinds.contains($0.id) }) { Text($0.name).tag($0.id) }
+                    if kinds.contains(Self.unsorted) { Text(InvestmentSorting.name(nil)).tag(Self.unsorted) }
+                }.secondaryPicker().labelsHidden().fixedSize()
+            }
+            if context.editable {
+                Button("手工录入…") { context.present(.manual) }
+                Button("从文件夹导入…") { context.present(.intake) }
+            }
         }
-        if materials.isEmpty { Text("还没有材料。在文章里选中一段，或在书架的右键菜单里选择「加入研究项目…」。").foregroundStyle(Theme.muted) }
-        ForEach(materials) { material in
+        if materials.isEmpty { Text("还没有材料。可以从文件夹导入，也可以在文章里选中一段，或在书架的右键菜单里选择「加入研究项目…」。").foregroundStyle(Theme.muted) }
+        ForEach(materials.filter { chosen.isEmpty || ($0.category ?? Self.unsorted) == chosen }) { material in
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 3) {
                     if material.available {
                         Button(material.title) { context.present(.material(material)) }.buttonStyle(.plain).multilineTextAlignment(.leading)
                     } else { Text(material.title + "（已撤回）").foregroundStyle(Theme.muted) }
-                    Text([material.kind == "manual" ? "手工录入，尚未核对原文" : InvestmentLabel.value("kind", material.kind),
+                    Text([context.entry.sorts ? InvestmentSorting.name(material.category) : nil,
+                          material.kind == "manual" ? "手工录入，尚未核对原文" : InvestmentLabel.value("kind", material.kind),
                           context.entry.shared ? "由" + context.entry.name(material.owner) + "放入" : nil,
                           "放入 " + InvestmentLabel.date(material.added, in: context.zone), material.published.isEmpty ? nil : "发布 " + material.published,
                           "模型：" + InvestmentLabel.value("model", material.model.rawValue),
@@ -791,7 +810,18 @@ private struct InvestmentMaterials: View {
                 if material.available && (context.editable || withdrawable) {
                     Menu("更多", systemImage: "ellipsis") {
                         if context.editable { Button("引用其中一段…") { context.present(.material(material)) } }
-                        if context.editable && context.entry.owns(material) { Button("授权…") { context.present(.permission(material)) } }
+                        if context.editable && context.entry.owns(material) {
+                            if context.entry.sorts {
+                                Menu("分类") {
+                                    ForEach(InvestmentSorting.categories) { kind in
+                                        Toggle(kind.name, isOn: Binding(get: { material.category == kind.id }, set: { _ in
+                                            context.run { try await context.store.sort(context.entry.id, material, as: kind.id) }
+                                        }))
+                                    }
+                                }
+                            }
+                            Button("授权…") { context.present(.permission(material)) }
+                        }
                         if withdrawable { Button("撤回材料…", role: .destructive) { context.present(.withdraw(material)) } }
                     }.labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(nil)
                         .accessibilityLabel("更多：" + material.title)
