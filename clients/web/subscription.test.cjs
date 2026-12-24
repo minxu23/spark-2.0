@@ -5328,7 +5328,8 @@ test("取消输入法候选的 Esc 不离开文章，刚点星标就离开也会
 test("在文章里刷新后，浏览器后退仍能回到原来的页面；操作进行中后退会等它结束", async () => {
   let release;
   const history = browserHistory();
-  history.replaceState({ view: "today", open: true });
+  history.replaceState({ view: "today" });
+  history.pushState({ view: "today", open: true });
   const app = page(fixture(), op => {
     if (op === "jobs") return new Promise(resolve => { release = () => resolve({ items: [], next: null }); });
     return { capabilities: shelfCaps, shelf_facets: shelfFacets, shelf: { items: [labelled("a")], next: null },
@@ -5415,6 +5416,7 @@ function keeper({ feed = [], kept } = {}) {
     if (op === "subscription_plan") return { plan: "p1", count: body.selected.length, allowAudio: false, service: "team", groups: [], model: "仅抓取正文",
       ...freeTerms, expectedCalls: 0, remaining: 5 };
     if (op === "subscription_confirm") return { plan: "p1" };
+    if (op === "subscription_start" && state.loseStart) { state.loseStart = false; return { status: 503, body: { error: "busy" } }; }
     if (op === "subscription_start") return { jobs: [], documents: state.items.slice(1).map(item => item.id), failed: ["c0"], leftOut: 0 };
     return { capabilities: { ...shelfCaps, documentImport: true }, shelf_facets: shelfFacets, continuity_list: { items: [] },
       personal_get: { version: 0, fields: {} }, brief: { today: 1, total: 0, unread: 0, items: [], edition: null } }[op] ??
@@ -5673,4 +5675,101 @@ test("收录链接：去掉 # 后的位置，指出不合格的一行，说明�
   state.clipped = { state: "collected", document: "a" };
   await clip("https://a.invalid/old");
   assert.match(app.$("feedback").textContent, /在废纸篓里/);
+});
+
+test("后退记录里没有来源名，换账号后退不出现上一个账号的来源", async () => {
+  const kept = browser();
+  const { app, state, settle } = keeper({ kept });
+  await app.connect({ stay: true });
+  await app.click("shelf-source", "arXiv");
+  await settle();
+  await app.click("view", "profile");
+  await settle();
+  assert.doesNotMatch(JSON.stringify(kept.history.entries), /arXiv/);
+  await app.fire(app.$("disconnect"), "click");
+  state.member = "other";
+  state.facets = { ...shelfFacets, sources: [] };
+  await app.connect({ stay: true });
+  await settle();
+  kept.history.back();
+  await settle();
+  assert.equal(app.$("workspace-title").textContent, "书架");
+  assert.equal(app.$("main-list").querySelector('[data-shelf-filter="source"]'), null);
+});
+
+test("在收藏里读文章时点书架，后退一次回到收藏", async () => {
+  const kept = browser();
+  const { app, settle } = keeper({ kept });
+  await app.connect({ stay: true });
+  await app.click("shelf-list", "starred");
+  await app.click("document", "a");
+  await settle();
+  await app.click("view", "shelf");
+  await settle();
+  assert.equal(app.$("workspace-title").textContent, "书架");
+  kept.history.back();
+  await settle();
+  assert.equal(app.$("workspace-title").textContent, "星标");
+});
+
+test("保存没有回音又遇到会话失效，重新连接后再保存不会多出一篇", async () => {
+  const { app, state, docs, write, settle } = keeper();
+  await app.connect({ stay: true });
+  await app.fire(app.$("capture"), "click");
+  await app.click("capture", "note");
+  await write("body", "只要一篇");
+  state.lose = true;
+  await app.fire(app.$("note-form"), "submit");
+  await settle();
+  state.denied = true;
+  await app.fire(app.$("note-form"), "submit");
+  await settle();
+  state.denied = false;
+  await app.connect({ stay: true });
+  await settle();
+  await app.fire(app.$("capture"), "click");
+  await app.fire(app.$("note-form"), "submit");
+  await settle();
+  assert.equal(docs.size, 2);
+  assert.match(app.$("feedback").textContent, /已保存到书架/);
+});
+
+test("收录没有回音时，再点一次沿用同一计划", async () => {
+  const { app, state, settle } = keeper();
+  await app.connect({ stay: true });
+  await app.fire(app.$("capture"), "click");
+  app.$("clip-form").querySelector('[name="urls"]').value = "https://a.invalid/x|y\nhttps://a.invalid/2";
+  state.loseStart = true;
+  await app.fire(app.$("clip-form"), "submit");
+  await settle();
+  assert.equal(app.$("dialog").open, true);
+  await app.fire(app.$("clip-form"), "submit");
+  await settle();
+  assert.deepEqual(callsFor(app, "subscription_clip").map(call => call.urls), [["https://a.invalid/x%7Cy", "https://a.invalid/2"]]);
+  assert.equal(callsFor(app, "subscription_start").length, 2);
+  assert.match(app.$("feedback").textContent, /已收录 1 篇/);
+});
+
+test("只显示一次的邀请码还在页面上时，后退先确认", async () => {
+  const history = browserHistory();
+  const people = { items: [{ id: "me", role: "owner", active: true, expires: 0 }] };
+  const app = page(fixture(), op => ({ capabilities: { ...shelfCaps, role: "owner", member: "me" }, shelf_facets: shelfFacets, continuity_list: { items: [] },
+    shelf: { items: [], next: null }, brief: { today: 1, total: 0, unread: 0, items: [], edition: null }, members: people,
+    invitations: { items: [{ id: "i1", expires: 4000000000 }] }, invite: { id: "i1", invitation: "ONE-TIME-CODE" } })[op],
+  false, undefined, Date, "http://127.0.0.1:18761", { session: storage(), local: storage(), history });
+  history.app = app;
+  const settle = async () => { for (let i = 0; i < 6; i++) await app.settle(); };
+  await app.connect({ stay: true });
+  await app.click("view", "members");
+  await settle();
+  await app.fire(app.$("invite-form"), "submit");
+  await settle();
+  assert.equal(app.$("access-code").textContent, "ONE-TIME-CODE");
+  history.back();
+  await settle();
+  assert.equal(app.$("access-code").textContent, "ONE-TIME-CODE");
+  app.confirmWith(() => true);
+  history.back();
+  await settle();
+  assert.equal(app.$("workspace-title").textContent, "今天");
 });

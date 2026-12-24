@@ -316,7 +316,10 @@ function disconnect(message = "", error = false, keep = error) {
   laterStep = null;
   lock(false);
   inbox = null;
-  editor.reset(keep);
+  const others = composer !== null || personalDrafts.size > 0 || readingDrafts.size > 0 || reviewDirty() || research?.dirty() || exact.unsaved();
+  const kept = editor.reset(keep);
+  choices = [];
+  clipping = null;
   capabilities = null;
   reviewUnsupported = false;
   canManage = false;
@@ -357,7 +360,9 @@ function disconnect(message = "", error = false, keep = error) {
   $("shelf-form").hidden = true;
   for (const id of ["kind", "state", "job-state", "search", "token", "invitation", "recover-token", "recover-code"]) $(id).value = "";
   render();
-  notify(message && editor.holding() ? `${message}没有保存的内容还在本页，用同一账号重新连接就能继续。` : message, error);
+  if (message && kept) message += "没存的随手记和文章修改还在本页，用同一账号重新连接就能继续。";
+  if (message && others) message += "其他没保存的内容已清空。";
+  notify(message, error);
   $("token").focus();
 }
 
@@ -3053,16 +3058,42 @@ function showDialog(asPage, html) {
 // The browser's own back button closes what is open first, then goes back through the pages.
 // A step names its page. `open` marks the one that an article or a form added on top.
 const steps = globalThis.history?.pushState ? globalThis.history : null;
-let stepping = false, laterStep = null, backing = false;
-const place = () => ({ view, ...(view === "shelf" ? { choice: shelf.choice() } : {}) });
-const samePlace = (a, b) => a?.view === b?.view && JSON.stringify(a?.choice ?? {}) === JSON.stringify(b?.choice ?? {});
+let stepping = false, laterStep = null, backing = null;
+// What was chosen on the shelf can name a private source, and steps outlive the account.
+// So a step holds a number only. The list goes with the session.
+let choices = [];
+function place() {
+  if (view !== "shelf" || !inbox) return { view };
+  const chosen = JSON.stringify(shelf.choice());
+  if (chosen === "{}") return { view };
+  if (!choices.includes(chosen)) choices.push(chosen);
+  return { view, choice: choices.indexOf(chosen) };
+}
+const choiceOf = step => { try { return JSON.parse(choices[step.choice]); } catch { return null; } };
+const samePlace = (a, b) => a?.view === b?.view && a?.choice === b?.choice;
 function keepStep() {
   if (steps && !steps.state?.open) steps.pushState({ ...place(), open: true }, "");
 }
+// Leaves the step of what was closed. The page may change before the browser gets there.
+function dropStep() {
+  if (backing) return;
+  const { view: from, choice } = steps.state;
+  const left = backing = { view: from, choice };
+  steps.back();
+  // Without an answer from the browser, later steps must not wait for it.
+  setTimeout(() => {
+    if (backing !== left) return;
+    backing = null;
+    if (inbox && !$("dialog").open) steps.replaceState(place(), "");
+  }, 1000);
+}
 function stepView(replace = false) {
-  if (!steps || stepping || (!steps.state?.open && samePlace(steps.state, place()))) return;
+  if (!steps || stepping || backing) return;
+  const { state } = steps;
+  if (samePlace(state, place())) {
+    if (state.open) dropStep();
   // What was open is gone, so the page takes over its step.
-  steps[replace || steps.state?.open || !steps.state?.view ? "replaceState" : "pushState"](place(), "");
+  } else steps[replace || state?.open || !state?.view ? "replaceState" : "pushState"](place(), "");
 }
 
 function deviceList(response) {
@@ -3368,22 +3399,27 @@ function sourceForm(source) {
 }
 
 // Pages cost nothing and come to the private shelf, so they are fetched at once. Episodes go through the usual plan.
+let clipping = null; // A started plan whose answer did not arrive.
 function clipLinks(lines) {
   const urls = [];
   for (const line of lines) {
     let address;
     try { address = new URL(line); } catch { /* Reported below. */ }
-    if (address?.protocol !== "https:" || address.username || address.password) {
+    // The service takes only what stands in a proper address. Signs that people do copy are written out for it.
+    const url = line.replace(/#.*$/s, "").replace(/[<>"^`{|}\s]/g, encodeURIComponent);
+    if (address?.protocol !== "https:" || address.username || address.password || !/^https:\/\/[^/\\]/i.test(line) ||
+        /\\|%(?![0-9a-f]{2})|\p{C}/iu.test(url) || url.length > 2048 || address.hostname.includes("_")) {
       return notify(`这一行不是可以收录的 HTTPS 链接：${line.length > 80 ? line.slice(0, 80) + "…" : line}`, true);
     }
     // The part after # names a place on the page, not another page.
-    const url = line.replace(/#.*$/s, "");
     if (!urls.includes(url)) urls.push(url);
   }
   if (!urls.length) return notify("请先填写链接。", true);
   if (urls.length > 100) return notify(`一次最多收录 100 个链接，现在有 ${urls.length} 个。`, true);
   let episodes = false;
+  const wish = JSON.stringify(urls);
   return run(async () => {
+    if (clipping?.wish === wish) return await finishClip();
     const reply = await post("subscription_clip", { urls });
     adopt(reply);
     // Only what was asked for. Other new entries wait for their own choice.
@@ -3413,6 +3449,7 @@ function clipLinks(lines) {
       setView("inbox");
       resetFilters();
       if (!found.length) return notify(!clipped ? "已加入待处理，请选择后收录。" : unable || "这些链接已收录过或正在处理，沿用已有条目。", Boolean(unable));
+      clearDraft(); // Only these links belong to the plan that opens now.
       for (const item of found) changeSelection(item.id, true);
       episodes = true;
       return;
@@ -3425,18 +3462,30 @@ function clipLinks(lines) {
     }
     const saved = await post("subscription_confirm", { plan: plan.plan });
     if (saved.plan !== plan.plan) throw new APIError(502, "服务未返回已保存计划");
-    const { documents: added, failed = [], leftOut } = await post("subscription_start", { plan: saved.plan });
-    if (!Array.isArray(added) || !Array.isArray(failed)) throw new APIError(502, "服务未返回任务或文档清单");
-    results.documents = [...new Set([...results.documents, ...added])];
-    results.failed = [...results.failed.filter(item => !ids.includes(item.id)), ...failed.map(id => ({ id, title: getItem(id)?.title ?? id }))];
-    $("dialog").close();
-    await load();
-    addedToShelf();
-    const bad = failed.length ? `${failed.length} 个链接没有抓到，可在「订阅与待处理」重试。` : "";
-    const rest = bad + unable + (binned ? kept : "");
-    notify(leftOut > 0 ? `存储空间不够，有 ${Number(leftOut)} 条没有收录。请腾出空间，或请管理员提高上限后重试。` :
-      `${added.length ? `已收录 ${added.length} 篇。` : ""}${rest || kept}`, Boolean(rest || leftOut));
+    clipping = { wish, ids, plan: saved.plan, unable, note: kept, warn: binned > 0 };
+    await finishClip();
   }, reconcile).then(() => { if (episodes) return preview(); });
+}
+// Asking again with the same plan returns the first answer, so nothing is fetched twice.
+async function finishClip() {
+  const { ids, plan, unable, note, warn } = clipping;
+  let reply;
+  try { reply = await post("subscription_start", { plan }); } catch (error) {
+    if (!connectionFailure(error)) clipping = null;
+    throw error;
+  }
+  clipping = null;
+  const { documents: added, failed = [], leftOut } = reply;
+  if (!Array.isArray(added) || !Array.isArray(failed)) throw new APIError(502, "服务未返回任务或文档清单");
+  results.documents = [...new Set([...results.documents, ...added])];
+  results.failed = [...results.failed.filter(item => !ids.includes(item.id)), ...failed.map(id => ({ id, title: getItem(id)?.title ?? id }))];
+  $("dialog").close();
+  await load();
+  addedToShelf();
+  const bad = failed.length ? `${failed.length} 个链接没有抓到，可在「订阅与待处理」重试。` : "";
+  const rest = bad + unable + (warn ? note : "");
+  notify(leftOut > 0 ? `存储空间不够，有 ${Number(leftOut)} 条没有收录。请腾出空间，或请管理员提高上限后重试。` :
+    `${added.length ? `已收录 ${added.length} 篇。` : ""}${rest || note}`, Boolean(rest || leftOut));
 }
 
 // Shows what was just saved, unless the person is reading another page.
@@ -3951,7 +4000,7 @@ $("connect").addEventListener("submit", event => {
 const sessionKey = "spark.session";
 function remember(value = token) {
   try {
-    if (value) sessionStorage.setItem(sessionKey, JSON.stringify({ token: value, ...place(), left: 0 }));
+    if (value) sessionStorage.setItem(sessionKey, JSON.stringify({ token: value, ...place(), choices, seen: Date.now() }));
     else sessionStorage.removeItem(sessionKey);
   } catch { /* No storage: a reload asks for the token, as before. */ }
 }
@@ -3959,8 +4008,9 @@ function remembered() {
   try {
     const saved = JSON.parse(sessionStorage.getItem(sessionKey));
     // A browser can bring a closed tab back with everything in it. After half a day that is no longer a reload.
-    const fresh = !saved?.left || Date.now() - saved.left < 12 * 3600 * 1000;
-    return typeof saved?.token === "string" && saved.token && fresh ? saved : null;
+    if (typeof saved?.token === "string" && saved.token && Date.now() - saved.seen < 12 * 3600 * 1000) return saved;
+    sessionStorage.removeItem(sessionKey);
+    return null;
   } catch { return null; }
 }
 
@@ -3980,16 +4030,17 @@ function connect(last = null) {
     if (!inbox) return;
     showIssued("");
     const home = isGuest() ? "shelf" : "today";
-    const { view: wanted, choice } = last ?? {};
+    const { view: wanted } = last ?? {};
+    choices = Array.isArray(last?.choices) ? last.choices : [];
     const start = (["shelf", "profile", "trash"].includes(wanted) || workbenchViews.has(wanted)) && canOpenView(wanted) ? wanted : home;
     stepping = true;
     if (canOpenView(start)) setView(start);
-    if (start === "shelf" && wanted === "shelf") shelf.choose(choice);
+    if (start === "shelf" && wanted === "shelf") shelf.choose(choiceOf(last));
     stepping = false;
     stepView(true); // Also over a step that a reload left open.
     remember();
     const kept = editor.adopt();
-    if (kept) notify("找回了断开前没有保存的内容，可在「收录」或文章的「更多」里继续。");
+    if (kept) notify("找回了断开前没有保存的随手记或文章修改，可在「收录」或文章的「更多」里继续。");
     if (isShelf()) loadShelf();
     else {
       shelf.loadFacets();
@@ -4215,6 +4266,7 @@ async function verifyAccess() {
   }
 }
 setInterval(verifyAccess, 5000);
+setInterval(() => { if (token && inbox) remember(); }, 60000);
 
 // Marks and states of another device appear while the article stays open.
 async function refreshMarks() {
@@ -4238,7 +4290,7 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("pagehide", () => {
   const saved = remembered();
   disconnect("", false, true);
-  if (saved) try { sessionStorage.setItem(sessionKey, JSON.stringify({ ...saved, left: Date.now() })); } catch { /* See remember. */ }
+  if (saved) try { sessionStorage.setItem(sessionKey, JSON.stringify({ ...saved, seen: Date.now() })); } catch { /* See remember. */ }
 });
 // Also when the browser brings the whole page back from its memory.
 window.addEventListener("pageshow", () => {
@@ -4398,10 +4450,7 @@ $("dialog").addEventListener("close", () => {
   document.body.classList.remove("focused");
   // Going back arrives later and would undo what opens right now, so that takes over this step.
   const onward = inbox ? reader?.next : null;
-  if (steps?.state?.open && !onward) {
-    backing = true;
-    steps.back();
-  }
+  if (steps?.state?.open && !onward) dropStep();
   stopReading();
   if (reader) exact.closed(reader);
   research?.closed();
@@ -4427,6 +4476,8 @@ $("dialog").addEventListener("close", () => {
     const target = opener.isConnected ? opener : replacement;
     (target ?? (isShelf() ? $("shelf-query") : currentTab()))?.focus();
   }
+  // The page says that an unpublished draft waits.
+  if (composer && publicViews.has(view) && !busy) render();
   if (typeof onward === "function") onward();
   else if (onward) {
     const { action, value } = onward;
@@ -4455,9 +4506,13 @@ function setFocus(on) {
 
 window.addEventListener("popstate", event => {
   if (backing) {
-    // The step of something that was closed on the page. Something new may have opened since.
-    backing = false;
+    const left = backing;
+    backing = null;
+    if (!inbox) return;
+    // Something new may have opened since, or another page. Elsewhere, an earlier Back is still to be followed.
     if ($("dialog").open) keepStep();
+    else if (samePlace(event.state, left)) stepView();
+    else stepTo(event.state);
     return;
   }
   if (!inbox) return;
@@ -4474,12 +4529,16 @@ window.addEventListener("popstate", event => {
 function stepTo(next) {
   if (busy) { laterStep = next; return; }
   if (!next?.view || samePlace(next, place()) || $("dialog").open) return;
+  if (access.secret() && !window.confirm("页面上的码或密钥只显示这一次。离开后就看不到了，确定已经存好？")) {
+    steps.pushState(place(), "");
+    return;
+  }
   stepping = true;
   try {
     if (view !== next.view) setView(next.view);
     if (view === next.view) {
       if (view === "shelf") {
-        shelf.choose(next.choice);
+        shelf.choose(choiceOf(next));
         $("shelf-query").value = "";
       }
       remember();

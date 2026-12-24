@@ -13,7 +13,7 @@ globalThis.createEditor = host => {
   const edits = new Map();      // One draft per article, by its id.
   let open = null;              // The draft whose form is on screen.
   let bin = null, ticket = 0;
-  let held = null;              // Drafts of a lost session, with the account they belong to.
+  const held = new Map();       // Drafts of lost sessions, by the account they belong to.
   const account = () => {
     const { service, workspace, member } = host.capabilities() ?? {};
     return member ? JSON.stringify([service, workspace, member]) : "";
@@ -21,8 +21,10 @@ globalThis.createEditor = host => {
 
   const labels = () => host.capabilities()?.library?.labels === true;
   const blankNote = () => ({ id: "note-" + crypto.randomUUID(), base: 0, title: "", body: "", category: "随手记", pending: null });
+  // A text field knows only one kind of line ending.
+  const lines = text => text.replace(/\r\n?/g, "\n");
   const changed = draft => draft.pending !== null || (draft === note ? Boolean(draft.title.trim() || draft.body.trim())
-    : draft.title !== draft.saved.title || draft.body !== draft.saved.body);
+    : draft.title !== draft.saved.title || lines(draft.body) !== lines(draft.saved.body));
   const unsaved = () => Boolean(note && changed(note)) || [...edits.values()].some(changed);
 
   // ---- Saving
@@ -34,10 +36,12 @@ globalThis.createEditor = host => {
       const reply = await post("put", draft.pending);
       if (reply.id !== draft.id || reply.rev !== draft.pending.base + 1) throw new Error("invalid receipt");
       draft.base = reply.rev;
+      if (draft.saved) draft.saved = { title: draft.pending.title, body: draft.pending.body };
       draft.pending = null;
     } catch (error) {
       // Without an answer the text may have arrived. The same request is sent again before any other.
-      if (!host.offline(error)) draft.pending = null;
+      // A refused login says nothing about the first try either.
+      if ([400, 404, 409, 413].includes(error.status)) draft.pending = null;
       throw error;
     }
   }
@@ -142,7 +146,11 @@ globalThis.createEditor = host => {
   function named(title, body) {
     if (title) return { title, text: body };
     const [, heading, rest] = body.match(/^#{1,6}[ \t]+([^\n]*?)[ \t]*(?:\n([^]*))?$/) ?? [];
-    const first = heading ?? body.split("\n")[0].trim().replace(/^(?:>[ \t]*|[-*+][ \t]+)+/, "");
+    // Properties at the top, code fences and pictures say nothing as a title.
+    const [front = "", properties = ""] = body.match(/^---[ \t]*\n([^]*?)\n---[ \t]*(?:\n|$)/) ?? [];
+    const named = properties.match(/^title:[ \t]*(.+)$/m)?.[1].trim().replace(/^(["'])(.*)\1$/, "$2");
+    const line = body.slice(front.length).split("\n").map(text => text.trim()).find(text => text && !/^(?:```|~~~|!\[|-{3,}$)/.test(text)) ?? "";
+    const first = heading || named || line.replace(/^#{1,6}[ \t]+/, "").replace(/^(?:>[ \t]*|[-*+][ \t]+(?:\[[ xX]\][ \t]+)?)+/, "");
     const letters = [...first];
     const short = letters.length > 40 ? letters.slice(0, 40).join("") + "…" : first;
     const text = heading && short === heading && rest?.trim() ? rest.replace(/^(?:[ \t]*\r?\n)+/, "") : body;
@@ -209,7 +217,7 @@ globalThis.createEditor = host => {
   function saveEdit(draft) {
     const title = draft.title.trim();
     if (!title || !draft.body.trim()) return notify("标题和正文都不能为空。", true);
-    if (draft.body !== draft.saved.body && tooLong(draft.body)) return;
+    if (lines(draft.body) !== lines(draft.saved.body) && tooLong(draft.body)) return;
     if (!changed(draft)) return leaveEdit(draft.id);
     run(async () => {
       try {
@@ -221,7 +229,7 @@ globalThis.createEditor = host => {
         const { base, shared } = draft;
         draft.shared = latest.shared === true;
         if (latest.archived) return notify("这篇文章在废纸篓里，恢复后才能保存。你的修改还在这里。", true);
-        if (latest.title === draft.saved.title && latest.body === draft.saved.body) {
+        if (latest.title === draft.saved.title && lines(latest.body) === lines(draft.saved.body)) {
           draft.base = latest.rev;
           if (draft.shared && !shared) {
             editForm(draft);
@@ -269,6 +277,10 @@ globalThis.createEditor = host => {
       event.preventDefault();
       const chosen = { category: form.querySelector('[name="category"]').value, source: form.querySelector('[name="source"]').value.trim() };
       run(async () => {
+        // What was not touched here may have been changed on another device.
+        const { labels: latest } = await post("reader", { kind: "doc", id });
+        const now = { category, source };
+        for (const name of ["category", "source"]) if (latest && chosen[name] === now[name]) chosen[name] = latest[name];
         await post("label", { id, ...chosen });
         $("dialog").close();
         host.added(id);
@@ -348,7 +360,9 @@ globalThis.createEditor = host => {
     const draft = edits.get(value);
     switch (action) {
       case "capture": capture(value); return true;
-      case "note-discard": note = null; noteForm(); return true;
+      case "note-discard":
+        if (!window.confirm(note?.pending ? "清空这条随手记？上次保存没有收到结果，书架上可能已有一篇。" : "清空这条随手记？")) return true;
+        note = null; noteForm(); return true;
       case "edit-preview": preview(Boolean(value)); return true;
       case "edit-close": leaveEdit(value); return true;
       case "edit-discard":
@@ -378,21 +392,23 @@ globalThis.createEditor = host => {
     shared, act, capture, edit, labelForm, askArchive, loadBin, renderBin, unsaved, labels,
     drafted: id => edits.has(id) && changed(edits.get(id)),
     available: () => host.canImport(),
-    holding: () => held !== null,
-    // Called before the account is forgotten.
+    holding: () => held.size > 0,
+    // Called before the account is forgotten. Tells whether something was kept.
     reset(keep) {
       const who = account();
-      if (!keep) held = null;
-      else if (who && unsaved()) held = { who, note: note && changed(note) ? note : null, edits: [...edits].filter(([, draft]) => changed(draft)) };
+      const mine = { note: note && changed(note) ? note : null, edits: [...edits].filter(([, draft]) => changed(draft)) };
+      const some = Boolean(keep && who && (mine.note || mine.edits.length));
+      if (some) held.set(who, mine);
       ticket++;
       note = open = bin = null;
       edits.clear();
+      return some;
     },
-    // Another account never sees them.
+    // Another account never sees them. They wait until their own account comes back or the page is closed.
     adopt() {
-      const mine = held?.who === account() ? held : null;
-      held = null;
+      const mine = held.get(account());
       if (!mine) return false;
+      held.delete(account());
       note = mine.note;
       for (const [id, draft] of mine.edits) edits.set(id, draft);
       return true;
