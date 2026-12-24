@@ -68,6 +68,7 @@ extension MobileSession {
 
     /// What was shared from other apps while no service is there to choose.
     public func collectAll(from inbox: Inbox) async {
+        inbox.folder?.goesToLibrary = showsLocal && isAlone
         guard showsLocal, isAlone else { return }
         for item in inbox.items.reversed() where item.place == .waiting && item.submission == nil {
             guard await collect(item.id, from: inbox) else { return }

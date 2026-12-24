@@ -14,14 +14,16 @@ struct FeedItem: Sendable, Equatable {
     var audio = ""
     var video = ""
     var seconds = 0
+    /// False when the address belongs to the whole show or site and not to this item alone.
+    var hasOwnLink = true
 
     var isEpisode: Bool { !audio.isEmpty || !video.isEmpty }
     var isShort: Bool { link.contains("youtube.com/shorts/") }
 
     /// Stays the same as long as the feed gives the item the same mark.
-    var stamp: String { Self.stamp([video, key, link, audio, title].first { !$0.isEmpty } ?? "") }
+    var stamp: String { Self.stamp([video, key, hasOwnLink ? link : "", audio, title].first { !$0.isEmpty } ?? "") }
     /// The same item under its address, for feeds that change their marks.
-    var stamps: [String] { [stamp] + (link.isEmpty ? [] : [Self.stamp(link)]) }
+    var stamps: [String] { [stamp] + (link.isEmpty || !hasOwnLink ? [] : [Self.stamp(link)]) }
 
     static func stamp(_ text: String) -> String { String(SparkTransport.fingerprint(Data(text.utf8)).prefix(20)) }
 }
@@ -49,7 +51,13 @@ final class FeedReader: NSObject, XMLParserDelegate {
         parser.delegate = reader
         let isComplete = parser.parse()
         guard reader.isFeed, isComplete || !reader.items.isEmpty else { return nil }
-        return (reader.title, reader.items)
+        let links = Dictionary(reader.items.map { ($0.link, 1) }, uniquingKeysWith: +)
+        return (reader.title, reader.items.map { item in
+            var item = item
+            // Many shows name their own page for every episode, and an old one may be alone in the feed.
+            item.hasOwnLink = item.audio.isEmpty && links[item.link] == 1
+            return item
+        })
     }
 
     func parser(_ parser: XMLParser, didStartElement element: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String]) {

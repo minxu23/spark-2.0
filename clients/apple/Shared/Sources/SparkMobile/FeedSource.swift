@@ -147,14 +147,16 @@ struct FeedSource: Sendable {
         if host.hasSuffix(".substack.com"), parts == ["podcast"] || parts == ["archive"] { return try await find(URL(string: "https://\(host)/feed")!) }
         guard ["youtube.com", "www.youtube.com", "m.youtube.com"].contains(host) else { return nil }
         if parts == ["feeds", "videos.xml"] {
-            let list = query.first { $0.name == "playlist_id" }?.value
+            // Everything that a channel shows is also a list of its own.
+            let list = query.first { $0.name == "playlist_id" }?.value ?? query.first { $0.name == "channel_id" }?.value.map { "UU" + $0.dropFirst(2) }
             do {
                 let answer = try await get(url)
                 guard let read = FeedReader.read(answer.data, from: url) else { throw Failure("YouTube 没有给出这个频道的内容。") }
                 return Found(title: read.title, address: url, items: read.items)
-            } catch let refused as Refused where refused.status == 404 && list != nil {
-                // Some lists have no feed, as Spark 1.0 found out.
-                return Found(title: "", address: url, items: try await playlist(list!))
+            } catch let refused as Refused where (refused.status == 404 || refused.status >= 500) && list != nil {
+                // Some lists have no feed, as Spark 1.0 found out, and at times YouTube answers for none of them.
+                let found = try await playlist(list!)
+                return Found(title: found.title, address: url, items: found.items)
             }
         }
         if let list = query.first(where: { $0.name == "list" })?.value, list.wholeMatch(of: /[A-Za-z0-9_-]{5,120}/) != nil {
@@ -194,7 +196,7 @@ struct FeedSource: Sendable {
         return value
     }
 
-    private func playlist(_ id: String) async throws -> [FeedItem] {
+    private func playlist(_ id: String) async throws -> (title: String, items: [FeedItem]) {
         var items = [FeedItem]()
         func walk(_ value: Any) {
             if let row = value as? [String: Any] {
@@ -206,9 +208,11 @@ struct FeedSource: Sendable {
                 items.append(FeedItem(title: title, link: "https://www.youtube.com/watch?v=\(id)", video: id))
             } else { (value as? [Any])?.forEach(walk) }
         }
-        walk(try await ask("browse", ["browseId": "VL" + id]))
+        let answer = try await ask("browse", ["browseId": "VL" + id])
+        walk(answer)
         guard !items.isEmpty else { throw Failure("这个播放列表打不开，或者是空的。") }
-        return Array(items.prefix(15))
+        let name = ((answer["metadata"] as? [String: Any])?["playlistMetadataRenderer"] as? [String: Any])?["title"] as? String ?? "", uploads = "Uploads from "
+        return (name.hasPrefix(uploads) ? String(name.dropFirst(uploads.count)) : name, Array(items.prefix(15)))
     }
 
     // MARK: Lists from elsewhere

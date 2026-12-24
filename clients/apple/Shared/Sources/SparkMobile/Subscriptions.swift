@@ -52,6 +52,8 @@ import SparkCore
     @ObservationIgnored private let folder: URL
     @ObservationIgnored private var loaded = false
     @ObservationIgnored private var round: Task<Void, Never>?
+    /// Whether the round that is going on asks every source.
+    @ObservationIgnored private var asksAll = false
 
     /// The most articles that a new subscription brings at once.
     public nonisolated static let firstLimit = 20
@@ -134,8 +136,10 @@ import SparkCore
     /// Subscribes to what was found and takes the latest articles.
     @discardableResult public func add(_ offer: Offer, title: String, kind: String, group: String, start: Int) async -> Bool {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let feed = Feed(title: title.isEmpty ? offer.title : String(title.prefix(200)), kind: Feed.kinds.contains(kind) ? kind : offer.kind,
+        var feed = Feed(title: title.isEmpty ? offer.title : String(title.prefix(200)), kind: Feed.kinds.contains(kind) ? kind : offer.kind,
                         group: group.trimmingCharacters(in: .whitespacesAndNewlines), address: offer.address, feed: offer.found.address.absoluteString, start: start)
+        // It has just been asked, so opening Spark must not ask it again while its articles are written.
+        feed.attempted = .now
         guard open(), !feeds.contains(where: { Self.isSame($0, feed.address) || Self.isSame($0, feed.feed!) }), save(feed) else { return false }
         let new = await take(offer.found, for: feed.id)
         result = Self.summary(new: new.count, left: 0, failed: [], of: 1)
@@ -186,16 +190,18 @@ import SparkCore
     /// Asks the sources that were not asked for an hour, when the person wants that.
     public func checkIfDue(now: Date = .now) async {
         guard isAutomatic, open() else { return }
-        let due = feeds.filter { feed in feed.attempted.map { now.timeIntervalSince($0) >= Self.hour || $0 > now } ?? true }.map(\.id)
+        let due = feeds.filter { feed in feed.attempted.map { abs(now.timeIntervalSince($0)) >= Self.hour } ?? true }.map(\.id)
         if !due.isEmpty { await check(Set(due)) }
     }
 
-    /// Asks these sources, or all of them. A second wish for all of them waits for the round that is going on.
+    /// Asks these sources, or all of them. A second wish for all of them waits for the first.
     public func check(_ ids: Set<UUID>? = nil) async {
         while let going = round {
+            let isEnough = ids == nil && asksAll
             await going.value
-            if ids == nil { return }
+            if isEnough { return }
         }
+        asksAll = ids == nil
         let new = Task { await run(ids) }
         round = new
         await new.value

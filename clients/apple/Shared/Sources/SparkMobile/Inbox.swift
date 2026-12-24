@@ -112,6 +112,18 @@ public struct InboxFolder: Sendable {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group).map { InboxFolder($0.appending(path: "Inbox")) }
     }
 
+    /// Whether Spark puts what is shared straight into the library of this phone, because there is no service to choose.
+    /// Spark notes it for the share sheet, which knows of no connection.
+    public var goesToLibrary: Bool {
+        get { FileManager.default.fileExists(atPath: mark.path) }
+        nonmutating set {
+            guard newValue != goesToLibrary else { return }
+            if newValue { FileManager.default.createFile(atPath: mark.path, contents: nil) } else { try? FileManager.default.removeItem(at: mark) }
+        }
+    }
+
+    private var mark: URL { root.deletingLastPathComponent().appending(path: "library-only") }
+
     private static var options: Data.WritingOptions {
         #if os(iOS)
         [.atomic, .completeFileProtection]

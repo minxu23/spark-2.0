@@ -189,7 +189,7 @@ import Testing
         #expect(inbox.waiting == 1)
         _ = try await opened(session)
         await session.collectAll(from: inbox)
-        #expect(inbox.items.isEmpty)
+        #expect(inbox.items.isEmpty && inbox.folder?.goesToLibrary == true)
 
         await service.set { $0.state = "allowed" }
         session.open(FakeService.link())
@@ -198,7 +198,7 @@ import Testing
         session.showLibrary()
         _ = inbox.store(title: "二", text: "二")
         await session.collectAll(from: inbox)
-        #expect(inbox.waiting == 1)
+        #expect(inbox.waiting == 1 && inbox.folder?.goesToLibrary == false)
     }
 
     @Test func aBrokenEntryStaysAndHidesNothingElse() async throws {

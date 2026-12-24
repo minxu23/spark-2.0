@@ -44,6 +44,8 @@ private struct ShareView: View {
     @State private var staysHere = false
     @State private var problem: String?
     @State private var saving = false
+    /// No service is connected, so there is nothing to choose.
+    private let goesToLibrary = (Bundle.main.object(forInfoDictionaryKey: "SparkAppGroup") as? String).flatMap(InboxFolder.shared(group:))?.goesToLibrary == true
 
     var body: some View {
         NavigationStack {
@@ -60,17 +62,19 @@ private struct ShareView: View {
                             LabeledContent(file.name) { Text(Int64(file.data.count), format: .byteCount(style: .file)) }
                         }
                     }
-                    Section("想放到哪里") {
-                        Picker("想放到哪里", selection: $staysHere) {
-                            Text("打开 Spark 后确认提交").tag(false)
-                            Text("只存在这台设备").tag(true)
+                    if !goesToLibrary {
+                        Section("想放到哪里") {
+                            Picker("想放到哪里", selection: $staysHere) {
+                                Text("打开 Spark 后确认提交").tag(false)
+                                Text("只存在这台设备").tag(true)
+                            }
+                            .pickerStyle(.inline).labelsHidden()
                         }
-                        .pickerStyle(.inline).labelsHidden()
                     }
                     Section {
                         TextField("备注（可选）", text: $remark, axis: .vertical).lineLimit(1...6)
                     } footer: {
-                        Text("现在只存在这台设备上，不上传。下次打开 Spark 时，核对内容和目标后再提交。")
+                        Text(goesToLibrary ? "只存在这台设备上，不上传。下次打开 Spark 时放进本机资料库。" : "现在只存在这台设备上，不上传。下次打开 Spark 时，核对内容和目标后再提交。")
                     }
                     if let problem { Section { Text(problem).foregroundStyle(.red) } }
                 } else {

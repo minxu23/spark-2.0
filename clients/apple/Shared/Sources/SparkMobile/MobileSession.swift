@@ -276,6 +276,7 @@ import SparkCore
     func refreshLists() async {
         for list in [today, shelf, reports] + lists.values where list.loaded { await list.reload() }
         if facets.value != nil { await facets.load() }
+        if brief.value != nil { await brief.load() }
     }
 
     /// The item as the service listed it last.

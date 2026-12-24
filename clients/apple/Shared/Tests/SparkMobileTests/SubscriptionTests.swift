@@ -8,6 +8,9 @@ import Testing
     private final class Web: @unchecked Sendable {
         private let lock = NSLock()
         private var pages = [String: Result<String, any Error>]()
+        private var visits = [String: Int]()
+
+        func count(_ address: String) -> Int { lock.withLock { visits[address] ?? 0 } }
 
         subscript(address: String) -> Result<String, any Error>? {
             get { lock.withLock { pages[address] } }
@@ -17,6 +20,7 @@ import Testing
         var load: Subscriptions.Load {
             { [self] request in
                 let url = request.url!
+                lock.withLock { visits[url.absoluteString, default: 0] += 1 }
                 guard let page = self[url.absoluteString] else { throw FeedSource.Refused(status: 404) }
                 return (Data(try page.get().utf8), url)
             }
@@ -115,6 +119,30 @@ import Testing
         #expect(feeds.failed.isEmpty)
     }
 
+    @Test func aCheckOfAllAsksTheOthersAfterARoundForSome() async throws {
+        let session = session(), feeds = try await subscribed(session)
+        web["https://example.org/feed"] = .success(Self.rss([("x", 1)]))
+        #expect(await feeds.add(try await feeds.look("https://example.org/feed"), title: "另一个", kind: "信息", group: "", start: 1))
+        let first = try #require(feeds.feeds.first { $0.title == "海边 & 书房" }), before = web.count("https://example.org/feed")
+        // Neither round is over when the other wish comes.
+        async let some: Void = feeds.check([first.id])
+        async let all: Void = feeds.check()
+        _ = await (some, all)
+        #expect(web.count("https://example.org/feed") == before + 1)
+    }
+
+    @Test func openingSparkDoesNotAskANewSourceTwice() async throws {
+        let session = session()
+        session.showLibrary()
+        web["https://example.com/feed"] = .success(Self.rss([("a", 1)]))
+        let feeds = try #require(session.subscriptions), offer = try await feeds.look("https://example.com/feed")
+        // While the first articles are still being written.
+        async let added = feeds.add(offer, title: "", kind: "信息", group: "", start: 1)
+        async let checked: Void = feeds.checkIfDue()
+        _ = await (added, checked)
+        #expect(web.count("https://example.com/feed") == 1)
+    }
+
     @Test func aShortTextWaitsForItsPage() async throws {
         let session = session()
         session.showLibrary()
@@ -157,6 +185,45 @@ import Testing
         #expect(read.title == "频道" && read.items.count == 1)
         let item = read.items[0]
         #expect(item.video == "abc" && item.isShort && item.text == "第一行\n\n第二行" && item.published == ISO8601DateFormatter().date(from: "2026-12-20T08:00:00Z"))
+    }
+
+    @Test func aChannelIsReadFromItsListWhileYouTubeAnswersForNoFeed() async throws {
+        let id = "UC" + String(repeating: "a", count: 22), session = session()
+        session.showLibrary()
+        web["https://www.youtube.com/feeds/videos.xml?channel_id=" + id] = .failure(FeedSource.Refused(status: 503))
+        web["https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"] = .success(#"""
+        {"metadata":{"playlistMetadataRenderer":{"title":"Uploads from 频道"}},"contents":[{"lockupViewModel":{"contentType":"LOCKUP_CONTENT_TYPE_VIDEO","contentId":"abc",
+        "metadata":{"lockupMetadataViewModel":{"title":{"content":"一期"}}}}},{"lockupViewModel":{"contentType":"LOCKUP_CONTENT_TYPE_VIDEO","contentId":"p",
+        "metadata":{"lockupMetadataViewModel":{"title":{"content":"[Private video]"}}}}}]}
+        """#)
+        let feeds = try #require(session.subscriptions), offer = try await feeds.look("https://www.youtube.com/channel/" + id)
+        #expect(offer.title == "频道" && offer.kind == "播客" && offer.recent == ["一期"])
+        // A channel that is gone stays an error.
+        web["https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"] = nil
+        await #expect(throws: FeedSource.Failure.self) { try await feeds.look("https://www.youtube.com/channel/" + id) }
+    }
+
+    /// Many shows name their own page as the address of every episode.
+    @Test func episodesWithTheSameAddressAllComeIn() async throws {
+        func show(_ days: [Int]) -> String {
+            "<rss><channel><title>节目</title>" + days.map {
+                "<item><title>第 \($0) 期</title><link>https://example.com/show</link><guid>e\($0)</guid><pubDate>\(String(format: "%02d", $0)) Dec 2026 08:00:00 +0000</pubDate><enclosure url=\"https://example.com/\($0).mp3\" type=\"audio/mpeg\"/></item>"
+            }.joined() + "</channel></rss>"
+        }
+        let session = session()
+        session.showLibrary()
+        web["https://example.com/show.xml"] = .success(show([3, 2, 1]))
+        let feeds = try #require(session.subscriptions)
+        #expect(await feeds.add(try await feeds.look("https://example.com/show.xml"), title: "", kind: "播客", group: "", start: 5))
+        #expect(try await titles(session) == ["第 3 期", "第 2 期", "第 1 期"])
+        // Also when only one is left in the feed.
+        web["https://example.com/show.xml"] = .success(show([4]))
+        await feeds.check()
+        #expect(try await titles(session).first == "第 4 期")
+        // Subscribing once more brings none of them twice.
+        feeds.remove(try #require(feeds.feeds.first?.id))
+        #expect(await feeds.add(try await feeds.look("https://example.com/show.xml"), title: "", kind: "播客", group: "", start: 5))
+        #expect(try await titles(session).count == 4)
     }
 
     @Test func aFileThatIsNoFeedIsRefused() {

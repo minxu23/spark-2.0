@@ -207,7 +207,8 @@ struct ShelfChoices: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Chips(choices: [("全部", .all)] + (connection.hasLists && list.base.list == .all ? [("未读", .unread)] : [])
-                  + [("我的", .mine), ("共享给我", .others)], chosen: chosen, choose: choose)
+                  // Nothing in the library of this phone belongs to anyone else.
+                  + (connection.isLocal ? [] : [("我的", .mine), ("共享给我", .others)]), chosen: chosen, choose: choose)
             if let sources = connection.facets.value?.sources, !sources.isEmpty, list.filter.owned != .others {
                 let choice = Binding(get: { list.filter.source }, set: { source in
                     var filter = list.filter

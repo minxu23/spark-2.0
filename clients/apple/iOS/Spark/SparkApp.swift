@@ -1,3 +1,4 @@
+import Network
 import SparkCore
 import SparkMobile
 import SwiftUI
@@ -22,6 +23,10 @@ import SwiftUI
                 .onOpenURL { session.open($0.absoluteString) }
                 .onContinueUserActivity(SparkHandoffPayload.activityType) { session.take(SparkHandoffPayload(userInfo: $0.userInfo ?? [:])) }
                 .task { session.restore() }
+                .task {
+                    // Pages that waited while Spark stayed open.
+                    for await path in NWPathMonitor() where path.status == .satisfied { await session.local?.clipper?.run() }
+                }
                 .onChange(of: phase) {
                     switch phase {
                     case .active:

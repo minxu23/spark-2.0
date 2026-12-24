@@ -213,8 +213,9 @@ public actor LocalLibrary {
     func take(_ item: FeedItem, of feed: Feed, at date: Date) throws -> Bool {
         try load()
         let id = "feed-" + FeedItem.stamp(feed.id.uuidString + "\n" + item.stamp), link = item.link.isEmpty ? nil : item.link
-        // The person may have collected the page before.
-        guard entries[id] == nil, link == nil || !entries.values.contains(where: { $0.link == link }) else { return false }
+        // The person may have collected the page before, or had the same subscription.
+        guard entries[id] == nil, !entries.values.contains(where: { item.hasOwnLink && link != nil && $0.link == link || !item.audio.isEmpty && $0.audio == item.audio })
+        else { return false }
         let page = item.isWhole ? nil : link
         var facts = [String]()
         if let published = item.published { facts.append("发表于：" + published.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())) }
