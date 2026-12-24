@@ -295,7 +295,7 @@ def backup(directory):
     if not directory.exists():
         directory.mkdir(mode=0o700, parents=True)
     # The copy and its compressed archive exist side by side for a moment.
-    size = (STATE / "service.sqlite").stat().st_size
+    size = sum(path.stat().st_size for path in (STATE / "service.sqlite", STATE / "service.sqlite-wal") if path.exists())
     need(shutil.disk_usage(directory).free >= size * 2 + DISK_RESERVE,
          f"磁盘空间不足，没有备份。{directory} 至少需要 {(size * 2 + DISK_RESERVE) / 1073741824:.1f} GiB 可用空间。")
     name = f"spark-cloud-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}.tar.gz"

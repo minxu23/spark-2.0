@@ -76,7 +76,47 @@ class Load(unittest.TestCase):
         self.space.callers.clear()
         self.assertEqual(self.space.caller(phone), self.alice["id"])
         self.assertEqual(self.space.caller("x" * 43), self.space.caller("y" * 43))
-        self.assertNotIn(self.space.caller("x" * 43), (None, self.alice["id"]))
+        unknown = self.space.caller("x" * 43)
+        self.assertNotIn(unknown, (None, self.alice["id"]))
+        # Invented codes must not hold up those who come with a real one.
+        invitation = self.space.call("invite", OWNER, dict(role="member"))["invitation"]
+        waiting = self.call(self.alice, "pair", confirm=True)["pairing"]
+        names = {self.space.caller(code) for code in (invitation, waiting)}
+        self.assertEqual(len(names - {unknown}), 2)
+        self.space.call("join", invitation, {})
+        self.assertEqual(self.space.caller(invitation), unknown)
+
+    def test_the_log_is_shortened_while_somebody_always_reads(self):
+        done = threading.Event()
+
+        def read(who):
+            while not done.is_set():
+                with self.space.reading(who["token"]) as c:
+                    c.execute("SELECT count(*) FROM docs").fetchone()
+                    time.sleep(0.02)
+        readers = [threading.Thread(target=read, args=(who,)) for who in (self.alice, self.bob)]
+        with patch.object(workspace, "LOG_LIMIT", 200_000), patch.object(workspace, "LOG_PAUSE", 0), self.space.kept_open():
+            for reader in readers:
+                reader.start()
+            try:
+                for turn in range(30):
+                    self.put(self.alice, f"d{turn}", "正文" * 20_000)
+                size = Path(f"{self.path}-wal").stat().st_size
+            finally:
+                done.set()
+                for reader in readers:
+                    reader.join()
+        self.assertLess(size, 1_000_000)  # Thirty articles are 3.6 MB.
+        self.assertEqual(len(self.call(self.alice, "shelf")["items"]), 30)
+
+    def test_the_files_beside_the_database_stay_while_the_service_runs(self):
+        log = Path(f"{self.path}-wal")
+        self.put(self.alice, "a", "正文")
+        self.assertFalse(log.exists())
+        with self.space.kept_open():
+            self.put(self.alice, "b", "正文")
+            self.assertTrue(log.exists())
+        self.assertFalse(log.exists())
 
     def test_what_is_quick_does_not_wait_behind_lists(self):
         with patch.object(workspace, "TURN_WAIT", 0.05), self.space.reading(self.alice["token"]), self.space.reading(self.bob["token"]):

@@ -30,11 +30,15 @@ READING = frozenset({
     "investment_context", "investment_today", "investment_lessons",
 })
 # These open one thing and are done in milliseconds.
-QUICK = frozenset({"capabilities", "read", "versions", "sharing", "reader", "reading_earlier", "personal_get", "status", "preview",
+QUICK = frozenset({"capabilities", "read", "versions", "sharing", "reader", "personal_get", "status", "preview",
                    "storage", "model_settings", "relays", "subscription_sources"})
 # Python runs one thread at a time. More long requests at once slow each other down so much that all of them end later.
 # So two members may ask for lists at the same time, and what is quick never waits behind lists.
 LISTS_AT_ONCE, QUICK_AT_ONCE = 2, 2
+# Changes first go to a file beside the database. SQLite starts it anew only when nobody reads,
+# so while requests overlap without a gap the service has to do that itself.
+LOG_LIMIT = 64 * 1024 * 1024
+LOG_PAUSE = 10
 GROWING = frozenset({
     "put", "submit", "publication_publish", "review_save", "report_save", "personal_patch", "reading_save", "public_collect",
     "subscription_save", "subscription_clip", "subscription_check", "subscription_plan", "subscription_confirm", "subscription_start",
@@ -139,6 +143,7 @@ class Workspace:
         require(mode in ("local","team", "cloud") and quota > 0)
         self.path, self.mode, self.quota = path, mode, quota
         self.turns, self.callers = Turns(), {}
+        self.log_tried = 0
         self.lists, self.quick = Turns(LISTS_AT_ONCE, 1), Turns(QUICK_AT_ONCE, 1)
         if mode != "local":
             # Readers keep seeing the last finished state while somebody writes, and nobody waits for them.
@@ -256,8 +261,23 @@ class Workspace:
                 c.execute("BEGIN IMMEDIATE")
                 yield c
                 c.commit()
+                self.shorten_log(c)
             finally:
                 c.close()
+
+    def shorten_log(self, c):
+        """The caller holds the write turn. What has been committed is safe, whether or not this succeeds."""
+        try:
+            long = os.path.getsize(f"{self.path}-wal") > LOG_LIMIT
+        except OSError:
+            return
+        if long and time.monotonic() >= self.log_tried + LOG_PAUSE:
+            try:
+                c.execute("PRAGMA busy_timeout=2000")
+                c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            except sqlite3.OperationalError:
+                pass  # The next write after a pause tries again.
+            self.log_tried = time.monotonic()
 
     @contextmanager
     def reading(self, token, op=""):
@@ -291,13 +311,18 @@ class Workspace:
             (f"SELECT 1 FROM members WHERE {GUEST_ENDED}", (now,))))
 
     def caller(self, token):
-        """Whose turn a request uses. All unknown credentials share one, so that inventing many gains nothing."""
+        """Whose turn a request uses. All unknown credentials share one, so that inventing many gains nothing.
+
+        A valid invitation or pairing code has a turn of its own, or invented ones could keep new members out."""
         known = self.callers.get(token) if isinstance(token, str) else ""
         if known is not None:
             return known
         with closing(sqlite3.connect(self.path, timeout=10)) as c:
             row = c.execute("""SELECT id FROM members WHERE token=:key UNION ALL SELECT member FROM devices WHERE secret=:key
-                               UNION ALL SELECT member FROM relays WHERE secret=:key""", dict(key=fingerprint(token))).fetchone()
+                               UNION ALL SELECT member FROM relays WHERE secret=:key
+                               UNION ALL SELECT 'code:'||id FROM invites WHERE secret=:key AND NOT closed
+                               UNION ALL SELECT 'code:'||id FROM pairing WHERE secret=:key
+                               UNION ALL SELECT 'code:'||id FROM pair_requests WHERE code=:key OR secret=:key""", dict(key=fingerprint(token))).fetchone()
         return row[0] if row else ""
 
     @contextmanager

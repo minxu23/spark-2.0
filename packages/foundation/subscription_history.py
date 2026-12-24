@@ -104,8 +104,8 @@ def library(c, owner):
 
 
 def remember_link(c, doc, body):
-    """Called for every new text, after `reading.text_replaced`."""
-    c.execute("INSERT OR REPLACE INTO doc_links SELECT doc,since,? FROM doc_texts WHERE doc=?", (header_item(body[:4096]), doc))
+    """Called for every new text, after `reading.text_replaced`. Like substr in SQLite, this ends at a NUL."""
+    c.execute("INSERT OR REPLACE INTO doc_links SELECT doc,since,? FROM doc_texts WHERE doc=?", (header_item(body[:4096].partition("\0")[0]), doc))
 
 
 def initialize(c):
