@@ -32,7 +32,10 @@ import SwiftUI
                         inbox.reload()
                         Task { await session.connection?.sync.resume() }
                         // Pages that waited for a network.
-                        Task { await session.local?.clipper?.run() }
+                        Task {
+                            await session.local?.clipper?.run()
+                            if session.showsLocal { await session.subscriptions?.checkIfDue() }
+                        }
                     case .background: leave()
                     default: session.saveNotes()
                     }

@@ -50,6 +50,13 @@ public actor LocalLibrary {
         /// The last request that wrote this. The same one again changes nothing.
         var request = ""
         var page: Page?
+        /// The subscription that brought it, and what the source says about it.
+        var feed: UUID?
+        var link: String?
+        var published: Int?
+        var seconds: Int?
+        var audio: String?
+        var video: String?
 
         var bytes: Int { files.reduce(0) { $0 + $1.size } }
     }
@@ -94,7 +101,7 @@ public actor LocalLibrary {
 
     // MARK: Files
 
-    private static var options: Data.WritingOptions {
+    static var options: Data.WritingOptions {
         #if os(iOS)
         [.atomic, .completeFileProtection]
         #else
@@ -179,7 +186,7 @@ public actor LocalLibrary {
         if lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") { lines = lines[(end + 1)...] }
         var words = ""
         for line in lines where words.count < 160 {
-            guard !line.hasPrefix("#"), !line.hasPrefix("!["), !line.hasPrefix("原网页："), !line.hasPrefix("```"), line != placeholder else { continue }
+            guard !line.hasPrefix("#"), !line.hasPrefix("!["), !line.hasPrefix("原网页："), !line.hasPrefix("发表于："), !line.hasPrefix("时长："), !line.hasPrefix("```"), line != placeholder else { continue }
             let plain = ArticleText.plain(String(line.prefix(600))).trimmingCharacters(in: CharacterSet(charactersIn: ">-*| ").union(.whitespaces))
             if !plain.isEmpty { words += (words.isEmpty ? "" : " ") + plain }
         }
@@ -198,8 +205,37 @@ public actor LocalLibrary {
         let entry = Entry(id: id, title: String(item.title.prefix(300)), rev: 1, created: Self.now, updated: Self.now,
                           category: item.address == nil ? "随手记" : "剪藏", source: String((item.address.flatMap { URL(string: $0)?.host() } ?? "").prefix(200)),
                           summary: Self.excerpt(body), files: item.files.map { .init(name: $0.name, digest: $0.digest, size: $0.size) },
-                          page: page.map { .waiting($0) })
+                          page: page.map { .waiting($0) }, link: item.address)
         try create(entry, body: body, files: files)
+    }
+
+    /// Takes in what a subscription brought. False when it is there already.
+    func take(_ item: FeedItem, of feed: Feed, at date: Date) throws -> Bool {
+        try load()
+        let id = "feed-" + FeedItem.stamp(feed.id.uuidString + "\n" + item.stamp), link = item.link.isEmpty ? nil : item.link
+        // The person may have collected the page before.
+        guard entries[id] == nil, link == nil || !entries.values.contains(where: { $0.link == link }) else { return false }
+        let page = item.isWhole ? nil : link
+        var facts = [String]()
+        if let published = item.published { facts.append("发表于：" + published.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())) }
+        if item.seconds > 0 { facts.append("时长：" + Duration.seconds(item.seconds).formatted(.time(pattern: item.seconds < 3600 ? .minuteSecond : .hourMinuteSecond))) }
+        let begin = page == nil ? "" : Self.excerpt(item.text)
+        let body = [facts.joined(separator: " · "), begin.isEmpty ? "" : "> " + begin, link.map { "原网页：" + $0 } ?? "",
+                    page == nil ? item.text : Self.placeholder].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        let entry = Entry(id: id, title: String(item.title.prefix(300)), rev: 1, created: Self.now, updated: Int(date.timeIntervalSince1970), category: feed.kind,
+                          source: feed.title, summary: Self.excerpt(item.text), page: page.map { .waiting($0) }, feed: feed.id, link: link,
+                          published: item.published.map { Int($0.timeIntervalSince1970) }, seconds: item.seconds > 0 ? item.seconds : nil,
+                          audio: item.audio.isEmpty ? nil : item.audio, video: item.video.isEmpty ? nil : item.video)
+        try create(entry, body: body, files: [])
+        return true
+    }
+
+    func rename(feed: UUID, to name: String) throws {
+        try load()
+        for var entry in entries.values where entry.feed == feed && entry.source != name {
+            entry.source = name
+            try save(entry)
+        }
     }
 
     /// The pages that are still to be read, the latest first.
@@ -229,7 +265,11 @@ public actor LocalLibrary {
         // A title that the person wrote stays.
         let isPlain = entry.title == address || entry.title == URL(string: address)?.host()
         let name = isPlain && SparkText.hasVisibleText(title) ? String(title.prefix(300)) : entry.title
-        let new = try replace(entry, title: name, body: old.replacingCharacters(in: place, with: text)) { $0.page = nil }
+        let new = try replace(entry, title: name, body: old.replacingCharacters(in: place, with: text)) {
+            $0.page = nil
+            // Reading its page does not make an article newer.
+            if entry.feed != nil { $0.updated = entry.updated }
+        }
         return (new.title, new.rev)
     }
 

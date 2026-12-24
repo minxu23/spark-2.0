@@ -133,7 +133,7 @@ extension ShelfFilter {
         case .notes: "我的笔记"
         case .unread: "未读"
         case .recent: "最近打开"
-        case .all: category.isEmpty ? "全部资料" : category == Self.uncategorized ? "未分类" : category
+        case .all: !source.isEmpty ? source : category.isEmpty ? "全部资料" : category == Self.uncategorized ? "未分类" : category
         }
     }
 }

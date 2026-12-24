@@ -40,6 +40,14 @@ struct MineView: View {
                     }
                     .listRowBackground(Color.tone(.soft))
                 }
+                if connection.isLocal, let subscriptions = session.subscriptions {
+                    Section {
+                        NavigationLink { SubscriptionsView(subscriptions: subscriptions) } label: {
+                            LabeledContent("订阅", value: subscriptions.feeds.isEmpty ? "" : "\(subscriptions.feeds.count) 个")
+                        }
+                    }
+                    .listRowBackground(Color.tone(.soft))
+                }
                 Section {
                     NavigationLink { InboxView(connection: connection) } label: {
                         LabeledContent("待提交", value: inbox.waiting == 0 ? "" : "\(inbox.waiting)")

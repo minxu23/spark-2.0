@@ -25,7 +25,10 @@ extension MobileSession {
         }
         showsLocal = true
         library.wasOpen = true
-        Task { await local?.clipper?.run() }
+        Task {
+            await local?.clipper?.run()
+            await subscriptions?.checkIfDue()
+        }
     }
 
     /// Or the welcome page, where a service can be connected.

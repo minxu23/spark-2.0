@@ -512,6 +512,8 @@ public extension ShelfItem {
     /// Where the reading state of this phone lies. Without it the state ends with the app.
     private let notes: URL?
     let library: LocalLibrary?
+    /// Only with a library, where their articles go.
+    public let subscriptions: Subscriptions?
     let readPage: Clipper.Read
     private let send: SparkTransport.Send
     private let pause: @Sendable (Duration) async throws -> Void
@@ -521,13 +523,16 @@ public extension ShelfItem {
     /// The saved device that a pairing in progress would replace.
     private var replaced: SavedDevice?
 
-    public init(store: any DeviceStore, notes: URL? = nil, library: LocalLibrary? = nil, readPage: @escaping Clipper.Read = Clipper.page, send: @escaping SparkTransport.Send = SparkTransport.send,
+    public init(store: any DeviceStore, notes: URL? = nil, library: LocalLibrary? = nil, readPage: @escaping Clipper.Read = Clipper.page,
+                loadFeed: @escaping Subscriptions.Load = Subscriptions.network, send: @escaping SparkTransport.Send = SparkTransport.send,
                 pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.store = store
         self.notes = notes
         (self.library, self.readPage) = (library, readPage)
         self.send = send
         self.pause = pause
+        subscriptions = library.map { Subscriptions(library: $0, load: loadFeed) }
+        subscriptions?.session = self
     }
 
     // MARK: Opening a link

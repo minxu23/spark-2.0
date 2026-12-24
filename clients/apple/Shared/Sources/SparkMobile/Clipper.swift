@@ -25,6 +25,8 @@ import SparkCore
     @ObservationIgnored private let read: Read
     @ObservationIgnored private var running = false
     @ObservationIgnored private var again = false
+    /// The article that is open, which goes before the others.
+    @ObservationIgnored private var wanted: String?
 
     init(library: LocalLibrary, read: @escaping Read) { (self.library, self.read) = (library, read) }
 
@@ -36,6 +38,10 @@ import SparkCore
         }
         guard states[id] != .reading else { return }
         states[id] = switch page { case .waiting: .waiting; case .failed(_, let reason): .failed(reason) }
+        if case .waiting = page {
+            wanted = id
+            Task { await run() }
+        }
     }
 
     public func retry(_ id: String) async {
@@ -50,8 +56,10 @@ import SparkCore
         defer { running = false }
         repeat {
             again = false
-            for (id, address) in (try? await library.waiting()) ?? [] {
+            var rest = (try? await library.waiting()) ?? []
+            while !rest.isEmpty {
                 guard !Task.isCancelled else { return }
+                let (id, address) = rest.remove(at: rest.firstIndex { $0.id == wanted } ?? 0)
                 guard await clip(id, address) else { return }
             }
         } while again

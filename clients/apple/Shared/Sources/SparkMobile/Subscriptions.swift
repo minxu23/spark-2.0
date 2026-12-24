@@ -1,0 +1,319 @@
+import Foundation
+import Observation
+import SparkCore
+
+/// The subscriptions of this phone. It asks the sources itself, so no computer and no service is needed.
+/// Every feed has a file of its own, written once its new articles are in the library.
+@MainActor @Observable public final class Subscriptions {
+    public typealias Load = @Sendable (URLRequest) async throws -> (data: Data, address: URL)
+
+    public nonisolated static let network: Load = FeedSource.network
+
+    public struct Progress: Sendable, Equatable {
+        public let done, total: Int
+    }
+
+    /// What was found at an address, before the person adds it.
+    public struct Offer: Sendable {
+        public let title, kind: String
+        public let recent: [String]
+        let address: String
+        let found: FeedSource.Found
+    }
+
+    public struct Listing: Sendable {
+        /// Not yet on this phone.
+        public let count: Int
+        public let known, left: Int
+        let feeds: [FeedSource.Listed]
+    }
+
+    public private(set) var feeds = [Feed]()
+    /// Set while the sources are asked.
+    public private(set) var progress: Progress?
+    /// What the last round brought.
+    public private(set) var result: String?
+    public private(set) var problem: String?
+    public private(set) var damaged = 0
+    /// Whether opening Spark asks the sources when an hour has passed.
+    public var isAutomatic: Bool {
+        didSet {
+            let mark = folder.appending(path: "manual")
+            if isAutomatic { try? FileManager.default.removeItem(at: mark) } else {
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                FileManager.default.createFile(atPath: mark.path, contents: nil)
+            }
+        }
+    }
+
+    @ObservationIgnored weak var session: MobileSession?
+    @ObservationIgnored private let library: LocalLibrary
+    @ObservationIgnored private let source: FeedSource
+    @ObservationIgnored private let folder: URL
+    @ObservationIgnored private var loaded = false
+    @ObservationIgnored private var round: Task<Void, Never>?
+
+    /// The most articles that a new subscription brings at once.
+    public nonisolated static let firstLimit = 20
+    /// The most articles that one source brings at a time.
+    nonisolated static let most = 20
+    nonisolated static let hour = 3600.0
+
+    init(library: LocalLibrary, load: @escaping Load) {
+        (self.library, source, folder) = (library, FeedSource(load: load), library.root.appending(path: "Feeds"))
+        isAutomatic = !FileManager.default.fileExists(atPath: library.root.appending(path: "Feeds/manual").path)
+    }
+
+    public var failed: [Feed] { feeds.filter { $0.failure != nil } }
+    public var lastChecked: Date? { feeds.compactMap(\.checked).max() }
+    public var groups: [String] { Set(feeds.map(\.group)).filter { !$0.isEmpty }.sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
+
+    // MARK: Files
+
+    private func file(_ id: UUID) -> URL { folder.appending(path: id.uuidString + ".json") }
+
+    /// False while the phone is locked. Nothing is changed then, so no subscription can be taken for missing.
+    @discardableResult public func open() -> Bool {
+        guard !loaded else { return true }
+        let files: [URL]
+        do { files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) } catch CocoaError.fileReadNoSuchFile {
+            loaded = true
+            return true
+        } catch {
+            problem = "订阅暂时读不出来，内容仍在这台设备上。解锁后再试。"
+            return false
+        }
+        var found = [Feed](), broken = 0
+        for file in files where file.pathExtension == "json" {
+            guard let data = try? Data(contentsOf: file) else {
+                problem = "订阅暂时读不出来，内容仍在这台设备上。解锁后再试。"
+                return false
+            }
+            if let feed = try? JSONDecoder().decode(Feed.self, from: data), file.lastPathComponent == feed.id.uuidString + ".json" { found.append(feed) } else { broken += 1 }
+        }
+        (feeds, damaged, loaded, problem) = (found.sorted(by: Self.goesBefore), broken, true, nil)
+        return true
+    }
+
+    private static func goesBefore(_ first: Feed, _ second: Feed) -> Bool {
+        let order = first.title.localizedStandardCompare(second.title)
+        return order == .orderedSame ? first.id.uuidString < second.id.uuidString : order == .orderedAscending
+    }
+
+    @discardableResult private func save(_ feed: Feed) -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try JSONEncoder().encode(feed).write(to: file(feed.id), options: LocalLibrary.options)
+        } catch {
+            problem = "订阅没有存下，请检查剩余空间。"
+            return false
+        }
+        if let index = feeds.firstIndex(where: { $0.id == feed.id }) { feeds[index] = feed } else { feeds.append(feed) }
+        feeds.sort(by: Self.goesBefore)
+        return true
+    }
+
+    // MARK: Adding and changing
+
+    /// Asks the address what it offers. Nothing is kept yet.
+    public func look(_ text: String) async throws -> Offer {
+        guard open() else { throw FeedSource.Failure(problem ?? "") }
+        guard let url = FeedSource.address(text) else { throw FeedSource.Failure("请输入一个完整的网址。") }
+        do {
+            let found = try await source.find(url)
+            let title = found.title.isEmpty ? url.host() ?? "" : found.title
+            if let known = feeds.first(where: { Self.isSame($0, url.absoluteString) || Self.isSame($0, found.address.absoluteString) }) {
+                throw FeedSource.Failure("已经订阅了「\(known.title)」。")
+            }
+            return Offer(title: String(title.prefix(200)), kind: found.kind, recent: found.items.prefix(5).map(\.title), address: url.absoluteString, found: found)
+        } catch { throw FeedSource.Failure(Self.message(error)) }
+    }
+
+    private static func isSame(_ feed: Feed, _ address: String) -> Bool { feed.address == address || feed.feed == address }
+
+    /// Subscribes to what was found and takes the latest articles.
+    @discardableResult public func add(_ offer: Offer, title: String, kind: String, group: String, start: Int) async -> Bool {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let feed = Feed(title: title.isEmpty ? offer.title : String(title.prefix(200)), kind: Feed.kinds.contains(kind) ? kind : offer.kind,
+                        group: group.trimmingCharacters(in: .whitespacesAndNewlines), address: offer.address, feed: offer.found.address.absoluteString, start: start)
+        guard open(), !feeds.contains(where: { Self.isSame($0, feed.address) || Self.isSame($0, feed.feed!) }), save(feed) else { return false }
+        let new = await take(offer.found, for: feed.id)
+        result = Self.summary(new: new.count, left: 0, failed: [], of: 1)
+        await finish()
+        return true
+    }
+
+    /// Reads a list from another app or from Spark 1.0. Nothing is kept yet. Nil when the file holds no such list.
+    public func listing(_ data: Data) -> Listing? {
+        guard open(), let list = FeedSource.list(data) else { return nil }
+        let new = list.feeds.filter { row in !feeds.contains { Self.isSame($0, row.address) } }
+        return Listing(count: new.count, known: list.feeds.count - new.count, left: list.left, feeds: new)
+    }
+
+    /// Subscribes to a whole list. The sources are asked afterwards, some at a time.
+    public func add(_ listing: Listing, start: Int) {
+        guard open() else { return }
+        for row in listing.feeds where !feeds.contains(where: { Self.isSame($0, row.address) }) {
+            guard save(Feed(title: String(row.title.prefix(200)), kind: row.kind, group: row.group, address: row.address, start: start)) else { return }
+        }
+        Task { await check(Set(feeds.filter { $0.checked == nil }.map(\.id))) }
+    }
+
+    public func change(_ id: UUID, title: String, kind: String, group: String, skipsShorts: Bool) async {
+        guard var feed = feeds.first(where: { $0.id == id }) else { return }
+        let old = feed.title, title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !title.isEmpty { feed.title = String(title.prefix(200)) }
+        if Feed.kinds.contains(kind) { feed.kind = kind }
+        (feed.group, feed.skipsShorts) = (group.trimmingCharacters(in: .whitespacesAndNewlines), skipsShorts)
+        guard save(feed), feed.title != old else { return }
+        do { try await library.rename(feed: id, to: feed.title) } catch { problem = MobileSession.message(error) }
+        await session?.local?.refreshLists()
+    }
+
+    /// The articles stay in the library.
+    public func remove(_ id: UUID) {
+        do { try FileManager.default.removeItem(at: file(id)) } catch CocoaError.fileNoSuchFile {} catch {
+            problem = "没有退订成功，请再试一次。"
+            return
+        }
+        feeds.removeAll { $0.id == id }
+    }
+
+    public func forgetProblem() { problem = nil }
+
+    // MARK: Checking
+
+    /// Asks the sources that were not asked for an hour, when the person wants that.
+    public func checkIfDue(now: Date = .now) async {
+        guard isAutomatic, open() else { return }
+        let due = feeds.filter { feed in feed.attempted.map { now.timeIntervalSince($0) >= Self.hour || $0 > now } ?? true }.map(\.id)
+        if !due.isEmpty { await check(Set(due)) }
+    }
+
+    /// Asks these sources, or all of them. A second wish for all of them waits for the round that is going on.
+    public func check(_ ids: Set<UUID>? = nil) async {
+        while let going = round {
+            await going.value
+            if ids == nil { return }
+        }
+        let new = Task { await run(ids) }
+        round = new
+        await new.value
+    }
+
+    public func stop() { round?.cancel() }
+
+    private func run(_ ids: Set<UUID>?) async {
+        defer { (round, progress) = (nil, nil) }
+        guard open() else { return }
+        problem = nil
+        let asked = feeds.filter { ids?.contains($0.id) ?? true }, source = source
+        guard !asked.isEmpty else { return }
+        progress = Progress(done: 0, total: asked.count)
+        var new = 0, left = 0, done = 0, failed = [String](), isOffline = false
+        await withTaskGroup(of: (UUID, Result<FeedSource.Found, any Error>).self) { group in
+            var rest = asked.makeIterator()
+            func ask() {
+                guard !isOffline, !Task.isCancelled, let feed = rest.next() else { return }
+                group.addTask {
+                    do { return (feed.id, .success(try await source.read(feed))) } catch { return (feed.id, .failure(error)) }
+                }
+            }
+            for _ in 0..<6 { ask() }
+            while let (id, answer) = await group.next() {
+                switch answer {
+                case .success(let found):
+                    let taken = await take(found, for: id)
+                    new += taken.count
+                    left += taken.left
+                case .failure(let error):
+                    if Self.isOffline(error) { isOffline = true } else if !Task.isCancelled, var feed = feeds.first(where: { $0.id == id }) {
+                        (feed.failure, feed.attempted) = (Self.message(error), .now)
+                        save(feed)
+                        failed.append(feed.title)
+                    }
+                }
+                done += 1
+                progress = Progress(done: done, total: asked.count)
+                ask()
+            }
+        }
+        result = (Task.isCancelled ? "已停止。" : isOffline ? "没有网络，连上后再检查。" : "")
+            + (isOffline && new == 0 ? "" : Self.summary(new: new, left: left, failed: failed, of: asked.count))
+        if new > 0 { await finish() }
+    }
+
+    /// Puts what is new into the library and then remembers it. If the app ends in between, the library knows the articles by their names.
+    private func take(_ found: FeedSource.Found, for id: UUID) async -> (count: Int, left: Int) {
+        guard var feed = feeds.first(where: { $0.id == id }) else { return (0, 0) }
+        let isFirst = feed.checked == nil, old = Set(feed.seen)
+        var marks = [String](), new = [FeedItem]()
+        for item in found.items where old.isDisjoint(with: item.stamps) && Set(marks).isDisjoint(with: item.stamps) {
+            // A source that changes its marks or shows more of its past brings nothing new. A day is left for time zones.
+            let isOld = !isFirst && item.published.map { published in feed.since.map { published < $0.addingTimeInterval(-86_400) } ?? false } ?? false
+            if isOld || feed.skipsShorts && item.isShort { marks += item.stamps } else { new.append(item) }
+        }
+        // Items without a date stand where the source put them.
+        if new.allSatisfy({ $0.published != nil }) { new.sort { $0.published! > $1.published! } }
+        let wanted = Array(new.prefix(isFirst ? feed.start : Self.most)), rest = new.dropFirst(wanted.count)
+        var count = 0
+        for (place, item) in wanted.enumerated() {
+            do {
+                // What was there before the subscription is not new today.
+                let at = Date.now.addingTimeInterval(Double(-place))
+                if try await library.take(item, of: feed, at: isFirst ? min(item.published ?? at, at) : at) { count += 1 }
+            } catch {
+                problem = MobileSession.message(error)
+                return (count, 0)
+            }
+            marks += item.stamps
+        }
+        // It may have been changed or removed while the library was written.
+        guard let now = feeds.first(where: { $0.id == id }) else { return (count, 0) }
+        feed = now
+        if isFirst {
+            marks += rest.flatMap(\.stamps)
+            feed.since = wanted.compactMap(\.published).min() ?? found.items.compactMap(\.published).max()
+        }
+        // What the source still shows, and as much again of what it showed before.
+        let shown = Set(found.items.flatMap(\.stamps)), all = marks + feed.seen
+        feed.seen = all.filter(shown.contains) + all.filter { !shown.contains($0) }.prefix(400)
+        (feed.checked, feed.attempted, feed.failure, feed.feed) = (.now, .now, nil, found.address.absoluteString)
+        if count > 0 { feed.arrived = .now }
+        save(feed)
+        return (count, isFirst ? 0 : rest.count)
+    }
+
+    private func finish() async {
+        await session?.local?.refreshLists()
+        if let clipper = session?.local?.clipper { Task { await clipper.run() } }
+    }
+
+    // MARK: Words
+
+    private static func isOffline(_ error: any Error) -> Bool {
+        [.notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff].contains((error as? URLError)?.code)
+    }
+
+    static func summary(new: Int, left: Int, failed: [String], of total: Int) -> String {
+        var parts = [new > 0 ? "收到 \(new) 篇新内容" : failed.count == total ? "" : "没有新内容"]
+        if left > 0 { parts.append("还有 \(left) 篇，再检查一次接着收") }
+        if !failed.isEmpty { parts.append("\(failed.count) 个来源没有打开：" + failed.prefix(3).joined(separator: "、") + (failed.count > 3 ? "等" : "")) }
+        return parts.filter { !$0.isEmpty }.joined(separator: "；") + "。"
+    }
+
+    static func message(_ error: any Error) -> String {
+        switch error {
+        case let failure as FeedSource.Failure: failure.errorDescription ?? ""
+        case let refused as FeedSource.Refused:
+            switch refused.status {
+            case 404, 410: "地址已经失效（\(refused.status)）。"
+            case 401, 403, 429: "网站拒绝了读取（\(refused.status)），过一会儿再试。"
+            default: "网站没有正常回应（\(refused.status)）。"
+            }
+        case let error as URLError where isOffline(error): "没有网络，连上后再试。"
+        case let error as URLError where error.code == .timedOut: "网站没有及时回应。"
+        default: "来源没有打开，请检查网络和地址。"
+        }
+    }
+}

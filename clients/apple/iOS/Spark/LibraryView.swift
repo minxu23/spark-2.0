@@ -132,6 +132,7 @@ struct ShelfListing: View {
     let marks: Bool
     @Binding var selection: ShelfItem.Key?
     @Environment(Place.self) private var place
+    @Environment(MobileSession.self) private var session
     @State private var adding = false
 
     @ViewBuilder var body: some View {
@@ -163,6 +164,7 @@ struct ShelfListing: View {
     private var rows: some View {
         List(selection: $selection) {
             if list.onlyToday { ExpiryNote(); SyncQuestion(connection: connection) }
+            if list.onlyToday, connection.isLocal, let subscriptions = session.subscriptions { FeedStatus(subscriptions: subscriptions).plainRow() }
             if list.onlyToday, connection.hasFilters {
                 header.plainRow()
                 TodaySections(connection: connection, marks: marks, selection: selection)
@@ -225,7 +227,12 @@ struct ShelfListing: View {
             guard $1 != nil, marks else { return }
             for case let scene as UIWindowScene in UIApplication.shared.connectedScenes { scene.keyWindow?.endEditing(true) }
         }
-        .refreshable { if list.onlyToday { await connection.refreshToday() } else { await refresh() } }
+        .refreshable {
+            guard list.onlyToday else { return await refresh() }
+            await connection.refreshToday()
+            // Goes on by itself when the person leaves the page.
+            if connection.isLocal, let subscriptions = session.subscriptions { Task { await subscriptions.check() } }
+        }
     }
 
     /// The rows of the service with the choices made on this phone.
