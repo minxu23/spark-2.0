@@ -65,6 +65,28 @@ struct RemoteSubscription: Decodable, Sendable {
     return first + rest
   }
 
+  /// Sections of one group, in the order the groups first appear. An empty name means no group.
+  static func shelves(_ sections: [Section]) -> [Shelf] {
+    var shelves = [Shelf]()
+    var places = [String: Int]()
+    for section in sections {
+      let name = section.source.group
+      if let place = places[name] {
+        shelves[place].sections.append(section)
+      } else {
+        places[name] = shelves.count
+        shelves.append(Shelf(name: name, sections: [section]))
+      }
+    }
+    return shelves
+  }
+
+  struct Shelf: Identifiable {
+    let name: String
+    var sections: [Section]
+    var id: String { name }
+  }
+
   struct Preview: Decodable, Sendable {
     struct Group: Decodable, Sendable {
       let source: String

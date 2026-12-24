@@ -29,6 +29,7 @@ struct RemoteSubscriptionView: View {
   @State private var starting = false
   @State private var scope: RemoteSubscriptionScope = .all
   @State private var schedule: RemoteScheduleDraft?
+  @State private var shelfChoices: [String: Bool] = [:]
   private let labels = [
     "new": "新增", "backlog": "往期", "unknown": "待确认", "failed": "失败", "ignored": "已忽略",
     "collected": "已收录", "processing": "处理中",
@@ -160,6 +161,7 @@ struct RemoteSubscriptionView: View {
     let allItems = Dictionary(grouping: box.items, by: \.source)
     let sections = box.sections(
       shownSources, visible: visible, filtered: (scope != .all || !state.isEmpty) && sourceID.isEmpty)
+    let shelves = Box.shelves(sections)
 
     return VStack(alignment: .leading, spacing: 10) {
       if scope != .all {
@@ -200,20 +202,14 @@ struct RemoteSubscriptionView: View {
             if !box.sources.isEmpty && visible.isEmpty && hasFilters {
               Text("当前筛选没有条目").font(.callout).foregroundStyle(Theme.muted)
             }
-            ForEach(sections) { section in
-              VStack(alignment: .leading, spacing: 8) {
-                sourceRow(section.source, allItems[section.id] ?? [], box)
-                ForEach(section.ready) { item in row(item, box) }
-                if !section.ready.isEmpty && !section.other.isEmpty {
-                  DisclosureGroup("查看其余 \(section.other.count) 条") {
-                    ForEach(section.other) { item in row(item, box) }
-                  }.font(.callout)
-                } else {
-                  ForEach(section.other) { item in row(item, box) }
-                }
+            if shelves.count < 2 {
+              ForEach(sections) { sectionView($0, allItems, box) }
+            } else {
+              ForEach(shelves) { shelf in
+                let open = shelfIsOpen(shelf.id, total: sections.count, searching: !search.isEmpty)
+                shelfHeader(shelf, open: open, box)
+                if open { ForEach(shelf.sections) { sectionView($0, allItems, box) } }
               }
-              .padding(.bottom, 8)
-              Rectangle().fill(Theme.rule).frame(height: 1)
             }
           }
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -417,6 +413,47 @@ struct RemoteSubscriptionView: View {
       model.clearForm()
       try await model.load(link)
     }
+  }
+
+  @ViewBuilder
+  private func sectionView(_ section: Box.Section, _ allItems: [String: [Box.Item]], _ box: Box) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      sourceRow(section.source, allItems[section.id] ?? [], box)
+      ForEach(section.ready) { item in row(item, box) }
+      if !section.ready.isEmpty && !section.other.isEmpty {
+        DisclosureGroup("查看其余 \(section.other.count) 条") {
+          ForEach(section.other) { item in row(item, box) }
+        }.font(.callout)
+      } else {
+        ForEach(section.other) { item in row(item, box) }
+      }
+    }
+    .padding(.bottom, 8)
+    Rectangle().fill(Theme.rule).frame(height: 1)
+  }
+
+  /// A long list starts folded. A search opens every group so that no match stays hidden.
+  private func shelfIsOpen(_ id: String, total: Int, searching: Bool) -> Bool {
+    searching || (shelfChoices[id] ?? (total <= 20))
+  }
+
+  private func shelfHeader(_ shelf: Box.Shelf, open: Bool, _ box: Box) -> some View {
+    let pending = shelf.sections.flatMap(\.ready).filter { model.choices.actions[$0.id] != .ignore }.count
+    return Button { shelfChoices[shelf.id] = !open } label: {
+      HStack(spacing: 8) {
+        Image(systemName: open ? "chevron.down" : "chevron.right")
+          .font(.caption).foregroundStyle(Theme.muted).accessibilityHidden(true)
+        Text(shelf.name.isEmpty ? "未分组" : shelf.name).font(.headline)
+        Text("\(shelf.sections.count) 个来源 · 待选 \(pending)")
+          .font(.caption).foregroundStyle(Theme.muted)
+        Spacer(minLength: 0)
+      }
+      .padding(.vertical, 4)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(.isHeader)
+    .accessibilityValue(open ? "已展开" : "已收起")
   }
 
   private func sourceRow(_ source: Box.Source, _ items: [Box.Item], _ box: Box) -> some View {
