@@ -199,4 +199,21 @@ private actor DocumentService {
         #expect(held[0].connection == nil)
         #expect(try FileManager.default.contentsOfDirectory(atPath: drafts).isEmpty)
     }
+
+    @Test func changesOfAnArticleInTheTrashBecomeTheirOwn() async throws {
+        let service = DocumentService(), connection = try await phone(service), editor = connection.editor("a")
+        await editor.open()
+        editor.body = "没存"
+        editor.keep()
+        await service.set { $0.articles["a"]!.archived = true }
+        let later = connection.editor("a")
+        await later.open()
+        #expect(later.isOrphan && later.body == "没存")
+        await later.save()
+        #expect(await service.writes == 0)
+        await later.saveCopy()
+        let key = try #require(later.saved)
+        #expect(await service.articles[key.id]?.body == "没存")
+        #expect(connection.drafts.drafts.isEmpty)
+    }
 }

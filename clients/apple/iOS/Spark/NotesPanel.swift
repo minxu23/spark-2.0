@@ -115,8 +115,12 @@ struct NotesPanel: View {
                             Button("第 \(place + 1) 段") { Task { _ = await page.putBack(note, at: place, in: note.section) } }
                         }
                     }
-                } else if let here = page.paragraph {
-                    Button("放到正在读的这一段") { Task { _ = await page.putBack(note, at: here, in: page.section) } }
+                } else {
+                    // Asked when it is tapped, because the panel does not follow the scrolling.
+                    Button("放到正在读的这一段") {
+                        guard let here = page.paragraph else { return }
+                        Task { _ = await page.putBack(note, at: here, in: page.section) }
+                    }
                 }
                 Button("丢弃", role: .destructive) { discarding = note }.foregroundStyle(Color.tone(.warm))
             }
@@ -177,6 +181,7 @@ struct NoteEditor: View {
                     ScrollView { Text(simplified: quote).foregroundStyle(Color.tone(.muted)).frame(maxWidth: .infinity, alignment: .leading) }
                         .frame(maxHeight: 110).fixedSize(horizontal: false, vertical: true)
                 }
+                if highlight?.doubled == true { Text("另一台设备也改过这条。这里是那台设备写的，你写的另存成了一条。").font(.meta).foregroundStyle(Color.tone(.warm)) }
                 TextEditor(text: $text)
                     .focused($writing)
                     .scrollContentBackground(.hidden)
@@ -210,6 +215,8 @@ struct NoteEditor: View {
             if text.count > Highlight.noteLimit { text = String(text.prefix(Highlight.noteLimit)) }
             page.setNote(id, text)
         }
+        // Another device wrote something else meanwhile. Those words stand here now, and what was typed is a note of its own.
+        .onChange(of: highlight?.note) { if let note = $1, note != text { text = note } }
     }
 
     private var highlight: Highlight? { page.record.highlights.first { $0.id == id } }

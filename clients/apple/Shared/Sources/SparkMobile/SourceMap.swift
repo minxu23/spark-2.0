@@ -23,6 +23,21 @@ final class SourceMap {
     private let skipped: Int
     private var known = [Int: [UnicodeScalar]]()
     private var asked = [Int: Place?]()
+    /// Places inside addresses. Nothing there reaches the screen, and asking about every letter of them takes most of the time.
+    private lazy var silent: IndexSet = {
+        let shown = texts.indices.map { Self.string(words($0)) }
+        var result = IndexSet(), index = 0
+        while index + 1 < scalars.count {
+            guard scalars[index] == "]", scalars[index + 1] == "(" else { index += 1; continue }
+            let start = index + 2
+            guard let end = scalars[start...].firstIndex(where: { "()<> \t\n".unicodeScalars.contains($0) }), scalars[end] == ")", end - start >= 8 else { index = start; continue }
+            // One that stands in the text itself, such as inside code, is no address.
+            let address = Self.string(scalars[start..<end])
+            if !shown.contains(where: { $0.contains(address) }) { result.insert(integersIn: start + 1..<end) }
+            index = end
+        }
+        return result
+    }()
 
     /// Nil when the paragraph reads differently by itself, such as inside a block of code.
     init?(paragraph: String, texts expected: [String]) {
@@ -52,7 +67,7 @@ final class SourceMap {
     /// What stands on the screen right after this place of the source.
     private func place(_ position: Int) -> Place? {
         if let known = asked[position] { return known }
-        guard asked.count < Self.limit else { return nil }
+        guard !silent.contains(position), asked.count < Self.limit else { return nil }
         let place = ask(position)
         asked[position] = .some(place)
         return place

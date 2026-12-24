@@ -26,6 +26,8 @@ import Testing
         #expect(try quote("两项安排", in: "先列出两项**安排**。") == "两项**安排**")
         #expect(try quote("安排", in: "先列出两项**安排**。") == "安排")
         #expect(try quote("bc", in: "[a](https://bc.example/bc)bc") == "bc")
+        // What looks like an address inside code is shown as it is.
+        #expect(try quote("example.org", in: "写作 `[甲](example.org/abc)` 即可") == "example.org")
         #expect(try quote("甲乙", in: "[甲](https://a.example)乙") == "[甲](https://a.example)乙")
         #expect(try quote("1 个苹果", in: "1. 1 个苹果") == "1 个苹果")
         #expect(try quote("二", in: "- 一\n- 二", leaf: 1) == "二")

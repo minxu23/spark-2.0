@@ -10,13 +10,14 @@ extension ReaderPage {
         reporting?.cancel()
         reporting = Task { [weak self] in
             guard (try? await Task.sleep(for: .seconds(self?.connection?.sync.pauses.place ?? 4))) != nil else { return }
-            await self?.report()
+            // A place that is on its way arrives, although the text moves on meanwhile.
+            Task { await self?.report() }
         }
     }
 
     /// The service keeps one place for each article, together with the paragraph notes, which go along unchanged.
     func report() async {
-        guard !isReporting else { return }
+        while isReporting { try? await Task.sleep(for: .milliseconds(20)) }
         isReporting = true
         defer { isReporting = false }
         for _ in 0..<2 {
@@ -28,7 +29,7 @@ extension ReaderPage {
                 let new = try await connection.writer.reading(base, section: place.section, paragraph: place.paragraph, marks: base.marks)
                 guard !connection.ended, document?.rev == base.rev else { return }
                 saved = new
-                connection.store.change(item.key, shows: false) { $0.seen = new.version }
+                connection.store.change(item.key, shows: false) { ($0.seen, $0.own) = (new.version, new.version) }
                 return
             } catch ReadingProblem.refused(409, _), ReadingProblem.lost {
                 // Another device moved, or this one did and nobody told it. Reading again decides which place counts.
@@ -206,6 +207,8 @@ extension ReaderPage {
         case mark(UUID, name: String, WritingClient.Patch.Mark)
         case note(UUID, name: String, String)
         case remove(String)
+
+        var isRemoval: Bool { if case .remove = self { true } else { false } }
     }
 
     /// Every highlight that the service does not have as it is here.

@@ -14,6 +14,8 @@ import SparkCore
     public private(set) var problem: String?
     /// Another device saved this since it was opened here.
     public private(set) var conflict: DocumentContent?
+    /// The article is in the trash or gone, so its unsaved changes can only become an article of their own.
+    public private(set) var isOrphan = false
     /// The request went out, but no answer came.
     public private(set) var uncertain = false
     /// Saved. Holds the article to show, which is a new one after `saveCopy`.
@@ -47,16 +49,28 @@ import SparkCore
         do {
             let now = try await connection.client.content(id)
             guard !connection.ended else { return }
-            guard now.owner == connection.info.member, !now.archived, connection.canWrite else { return problem = "这篇现在不能在这里修改。" }
+            guard now.owner == connection.info.member, !now.archived, connection.canWrite else {
+                if now.owner == connection.info.member, rescue(now, connection) { return }
+                return problem = "这篇现在不能在这里修改。"
+            }
             let draft = connection.drafts.draft(id)
             fill(draft?.text ?? .init(title: now.title, body: now.body ?? ""))
             (base, sent) = (draft?.base ?? now.rev, draft?.sent)
             compare(with: now)
             ready = true
         } catch {
+            if case .refused(404, _) = error as? ReadingProblem, rescue(nil, connection) { return }
             problem = MobileSession.message(error)
             await connection.session?.check(error, from: connection)
         }
+    }
+
+    /// Shows the unsaved changes of an article that cannot be changed any more.
+    private func rescue(_ now: DocumentContent?, _ connection: Connection) -> Bool {
+        guard let draft = connection.drafts.draft(id) else { return false }
+        fill(draft.text)
+        (content, base, sent, isOrphan, ready) = (now, draft.base, nil, true, true)
+        return true
     }
 
     private func fill(_ text: Draft.Text) {
@@ -119,7 +133,7 @@ import SparkCore
 
     /// The person has seen what this does to the sharing.
     public func save() async {
-        guard let connection, connection.canWrite, ready, !saving, conflict == nil else { return }
+        guard let connection, connection.canWrite, ready, !saving, !isOrphan, conflict == nil else { return }
         problem = fault
         guard problem == nil else { return }
         saving = true
@@ -147,7 +161,7 @@ import SparkCore
 
     /// Leaves the article and its sharing alone, and stores these words as a private article of their own.
     public func saveCopy() async {
-        guard let connection, connection.canWrite, ready, !saving, let content else { return }
+        guard let connection, connection.canWrite, ready, !saving else { return }
         problem = fault
         guard problem == nil else { return }
         saving = true
@@ -157,10 +171,10 @@ import SparkCore
         // The same words again are the same article, also after a lost reply.
         let new = copy.flatMap { $0.text == text ? $0.id : nil } ?? UUID().uuidString.lowercased()
         copy = (new, text)
-        let item = connection.listed(ShelfItem(kind: .doc, id: id, title: content.title, rev: content.rev, updated: 0))
+        let item = connection.listed(ShelfItem(kind: .doc, id: id, title: title, rev: 0, updated: 0))
         do {
             var files = [WritingClient.Attachment]()
-            for file in content.attachments ?? [] {
+            for file in content?.attachments ?? [] {
                 guard let data = Data(base64Encoded: file.data), SparkTransport.fingerprint(data) == file.sha256 else {
                     return problem = "附件「\(file.name)」已损坏，没有另存。"
                 }

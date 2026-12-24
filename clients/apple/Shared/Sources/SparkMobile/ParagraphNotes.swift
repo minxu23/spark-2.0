@@ -130,7 +130,7 @@ extension ReaderPage {
                 let new = try await connection.writer.reading(base, section: base.section, paragraph: base.paragraph, marks: marks, settled: settled)
                 guard !connection.ended, document?.rev == rev else { return false }
                 (document, saved) = (new, nil)
-                connection.store.change(item.key, shows: false) { $0.seen = max($0.seen, new.version) }
+                connection.store.change(item.key, shows: false) { ($0.seen, $0.own) = (max($0.seen, new.version), new.version) }
                 return true
             } catch ReadingProblem.refused(409, _), ReadingProblem.lost {
                 await read()

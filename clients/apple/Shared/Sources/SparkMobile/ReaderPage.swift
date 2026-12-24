@@ -47,6 +47,8 @@ import SparkCore
     /// Why a paragraph note was not saved.
     public internal(set) var markProblem: String?
     public internal(set) var savingMark = false
+    /// Why the last reading did not work.
+    @ObservationIgnored var failure: ReadingProblem?
     /// When this text was kept, while the service cannot be reached.
     public private(set) var offlineSince: Date?
     /// Whether a screen shows this page.
@@ -226,7 +228,7 @@ import SparkCore
     func read() async {
         guard let connection, !connection.ended, !loading else { return }
         loading = true
-        problem = nil
+        (problem, failure) = (nil, nil)
         defer { loading = false }
         do {
             let new: ReaderDocument
@@ -287,6 +289,7 @@ import SparkCore
             followWanted()
         } catch {
             guard !(error is CancellationError), !Task.isCancelled else { return }
+            failure = error as? ReadingProblem ?? .unreadable
             await failed(error, connection)
         }
     }
@@ -295,7 +298,10 @@ import SparkCore
     private func otherDeviceMovedLater(_ new: ReaderDocument, _ record: ReadingRecord, _ connection: Connection) async -> Bool {
         guard new.version > max(record.seen, (saved ?? document)?.version ?? 0) else { return false }
         // The place that this phone reported itself, although the reply was lost.
-        if record.reported == SentPlace(section: new.section, paragraph: new.paragraph) { return false }
+        if record.reported == SentPlace(section: new.section, paragraph: new.paragraph) {
+            connection.store.change(item.key, shows: false) { $0.own = new.version }
+            return false
+        }
         guard let moved = record.moved, connection.hasRecent, let recent = try? await connection.client.recent(.reading, limit: 20),
               let activity = recent.first(where: { $0.target == .resource(kind: item.kind, id: item.id) }) else { return true }
         return Double(activity.confirmedAt) > moved.timeIntervalSince1970

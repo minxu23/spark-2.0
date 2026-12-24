@@ -52,6 +52,8 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     var removed: [String: [String]]?
     /// The number of the service's personal state when it was last read.
     var version: Int?
+    /// The number of the reading state that this phone wrote last.
+    var own: Int?
     /// The place this phone reported last.
     var reported: SentPlace?
     /// The places of the drafts and the pages of the files that the service has from this phone.
