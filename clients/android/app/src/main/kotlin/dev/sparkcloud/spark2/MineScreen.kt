@@ -58,6 +58,7 @@ private fun LibraryPanel(connection: Connection, place: Place) {
     Panel {
         Text("本机资料库", fontWeight = FontWeight.SemiBold)
         size?.let { Fact("资料", "${it.count} 篇，占用 ${bytesText(it.bytes)}") }
+        if ((size?.damaged ?: 0) > 0) Text("有 ${size?.damaged} 篇暂时读不出来，内容仍在这台手机上。")
         Meta("只存在这台手机上，不会备份。卸载 Spark 会一起删除。")
         PlainButton("废纸篓") { place.over = Place.Over.Trash }
     }

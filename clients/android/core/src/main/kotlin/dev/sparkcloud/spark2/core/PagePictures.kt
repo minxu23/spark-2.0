@@ -1,6 +1,7 @@
 package dev.sparkcloud.spark2.core
 
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.async
@@ -37,6 +38,40 @@ fun interface WebLoader {
                 }).build()
         }
 
+        /** One file that belongs to a web page, as its server gave it. */
+        class Part(val status: Int, val type: String, val charset: String?, val headers: Map<String, String>, val data: ByteArray)
+
+        private val steps by lazy { client.newBuilder().followRedirects(false).followSslRedirects(false).build() }
+
+        /** Loads a script or a style for a page and follows it only within the site of the page. Waits, so call it from a thread of its own. */
+        fun part(page: String, address: String, headers: Map<String, String>): Part {
+            var next = address
+            repeat(5) {
+                if (!WebAddress.isOwnPart(page, next)) throw IOException("refused address")
+                val request = Request.Builder().url(next)
+                for ((name, value) in headers) if (name.lowercase() !in listOf("accept-encoding", "x-requested-with", "cookie", "host")) request.header(name, value)
+                steps.newCall(request.build()).execute().use { response ->
+                    val target = response.header("Location")?.takeIf { response.isRedirect }?.let(response.request.url::resolve)
+                    if (target == null) {
+                        val kind = response.body.contentType()
+                        return Part(response.code, kind?.let { "${it.type}/${it.subtype}" } ?: "text/plain", kind?.charset()?.name(),
+                                    response.headers.toMultimap().filterKeys { it !in listOf("content-encoding", "content-length", "content-type", "set-cookie", "transfer-encoding") }
+                                        .mapValues { it.value.joinToString(", ") }, contents(response))
+                    }
+                    next = target.toString()
+                }
+            }
+            throw IOException("too many steps")
+        }
+
+        /** Counted while it comes, because a packed answer can be a thousand times as large as it seems. */
+        private fun contents(response: Response): ByteArray {
+            val data = Buffer()
+            val source = response.body.source()
+            while (source.read(data, 65_536) >= 0) if (data.size > LIMIT) throw TooLarge()
+            return data.readByteArray()
+        }
+
         val network = WebLoader { address ->
             val url = WebAddress.encrypted(address) ?: throw IOException("refused address")
             val call = client.newCall(Request.Builder().url(url).header("User-Agent", "Spark/1.0").build())
@@ -48,11 +83,7 @@ fun interface WebLoader {
                     override fun onResponse(call: Call, response: Response) = done.resumeWith(runCatching {
                         response.use {
                             if (it.code != 200) throw IOException("status ${it.code}")
-                            // Counted while it comes, because a packed answer can be a thousand times as large as it seems.
-                            val data = Buffer()
-                            val source = it.body.source()
-                            while (source.read(data, 65_536) >= 0) if (data.size > LIMIT) throw TooLarge()
-                            data.readByteArray()
+                            contents(it)
                         }
                     })
                 })
@@ -140,7 +171,7 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
     }
 
     private suspend fun load(addresses: List<String>): Map<String, ByteArray> {
-        val found = mutableMapOf<String, ByteArray>()
+        val found = ConcurrentHashMap<String, ByteArray>()
         var loaded = 0L
         withTimeoutOrNull(PATIENCE) {
             var rest = addresses
@@ -171,8 +202,11 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
         const val MOST_LOADED = 40L * 1024 * 1024
         private val PATIENCE = 45.seconds
 
-        private val PICTURE = Regex("""!\[([^\]]*)\]\((?:<(https?:[^>]+)>|(https?:[^)\s]+))(?:\s+"[^"]*")?\)""")
-        private val LINK_END = Regex("""\]\((?:<[^>]*>|[^)\s]*)\)""")
+        /** What follows the words of a picture. Its parts are bounded, because a page may open thousands that it never closes. */
+        private val TARGET = Regex("""\]\((?:<(https?:[^>]{1,4000})>|(https?:[^)\s]{1,4000}))(?:\s{1,20}"[^"]{0,1000}")?\)""")
+        /** No article shows so many. */
+        private const val MOST_REFERENCES = 2000
+        private val LINK_END = Regex("""\]\((?:<[^>]{0,4000}>|[^)\s]{0,4000})\)""")
         private val NUMBER = Regex("""^[\s>]*\d+[.)]\s""")
 
         private fun isBlank(line: CharSequence) = line.all { it in " >\t" }
@@ -196,16 +230,21 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
             val lines = mutableListOf<String>()
             var isAfter = false
             var start = 0
+            var index = 0
             for (line in text.split("\n")) {
                 val end = start + line.length
-                val here = references.filter { it.range.first in start until end }
-                val rest = StringBuilder(line)
-                here.reversed().forEach { rest.delete(it.range.first - start, it.range.last + 1 - start) }
+                val first = index
+                while (index < references.size && references[index].range.first < end) index += 1
+                val here = references.subList(first, index)
+                val rest = StringBuilder()
+                var at = start
+                here.forEach { rest.append(text, at, it.range.first); at = it.range.last + 1 }
+                rest.append(text, at, end)
                 val isOnly = here.isNotEmpty() && rest.toString().replace(NUMBER, "").all { it in " \t>-*+#_" }
                 val last = lines.lastOrNull()
                 if ((isAfter || isOnly) && last != null && !isBlank(last) && !isBlank(line)) lines += here.firstOrNull()?.quote.orEmpty()
-                if (isOnly) here.forEachIndexed { index, reference ->
-                    if (index > 0) lines += reference.quote
+                if (isOnly) here.forEachIndexed { number, reference ->
+                    if (number > 0) lines += reference.quote
                     lines += reference.quote + text.substring(reference.range)
                 } else lines += line
                 isAfter = isOnly
@@ -224,17 +263,35 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
                 start += line.length + 1
                 if (line.dropWhile { it == ' ' || it == '>' }.startsWith("```")) { isCode = !isCode; continue }
                 if (isCode || "![" !in line) continue
-                for (match in PICTURE.findAll(line)) {
-                    var from = match.range.first
+                val quote = line.takeWhile { it == ' ' || it == '>' }
+                val firstWord = line.indices.firstOrNull { it >= quote.length && !line[it].isWhitespace() } ?: line.length
+                val lastWord = line.indexOfLast { !it.isWhitespace() }
+                var place = 0
+                var close = -1
+                var target: MatchResult? = null
+                var ticks = 0
+                var counted = 0
+                while (found.size < MOST_REFERENCES) {
+                    var from = line.indexOf("![", place)
+                    if (from < 0) break
+                    if (close < from + 2) {
+                        close = line.indexOf(']', from + 2)
+                        if (close < 0) break
+                        target = TARGET.matchAt(line, close)
+                    }
+                    place = from + 2
+                    val match = target ?: continue
+                    val alt = line.substring(from + 2, close)
                     var to = match.range.last + 1
-                    if (line.substring(0, from).count { it == '`' } % 2 != 0) continue
+                    place = to
+                    while (counted < from) if (line[counted++] == '`') ticks += 1
+                    if (ticks % 2 != 0) continue
                     if (from > 0 && line[from - 1] == '[') LINK_END.matchAt(line, to)?.let {
                         from -= 1
                         to = it.range.last + 1
+                        place = to
                     }
-                    val quote = line.takeWhile { it == ' ' || it == '>' }
-                    val isAlone = line.substring(minOf(quote.length, from), from).isBlank() && line.substring(to).isBlank()
-                    found += Reference(begin + from until begin + to, match.groupValues[1], match.groupValues[2].ifEmpty { match.groupValues[3] }, isAlone,
+                    found += Reference(begin + from until begin + to, alt, match.groupValues[1].ifEmpty { match.groupValues[2] }, firstWord >= from && lastWord < to,
                                        if ('>' in quote) quote else "")
                 }
             }

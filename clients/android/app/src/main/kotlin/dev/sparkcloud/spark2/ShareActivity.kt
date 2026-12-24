@@ -1,5 +1,6 @@
 package dev.sparkcloud.spark2
 
+import android.content.res.Configuration
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -17,7 +18,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,12 +58,13 @@ class ShareActivity : ComponentActivity() {
             SparkTheme {
                 var shared by remember { mutableStateOf<Incoming?>(null) }
                 LaunchedEffect(Unit) { shared = Incoming.from(intent, this@ShareActivity) }
-                Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClick = ::finish).statusBarsPadding(), Alignment.BottomCenter) {
+                Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClick = ::finish).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)), Alignment.BottomCenter) {
                     Column(Modifier.widthIn(max = 562.dp).fillMaxWidth().clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).background(Spark.colors.paper)
                                .clickable(remember { MutableInteractionSource() }, null) {}.imePadding().navigationBarsPadding()
                                .verticalScroll(rememberScrollState()).padding(21.dp), Arrangement.spacedBy(14.dp)) {
                         val now = shared
                         if (now == null) Working("正在读取…") else CollectForm(library, now, close = ::finish) {
+                            (application as SparkApp).session.stored()
                             Toast.makeText(this@ShareActivity, if (now.address != null && now.text.isEmpty()) "已存进本机资料库，正在取正文" else "已存进本机资料库", Toast.LENGTH_SHORT).show()
                             finish()
                         }
@@ -66,16 +73,21 @@ class ShareActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        enableEdgeToEdge()
+    }
 }
 
 /** What will be stored, before it is. */
 @Composable
 fun CollectForm(library: Connection, incoming: Incoming, close: () -> Unit, done: (String) -> Unit) {
     // The same item twice is stored once, also when the first answer is not seen.
-    val id = remember(incoming) { java.util.UUID.randomUUID().toString() }
-    var title by remember(incoming) { mutableStateOf(incoming.title) }
-    var remark by remember(incoming) { mutableStateOf(incoming.remark) }
-    var later by remember(incoming) { mutableStateOf(false) }
+    val id = rememberSaveable { java.util.UUID.randomUUID().toString() }
+    var title by rememberSaveable { mutableStateOf(incoming.title) }
+    var remark by rememberSaveable { mutableStateOf(incoming.remark) }
+    var later by rememberSaveable { mutableStateOf(false) }
     var problem by remember(incoming) { mutableStateOf<String?>(null) }
     var saving by remember(incoming) { mutableStateOf(false) }
     var known by remember(incoming) { mutableStateOf<ShelfItem?>(null) }

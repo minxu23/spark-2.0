@@ -9,15 +9,19 @@ import android.text.Spanned
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.sparkcloud.spark2.core.Clip
@@ -193,5 +197,33 @@ let x = 1
         // The same words as title and as text are still a note.
         val twice = Incoming.from(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_SUBJECT, "明天买牛奶").putExtra(Intent.EXTRA_TEXT, "明天买牛奶"), app)
         assertEquals("明天买牛奶", twice.text)
+    }
+
+    @Test fun aFingerOnASheetDoesNotReachThePageBelow() {
+        start()
+        collect("一篇", "正文")
+        waitFor("一篇")
+        screen.onNodeWithText("一篇").performClick()
+        wait { texts().any { it.text.toString() == "正文" } }
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        waitFor("编辑")
+        screen.onNodeWithText("编辑").performClick()
+        waitFor("保存")
+        screen.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(width - 40f, 50f)) }
+        screen.waitForIdle()
+        screen.onAllNodesWithText("移到废纸篓").assertCountEquals(0)
+        shot("20-editor")
+    }
+
+    @Test fun anArticleComesBackAfterTheWindowWasMadeAgain() {
+        start()
+        collect("一篇", "正文")
+        waitFor("一篇")
+        screen.onNodeWithText("一篇").performClick()
+        wait { texts().any { it.text.toString() == "正文" } }
+        val text = texts().first { it.text.toString() == "正文" }
+        assertTrue(text.createAccessibilityNodeInfo().actionList.any { it.label == "给整段划线" })
+        screen.activityRule.scenario.recreate()
+        wait { texts().any { it.text.toString() == "正文" } }
     }
 }

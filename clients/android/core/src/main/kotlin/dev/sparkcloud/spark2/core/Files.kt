@@ -8,7 +8,7 @@ import java.nio.file.StandardCopyOption
 
 /** The file is there in its old or in its new form, and never in between. */
 @Throws(IOException::class)
-internal fun File.replace(data: ByteArray) {
+fun File.replace(data: ByteArray) {
     val next = File(parentFile, ".$name.new")
     try {
         FileOutputStream(next).use {

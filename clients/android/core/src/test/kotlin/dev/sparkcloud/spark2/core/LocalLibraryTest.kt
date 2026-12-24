@@ -378,4 +378,67 @@ class LocalLibraryTest {
         assertEquals(2, page.place(ReadingSection.BODY))
     }
 
+    @Test(timeout = 20_000) fun aHostilePageTakesNoLongerThanAnother() {
+        val open = "![".repeat(300_000)
+        assertEquals(0, PagePictures.references(open).size)
+        assertEquals(0, PagePictures.references("$open](x").size)
+        val many = "![a](https://a.example/1.png)\n".repeat(40_000)
+        assertEquals(2000, PagePictures.references(many).size)
+        PagePictures.apart(many)
+        assertEquals("甲 乙", ArticleText.plain("甲 乙"))
+        ArticleText.inline("*a ".repeat(3000) + "a* ".repeat(3000))
+        val wide = "|a".repeat(3000) + "|\n" + "|---".repeat(3000) + "|\n|b|"
+        assertTrue(ArticleBlock.parse(wide).single().kind is ArticleBlock.Kind.Table)
+        val note = ArticleBlock.parse("[^1]: x\n" + "y\n".repeat(200_000)).single().kind as ArticleBlock.Kind.Footnote
+        assertEquals(1 + 200_000 * 2, note.text.length)
+    }
+
+    @Test fun aPageThatEndsTheAppIsLeftAlone() = runTest {
+        val library = library()
+        val id = library.collect(Clip("甲", "https://a.example/1"))
+        repeat(3) { assertTrue(library().begin(id)) }
+        read = { PageReader.Page("页", "正文") }
+        val connection = connection()
+        until("left alone") { connection.clipper!!.states.value[id]?.step == Clipper.State.Step.FAILED }
+        connection.clipper!!.retry(id)
+        until("read") { connection.clipper!!.states.value[id]?.step == Clipper.State.Step.READY }
+        assertEquals(0, library().entry(id)!!.page?.begun ?: 0)
+    }
+
+    @Test fun aLongParagraphComesInPartsAndKeepsItsPlace() = runTest {
+        val connection = connection()
+        val line = "这是小说里的一行😀。"
+        val id = connection.collect(Clip("小说", text = List(2000) { "$it$line" }.joinToString("\n")))
+        val page = connection.page(key(id))!!
+        page.open()
+        val lines = page.state.value.lines
+        assertTrue(lines.size > 10)
+        val whole = (page.state.value.current.single().kind as ArticleBlock.Kind.Paragraph).text
+        assertEquals(whole.codePointCount(0, whole.length), lines.last().part!!.end)
+        val part = lines[5].part!!
+        val mark = page.highlight(listOf(0), part.start + 1, part.start + 4)!!
+        assertEquals(part.text.text.points().text(1, 4), page.state.value.spots.getValue(mark).quote)
+        assertEquals(1, page.state.value.marks(listOf(0), part).single().spot.start)
+        assertEquals(0, page.state.value.marks(listOf(0), lines[6].part!!).size)
+        page.keepPlace(ReadingSection.BODY, 7)
+        connection.store.flush()
+        val again = connection().page(key(id))!!
+        again.open()
+        assertEquals(7, again.place(ReadingSection.BODY))
+        again.go(ReadingSection.BODY, 0, part.start + 1)
+        assertEquals(5, again.state.value.jump!!.row)
+    }
+
+    @Test fun aDraftThatCannotBeReadIsNotThrownAway() = runTest {
+        val connection = connection()
+        val id = connection.collect(Clip("甲", text = "一"))
+        val drafts = File(root, "Drafts").also { it.mkdirs() }
+        File(drafts, "$id.json").writeText("{\"newer\":1}")
+        val editor = connection.editor(id)!!
+        editor.open()
+        assertTrue(editor.state.value.ready)
+        assertTrue(editor.keep())
+        assertEquals("{\"newer\":1}", File(drafts, "$id.json.kept").readText())
+    }
+
 }

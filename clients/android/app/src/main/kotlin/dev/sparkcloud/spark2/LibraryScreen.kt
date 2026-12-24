@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -41,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,10 +81,11 @@ fun TodayScreen(connection: Connection, place: Place, covered: Boolean) {
     val scope = rememberCoroutineScope()
     val brief by connection.brief.state.collectAsStateWithLifecycle()
     var resumed by remember(connection) { mutableStateOf<ShelfItem?>(null) }
-    LaunchedEffect(connection) {
-        resumed = connection.resumed()
-        if (connection.hasBrief) connection.brief.load()
-    }
+    val stamp by connection.store.stamp.collectAsStateWithLifecycle()
+    val shown by list.state.collectAsStateWithLifecycle()
+    // It may have been read to its end or moved to the trash.
+    LaunchedEffect(connection, stamp, shown.items) { resumed = connection.resumed() }
+    LaunchedEffect(connection) { if (connection.hasBrief) connection.brief.load() }
     LaunchedEffect(list) { if (!list.state.value.loaded) list.reload() }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { list.refreshAfterMidnight() } }
     Column(Modifier.fillMaxSize().statusBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -249,6 +252,13 @@ private fun Rows(connection: Connection, list: ShelfList, place: Place, rows: La
     val state by list.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var pulled by remember { mutableStateOf(false) }
+    // The list would hold on to the row that was the first one, and hide what is new above it.
+    val top = remember(rows) { arrayOfNulls<Any>(1) }
+    val first = state.items.firstOrNull()?.key
+    if (top[0] != first) {
+        if (top[0] != null && Snapshot.withoutReadObservation { rows.firstVisibleItemIndex == 0 && rows.firstVisibleItemScrollOffset == 0 }) rows.requestScrollToItem(0)
+        top[0] = first
+    }
     PullToRefreshBox(pulled, {
         pulled = true
         scope.launch { try { reload() } finally { pulled = false } }
@@ -263,7 +273,7 @@ private fun Rows(connection: Connection, list: ShelfList, place: Place, rows: La
             if (state.loaded && state.items.isEmpty() && !state.loading) item("empty") { Inset { empty() } }
             items(state.items, { "${it.kind} ${it.id}" }) { ItemRow(connection, it, today) { show(it) } }
             if (state.hasMore && state.problem == null) item("more ${state.items.size}") {
-                LaunchedEffect(Unit) { scope.launch { list.loadMore() } }
+                LaunchedEffect(state.loading) { if (!state.loading) scope.launch { list.loadMore() } }
                 Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }
             }
         }
@@ -284,7 +294,7 @@ private fun SearchField(place: Place, notes: Boolean) {
     }
     val hint = if (notes) "搜索标题、正文和笔记" else "搜索标题和正文"
     Field(place.search, { place.search = it }, hint, Modifier.focusRequester(focus), hint,
-          keyboard = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
+          keyboard = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search), actions = KeyboardActions(onSearch = { keyboard?.hide() }),
           trailing = if (place.search.isEmpty()) null else ({ PlainButton("清除") { place.search = "" } }))
 }
 

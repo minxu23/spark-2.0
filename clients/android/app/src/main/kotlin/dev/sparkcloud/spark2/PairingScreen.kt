@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Switch
@@ -123,9 +124,9 @@ fun Toggle(title: String, detail: String, on: Boolean, change: (Boolean) -> Unit
 
 @Composable
 fun Field(text: String, change: (String) -> Unit, name: String, modifier: Modifier = Modifier, hint: String? = null,
-          style: TextStyle = Spark.body, keyboard: KeyboardOptions = KeyboardOptions.Default, lines: Int = 1, trailing: (@Composable () -> Unit)? = null) =
+          style: TextStyle = Spark.body, keyboard: KeyboardOptions = KeyboardOptions.Default, lines: Int = 1, locked: Boolean = false, actions: KeyboardActions = KeyboardActions.Default, trailing: (@Composable () -> Unit)? = null) =
     TextField(text, change, modifier.fillMaxWidth().semantics { contentDescription = name }, singleLine = lines == 1, maxLines = lines, textStyle = style,
-              placeholder = hint?.let { { Text(it, color = Spark.colors.muted) } }, trailingIcon = trailing, keyboardOptions = keyboard,
+              placeholder = hint?.let { { Text(it, color = Spark.colors.muted) } }, trailingIcon = trailing, keyboardOptions = keyboard, keyboardActions = actions, readOnly = locked,
               shape = RoundedCornerShape(14.dp),
               colors = TextFieldDefaults.colors(
                   focusedContainerColor = Spark.colors.soft, unfocusedContainerColor = Spark.colors.soft,

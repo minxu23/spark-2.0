@@ -130,18 +130,17 @@ data class ArticleText(val text: String, val spans: List<Span>) {
             val formulas = mutableListOf<Formula>()
             val text = StringBuilder()
             val spans = mutableListOf<Span>()
-            fun children(node: Node, visit: (Node) -> Unit) = generateSequence(node.firstChild) { it.next }.forEach(visit)
-            fun visit(node: Node) {
-                val start = text.length
+            fun enter(node: Node) {
                 when (node) {
                     is Text -> text.append(node.literal)
                     is Code -> text.append(node.literal)
                     is HtmlInline -> text.append(node.literal)
                     is SoftLineBreak, is HardLineBreak -> text.append('\n')
-                    is Paragraph -> if (start > 0) text.append("\n\n")
+                    is Paragraph -> if (text.isNotEmpty()) text.append("\n\n")
                     else -> Unit
                 }
-                children(node, ::visit)
+            }
+            fun leave(node: Node, start: Int) {
                 val style = when (node) {
                     is StrongEmphasis -> Style.BOLD
                     is Emphasis -> Style.ITALIC
@@ -153,7 +152,21 @@ data class ArticleText(val text: String, val spans: List<Span>) {
                 val address = (node as? Link)?.destination?.let(ArticleBlock::webAddress)
                 if (text.length > start && (style != Style.LINK || address != null)) spans += Span(style, start, text.length, address)
             }
-            visit(parser.parse(prepared(clean, formulas)))
+            // Without calling itself, because signs can lie inside each other thousands of times.
+            // The parser itself looks for addresses by calling itself, and such a text is no writing.
+            val root = try { parser.parse(prepared(clean, formulas)) } catch (_: StackOverflowError) { return ArticleText(clean, emptyList()) }
+            val starts = ArrayList<Int>()
+            var node: Node? = root
+            while (node != null) {
+                starts += text.length
+                enter(node)
+                var next = node.firstChild
+                while (next == null && node != null) {
+                    leave(node, starts.removeAt(starts.lastIndex))
+                    if (node === root) node = null else { next = node.next; node = node.parent }
+                }
+                node = next
+            }
             return withoutSigns(text, spans, formulas)
         }
 

@@ -281,4 +281,20 @@ class MobileSessionTest {
             assertFalse(FakeService.CODE in text || store.device!!.token in text)
         }
     }
+
+    @Test fun givingUpAlsoForgetsTheEarlierDevice() = runTest {
+        val service = FakeService()
+        val route = PairingLink.parse(FakeService.link()).route
+        service.known += listOf("old", "new")
+        val store = MemoryStore(SavedDevice(ServiceMode.TEAM, route, "new", SavedDevice(ServiceMode.TEAM, route, "old")))
+        service.down = true
+        val session = makeSession(service, store)
+        session.restore()
+        testScheduler.runCurrent()
+        service.down = false
+        session.disconnect().join()
+        assertEquals(setOf("old", "new"), service.revoked)
+        assertNull(store.device)
+    }
+
 }

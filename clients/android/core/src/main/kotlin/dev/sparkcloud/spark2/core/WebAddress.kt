@@ -96,6 +96,9 @@ object WebAddress {
         found
     }
 
+    /** Fails when the name is unknown or leads into the network at home. Waits for the answer. */
+    fun check(address: String) { dns.lookup(address.toHttpUrlOrNull()?.host ?: throw UnknownHostException(address)) }
+
     internal fun isAtHome(address: InetAddress): Boolean {
         if (address.isLoopbackAddress || address.isAnyLocalAddress || address.isLinkLocalAddress || address.isSiteLocalAddress || address.isMulticastAddress) return true
         val bytes = address.address

@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import dev.sparkcloud.spark2.core.DeviceStore
 import dev.sparkcloud.spark2.core.SavedDevice
+import dev.sparkcloud.spark2.core.replace
 import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
@@ -59,12 +60,11 @@ class KeystoreStore(context: Context, name: String = "device") : DeviceStore {
     override fun save(device: SavedDevice): Boolean {
         // It is written again at every start, so a fault must not cost the pairing that works.
         val old = load()
-        val next = File(file.path + ".new")
         val saved = try {
             val cipher = Cipher.getInstance(CIPHER)
             cipher.init(Cipher.ENCRYPT_MODE, key() ?: newKey())
-            next.writeBytes(cipher.iv + cipher.doFinal(device.encoded()))
-            next.renameTo(file)
+            file.replace(cipher.iv + cipher.doFinal(device.encoded()))
+            true
         } catch (_: IOException) {
             false
         } catch (_: GeneralSecurityException) {

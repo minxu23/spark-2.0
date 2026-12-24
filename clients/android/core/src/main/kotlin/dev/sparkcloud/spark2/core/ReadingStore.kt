@@ -14,7 +14,7 @@ import kotlinx.serialization.encodeToString
 
 /** Where one draft was left. The seal finds the paragraph again after an edit. */
 @Serializable
-data class ReadingPlace(val paragraph: Int, val seal: PassageSeal)
+data class ReadingPlace(val paragraph: Int, val seal: PassageSeal, /** Characters of a very long paragraph above the screen. */ val offset: Int = 0)
 
 enum class ReadingFlag { READ, STARRED, LATER }
 

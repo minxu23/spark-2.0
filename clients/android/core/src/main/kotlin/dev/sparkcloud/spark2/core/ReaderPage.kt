@@ -13,7 +13,12 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
 
     data class Heading(val block: Int, val level: Int, val title: String)
     /** The screen follows each of them once. */
-    class Jump(val section: ReadingSection, val block: Int)
+    class Jump(val section: ReadingSection, val row: Int)
+
+    /** What the screen shows as one: a block, or a part of a very long paragraph, which would be slow in one piece. */
+    class Row(val block: Int, val part: Part? = null)
+    /** [start] counts the characters of the paragraph before it. */
+    class Part(val text: ArticleText, val start: Int, val end: Int, val isLast: Boolean)
     class Marked(val highlight: Highlight, val spot: Spot)
 
     /** Compared by identity in the flow: every change makes a new one. */
@@ -23,6 +28,7 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
         val problem: String? = null,
         val section: ReadingSection = ReadingSection.BODY,
         internal val blocks: Map<ReadingSection, List<ArticleBlock>> = emptyMap(),
+        internal val rows: Map<ReadingSection, List<Row>> = emptyMap(),
         internal val outlines: Map<ReadingSection, List<Heading>> = emptyMap(),
         internal val paragraphs: Map<ReadingSection, List<String>> = emptyMap(),
         val pictures: Pictures = Pictures.NONE,
@@ -40,11 +46,21 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
         /** The drafts that have text, in reading order. */
         val sections get() = ReadingSection.entries.filter { !blocks[it].isNullOrEmpty() }
         val current get() = blocks[section].orEmpty()
+        val lines get() = rows[section].orEmpty()
         val outline get() = outlines[section].orEmpty()
 
         /** The highlights inside one text on the screen. */
         fun marks(path: List<Int>): List<Marked> = record.highlights.mapNotNull { highlight ->
             spots[highlight.id]?.takeIf { highlight.section == section && it.path == path }?.let { Marked(highlight, it) }
+        }
+
+        /** The same inside one part of a paragraph, counted from its beginning. */
+        fun marks(path: List<Int>, part: Part): List<Marked> = marks(path).filter { it.spot.start < part.end && it.spot.end > part.start }
+            .map { Marked(it.highlight, it.spot.copy(start = maxOf(it.spot.start, part.start) - part.start, end = minOf(it.spot.end, part.end) - part.start)) }
+
+        internal fun row(section: ReadingSection, block: Int, offset: Int = 0): Int {
+            val rows = rows[section].orEmpty()
+            return rows.indexOfFirst { it.block == block && (it.part == null || offset < it.part.end || it.part.isLast) }.takeIf { it >= 0 } ?: rows.indexOfFirst { it.block >= block }
         }
 
         /** In the order of the text. What was not found again comes last. */
@@ -76,27 +92,33 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
             document: ReaderDocument? = this.document, loading: Boolean = this.loading, problem: String? = this.problem,
             section: ReadingSection = this.section, pictures: Pictures = this.pictures, files: Map<String, ByteArray> = this.files,
             record: ReadingRecord = this.record, spots: Map<String, Spot> = this.spots, jump: Jump? = this.jump,
-        ) = State(document, loading, problem, section, blocks, outlines, paragraphs, pictures, files, record, spots, jump, original, facts)
+        ) = State(document, loading, problem, section, blocks, rows, outlines, paragraphs, pictures, files, record, spots, jump, original, facts)
     }
 
     private val store get() = connection.store
     private val _state = MutableStateFlow(State(record = connection.store.record(item.key)))
     val state: StateFlow<State> = _state.asStateFlow()
-    /** The first visible block of each draft. */
+    /** The first visible row of each draft. */
     private val places = mutableMapOf<ReadingSection, Int>()
+    /** The last paragraph that was recognized, because a long one takes a while. */
+    private var sealed: Pair<String, PassageSeal>? = null
     /** Whether the person may mark this text and write about it here. */
     val canNote get() = connection.isLocal
+    /** Set while notes cannot be read or stored. */
+    val notesProblem get() = store.problem
 
     fun place(section: ReadingSection): Int? = places[section]
 
-    fun keepPlace(section: ReadingSection, block: Int) {
+    fun keepPlace(section: ReadingSection, row: Int) {
         val now = state.value
-        if (now.document == null || places[section] == block) return
-        places[section] = block
-        val paragraph = now.blocks[section]?.getOrNull(block)?.paragraph ?: return
+        if (now.document == null || places[section] == row) return
+        places[section] = row
+        val line = now.rows[section]?.getOrNull(row) ?: return
+        val paragraph = now.blocks.getValue(section)[line.block].paragraph
         val text = now.paragraphs[section]?.getOrNull(paragraph) ?: return
+        val seal = sealed?.takeIf { it.first === text }?.second ?: PassageSeal.of(text).also { sealed = text to it }
         store.change(item.key, shows = false) {
-            it.copy(places = it.places + (section to ReadingPlace(paragraph, PassageSeal.of(text))), section = section, moved = connection.session.now())
+            it.copy(places = it.places + (section to ReadingPlace(paragraph, seal, line.part?.start ?: 0)), section = section, moved = connection.session.now())
         }
     }
 
@@ -104,10 +126,11 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
         if (section in state.value.sections) _state.update { it.copy(section = section) }
     }
 
-    fun go(section: ReadingSection, block: Int) {
+    fun go(section: ReadingSection, block: Int, offset: Int = 0) {
         if (state.value.blocks[section]?.indices?.contains(block) != true) return
-        places[section] = block
-        _state.update { it.copy(section = section, jump = Jump(section, block)) }
+        val row = state.value.row(section, block, offset)
+        places[section] = row
+        _state.update { it.copy(section = section, jump = Jump(section, row)) }
     }
 
     /** The screen went there. Coming back to the page must not lead there again. */
@@ -129,13 +152,13 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
             // Where the person is in the earlier text, or was the last time.
             val kept = if (changed || old == null) store.record(item.key) else null
             if (changed) places.clear()
-            kept?.places?.forEach { (section, place) -> block(place, next.paragraphs[section], next.blocks[section])?.let { places[section] = it } }
+            kept?.places?.forEach { (section, place) -> block(place, next.paragraphs[section], next.blocks[section])?.let { places[section] = next.row(section, it, place.offset) } }
             // Without a place of this phone, start where another device stopped.
             val wanted = if (old != null) now.section else record.section ?: new.section
             val section = if (wanted in next.sections) wanted else next.sections.firstOrNull() ?: ReadingSection.BODY
             if (old == null && record.places.isEmpty() && new.paragraph > 0 && section == new.section) {
                 val block = next.blocks.getValue(section).indexOfFirst { it.paragraph >= new.paragraph }
-                if (block >= 0) places[section] = block
+                if (block >= 0) places[section] = next.row(section, block)
             }
             _state.value = next.copy(section = section, loading = true, pictures = if (changed) Pictures.NONE else now.pictures,
                                      files = if (changed) emptyMap() else now.files, jump = places[section]?.takeIf { changed }?.let { Jump(section, it) })
@@ -151,7 +174,7 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
     private fun parsed(new: ReaderDocument, record: ReadingRecord): State {
         val texts = mapOf(ReadingSection.SUMMARY to new.summary, ReadingSection.BODY to new.body)
         val blocks = texts.mapValues { ArticleBlock.parse(it.value, new.title) }
-        return State(new, blocks = blocks, outlines = blocks.mapValues { headings(it.value) }, paragraphs = texts.mapValues { SparkText.paragraphs(it.value) },
+        return State(new, blocks = blocks, rows = blocks.mapValues { rows(it.value) }, outlines = blocks.mapValues { headings(it.value) }, paragraphs = texts.mapValues { SparkText.paragraphs(it.value) },
                      record = record, spots = located(record.highlights, blocks), original = original(new.body), facts = ArticleFacts.of(new.body))
     }
 
@@ -275,6 +298,36 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
             val paragraph = if (place.paragraph in paragraphs.indices && isSame(place.paragraph)) place.paragraph
                 else paragraphs.indices.filter(::isSame).minByOrNull { kotlin.math.abs(it - place.paragraph) } ?: place.paragraph
             return blocks.indexOfFirst { it.paragraph >= paragraph }.let { if (it < 0) blocks.lastIndex else it }
+        }
+
+        private const val PART = 1500
+
+        private fun rows(blocks: List<ArticleBlock>): List<Row> = blocks.flatMapIndexed { index, block ->
+            val source = (block.kind as? ArticleBlock.Kind.Paragraph)?.text?.takeIf { it.length > 2 * PART } ?: return@flatMapIndexed listOf(Row(index))
+            parts(ArticleText.inline(source)).map { Row(index, it) }
+        }
+
+        /** Cuts at the end of a line, or else of a sentence. */
+        internal fun parts(whole: ArticleText): List<Part> {
+            val text = whole.text
+            val parts = mutableListOf<Part>()
+            var start = 0
+            var points = 0
+            while (start < text.length || parts.isEmpty()) {
+                var end = text.length
+                if (end - start > 2 * PART) {
+                    val near = text.lastIndexOf('\n', start + 2 * PART).takeIf { it >= start + PART / 2 }
+                        ?: (start + 2 * PART downTo start + PART / 2).firstOrNull { text[it] in "。！？.!?" }
+                    end = if (near != null) near + 1 else start + PART + if (text[start + PART].isLowSurrogate()) 1 else 0
+                }
+                val shown = if (end < text.length && text[end - 1] == '\n') end - 1 else end
+                val count = text.codePointCount(start, end)
+                val spans = whole.spans.filter { it.start < shown && it.end > start }.map { it.copy(start = maxOf(it.start, start) - start, end = minOf(it.end, shown) - start) }
+                parts += Part(ArticleText(text.substring(start, shown), spans), points, points + count, end == text.length)
+                points += count
+                start = end
+            }
+            return parts
         }
 
         private val BOLD_LINE = Regex("""\s*\*\*([^*\n]+)\*\*\s*""")

@@ -101,7 +101,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
         /** The text of the web page is still to be read, or could not be read for this reason. */
         @Serializable
-        data class Page(val address: String, val reason: String? = null)
+        data class Page(val address: String, val reason: String? = null,
+                        /** How often reading it began and never ended. */ val begun: Int = 0)
     }
 
     class Trashed(val id: String, val title: String, val rev: Int, val updated: Long)
@@ -299,6 +300,19 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         Unit
     }
 
+    /** False when the app ended three times while it read this page. */
+    internal suspend fun begin(id: String): Boolean = work {
+        val entry = entries[id]
+        val page = entry?.page ?: return@work true
+        if (page.begun < 3) save(entry.copy(page = page.copy(begun = page.begun + 1)))
+        page.begun < 3
+    }
+
+    internal suspend fun ended(id: String) = work {
+        entries[id]?.let { entry -> if ((entry.page?.begun ?: 0) > 0) save(entry.copy(page = entry.page!!.copy(begun = 0))) }
+        Unit
+    }
+
     internal suspend fun tryAgain(id: String) = work {
         entries[id]?.let { entry -> if (entry.page?.reason != null) save(entry.copy(page = entry.page.copy(reason = null))) }
         Unit
@@ -343,10 +357,11 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     suspend fun delete(id: String): Boolean = work {
         val entry = entries[id] ?: return@work true
         if (!entry.archived) return@work false
-        writing {
+        // A full disk must not keep the person from making room.
+        try {
             grave(id).parentFile.makeFolder()
             grave(id).replace(entry.title.toByteArray())
-        }
+        } catch (_: IOException) {}
         // First out of sight in one step, because taking away many files can stop in the middle.
         val gone = File(documents, ".new-" + UUID.randomUUID())
         writing { Files.move(folder(id).toPath(), gone.toPath(), StandardCopyOption.ATOMIC_MOVE) }
@@ -357,9 +372,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         true
     }
 
-    class Size(val count: Int, val bytes: Long)
+    class Size(val count: Int, val bytes: Long, /** Articles that are here and cannot be read. */ val damaged: Int)
 
-    suspend fun size(): Size = work { Size(entries.values.count { !it.archived }, documents.walkBottomUp().filter { it.isFile }.sumOf { it.length() }) }
+    suspend fun size(): Size = work { Size(entries.values.count { !it.archived }, documents.walkBottomUp().filter { it.isFile }.sumOf { it.length() }, damaged) }
 
     // Answering like a service
 

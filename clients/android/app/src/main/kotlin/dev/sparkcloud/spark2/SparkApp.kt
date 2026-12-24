@@ -2,6 +2,7 @@ package dev.sparkcloud.spark2
 
 import android.app.Application
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -38,6 +39,12 @@ class MainActivity : ComponentActivity() {
         // An activity that comes back still carries the link of its first start.
         if (savedInstanceState == null) read(intent) else forgetLink()
         setContent { SparkTheme { RootScreen(session, app.note) } }
+    }
+
+    /** The bars of the system take the colours of the day or of the night. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        enableEdgeToEdge()
     }
 
     override fun onStart() {

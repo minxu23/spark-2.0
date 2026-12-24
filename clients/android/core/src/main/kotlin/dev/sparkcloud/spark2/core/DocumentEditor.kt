@@ -43,14 +43,20 @@ class DocumentEditor internal constructor(private val id: String, private val co
         } catch (problem: LocalLibrary.Problem) {
             return _state.update { it.copy(problem = problem.words) }
         }
-        val draft = try { file.contents()?.let { decodeOrNull<Draft>(String(it)) } } catch (_: IOException) { null }
+        val kept = try { file.contents() } catch (_: IOException) {
+            return _state.update { it.copy(problem = "上次没有保存的修改暂时读不出来，内容还在。请稍后再试。") }
+        }
+        val draft = kept?.let { decodeOrNull<Draft>(String(it)) }
+        // A newer Spark may have written it.
+        if (kept != null && draft == null) file.renameTo(File(file.path + ".kept"))
         base = draft?.base ?: original.rev
         _state.value = State(draft?.title ?: original.title, draft?.body ?: original.body, ready = true, resumed = draft != null,
                              conflict = draft != null && draft.base != original.rev)
     }
 
     fun change(title: String = state.value.title, body: String = state.value.body) {
-        if (!state.value.ready) return
+        // What is typed while the words are on their way would be in neither.
+        if (!state.value.ready || state.value.saving) return
         _state.update { it.copy(title = title, body = body, problem = null) }
         // Not put off by further typing, so at most a second is ever missing.
         if (keeping?.isActive != true) keeping = connection.session.scope.launch {
@@ -114,12 +120,19 @@ class DocumentEditor internal constructor(private val id: String, private val co
 /** The note that is being written before it becomes an article. It survives when Spark is ended. */
 class NoteDraft(root: File) {
     private val file = File(root, "note.txt")
-    var text: String = try { file.contents()?.let { String(it) }.orEmpty() } catch (_: IOException) { "" }
+    /** Another file must not take the place of one that could not be read. */
+    private var readable = true
+    var text: String = try { file.contents()?.let { String(it) }.orEmpty() } catch (_: IOException) { readable = false; "" }
         private set
 
-    fun set(words: String) {
+    /** False when the words are only on the screen. */
+    fun set(words: String): Boolean {
         text = words
-        try { if (words.isEmpty()) file.delete() else { file.parentFile.makeFolder(); file.replace(words.toByteArray()) } } catch (_: IOException) {}
+        if (!readable) return false
+        return try {
+            if (words.isEmpty()) file.delete() else { file.parentFile.makeFolder(); file.replace(words.toByteArray()) }
+            true
+        } catch (_: IOException) { false }
     }
 
     companion object {

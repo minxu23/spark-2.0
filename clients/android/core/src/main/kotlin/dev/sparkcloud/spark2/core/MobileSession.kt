@@ -216,7 +216,7 @@ class MobileSession(
         val store = ReadingStore(parts.library.notes, ReadingStore.Identity("local", info.workspace, info.member), scope)
         val new = Connection(ReadingClient(LocalLibrary.ROUTE, "local", parts.library.transport(store::states)), "local", info, ServiceMode.TEAM, Long.MAX_VALUE,
                              this, store, parts.library)
-        new.clipper = Clipper(parts.library, parts.reader, parts.loader, parts.fitter, scope) { new.changed(it.id) }
+        new.clipper = Clipper(parts.library, parts.reader, parts.loader, parts.fitter, scope, background) { new.changed(it.id) }
         local = new
         return new
     }
@@ -227,6 +227,11 @@ class MobileSession(
         library?.wasOpen = true
         choose()
         local.clipper?.run()
+    }
+
+    /** Something was stored from another app. Whoever has no service finds it when Spark opens. */
+    fun stored() {
+        if (_connection.value == null && store.load() == null) library?.wasOpen = true
     }
 
     /** Or the welcome page, where a service can be connected. */
@@ -468,8 +473,12 @@ class MobileSession(
         val connection = _connection.value
         val saved = store.load()
         val client = connection?.client ?: saved?.let { ReadingClient(it.route, it.token, transport) }
+        // Given up as well, or a pairing that fails later would bring it back.
+        val earlier = (saved?.earlier ?: replaced)?.takeIf { !busy }
+        if (!busy) replaced = null
         forget(connection?.token ?: saved?.token, null)
         return scope.launch {
+            earlier?.let { try { ReadingClient(it.route, it.token, transport).leave() } catch (_: ReadingProblem) {} }
             try {
                 client?.leave()
             } catch (problem: ReadingProblem) {

@@ -73,7 +73,7 @@ class NotesTest {
         assertEquals(7, back.place(ReadingSection.BODY))
         again.edit("插入\n\n" + (0 until 20).joinToString("\n\n") { "第 $it 段" })
         assertEquals(8, back.place(ReadingSection.BODY))
-        assertEquals(8, back.state.value.jump?.block)
+        assertEquals(8, back.state.value.jump?.row)
         assertEquals("doc", again.resumed()?.id)
         back.reachedEnd()
         assertNull(again.resumed())

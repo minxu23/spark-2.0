@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -146,7 +147,8 @@ fun Working(text: String) = Row(horizontalArrangement = Arrangement.spacedBy(10.
 /** A page over the others, with one way back. */
 @Composable
 fun Sheet(title: String, close: String, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.fillMaxSize().background(Spark.colors.paper).safeDrawingPadding().imePadding()) {
+    // Without the pointer input a finger beside the words would reach the page below.
+    Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.paper).safeDrawingPadding().imePadding()) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 21.dp), Alignment.Center) {
             Box(Modifier.align(Alignment.CenterStart)) { PlainButton(close, run = onClose) }
             Text(title, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold)

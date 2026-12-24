@@ -1,9 +1,6 @@
 package dev.sparkcloud.spark2
 
-import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -46,8 +43,11 @@ fun AddScreen(connection: Connection, place: Place, note: NoteDraft) {
     var problem by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     val close = { place.over = null }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris: List<Uri> ->
-        if (uris.isNotEmpty()) scope.launch { incoming = Incoming.of("", "", uris, context) }
+    // They arrive in the window, because Spark may be ended while the person chooses.
+    LaunchedEffect(place.picked) {
+        val uris = place.picked ?: return@LaunchedEffect
+        incoming = Incoming.of("", "", uris, context)
+        place.picked = null
     }
     BackHandler { if (incoming != null) incoming = null else close() }
     val chosen = incoming
@@ -69,7 +69,10 @@ fun AddScreen(connection: Connection, place: Place, note: NoteDraft) {
         }
         Part {
             Text("随手记", fontWeight = FontWeight.SemiBold)
-            Field(words, { words = it; note.set(it); problem = null }, "随手记", hint = "想到什么写什么，第一行会作为标题", lines = 14)
+            Field(words, {
+                words = it
+                problem = if (note.set(it)) null else "正在写的内容没有存进这台手机，请先不要离开。"
+            }, "随手记", hint = "想到什么写什么，第一行会作为标题", lines = 14, locked = saving)
             PlainButton(if (saving) "正在存…" else "存下", if (!SparkText.hasVisibleText(words) || saving) Spark.colors.muted else Spark.colors.accent) {
                 if (!SparkText.hasVisibleText(words) || saving) return@PlainButton
                 saving = true
@@ -89,7 +92,7 @@ fun AddScreen(connection: Connection, place: Place, note: NoteDraft) {
         Part {
             Text("文件", fontWeight = FontWeight.SemiBold)
             Meta("图片和 PDF 作为附件，文本和 Markdown 成为正文。一次最多 32 个，合计不超过 10 MB。")
-            PlainButton("选择文件") { pick.launch("*/*") }
+            PlainButton("选择文件") { place.pick() }
         }
         Meta("在浏览器或其他应用里点「分享」，再选「收录到 Spark」，也能存进来。")
     }
@@ -100,13 +103,13 @@ private fun Part(content: @Composable ColumnScope.() -> Unit) = Column(verticalA
 
 /** Changes the title and the text. */
 @Composable
-fun EditorScreen(connection: Connection, id: String, close: () -> Unit) {
+fun EditorScreen(connection: Connection, id: String, saved: (String) -> Unit, close: () -> Unit) {
     val editor = remember(id) { connection.editor(id) } ?: return close()
     val state by editor.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var leaving by remember { mutableStateOf(false) }
     LaunchedEffect(editor) { editor.open() }
-    LaunchedEffect(state.saved) { if (state.saved != null) close() }
+    LaunchedEffect(state.saved) { state.saved?.let(saved) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { editor.keep() }
     DisposableEffect(editor) { onDispose { editor.keep() } }
     val leave = { if (editor.isChanged) leaving = true else close() }
@@ -120,8 +123,8 @@ fun EditorScreen(connection: Connection, id: String, close: () -> Unit) {
             PlainButton("另存为新的一篇") { scope.launch { editor.saveCopy() } }
             PlainButton("放弃我的修改", Spark.colors.warm) { editor.discard(); scope.launch { editor.open() } }
         }
-        Field(state.title, { editor.change(title = it) }, "标题", hint = "标题")
-        Field(state.body, { editor.change(body = it) }, "正文", hint = "正文，支持 Markdown", lines = 18)
+        Field(state.title, { editor.change(title = it) }, "标题", hint = "标题", locked = state.saving)
+        Field(state.body, { editor.change(body = it) }, "正文", hint = "正文，支持 Markdown", lines = 18, locked = state.saving)
         if (!state.conflict) PrimaryButton(if (state.saving) "正在保存…" else "保存", !state.saving) { scope.launch { editor.save() } }
     }
     if (leaving) AlertDialog({ leaving = false }, { PlainButton("留着，下次继续") { leaving = false; if (editor.keep()) close() } }, containerColor = Spark.colors.paper,

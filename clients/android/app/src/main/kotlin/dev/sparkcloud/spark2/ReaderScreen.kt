@@ -65,9 +65,12 @@ import dev.sparkcloud.spark2.core.ArticleFacts
 import dev.sparkcloud.spark2.core.ArticleText
 import dev.sparkcloud.spark2.core.Clipper
 import dev.sparkcloud.spark2.core.Connection
+import dev.sparkcloud.spark2.core.Highlight
 import dev.sparkcloud.spark2.core.ReaderPage
+import dev.sparkcloud.spark2.core.ReadingRecord
 import dev.sparkcloud.spark2.core.ReadingSection
 import dev.sparkcloud.spark2.core.ResourceKind
+import dev.sparkcloud.spark2.core.firstPoints
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -115,7 +118,7 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
 @Composable
 private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.State, place: Place, outline: () -> Unit, back: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val session = (context.applicationContext as SparkApp).session
     var menu by remember { mutableStateOf(false) }
     val clipper = connection.clipper?.takeIf { connection.isLocal && page.item.kind == ResourceKind.DOC }
     Box {
@@ -126,7 +129,7 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
             if (state.outline.size > 1) entry("目录", outline)
             state.original?.let { entry("打开原网页") { context.browse(it) } }
             if (clipper != null) {
-                if (page.hasWebPictures) entry("把图片存到手机") { scope.launch { clipper.fetchPictures(page.item.id); page.open() } }
+                if (page.hasWebPictures) entry("把图片存到手机") { session.work { clipper.fetchPictures(page.item.id); page.open() } }
                 entry("编辑") { place.over = Place.Over.Edit(page.item.id) }
             }
             // What others own is not handed on from here.
@@ -171,13 +174,13 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
         snapshotFlow { !rows.canScrollForward }.first { it }
         page.reachedEnd()
     }
-    LaunchedEffect(state.jump) { state.jump?.takeIf { it.section == section }?.let { rows.scrollToItem(it.block + 1); page.followed(it) } }
+    LaunchedEffect(state.jump) { state.jump?.takeIf { it.section == section }?.let { rows.scrollToItem(it.row + 1); page.followed(it) } }
     LaunchedEffect(state.document?.rev) { page.loadPictures() }
     val touch = remember(page) {
         val links: (String) -> Unit = { context.browse(it) }
-        BlockTouch({ path ->
+        BlockTouch({ path, from ->
             TextTouch({ start, end, writes ->
-                val id = page.highlight(path, start, end)
+                val id = page.highlight(path, from + start, from + end)
                 if (id == null) tell(context, "没有存下这处划线，请重新选择。") else if (writes) mark(id)
             }, mark, links, { footnote = it })
         }, links) { name, data -> context.lend(name, data) }
@@ -193,12 +196,17 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
                 Meta(listOfNotNull(page.item.source?.ifEmpty { null } ?: page.item.kind.title, facts.author?.takeIf { it != page.item.source },
                                    facts.published?.let(::dayText) ?: ("更新于 " + dayText(document?.updated ?: page.item.updated)), facts.seconds?.let(ArticleFacts::duration)).joinToString(" · "))
                 state.problem?.let { Note(it, "重试", open) }
+                Trouble(page)
                 if (connection.isLocal && page.item.kind == ResourceKind.DOC) Clipping(connection, page)
                 if (state.current.isEmpty()) Note("这份资料没有可读的文字。")
             }
         }
-        itemsIndexed(state.current) { index, block ->
-            Box(Modifier.widthIn(max = 666.dp).fillMaxWidth()) { BlockView(block, listOf(index), page, state, touch) }
+        itemsIndexed(state.lines) { _, line ->
+            val path = remember(line) { listOf(line.block) }
+            Box(Modifier.widthIn(max = 666.dp).fillMaxWidth()) {
+                val part = line.part
+                if (part == null) state.current.getOrNull(line.block)?.let { BlockView(it, path, page, state, touch) } else PartView(part, path, page, state, touch)
+            }
         }
     }
     footnote?.let { label ->
@@ -226,18 +234,37 @@ private fun Clipping(connection: Connection, page: ReaderPage) {
     }
 }
 
+/** Why notes are not being kept at the moment. */
+@Composable
+private fun Trouble(page: ReaderPage) {
+    if (!page.canNote) return
+    val problem by page.notesProblem.collectAsStateWithLifecycle()
+    problem?.let { Note(it) }
+}
+
+@Composable
+private fun LimitedField(text: String, change: (String) -> Unit, name: String, hint: String, limit: Int) = Column {
+    Field(text, { change(it.firstPoints(limit)) }, name, hint = hint, lines = 12)
+    val count = text.codePointCount(0, text.length)
+    if (count > limit * 9 / 10) Meta("$count/$limit")
+}
+
 /** The note of one highlight. Leaving in any way keeps what was written. */
 @Composable
 fun MarkScreen(page: ReaderPage, id: String, close: () -> Unit) {
     val state by page.state.collectAsStateWithLifecycle()
     val highlight = state.record.highlights.firstOrNull { it.id == id }
     var words by remember(id) { mutableStateOf(highlight?.note.orEmpty()) }
+    var deleting by remember(id) { mutableStateOf(false) }
     BackHandler(onBack = close)
     Sheet("划线", "完成", close) {
         if (highlight == null) return@Sheet
         (state.spots[id]?.quote ?: highlight.quote)?.let { Text(it.take(600), Modifier.background(Spark.colors.mark)) }
-        Field(words, { words = it; page.setNote(id, it) }, "笔记", hint = "写下想法", lines = 12)
-        PlainButton("删除划线", Spark.colors.warm) { page.removeHighlight(id); close() }
+        Trouble(page)
+        LimitedField(words, { words = it; page.setNote(id, it) }, "笔记", "写下想法", Highlight.NOTE_LIMIT)
+        PlainButton("删除划线", Spark.colors.warm) { if (words.isBlank()) { page.removeHighlight(id); close() } else deleting = true }
+        if (deleting) AlertDialog({ deleting = false }, { PlainButton("删除", Spark.colors.warm) { deleting = false; page.removeHighlight(id); close() } }, containerColor = Spark.colors.paper,
+                                  dismissButton = { PlainButton("取消") { deleting = false } }, title = { Text("删除这处划线？") }, text = { Text("写在这里的笔记会一起删除，不能恢复。") })
     }
 }
 
@@ -251,7 +278,8 @@ fun NotesScreen(page: ReaderPage, close: () -> Unit) {
     editing?.let { return MarkScreen(page, it) { editing = null } }
     BackHandler(onBack = close)
     Sheet("笔记", "关闭", close) {
-        Field(reflection, { reflection = it; page.setReflection(it) }, "读后想法", hint = "读后想法", lines = 12)
+        Trouble(page)
+        LimitedField(reflection, { reflection = it; page.setReflection(it) }, "读后想法", "读后想法", ReadingRecord.REFLECTION_LIMIT)
         if (state.highlights.isEmpty()) Meta("还没有划线。长按正文里的文字，选「划线」或「写笔记」。")
         state.highlights.forEach { highlight ->
             val spot = state.spots[highlight.id]
@@ -260,7 +288,7 @@ fun NotesScreen(page: ReaderPage, close: () -> Unit) {
                 if (highlight.note.isNotEmpty()) Text(highlight.note)
                 if (spot == null) Meta("正文改过，找不到这处的位置。")
                 Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                    if (spot != null) PlainButton("看原文") { page.go(highlight.section, spot.path.first()); close() }
+                    if (spot != null) PlainButton("看原文") { page.go(highlight.section, spot.path.first(), spot.start); close() }
                     PlainButton(if (highlight.note.isEmpty()) "写笔记" else "改笔记") { editing = highlight.id }
                 }
             }

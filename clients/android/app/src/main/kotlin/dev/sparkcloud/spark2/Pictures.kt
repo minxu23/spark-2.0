@@ -62,11 +62,20 @@ object Pictures : PictureFitter {
         }
     } catch (_: OutOfMemoryError) { null }
 
+    /** Width and height as it will stand on the screen, without opening the picture. */
+    fun size(data: ByteArray): Pair<Int, Int>? {
+        val facts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(data, 0, data.size, facts)
+        if (facts.outWidth <= 0 || facts.outHeight <= 0) return null
+        return if (held(data) in 5..8) facts.outHeight to facts.outWidth else facts.outWidth to facts.outHeight
+    }
+
+    private fun held(data: ByteArray) = try { ExifInterface(ByteArrayInputStream(data)).getAttributeInt(ExifInterface.TAG_ORIENTATION, 0) } catch (_: IOException) { 0 }
+
     /** A camera writes how it was held beside the picture, and a new file would lose that. */
     private fun upright(source: Bitmap, data: ByteArray): Bitmap {
-        val held = try { ExifInterface(ByteArrayInputStream(data)).getAttributeInt(ExifInterface.TAG_ORIENTATION, 0) } catch (_: IOException) { 0 }
         val turn = Matrix().apply {
-            when (held) {
+            when (held(data)) {
                 ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
                 ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
                 ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)

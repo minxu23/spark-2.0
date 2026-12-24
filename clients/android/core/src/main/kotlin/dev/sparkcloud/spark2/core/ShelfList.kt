@@ -34,13 +34,16 @@ class ShelfList internal constructor(
     private var round = 0
     private var start = 0L
     private var stamp = 0
+    /** What the person looks for, also while the answer is on its way. */
+    private var wanted = ""
 
     /** The person marked or read something since, which can bring articles into this list or take them out. */
     val isStale get() = state.value.loaded && state.value.filter.list != ShelfFilter.Collected.ALL && stamp != connection.store.stamp.value
 
     /** Reads the first page. The current list stays until the new one arrives. */
-    suspend fun reload(query: String = state.value.query, now: Instant = Instant.now()) {
+    suspend fun reload(query: String = wanted, now: Instant = Instant.now()) {
         round += 1
+        wanted = query
         load(query, "", if (onlyToday) midnight(now) else 0, round)
     }
 

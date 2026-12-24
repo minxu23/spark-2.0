@@ -2,13 +2,16 @@ package dev.sparkcloud.spark2.core
 
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Reads the text of one web page. The app does it in a web view, because many pages write themselves with scripts. */
 fun interface PageReader {
@@ -27,6 +30,7 @@ fun interface PageReader {
  */
 class Clipper internal constructor(
     private val library: LocalLibrary, private val reader: PageReader, loader: WebLoader, fitter: PictureFitter, private val scope: CoroutineScope,
+    private val background: CoroutineContext,
     private val changed: suspend (LocalLibrary.Entry) -> Unit,
 ) {
     /** What is known of one article whose text or pictures are not all here. */
@@ -94,9 +98,11 @@ class Clipper internal constructor(
         var reason: String? = null
         try {
             val url = WebAddress.encrypted(address) ?: throw PageReader.Refused("这个地址不能读取。请检查地址，或手动粘贴正文。")
+            // Told before, because a page that ends the whole app must not do so at every start.
+            if (!library.begin(id)) throw PageReader.Refused("读取这个网页时 Spark 几次意外中断。可以重试，或手动粘贴正文。")
             val page = reader.read(url)
             val entry = library.entry(id) ?: return true
-            val taken = pictures.take(page.text, entry.files, isNew = true)
+            val taken = withContext(background) { pictures.take(page.text, entry.files, isNew = true) }
             val new = library.arrived(id, page.title, taken.text, page.facts, taken.files)
             step = State.Step.READY
             set(id) { it.copy(pictures = taken.note) }
@@ -120,6 +126,7 @@ class Clipper internal constructor(
             try { library.missed(id, reason) } catch (_: LocalLibrary.Problem) {}
             library.entryOrNull(id)?.let { changed(it) }
         } finally {
+            withContext(NonCancellable) { try { library.ended(id) } catch (_: LocalLibrary.Problem) {} }
             set(id) { it.copy(step = step, reason = reason) }
         }
         return true
@@ -136,7 +143,7 @@ class Clipper internal constructor(
         try {
             val entry = library.entry(id) ?: return
             val body = library.content(id).body
-            val taken = pictures.take(body, entry.files, isNew = false)
+            val taken = withContext(background) { pictures.take(body, entry.files, isNew = false) }
             note = taken.note
             if (taken.text != body) {
                 val new = library.illustrate(id, entry.rev, taken.text, taken.files)

@@ -102,16 +102,19 @@ data class ArticleBlock(val paragraph: Int, val kind: Kind) {
         private val table = mutableListOf<String>()
         private var item: Kind.Item? = null
         private var note: Kind.Footnote? = null
+        /** Further lines of the open item or note. Adding each to the text would copy a long one again and again. */
+        private val more = mutableListOf<String>()
         private val indents = mutableListOf<Int>()
         private var comment = false
 
         private fun add(kind: Kind, at: Int) { blocks += ArticleBlock(at, kind) }
 
         private fun flush() {
-            item?.let { add(it, start) }
+            item?.let { add(it.copy(text = (listOf(it.text) + more).joinToString("\n")), start) }
             item = null
-            note?.let { add(it, start) }
+            note?.let { add(it.copy(text = (listOf(it.text).filter(String::isNotEmpty) + more).joinToString("\n")), start) }
             note = null
+            more.clear()
             if (paragraph.isNotEmpty()) {
                 add(Kind.Paragraph(paragraph.joinToString("\n")), start)
                 paragraph.clear()
@@ -123,7 +126,7 @@ data class ArticleBlock(val paragraph: Int, val kind: Kind) {
                 quote.clear()
             }
             if (table.isNotEmpty()) {
-                if (table.size >= 2 && table[1].matches(TABLE_LINE)) {
+                if (table.size >= 2 && cells(table[1]).all(TABLE_CELL::matches)) {
                     add(Kind.Table(cells(table[0]), table.drop(2).map(::cells)), start)
                 } else {
                     add(Kind.Paragraph(table.joinToString("\n")), start)
@@ -247,16 +250,11 @@ data class ArticleBlock(val paragraph: Int, val kind: Kind) {
                 item = Kind.Item(text, sign, minOf(indents.size - 1, 3))
                 return
             }
-            val open = item
-            if (open != null && indent >= 2) {
-                item = open.copy(text = open.text + "\n" + line)
+            if (item != null && indent >= 2 || note != null) {
+                more += line
                 return
             }
-            note?.let {
-                note = it.copy(text = if (it.text.isEmpty()) line else it.text + "\n" + line)
-                return
-            }
-            if (open != null) flush()
+            if (item != null) flush()
             indents.clear()
             if (paragraph.isEmpty()) start = number
             paragraph += line
@@ -316,7 +314,7 @@ data class ArticleBlock(val paragraph: Int, val kind: Kind) {
 
         private companion object {
             // Android runs these on ICU, so every bracket is escaped, also where Java would not ask for it.
-            val TABLE_LINE = Regex("""\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?""")
+            val TABLE_CELL = Regex(""":?-+:?""")
             val CALLOUT = Regex("""\[![A-Za-z-]+\][+-]?\s*(.*)""")
             val RULE = Regex("""-{3,}|\*{3,}|_{3,}""")
             val HEADING = Regex("""(#{1,6}) +(.*)""")

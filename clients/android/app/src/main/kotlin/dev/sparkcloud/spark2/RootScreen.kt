@@ -1,12 +1,23 @@
 package dev.sparkcloud.spark2
 
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.Icon
@@ -15,14 +26,18 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
@@ -36,6 +51,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.MobileSession
 import dev.sparkcloud.spark2.core.NoteDraft
 import dev.sparkcloud.spark2.core.ReaderPage
+import dev.sparkcloud.spark2.core.ResourceKind
 import dev.sparkcloud.spark2.core.ShelfFilter
 import dev.sparkcloud.spark2.core.ShelfItem
 import kotlinx.coroutines.launch
@@ -50,7 +66,7 @@ class Place {
     sealed interface Over {
         data object Add : Over
         data object Trash : Over
-        class Edit(val id: String) : Over
+        data class Edit(val id: String) : Over
         class Mark(val page: ReaderPage, val id: String) : Over
         class Notes(val page: ReaderPage) : Over
     }
@@ -66,6 +82,36 @@ class Place {
     var over by mutableStateOf<Over?>(null)
     val todayRows = LazyListState()
     private val rows = mutableMapOf<ShelfFilter, LazyListState>()
+
+    /** Files that the person chose, until the page for adding takes them. */
+    var picked by mutableStateOf<List<Uri>?>(null)
+    var pick: () -> Unit = {}
+
+    /** What brings the person back to the same page after the system ended Spark. */
+    fun saved(): Bundle = Bundle().also { box ->
+        box.putInt("tab", tab.ordinal)
+        fun put(name: String, key: ShelfItem.Key?) = key?.let { box.putStringArray(name, arrayOf(it.kind.name, it.id)) }
+        put("today", today)
+        put("shelf", shelf)
+        part?.let { box.putStringArray("part", arrayOf(it.category, it.source, it.list.name)) }
+        box.putString("search", search)
+        when (val now = over) {
+            Over.Add -> box.putString("over", "add")
+            Over.Trash -> box.putString("over", "trash")
+            is Over.Edit -> { box.putString("over", "edit"); box.putString("id", now.id) }
+            is Over.Mark, is Over.Notes, null -> Unit
+        }
+    }
+
+    fun restore(box: Bundle) {
+        tab = Tab.entries.getOrElse(box.getInt("tab")) { Tab.TODAY }
+        fun key(name: String) = box.getStringArray(name)?.let { (kind, id) -> ShelfItem.Key(ResourceKind.valueOf(kind), id) }
+        today = key("today")
+        shelf = key("shelf")
+        part = box.getStringArray("part")?.let { (category, source, list) -> ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)) }
+        search = box.getString("search").orEmpty()
+        over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "edit" -> box.getString("id")?.let(Over::Edit); else -> null }
+    }
 
     fun rows(part: ShelfFilter) = rows.getOrPut(part) { LazyListState() }
 
@@ -84,18 +130,36 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
     val pairing by session.pairing.collectAsStateWithLifecycle()
     var adding by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     // Access may have ended while the app was away.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { session.recheck() } }
 
     val connection = current
-    val place = remember(connection) { Place() }
+    // Only the library of this phone is there at once after a new start.
+    val registry = LocalSaveableStateRegistry.current
+    val left = remember { arrayOf(registry?.consumeRestored("place") as? Bundle) }
+    val place = remember(connection) {
+        Place().also { new ->
+            if (connection?.isLocal == true) left[0]?.let(new::restore)
+            if (connection != null) left[0] = null
+        }
+    }
+    var picked by remember { mutableStateOf<List<Uri>?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { if (it.isNotEmpty()) picked = it }
+    place.pick = { picker.launch("*/*") }
+    LaunchedEffect(place, picked) { if (connection?.isLocal == true && picked != null) { place.picked = picked; place.over = Place.Over.Add; picked = null } }
+    DisposableEffect(registry, place) {
+        val entry = registry?.registerProvider("place") { if (connection?.isLocal == true) place.saved() else left[0] }
+        onDispose { entry?.unregister() }
+    }
     val covered = pairing != null || adding || place.over != null
+    val writing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Box(Modifier.fillMaxSize().background(Spark.colors.paper)) {
         // What lies below keeps its place, and a screen reader does not reach it.
-        Box(if (covered) Modifier.clearAndSetSemantics {} else Modifier) {
+        Box((if (covered) Modifier.clearAndSetSemantics {} else Modifier).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
             if (connection == null) WelcomeScreen(session) { adding = true } else {
                 val reading = (if (place.tab == Place.Tab.TODAY) place.today else if (place.tab == Place.Tab.SHELF) place.shelf else null) != null
-                Column {
+                Column(Modifier.imePadding()) {
                     Box(Modifier.weight(1f)) {
                         when (place.tab) {
                             Place.Tab.TODAY -> TodayScreen(connection, place, covered)
@@ -103,14 +167,22 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
                             Place.Tab.MINE -> MineScreen(session, connection, place) { adding = true }
                         }
                     }
-                    if (!reading) Tabs(place)
+                    if (!reading && !writing) Tabs(place)
                 }
             }
         }
         if (connection != null) when (val over = place.over) {
             Place.Over.Add -> AddScreen(connection, place, note)
             Place.Over.Trash -> TrashScreen(connection, place)
-            is Place.Over.Edit -> EditorScreen(connection, over.id) { place.over = null }
+            is Place.Over.Edit -> EditorScreen(connection, over.id, { saved ->
+                place.over = null
+                if (saved != over.id) {
+                    // The copy has the words of the person, so it is the one to show.
+                    val key = ShelfItem.Key(ResourceKind.DOC, saved)
+                    if (place.tab == Place.Tab.TODAY) place.today = key else place.shelf = key
+                    tell(context, "已另存为新的一篇")
+                }
+            }) { place.over = null }
             is Place.Over.Mark -> MarkScreen(over.page, over.id) { place.over = null }
             is Place.Over.Notes -> NotesScreen(over.page) { place.over = null }
             null -> Unit
