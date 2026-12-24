@@ -99,7 +99,7 @@ enum LibraryWriter {
         var opened = stat()
         var entry = stat()
         return fstat(file, &opened) == 0 && fstatat(dir, name, &entry, AT_SYMLINK_NOFOLLOW) == 0 &&
-            sameIdentity(opened, entry) && entry.st_mode & S_IFMT == S_IFREG && entry.st_nlink == 1
+            sameIdentity(opened, entry) && entry.st_mode & S_IFMT == S_IFREG
     }
 
     private static func openInput(_ dir: Int32, _ name: String) throws -> FileHandle {
@@ -108,6 +108,8 @@ enum LibraryWriter {
         return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     }
 
+    /// Files of a library may have a second name elsewhere: Spark 1.0 links each one into its sync folder.
+    /// An edit puts a new file in place, so that other name keeps the old text until 1.0 syncs again.
     static func read(_ dir:Int32,_ name:String,limit:Int=LocalLibrary.perFile) throws -> Data {
         let handle = try openInput(dir, name)
         defer { try? handle.close() }
@@ -116,7 +118,7 @@ enum LibraryWriter {
 
     private static func read(_ handle: FileHandle, limit: Int = LocalLibrary.perFile) throws -> Data {
         var st = stat()
-        guard fstat(handle.fileDescriptor,&st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_nlink == 1,
+        guard fstat(handle.fileDescriptor,&st) == 0, st.st_mode & S_IFMT == S_IFREG,
               st.st_size <= limit else { throw LibraryIssue.changed }
         try handle.seek(toOffset: 0)
         let data=try handle.read(upToCount:limit+1) ?? Data()
@@ -148,10 +150,10 @@ enum LibraryWriter {
                 var displaced = stat()
                 var current = stat()
                 guard fstatat(parent, temp, &displaced, AT_SYMLINK_NOFOLLOW) == 0,
-                      displaced.st_mode & S_IFMT == S_IFREG, displaced.st_nlink == 1,
+                      displaced.st_mode & S_IFMT == S_IFREG,
                       (try? verify(name)) != nil,
                       fstatat(parent, temp, &current, AT_SYMLINK_NOFOLLOW) == 0,
-                      sameIdentity(displaced, current), current.st_nlink == 1,
+                      sameIdentity(displaced, current),
                       ownsStage(parent, name, file: file.fileDescriptor) else { return }
                 _ = renameatx_np(parent, temp, parent, name, UInt32(RENAME_SWAP))
                 // The deferred cleanup will recheck the returned stage, including its bytes.
@@ -255,11 +257,11 @@ enum LibraryWriter {
             original = nil
             var st = stat()
             if fstatat(parent,name,&st,AT_SYMLINK_NOFOLLOW) == 0 {
-                if deduplicate && st.st_mode & S_IFMT == S_IFREG && st.st_nlink == 1 {
+                if deduplicate && st.st_mode & S_IFMT == S_IFREG {
                     try requireCurrentParent(root, path: path, matching: parent)
                     var current = stat()
                     guard fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
-                          sameIdentity(st, current), current.st_nlink == 1 else { throw LibraryIssue.changed }
+                          sameIdentity(st, current) else { throw LibraryIssue.changed }
                     return false
                 }
                 throw Failure("已有同名文件，请更换标题。")

@@ -164,8 +164,10 @@ final class ArticlePDF: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWi
                 return
             }
             Task {
-                do { replyHandler(["bytes": try await asset.read().base64EncodedString(), "mime": asset.mime], nil) }
-                catch { replyHandler(nil, "附件不可用") }
+                do {
+                    let bytes = try await asset.read()
+                    replyHandler(["bytes": bytes.base64EncodedString(), "mime": LibraryAsset.pictureKind(bytes) ?? asset.mime], nil)
+                } catch { replyHandler(nil, "附件不可用") }
             }
         default: replyHandler(true, nil)
         }

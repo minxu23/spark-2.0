@@ -27,24 +27,52 @@ function jump(id) {
 function appearance(style) {
   for (const [key,value] of Object.entries(style)) document.documentElement.style.setProperty('--'+key,value)
 }
+const lanes = [0,1,2,3].map(() => Promise.resolve())
+let lane = 0
 function attachment(node, href, part, inline) {
   const placeholder = make('span', node.alt || node.textContent || '附件', 'message')
   node.replaceWith(placeholder)
+  const show = info => {
+    if (!info.bytes) throw Error()
+    const bytes = Uint8Array.from(atob(info.bytes), c=>c.charCodeAt(0))
+    const resource = URL.createObjectURL(new Blob([bytes],{type:info.mime}))
+    const kind = info.mime.split('/')[0]
+    const media = make(kind === 'image' ? 'img' : kind)
+    media.alt = node.alt || node.textContent || ''
+    media.controls = true
+    media.onerror = () => media.replaceWith(make('span','附件格式暂不支持 · '+media.alt,'message'))
+    media.src = resource
+    return media
+  }
+  // Not part of the text, because marks and translations count its characters.
+  const notice = text => {
+    placeholder.textContent = ''
+    placeholder.dataset.notice = (node.alt || '图片') + text
+    placeholder.setAttribute('role','img')
+    placeholder.setAttribute('aria-label',placeholder.dataset.notice)
+  }
+  // A picture that 1.0 left on the web. The text does not wait for it, and stays where it is when it comes.
+  const fill = async () => {
+    try {
+      const media = show(await bridge({type:'asset',part,href,inline,fill:true}))
+      await media.decode().catch(()=>{})
+      const above = placeholder.getBoundingClientRect().bottom < 0, height = document.documentElement.scrollHeight
+      placeholder.replaceWith(media)
+      if (above) scrollBy(0,document.documentElement.scrollHeight-height)
+    } catch { notice(' · 没有存下，这次也没有取到') }
+  }
   const request = async () => {
     try {
       const info = await bridge({type:'asset',part,href,inline})
+      if (info.action === 'fill') {
+        notice(' · 正在取图')
+        lane = (lane+1)%lanes.length
+        lanes[lane] = lanes[lane].then(fill)
+        return
+      }
       if (info.action === 'open') { placeholder.replaceWith(node); return }
       if (info.action === 'external') { placeholder.replaceWith(node); return }
-      if (!info.bytes) throw Error()
-      const bytes = Uint8Array.from(atob(info.bytes), c=>c.charCodeAt(0))
-      const resource = URL.createObjectURL(new Blob([bytes],{type:info.mime}))
-      const kind = info.mime.split('/')[0]
-      const media = make(kind === 'image' ? 'img' : kind)
-      media.alt = node.alt || node.textContent || ''
-      media.controls = true
-      media.onerror = () => media.replaceWith(make('span','附件格式暂不支持 · '+media.alt,'message'))
-      media.src = resource
-      placeholder.replaceWith(media)
+      placeholder.replaceWith(show(info))
     } catch {
       placeholder.textContent = (node.alt || node.textContent || '附件') + ' · 未找到、无权限或超出限制'
     }

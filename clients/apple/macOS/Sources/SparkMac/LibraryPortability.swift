@@ -152,6 +152,11 @@ enum LibraryPortability {
         let spark = try openDirectory(".spark", in: root)
         let subscriptions = try openDirectory("subscriptions", in: spark)
         let decoder = JSONDecoder()
+        // A package can come from someone else. Its files must not be other names of files on this Mac.
+        for (folder, name) in [(spark, "library.json"), (subscriptions, "definitions.json")] {
+            var info = stat()
+            guard fstatat(folder.fileDescriptor, name, &info, AT_SYMLINK_NOFOLLOW) != 0 || info.st_nlink == 1 else { throw LibraryIssue.changed }
+        }
         let identity = try decoder.decode(Identity.self, from: LibraryWriter.read(spark.fileDescriptor, "library.json", limit: 4096))
         guard identity.version == 1 else { throw invalidPackage }
         let data = try LibraryWriter.read(subscriptions.fileDescriptor, "definitions.json", limit: listLimit)

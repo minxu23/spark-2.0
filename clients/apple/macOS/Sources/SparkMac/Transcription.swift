@@ -170,7 +170,7 @@ enum Transcription {
         for name in names {
             var entry = stat()
             if fstatat(directory.fileDescriptor,name,&entry,AT_SYMLINK_NOFOLLOW) == 0 {
-                guard entry.st_mode & S_IFMT == S_IFREG, entry.st_nlink == 1 else { throw LibraryWriter.Conflict() }
+                guard entry.st_mode & S_IFMT == S_IFREG else { throw LibraryWriter.Conflict() }
                 try LibraryWriter.requireCurrentParent(root,path:path,matching:directory.fileDescriptor)
                 // Legacy filenames only prove a metadata match. A later audio change invalidates it
                 // even when mtime was restored. Compare against the note's creation time so
@@ -318,7 +318,12 @@ enum Transcription {
         }
 
         func legacyTranscriptIsCurrent(_ root: LibraryLocation, path: String, names: [String]) throws -> Bool {
-            try Transcription.exists(root, path: path, names: names, createdAfter: original.st_ctimespec)
+            // A second name, such as the one in the sync folder of 1.0, moves ctime without a change to the audio.
+            var changed = original.st_ctimespec
+            if original.st_nlink > 1 {
+                changed = Transcription.later(original.st_mtimespec, than: original.st_birthtimespec) ? original.st_mtimespec : original.st_birthtimespec
+            }
+            return try Transcription.exists(root, path: path, names: names, createdAfter: changed)
         }
     }
 

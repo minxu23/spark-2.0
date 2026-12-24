@@ -14,7 +14,7 @@ enum LibraryBackup {
   static let catalogLimit = 64 * 1024 * 1024
   static let manifest = "SparkBackup.json"
   private static let directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC
-  private static let sidecars = [".tags.json", ".remarks.json", ".manifest.json"]
+  private static let sidecars = [".tags.json", ".remarks.json", ".manifest.json", ".image-sources.json"]
   private static let sourceChanged = LibraryWriter.Failure("资料库在复制过程中发生变化，未发布副本。请重试。")
   private static let stagingChanged = LibraryWriter.Failure("暂存副本内容或清单校验失败，未发布副本。")
   private typealias CreatedEntries = [String: [String: stat]]
@@ -164,7 +164,7 @@ enum LibraryBackup {
       var parts = file.relative.split(separator: "/").dropLast()
       while !parts.isEmpty {
         let prefix = parts.joined(separator: "/") + "/"
-        if prefix.hasPrefix(base) { candidates.insert(prefix + ".manifest.json") }
+        if prefix.hasPrefix(base) { candidates.formUnion([prefix + ".manifest.json", prefix + ".image-sources.json"]) }
         parts = parts.dropLast()
       }
     }
@@ -181,7 +181,7 @@ enum LibraryBackup {
       guard fd >= 0 else { throw LibraryIssue.changed }
       defer { close(fd) }
       var info = stat()
-      guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else {
+      guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
         throw LibraryIssue.changed
       }
       files[path] = info.st_ino
@@ -205,7 +205,7 @@ enum LibraryBackup {
     let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     var info = stat()
     guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_ino == inode,
-          info.st_nlink == 1, (0...8_589_934_592).contains(info.st_size) else { throw failure }
+          (0...8_589_934_592).contains(info.st_size) else { throw failure }
     return (input, info)
   }
 

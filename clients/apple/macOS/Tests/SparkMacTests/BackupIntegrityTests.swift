@@ -131,7 +131,7 @@ struct BackupIntegrityTests {
             let parts = path.split(separator: "/").map(String.init)
             if parts.dropLast().contains(where: LocalLibrary.excluded) { return false }
             let leaf = parts.last ?? ""
-            if [".tags.json", ".remarks.json", ".manifest.json"].contains(leaf) { return true }
+            if [".tags.json", ".remarks.json", ".manifest.json", ".image-sources.json"].contains(leaf) { return true }
             let ext = (leaf as NSString).pathExtension.lowercased()
             return !leaf.hasPrefix(".") && (["md", "markdown"].contains(ext) || LibraryAsset.types[ext] != nil)
         }
