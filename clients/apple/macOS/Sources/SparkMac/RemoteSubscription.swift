@@ -175,6 +175,8 @@ final class RemoteSubscriptionModel {
   var saved: String?
   var result: Box.Result?
   var notice = ""
+  /// What became of the last start, as far as it is known. Stays until the next action, whatever a background check reports.
+  private(set) var outcome = ""
   var busy = false
   var detail = ""
   var name = ""
@@ -212,6 +214,7 @@ final class RemoteSubscriptionModel {
     detail = ""
     clearForm()
     notice = ""
+    outcome = ""
   }
 
   // Hide private data during a network outage. Only a verified reload can reveal the draft.
@@ -249,10 +252,19 @@ final class RemoteSubscriptionModel {
     canAutoCollect = canAutomate && info.canRunEpisodes
   }
 
+  /// Checks the permission in the background. An outage must not cut off a request that is still running.
+  func recheck(_ link: ServiceLink) async {
+    do { try await verify(link) } catch {
+      let code = (error as? ServiceConnection.Failure)?.code
+      if !Task.isCancelled, !busy || code == 401 || code == 403 { suspend(error) }
+    }
+  }
+
   func run(_ link: ServiceLink, _ action: @escaping @MainActor () async throws -> Void) {
     guard !busy else { return }
     busy = true
     notice = ""
+    outcome = ""
     let stamp = generation
     work = Task {
       defer {
@@ -278,16 +290,16 @@ final class RemoteSubscriptionModel {
         preview = nil
         saved = nil
         let unanswered = error is UnansweredStart
+        if unanswered { outcome = UnansweredStart.note }
         if unanswered || code == 404 || code == 409 || (error as? URLError)?.code == .timedOut {
           do { try await load(link) } catch {
             guard generation == stamp else { return }
             suspend(error)
-            if unanswered { notice += UnansweredStart.note }
             return
           }
           let failure = error as? ServiceConnection.Failure
           if unanswered {
-            notice = UnansweredStart.note
+            notice = ""
           } else if failure?.reason == "source_unreadable" {
             notice = SourceReach.refusal
           } else if failure?.modelChanged == true {
@@ -397,7 +409,7 @@ final class RemoteSubscriptionModel {
     do { try await load(link) } catch {
       let code = (error as? ServiceConnection.Failure)?.code
       if Task.isCancelled || code == 401 || code == 403 { throw error }
-      notice = done + "，清单未能刷新。请点「刷新清单」。"
+      outcome = done + "，清单未能刷新。请点「刷新清单」。"
     }
   }
 

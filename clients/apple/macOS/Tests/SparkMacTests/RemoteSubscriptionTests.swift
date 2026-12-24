@@ -146,16 +146,33 @@ struct RemoteSubscriptionTests {
   /// Nothing tells whether the service started the plan, so the app must not say that it didn't.
   @Test(arguments: [0, 500, 502]) func unansweredStartIsNotCalledARefusal(status: Int) async throws {
     let m = try await ready(link(start: { if status == 0 { throw URLError(.timedOut) }; return status }))
-    #expect(m.notice.contains("可能已开始处理") && m.result == nil && m.saved == nil)
+    #expect(m.outcome.contains("可能已开始处理") && m.result == nil && m.saved == nil)
+    // A later failure in the background must not hide it.
+    m.suspend(URLError(.notConnectedToInternet))
+    #expect(m.outcome.contains("可能已开始处理") && m.inbox == nil)
+    m.suspend(ServiceConnection.Failure(code: 401))
+    #expect(m.outcome.isEmpty)
     let refused = try await ready(link(start: { 409 }))
-    #expect(!refused.notice.contains("可能已开始处理"))
+    #expect(refused.outcome.isEmpty && !refused.notice.isEmpty)
   }
 
   @Test func lostListAfterAStartKeepsTheReceipt() async throws {
     let sent = Mutex(false)
     let m = try await ready(link(start: { sent.withLock { $0 = true }; return 200 }, reloadFails: { sent.withLock { $0 } }))
     #expect(m.result?.jobs.count == 1 && m.inbox != nil)
-    #expect(m.notice.contains("已开始处理") && m.notice.contains("未能刷新"))
+    #expect(m.outcome.contains("已开始处理") && m.outcome.contains("未能刷新"))
+  }
+
+  /// Losing the permission always clears the page. An outage only does when nothing is running.
+  @Test(arguments: [(503, false, true), (503, true, false), (401, false, true), (401, true, true)])
+  func backgroundCheckKeepsARunningRequest(status: Int, busy: Bool, cleared: Bool) async throws {
+    let m = RemoteSubscriptionModel()
+    let l = try link()
+    try await m.verify(l)
+    try await m.load(l)
+    m.busy = busy
+    await m.recheck(try link(status))
+    #expect((m.inbox == nil) == cleared)
   }
 
   @Test func startNamesTheModelAndWhoIsPaid() throws {
