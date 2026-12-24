@@ -1,0 +1,434 @@
+package dev.sparkcloud.spark2.core
+
+import java.io.File
+import java.io.IOException
+import java.time.Instant
+import java.util.UUID
+import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+
+/**
+ * The subscriptions of this phone. It asks the sources itself, so no computer and no service is needed.
+ * Every feed has a file of its own, written once its new articles are in the library. Use it from the main thread only.
+ * The rules are those of `Subscriptions.swift`.
+ */
+class Subscriptions internal constructor(private val library: LocalLibrary, load: FeedSource.Load, private val session: MobileSession) {
+    data class Progress(val done: Int, val total: Int)
+
+    data class State(
+        val feeds: List<Feed> = emptyList(),
+        val loaded: Boolean = false,
+        /** Set while the sources are asked. */
+        val progress: Progress? = null,
+        /** What the last round brought. */
+        val result: String? = null,
+        val problem: String? = null,
+        val damaged: Int = 0,
+        /** How many articles there are of every source, by its name. */
+        val tallies: Map<String, LocalLibrary.Tally> = emptyMap(),
+        /** Whether opening Spark asks the sources when an hour has passed. */
+        val isAutomatic: Boolean = true,
+    ) {
+        val failed get() = feeds.filter { it.failure != null }
+        val lastChecked get() = feeds.mapNotNull { it.checked }.maxOrNull()
+        val groups: List<String> get() = feeds.map { it.group }.filter { it.isNotEmpty() }.distinct().sortedWith(NameOrder())
+
+        fun tally(feed: Feed) = tallies[feed.title]
+        /** Two of the same name share their articles, which count once. */
+        fun unread(feeds: List<Feed> = this.feeds) = feeds.map { it.title }.distinct().sumOf { tallies[it]?.unread ?: 0 }
+
+        /** Those of the same rank go by their names. */
+        fun sorted(feeds: List<Feed>, order: Order): List<Feed> = when (order) {
+            Order.NAME -> feeds
+            Order.NEWEST -> feeds.sortedByDescending { tally(it)?.latest ?: 0 }
+            Order.UNREAD -> feeds.sortedByDescending { tally(it)?.unread ?: 0 }
+        }
+    }
+
+    enum class Order(val title: String) { NEWEST("最近更新"), NAME("名称"), UNREAD("未读多的在前") }
+
+    /** What was found at an address, before the person adds it. */
+    class Offer internal constructor(val title: String, val kind: String, val recent: List<String>, internal val address: String, internal val found: FeedSource.Found)
+
+    class Listing internal constructor(internal val feeds: List<FeedSource.Listed>, val known: Int, val left: Int) {
+        /** Not yet on this phone. */
+        val count get() = feeds.size
+    }
+
+    /** The words are shown to the person. */
+    class Refused(val words: String) : Exception(words)
+
+    private val _state = MutableStateFlow(State())
+    val state: StateFlow<State> = _state.asStateFlow()
+    private val source = FeedSource(load)
+    private val folder = File(library.root, "Feeds")
+    private val files = Mutex()
+    private var round: Job? = null
+    /** Whether the round that is going on asks every source. */
+    private var asksAll = false
+
+    private fun feed(id: String) = state.value.feeds.firstOrNull { it.id == id }
+    private suspend fun <T> disk(run: () -> T): T = withContext(Dispatchers.IO + NonCancellable) { run() }
+
+    // Files
+
+    private fun file(id: String) = File(folder, "$id.json")
+
+    /** False when they cannot be read. Nothing is changed then, so no subscription can be taken for missing. */
+    suspend fun open(): Boolean = files.withLock {
+        if (state.value.loaded) return true
+        try {
+            val new = disk {
+                val list = if (folder.exists()) folder.listFiles() ?: throw IOException("closed") else emptyArray()
+                val found = mutableListOf<Feed>()
+                var broken = 0
+                for (file in list) if (file.name.endsWith(".json") && !file.name.startsWith(".")) {
+                    val feed = decodeOrNull<Feed>(String(file.contents() ?: continue))
+                    if (feed != null && file.name == feed.id + ".json") found += feed else broken += 1
+                }
+                State(found.sortedWith(byName()), true, damaged = broken, result = File(folder, "result").contents()?.let { String(it) }, isAutomatic = !File(folder, "manual").exists())
+            }
+            _state.update { new.copy(result = it.result ?: new.result, tallies = it.tallies) }
+            true
+        } catch (_: IOException) {
+            _state.update { it.copy(problem = "订阅暂时读不出来，内容仍在这台设备上。请稍后再试。") }
+            false
+        }
+    }
+
+    private fun byName(): Comparator<Feed> = compareBy<Feed, String>(NameOrder()) { it.title }.thenBy { it.id }
+
+    /** The screen has it at once. The file follows in the order of the changes. */
+    private suspend fun save(feed: Feed): Boolean {
+        val isKnown = feed(feed.id) != null
+        _state.update { now -> now.copy(feeds = (now.feeds.filter { it.id != feed.id } + feed).sortedWith(byName())) }
+        return files.withLock {
+            val now = feed(feed.id) ?: return true
+            try {
+                disk {
+                    folder.makeFolder()
+                    file(now.id).replace(json.encodeToString(now).toByteArray())
+                }
+                true
+            } catch (_: IOException) {
+                _state.update { it.copy(problem = "订阅没有存下，请检查剩余空间。", feeds = if (isKnown) it.feeds else it.feeds.filter { one -> one.id != feed.id }) }
+                false
+            }
+        }
+    }
+
+    private suspend fun tell(result: String) {
+        _state.update { it.copy(result = result) }
+        try {
+            disk {
+                folder.makeFolder()
+                File(folder, "result").replace(result.toByteArray())
+            }
+        } catch (_: IOException) {}
+    }
+
+    suspend fun setAutomatic(on: Boolean) {
+        _state.update { it.copy(isAutomatic = on) }
+        files.withLock {
+            try {
+                disk {
+                    folder.makeFolder()
+                    File(folder, "manual").run { if (on) delete() else createNewFile() }
+                }
+            } catch (_: IOException) { _state.update { it.copy(problem = "这个选择没有存下，请检查剩余空间。", isAutomatic = !on) } }
+        }
+    }
+
+    fun forgetProblem() = _state.update { it.copy(problem = null) }
+
+    /** Counts the articles again. */
+    suspend fun count() {
+        val local = session.openLibrary() ?: return
+        val new = try { library.tallies(local.store.states()) } catch (_: LocalLibrary.Problem) { return }
+        _state.update { if (it.tallies == new) it else it.copy(tallies = new) }
+    }
+
+    // Adding and changing
+
+    private fun known(address: String) = state.value.feeds.firstOrNull { it.address == address || it.feed == address }
+
+    /** Asks the address what it offers. Nothing is kept yet. */
+    suspend fun look(text: String): Offer {
+        if (!open()) throw Refused(state.value.problem.orEmpty())
+        val address = FeedSource.address(text) ?: throw Refused("请输入一个完整的网址。")
+        val found = try { withContext(session.background) { source.find(address) } } catch (stopped: CancellationException) { throw stopped } catch (problem: Exception) {
+            throw Refused(FeedSource.message(problem))
+        }
+        (known(address) ?: known(found.address))?.let { throw Refused("已经订阅了「${it.title}」。") }
+        return Offer(found.title.firstPoints(TITLE), found.kind, found.items.take(5).map { it.title }, address, found)
+    }
+
+    private fun new(title: String, kind: String, group: String, address: String, start: Int) =
+        Feed(UUID.randomUUID().toString().uppercase(), title.trim().firstPoints(TITLE), kind, group.trim(), address = address, added = session.now(), start = start)
+
+    /** Subscribes to what was found and takes the latest articles. */
+    suspend fun add(offer: Offer, title: String, kind: String, group: String, start: Int): Boolean = withContext(NonCancellable) {
+        // It has just been asked, so opening Spark must not ask it again while its articles are written.
+        val feed = new(title.ifBlank { offer.title }, if (kind in Feed.KINDS) kind else offer.kind, group, offer.address, start).copy(feed = offer.found.address, attempted = session.now())
+        if (!open() || known(feed.address) != null || known(offer.found.address) != null || !save(feed)) return@withContext false
+        val new = take(offer.found, feed.id)
+        tell(summary(new.count, 0, emptyList(), 1))
+        finish()
+        true
+    }
+
+    /** Reads a list from another app or from Spark 1.0. Nothing is kept yet. Null when the file holds no such list. */
+    suspend fun listing(data: ByteArray): Listing? {
+        if (!open()) return null
+        val list = withContext(session.background) { FeedSource.list(data) } ?: return null
+        val new = list.feeds.filter { known(it.address) == null }
+        return Listing(new, list.feeds.size - new.size, list.left)
+    }
+
+    /** Subscribes to a whole list. The sources are asked afterwards, some at a time. */
+    suspend fun add(listing: Listing, start: Int) {
+        if (!open()) return
+        withContext(NonCancellable) { for (row in listing.feeds) if (known(row.address) == null && !save(new(row.title, row.kind, row.group, row.address, start))) break }
+        session.work { check(state.value.feeds.filter { it.checked == null }.map { it.id }.toSet()) }
+    }
+
+    suspend fun change(id: String, title: String, kind: String, group: String, skipsShorts: Boolean) = withContext(NonCancellable) {
+        val old = feed(id) ?: return@withContext
+        val name = title.trim().firstPoints(TITLE).ifEmpty { old.title }
+        if (!save(old.copy(title = name, kind = if (kind in Feed.KINDS) kind else old.kind, group = group.trim(), skipsShorts = skipsShorts)) || name == old.title) return@withContext
+        try { library.rename(id, name) } catch (problem: LocalLibrary.Problem) { _state.update { it.copy(problem = problem.words) } }
+        val folded = session.openLibrary()?.folded
+        if (folded != null && old.title in folded.names.value) {
+            folded.set(name, true)
+            if (state.value.feeds.none { it.title == old.title }) folded.set(old.title, false)
+        }
+        session.openLibrary()?.refreshLists()
+        Unit
+    }
+
+    /** The articles stay in the library. */
+    suspend fun remove(id: String) {
+        files.withLock {
+            try {
+                disk { java.nio.file.Files.deleteIfExists(file(id).toPath()) }
+                _state.update { now -> now.copy(feeds = now.feeds.filter { it.id != id }) }
+            } catch (_: IOException) { _state.update { it.copy(problem = "没有退订成功，请再试一次。") } }
+        }
+    }
+
+    // Checking
+
+    /** Asks the sources that were not asked for an hour, when the person wants that. */
+    suspend fun checkIfDue(now: Long = session.now()) {
+        // A round that is going on asks them, or was stopped on purpose.
+        if (round != null || !open() || !state.value.isAutomatic || round != null) return
+        val due = state.value.feeds.filter { feed -> feed.attempted?.let { abs(now - it) >= HOUR } ?: true }.map { it.id }.toSet()
+        if (due.isNotEmpty()) check(due)
+    }
+
+    /** Asks these sources, or all of them. A second wish for all of them waits for the first. */
+    suspend fun check(ids: Set<String>? = null) {
+        while (true) {
+            val going = round ?: break
+            val isEnough = ids == null && asksAll
+            going.join()
+            if (isEnough) return
+        }
+        asksAll = ids == null
+        val new = session.scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try { run(ids) } finally {
+                round = null
+                _state.update { it.copy(progress = null) }
+            }
+        }
+        round = new
+        new.start()
+        new.join()
+    }
+
+    fun stop() { round?.cancel() }
+
+    private suspend fun run(ids: Set<String>?) {
+        if (!open()) return
+        val asked = state.value.feeds.filter { ids == null || it.id in ids }
+        if (asked.isEmpty()) return
+        _state.update { it.copy(problem = null, progress = Progress(0, asked.size)) }
+        var new = 0
+        var left = 0
+        var done = 0
+        val failed = mutableListOf<String>()
+        var isOffline = false
+        var isStopped = false
+        try {
+            coroutineScope {
+                val rest = asked.iterator()
+                repeat(6) {
+                    launch {
+                        while (!isOffline && rest.hasNext()) {
+                            val feed = rest.next()
+                            try {
+                                val found = withContext(session.background) { source.read(feed) }
+                                // What was begun is finished, or articles would come without being remembered.
+                                val taken = withContext(NonCancellable) { take(found, feed.id) }
+                                new += taken.count
+                                left += taken.left
+                            } catch (stopped: CancellationException) {
+                                throw stopped
+                            } catch (_: PageReader.Offline) {
+                                isOffline = true
+                            } catch (problem: Exception) {
+                                val words = FeedSource.message(problem)
+                                feed(feed.id)?.let {
+                                    withContext(NonCancellable) { save(it.copy(failure = words, attempted = session.now())) }
+                                    failed += it.title
+                                }
+                            }
+                            done += 1
+                            _state.update { it.copy(progress = Progress(done, asked.size)) }
+                        }
+                    }
+                }
+            }
+        } catch (_: CancellationException) { isStopped = true }
+        withContext(NonCancellable) {
+            val begin = if (isStopped) "已停止。" else if (isOffline) "没有网络，连上后再检查。" else ""
+            val name = if (asked.size == 1 && state.value.feeds.size > 1) "「${asked[0].title}」" else ""
+            tell(begin + if ((isOffline || isStopped) && new == 0) "" else name + summary(new, left, failed, asked.size))
+            if (new > 0) finish()
+        }
+    }
+
+    private class Taken(val count: Int, val left: Int)
+    private class Plan(val wanted: List<FeedItem>, val rest: List<FeedItem>, val passed: List<String>)
+
+    /** What of this is new. A long feed takes a while. */
+    private fun plan(found: FeedSource.Found, feed: Feed): Plan {
+        val isFirst = feed.checked == null
+        val old = feed.seen.toHashSet()
+        val known = HashSet<String>()
+        val passed = mutableListOf<String>()
+        val new = mutableListOf<FeedItem>()
+        // A list without dates may reach further back than the feed did. What stands below something known is old.
+        val edge = if (isFirst || !found.isNewestFirst) -1 else found.items.indexOfFirst { it.stamps.any(old::contains) }
+        found.items.forEachIndexed { place, item ->
+            if (item.stamps.any { it in old || it in known }) return@forEachIndexed
+            known += item.stamps
+            // A source that changes its marks or shows more of its past brings nothing new. A day is left for time zones.
+            val isOld = !isFirst && item.published != null && feed.since != null && item.published < feed.since - 86_400
+            if (isOld || edge in 0 until place || feed.skipsShorts && item.isShort) passed += item.stamps else new += item
+        }
+        // Items without a date stand where the source put them.
+        if (new.all { it.published != null }) new.sortByDescending { it.published }
+        val count = if (isFirst) feed.start else MOST
+        return Plan(new.take(count), new.drop(count), passed)
+    }
+
+    /** Puts what is new into the library and then remembers it. If the app ends in between, the library knows the articles by their names. */
+    private suspend fun take(found: FeedSource.Found, id: String): Taken {
+        val old = feed(id) ?: return Taken(0, 0)
+        val isFirst = old.checked == null
+        val plan = withContext(session.background) { plan(found, old) }
+        val marks = plan.passed.toMutableList()
+        var count = 0
+        plan.wanted.forEachIndexed { place, item ->
+            // Left meanwhile.
+            val feed = feed(id) ?: return Taken(count, 0)
+            try {
+                // What was there before the subscription is not new today.
+                val at = session.now() - place
+                if (library.take(item, feed, if (isFirst) minOf(item.published ?: at, at) else at) != null) count += 1
+            } catch (problem: LocalLibrary.Problem) {
+                _state.update { it.copy(problem = problem.words) }
+                return Taken(count, 0)
+            }
+            marks += item.stamps
+        }
+        // It may have been changed or removed while the library was written.
+        val feed = feed(id) ?: return Taken(count, 0)
+        if (feed.title != old.title) try { library.rename(id, feed.title) } catch (_: LocalLibrary.Problem) {}
+        val now = session.now()
+        val seen = withContext(session.background) {
+            if (isFirst) plan.rest.flatMapTo(marks) { it.stamps }
+            // What the source still shows, and as much again of what it showed before.
+            val shown = found.items.flatMapTo(HashSet()) { it.stamps }
+            val (still, gone) = (marks + old.seen).partition(shown::contains)
+            still + gone.take(400)
+        }
+        val dates = found.items.mapNotNull { it.published }
+        val last = feed(id) ?: return Taken(count, 0)
+        save(last.copy(
+            // A date that is still to come must not make everything before it old.
+            since = if (isFirst) (plan.wanted.mapNotNull { it.published }.minOrNull() ?: dates.maxOrNull())?.coerceAtMost(now) else last.since,
+            latest = (dates.filter { it <= now } + listOfNotNull(last.latest)).maxOrNull(), seen = seen, checked = now, attempted = now, failure = null, feed = found.address,
+            arrived = if (count > 0) now else last.arrived))
+        return Taken(count, if (isFirst) 0 else plan.rest.size)
+    }
+
+    private suspend fun finish() {
+        val local = session.openLibrary() ?: return
+        local.refreshLists()
+        local.clipper?.run()
+    }
+
+    private companion object {
+        /** The most articles that one source brings at a time. */
+        const val MOST = 20
+        const val HOUR = 3600
+        const val TITLE = 200
+
+        fun summary(new: Int, left: Int, failed: List<String>, total: Int): String = listOf(
+            if (new > 0) "收到 $new 篇新内容" else if (failed.size == total) "" else "没有新内容",
+            if (left > 0) "还有 $left 篇，再检查一次接着收" else "",
+            if (failed.isEmpty()) "" else "${failed.size} 个来源没有打开：" + failed.take(3).joinToString("、") + if (failed.size > 3) "等" else "",
+        ).filter { it.isNotEmpty() }.joinToString("；") + "。"
+    }
+}
+
+/** Sources that a list shows as one row each, as the groups of Spark 1.0. The person chooses them on this phone. */
+class FoldedSources internal constructor(private val file: File) {
+    private val _names = MutableStateFlow(emptySet<String>())
+    val names: StateFlow<Set<String>> = _names.asStateFlow()
+    /** False while the file cannot be read, so that it is never written over. */
+    private var loaded = false
+
+    init { load() }
+
+    private fun load(): Boolean {
+        if (loaded) return true
+        val data = try { file.contents() } catch (_: IOException) { return false }
+        _names.value = data?.let { decodeOrNull<Set<String>>(String(it)) }.orEmpty()
+        loaded = true
+        return true
+    }
+
+    fun holds(item: ShelfItem) = item.source != null && item.source in names.value
+
+    /** Only the first row of every folded source, which stands for all of them. */
+    fun fold(items: List<ShelfItem>): List<ShelfItem> {
+        val seen = mutableSetOf<String>()
+        return items.filter { !holds(it) || seen.add(it.source!!) }
+    }
+
+    fun set(name: String, on: Boolean) {
+        if (name.isEmpty() || !load()) return
+        _names.update { if (on) it + name else it - name }
+        // Only how a list looks, so its loss costs nothing.
+        try {
+            file.parentFile.makeFolder()
+            file.replace(json.encodeToString(names.value).toByteArray())
+        } catch (_: IOException) {}
+    }
+}

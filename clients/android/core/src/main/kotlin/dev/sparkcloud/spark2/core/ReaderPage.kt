@@ -42,6 +42,8 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
         val original: String? = null,
         /** Who wrote it and when, as the text says. */
         val facts: ArticleFacts = ArticleFacts(),
+        /** A search led to the thoughts or to a note that is not in the text any more. The screen opens the notes once. */
+        val asksNotes: Boolean = false,
     ) {
         /** The drafts that have text, in reading order. */
         val sections get() = ReadingSection.entries.filter { !blocks[it].isNullOrEmpty() }
@@ -95,8 +97,8 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
         internal fun copy(
             document: ReaderDocument? = this.document, loading: Boolean = this.loading, problem: String? = this.problem,
             section: ReadingSection = this.section, pictures: Pictures = this.pictures, files: Map<String, ByteArray> = this.files,
-            record: ReadingRecord = this.record, spots: Map<String, Spot> = this.spots, jump: Jump? = this.jump,
-        ) = State(document, loading, problem, section, blocks, rows, outlines, paragraphs, pictures, files, record, spots, jump, original, facts)
+            record: ReadingRecord = this.record, spots: Map<String, Spot> = this.spots, jump: Jump? = this.jump, asksNotes: Boolean = this.asksNotes,
+        ) = State(document, loading, problem, section, blocks, rows, outlines, paragraphs, pictures, files, record, spots, jump, original, facts, asksNotes)
     }
 
     private val store get() = connection.store
@@ -140,6 +142,48 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
     /** The screen went there. Coming back to the page must not lead there again. */
     fun followed(jump: Jump) = _state.update { if (it.jump === jump) it.copy(jump = null) else it }
 
+    private var sought: Pair<SearchWords, ShelfHit?>? = null
+
+    /** Opens where the words of a search stand, also when the page was open before. */
+    suspend fun seek(words: String, hit: ShelfHit?) {
+        sought = SearchWords(words) to hit
+        if (state.value.document != null) followSought()
+    }
+
+    fun openedNotes() = _state.update { it.copy(asksNotes = false) }
+
+    private suspend fun followSought() {
+        val (words, hit) = sought ?: return
+        sought = null
+        if (words.isEmpty) return
+        val now = state.value
+        when (hit?.place) {
+            ShelfHit.Place.REFLECTION -> _state.update { it.copy(asksNotes = true) }
+            ShelfHit.Place.NOTE, ShelfHit.Place.QUOTE -> {
+                val highlight = now.record.highlights.firstOrNull { it.id == hit.mark }
+                val spot = now.spots[hit.mark]
+                if (highlight == null || spot == null) _state.update { it.copy(asksNotes = true) } else go(highlight.section, spot.path[0], spot.start)
+            }
+            // Only the title may have them, and then the article opens where it was left. To know that, all of it is read.
+            ShelfHit.Place.BODY, null -> {
+                val (section, block, offset) = withContext(connection.session.background) {
+                    now.sections.firstNotNullOfOrNull { section ->
+                        val blocks = now.blocks.getValue(section)
+                        blocks.indexOfFirst { it.holds(words) }.takeIf { it >= 0 }?.let { Triple(section, it, offset(blocks[it], words)) }
+                    }
+                } ?: return
+                // The person went elsewhere meanwhile, or the text is another one.
+                val then = state.value
+                if (then.document === now.document && then.section == now.section && then.jump === now.jump) go(section, block, offset)
+            }
+        }
+    }
+
+    private fun offset(block: ArticleBlock, words: SearchWords): Int {
+        val text = ArticleText.plain((block.kind as? ArticleBlock.Kind.Paragraph)?.text ?: return 0)
+        return words.ranges(text).firstOrNull()?.let { text.codePointCount(0, it.first) } ?: 0
+    }
+
     /** Also asks again for a page that was read before, because its owner may have changed or withdrawn it. */
     suspend fun open() {
         if (connection.ended || state.value.loading) return
@@ -168,6 +212,7 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
                                      files = if (changed) emptyMap() else now.files, jump = places[section]?.takeIf { changed }?.let { Jump(section, it) })
             // Something may have been marked while the new text was read.
             refresh()
+            followSought()
         } catch (problem: ReadingProblem) {
             failed(problem)
         } finally {
@@ -179,7 +224,7 @@ class ReaderPage internal constructor(val item: ShelfItem, private val connectio
         val texts = mapOf(ReadingSection.SUMMARY to new.summary, ReadingSection.BODY to new.body)
         val blocks = texts.mapValues { ArticleBlock.parse(it.value, new.title) }
         return State(new, blocks = blocks, rows = blocks.mapValues { rows(it.value) }, outlines = blocks.mapValues { headings(it.value) }, paragraphs = texts.mapValues { SparkText.paragraphs(it.value) },
-                     record = record, spots = located(record.highlights, blocks), original = original(new.body), facts = ArticleFacts.of(new.body))
+                     record = record, spots = located(record.highlights, blocks), original = original(new.body), facts = ArticleFacts.of(new.body).let { ArticleFacts(new.author ?: it.author, new.published ?: it.published, new.seconds ?: it.seconds) })
     }
 
     private fun located(highlights: List<Highlight>, blocks: Map<ReadingSection, List<ArticleBlock>>) =

@@ -14,7 +14,9 @@ import okhttp3.Callback
 import okhttp3.CookieJar
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okio.Buffer
 
@@ -23,6 +25,10 @@ fun interface WebLoader {
     class TooLarge : IOException("too large")
 
     suspend fun load(address: String): ByteArray
+
+    /** The site answered, and not with the file. */
+    class Refused(val status: Int) : IOException("status $status")
+    class Answer(val data: ByteArray, /** Where the file lay in the end. */ val address: String)
 
     companion object {
         const val LIMIT = 8_000_000L
@@ -72,22 +78,35 @@ fun interface WebLoader {
             return data.readByteArray()
         }
 
-        val network = WebLoader { address ->
-            val url = WebAddress.encrypted(address) ?: throw IOException("refused address")
-            val call = client.newCall(Request.Builder().url(url).header("User-Agent", "Spark/1.0").build())
-            suspendCancellableCoroutine { done ->
-                done.invokeOnCancellation { call.cancel() }
-                call.enqueue(object : Callback {
-                    override fun onFailure(call: Call, e: IOException) = done.resumeWith(Result.failure(e))
+        val network = WebLoader { ask(it).data }
 
-                    override fun onResponse(call: Call, response: Response) = done.resumeWith(runCatching {
-                        response.use {
-                            if (it.code != 200) throw IOException("status ${it.code}")
-                            contents(it)
-                        }
+        /** Every step of a redirect is asked for with encryption. With a [body] of JSON it is sent there, and not followed. */
+        suspend fun ask(address: String, body: String? = null): Answer {
+            var next = address
+            repeat(8) {
+                val url = WebAddress.encrypted(next) ?: throw IOException("refused address")
+                val request = Request.Builder().url(url).header("User-Agent", "Spark/1.0")
+                if (body != null) request.post(body.toRequestBody("application/json".toMediaType()))
+                val call = steps.newCall(request.build())
+                val answer = suspendCancellableCoroutine { done ->
+                    done.invokeOnCancellation { call.cancel() }
+                    call.enqueue(object : Callback {
+                        override fun onFailure(call: Call, e: IOException) = done.resumeWith(Result.failure(e))
+
+                        override fun onResponse(call: Call, response: Response) = done.resumeWith(runCatching {
+                            response.use {
+                                val target = it.header("Location")?.takeIf { _ -> body == null && it.isRedirect }?.let(it.request.url::resolve)
+                                if (target != null) Answer(ByteArray(0), target.toString()) to true
+                                else if (it.code != 200) throw Refused(it.code)
+                                else Answer(contents(it), it.request.url.toString()) to false
+                            }
+                        })
                     })
-                })
+                }
+                if (!answer.second) return answer.first
+                next = answer.first.address
             }
+            throw IOException("too many steps")
         }
     }
 }

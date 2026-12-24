@@ -66,9 +66,11 @@ class ReadingClient(val route: ServiceRoute, private val token: String, private 
         return info
     }
 
-    suspend fun shelf(query: String = "", today: Long = 0, after: String = "", filter: ShelfFilter = ShelfFilter()): ShelfPage =
+    suspend fun shelf(query: String = "", today: Long = 0, after: String = "", filter: ShelfFilter = ShelfFilter(), order: ShelfOrder = ShelfOrder.NEWEST): ShelfPage =
         call(Operation.SHELF, "query" to JsonPrimitive(query), "today" to JsonPrimitive(today), "after" to JsonPrimitive(after),
-             *filter.payload.map { it.key to JsonPrimitive(it.value) }.toTypedArray())
+             *filter.payload.map { it.key to JsonPrimitive(it.value) }.toTypedArray(),
+             // Only the library of this phone knows another order.
+             *(if (order == ShelfOrder.NEWEST) emptyArray() else arrayOf("order" to JsonPrimitive(order.key))))
 
     suspend fun facets(): ShelfFacets = call(Operation.FACETS)
 

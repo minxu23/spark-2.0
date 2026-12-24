@@ -43,6 +43,9 @@ class Connection internal constructor(
     var clipper: Clipper? = null
         internal set
 
+    /** Sources that stand as one row. Only the library of this phone has them. */
+    val folded: FoldedSources? = library?.let { FoldedSources(java.io.File(it.root, "folded.json")) }
+
     /** Whether the service knows the parts of the shelf. */
     val hasFacets get() = info.library?.filters == true
     val hasLists get() = info.library?.lists == true
@@ -126,6 +129,45 @@ class Connection internal constructor(
         null
     }
 
+    /** Moves several articles into the trash and then reads the lists once. Returns what stayed and why. */
+    suspend fun archive(items: List<ShelfItem>): String? = whole {
+        val library = library ?: return@whole "这里不能移到废纸篓。"
+        var left = 0
+        var reason: String? = null
+        for (item in items) try {
+            library.setArchived(item.id, true)
+            forget(item.key)
+            pages.remove(item.key)
+        } catch (problem: LocalLibrary.Problem) {
+            left += 1
+            reason = reason ?: problem.words
+        }
+        refreshLists()
+        if (left == 0) null else if (items.size == 1) reason else "有 $left 篇没有移动。$reason"
+    }
+
+    sealed interface Shared {
+        class Page(val address: String) : Shared
+        class Text(val title: String, val text: String) : Shared
+        class Problem(val words: String) : Shared
+    }
+
+    /** What another app gets. The page of the article where there is one, as in Spark 1.0. Without one only the person's own text goes out. */
+    suspend fun share(item: ShelfItem): Shared {
+        item.link?.let { ArticleBlock.webAddress(it) }?.let { return Shared.Page(it) }
+        return try {
+            val document = client.reader(item.key)
+            ReaderPage.original(document.body)?.let { return Shared.Page(it) }
+            // The words of a publisher are not the person's own either.
+            if (library == null || library.isPublished(item.id)) return Shared.Problem("这篇没有原网页，不能分享。")
+            val text = document.body.trim()
+            Shared.Text(document.title, if (text.length > 20_000) text.firstPoints(20_000) + "…" else text)
+        } catch (problem: ReadingProblem) {
+            session.check(problem, this)
+            Shared.Problem(MobileSession.message(problem))
+        } catch (problem: LocalLibrary.Problem) { Shared.Problem(problem.words) }
+    }
+
     suspend fun trash(): List<LocalLibrary.Trashed> = library?.trash().orEmpty()
 
     /** Takes an article out of the trash for good, with its notes. */
@@ -149,7 +191,13 @@ class Connection internal constructor(
 }
 
 /** What the phone needs to be useful without any service. */
-class Standalone(val library: LocalLibrary, val reader: PageReader, val loader: WebLoader = WebLoader.network, val fitter: PictureFitter)
+class Standalone internal constructor(val library: LocalLibrary, val reader: PageReader, val loader: WebLoader, val fitter: PictureFitter, internal val feeds: FeedSource.Load) {
+    /** [isOffline] tells a missing network from a site that does not answer. */
+    constructor(library: LocalLibrary, reader: PageReader, fitter: PictureFitter, isOffline: () -> Boolean) :
+        this(library, reader, WebLoader.network, fitter, { address, body ->
+            try { WebLoader.ask(address, body) } catch (problem: java.io.IOException) { throw if (problem !is WebLoader.Refused && isOffline()) PageReader.Offline() else problem }
+        })
+}
 
 /** Pairing and the connection that comes out of it. Use it from the main thread only; [scope] has to run there. */
 class MobileSession(
@@ -208,6 +256,8 @@ class MobileSession(
 
     val library: LocalLibrary? get() = standalone?.library
     private var local: Connection? = null
+    /** The subscriptions of this phone. */
+    val subscriptions: Subscriptions? = standalone?.let { Subscriptions(it.library, it.feeds, this) }
     private var showsLocal = false
 
     private fun choose() { _current.value = if (showsLocal) local else _connection.value }
@@ -231,6 +281,7 @@ class MobileSession(
         library?.wasOpen = true
         choose()
         local.clipper?.run()
+        work { subscriptions?.checkIfDue() }
     }
 
     /** Something was stored from another app. Whoever has no service finds it when Spark opens. */
@@ -248,7 +299,10 @@ class MobileSession(
 
     /** The app comes to the front again. */
     fun resume() {
-        if (!showsLocal && library?.wasOpen == true) showLibrary() else if (showsLocal) local?.clipper?.run()
+        if (!showsLocal && library?.wasOpen == true) showLibrary() else if (showsLocal) {
+            local?.clipper?.run()
+            work { subscriptions?.checkIfDue() }
+        }
     }
 
     /** Work that must not stop when its screen closes. */

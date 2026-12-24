@@ -74,7 +74,10 @@ fun interface Transport {
 }
 
 internal fun fingerprint(data: ByteArray): String =
-    MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(java.util.Locale.ROOT, it) }
+    MessageDigest.getInstance("SHA-256").digest(data).let { sum ->
+        // A feed can name twenty thousand articles, and a format for every byte takes long.
+        String(CharArray(sum.size * 2) { "0123456789abcdef"[sum[it / 2].toInt() shr (if (it % 2 == 0) 4 else 0) and 15] })
+    }
 
 class HttpsTransport : Transport {
     private val open = OkHttpClient.Builder()

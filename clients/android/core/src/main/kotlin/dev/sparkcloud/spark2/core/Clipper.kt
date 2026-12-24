@@ -102,7 +102,8 @@ class Clipper internal constructor(
             if (!library.begin(id)) throw PageReader.Refused("读取这个网页时 Spark 几次意外中断。可以重试，或手动粘贴正文。")
             val page = reader.read(url)
             val entry = library.entry(id) ?: return true
-            val taken = withContext(background) { pictures.take(page.text, entry.files, isNew = true) }
+            // A subscription brings many articles that nobody may open, so their pictures wait until the person asks.
+            val taken = if (entry.feed != null) PagePictures.Taken(page.text) else withContext(background) { pictures.take(page.text, entry.files, isNew = true) }
             val new = library.arrived(id, page.title, taken.text, page.facts, taken.files)
             step = State.Step.READY
             set(id) { it.copy(pictures = taken.note) }

@@ -51,7 +51,7 @@ class ReadingTest {
         assertTrue(session.connection.value != null)
     }
 
-    @Test fun todayStartsAtLocalMidnightAndMovesOn() = runTest {
+    @Test fun todayStartsAWeekAgoAtLocalMidnightAndMovesOn() = runTest {
         service.shelfPages["|"] = page()
         val list = connection().today
         val now = Instant.ofEpochSecond(NOW)
@@ -59,7 +59,8 @@ class ReadingTest {
         list.refreshAfterMidnight(now)
         list.refreshAfterMidnight(now.plusSeconds(86_400))
         val starts = service.calls.filter { it.operation == "shelf" }.map { it.body.getValue("today").jsonPrimitive.long }
-        assertEquals(listOf(now, now.plusSeconds(86_400)).map { ShelfList.midnight(it) }, starts)
+        assertEquals(listOf(now, now.plusSeconds(86_400)).map { ShelfList.week(it) }, starts)
+        assertEquals(NOW - 16 * 3600 - 6 * 86_400, ShelfList.week(now, ZoneId.of("Asia/Shanghai")))
         // 2027-01-15 16:00 in Shanghai.
         assertEquals(NOW - 16 * 3600, ShelfList.midnight(now, ZoneId.of("Asia/Shanghai")))
     }

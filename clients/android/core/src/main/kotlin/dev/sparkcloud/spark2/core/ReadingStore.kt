@@ -133,8 +133,7 @@ class ReadingStore internal constructor(folder: File?, private val identity: Ide
     /** The choices and notes of the person, by article, for the lists of the library. */
     internal fun states(): Map<String, LocalLibrary.State> = records.entries.filter { it.key.kind == ResourceKind.DOC }.associate { (key, record) ->
         key.id to LocalLibrary.State(record.read == true, record.starred == true, record.later == true,
-                                     record.highlights.map { it.note }.filter { it.isNotEmpty() } + listOf(record.reflection).filter { it.isNotEmpty() },
-                                     record.highlights.size + if (record.reflection.isEmpty()) 0 else 1)
+                                     record.highlights.map { LocalLibrary.State.Mark(it.id, it.quote.orEmpty(), it.note) }, record.reflection)
     }
 
     private companion object { val EMPTY = ReadingRecord() }

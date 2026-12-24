@@ -46,7 +46,7 @@ class PageCapture(private val context: Context) : PageReader {
         "(() => { const articleOf = ${raw(R.raw.article)}\nreturn (${raw(R.raw.extract)})(%s, true) })()"
     }
 
-    private val isOffline: Boolean
+    val isOffline: Boolean
         get() {
             val networks = context.getSystemService(ConnectivityManager::class.java)
             return networks.getNetworkCapabilities(networks.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != true

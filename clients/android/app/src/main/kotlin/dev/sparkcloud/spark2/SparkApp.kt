@@ -23,7 +23,7 @@ class SparkApp : Application() {
     /** Belongs to the process, so that turning the phone or closing the window does not end a pairing or the reading of a page. */
     val session by lazy {
         MobileSession(KeystoreStore(this), HttpsTransport(), CoroutineScope(SupervisorJob() + Dispatchers.Main), notes = File(filesDir, "Reading"),
-                      standalone = Standalone(LocalLibrary(root), PageCapture(this), fitter = Pictures))
+                      standalone = PageCapture(this).let { capture -> Standalone(LocalLibrary(root), capture, Pictures) { capture.isOffline } })
     }
     val note by lazy { NoteDraft(root) }
 }

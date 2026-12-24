@@ -38,7 +38,7 @@ class LocalLibraryTest {
         MemoryStore(), service, backgroundScope, StandardTestDispatcher(testScheduler), File(root, "Service"),
         Standalone(library, { read(it) }, { asked += it; web[it] ?: throw IOException("gone") }, {
             if (it.size < 3) PictureFitter.Answer.Tiny else PictureFitter.Answer.Picture(it, "png")
-        })) { time }
+        }, { _, _ -> throw PageReader.Offline() })) { time }
 
     private fun TestScope.connection(library: LocalLibrary = library()): Connection = session(library).also { it.showLibrary() }.current.value!!
 
@@ -254,7 +254,7 @@ class LocalLibraryTest {
         page.open()
         page.setReflection("独特的想法")
         assertEquals(listOf("n007"), connection.ids(query = "独特"))
-        assertEquals("笔记：独特的想法", list.state.value.items.single().summary)
+        assertEquals("独特的想法", list.state.value.hits.values.single().excerpt)
     }
 
     @Test fun oneDamagedArticleHidesNoOther() = runTest {

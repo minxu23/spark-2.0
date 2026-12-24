@@ -1,0 +1,249 @@
+package dev.sparkcloud.spark2.core
+
+import java.io.IOException
+import java.io.InterruptedIOException
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+/** A subscription of this phone. */
+@Serializable
+data class Feed internal constructor(
+    val id: String,
+    val title: String,
+    /** One of [KINDS]. Its articles come to that part of the shelf. */
+    val kind: String,
+    /** A name that the person chose, to find it among many. */
+    val group: String = "",
+    val skipsShorts: Boolean = false,
+    /** As it was entered: the page of a channel, or the feed itself. */
+    val address: String,
+    /** Where the feed lies, once that is known. */
+    internal val feed: String? = null,
+    internal val added: Long,
+    /** How many of the articles that are already there come in the first time. */
+    internal val start: Int,
+    /** Unix seconds, as all moments here. */
+    val checked: Long? = null,
+    internal val attempted: Long? = null,
+    val failure: String? = null,
+    /** When something new came last. */
+    val arrived: Long? = null,
+    /** Articles that are older came before the subscription. */
+    internal val since: Long? = null,
+    /** The date of the newest one that was seen. */
+    internal val latest: Long? = null,
+    /** The marks of what was taken or left out. */
+    internal val seen: List<String> = emptyList(),
+) {
+    companion object { val KINDS = listOf("信息", "播客", "会议") }
+}
+
+/** Finds and reads feeds on the network. The rules are those of `FeedSource.swift`. */
+internal class FeedSource(private val load: Load) {
+    fun interface Load {
+        /** With a [body] of JSON it is sent there. */
+        suspend fun load(address: String, body: String?): WebLoader.Answer
+    }
+
+    /** The words are shown to the person. */
+    class Failure(val words: String) : Exception(words)
+
+    class Found(
+        val title: String,
+        /** Where the feed lies. */
+        val address: String,
+        val items: List<FeedItem>,
+        /** The videos of a channel, without dates, and reaching further back than its feed. */
+        val isNewestFirst: Boolean = false,
+    ) {
+        val kind get() = if (items.any { it.isEpisode }) "播客" else "信息"
+    }
+
+    private suspend fun get(address: String): WebLoader.Answer = load.load(WebAddress.encrypted(address) ?: throw Failure("地址不对。"), null)
+
+    // Finding
+
+    /** Reads a feed from its own address or from a page that names it. */
+    suspend fun find(address: String, skipsShorts: Boolean = false): Found {
+        val url = address.toHttpUrlOrNull() ?: throw Failure("地址不对。")
+        known(url, skipsShorts)?.let { return it }
+        val answer = get(address)
+        val base = answer.address.toHttpUrl()
+        FeedReader.read(answer.data, base)?.let { return Found(it.title.ifEmpty { url.host }, answer.address, it.items) }
+        val next = named(String(answer.data, 0, minOf(answer.data.size, 1_000_000)), base) ?: throw Failure("这个网页没有提供订阅地址。可以换成它的 RSS 或 Atom 地址再试。")
+        val feed = get(next)
+        val read = FeedReader.read(feed.data, feed.address.toHttpUrl()) ?: throw Failure("这个网页给出的订阅地址读不出来。")
+        return Found(read.title.ifEmpty { url.host }, feed.address, read.items)
+    }
+
+    /** Reads a subscription again. */
+    suspend fun read(feed: Feed): Found = find(feed.feed ?: feed.address, feed.skipsShorts).also { found -> found.items.forEach { it.stamps } }
+
+    /** Places that do not name their feeds on the page. Null for all others. */
+    private suspend fun known(url: HttpUrl, skipsShorts: Boolean): Found? {
+        val parts = url.pathSegments.filter { it.isNotEmpty() }
+        if (url.host == "podcasts.apple.com") {
+            val id = parts.lastOrNull()?.let { SHOW.matchEntire(it) }?.groupValues?.get(1) ?: throw Failure("请使用这个播客的节目页地址。")
+            val results = tree(get("https://itunes.apple.com/lookup?entity=podcast&id=$id").data)["results"] as? JsonArray
+            return find((results?.firstOrNull() as? JsonObject)?.word("feedUrl") ?: throw Failure("Apple 播客没有给出这个节目的订阅地址。"))
+        }
+        if (url.host.endsWith(".substack.com") && parts.singleOrNull() in listOf("podcast", "archive")) return find("https://${url.host}/feed")
+        if (url.host !in listOf("youtube.com", "www.youtube.com", "m.youtube.com")) return null
+        if (parts == listOf("feeds", "videos.xml")) {
+            // Everything that a channel shows is also a list of its own, and so are its longer videos. The list does not tell which are short.
+            val list = url.queryParameter("playlist_id") ?: url.queryParameter("channel_id")?.let { (if (skipsShorts) "UULF" else "UU") + it.drop(2) }
+            return try {
+                val read = FeedReader.read(get(url.toString()).data, url) ?: throw Failure("YouTube 没有给出这个频道的内容。")
+                Found(read.title, url.toString(), read.items)
+            } catch (refused: WebLoader.Refused) {
+                if (list == null || refused.status != 404 && refused.status < 500) throw refused
+                // Some lists have no feed, as Spark 1.0 found out, and at times YouTube answers for none of them.
+                val (title, items) = playlist(list)
+                Found(title, url.toString(), items, isNewestFirst = list.startsWith("UU"))
+            }
+        }
+        url.queryParameter("list")?.takeIf(LIST::matches)?.let { return known("$VIDEOS?playlist_id=$it".toHttpUrl(), skipsShorts) }
+        var channel = if (parts.firstOrNull() == "channel") parts.getOrNull(1).orEmpty() else ""
+        val name = parts.firstOrNull()
+        if (channel.isEmpty() && name != null && (name.startsWith("@") || name in listOf("c", "user"))) {
+            val page = "https://www.youtube.com/" + if (name.startsWith("@")) name else parts.take(2).joinToString("/")
+            channel = ((ask("navigation/resolve_url") { put("url", page) }["endpoint"] as? JsonObject)?.get("browseEndpoint") as? JsonObject)?.word("browseId").orEmpty()
+        }
+        if (!CHANNEL.matches(channel)) throw Failure("没有认出这个频道，请使用频道页或播放列表的地址。")
+        return known("$VIDEOS?channel_id=$channel".toHttpUrl(), skipsShorts)
+    }
+
+    // YouTube without a feed
+
+    private fun tree(data: ByteArray): JsonObject = try { json.parseToJsonElement(String(data)) as? JsonObject } catch (_: SerializationException) { null } ?: throw Failure("网站的回答读不出来。")
+    private fun JsonObject.word(name: String) = (this[name] as? JsonPrimitive)?.contentOrNull
+
+    private suspend fun ask(operation: String, fields: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): JsonObject {
+        val body = buildJsonObject {
+            fields()
+            putJsonObject("context") { putJsonObject("client") { put("clientName", "WEB"); put("clientVersion", "2.20260101.00.00"); put("hl", "en") } }
+        }
+        return tree(load.load("https://www.youtube.com/youtubei/v1/$operation?prettyPrint=false", body.toString()).data)
+    }
+
+    private suspend fun playlist(id: String): Pair<String, List<FeedItem>> {
+        val items = linkedMapOf<String, FeedItem>()
+        fun JsonObject.inner(name: String) = this[name] as? JsonObject
+        fun walk(value: JsonElement) {
+            if (value is JsonArray) return value.forEach(::walk)
+            if (value !is JsonObject) return
+            val video = value.inner("lockupViewModel")
+            val name = video?.word("contentId")
+            if (name == null || video.word("contentType") != "LOCKUP_CONTENT_TYPE_VIDEO") return value.values.forEach(::walk)
+            val title = video.inner("metadata")?.inner("lockupMetadataViewModel")?.inner("title")?.word("content").orEmpty()
+            if (title !in listOf("", "[Private video]", "[Deleted video]")) items.putIfAbsent(name, FeedItem(title, "https://www.youtube.com/watch?v=$name", video = name))
+        }
+        val answer = ask("browse") { put("browseId", "VL$id") }
+        walk(answer)
+        if (items.isEmpty()) throw Failure("这个播放列表打不开，或者是空的。")
+        // Only the names that were given when the subscription was added count, and that list has a name of its own.
+        val name = answer.inner("metadata")?.inner("playlistMetadataRenderer")?.word("title").orEmpty()
+        return name.removePrefix("Uploads from ") to items.values.take(15)
+    }
+
+    // Lists from elsewhere
+
+    data class Listed(val title: String, val address: String, val kind: String, val group: String)
+
+    class Listing(val feeds: List<Listed>, /** Rows that have no feed. */ val left: Int)
+
+    companion object {
+        private const val VIDEOS = "https://www.youtube.com/feeds/videos.xml"
+        private val SHOW = Regex("id([0-9]+)")
+        private val LIST = Regex("[A-Za-z0-9_-]{5,120}")
+        private val CHANNEL = Regex("UC[A-Za-z0-9_-]{22}")
+        private val NAMING = Regex("<link\\s([^<>]*)>", RegexOption.IGNORE_CASE)
+
+        /** What the person typed or pasted, also without its beginning. */
+        fun address(text: String): String? {
+            val words = text.trim().let { if (it.startsWith("feed://", ignoreCase = true)) "https" + it.drop(4) else it }
+            if (words.isEmpty() || words.any { it.isWhitespace() }) return null
+            return WebAddress.encrypted(if ("://" in words) words else "https://$words")
+        }
+
+        /** The feed that a page names in its head. A feed of the articles goes before one of the comments. */
+        fun named(page: String, base: HttpUrl): String? {
+            val found = NAMING.findAll(page).mapNotNull { link ->
+                val more = link.groupValues[1]
+                if (FeedText.attribute("rel", more)?.lowercase()?.split(' ')?.contains("alternate") != true ||
+                    FeedText.attribute("type", more)?.lowercase() !in listOf("application/rss+xml", "application/atom+xml")) return@mapNotNull null
+                FeedText.attribute("href", more)?.let(base::resolve)?.let { FeedText.attribute("title", more).orEmpty() to it }
+            }.take(50).toList()
+            return (found.firstOrNull { (title, url) -> !title.contains("comment", ignoreCase = true) && "评论" !in title && "/comments/" !in url.encodedPath } ?: found.firstOrNull())?.second?.toString()
+        }
+
+        /** The subscriptions in an OPML file or in a list of Spark 1.0. Null for any other file. */
+        fun list(data: ByteArray): Listing? {
+            if (data.size > WebLoader.LIMIT) return null
+            val rows = mutableListOf<Listed>()
+            var left = 0
+            val text = XmlText.decoded(data) ?: return null
+            if (text.startsWith("{") || text.startsWith("[")) {
+                val value = try { json.parseToJsonElement(text) } catch (_: SerializationException) { return null }
+                val list = value as? JsonArray ?: (value as? JsonObject)?.get("subscriptions") as? JsonArray ?: return null
+                for (row in list) {
+                    if (row !is JsonObject) return null
+                    fun word(name: String) = (row[name] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    val address = address(word("url"))
+                    if (address == null || word("source_type") in listOf("article", "file")) { left += 1; continue }
+                    val kind = when (word("kind")) { "track" -> "信息"; "conference" -> "会议"; else -> "播客" }
+                    rows += Listed(word("name").ifEmpty { WebAddress.host(address).orEmpty() }, address, kind, word("category"))
+                }
+            } else {
+                var isOutline = false
+                val groups = mutableListOf<String>()
+                val isComplete = XmlText.read(text, object : XmlText.Reader {
+                    override fun start(name: String, attributes: Map<String, String>) {
+                        if (name.equals("opml", ignoreCase = true)) isOutline = true
+                        if (!name.equals("outline", ignoreCase = true)) return
+                        val title = attributes["title"] ?: attributes["text"] ?: ""
+                        val feed = attributes.entries.firstOrNull { it.key.equals("xmlurl", ignoreCase = true) }?.value
+                        val address = feed?.let(::address)
+                        if (address != null) {
+                            val host = WebAddress.host(address).orEmpty()
+                            rows += Listed(title.ifEmpty { host }, address, if (host.endsWith("youtube.com")) "播客" else "信息", groups.lastOrNull { it.isNotEmpty() }.orEmpty())
+                        } else if (feed != null) left += 1
+                        groups += if (feed == null) title else ""
+                    }
+
+                    override fun text(words: String) = Unit
+                    override fun end(name: String) { if (name.equals("outline", ignoreCase = true)) groups.removeAt(groups.lastIndex) }
+                })
+                if (!isComplete || !isOutline) return null
+            }
+            return Listing(rows.distinctBy { it.address }, left)
+        }
+
+        // Words
+
+        fun message(problem: Exception): String = when (problem) {
+            is Failure -> problem.words
+            is PageReader.Offline -> "没有网络，连上后再试。"
+            is WebLoader.Refused -> when (problem.status) {
+                404, 410 -> "地址已经失效（${problem.status}）。"
+                401, 403, 429 -> "网站拒绝了读取（${problem.status}），过一会儿再试。"
+                else -> "网站没有正常回应（${problem.status}）。"
+            }
+            is WebLoader.TooLarge -> "内容太大，没有读取。"
+            is InterruptedIOException -> "网站没有及时回应。"
+            is IOException -> "来源没有打开，请检查网络和地址。"
+            else -> throw problem
+        }
+    }
+}

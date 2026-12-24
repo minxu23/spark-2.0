@@ -50,6 +50,7 @@ data class ShelfItem(
     // An older service sends none of these.
     val category: String? = null, val source: String? = null, val summary: String? = null,
     val read: Boolean? = null, val starred: Boolean? = null, val later: Boolean? = null, val notes: Int? = null,
+    val author: String? = null, /** Unix seconds. */ val published: Long? = null, val link: String? = null,
 ) {
     /** An article and an episode may carry the same id. */
     data class Key(val kind: ResourceKind, val id: String) {
@@ -69,7 +70,8 @@ data class ShelfItem(
 }
 
 @Serializable
-data class ShelfPage(val items: List<ShelfItem>, val next: String? = null)
+data class ShelfPage(val items: List<ShelfItem>, val next: String? = null, /** Where the words of a search stand. */ val hits: List<ShelfHit> = emptyList(),
+                     /** The search found more than it shows. */ val isCut: Boolean = false)
 
 @Serializable
 data class ReaderDocument(
@@ -82,6 +84,10 @@ data class ReaderDocument(
     val summary: String,
     val section: ReadingSection,
     val paragraph: Int,
+    // Only the library of this phone knows these apart from the text.
+    val author: String? = null,
+    val published: Long? = null,
+    val seconds: Int? = null,
 )
 
 @Serializable

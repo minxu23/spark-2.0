@@ -74,7 +74,13 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     }
 
     /** What the person did with an article. It lives in the reading state of this phone and not in the library. */
-    class State(val read: Boolean = false, val starred: Boolean = false, val later: Boolean = false, val words: List<String> = emptyList(), val notes: Int = 0)
+    class State internal constructor(val read: Boolean = false, val starred: Boolean = false, val later: Boolean = false, internal val marks: List<Mark> = emptyList(), internal val reflection: String = "") {
+        internal class Mark(val id: String, val quote: String, val note: String)
+        val notes get() = marks.size + if (reflection.isEmpty()) 0 else 1
+    }
+
+    /** How much there is from one source. */
+    data class Tally(val count: Int, val unread: Int, /** When the newest one came. */ val latest: Long)
 
     @Serializable
     internal data class Entry(
@@ -95,6 +101,14 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val published: Long? = null,
         /** The digest of the collected item that it was made of. */
         val collected: String? = null,
+        /** The subscription that brought it, and what the source says about it. */
+        val feed: String? = null,
+        val seconds: Int? = null,
+        val audio: String? = null,
+        val video: String? = null,
+        val transcript: String? = null,
+        /** What the feed itself gave of the text, for a page that cannot be read. */
+        val given: String? = null,
     ) {
         @Serializable
         data class Attached(val name: String, val digest: String, val size: Int)
@@ -112,6 +126,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     private val lock = Mutex()
     private var entries = mutableMapOf<String, Entry>()
     private var loaded = false
+    /** The lists as they were sorted last, until something changes. */
+    private val ordered = mutableMapOf<ShelfOrder, List<Entry>>()
     /** Entries that a newer Spark wrote or that are broken. They stay as they are. */
     var damaged = 0
         private set
@@ -157,6 +173,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             if (entry == null || entry.version != 1 || entry.id != folder.name) broken += 1 else found[entry.id] = entry
         }
         entries = found
+        ordered.clear()
         damaged = broken
         loaded = true
     }
@@ -169,6 +186,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     private fun save(entry: Entry): Entry {
         writing { File(folder(entry.id), "entry.json").replace(json.encodeToString(entry).toByteArray()) }
         entries[entry.id] = entry
+        ordered.clear()
         return entry
     }
 
@@ -186,6 +204,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             throw Problem(Problem.Kind.DISK)
         }
         entries[entry.id] = entry
+        ordered.clear()
         return entry
     }
 
@@ -258,6 +277,44 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                         archived = false, page = null, collected = null), body, files).id
     }
 
+    /** Takes in what a subscription brought. Null when it is there already. */
+    internal suspend fun take(item: FeedItem, of: Feed, at: Long): String? = work {
+        val id = "feed-" + FeedItem.stamp(of.id + "\n" + item.stamp)
+        val link = item.link.ifEmpty { null }
+        val title = item.title.firstPoints(TITLE_LIMIT)
+        // The person may have collected the page before, or had the same subscription.
+        val isKnown = id in entries || entries.values.any {
+            item.hasOwnLink && link != null && it.link == link || item.audio.isNotEmpty() && it.audio == item.audio ||
+                // A show that moves gives its episodes new marks and new addresses.
+                item.isEpisode && item.published != null && it.feed == of.id && it.published == item.published && it.title == title
+        }
+        if (isKnown) return@work null
+        val page = link?.takeIf { !item.isWhole }
+        // Many shows name themselves as the author.
+        val facts = ArticleFacts(item.author.takeIf { it.isNotEmpty() && it != of.title }, item.published, item.seconds.takeIf { it > 0 })
+        val begin = if (page == null) "" else excerpt(item.text)
+        val body = listOf(facts.line, if (begin.isEmpty()) "" else "> $begin", link?.let { "原网页：$it" }.orEmpty(), if (page == null) item.text else PLACEHOLDER)
+            .filter { it.isNotEmpty() }.joinToString("\n\n")
+        create(Entry(id = id, title = title, rev = 1, created = clock(), updated = at, category = of.kind, source = of.title, summary = excerpt(item.text),
+                     page = page?.let { Entry.Page(it) }, link = link, author = facts.author, published = item.published, feed = of.id, seconds = facts.seconds,
+                     audio = item.audio.ifEmpty { null }, video = item.video.ifEmpty { null }, transcript = item.transcript.ifEmpty { null },
+                     given = item.text.takeIf { page != null && it.length > begin.length }), body, emptyList()).id
+    }
+
+    internal suspend fun rename(feed: String, name: String) = work {
+        entries.values.filter { it.feed == feed && it.source != name }.forEach { save(it.copy(source = name)) }
+    }
+
+    internal suspend fun tallies(states: Map<String, State>): Map<String, Tally> = work {
+        present().groupBy { it.source }.mapValues { (_, all) -> Tally(all.size, all.count { states[it.id]?.read != true }, all.first().updated) }
+    }
+
+    /** Whether a publisher wrote it, and not the person. */
+    internal suspend fun isPublished(id: String): Boolean = work {
+        val entry = entries[id]
+        entry == null || entry.feed != null || entry.audio != null || entry.video != null || entry.category in listOf("播客", "会议")
+    }
+
     internal class Waiting(val id: String, val address: String)
 
     /** The pages that are still to be read, the latest first. */
@@ -274,16 +331,17 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val entry = entries[id] ?: return@work null
         val page = entry.page ?: return@work null
         val old = text(entry)
-        val place = old.lastIndexOf(PLACEHOLDER)
+        val missing = if (PLACEHOLDER in old || entry.given == null) PLACEHOLDER else entry.given
+        val place = old.lastIndexOf(missing)
         if (place < 0) {
-            save(entry.copy(page = null))
+            save(entry.copy(page = null, given = null))
             return@work null
         }
         // A title that the person wrote stays.
         val isPlain = entry.title.isEmpty() || entry.title == page.address || entry.title == WebAddress.host(page.address)
         val name = if (isPlain && SparkText.hasVisibleText(title)) title.trim().firstPoints(TITLE_LIMIT) else entry.title
         val more = add(files, id)
-        var body = old.replaceRange(place, place + PLACEHOLDER.length, text)
+        var body = old.replaceRange(place, place + missing.length, text)
         // What is known already stands there.
         val line = ArticleFacts(facts.author.takeIf { entry.author == null }, facts.published.takeIf { entry.published == null }).line
         if (line.isNotEmpty()) {
@@ -291,13 +349,22 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             body = if (origin in 0 until place) body.substring(0, origin) + line + "\n\n" + body.substring(origin) else line + "\n\n" + body
         }
         replace(entry, name, body) {
-            it.copy(page = null, files = it.files + more, author = entry.author ?: facts.author, published = entry.published ?: facts.published)
+            it.copy(page = null, given = null, files = it.files + more, author = entry.author ?: facts.author, published = entry.published ?: facts.published,
+                    // Reading its page does not make an article newer.
+                    updated = if (entry.feed == null) it.updated else entry.updated)
         }
     }
 
+    /** The text that the feed gave takes the place of the page. */
     internal suspend fun missed(id: String, reason: String) = work {
-        entries[id]?.let { entry -> if (entry.page != null) save(entry.copy(page = entry.page.copy(reason = reason))) }
-        Unit
+        val entry = entries[id]
+        if (entry?.page != null) {
+            val page = entry.page.copy(reason = reason)
+            val old = text(entry)
+            val place = old.lastIndexOf(PLACEHOLDER)
+            if (entry.given == null || place < 0) save(entry.copy(page = page))
+            else replace(entry, entry.title, old.replaceRange(place, place + PLACEHOLDER.length, entry.given)) { it.copy(page = page, updated = entry.updated) }
+        }
     }
 
     /** False when the app ended three times while it read this page. */
@@ -369,6 +436,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         // An edit that was never saved is part of it.
         draft(id).delete()
         entries.remove(id)
+        ordered.clear()
         true
     }
 
@@ -387,6 +455,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val input = json.parseToJsonElement(message.body).jsonObject
         withContext(context) {
             try {
+                val words = SearchWords(input["query"]?.jsonPrimitive?.content.orEmpty())
+                if (message.url.endsWith("/shelf") && !words.isEmpty) return@withContext Transport.Reply(200, json.encodeToString(search(words, input, now) { ensureActive() }))
                 val active = { ensureActive() }
                 Transport.Reply(200, lock.withLock {
                     load()
@@ -406,11 +476,14 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         fun present(id: String) = entries[id]?.takeIf { !it.archived && word("kind").let { kind -> kind.isEmpty() || kind == ResourceKind.DOC.key } }
             ?: throw Refused(404, "not_found")
         return when (operation) {
-            "shelf" -> json.encodeToString(shelf(word("query").trim(), number("today"), word("after"), word("category"), word("source"), word("list"), states, active))
+            "shelf" -> {
+                active()
+                json.encodeToString(shelf(input, states))
+            }
             "shelf_facets" -> json.encodeToString(facets(states))
             "brief" -> json.encodeToString(brief(number("today"), states))
             "reader" -> present(word("id")).let {
-                json.encodeToString(ReaderDocument(ResourceKind.DOC, it.id, it.title, it.rev, it.updated, text(it), "", ReadingSection.BODY, 0))
+                json.encodeToString(ReaderDocument(ResourceKind.DOC, it.id, it.title, it.rev, it.updated, text(it), "", ReadingSection.BODY, 0, it.author, it.published, it.seconds))
             }
             "read" -> present(word("id")).let { entry ->
                 json.encodeToString(DocumentContent(entry.id, entry.rev, entry.archived, entry.files.map { file ->
@@ -426,56 +499,86 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     // Lists
 
-    private fun row(entry: Entry, state: State?, found: String? = null) = ShelfItem(
+    private fun row(entry: Entry, state: State?) = ShelfItem(
         ResourceKind.DOC, entry.id, entry.title, entry.rev, entry.updated, entry.category, entry.source,
         // Seen in the list, or an empty article would only be found days later.
-        summary = found ?: entry.page?.let { page -> page.reason?.let { "没有取到正文：$it" } ?: "正文还没有取到" } ?: entry.summary,
-        read = state?.read == true, starred = state?.starred == true, later = state?.later == true, notes = state?.notes ?: 0)
+        summary = entry.page?.let { page -> page.reason?.let { "没有取到正文：$it" } ?: "正文还没有取到" } ?: entry.summary,
+        read = state?.read == true, starred = state?.starred == true, later = state?.later == true, notes = state?.notes ?: 0,
+        author = entry.author, published = entry.published, link = entry.link)
 
-    private val present get() = entries.values.filter { !it.archived }.sortedWith(compareByDescending<Entry> { it.updated }.thenBy { it.id })
+    private fun present(order: ShelfOrder = ShelfOrder.NEWEST): List<Entry> = ordered.getOrPut(order) { entries.values.filter { !it.archived }.sortedWith(sorting(order)) }
 
-    private fun shelf(query: String, today: Long, after: String, category: String, source: String, list: String, states: Map<String, State>, active: () -> Unit): ShelfPage {
-        var rows = present.filter { entry ->
+    private fun moment(entry: Entry, order: ShelfOrder) = if (order == ShelfOrder.PUBLISHED) entry.published ?: entry.updated else entry.updated
+
+    private fun sorting(order: ShelfOrder): Comparator<Entry> = when (order) {
+        ShelfOrder.NEWEST, ShelfOrder.PUBLISHED -> compareByDescending<Entry> { moment(it, order) }
+        ShelfOrder.OLDEST -> compareBy { it.updated }
+        ShelfOrder.NAME -> compareBy(NameOrder()) { it.title }
+    }.thenBy { it.id }
+
+    private fun JsonObject.word(name: String) = this[name]?.jsonPrimitive?.content.orEmpty()
+
+    /** What the filters leave, in the order that was asked for. */
+    private fun chosen(input: JsonObject, states: Map<String, State>, order: ShelfOrder): List<Entry> {
+        val today = input["today"]?.jsonPrimitive?.longOrNull ?: 0
+        val category = input.word("category")
+        val source = input.word("source")
+        val list = input.word("list")
+        return present(order).filter { entry ->
             val state = states[entry.id]
-            val isListed = when (list) {
-                "starred" -> state?.starred == true
-                "later" -> state?.later == true
-                "unread" -> state?.read != true
-                "notes" -> (state?.notes ?: 0) > 0
-                else -> true
-            }
-            isListed && entry.updated >= today && (category.isEmpty() || entry.category == if (category == ShelfFilter.UNCATEGORIZED) "" else category) &&
-                (source.isEmpty() || entry.source == source)
+            entry.updated >= today && (category.isEmpty() || entry.category == if (category == ShelfFilter.UNCATEGORIZED) "" else category) &&
+                (source.isEmpty() || entry.source == source) && when (list) {
+                    "starred" -> state?.starred == true
+                    "later" -> state?.later == true
+                    "unread" -> state?.read != true
+                    "notes" -> (state?.notes ?: 0) > 0
+                    else -> true
+                }
         }
-        // "updated id" of the last row of the page before.
-        val stamp = after.substringBefore(' ', "").toLongOrNull()
-        if (stamp != null) {
-            val id = after.substringAfter(' ')
-            rows = rows.filter { it.updated < stamp || it.updated == stamp && it.id > id }
+    }
+
+    private fun shelf(input: JsonObject, states: Map<String, State>): ShelfPage {
+        val order = ShelfOrder.entries.firstOrNull { it.key == input.word("order") } ?: ShelfOrder.NEWEST
+        var rows = chosen(input, states, order)
+        // The last row of the page before, which may be gone by now. A title may have spaces, an identifier has none.
+        val after = input.word("after")
+        val value = after.substringBeforeLast(' ', "")
+        if (after.isNotEmpty()) {
+            val number = if (order == ShelfOrder.NAME) 0 else value.toLongOrNull() ?: throw Refused(400, "bad_cursor")
+            val last = Entry(id = after.substringAfterLast(' '), title = value, rev = 1, created = 0, updated = number, published = number)
+            val sorting = sorting(order)
+            rows = rows.dropWhile { sorting.compare(it, last) <= 0 }
         }
-        val words = folded(query)
-        val found = mutableListOf<ShelfItem>()
-        for (entry in rows) {
+        val next = rows.getOrNull(PAGE - 1)?.takeIf { rows.size > PAGE }
+        return ShelfPage(rows.take(PAGE).map { row(it, states[it.id]) }, next?.let { (if (order == ShelfOrder.NAME) it.title else moment(it, order).toString()) + " " + it.id })
+    }
+
+    /** Articles with the words in their titles come first. The rest keeps its order. The texts are read without holding up the library. */
+    private suspend fun search(words: SearchWords, input: JsonObject, states: Map<String, State>, active: () -> Unit): ShelfPage {
+        // The best results come first, whatever the list was sorted by. Otherwise the newest could be cut off.
+        val (named, rest) = work { chosen(input, states, ShelfOrder.NEWEST) }.partition { words.stand(it.title) }
+        val found = mutableListOf<Pair<Entry, ShelfHit?>>()
+        fun look(entry: Entry, body: String?): ShelfHit? {
+            val state = states[entry.id]
+            return state?.written(words, entry.id) ?: body?.let(words::excerptOfArticle)?.let { ShelfHit(entry.id, ShelfHit.Place.BODY, it) } ?: state?.quote(words, entry.id)
+        }
+        // One text that cannot be read must not hide the others. It may have got a new one meanwhile, and the old one is gone.
+        suspend fun body(entry: Entry): String? = try { file(entry).contents()?.let { String(it) } } catch (_: IOException) { null }
+            ?: work { try { entries[entry.id]?.let(::text) } catch (_: Problem) { null } }
+        for (entry in named.take(MOST_FOUND)) {
             active()
-            val state = states[entry.id]
-            if (words.isEmpty()) found += row(entry, state) else {
-                val note = state?.words?.firstOrNull { words in folded(it) }
-                // One text that cannot be read must not hide the others.
-                val body = try { text(entry) } catch (_: Problem) { "" }
-                val inBody = words in folded(body)
-                if (note != null) found += row(entry, state, "笔记：" + around(note, query))
-                else if (inBody) found += row(entry, state, around(body, query))
-                else if (words in folded(entry.title)) found += row(entry, state)
-            }
-            // One more than a page tells whether there is another one.
-            if (found.size > PAGE) break
+            found += entry to look(entry, body(entry))
         }
-        val last = found.getOrNull(PAGE - 1)
-        return ShelfPage(found.take(PAGE), if (found.size > PAGE) "${last!!.updated} ${last.id}" else null)
+        for (entry in rest) {
+            if (found.size > MOST_FOUND) break
+            active()
+            look(entry, body(entry))?.let { found += entry to it }
+        }
+        return ShelfPage(found.take(MOST_FOUND).map { (entry, _) -> row(entry, states[entry.id]) }, null, found.mapNotNull { it.second?.takeIf { hit -> hit.excerpt.isNotEmpty() } }, named.size > MOST_FOUND || found.size > MOST_FOUND)
     }
 
     private fun facets(states: Map<String, State>): ShelfFacets {
-        val all = present
+        val all = present()
         val categories = all.groupingBy { it.category }.eachCount()
         val sources = all.filter { it.source.isNotEmpty() }.groupingBy { it.source }.eachCount()
         fun count(matches: (State?) -> Boolean) = all.count { matches(states[it.id]) }
@@ -488,7 +591,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     /** Three that were not read yet. The sources take turns, as on the service. */
     private fun brief(today: Long, states: Map<String, State>): DailyBrief {
-        val new = present.filter { it.updated >= today }
+        val new = present().filter { it.updated >= today }
         val rest = new.filter { it.category !in listOf("简报", "报告") }
         val unread = rest.filter { states[it.id]?.read != true }
         val groups = unread.groupBy { it.category to it.source }.values
@@ -506,6 +609,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         const val MOST_FILES = 32
         internal const val TITLE_LIMIT = 300
         private const val PAGE = 100
+        /** Nobody reads on after that many, and looking on would take long for a common word. */
+        internal const val MOST_FOUND = 150
         private val CATEGORIES = listOf("播客", "会议", "信息", "论文", "剪藏", "简报", "随手记", "报告")
         private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
         internal val ROUTE = ServiceRoute(listOf("https://library.invalid"))
@@ -518,22 +623,6 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         }
 
         internal fun digest(title: String, body: String) = fingerprint((title + "\n" + body).toByteArray())
-
-        /** Letters of any width and case count as the same. */
-        private fun folded(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFKC).lowercase()
-
-        /** The words around the place that was found, as the screen shows them. */
-        private fun around(text: String, query: String): String {
-            val line = text.lineSequence().firstOrNull { folded(query) in folded(it) } ?: return excerpt(text)
-            // A line without an end would take long to read.
-            val at = maxOf(0, line.indexOf(query, ignoreCase = true))
-            val part = line.substring(maxOf(0, at - 1000), minOf(line.length, at + 1000))
-            val plain = ArticleText.plain(part).trim { it in ">-*|# " }.replace('\n', ' ')
-            val place = plain.indexOf(query, ignoreCase = true).coerceAtLeast(0)
-            val start = if (place > 30) place - 20 else 0
-            val end = minOf(plain.length, start + 120)
-            return (if (start > 0) "…" else "") + plain.substring(start, end) + if (end < plain.length) "…" else ""
-        }
 
         private val SKIPPED = listOf("#", "![", "```")
 
