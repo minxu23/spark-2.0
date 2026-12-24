@@ -305,7 +305,7 @@ struct ShelfListing: View {
         } else if list.query.isEmpty, list.filter != ShelfFilter() {
             Note(text: "这里还没有资料。", action: list.filter == list.base ? nil : ("取消筛选", { Task { await list.choose(list.base) } }))
         } else if list.query.isEmpty {
-            Note(text: connection.isLocal ? "还没有资料。在「今天」点＋，或在其他 App 里点「分享」，选「收录到 Spark」。" : "这个空间里还没有资料。在电脑上收录或整理后，会显示在这里。")
+            Note(text: connection.isLocal ? "还没有资料。在「今天」点＋，或在其他 App 里点「分享」，选「收录到 Spark」。" : "这个空间里还没有资料。收录或整理后，会显示在这里。")
         } else {
             Note(text: "没有找到「\(list.query)」。" + (list.filter == ShelfFilter()
                 ? "搜索范围是" + (connection.isLocal ? "这台设备上的标题和正文。" : "你在 \(connection.title) 上有权限阅读的标题和正文。") : "现在只搜索筛选出的资料。"))

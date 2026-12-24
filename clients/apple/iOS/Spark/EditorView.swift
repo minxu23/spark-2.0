@@ -70,7 +70,7 @@ struct EditorView: View {
                     .foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading).padding(21)
                 }
                 .background(Color.tone(.paper))
-                .navigationTitle("服务上的版本").navigationBarTitleDisplayMode(.inline)
+                .navigationTitle(editor.isLocal ? "更新后的版本" : "服务上的版本").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { comparing = false } } }
             }
         }
@@ -93,11 +93,11 @@ struct EditorView: View {
             }
             if editor.conflict != nil {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("另一台设备改过这篇，两份都还在。").fontWeight(.semibold)
-                    Button("看服务上的版本") { comparing = true }
+                    Text(editor.isLocal ? "编辑期间读到了网页正文，两份都还在。" : "另一台设备改过这篇，两份都还在。").fontWeight(.semibold)
+                    Button(editor.isLocal ? "看更新后的版本" : "看服务上的版本") { comparing = true }
                     Button("用我的版本接着改") { editor.keepMine() }
                     if !editor.isReport { Button("把我的另存为副本") { Task { await editor.saveCopy() } } }
-                    Button("放弃我的，用服务上的", role: .destructive) { editor.takeTheirs() }.foregroundStyle(Color.tone(.warm))
+                    Button(editor.isLocal ? "放弃我的，用更新后的" : "放弃我的，用服务上的", role: .destructive) { editor.takeTheirs() }.foregroundStyle(Color.tone(.warm))
                 }
                 .buttonStyle(RoomyButton()).font(.callout)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(12)

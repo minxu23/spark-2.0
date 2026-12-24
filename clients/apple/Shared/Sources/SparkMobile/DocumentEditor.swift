@@ -40,6 +40,8 @@ import SparkCore
     private var text: Draft.Text { .init(title: title, body: body) }
     private var original: Draft.Text? { content.map { .init(title: $0.title, body: $0.body ?? "") } }
     public var isChanged: Bool { ready && text != original }
+    /// Nobody else writes in the library of this phone, but the text of a web page may arrive during the editing.
+    public var isLocal: Bool { connection?.isLocal == true }
     public var draftProblem: String? { connection?.drafts.problem }
 
     /// What saving does to the sharing. The stored revision knows best.

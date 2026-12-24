@@ -39,7 +39,7 @@ import SwiftUI
                         // Pages that waited for a network.
                         Task {
                             await session.local?.clipper?.run()
-                            if session.showsLocal { await session.subscriptions?.checkIfDue() }
+                            await session.subscriptions?.checkIfDue()
                         }
                     case .background: leave()
                     default: session.saveNotes()

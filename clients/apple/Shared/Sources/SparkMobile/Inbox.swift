@@ -42,6 +42,8 @@ public struct InboxItem: Codable, Sendable, Equatable, Identifiable {
     /// The person wants it only here.
     public var staysHere: Bool
     public internal(set) var submission: Submission?
+    /// It was stored while no service was there, and the share sheet said that it goes into the library of this phone.
+    var goesToLibrary: Bool?
 
     public enum Place: Sendable { case waiting, here, sent }
 
@@ -160,9 +162,10 @@ public struct InboxFolder: Sendable {
         guard files.reduce(0, { $0 + $1.data.count }) <= Self.maxBytes else { throw Problem.tooLarge }
         guard address != nil || SparkText.hasVisibleText(text) || !files.isEmpty else { throw Problem.empty }
         let names = Self.names(files.map(\.name))
-        let item = InboxItem(title: title, address: address, text: text, remark: remark, files: zip(names, files).map {
+        var item = InboxItem(title: title, address: address, text: text, remark: remark, files: zip(names, files).map {
             .init(name: $0, size: $1.data.count, digest: SparkTransport.fingerprint($1.data))
         }, staysHere: staysHere)
+        item.goesToLibrary = goesToLibrary
         let making = root.appending(path: "." + item.id.uuidString)
         do {
             try FileManager.default.createDirectory(at: making, withIntermediateDirectories: true)
@@ -296,7 +299,7 @@ public struct InboxFolder: Sendable {
 
     public static func message(_ error: Error) -> String {
         switch error as? InboxFolder.Problem {
-        case .tooLarge: "文件合计超过 10 MB，没有存下。大文件请在 Mac 上收录。"
+        case .tooLarge: "文件合计超过 10 MB，没有存下。"
         case .tooMany: "一次最多收录 32 个文件。"
         case .empty: "没有可以收录的内容。"
         default: "没有存进这台设备，请检查剩余空间后重试。"

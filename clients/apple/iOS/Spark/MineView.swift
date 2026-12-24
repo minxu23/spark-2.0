@@ -186,6 +186,14 @@ private struct LibrarySection: View {
             if let service = session.connection {
                 Button("切换到 \(service.title)", action: session.showService)
             } else {
+                // The welcome page says the same, but nobody who is in the library comes there.
+                if session.restoring {
+                    HStack(spacing: 10) { ProgressView(); Text("正在连接上次的服务…") }.foregroundStyle(Color.tone(.muted))
+                } else if let problem = session.restoreProblem {
+                    Text(simplified: problem).foregroundStyle(Color.tone(.warm))
+                    Button("重新连接", action: session.restore)
+                    Button("放弃这个连接", role: .destructive) { Task { await session.disconnect() } }
+                }
                 Button("连接 Team 或 Cloud", action: add)
             }
         }

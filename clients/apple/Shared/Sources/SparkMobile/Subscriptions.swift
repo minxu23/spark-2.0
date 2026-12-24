@@ -32,7 +32,9 @@ import SparkCore
     /// Set while the sources are asked.
     public private(set) var progress: Progress?
     /// What the last round brought.
-    public private(set) var result: String?
+    public private(set) var result: String? {
+        didSet { if let result, result != oldValue { try? Data(result.utf8).write(to: folder.appending(path: "result"), options: LocalLibrary.options) } }
+    }
     public private(set) var problem: String?
     public private(set) var damaged = 0
     /// Whether opening Spark asks the sources when an hour has passed.
@@ -94,6 +96,7 @@ import SparkCore
             if let feed = try? JSONDecoder().decode(Feed.self, from: data), file.lastPathComponent == feed.id.uuidString + ".json" { found.append(feed) } else { broken += 1 }
         }
         (feeds, damaged, loaded, problem) = (found.sorted(by: Self.goesBefore), broken, true, nil)
+        if result == nil { result = try? String(contentsOf: folder.appending(path: "result"), encoding: .utf8) }
         return true
     }
 
@@ -245,7 +248,7 @@ import SparkCore
             }
         }
         result = (Task.isCancelled ? "已停止。" : isOffline ? "没有网络，连上后再检查。" : "")
-            + (isOffline && new == 0 ? "" : Self.summary(new: new, left: left, failed: failed, of: asked.count))
+            + ((isOffline || Task.isCancelled) && new == 0 ? "" : (asked.count == 1 && feeds.count > 1 ? "「\(asked[0].title)」" : "") + Self.summary(new: new, left: left, failed: failed, of: asked.count))
         if new > 0 { await finish() }
     }
 

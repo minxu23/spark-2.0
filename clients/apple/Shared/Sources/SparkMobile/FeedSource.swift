@@ -113,8 +113,8 @@ struct FeedSource: Sendable {
     // MARK: Finding
 
     /// Reads a feed from its own address or from a page that names it.
-    func find(_ url: URL) async throws -> Found {
-        if let found = try await known(url) { return found }
+    func find(_ url: URL, skipsShorts: Bool = false) async throws -> Found {
+        if let found = try await known(url, skipsShorts: skipsShorts) { return found }
         let answer = try await get(url)
         if let read = FeedReader.read(answer.data, from: answer.address) {
             return Found(title: read.title.isEmpty ? url.host() ?? "" : read.title, address: answer.address, items: read.items)
@@ -130,11 +130,11 @@ struct FeedSource: Sendable {
     /// Reads a subscription again.
     func read(_ feed: Feed) async throws -> Found {
         guard let url = URL(string: feed.feed ?? feed.address) else { throw Failure("地址不对。") }
-        return try await find(url)
+        return try await find(url, skipsShorts: feed.skipsShorts)
     }
 
     /// Places that do not name their feeds on the page. Nil for all others.
-    private func known(_ url: URL) async throws -> Found? {
+    private func known(_ url: URL, skipsShorts: Bool) async throws -> Found? {
         let host = url.host()?.lowercased() ?? "", parts = url.path().split(separator: "/").map(String.init)
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         if host == "podcasts.apple.com" {
@@ -147,8 +147,8 @@ struct FeedSource: Sendable {
         if host.hasSuffix(".substack.com"), parts == ["podcast"] || parts == ["archive"] { return try await find(URL(string: "https://\(host)/feed")!) }
         guard ["youtube.com", "www.youtube.com", "m.youtube.com"].contains(host) else { return nil }
         if parts == ["feeds", "videos.xml"] {
-            // Everything that a channel shows is also a list of its own.
-            let list = query.first { $0.name == "playlist_id" }?.value ?? query.first { $0.name == "channel_id" }?.value.map { "UU" + $0.dropFirst(2) }
+            // Everything that a channel shows is also a list of its own, and so are its longer videos. The list does not tell which are short.
+            let list = query.first { $0.name == "playlist_id" }?.value ?? query.first { $0.name == "channel_id" }?.value.map { (skipsShorts ? "UULF" : "UU") + $0.dropFirst(2) }
             do {
                 let answer = try await get(url)
                 guard let read = FeedReader.read(answer.data, from: url) else { throw Failure("YouTube 没有给出这个频道的内容。") }
@@ -160,7 +160,7 @@ struct FeedSource: Sendable {
             }
         }
         if let list = query.first(where: { $0.name == "list" })?.value, list.wholeMatch(of: /[A-Za-z0-9_-]{5,120}/) != nil {
-            return try await known(URL(string: "https://www.youtube.com/feeds/videos.xml?playlist_id=\(list)")!)
+            return try await known(URL(string: "https://www.youtube.com/feeds/videos.xml?playlist_id=\(list)")!, skipsShorts: skipsShorts)
         }
         var channel = parts.count >= 2 && parts[0] == "channel" ? parts[1] : ""
         if channel.isEmpty, let name = parts.first, name.hasPrefix("@") || ["c", "user"].contains(name) {
@@ -168,7 +168,7 @@ struct FeedSource: Sendable {
             channel = ((answer["endpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any])?["browseId"] as? String ?? ""
         }
         guard channel.wholeMatch(of: /UC[\w-]{22}/) != nil else { throw Failure("没有认出这个频道，请使用频道页或播放列表的地址。") }
-        return try await known(URL(string: "https://www.youtube.com/feeds/videos.xml?channel_id=\(channel)")!)
+        return try await known(URL(string: "https://www.youtube.com/feeds/videos.xml?channel_id=\(channel)")!, skipsShorts: skipsShorts)
     }
 
     /// The feed that a page names in its head. A feed of the articles goes before one of the comments.
@@ -212,6 +212,7 @@ struct FeedSource: Sendable {
         walk(answer)
         guard !items.isEmpty else { throw Failure("这个播放列表打不开，或者是空的。") }
         let name = ((answer["metadata"] as? [String: Any])?["playlistMetadataRenderer"] as? [String: Any])?["title"] as? String ?? "", uploads = "Uploads from "
+        // Only the names that were given when the subscription was added count, and that list has a name of its own.
         return (name.hasPrefix(uploads) ? String(name.dropFirst(uploads.count)) : name, Array(items.prefix(15)))
     }
 

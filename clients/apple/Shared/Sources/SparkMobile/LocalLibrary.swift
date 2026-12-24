@@ -57,6 +57,8 @@ public actor LocalLibrary {
         var seconds: Int?
         var audio: String?
         var video: String?
+        /// What the feed itself gave of the text, for a page that cannot be read.
+        var given: String?
 
         var bytes: Int { files.reduce(0) { $0 + $1.size } }
     }
@@ -226,7 +228,8 @@ public actor LocalLibrary {
         let entry = Entry(id: id, title: String(item.title.prefix(300)), rev: 1, created: Self.now, updated: Int(date.timeIntervalSince1970), category: feed.kind,
                           source: feed.title, summary: Self.excerpt(item.text), page: page.map { .waiting($0) }, feed: feed.id, link: link,
                           published: item.published.map { Int($0.timeIntervalSince1970) }, seconds: item.seconds > 0 ? item.seconds : nil,
-                          audio: item.audio.isEmpty ? nil : item.audio, video: item.video.isEmpty ? nil : item.video)
+                          audio: item.audio.isEmpty ? nil : item.audio, video: item.video.isEmpty ? nil : item.video,
+                          given: page != nil && item.text.count > begin.count ? item.text : nil)
         try create(entry, body: body, files: [])
         return true
     }
@@ -258,7 +261,7 @@ public actor LocalLibrary {
         guard var entry = entries[id], let page = entry.page else { return nil }
         let address = switch page { case .waiting(let address): address; case .failed(let address, _): address }
         let old = try self.text(entry)
-        guard let place = old.range(of: Self.placeholder, options: .backwards) else {
+        guard let place = old.range(of: Self.placeholder, options: .backwards) ?? entry.given.flatMap({ old.range(of: $0, options: .backwards) }) else {
             entry.page = nil
             try save(entry)
             return nil
@@ -267,18 +270,25 @@ public actor LocalLibrary {
         let isPlain = entry.title == address || entry.title == URL(string: address)?.host()
         let name = isPlain && SparkText.hasVisibleText(title) ? String(title.prefix(300)) : entry.title
         let new = try replace(entry, title: name, body: old.replacingCharacters(in: place, with: text)) {
-            $0.page = nil
+            ($0.page, $0.given) = (nil, nil)
             // Reading its page does not make an article newer.
             if entry.feed != nil { $0.updated = entry.updated }
         }
         return (new.title, new.rev)
     }
 
-    func missed(_ id: String, _ reason: String) throws {
+    /// The text that the feed gave takes the place of the page. The new title and revision when that changed the article.
+    @discardableResult func missed(_ id: String, _ reason: String) throws -> (title: String, rev: Int)? {
         try load()
-        guard var entry = entries[id], case .waiting(let address) = entry.page else { return }
+        guard var entry = entries[id], case .waiting(let address) = entry.page else { return nil }
         entry.page = .failed(address, reason: reason)
-        try save(entry)
+        let old = try text(entry)
+        guard let given = entry.given, let place = old.range(of: Self.placeholder, options: .backwards) else {
+            try save(entry)
+            return nil
+        }
+        let new = try replace(entry, title: entry.title, body: old.replacingCharacters(in: place, with: given)) { $0.updated = entry.updated }
+        return (new.title, new.rev)
     }
 
     func tryAgain(_ id: String) throws {

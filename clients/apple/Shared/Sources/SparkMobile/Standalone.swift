@@ -66,11 +66,11 @@ extension MobileSession {
         return true
     }
 
-    /// What was shared from other apps while no service is there to choose.
+    /// What was shared from other apps while no service was there to choose. What waits for a service stays, also after that one is gone.
     public func collectAll(from inbox: Inbox) async {
         inbox.folder?.goesToLibrary = showsLocal && isAlone
         guard showsLocal, isAlone else { return }
-        for item in inbox.items.reversed() where item.place == .waiting && item.submission == nil {
+        for item in inbox.items.reversed() where item.goesToLibrary == true && item.place == .waiting && item.submission == nil {
             guard await collect(item.id, from: inbox) else { return }
         }
     }

@@ -92,8 +92,9 @@ import SparkCore
                 return false
             }
             let reason = (error as? CaptureFailure)?.localizedDescription ?? "网页没有打开，请检查网络和地址后重试。"
-            try? await library.missed(id, reason)
+            let new = try? await library.missed(id, reason)
             states[id] = .failed(reason)
+            if let new { await connection?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev) }
         }
         return true
     }

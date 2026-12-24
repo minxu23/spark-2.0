@@ -143,6 +143,34 @@ import Testing
         #expect(web.count("https://example.com/feed") == 1)
     }
 
+    @Test func theTextOfTheFeedStaysWhenItsPageCannotBeRead() async throws {
+        let session = session(), text = String(repeating: "订阅源给的一段文字。", count: 30)
+        session.showLibrary()
+        web["https://example.com/feed"] = .success(Self.rss([("a", 1)], text: text))
+        let feeds = try #require(session.subscriptions), library = session.library!
+        #expect(await feeds.add(try await feeds.look("https://example.com/feed"), title: "", kind: "信息", group: "", start: 5))
+        let id = try #require(try await library.waiting().first?.id)
+        func body() async throws -> String {
+            let answer = try await library.send { [:] }(Self.request("read", ["id": id]), nil, .init(idle: 1, total: 1)).0
+            return try #require((try JSONSerialization.jsonObject(with: answer) as? [String: Any])?["body"] as? String)
+        }
+        #expect(try await !body().contains(text))
+        #expect(try await library.missed(id, "打不开")?.rev == 2)
+        let kept = try await body()
+        #expect(kept.contains(text) && !kept.contains(LocalLibrary.placeholder))
+        // The page still takes its place later.
+        try await library.tryAgain(id)
+        _ = try await library.arrived(id, title: "", text: "整篇")
+        let whole = try await body()
+        #expect(whole.hasSuffix("整篇") && !whole.contains(text))
+    }
+
+    @Test func whatTheLastRoundBroughtIsSaidAfterARestart() async throws {
+        let first = try await subscribed(session())
+        let feeds = try #require(session().subscriptions)
+        #expect(feeds.open() && feeds.result == first.result && feeds.result != nil)
+    }
+
     @Test func aShortTextWaitsForItsPage() async throws {
         let session = session()
         session.showLibrary()

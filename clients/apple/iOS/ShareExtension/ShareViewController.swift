@@ -55,7 +55,7 @@ private struct ShareView: View {
                         TextField("标题", text: $title, axis: .vertical).lineLimit(1...4)
                         if let address = shared.address { Text(verbatim: address).font(.footnote).foregroundStyle(.secondary).lineLimit(2) }
                         if !shared.text.isEmpty { Text(verbatim: shared.text).font(.callout).lineLimit(5) }
-                        if shared.tooLarge > 0 { Text("有 \(shared.tooLarge) 个文件放不下，不会收录。一次合计不超过 10 MB，大文件请在 Mac 上收录。").foregroundStyle(.red) }
+                        if shared.tooLarge > 0 { Text("有 \(shared.tooLarge) 个文件放不下，不会收录。一次合计不超过 10 MB。").foregroundStyle(.red) }
                         if shared.tooMany > 0 { Text("有 \(shared.tooMany) 个文件不会收录。一次最多 32 个。").foregroundStyle(.red) }
                         if shared.missed > 0 { Text("有 \(shared.missed) 项没有读到，不会收录。").foregroundStyle(.red) }
                         ForEach(Array(shared.files.enumerated()), id: \.offset) { _, file in

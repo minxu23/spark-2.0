@@ -292,7 +292,7 @@ private struct AddFeedView: View {
                         FeedPlace(subscriptions: subscriptions, kind: $kind, group: $group)
                         Stepper("先收最近 \(start) 篇", value: $start, in: 0...Subscriptions.firstLimit)
                     } footer: {
-                        FormWords("更早的不收。以后有新内容时自动收进来。")
+                        FormWords("更早的不收。" + (subscriptions.isAutomatic ? "以后打开 Spark 时自动收新内容。" : "以后检查时再收新内容。"))
                     }
                     .listRowBackground(Color.tone(.soft))
                     if !offer.recent.isEmpty {

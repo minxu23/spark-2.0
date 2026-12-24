@@ -189,16 +189,25 @@ import Testing
         #expect(inbox.waiting == 1)
         _ = try await opened(session)
         await session.collectAll(from: inbox)
-        #expect(inbox.items.isEmpty && inbox.folder?.goesToLibrary == true)
+        #expect(inbox.waiting == 1 && inbox.folder?.goesToLibrary == true)
+        _ = inbox.store(title: "一乙", text: "一乙")
+        await session.collectAll(from: inbox)
+        #expect(inbox.items.map(\.title) == ["一"])
 
         await service.set { $0.state = "allowed" }
         session.open(FakeService.link())
         session.confirmPairing(label: "合成手机", remember: false)
         #expect(await until { session.connection != nil })
         session.showLibrary()
+        // As the screens do whenever the connection changes.
+        await session.collectAll(from: inbox)
         _ = inbox.store(title: "二", text: "二")
         await session.collectAll(from: inbox)
-        #expect(inbox.waiting == 1 && inbox.folder?.goesToLibrary == false)
+        #expect(inbox.waiting == 2 && inbox.folder?.goesToLibrary == false)
+        // What waited for the service still asks when that one is gone.
+        await session.disconnect()
+        await session.collectAll(from: inbox)
+        #expect(inbox.waiting == 2 && inbox.folder?.goesToLibrary == true)
     }
 
     @Test func aBrokenEntryStaysAndHidesNothingElse() async throws {
