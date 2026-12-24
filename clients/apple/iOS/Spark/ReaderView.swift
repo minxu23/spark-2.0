@@ -147,6 +147,8 @@ struct ReaderView: View {
     @ViewBuilder private var content: some View {
         if page.document != nil {
             article
+                // Below the text, because reading goes on in the middle of it and a bar above would move the lines.
+                .safeAreaInset(edge: .bottom, spacing: 0) { if let since = page.offlineSince { offline(since) } }
         } else if let problem = page.problem {
             ScrollView {
                 Note(text: problem, action: ("重试", { Task { await page.open() } })).padding(21)
@@ -235,6 +237,17 @@ struct ReaderView: View {
         // On its way to its place a page may pass the end.
         .onChange(of: placed && ending) { if $1 { page.reachedEnd() } }
         .task(id: page.document?.rev) { await page.loadPictures() }
+    }
+
+    private func offline(_ since: Date) -> some View {
+        HStack(spacing: 12) {
+            Text("连不上服务。这是\(since.formatted(.relative(presentation: .named)))存在这台设备上的版本。")
+                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            Button("重试") { Task { await page.open() } }.buttonStyle(RoomyButton()).fontWeight(.medium).disabled(page.loading)
+        }
+        .font(.callout).foregroundStyle(Color.tone(.ink))
+        .padding(.horizontal, 21).padding(.vertical, 6)
+        .background(Color.tone(.soft))
     }
 
     private var drafts: some View {
@@ -336,7 +349,6 @@ struct ReaderView: View {
                 Button(origin.sources.isEmpty ? "上一版" : "引用的原文 \(origin.sources.count) 处") { citing = true }.buttonStyle(RoomyButton()).font(.callout)
             }
             if page.canEdit, page.hasDraft { Note(text: "这篇有没保存的修改。", action: ("接着改", { editor = page.editor() })) }
-            if let since = page.offlineSince { Note(text: "现在连不上服务。这是 \(since.formatted(.relative(presentation: .named)))存在这台设备上的版本。", action: ("重试", { Task { await page.open() } })) }
             if let archiveProblem { Note(text: archiveProblem) }
             if page.lostQuote { Note(text: "原文已经改动，没有找到引用的那一段。") }
             if let problem = page.problem { Note(text: problem, action: ("重试", { Task { await page.open() } })) }

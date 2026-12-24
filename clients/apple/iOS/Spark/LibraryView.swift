@@ -109,7 +109,8 @@ struct ReadingColumn: View {
 
     var body: some View {
         if let selection, let page = connection.page(selection) {
-            ReaderView(page: page)
+            // An article opens others on top of itself. Without a stack of its own the column would ignore that.
+            NavigationStack { ReaderView(page: page) }
                 .id(selection)
                 .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
         } else {
