@@ -584,6 +584,12 @@ import SparkCore
     public func set(_ flag: ReadingFlag, _ on: Bool) { store?.set(flag, on, of: item) }
 
     /// The end of a draft came on the screen.
+    /// After twenty seconds in front of the person an article counts as read, for a report on what was read. After Spark 1.0 (`ReadLog.swift`).
+    public func stayed(_ now: Date = Date()) {
+        guard document != nil else { return }
+        store?.change(item.key, shows: false) { $0.stayed = now }
+    }
+
     public func reachedEnd() {
         // The end of a summary says nothing about the text it sums up.
         guard document != nil, section == sections.last, record.read == nil, state.read != true else { return }

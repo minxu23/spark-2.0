@@ -19,7 +19,10 @@ extension ReaderPage {
     /// Whether this is a report. Nil when the service did not say.
     @discardableResult func loadOrigin() async -> Bool? {
         guard let connection, item.kind == .doc, document != nil else { return nil }
-        guard connection.info.reports?.isSupported == true else { return false }
+        guard connection.info.reports?.isSupported == true else {
+            await loadSources()
+            return false
+        }
         do {
             let new = try await connection.client.report(item.id)
             if !connection.ended, document != nil, origin != new { origin = new }

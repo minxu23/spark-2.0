@@ -1,0 +1,205 @@
+import Foundation
+import Observation
+
+/// Questions and answers about one article or about the whole library. Nothing is sent before the person presses 「发送」.
+/// Every answer was paid for, so all of them stay on this phone until the person clears them.
+@MainActor @Observable public final class Discussion {
+    public enum Subject: Hashable, Sendable { case library, article(String) }
+
+    public struct Source: Codable, Sendable, Equatable, Identifiable {
+        public let id: String
+        public let number: Int
+        public let title, about: String
+    }
+
+    public struct Turn: Codable, Sendable, Equatable, Identifiable {
+        public var id = UUID()
+        public let question, answer: String
+        /// The articles that the answer names.
+        public let sources: [Source]
+        /// How the answer is kept in a report.
+        let cited: [DiscussPrompt.Source]
+        /// What the person should know about it, such as that a long text was not sent whole.
+        public let remark: String
+    }
+
+    private struct Saved: Codable {
+        var turns: [Turn]
+        var kept: Int
+    }
+
+    public nonisolated static let longest = DiscussPrompt.maxQuestionChars
+    public let subject: Subject
+    public private(set) var turns = [Turn]()
+    /// So many of them are in the article, or in a report.
+    public private(set) var kept = 0
+    /// The question that is being answered.
+    public private(set) var asking: String?
+    public private(set) var isKeeping = false
+    public private(set) var status = ""
+    public private(set) var problem: String?
+    /// The report that was made last.
+    public private(set) var report: String?
+    public var assistant: Assistant { episodes.assistant }
+    public var isBusy: Bool { asking != nil || isKeeping }
+    public var canKeep: Bool { !isBusy && kept < turns.count }
+
+    @ObservationIgnored private let episodes: Episodes
+    @ObservationIgnored private var work: Task<Bool, Never>?
+    @ObservationIgnored private var loaded = false
+    private var library: LocalLibrary { episodes.library }
+    private var desk: LocalLibrary.Desk { .questions(subject) }
+
+    init(_ subject: Subject, _ episodes: Episodes) { (self.subject, self.episodes) = (subject, episodes) }
+
+    /// The conversation of an earlier day.
+    public func load() async {
+        guard !loaded else { return }
+        let text = await library.answer("turns", for: desk)
+        guard !loaded else { return }
+        loaded = true
+        if let text, let saved = try? JSONDecoder().decode(Saved.self, from: Data(text.utf8)) { (turns, kept) = (saved.turns + turns, saved.kept) }
+    }
+
+    /// False when it could not be written down. The answer is on the screen all the same.
+    @discardableResult private func write() async -> Bool {
+        guard let data = try? JSONEncoder().encode(Saved(turns: turns, kept: kept)) else { return false }
+        return (try? await library.keep(answer: String(decoding: data, as: UTF8.self), to: "turns", for: desk)) != nil
+    }
+
+    public func clear() async {
+        guard !isBusy else { return }
+        (turns, kept, status, problem, report) = ([], 0, "", nil, nil)
+        await library.forgetAnswers(for: desk)
+    }
+
+    /// Goes on when the person leaves the page. True when there is an answer.
+    public func ask(_ question: String) async -> Bool {
+        let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !question.isEmpty, !isBusy else { return false }
+        guard question.count <= Self.longest else {
+            problem = "问题不要超过 \(Self.longest) 字。"
+            return false
+        }
+        guard turns.count < DiscussPrompt.maxSaveTurns else {
+            problem = "一次对话最多 \(DiscussPrompt.maxSaveTurns) 轮。先存下来，再重新开始。"
+            return false
+        }
+        (asking, problem, report, status) = (question, nil, nil, "正在回答…")
+        let task = Task {
+            await load()
+            do {
+                turns.append(try await answer(question))
+                if await !write() { problem = "回答没有存下来，离开前先复制。请检查剩余空间。" }
+                (asking, status) = (nil, "")
+                return true
+            } catch {
+                (asking, status, problem) = (nil, "", Task.isCancelled ? nil : Episodes.words(for: error))
+                return false
+            }
+        }
+        work = task
+        return await task.value
+    }
+
+    public func stop() { work?.cancel() }
+
+    private func answer(_ question: String) async throws -> Turn {
+        let client = try episodes.chosen(), history = turns.map { DiscussPrompt.Turn(q: $0.question, a: $0.answer) }
+        switch subject {
+        case .article(let id):
+            guard let entry = try await library.entry(id), !entry.archived else { throw ModelClient.Failure("这篇已经不在资料库里。") }
+            let text = try await library.readable(id)
+            guard !text.isEmpty else { throw ModelClient.Failure("这篇还没有正文，没法追问。") }
+            let part = String(text.prefix(EpisodePrompt.most))
+            let answer = try await client.complete(FollowUp.prompt(title: entry.title, text: part, question: question, history: history, isPaper: entry.category == "论文"), limit: 3000, timeout: 600)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return Turn(question: question, answer: answer.isEmpty ? FollowUp.nothing : answer, sources: [], cited: [],
+                        remark: part.count < text.count ? "这篇太长，只把前 \(max(1, part.count * 100 / text.count))% 交给了模型。" : "")
+        case .library:
+            status = "正在想检索词…"
+            let raw = try await client.complete(DiscussPrompt.queryPrompt(question: question, history: history, today: LibraryText.day(.now)), limit: 300, timeout: 180)
+            let reply = DiscussPrompt.parseReply(raw, question: question), texts = try await library.texts(), states = episodes.states
+            let span = reply.start.isEmpty ? nil : LibraryQuestions.Span(start: reply.start, end: reply.end)
+            var found = [LibraryQuestions.Found](), total: Int?
+            if reply.full {
+                let listed = await Task.detached { LibraryQuestions.list(texts, reply.terms, span) }.value
+                if !listed.found.isEmpty { (found, total) = (listed.found, listed.total) }
+            }
+            if found.isEmpty {
+                status = "正在资料库里找相关内容\(DiscussPrompt.dateSpan(reply.start, reply.end))…"
+                found = try await LibraryQuestions.search(texts, states, reply.terms, span)
+            }
+            try Task.checkCancellation()
+            guard !found.isEmpty else { return Turn(question: question, answer: DiscussPrompt.notFound, sources: [], cited: [], remark: "找的是：" + reply.terms.joined(separator: "、")) }
+            status = "正在用 \(found.count) 篇材料写回答…"
+            let materials = found.map(\.material)
+            let prompt = if let total { DiscussPrompt.listPrompt(question: question, history: history, materials: materials, total: total, tag: "", style: ReviewPrompt.style) } else {
+                DiscussPrompt.answerPrompt(question: question, history: history, materials: materials, tag: "", style: ReviewPrompt.style)
+            }
+            let answer = try await client.complete(prompt, limit: total == nil ? 4000 : DiscussPrompt.listMaxTokens, timeout: 600)
+            let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { throw ModelClient.Failure("模型没有写出内容，请重试。") }
+            let cited = LibraryQuestions.cited(text, found)
+            return Turn(question: question, answer: text, sources: cited.map { Source(id: $0.path, number: $0.n, title: $0.title, about: ($0.source == $0.kind ? [$0.kind, $0.date] : [$0.source, $0.kind, $0.date]).joined(separator: " · ")) },
+                        cited: cited, remark: "")
+        }
+    }
+
+    /// Puts the answers at the end of the article, or makes a report of the conversation.
+    public func keep() async {
+        guard canKeep else { return }
+        (isKeeping, problem) = (true, nil)
+        defer { isKeeping = false }
+        let count = turns.count, local = episodes.session?.local
+        do {
+            switch subject {
+            case .article(let id):
+                guard let new = try await library.append(turns[kept...].map { .init(q: $0.question, a: $0.answer) }, to: id) else { throw ModelClient.Failure("这篇已经不在资料库里。") }
+                await local?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
+                status = "已存进本文末尾的「追问」。"
+            case .library:
+                let made = DiscussPrompt.document(turns: turns.map { .init(q: $0.question, a: $0.answer, sources: $0.cited) }, tag: "",
+                                                  generated: "\(ReviewLead.zhStamp(.now))（在手机上生成，\(assistant.choice?.model ?? "模型")）")
+                var known = Set<String>()
+                let id = "report-" + UUID().uuidString.lowercased(), body = made.meta.map { "- " + $0 }.joined(separator: "\n") + "\n\n" + made.body
+                let new = try await library.report(id, title: made.title, body: body, summary: turns[0].answer.replacing(/\s+/, with: " "), writer: assistant.choice?.title ?? "",
+                                                   sources: turns.flatMap(\.sources).map(\.id).filter { known.insert($0).inserted })
+                await local?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
+                (status, report) = ("已存成一篇复盘。", id)
+            }
+            kept = count
+            await write()
+        } catch { problem = "没有存上：" + Episodes.words(for: error) }
+    }
+
+    /// An article or a report by its name, to open it.
+    public func page(_ id: String, title: String) -> ReaderPage? { episodes.session?.local?.page(kind: .doc, id: id, title: title, updated: 0) }
+}
+
+extension Episodes {
+    static func words(for error: any Error) -> String { interruption(error) ?? message(error) }
+
+    /// One conversation for each article and one for the library, also after its page was left.
+    public func discussion(_ subject: Discussion.Subject) -> Discussion {
+        if let known = discussions[subject] { return known }
+        let new = Discussion(subject, self)
+        discussions[subject] = new
+        return new
+    }
+}
+
+extension LocalLibrary {
+    /// What a question about an article is answered from: all that it says, every sentence once. For a report also the articles that it was made of.
+    func readable(_ id: String) throws -> String {
+        guard let entry = try entry(id) else { return "" }
+        let own = ArticleTranslation.original(try LibraryText(entry, in: folder(id)).whole() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let sources = entry.sources, !sources.isEmpty, !own.isEmpty else { return own }
+        let each = max(1500, min(6000, ReviewPrompt.pickedBudget / sources.count))
+        let originals = try sources.compactMap { id -> String? in
+            guard let entry = try self.entry(id), !entry.archived, let (summary, text) = try LibraryText(entry, in: folder(id)).parts() else { return nil }
+            return "《\(entry.title)》\n" + ReviewPrompt.cut([summary, text].filter { !$0.isEmpty }.joined(separator: "\n\n"), each)
+        }
+        return own + (originals.isEmpty ? "" : "\n\n===== 原文 =====\n" + originals.joined(separator: "\n\n"))
+    }
+}

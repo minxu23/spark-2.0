@@ -32,6 +32,8 @@ public actor LocalLibrary {
         var read = false, starred = false, later = false
         var marks = [Mark]()
         var reflection = ""
+        /// When it was read last, on this phone or on another one.
+        var opened: Date?
 
         var notes: Int { marks.count + (reflection.isEmpty ? 0 : 1) }
     }
@@ -78,6 +80,8 @@ public actor LocalLibrary {
         var hasWords: Bool?
         /// The account of a service that it came from. It does not go on to another one.
         var origin: String?
+        /// The articles that a report was made of.
+        var sources: [String]?
         /// The digest of the collected item that it was made of.
         var collected: String?
 
@@ -147,7 +151,7 @@ public actor LocalLibrary {
 
     /// Remembers what the person deleted for good. A folder that is merely missing or broken says nothing about that.
     private func grave(_ id: String) -> URL { root.appending(path: "Deleted").appending(path: id) }
-    private func folder(_ id: String) -> URL { documents.appending(path: id) }
+    func folder(_ id: String) -> URL { documents.appending(path: id) }
     static func body(_ rev: Int) -> String { "body-\(rev).md" }
 
     private func load() throws {
@@ -184,7 +188,7 @@ public actor LocalLibrary {
         changed?()
     }
 
-    private func create(_ entry: Entry, body: String, files: [Data]) throws {
+    func create(_ entry: Entry, body: String, files: [Data]) throws {
         guard !FileManager.default.fileExists(atPath: folder(entry.id).path) else { throw Problem.disk }
         let making = documents.appending(path: ".new-" + UUID().uuidString)
         do {
@@ -430,8 +434,12 @@ public actor LocalLibrary {
     func material(_ id: String) throws -> Material? {
         try load()
         guard let entry = entries[id], !entry.archived else { return nil }
+        return try material(of: entry)
+    }
+
+    private func material(of entry: Entry) throws -> Material {
         let isWaiting = if case .waiting = entry.page { true } else { false }
-        var text = try parts(entry).rest
+        var text = FollowUp.before(try parts(entry).rest)
         if text.contains(Self.placeholder) { text = text.replacing(Self.placeholder, with: "").trimmingCharacters(in: .whitespacesAndNewlines) }
         return Material(title: entry.title, source: entry.source, category: entry.category, video: entry.video ?? entry.link.flatMap(InboxItem.video),
                         audio: entry.audio, transcript: entry.transcript, seconds: entry.seconds ?? 0, text: text,
@@ -442,11 +450,12 @@ public actor LocalLibrary {
 
     /// The facts above the text, the summary that was made before, and the text itself.
     /// A summary that the person changed is no longer found and stays as a part of the text.
-    private func parts(_ entry: Entry) throws -> (head: String, made: String, rest: String) {
-        let body = try text(entry)
+    private func parts(_ entry: Entry) throws -> (head: String, made: String, rest: String) { Self.parts(of: try text(entry), in: folder(entry.id)) }
+
+    static func parts(of body: String, in folder: URL) -> (head: String, made: String, rest: String) {
         var head = "", rest = body, found = ""
         // The second one is there when Spark was ended while it wrote.
-        let made = ["made.md", "made-next.md"].lazy.compactMap { try? String(contentsOf: self.folder(entry.id).appending(path: $0), encoding: .utf8) }.first { !$0.isEmpty && body.contains($0) }
+        let made = ["made.md", "made-next.md"].lazy.compactMap { try? String(contentsOf: folder.appending(path: $0), encoding: .utf8) }.first { !$0.isEmpty && body.contains($0) }
         if let made, let range = body.range(of: made) {
             (head, found, rest) = (String(body[..<range.lowerBound]), made, String(body[range.upperBound...]))
         } else {
@@ -458,7 +467,7 @@ public actor LocalLibrary {
             }
         }
         rest = rest.trimmingCharacters(in: .whitespacesAndNewlines)
-        for heading in Self.headings where rest.hasPrefix(heading + "\n") { rest = String(rest.dropFirst(heading.count)).trimmingCharacters(in: .whitespacesAndNewlines) }
+        for heading in headings where rest.hasPrefix(heading + "\n") { rest = String(rest.dropFirst(heading.count)).trimmingCharacters(in: .whitespacesAndNewlines) }
         return (head.trimmingCharacters(in: .whitespacesAndNewlines), found, rest)
     }
 
@@ -488,6 +497,25 @@ public actor LocalLibrary {
         }
         if (try? Data(made.utf8).write(to: folder(id).appending(path: "made.md"), options: Self.options)) != nil { try? FileManager.default.removeItem(at: next) }
         return (new.title, new.rev)
+    }
+
+    /// Changes the text of an article below its facts and its summary. Nil when the article is gone, false when its text is another one by now.
+    /// Neither a translation nor an answer makes an article newer.
+    func rewrite(_ id: String, _ old: String, to new: String) throws -> (title: String, rev: Int)?? {
+        try load()
+        guard let entry = entries[id], !entry.archived else { return nil }
+        let body = try text(entry)
+        guard !old.isEmpty, let range = body.range(of: old, options: .backwards) else { return .some(nil) }
+        let changed = try replace(entry, title: entry.title, body: body.replacingCharacters(in: range, with: new)) { ($0.updated, $0.summary) = (entry.updated, entry.summary) }
+        return (changed.title, changed.rev)
+    }
+
+    /// Adds answers to the end of an article.
+    func append(_ turns: [FollowUp.Turn], to id: String) throws -> (title: String, rev: Int)? {
+        try load()
+        guard let entry = entries[id], !entry.archived else { return nil }
+        let changed = try replace(entry, title: entry.title, body: FollowUp.appending(try text(entry), turns)) { ($0.updated, $0.summary) = (entry.updated, entry.summary) }
+        return (changed.title, changed.rev)
     }
 
     /// Work that goes on in the background writes on a locked phone.
@@ -531,14 +559,29 @@ public actor LocalLibrary {
         return words
     }
 
-    /// Answers of a model, by the question. Work that was interrupted goes on without paying twice.
-    func answer(_ question: String, for id: String) -> String? {
-        try? String(contentsOf: folder(id).appending(path: "Answers").appending(path: question), encoding: .utf8)
+    /// Where work lies that is not done: beside its article, or in a folder of its own for a report that is still being written.
+    enum Desk: Sendable, Equatable {
+        case article(String), report(String), questions(Discussion.Subject)
     }
 
-    func keep(answer: String, to question: String, for id: String) throws {
-        guard entries[id] != nil else { throw Episodes.Gone() }
-        let place = folder(id).appending(path: "Answers")
+    private func place(_ desk: Desk) -> URL {
+        switch desk {
+        case .article(let id): folder(id)
+        case .report(let id): root.appending(path: "Reports").appending(path: id)
+        case .questions(.article(let id)): root.appending(path: "Questions").appending(path: id)
+        // No article has a name with a dot.
+        case .questions(.library): root.appending(path: "Questions").appending(path: "all.library")
+        }
+    }
+
+    /// Answers of a model, by the question. Work that was interrupted goes on without paying twice.
+    func answer(_ question: String, for desk: Desk) -> String? {
+        try? String(contentsOf: place(desk).appending(path: "Answers").appending(path: question), encoding: .utf8)
+    }
+
+    func keep(answer: String, to question: String, for desk: Desk) throws {
+        if case .article(let id) = desk, entries[id] == nil { throw Episodes.Gone() }
+        let place = place(desk).appending(path: "Answers")
         do {
             try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
             try Data(answer.utf8).write(to: place.appending(path: question), options: Self.workOptions)
@@ -547,7 +590,9 @@ public actor LocalLibrary {
 
     func forget(answer question: String, for id: String) { try? FileManager.default.removeItem(at: folder(id).appending(path: "Answers").appending(path: question)) }
 
-    func forgetAnswers(for id: String) { try? FileManager.default.removeItem(at: folder(id).appending(path: "Answers")) }
+    func forgetAnswers(for desk: Desk) {
+        if case .article = desk { try? FileManager.default.removeItem(at: place(desk).appending(path: "Answers")) } else { try? FileManager.default.removeItem(at: place(desk)) }
+    }
 
     /// Only for what already lies in the trash. False when it does not, such as after another device took it out.
     @discardableResult func delete(_ id: String) throws -> Bool {
@@ -560,6 +605,7 @@ public actor LocalLibrary {
         } catch { throw Problem.disk }
         do { try FileManager.default.removeItem(at: folder(id)) } catch CocoaError.fileNoSuchFile {} catch { throw Problem.disk }
         entries[id] = nil
+        forgetAnswers(for: .questions(.article(id)))
         changed?()
         return true
     }
