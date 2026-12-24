@@ -7,6 +7,7 @@ struct PairingView: View {
     @Environment(MobileSession.self) private var session
     @State private var label = UIDevice.current.name
     @State private var remember = false
+    @State private var unsaved = 0
 
     var body: some View {
         NavigationStack {
@@ -28,6 +29,7 @@ struct PairingView: View {
         }
         // A swipe must not withdraw a request by accident.
         .interactiveDismissDisabled(!closes)
+        .onAppear { (remember, unsaved) = (session.hasSavedDevice, session.unsaved) }
     }
 
     private var closes: Bool {
@@ -74,13 +76,16 @@ struct PairingView: View {
         Toggle(isOn: $remember) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("在这台设备上保持连接")
-                Text("凭据存入这台设备的钥匙串，30 天内有效。不打开时，退出 App 后需要重新配对。")
+                Text("凭据存入这台设备的钥匙串，30 天内有效。不打开时，退出 App 后需要重新配对，已离线保存的文章也会删掉。")
                     .font(.meta).foregroundStyle(Color.tone(.muted))
             }
         }
         .tint(Color.tone(.control))
         if let current = session.connection {
             Note(text: "配对成功后，会断开现在的 \(current.service.title)。")
+        }
+        if unsaved > 0 {
+            Note(text: "这台设备上有 \(unsaved) 篇没保存的修改。配对同一个账号会保留，换成别的账号或工作空间会全部删掉，不能恢复。")
         }
     }
 

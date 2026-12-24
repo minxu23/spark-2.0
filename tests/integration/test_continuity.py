@@ -287,7 +287,7 @@ class ContinuityCases:
         r0 = self.call("reader", member, kind="doc", id=DOC_ID)
         rs0 = self.call("reading_save", member, **reading_change(r0, 1, [mark(0, "保留批注")]))
         init = self.call("personal_get", member, target={"kind": "doc", "id": DOC_ID})
-        self.assertEqual(init, {"version": 0, "sourceRev": doc["rev"], "fields": {}})
+        self.assertEqual(init, {"version": 0, "sourceRev": doc["rev"], "rev": doc["rev"], "fields": {}})
 
         # Patch appearance on doc rejected; a mark must name its words
         self.reject(

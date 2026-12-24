@@ -24,6 +24,12 @@ public protocol DeviceStore: Sendable {
     @discardableResult func save(_ device: SavedDevice) -> Bool
     /// False when a saved credential is still there.
     @discardableResult func clear() -> Bool
+    /// True only when there certainly is none, as opposed to one that a locked phone does not show.
+    var isEmpty: Bool { get }
+}
+
+public extension DeviceStore {
+    var isEmpty: Bool { load() == nil }
 }
 
 /// The keychain of this device only: no backup, no iCloud, nothing shared with Spark 1.0.
@@ -47,6 +53,8 @@ public struct KeychainStore: DeviceStore {
         }
         return device
     }
+
+    public var isEmpty: Bool { SecItemCopyMatching(query as CFDictionary, nil) == errSecItemNotFound }
 
     @discardableResult public func save(_ device: SavedDevice) -> Bool {
         guard clear(), let data = try? JSONEncoder().encode(device) else { return false }

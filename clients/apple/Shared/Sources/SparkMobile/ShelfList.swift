@@ -70,6 +70,7 @@ import SparkCore
 
     private func load(query: String, after: String, start: Int, round: Int) async {
         guard let connection, !connection.ended else { return }
+        let asked = Date()
         loading = true
         problem = nil
         do {
@@ -81,7 +82,7 @@ import SparkCore
                 self.query = query
                 self.start = start
             }
-            connection.remember(page.items)
+            connection.remember(page.items, asked: asked)
             var known = Set(items.map(\.key))
             items += page.items.filter { known.insert($0.key).inserted }
             // A repeated cursor would go round for ever.

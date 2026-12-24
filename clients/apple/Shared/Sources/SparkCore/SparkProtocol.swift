@@ -80,10 +80,19 @@ public struct Capabilities: Codable, Sendable, Equatable {
     public let deletionDueAt: Int?
     public let continuity: ContinuityCapabilities?
     public let library: LibraryCapabilities?
+    public let readingEarlier: Bool?
+    public let reports: ReportCapabilities?
 
     public var parsedService: ServiceMode? { ServiceMode(rawValue: service) }
     public var parsedRole: ServiceRole? { ServiceRole(rawValue: role) }
     public var isActive: Bool { deletionState == nil || deletionState == "active" }
+
+    /// The same person in the same space with the same abilities. How much is left of a quota does not count.
+    public func allowsTheSame(as other: Capabilities) -> Bool {
+        (workspace, service, member, role, paired, episode) == (other.workspace, other.service, other.member, other.role, other.paired, other.episode)
+            && (reading, taskExecution, deletionState, readingEarlier) == (other.reading, other.taskExecution, other.deletionState, other.readingEarlier)
+            && (continuity, library, reports) == (other.continuity, other.library, other.reports)
+    }
 }
 
 public struct PairingReceipt: Codable, Sendable, Equatable {
@@ -180,6 +189,12 @@ public struct ReaderDocument: Codable, Sendable, Equatable, Identifiable {
 
     public var sourceRevision: SourceRevision { SourceRevision(rawValue: rev) }
     public var readingVersion: ReadingStateVersion { ReadingStateVersion(rawValue: version) }
+
+    /// The same text after this device saved its reading state.
+    public func saved(version: Int, section: ReadingSection, paragraph: Int, marks: [ReadingMark]) -> ReaderDocument {
+        ReaderDocument(kind: kind, id: id, title: title, rev: rev, updated: updated, body: body, summary: summary, section: section,
+                       paragraph: paragraph, marks: marks, version: version, owner: owner, shared: shared, video: video)
+    }
 }
 
 public struct ReadingSaveReceipt: Codable, Sendable, Equatable {
@@ -264,6 +279,92 @@ public struct PersonalAppearance: Codable, Sendable, Equatable {
     }
 }
 
+/// A mark on exact words. Positions count the Unicode scalars of the Markdown paragraph, not of what a screen shows.
+public struct ExactMark: Codable, Sendable, Equatable {
+    public enum State: String, Codable, Sendable { case current, moved, changed }
+
+    public let section: ReadingSection
+    public let state: State
+    public let paragraph, start, end: Int?
+    /// Missing when another member took the words out of the article.
+    public let quote: String?
+    public let note: String
+    public let updatedAt: Int?
+
+    public var range: Range<Int>? {
+        guard state != .changed, let start, let end, start >= 0, start < end else { return nil }
+        return start..<end
+    }
+}
+
+/// Notes on former texts that were neither put back nor discarded.
+public struct EarlierNotes: Codable, Sendable, Equatable {
+    public struct Item: Codable, Sendable, Equatable, Identifiable {
+        public let id: String
+        public let section: ReadingSection
+        public let paragraph: Int
+        public let note: String
+        public let quote: String?
+        /// Paragraphs of the present text that are the same.
+        public let places: [Int]
+    }
+
+    public let rev, version: Int
+    public let more: Bool
+    public let items: [Item]
+
+    public init(rev: Int, version: Int, more: Bool, items: [Item]) {
+        (self.rev, self.version, self.more, self.items) = (rev, version, more, items)
+    }
+}
+
+public struct ReportCapabilities: Codable, Sendable, Equatable {
+    public let version: Int
+    public let save: Bool
+
+    private enum CodingKeys: String, CodingKey { case version, save }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try? decoder.container(keyedBy: CodingKeys.self)
+        version = (try? fields?.decode(Int.self, forKey: .version)) ?? 0
+        save = version == 1 && (try? fields?.decode(Bool.self, forKey: .save)) == true
+    }
+
+    public var isSupported: Bool { version == 1 }
+}
+
+/// The sources of a report as this reader may see them now.
+public struct ReportOrigin: Codable, Sendable, Equatable {
+    public struct Source: Codable, Sendable, Equatable {
+        public enum State: String, Codable, Sendable { case current, moved, changed, unavailable }
+
+        public let state: State
+        public let kind: ResourceKind?
+        public let id, title: String?
+        public let rev: Int?
+        public let section: ReadingSection?
+        public let paragraph: Int?
+        public let quote: String?
+
+        /// Leads back to the passage. Nil when it was edited or is out of reach.
+        public var passage: ReviewSource? {
+            guard state == .current || state == .moved, let kind, let id, let rev, let section, let paragraph, let quote else { return nil }
+            return ReviewSource(kind: kind, id: id, rev: rev, section: section, paragraph: paragraph, quote: quote)
+        }
+    }
+
+    public let id: String
+    public let rev: Int
+    public let sources: [Source]
+    let next: Int?
+    /// The edition before this one. Only its owner learns of it.
+    public let previous: String?
+
+    func followed(by more: ReportOrigin) -> ReportOrigin {
+        ReportOrigin(id: id, rev: rev, sources: sources + more.sources, next: more.next, previous: previous)
+    }
+}
+
 public struct PersonalFields: Codable, Sendable, Equatable {
     public let read: Bool?
     public let starred: Bool?
@@ -272,6 +373,7 @@ public struct PersonalFields: Codable, Sendable, Equatable {
     public let remark: String?
     public let positions: [String: PersonalPosition]?
     public let appearance: PersonalAppearance?
+    public let marksByID: [String: ExactMark]?
 
     public init(
         read: Bool? = nil,
@@ -280,7 +382,8 @@ public struct PersonalFields: Codable, Sendable, Equatable {
         tags: [String]? = nil,
         remark: String? = nil,
         positions: [String: PersonalPosition]? = nil,
-        appearance: PersonalAppearance? = nil
+        appearance: PersonalAppearance? = nil,
+        marksByID: [String: ExactMark]? = nil
     ) {
         self.read = read
         self.starred = starred
@@ -289,6 +392,7 @@ public struct PersonalFields: Codable, Sendable, Equatable {
         self.remark = remark
         self.positions = positions
         self.appearance = appearance
+        self.marksByID = marksByID
     }
 }
 
@@ -296,6 +400,10 @@ public struct PersonalState: Codable, Sendable, Equatable {
     public let version: Int
     public let sourceRev: Int?
     public let fields: PersonalFields
+    /// The revision of the text that the places of the marks belong to. Older services leave it out.
+    public let rev: Int?
+    /// Another value after every restore of the service from a backup.
+    public let restored: String?
 
     public var personalVersion: PersonalStateVersion { PersonalStateVersion(rawValue: version) }
     public var sourceRevision: SourceRevision? { sourceRev.map(SourceRevision.init(rawValue:)) }

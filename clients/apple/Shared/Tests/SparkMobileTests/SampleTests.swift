@@ -47,6 +47,9 @@ import Testing
         }
         struct Attachment: Decodable { let source: String, name: String? }
 
+        struct Mark: Decodable { let text: String, paragraph: Int, start: Int, end: Int, quote: String }
+
+        let marks: [Mark]
         let links: [Link], paragraphs: [Paragraphs], blocks: [Blocks], inline: [Inline], attachments: [Attachment]
     }
 
@@ -98,6 +101,17 @@ import Testing
                 if let link = run.link { spans.insert(.init(style: "link", text: words, address: link.absoluteString)) }
             }
             #expect(spans == Set(sample.spans), "\(sample.source)")
+        }
+    }
+
+    /// The service tells where a mark stands after an edit. The phone has to name the same place before it.
+    @Test func marks() {
+        for sample in samples.marks {
+            let texts = SparkText.paragraphs(sample.text)
+            #expect(UnicodeScalarRange(start: sample.start, end: sample.end)?.slice(in: texts[sample.paragraph]) == sample.quote, "\(sample.text)")
+            let shown = Passage.all(in: ArticleBlock.parse(texts[sample.paragraph])).map(\.source)
+            let map = SourceMap(paragraph: texts[sample.paragraph], texts: shown), found = map?.shown(sample.start..<sample.end).first
+            #expect(found.flatMap { map?.source(leaf: $0.leaf, $0.range)?.range } == sample.start..<sample.end, "\(sample.text)")
         }
     }
 

@@ -24,6 +24,7 @@ struct TodaySections: View {
             Section {
                 ForEach([brief.edition].compactMap { $0 } + brief.items, id: \.key) { item in
                     ItemRow(item: connection.merged(item), style: .brief, selected: chosen(item.key)).itemRow(item.key, selected: chosen(item.key))
+                        .modifier(ItemActions(connection: connection, item: connection.merged(item)))
                 }
             } header: {
                 SectionTitle("今日简报", detail: brief.items.isEmpty ? "" : "未读 \(brief.unread) 篇，选出 \(brief.items.count) 篇")
@@ -31,7 +32,7 @@ struct TodaySections: View {
         }
         if let resumed = connection.resumed {
             row(resumed.item.key, resumed.item.title, "这台设备上次读到这里，" + resumed.moved.formatted(.relative(presentation: .named)))
-        } else if let activity = connection.reading.value?.first, let kind = ResourceKind(rawValue: activity.target.kind),
+        } else if let activity = connection.stoppedElsewhere, let kind = ResourceKind(rawValue: activity.target.kind),
            let id = activity.target.id {
             row(ShelfItem.Key(kind: kind, id: id), activity.title, stopped(activity))
         }
@@ -57,6 +58,30 @@ struct TodaySections: View {
         let time = Date(timeIntervalSince1970: Double(activity.confirmedAt)).formatted(.relative(presentation: .named))
         let device = activity.deviceLabel.flatMap { $0.isEmpty ? nil : $0 }
         return (device.map { "在「\($0)」上读到这里，" } ?? "上次读到这里，") + time
+    }
+}
+
+/// Notes were written while Spark said that they stay on this phone, so nothing leaves before the person agrees.
+struct SyncQuestion: View {
+    let connection: Connection
+
+    var body: some View {
+        if connection.sync.asks {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("现在可以在你的设备之间同步").fontWeight(.semibold)
+                Text("这台设备上有 \(connection.store.noted) 篇的划线和笔记。同步后会存到 \(connection.service.title)，用同一个账号的手机和平板都能接着读。电脑上能看到读后感和星标，暂时还不显示划线。其他成员看不到。")
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 24) {
+                    Button("开始同步") { connection.sync.turn(true) }.fontWeight(.medium)
+                    Button("只留在这台设备") { connection.sync.turn(false) }
+                }
+                .buttonStyle(RoomyButton())
+            }
+            .font(.callout).foregroundStyle(Color.tone(.ink))
+            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+            .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 8))
+            .plainRow()
+        }
     }
 }
 
