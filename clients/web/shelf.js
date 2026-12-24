@@ -30,6 +30,21 @@ globalThis.createShelf = host => {
     return day.toLocaleDateString("zh-CN", { ...(day.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }), month: "long", day: "numeric" });
   }
 
+  // Redrawing replaces the control that has the focus. It is given back to the new one, and never taken from elsewhere.
+  const lost = () => !document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected;
+  const same = ({ action, value, shelfFilter }) => el =>
+    el.dataset.action === action && el.dataset.value === value && el.dataset.shelfFilter === shelfFilter;
+  function focusAgain(place, wanted) {
+    if (lost()) [...$(place).querySelectorAll("button, select")].find(same(wanted))?.focus();
+  }
+  function redraw() {
+    const held = document.activeElement;
+    const place = ["main-list", "collections"].find(id => held && $(id).contains(held));
+    const wanted = place && { ...held.dataset };
+    host.rerender();
+    if (place) focusAgain(place, wanted);
+  }
+
   // ---- What the service is asked
 
   // Only what was chosen is sent, so the request stays the one that older services know.
@@ -42,7 +57,7 @@ globalThis.createShelf = host => {
       const reply = await post("shelf_facets");
       if (active !== ticket || !Array.isArray(reply?.categories) || !Array.isArray(reply.sources)) return;
       facets = reply;
-      host.rerender();
+      redraw();
     } catch (error) {
       if (active === ticket && error.status === 401) host.lost();
       // Without the counts every category and list can still be opened.
@@ -56,7 +71,7 @@ globalThis.createShelf = host => {
       const reply = await post("brief", { today: midnight() });
       if (active !== ticket || !Array.isArray(reply?.items)) return;
       brief = reply;
-      host.rerender();
+      redraw();
     } catch (error) {
       if (active === ticket && error.status === 401) host.lost();
     }
@@ -121,7 +136,8 @@ globalThis.createShelf = host => {
       ${more || (!total && host.canCheck() ? `<p>${button("检查更新", "check", "", "link")}</p>` : "")}</section>`;
   }
 
-  const leads = () => brief ? new Set([...(brief.edition ? [brief.edition] : brief.items)].map(keyOf)) : new Set();
+  // With a category chosen the list must hold everything of it.
+  const leads = () => brief && !narrowed() ? new Set([...(brief.edition ? [brief.edition] : brief.items)].map(keyOf)) : new Set();
 
   function heading(page) {
     if (!facets || page.loading || page.error || page.query || narrowed()) return "";
@@ -136,7 +152,7 @@ globalThis.createShelf = host => {
     if (isToday) {
       const above = leads();
       items = items.filter(item => !above.has(keyOf(item)));
-      if (items.length > todayRows || page?.next) rest = `<p class="shelf-more">${button("在书架查看全部", "view", "shelf", "link")}</p>`;
+      if (items.length > todayRows || page?.next) rest = `<p class="shelf-more">${button("在书架查看全部", "shelf-all", "", "link")}</p>`;
       items = items.slice(0, todayRows);
     }
     const none = narrowed() ? `<div class="empty muted"><p>没有符合条件的资料。</p><div class="actions">${button("清除筛选", "shelf-clear")}</div></div>` :
@@ -178,8 +194,9 @@ globalThis.createShelf = host => {
     const item = host.find(kind, id);
     if (!item || !Object.hasOwn(flags, flag) || saving.has(keyOf(item)) || !host.marks()) return;
     const active = ticket, target = { kind, id }, value = !item[flag];
+    const held = $("main-list").contains(document.activeElement);
     saving.add(keyOf(item));
-    host.rerender();
+    redraw();
     try {
       for (let again = false; ; again = true) {
         const { version } = await post("personal_get", { target });
@@ -202,9 +219,8 @@ globalThis.createShelf = host => {
     } finally {
       if (active === ticket) {
         saving.delete(keyOf(item));
-        host.rerender();
-        const value = JSON.stringify([kind, id, flag]);
-        [...$("main-list").querySelectorAll('[data-action="shelf-flag"]')].find(el => el.dataset.value === value)?.focus();
+        redraw();
+        if (held) focusAgain("main-list", { action: "shelf-flag", value: JSON.stringify([kind, id, flag]) });
       }
     }
   }
@@ -225,6 +241,7 @@ globalThis.createShelf = host => {
     if (!action.startsWith("shelf-")) return false;
     switch (action) {
       case "shelf-list": if (Object.hasOwn(lists, value)) open({ list: value }); return true;
+      case "shelf-all": open({ category: chosen.category }); return true;
       case "shelf-reports": open({ category: "报告" }); return true;
       case "shelf-source": open({ source: value }); return true;
       case "shelf-category": change({ category: value }); return true;
@@ -243,7 +260,7 @@ globalThis.createShelf = host => {
   }
 
   return {
-    available: () => can("filters"), filters, loadFacets, loadBrief, render, side, title, collected, today, act, note, find: host.find,
+    available: () => can("filters"), filters, loadFacets, loadBrief, render, side, title, collected, narrowed, today, act, note, find: host.find,
     pick: (name, value) => { if (["source", "owned"].includes(name)) change({ [name]: value }); },
     clear: () => { chosen = blank(); },
     reset: () => { ticket++; chosen = blank(); facets = brief = null; saving.clear(); }

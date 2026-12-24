@@ -5308,3 +5308,64 @@ test("浏览器后退先离开文章，再回到上一页；阅读时点侧栏�
   assert.equal(app.$("workspace-title").textContent, "星标");
   assert.equal(kept.history.state.article, undefined);
 });
+
+test("取消输入法候选的 Esc 不离开文章，刚点星标就离开也会存好再走", async () => {
+  const { app, state, open } = pageReader();
+  await open();
+  app.document.dispatchEvent(Object.assign(new app.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape", isComposing: true }));
+  await app.settle();
+  assert.equal(app.$("dialog").open, true);
+  app.$("dialog").querySelector('[data-action="reader-flag"][data-value="later"]').click();
+  await Promise.resolve();
+  app.$("collections").querySelector('[data-value="starred"]').click();
+  for (let i = 0; i < 6; i++) await app.settle();
+  assert.equal(app.$("dialog").open, false);
+  assert.equal(app.$("workspace-title").textContent, "星标");
+  assert.deepEqual(state.fields, { later: true });
+  assert.equal(callsFor(app, "personal_patch").length, 1);
+});
+
+test("在文章里刷新后，浏览器后退仍能回到原来的页面；操作进行中后退会等它结束", async () => {
+  let release;
+  const history = browserHistory();
+  history.replaceState({ view: "today", article: true });
+  const app = page(fixture(), op => {
+    if (op === "jobs") return new Promise(resolve => { release = () => resolve({ items: [], next: null }); });
+    return { capabilities: shelfCaps, shelf_facets: shelfFacets, shelf: { items: [labelled("a")], next: null },
+      brief: { today: 1, total: 0, unread: 0, items: [], edition: null }, continuity_list: { items: [] } }[op];
+  }, false, undefined, Date, "http://127.0.0.1:18761", { session: storage(), local: storage(), history });
+  history.app = app;
+  await app.connect({ stay: true });
+  await app.click("view", "shelf");
+  history.back();
+  for (let i = 0; i < 4; i++) await app.settle();
+  assert.equal(app.$("workspace-title").textContent, "今天");
+  await app.click("view", "jobs");
+  history.back();
+  for (let i = 0; i < 4; i++) await app.settle();
+  release();
+  for (let i = 0; i < 4; i++) await app.settle();
+  assert.equal(app.$("workspace-title").textContent, "今天");
+});
+
+test("今天选了分类时列出这一类的全部资料，查看全部沿用分类，访客筛选为空不说没有共享", async () => {
+  const edition = labelled("e", { category: "简报", title: "今日的简报" });
+  let role = "member";
+  const app = page(fixture(), (op, body) => ({ capabilities: { ...shelfCaps, role }, shelf_facets: shelfFacets,
+    shelf: { items: body.category === "论文" ? [] : [edition], next: body.category === "简报" ? "n" : null }, continuity_list: { items: [] },
+    brief: { today: 1, total: 1, unread: 1, items: [edition], edition } })[op]);
+  await app.connect({ stay: true });
+  await app.settle();
+  assert.doesNotMatch(app.$("main-list").querySelector(".shelf-main").textContent, /今日的简报/);
+  await app.click("shelf-category", "简报");
+  assert.match(app.$("main-list").querySelector(".shelf-main").textContent, /今日的简报/);
+  await app.click("shelf-all");
+  assert.equal(app.$("workspace-title").textContent, "书架");
+  assert.equal(callsFor(app, "shelf").at(-1).category, "简报");
+  await app.fire(app.$("disconnect"), "click");
+  role = "guest";
+  await app.connect({ stay: true });
+  await app.click("shelf-category", "论文");
+  assert.match(app.$("main-list").textContent, /没有符合条件的资料/);
+  assert.doesNotMatch(app.$("main-list").textContent, /还没有共享给你/);
+});

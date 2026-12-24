@@ -150,8 +150,12 @@ body.focused #sidebar { display: none; }
 body.focused dialog.as-page { inset: 0; }
 .reader-message { width: min(34rem, 100% - 2rem); margin: 4rem auto; }
 dialog.as-page > .feedback { position: absolute; inset: auto 1rem 1rem; z-index: 4; width: auto; max-width: 40rem; margin: 0 auto; box-shadow: 0 6px 22px rgb(0 0 0 / .16); background: var(--soft); }
-.reader-shell { flex: 1; min-height: 0; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
-.reader-shell:has(> .reader-panel:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(18rem, 22rem); }
+/* A material of a research project is read in a dialog. */
+dialog[open]:not(.as-page):has(.reader-shell) { display: flex; flex-direction: column; width: min(49rem, 100% - 2rem); height: calc(100dvh - 2rem); }
+.reader-shell { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+dialog:not(.as-page) #reader-scroll { flex: 1 1 0; border-block: 1px solid var(--rule); }
+.as-page .reader-shell { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+.as-page .reader-shell:has(> .reader-panel:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(18rem, 22rem); }
 .reader-bar { grid-column: 1 / -1; }
 #reader-scroll { grid-column: 1; grid-row: 2; }
 .reader-head, .reader-end, #reader-public, #reader-scroll > .warning { max-width: calc(var(--reader-width, 666px) + 5.4rem); margin-inline: auto; padding-inline: 2.7rem; }
@@ -618,7 +622,7 @@ body.connected .top :is(button, select) { min-height: 36px; padding-block: .3rem
 /* Like the phone apps, small windows keep the four entries within reach at the bottom. */
 @media (max-width: 980px) {
   /* Too narrow for two columns, so a panel opens above the text. */
-  .reader-shell, .reader-shell:has(> .reader-panel:not([hidden])) { grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr); }
+  .as-page .reader-shell, .as-page .reader-shell:has(> .reader-panel:not([hidden])) { grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr); }
   .reader-panel { grid-column: 1; max-height: 45dvh; border-inline-start: 0; border-bottom: 1px solid var(--rule); }
   #reader-scroll { grid-row: 3; }
 }

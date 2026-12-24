@@ -311,6 +311,7 @@ function disconnect(message = "", error = false) {
   session = new AbortController();
   token = "";
   busy = false;
+  laterStep = null;
   lock(false);
   inbox = null;
   capabilities = null;
@@ -410,6 +411,9 @@ async function run(work, onError) {
       busy = false;
       render();
       lock(false);
+      const step = laterStep;
+      laterStep = null;
+      if (step && inbox) stepTo(step);
     }
   }
 }
@@ -505,7 +509,8 @@ function fillSelect(select, options) {
 function render() {
   $("connection").hidden = Boolean(inbox);
   $("workspace").hidden = !inbox;
-  $("disconnect").hidden = !token;
+  // After a failed reload the kept token can still be removed.
+  $("disconnect").hidden = !token && !remembered();
   $("sidebar").hidden = !inbox;
   $("capture").hidden = !inbox || !canManage;
   document.body.classList.toggle("connected", Boolean(inbox));
@@ -731,7 +736,7 @@ function renderShelf() {
     </section>` : "";
   const sharing = ({ kind, owner, shared }) => kind !== "doc" || !owner || isGuest() ? "" :
     owner !== capabilities.member ? "他人共享" : shared ? "共享中" : "";
-  const waiting = isGuest() && !page?.query && !page?.items.length ?
+  const waiting = isGuest() && !page?.query && !shelf.narrowed() && !page?.items.length ?
     '<p class="empty muted">还没有共享给你的文章。在「我的」复制编号，发给要共享文章的人。</p>' : null;
   const content = !page || page.loading ? '<p class="empty muted" role="status">正在读取资料…</p>' :
     page.error ? `<div class="empty"><p role="status">${esc(page.error)}</p>
@@ -1542,6 +1547,8 @@ async function savePersonal(reader) {
   const key = JSON.stringify(payload);
   if (state.pending?.key !== key) state.pending = { key, request: crypto.randomUUID() };
   state.busy = true;
+  let settle;
+  state.saving = new Promise(resolve => { settle = resolve; });
   state.message = "正在保存个人状态…";
   renderPersonal(reader);
   try {
@@ -1576,6 +1583,7 @@ async function savePersonal(reader) {
     } else personalFailure(reader, state, error);
   } finally {
     state.busy = false;
+    settle();
     if (personalScope(reader, state)) renderPersonal(reader);
   }
 }
@@ -1764,11 +1772,13 @@ function keepPlace(reader, change) {
   const top = pane.scrollTop > 0 ? [...pane.querySelectorAll("[data-paragraph]")]
     .find(block => !outOfSight(block) && block.getBoundingClientRect().bottom > edge + 1) : null;
   const before = top?.getBoundingClientRect();
+  // Above the first paragraph stand the title and other parts. They keep their distance.
+  const gap = before ? Math.max(0, before.top - edge) : 0;
   const read = before ? Math.max(0, (edge - before.top) / Math.max(1, before.height)) : 0;
   change();
   if (top) {
     const after = nearestShown(top).getBoundingClientRect();
-    pane.scrollTop += after.top + after.height * read - pane.getBoundingClientRect().top;
+    pane.scrollTop += after.top + after.height * read - gap - pane.getBoundingClientRect().top;
   }
   reader.scrollTop = pane.scrollTop;
 }
@@ -1780,7 +1790,10 @@ function changeLayout(reader, key, value) {
   readerView.save(layout);
   keepPlace(reader, () => {
     readerView.apply(layout, document.documentElement.style);
-    if (key === "language") showLanguage(reader);
+    if (key === "language") {
+      showLanguage(reader);
+      showPanels(reader); // The 目录 lists the headings of the language on screen.
+    }
   });
   showLayout();
 }
@@ -1978,7 +1991,6 @@ function renderReader(reader, focusAction) {
   renderPersonal(reader);
   access.renderShare(reader);
   showLayout();
-  showPanels(reader);
   renderPublicMarks(reader);
   if (reader.draft.copies.length) fillDraftCopies(reader);
   if (editing !== null) {
@@ -1986,6 +1998,7 @@ function renderReader(reader, focusAction) {
   }
   updateReaderProgress(reader);
   showLanguage(reader);
+  showPanels(reader);
   const pane = $("reader-scroll");
   const anchor = nearestShown(paragraphBlock(paragraph));
   if (anchor && reader.citation?.index === paragraph && reader.citation.section === section) {
@@ -2187,9 +2200,14 @@ async function returnFromReader(next = null) {
   const state = reader.personal;
   if (personalDrafts.has(reader.key) && state?.draft && !state.leave && !reader.returning) {
     notify("正在保存个人状态…");
-    if (state.busy) return;
-    const saved = !state.conflicts.length && await savePersonal(reader);
-    if (reading !== reader || !$("dialog").open || !reader.data) return;
+    // A click on a star may still be on its way. Leaving waits for it.
+    if (state.busy) await state.saving;
+    let saved = !state.conflicts.length && await savePersonal(reader);
+    if (!saved && state.busy) {
+      await state.saving;
+      saved = !personalDrafts.has(reader.key);
+    }
+    if (reading !== reader || !$("dialog").open || !reader.data || reader.returning) return;
     if (!saved) {
       // Never trap the person here. The edits stay in this page and return with the document.
       reader.next = null;
@@ -2987,6 +3005,10 @@ function modal(title, body, actions = button("关闭", "close")) {
     <div class="feedback" role="status" data-dialog-feedback hidden></div><div class="actions">${actions}</div>`);
 }
 
+// Under the article page lie the list and the top bar. Only the side bar stays in use.
+function setBehind(behind) {
+  for (const part of [$("workspace"), document.querySelector(".top")]) part.inert = behind;
+}
 let turning = false;
 function showDialog(asPage, html) {
   const dialog = $("dialog");
@@ -2998,7 +3020,7 @@ function showDialog(asPage, html) {
     turning = false;
   }
   dialog.classList.toggle("as-page", asPage);
-  $("workspace").inert = asPage;
+  setBehind(asPage);
   dialog.innerHTML = html;
   if (dialog.open) dialog.querySelector("button, input, select")?.focus();
   else if (asPage) {
@@ -3009,7 +3031,7 @@ function showDialog(asPage, html) {
 
 // The browser's own back button leaves an article first, then goes back through the pages.
 const steps = globalThis.history?.pushState ? globalThis.history : null;
-let stepping = false;
+let stepping = false, laterStep = null;
 function keepStep() {
   if (steps && !steps.state?.article) steps.pushState({ view, article: true }, "");
 }
@@ -3778,6 +3800,7 @@ research = globalThis.createInvestment?.({
   capabilities: () => capabilities, sources: () => inbox?.sources.filter(source => !source.id.startsWith("single-")) ?? [],
   rerender: render, showing: () => view === "research",
   show: () => {
+    if (steps?.state?.article) steps.replaceState({}, ""); // This page takes over the article's step.
     if ($("dialog").open) $("dialog").close();
     stopReading();
     setView("research");
@@ -3789,6 +3812,7 @@ $("connect").addEventListener("submit", event => {
   if (busy) return;
   token = $("token").value.trim();
   $("token").value = "";
+  remember(""); // Another person may be signing in.
   connect();
 });
 
@@ -3824,6 +3848,7 @@ function connect(last = "") {
     showIssued("");
     const home = isGuest() ? "shelf" : "today";
     const start = (last === "shelf" || workbenchViews.has(last) || last === "profile") && canOpenView(last) ? last : home;
+    if (steps?.state?.article) steps.replaceState({}, ""); // Left by a reload while reading.
     if (canOpenView(start)) setView(start);
     remember();
     if (isShelf()) loadShelf();
@@ -4173,6 +4198,7 @@ $("import-form").addEventListener("submit", event => {
     }
     clearImport();
     $("shelf-query").value = "";
+    shelf.clear();
     await loadShelf();
     if (scope === session) notify("文稿已保存到私人书架。");
   });
@@ -4228,7 +4254,7 @@ function escapeReader() {
 $("dialog").addEventListener("close", () => {
   if (turning || $("dialog").open) return;
   const reader = reading;
-  $("workspace").inert = false;
+  setBehind(false);
   $("dialog").classList.remove("as-page");
   document.body.classList.remove("focused");
   // Going back arrives later and would undo a page opened right now, so that page takes over this step.
@@ -4268,7 +4294,7 @@ $("dialog").addEventListener("close", () => {
 
 // Not a modal dialog, so the browser reports no Escape for it.
 document.addEventListener("keydown", event => {
-  if (event.key !== "Escape" || event.defaultPrevented || !$("dialog").open || !$("dialog").classList.contains("as-page")) return;
+  if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || event.defaultPrevented || !$("dialog").open || !$("dialog").classList.contains("as-page")) return;
   event.preventDefault();
   if (busy || !reading) return;
   if (document.body.classList.contains("focused")) setFocus(false);
@@ -4289,14 +4315,18 @@ window.addEventListener("popstate", event => {
     returnFromReader().then(() => { if (reading === reader && !reader.returning) keepStep(); });
     return;
   }
-  const next = event.state?.view;
-  if (!next || next === view || event.state.article || $("dialog").open) return;
+  stepTo(event.state?.view);
+});
+// While something runs, a page could not load. The step is taken when that has ended.
+function stepTo(next) {
+  if (busy) { laterStep = next; return; }
+  if (!next || next === view || $("dialog").open) return;
   stepping = true;
   try {
     setView(next);
     if (view === next) { remember(); if (!enter(next)) render(); }
   } finally { stepping = false; }
-});
+}
 
 $("dialog").addEventListener("submit", event => {
   if (event.target.id === "reader-share-form") {
