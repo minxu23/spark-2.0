@@ -245,11 +245,10 @@ def waiting(space, db, member, key, now, shown):
 
 
 def recent(space, db, member, now):
-    from .reading import has_text
-    db.create_function("has_text", 1, has_text)
+    from .reading import filled
     remaining, choice = space.remaining(db, member, now), chosen(space, db, member)
-    rows = db.execute("""SELECT id,state,created,payload,request,error,
-                         (has_text(transcript) OR has_text(summary)) AS readable,has_text(summary) AS summarized,
+    rows = db.execute(f"""SELECT id,state,created,payload,request,error,
+                         {filled("transcript")} OR {filled("summary")} AS readable,{filled("summary")} AS summarized,
                          coalesce((SELECT revision FROM job_versions WHERE job=jobs.id),1) AS revision,
                          (SELECT title FROM job_titles WHERE job=jobs.id) AS title,length(CAST(transcript AS BLOB))>0 AS collected,
                          (SELECT MAX(at) FROM audit WHERE actor=? AND target=jobs.id) AS updated

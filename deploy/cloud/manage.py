@@ -295,7 +295,7 @@ def backup(directory):
     if not directory.exists():
         directory.mkdir(mode=0o700, parents=True)
     # The copy and its compressed archive exist side by side for a moment.
-    size = (STATE / "service.sqlite").stat().st_size
+    size = sum(path.stat().st_size for path in (STATE / "service.sqlite", STATE / "service.sqlite-wal") if path.exists())
     need(shutil.disk_usage(directory).free >= size * 2 + DISK_RESERVE,
          f"磁盘空间不足，没有备份。{directory} 至少需要 {(size * 2 + DISK_RESERVE) / 1073741824:.1f} GiB 可用空间。")
     name = f"spark-cloud-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}.tar.gz"
@@ -306,6 +306,8 @@ def backup(directory):
         copy = sqlite3.connect(tmp / "service.sqlite")
         try:
             source.backup(copy)
+            # The running service keeps its newest changes in a second file. A backup is one file by itself.
+            copy.execute("PRAGMA journal_mode=DELETE")
         finally:
             copy.close()
             source.close()
@@ -426,6 +428,11 @@ def install(args):
                        "import sys; from servers.service import service\n"
                        "with service(sys.argv[1], 'cloud', initialize=True): pass", STATE,
                        cwd=release / "runtime")
+        else:
+            # Bringing a large database to the new layout can take longer than the start of the service may.
+            as_service(sys.executable, "-B", "-c",
+                       "import sys; from packages.foundation.workspace import Workspace\n"
+                       "Workspace(sys.argv[1], 'cloud')", STATE / "service.sqlite", cwd=release / "runtime")
         systemctl("daemon-reload")
         systemctl("enable", "--quiet", "spark-cloud")
         systemctl("enable", "--now", "--quiet", BACKUP_TIMER.name)

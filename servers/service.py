@@ -237,7 +237,8 @@ def service(root, mode, *, initialize=False, execute=None, quota=DEFAULT_QUOTA):
         scheduler = automation.start(space, stop) if mode in ("team","cloud") else None
         session = Session(space, secret)
         try:
-            yield session
+            with space.kept_open():
+                yield session
         finally:
             session.close()
             stop.set()
@@ -341,7 +342,7 @@ class Handler(BaseHTTPRequestHandler):
                 require(False, 403, "access_denied")
             raw = self.rfile.read(size)
             require(len(raw) == size)
-            with memory(size, self.server.space.callers.get(auth[7:], auth[7:])):
+            with memory(size, self.server.space.caller(auth[7:])):
                 body = json.loads(raw.decode())
                 # Reject escaped unpaired surrogates before binding values to SQLite.
                 json.dumps(body, ensure_ascii=False, allow_nan=False).encode()

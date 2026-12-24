@@ -131,6 +131,8 @@ sudo spark-cloud add-member
 
 **备份。** 每天凌晨 4 点左右自动备份到 `/var/backups/spark-cloud`，服务不停机。自动备份成功后，会删除该目录中超过 14 天的备份，包括升级前的备份。需要长期保留的请移到别处。用 `sudo systemctl list-timers spark-cloud-backup.timer` 查看下次时间。
 
+请用上面的命令备份，不要直接复制数据目录里的 `service.sqlite`。服务运行时，最新的改动在旁边的 `service.sqlite-wal` 里。
+
 备份需要约两倍于数据库的空间，另留 1 GiB。空间不足时不备份，也不删除旧备份。
 
 备份与数据在同一台服务器上，请定期复制一份到其他机器。备份未加密，含全部成员的私人资料和管理员令牌，请限制访问。

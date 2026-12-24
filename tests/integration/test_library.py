@@ -278,6 +278,11 @@ class LibraryCases:
         self.assertEqual(self.related_to("咖啡烘焙入门", greeting + "聊聊咖啡烘焙。", ("围棋", greeting), ("咖啡烘焙机", "选购")),
                          {"咖啡烘焙机": ["咖啡烘焙"]})
 
+    def test_comparing_needs_no_write(self):
+        self.put("focus")
+        with patch.object(self.space, "transaction", side_effect=AssertionError("a write")):
+            self.assertEqual(self.device("related", kind="doc", id="focus")["items"], [])
+
     def test_two_characters_have_to_be_in_both_titles(self):
         self.assertEqual(self.related_to("城市里的观鸟指南", "咖啡馆的窗外也能看鸟。", ("北宋汴京的夜市", "城市的灯火。"), ("手冲咖啡", "水温。")), {})
 
