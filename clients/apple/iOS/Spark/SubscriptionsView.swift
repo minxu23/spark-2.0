@@ -234,7 +234,9 @@ private struct FeedRow: View {
                 .frame(minHeight: 44).contentShape(.rect)
             }
             .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityHint("打开它的文章")
-            Button("「\(feed.title)」的设置", systemImage: "info.circle", action: change).labelStyle(.iconOnly).buttonStyle(RoomyButton())
+            Button(action: change) { Label("「\(feed.title)」的设置", systemImage: "info.circle").labelStyle(.iconOnly).frame(width: 44) }
+                // Under the sign of its group, which stands a little nearer to the edge.
+                .buttonStyle(RoomyButton()).padding(.trailing, -11)
         }
     }
 
