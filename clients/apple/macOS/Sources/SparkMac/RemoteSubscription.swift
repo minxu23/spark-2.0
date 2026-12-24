@@ -321,12 +321,13 @@ final class RemoteSubscriptionModel {
     let selected = choices.ids(.select)
     let audio =
       choices.audio && box.items.contains { $0.mayListen && choices.actions[$0.id] == .select }
-    let value: Box.Preview = try await link.api.call(
-      "subscription_plan",
-      [
-        "version": box.version, "selected": selected, "ignore": choices.ids(.ignore),
-        "restore": choices.ids(.restore), "allowAudio": audio, "podcasts": true,
-      ])
+    var payload: [String: Any] = [
+      "version": box.version, "selected": selected, "ignore": choices.ids(.ignore),
+      "restore": choices.ids(.restore), "allowAudio": audio,
+    ]
+    // Older services know neither these fields nor this question.
+    if box.items.contains(where: { $0.audio != nil || $0.captions != nil }) { payload["podcasts"] = true }
+    let value: Box.Preview = try await link.api.call("subscription_plan", payload)
     let videos = box.items.filter { $0.isEpisode(listening: audio) && choices.actions[$0.id] == .select }.count
     guard value.permits(videos: videos), videos <= (episodeQuota ?? 0),
       value.service == box.service, value.allowAudio == audio, value.count == selected.count,

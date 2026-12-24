@@ -19,7 +19,8 @@ REASONS = frozenset({
 LANES = ("collect", "transcribe", "summarize")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS job_audio(job TEXT PRIMARY KEY REFERENCES jobs(id));
-CREATE TABLE IF NOT EXISTS job_podcast(job TEXT PRIMARY KEY REFERENCES jobs(id), audio TEXT NOT NULL, captions TEXT NOT NULL, form TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS job_podcast(job TEXT PRIMARY KEY REFERENCES jobs(id), audio TEXT NOT NULL, captions TEXT NOT NULL,
+                                       form TEXT NOT NULL, duration INTEGER NOT NULL, page TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS job_media(job TEXT PRIMARY KEY REFERENCES jobs(id), duration INTEGER NOT NULL, starts TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS job_models(job TEXT PRIMARY KEY REFERENCES jobs(id), choice TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS job_steps(job TEXT REFERENCES jobs(id), key TEXT, value TEXT NOT NULL, PRIMARY KEY(job,key));
@@ -117,7 +118,7 @@ def remember_podcast(space, db, member, key, payload):
     require(space.own_models, 503, "worker_disabled")
     found = media(db, member, payload["episode"])
     if found:
-        db.execute("INSERT OR REPLACE INTO job_podcast VALUES(?,?,?,?)", (key, *found))
+        db.execute("INSERT OR REPLACE INTO job_podcast VALUES(?,?,?,?,?,?)", (key, *found.values()))
         if payload["allowAudio"] and found["audio"] and not found["captions"]:
             db.execute("INSERT OR IGNORE INTO job_audio VALUES(?)", (key,))
     require(db.execute("SELECT 1 FROM job_podcast WHERE job=?", (key,)).fetchone(), 404, "item_not_found")
@@ -337,7 +338,7 @@ def _claim(space, lane):
             if reuse_asr(c, row):
                 record()
                 return row, None
-            podcast = c.execute("SELECT audio,captions,form FROM job_podcast WHERE job=?", (key,)).fetchone()
+            podcast = c.execute("SELECT audio,captions,form,duration FROM job_podcast WHERE job=?", (key,)).fetchone()
             if podcast:
                 task["podcast"] = dict(podcast)
             elif relays.hand_over(c, row, now):

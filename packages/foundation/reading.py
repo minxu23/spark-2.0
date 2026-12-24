@@ -240,6 +240,10 @@ def material(db, args, data, now=None):
     elif not (isinstance(item["video"], str)
               and re.fullmatch(r"[A-Za-z0-9_-]{11}", item["video"])):
         del item["video"]
+        podcast = db.execute("SELECT page,json_extract(payload,'$.episode') AS episode FROM job_podcast JOIN jobs ON id=job WHERE job=?",
+                             (item["id"],)).fetchone()
+        if podcast:
+            item.update(podcast)
     for section in ("summary","body"):
         item[section] = normalized(item[section])
     return item

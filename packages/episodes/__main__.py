@@ -49,13 +49,13 @@ def collect(task):
         found = captions.read(base64.b64decode(brought["captions"]), brought["format"], brought["duration"])
         return manuscript(base64.b64decode(brought["captions"]), brought["format"], *found[2:], "youtube")
     if task.get("podcast"):
-        return published(task["podcast"])
+        return published(task["podcast"], task["allowAudio"])
     progress("正在取字幕")
     raw, form, lines, starts, duration = captions.fetch(task["video"])
     return manuscript(raw, form, lines, starts, duration, "youtube")
 
 
-def published(podcast):
+def published(podcast, listening):
     """The transcript that a podcast publishes itself. Without a usable one the sound decides."""
     if not podcast["captions"]:
         raise Failure("no_captions")
@@ -66,11 +66,16 @@ def published(podcast):
             subscription_fetch.save(podcast["captions"], path, captions.MOST - 1, 60)
             with open(path, "rb") as file:
                 raw = file.read()
-            _, form, lines, starts, _ = captions.read(raw, podcast["form"], 0)
+            _, form, lines, starts, _ = captions.read(raw, podcast["form"], podcast["duration"])
         except Exception as problem:
             print("播客文字稿不可用", type(problem).__name__, file=sys.stderr, flush=True)
-            raise Failure("no_captions") from None
-        return manuscript(raw, form, lines, starts, starts[-1], "podcast")
+            # The sound helps, if there is some that may be used. Otherwise say whether another try can.
+            if podcast["audio"] and listening:
+                raise Failure("no_captions") from None
+            if isinstance(problem, Failure):
+                raise Failure("captions_incomplete" if problem.reason == "captions_incomplete" else "no_captions") from None
+            raise Failure("unavailable" if isinstance(problem, OSError) else "no_captions") from None
+        return manuscript(raw, form, lines, starts, podcast["duration"] or starts[-1], "podcast")
 
 
 def transcribe(task):
@@ -83,11 +88,12 @@ def transcribe(task):
         if task.get("podcast"):
             path = os.path.join(folder, "audio")
             try:
-                subscription_fetch.save(task["podcast"]["audio"], path, AUDIO_MOST, 3600)
+                whole = subscription_fetch.save(task["podcast"]["audio"], path, AUDIO_MOST, 3600)
             except Exception as problem:
                 print("播客音频下载失败", type(problem).__name__, file=sys.stderr, flush=True)
                 raise Failure("audio_unavailable") from None
-            return listen(path, 0)
+            # Feeds get lengths wrong at times, so theirs counts only when nothing else tells a part from the whole.
+            return listen(path, 0 if whole else task["podcast"]["duration"])
         try:
             path, expected = captions.audio(task["video"], folder, speech.LONGEST)
         except Failure as change:

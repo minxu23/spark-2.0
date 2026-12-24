@@ -104,7 +104,7 @@ class Workspace:
     def __init__(self, path, mode, owner=None, quota=DEFAULT_QUOTA, enabled=False):
         self.enabled = enabled
         # The worker of a Linux server asks the model of each member. The Mac's worker uses a local one for everybody.
-        self.own_models, self.worker, self.progress, self.served = False, None, {}, {}
+        self.own_models, self.listening, self.worker, self.progress, self.served = False, True, None, {}, {}
         require(mode in ("local","team", "cloud") and quota > 0)
         self.path, self.mode, self.quota = path, mode, quota
         self.turns, self.callers = Turns(), {}

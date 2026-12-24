@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS feed_items(
     source TEXT, id TEXT, guid TEXT, title TEXT, url TEXT, published TEXT, video TEXT,
     initial TEXT, PRIMARY KEY(source,id));
 CREATE TABLE IF NOT EXISTS feed_audio(
-    source TEXT, id TEXT, audio TEXT NOT NULL, captions TEXT NOT NULL, form TEXT NOT NULL, PRIMARY KEY(source,id));
+    source TEXT, id TEXT, audio TEXT NOT NULL, captions TEXT NOT NULL, form TEXT NOT NULL,
+    duration INTEGER NOT NULL, page TEXT NOT NULL, PRIMARY KEY(source,id));
 CREATE INDEX IF NOT EXISTS feed_guid ON feed_items(source,guid);
 CREATE TABLE IF NOT EXISTS feed_history(
     owner TEXT, id TEXT, ignored INTEGER DEFAULT 0, document TEXT DEFAULT '', failed INTEGER DEFAULT 0,
@@ -98,14 +99,15 @@ def library(c, owner):
 def jobs(c, owner):
     result = {}
     rank = {"failed": 0, "processing": 1, "collected": 2}
-    for row in c.execute("SELECT id,state,payload FROM jobs WHERE owner=? ORDER BY rowid", (owner,)):
+    for row in c.execute("SELECT id,state,payload,coalesce(transcript,'')!='' AS written FROM jobs WHERE owner=? ORDER BY rowid", (owner,)):
         payload = json.loads(row["payload"])
         key = payload.get("episode") or "yt:" + payload["video"]
         state = row["state"]
         status = ("collected" if state == "done" else "failed" if state in ("failed","cancelled")
                   else "processing")
         if key not in result or rank[status] >= rank[result[key][0]]:
-            result[key] = status, row["id"]
+            # A podcast that brought nothing can be chosen again, with other permissions or for the text of its page.
+            result[key] = status, "" if status == "failed" and "episode" in payload and not row["written"] else row["id"]
     return result
 
 
@@ -128,9 +130,13 @@ _MEDIA = """feed_audio a JOIN (SELECT id FROM subscription_sources WHERE owner=?
 
 
 def media(c, owner, key):
-    """The addresses of an episode that has no YouTube number."""
-    return c.execute(f"SELECT a.audio,a.captions,a.form FROM {_MEDIA} WHERE a.id=? ORDER BY a.audio='',a.source LIMIT 1",
-                     (owner, owner, key)).fetchone()
+    """The addresses of an episode that has no YouTube number. Two sources may each know a part."""
+    rows = c.execute(f"SELECT a.* FROM {_MEDIA} WHERE a.id=? ORDER BY a.source", (owner, owner, key)).fetchall()
+    if not rows:
+        return None
+    text = next((row for row in rows if row["captions"]), rows[0])
+    return dict(audio=next((row["audio"] for row in rows if row["audio"]), ""), captions=text["captions"], form=text["form"],
+                duration=max(row["duration"] for row in rows), page=next((row["page"] for row in rows if row["page"]), ""))
 
 
 def is_episode(item, changes):
@@ -187,7 +193,7 @@ def inbox(c, owner, space):
         items[key] = dict(id=key, source=row["source"], url=row["url"], video=row["video"],
                           title=row["title"], published=row["published"], state=state, job=job, document=doc)
         if key in sound and not row["video"]:
-            items[key].update(audio=bool(sound[key]["audio"]), captions=bool(sound[key]["captions"]))
+            items[key].update(audio=bool(sound[key]["audio"]) and space.listening, captions=bool(sound[key]["captions"]))
     result = dict(sources=sources, items=sorted(items.values(), key=lambda item: item["published"], reverse=True), service=space.mode, episode=space.enabled)
     result["version"] = fingerprint(json.dumps([checks, result], sort_keys=True))
     # Progress is not part of the version: a plan stays valid until results are recorded.
@@ -218,7 +224,10 @@ def ingest(c, target, rows, now):
             url = address({"url": item["url"].partition("#")[0]})
         except Problem:
             continue
-        key, video = identity(url)
+        try:
+            key, video = identity(address({"url": item["identity"].partition("#")[0]}) if item.get("identity") else url)
+        except Problem:
+            continue
         guid = (item.get("guid") or "")[:2048]
         if not video and guid:
             prior = c.execute("SELECT id FROM feed_items WHERE source=? AND guid=? AND video=''",
@@ -238,8 +247,12 @@ def ingest(c, target, rows, now):
                      ON CONFLICT(source,id) DO UPDATE SET title=excluded.title,url=excluded.url,
                      published=excluded.published""", (source, key, guid, title, url, published, video, initial))
         if not video and (item.get("audio") or item.get("captions")):
-            c.execute("INSERT OR REPLACE INTO feed_audio VALUES(?,?,?,?,?)",
-                      (source, key, item.get("audio", ""), item.get("captions", ""), item.get("form", "")))
+            # The address of the sound may carry the key of a private feed, so it never counts as the page.
+            c.execute("INSERT OR REPLACE INTO feed_audio VALUES(?,?,?,?,?,?,?)",
+                      (source, key, item.get("audio", ""), item.get("captions", ""), item.get("form", ""), item.get("duration", 0),
+                       "" if url == item.get("audio") else url))
+        elif not video:
+            c.execute("DELETE FROM feed_audio WHERE source=? AND id=?", (source, key))
         accepted += 1
     require(not rows or accepted, 400, "invalid_feed")
     c.execute("""DELETE FROM feed_items WHERE source=? AND rowid IN (

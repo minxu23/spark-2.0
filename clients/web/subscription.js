@@ -1800,7 +1800,9 @@ function renderReader(reader, focusAction) {
   const { data, kind, section, sections, marks, paragraph, editing } = reader;
   const video = data.video;
   const original = kind === "job" && typeof video === "string" && video.length === 11 && /^[A-Za-z0-9_-]{11}$/.test(video)
-    ? `<a class="reader-original" href="https://www.youtube.com/watch?v=${video}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">在 YouTube 查看原视频（新标签页）</a>` : "";
+    ? `<a class="reader-original" href="https://www.youtube.com/watch?v=${video}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">在 YouTube 查看原视频（新标签页）</a>`
+    : kind === "job" && /^https:\/\//.test(data.page ?? "")
+    ? `<a class="reader-original" href="${esc(data.page)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">查看节目网页（新标签页）</a>` : "";
   const tabs = kind === "job" && sections.summary.length && sections.body.length ?
     `<div class="actions reader-tabs" role="group" aria-label="节目稿件">${["summary", "body"].map(key =>
       `<button type="button" data-action="reader-section" data-value="${key}" aria-pressed="${section === key}">
@@ -3214,6 +3216,7 @@ function showPlan() {
   const count = staged.payload.selected.length;
   const items = staged.payload.selected.map(getItem).filter(Boolean);
   const audioEligible = inbox.episode && items.some(mayListen);
+  const episodes = items.filter(item => isEpisode(item, plan.allowAudio)).length;
   const rows = plan.groups.map(group => `<li>${esc(getSource(group.source)?.name ?? group.source)} · ${esc(group.count)} 篇</li>`).join("");
   const confirmed = staged.phase === "saved";
   const location = executionLocations.get(plan.service) ?? "服务位置未提供";
@@ -3224,10 +3227,10 @@ function showPlan() {
       <div><dt>执行位置</dt><dd>${esc(count ? location : "无需执行采集或整理")}</dd></div>
       <div><dt>结果去向</dt><dd>${esc(destination)}</dd></div>
     </dl>
-    <p>节目任务 ${items.filter(item => isEpisode(item, plan.allowAudio)).length} 个 · 剩余任务额度 ${esc(plan.remaining)} 次</p>
+    <p>节目任务 ${episodes} 个 · 剩余任务额度 ${esc(plan.remaining)} 次</p>
     <p>待忽略 ${staged.payload.ignore.length} 条 · 待恢复 ${staged.payload.restore.length} 条</p>
-    ${audioEligible ? `<p>${ownModel(plan) ? "翻译和小结由你选的模型完成，费用由模型服务商向你收取" : "模型费用 0"} · 不上传本机音频。优先使用字幕。</p>
-    ${confirmed ? `<p>${plan.allowAudio ? "已授权无字幕时转写" : "仅使用可用字幕"}</p>` :
+    ${episodes ? `<p>${ownModel(plan) ? "翻译和小结由你选的模型完成，费用由模型服务商向你收取" : "模型费用 0"} · 不上传本机音频。优先使用字幕。</p>` : ""}
+    ${audioEligible ? `${confirmed ? `<p>${plan.allowAudio ? "已授权无字幕时转写" : "仅使用可用字幕"}</p>` :
       `<p><label><span><input type="checkbox" id="allow-audio" ${plan.allowAudio ? "checked" : ""}> 无字幕时允许转写 · 更改后重新预览</span></label></p>`}${
       items.some(item => item.audio && !item.captions) ? `<p>${plan.allowAudio ? "普通播客由服务器下载音频并转写，一小时的节目可能要转写一小时。" : "没有文字稿的播客，不允许转写就只收录网页正文。"}</p>` : ""}` : ""}
     <p>${confirmed ? "保存未启动处理。选择「确认启动」后才开始处理。" : "保存计划不会启动处理，只应用本计划的忽略与恢复记录。"}</p>`,

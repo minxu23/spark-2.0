@@ -181,13 +181,21 @@ def collect(c, me, data):
     require(item, 404, "item_not_found")
     history.clip(c, me, {"urls": [item["url"]]})
     key = history.identity(item["url"])[0]
+    sound = c.execute("""SELECT a.* FROM feed_audio a JOIN public_sources s ON s.id=a.source
+                         WHERE a.source=? AND a.id=? AND s.kind='podcast'""", (source, item["id"])).fetchone()
+    if sound:
+        single = c.execute("SELECT source FROM feed_single WHERE owner=? AND kind='info'", (me,)).fetchone()[0]
+        if key != item["id"]:
+            # Its page belongs to the whole show, so the entry keeps the identity of its sound.
+            c.execute("DELETE FROM feed_items WHERE source=? AND id=? AND title=substr(url,1,500)", (single, key))
+            key = item["id"]
+            c.execute("INSERT OR IGNORE INTO feed_items VALUES(?,?,?,?,?,?,'','unknown')",
+                      (single, key, "", item["title"], item["url"], item["published"]))
+        c.execute("INSERT OR REPLACE INTO feed_audio VALUES(?,?,?,?,?,?,?)", (single, key, *tuple(sound)[2:]))
     # A pasted link starts with its address as the title. The directory knows the real one.
     c.execute("""UPDATE feed_items SET title=?,published=? WHERE id=? AND title=substr(url,1,500)
                  AND source IN (SELECT source FROM feed_single WHERE owner=?)""",
               (item["title"], item["published"], key, me))
-    c.execute("""INSERT OR REPLACE INTO feed_audio SELECT f.source,?,a.audio,a.captions,a.form FROM feed_audio a,feed_single f
-                 WHERE a.source=? AND a.id=? AND f.owner=? AND f.kind='info'
-                   AND EXISTS (SELECT 1 FROM public_sources WHERE id=a.source AND kind='podcast')""", (key, source, item["id"], me))
     return {"item": key}
 
 

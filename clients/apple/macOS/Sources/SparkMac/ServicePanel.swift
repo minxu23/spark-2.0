@@ -1399,7 +1399,7 @@ struct ServicePanel: View {
                             guard plan.video == id, plan.allowAudio == choice else {
                                 throw ServiceConnection.Failure(code:400)
                             }
-                            request = link.episodeRequest(video:id,audio:choice)
+                            request = link.episodeRequest(video:id,audio:choice,model:plan.ownModel)
                             preview = plan
                         }
                     }.disabled(!link.info.episode)
@@ -1489,7 +1489,7 @@ struct ServicePanel: View {
                                 .id("\(link.connectionSession)-\(job.id)-\(rev)")
                         }
                         if let material = openedJobResult, job.canOpenResult(info: currentTaskInfo(link)) {
-                            if job.transcript != nil {
+                            if job.transcript != nil, job.video.flatMap(EpisodeIndex.video) != nil {
                                 Button("收录到本机书架") { collect(link, job) }
                             }
                             if !material.summary.isEmpty { Text(verbatim: material.summary).textSelection(.enabled) }

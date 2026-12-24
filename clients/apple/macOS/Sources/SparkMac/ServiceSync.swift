@@ -413,8 +413,8 @@ extension LibraryWriter {
 
 extension ServiceLink {
     // A lost submit response is recovered by replay, including across launches.
-    func episodeRequest(video:String, audio:Bool) -> String {
-        LibraryWriter.hash([id,info.member,video,audio ? "audio":"captions"].joined(separator:"/"))
+    func episodeRequest(video:String, audio:Bool, model:String?=nil) -> String {
+        LibraryWriter.hash(([id,info.member,video,audio ? "audio":"captions"]+(model.map { [$0] } ?? [])).joined(separator:"/"))
     }
 }
 

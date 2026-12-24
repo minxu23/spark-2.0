@@ -166,9 +166,12 @@ def secure(url):
 
 
 def save(url, path, most, seconds):
-    """Download one file of a podcast. The caller runs in a process of its own, which can be ended at any time."""
+    """Download one file of a podcast. The caller runs in a process of its own, which can be ended at any time.
+
+    Return whether the server said how long the file is. Otherwise a broken connection looks like the end."""
     with open(path, "wb") as file:
-        _download(secure(url), monotonic() + seconds, [None], False, 10, False, file, most)
+        _, headers, _ = _download(secure(url), monotonic() + seconds, [None], False, 10, False, file, most)
+    return bool(headers.get("Content-Length") or headers.get("Transfer-Encoding"))
 
 
 def _fetch(url, feed=False):
@@ -368,6 +371,13 @@ def _media(node, base):
                 keep("captions", text.get("url"))
                 if "captions" in found:
                     found["form"] = form
+    length = _field(node, "duration")
+    if found and re.fullmatch(r"\d{1,6}(?::\d{1,2}){0,2}", length):
+        seconds = 0
+        for part in length.split(":"):
+            seconds = seconds * 60 + int(part)
+        if seconds <= 864000:
+            found["duration"] = seconds
     return found
 
 
@@ -408,6 +418,7 @@ def discover(url):
     if len(base) > 8192:
         raise ValueError("Invalid feed base")
     has_entries = False
+    home = _field(root.find("{*}channel"), "link") if kind == "rss" and root.find("{*}channel") is not None else ""
     entries = [node for node in entries if not partial or node in complete]
     if len(entries) > _ENTRIES:
         first, last = (_date(_field(entries[index], "published", "pubDate", "updated", "date")) for index in (0, -1))
@@ -418,7 +429,10 @@ def discover(url):
         link = next((a.get("href") for a in node.findall("{*}link")
                      if a.get("href") and a.get("rel", "alternate") == "alternate"), "")
         media = _media(node, base)
-        link = link or _field(node, "link") or media.get("audio")
+        link = link or _field(node, "link")
+        if not link and "audio" in media:
+            media["identity"] = media["audio"]
+            link = home or media["audio"]
         if not link:
             continue
         try:
@@ -433,11 +447,11 @@ def discover(url):
         rows.append(dict(title=_plain(_field(node, "title")), url=target,
                          published=_date(_field(node, "published", "pubDate", "updated", "date")),
                          guid=_field(node, "guid", "id"), summary=_plain(summary), **media))
-    pages = Counter(row["url"] for row in rows)
+    pages = Counter(row["url"].partition("#")[0] for row in rows)
     for row in rows:
         # Some shows give every episode the address of the show. Only the sound tells these apart.
-        if pages[row["url"]] > 1 and "audio" in row:
-            row["url"] = row["audio"]
+        if pages[row["url"].partition("#")[0]] > 1 and "audio" in row:
+            row["identity"] = row["audio"]
     if has_entries and not rows:
         raise ValueError("No usable feed entries")
     if partial:
