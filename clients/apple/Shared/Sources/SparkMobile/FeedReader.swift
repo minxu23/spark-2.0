@@ -186,6 +186,8 @@ final class FeedReader: NSObject, XMLParserDelegate {
 
     /// Atom writes a name among other marks, and RSS an address with the name in brackets.
     static func author(_ text: String) -> String {
+        // A list may have a hundred thousand items without one.
+        guard !text.isEmpty else { return "" }
         let name = text.firstMatch(of: /<name>(.*?)<\/name>/.dotMatchesNewlines()).map { String($0.1) } ?? text.firstMatch(of: /@\S+\s*\((.+)\)/).map { String($0.1) } ?? text
         return ArticleFacts.name(line(name)) ?? ""
     }

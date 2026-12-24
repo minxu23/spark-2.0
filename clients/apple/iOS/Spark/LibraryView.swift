@@ -393,7 +393,7 @@ struct ShelfListing: View {
             if list.onlyToday {
                 Text(Date(), format: .dateTime.month().day().weekday(.wide))
             } else if !list.query.isEmpty {
-                Text("「\(list.query)」找到 \(list.items.count) \(list.hasMore || list.isCut ? "篇以上" : "篇")")
+                Text("「\(list.query)」找到 \(list.items.count + noted.count) \(list.hasMore || list.isCut ? "篇以上" : "篇")")
             }
         }
         .font(.meta)
