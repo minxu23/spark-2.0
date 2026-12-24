@@ -151,7 +151,7 @@ test("101 个来源、待选优先、跨组草稿、先保存再启动、部分�
   });
   await app.connect();
   assert.equal(app.$("token").value, "");
-  assert.equal(app.$("main-list").querySelector("details").dataset.source, "s100");
+  assert.equal(app.$("main-list").querySelector(".bucket").dataset.source, "s100");
   const history = app.$("main-list").querySelector('[data-history="s100"]');
   assert.equal(history.hasAttribute("open"), false);
   assert.match(history.textContent, /已收录 1 条/);
@@ -236,6 +236,45 @@ test("批量导入跳过正文抓不到的来源，常被拦截的来源有提�
   await app.fire(app.$("source-import-form"), "submit");
   assert.equal(app.calls.filter(call => call.operation === "subscription_save").length, 2);
   assert.match(app.$("feedback").textContent, /已导入 1 个来源。skyfall\.dev 的内容抓不到/);
+});
+
+test("来源多时按分组收起，手工展开后刷新仍保持，搜索时全部展开", async () => {
+  const snapshot = fixture();
+  snapshot.sources[0].interval = 1440;
+  const app = page(snapshot);
+  await app.connect();
+  const sections = () => Array.from(app.$("main-list").querySelectorAll(".group-section"));
+  const heading = section => section.querySelector("summary").textContent;
+  await app.click("view", "sources");
+  assert.deepEqual(sections().map(heading), ["甲组51 个来源 · 1 个自动更新", "乙组50 个来源"]);
+  assert.ok(sections().every(section => !section.hasAttribute("open")));
+  assert.equal(app.$("main-list").querySelectorAll(".source-row").length, 101);
+
+  const first = sections()[0];
+  first.open = true;
+  await app.fire(first, "toggle");
+  await app.click("reload");
+  assert.deepEqual(sections().map(section => section.hasAttribute("open")), [true, false]);
+
+  app.$("search").value = "样例";
+  await app.fire(app.$("search"), "input");
+  assert.ok(sections().every(section => section.hasAttribute("open")));
+  app.$("search").value = "";
+  await app.fire(app.$("search"), "input");
+  assert.deepEqual(sections().map(section => section.hasAttribute("open")), [true, false]);
+
+  app.$("group").value = "group:乙组";
+  await app.fire(app.$("group"), "change");
+  assert.equal(sections().length, 0);
+  assert.equal(app.$("main-list").querySelectorAll(".source-row").length, 50);
+});
+
+test("待处理按分组分段，有待选内容的分组在前", async () => {
+  const app = page(fixture());
+  await app.connect();
+  const sections = Array.from(app.$("main-list").querySelectorAll(".group-section"));
+  assert.ok(sections.length === 2 && sections.every(section => section.hasAttribute("open")));
+  assert.match(sections[0].querySelector("summary").textContent, /个来源 · 新增 1 · 待选 1$/);
 });
 
 test("来源编辑携带版本，选择与忽略互斥，陈旧计划保留仍有效的草稿", async () => {

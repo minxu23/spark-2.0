@@ -101,7 +101,7 @@ final class VaultSession {
                     throttle.fail(at: now())
                     Self.throttles[place] = throttle
                     let delay = throttle.wait(at: now())
-                    message = delay > 0 ? "密码不对。输错次数太多，请 \(delay) 秒后再试。" : "密码不对。"
+                    message = delay > 0 ? "密码不对。输错次数太多，请 \(delay) 秒后再试。" : "密码不对。可以点眼睛图标，看看输入的是什么。"
                 } else { message = error.localizedDescription }
             }
         }
@@ -125,7 +125,21 @@ final class VaultSession {
         }
     }
 
+    /// What can be said about a hidden password without showing it. 1.0 takes new ones from an English keyboard only, but older
+    /// ones may hold other characters, so these are only pointed out.
+    static func describe(_ password: String) -> String {
+        let marks = password.unicodeScalars
+        var parts = ["已输入 \(marks.count) 个字符"]
+        if let first = marks.first, let last = marks.last,
+           [first, last].contains(where: CharacterSet.whitespacesAndNewlines.contains) { parts.append("开头或结尾有空格") }
+        let foreign = marks.count { !(0x20...0x7E).contains($0.value) }
+        if foreign > 0 { parts.append("有 \(foreign) 个不是英文键盘的字符。如果不是有意输入的，请切到英文输入法") }
+        return parts.joined(separator: "，")
+    }
+
     func touch() { used = now() }
+
+    func isQuiet(for time: Duration) -> Bool { now() - used >= time }
 
     func lockIfIdle() {
         guard unlocked, now() - used >= Self.idle else { return }

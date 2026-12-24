@@ -233,6 +233,10 @@ let jobOpener = null;
 let activeJob = null;
 const collapsed = new Set();
 const expandedHistory = new Set();
+// Groups that the reader opened or closed by hand, for each view.
+const sectionChoices = new Map();
+// Up to this many sources, every group starts open.
+const SHORT_LIST = 20;
 const isShelf = () => view === "today" || view === "shelf";
 let shelfPage = null;
 let reading = null;
@@ -335,6 +339,7 @@ function disconnect(message = "", error = false) {
   activeJob = null;
   collapsed.clear();
   expandedHistory.clear();
+  sectionChoices.clear();
   clearReadingViews();
   results = { jobs: [], documents: [], failed: [] };
   clearDraft();
@@ -577,6 +582,26 @@ function sourceActions() {
   return canManage ? button("新增来源", "add", "", "primary") + button("批量导入", "import") + button("单次收录", "clip") : "";
 }
 
+// Entries under a heading for each group, in the order they come. One group needs no heading.
+function renderSections(entries, sourceOf, describe, draw) {
+  const sections = new Map();
+  for (const entry of entries) {
+    const source = sourceOf(entry);
+    const key = groupKey(source);
+    if (!sections.has(key)) sections.set(key, { name: source.group || "未分组", entries: [] });
+    sections.get(key).entries.push(entry);
+  }
+  if (sections.size < 2) return entries.map(draw).join("");
+  const searching = Boolean($("search").value.trim());
+  return [...sections].map(([key, section]) => {
+    const id = `${view}:${key}`;
+    const open = searching || (sectionChoices.get(id) ?? entries.length <= SHORT_LIST);
+    return `<details class="group-section" data-section="${esc(id)}" data-shown="${open}" ${open ? "open" : ""}>
+      <summary><strong>${esc(section.name)}</strong><small>${esc(describe(section.entries))}</small></summary>
+      ${section.entries.map(draw).join("")}</details>`;
+  }).join("");
+}
+
 function renderInbox(items) {
   if (!inbox.sources.length) return empty("还没有订阅来源", "登记来源后可检查订阅更新。", sourceActions());
   const checked = Math.max(0, ...inbox.sources.map(source => source.checked || 0));
@@ -597,7 +622,11 @@ function renderInbox(items) {
   const ordered = [...buckets].sort((a, b) =>
     Number(b[1].some(item => priority(item) === 0)) - Number(a[1].some(item => priority(item) === 0)));
   return summary + (!hasNew && $("state").value !== "backlog" ? button("查看往期", "history") : "") +
-    ordered.map(([id, entries]) => {
+    renderSections(ordered, ([id]) => getSource(id), section => {
+      const all = section.flatMap(([, entries]) => entries);
+      return `${section.length} 个来源 · 新增 ${all.filter(item => item.state === "new").length} · 待选 ${
+        all.filter(item => priority(item) === 0).length}`;
+    }, ([id, entries]) => {
       const source = getSource(id);
       const added = entries.filter(item => item.state === "new").length;
       const pending = entries.filter(item => selectable(item) && !ignored.has(item.id)).length;
@@ -609,7 +638,7 @@ function renderInbox(items) {
       return `<details class="bucket" data-source="${esc(id)}" ${collapsed.has(id) ? "" : "open"}>
         <summary><strong>${esc(source.name)}</strong><small>${esc(source.group || "未分组")} · 新增 ${added} · 待选 ${pending}</small></summary>
         ${visible.sort((a, b) => priority(a) - priority(b)).map(renderItem).join("")}${history}</details>`;
-    }).join("");
+    });
 }
 
 function renderItem(item) {
@@ -639,9 +668,12 @@ function detail(item, headingId = "") {
 
 function renderSources() {
   const query = $("search").value.trim().toLocaleLowerCase();
-  return `<div class="actions">${sourceActions()}</div>` + (filteredSources().filter(source => !source.id.startsWith("single-"))
-    .filter(source => [source.name, source.group, source.url].some(value => matches(value, query)))
-    .map(source => `<article class="row panel source-row">
+  const shown = filteredSources().filter(source => !source.id.startsWith("single-"))
+    .filter(source => [source.name, source.group, source.url].some(value => matches(value, query)));
+  return `<div class="actions">${sourceActions()}</div>` + (renderSections(shown, source => source, section => {
+    const automatic = section.filter(source => source.interval > 0).length;
+    return `${section.length} 个来源${automatic ? ` · ${automatic} 个自动更新` : ""}`;
+  }, source => `<article class="row panel source-row">
       <div class="title"><strong>${esc(source.name)}</strong>
       <small>${esc(kindName(source.kind))} · ${esc(source.group || "未分组")} · ${esc(serviceName(inbox.service))} · ${esc(date(source.checked))}</small>
       <small>${esc(source.url)}</small>${limitedNote(source)}
@@ -649,7 +681,7 @@ function renderSources() {
       <div class="actions">${button("查看条目", "source-items", source.id)}
       ${button("检查", "check-one", source.id)}${button("编辑", "edit", source.id)}
       ${canSchedule && Number.isInteger(source.automationRevision) ? button("自动更新", "schedule", source.id) : ""}
-      ${button("退订", "unsubscribe", source.id)}</div></article>`).join("") ||
+      ${button("退订", "unsubscribe", source.id)}</div></article>`) ||
     empty("没有匹配的来源", "添加来源或调整筛选。"));
 }
 
@@ -4162,6 +4194,12 @@ $("main-list").addEventListener("toggle", event => {
   if (saved) {
     if (event.target.open) expandedHistory.add(saved);
     else expandedHistory.delete(saved);
+  }
+  const section = event.target.dataset.section;
+  // Drawing an open group fires this event too. Only a change by hand counts.
+  if (section && event.target.dataset.shown !== String(event.target.open)) {
+    event.target.dataset.shown = String(event.target.open);
+    sectionChoices.set(section, event.target.open);
   }
   const id = event.target.dataset.source;
   if (id) {

@@ -58,6 +58,10 @@ nav button { background: transparent; border-color: transparent; font-weight: 65
 .bucket { margin-bottom: .7rem; overflow: clip; }
 .bucket > summary { cursor: pointer; padding: .9rem 1rem; background: var(--sidebar); }
 .bucket > summary small { margin-left: .6rem; }
+.group-section { margin-bottom: .7rem; }
+.group-section > summary { cursor: pointer; padding: .7rem .2rem; border-bottom: 1px solid var(--rule); }
+.group-section[open] > summary { margin-bottom: .7rem; }
+.group-section > summary small { margin-left: .6rem; color: var(--muted); }
 .row { display: flex; align-items: center; gap: .65rem; padding: .65rem .9rem; border-top: 1px solid var(--rule); }
 .row.active, .row:has(input:checked) { background: var(--selection); box-shadow: inset 3px 0 var(--selected-border); }
 .row .title { text-align: left; flex: 1; overflow-wrap: anywhere; min-width: 0; }
