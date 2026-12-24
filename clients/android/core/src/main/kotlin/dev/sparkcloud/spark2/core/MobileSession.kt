@@ -1,0 +1,573 @@
+package dev.sparkcloud.spark2.core
+
+import dev.sparkcloud.spark2.core.ReadingProblem.Kind
+import java.io.File
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** One authorized service, or the library of this phone. Everything read through it lives here and disappears with it. */
+class Connection internal constructor(
+    internal val client: ReadingClient,
+    internal val token: String,
+    val info: Capabilities,
+    val service: ServiceMode,
+    /** Unix seconds. */
+    val expires: Long,
+    internal val session: MobileSession,
+    val store: ReadingStore,
+    /** The library itself, when this is not a service. */
+    internal val library: LocalLibrary? = null,
+) {
+    val route get() = client.route
+    val isLocal get() = library != null
+    val title get() = if (isLocal) "本机资料库" else service.title
+    val today = ShelfList(onlyToday = true, this)
+    val shelf get() = list(ShelfFilter())
+    private val lists = mutableMapOf<ShelfFilter, ShelfList>()
+    val facets = Remote(this) { it.facets() }
+    val brief = Remote(this) { it.brief(ShelfList.midnight(java.time.Instant.now())) }
+    internal val pages = mutableMapOf<ShelfItem.Key, ReaderPage>()
+    internal var ended = false
+    private val _changes = MutableStateFlow(0)
+    /** Counts what came, went or got new words in the library. */
+    val changes: StateFlow<Int> = _changes.asStateFlow()
+    var clipper: Clipper? = null
+        internal set
+
+    /** Whether the service knows the parts of the shelf. */
+    val hasFacets get() = info.library?.filters == true
+    val hasLists get() = info.library?.lists == true
+    val hasBrief get() = info.library?.brief == true
+
+    fun list(filter: ShelfFilter): ShelfList = lists.getOrPut(filter) { ShelfList(onlyToday = false, this, filter) }
+
+    /** The reading page of one item, with the place kept while this connection lasts. */
+    fun page(item: ShelfItem): ReaderPage = pages.getOrPut(item.key) { ReaderPage(item, this) }
+
+    /** The page of an item that a list showed or that is already open. */
+    fun page(key: ShelfItem.Key): ReaderPage? =
+        pages[key] ?: (known(key) ?: if (isLocal) ShelfItem(key.kind, key.id, "", 0, 0) else null)?.let(::page)
+
+    private fun known(key: ShelfItem.Key): ShelfItem? = (lists.values.map { it.state.value.items } + listOf(today.state.value.items, brief.state.value.value?.let { it.items + listOfNotNull(it.edition) }.orEmpty()))
+        .firstNotNullOfOrNull { rows -> rows.firstOrNull { it.key == key } }
+
+    /** An item that was removed or is no longer shared leaves the lists too. */
+    internal fun forget(key: ShelfItem.Key) {
+        today.remove(key)
+        lists.values.forEach { it.remove(key) }
+    }
+
+    /** What was read before, read again after an article came or went. */
+    suspend fun refreshLists() {
+        _changes.value += 1
+        for (list in listOf(today) + lists.values) if (list.state.value.loaded) list.reload()
+        if (facets.state.value.value != null) facets.load()
+        if (brief.state.value.value != null) brief.load()
+    }
+
+    /** The article that this phone read last and did not finish. */
+    suspend fun resumed(): ShelfItem? {
+        val latest = store.all.entries.filter { it.value.moved != null && it.value.read != true }.sortedByDescending { it.value.moved }.map { it.key }
+        // Some of them may lie in the trash.
+        for (key in latest.take(20)) (try { if (library == null) known(key) else library.item(key.id) } catch (_: LocalLibrary.Problem) { null })?.let { return it }
+        return null
+    }
+
+    // Changing the library of this phone
+
+    /** A change that has begun is finished, also when its screen closes meanwhile. */
+    internal suspend fun <T> whole(run: suspend CoroutineScope.() -> T): T = withContext(NonCancellable, run)
+
+    /** An item with the choices made on this phone since the list was read. */
+    fun merged(item: ShelfItem): ShelfItem {
+        if (!isLocal) return item
+        val record = store.record(item.key)
+        return item.copy(read = record.read == true, starred = record.starred == true, later = record.later == true)
+    }
+
+    fun set(flag: ReadingFlag, on: Boolean, key: ShelfItem.Key) {
+        if (!isLocal || ended) return
+        store.change(key) { it.with(flag, on) }
+        pages[key]?.refresh()
+    }
+
+    /** Stores something and starts to read its page. Returns the new article. */
+    suspend fun collect(clip: Clip, later: Boolean = false): String = whole {
+        val library = library ?: throw LocalLibrary.Problem(LocalLibrary.Problem.Kind.CLOSED)
+        val id = library.collect(clip)
+        if (later) set(ReadingFlag.LATER, true, ShelfItem.Key(ResourceKind.DOC, id))
+        refreshLists()
+        clipper?.run()
+        id
+    }
+
+    suspend fun known(address: String): ShelfItem? = try { library?.known(address) } catch (_: LocalLibrary.Problem) { null }
+
+    fun editor(id: String): DocumentEditor? = library?.let { DocumentEditor(id, this, it) }
+
+    /** Returns what went wrong. */
+    suspend fun setArchived(id: String, archived: Boolean): String? = whole {
+        try { library?.setArchived(id, archived) } catch (problem: LocalLibrary.Problem) { return@whole problem.words }
+        val key = ShelfItem.Key(ResourceKind.DOC, id)
+        if (archived) {
+            forget(key)
+            pages.remove(key)
+        }
+        refreshLists()
+        null
+    }
+
+    suspend fun trash(): List<LocalLibrary.Trashed> = library?.trash().orEmpty()
+
+    /** Takes an article out of the trash for good, with its notes. */
+    suspend fun deleteForever(id: String): String? = whole {
+        val library = library ?: return@whole "这里不能彻底删除。"
+        try { if (!library.delete(id)) return@whole "这篇已经不在废纸篓里，没有删除。" } catch (problem: LocalLibrary.Problem) { return@whole problem.words }
+        store.change(ShelfItem.Key(ResourceKind.DOC, id)) { ReadingRecord() }
+        store.flush()
+        null
+    }
+
+    suspend fun size(): LocalLibrary.Size? = try { library?.size() } catch (_: LocalLibrary.Problem) { null }
+
+    /** An article got new words here. */
+    internal suspend fun changed(id: String) {
+        pages[ShelfItem.Key(ResourceKind.DOC, id)]?.open()
+        refreshLists()
+    }
+
+    fun expiresSoon(now: Long = System.currentTimeMillis() / 1000) = !isLocal && expires - now < 7 * 86_400
+}
+
+/** What the phone needs to be useful without any service. */
+class Standalone(val library: LocalLibrary, val reader: PageReader, val loader: WebLoader = WebLoader.network, val fitter: PictureFitter)
+
+/** Pairing and the connection that comes out of it. Use it from the main thread only; [scope] has to run there. */
+class MobileSession(
+    private val store: DeviceStore,
+    private val transport: Transport,
+    /** Lives as long as the app, so that a withdrawal still reaches the service after its page has closed. */
+    internal val scope: CoroutineScope,
+    internal val background: CoroutineContext = Dispatchers.Default,
+    /** Where the reading state of paired services lies. */
+    private val notes: File? = null,
+    private val standalone: Standalone? = null,
+    internal val now: () -> Long = { System.currentTimeMillis() / 1000 },
+) {
+    sealed interface Pairing {
+        /** The person still has to agree. Nothing was sent. */
+        class Confirm(val link: PairingLink) : Pairing
+        class Sending(val link: PairingLink) : Pairing
+        /** The request may have arrived. Trying again uses the same credential. */
+        class Uncertain(val link: PairingLink) : Pairing
+        data class Waiting(val status: PairingStatus) : Pairing
+        data class Failed(val message: String) : Pairing
+
+        val isBusy get() = this is Sending || this is Uncertain || this is Waiting
+    }
+
+    private val _connection = MutableStateFlow<Connection?>(null)
+    private val _pairing = MutableStateFlow<Pairing?>(null)
+    private val _current = MutableStateFlow<Connection?>(null)
+    private val _restoring = MutableStateFlow(false)
+    private val _restoreProblem = MutableStateFlow<String?>(null)
+    private val _notice = MutableStateFlow<String?>(null)
+    private val _remembers = MutableStateFlow(false)
+
+    val connection: StateFlow<Connection?> = _connection.asStateFlow()
+    /** What the screens show: the library of this phone, the connected service, or neither. */
+    val current: StateFlow<Connection?> = _current.asStateFlow()
+    val pairing: StateFlow<Pairing?> = _pairing.asStateFlow()
+    /** True until a saved credential has been checked. */
+    val restoring: StateFlow<Boolean> = _restoring.asStateFlow()
+    val restoreProblem: StateFlow<String?> = _restoreProblem.asStateFlow()
+    val notice: StateFlow<String?> = _notice.asStateFlow()
+    /** Whether this device keeps the credential after the app ends. */
+    val remembers: StateFlow<Boolean> = _remembers.asStateFlow()
+
+    private class Waiter(val client: ReadingClient, val token: String)
+
+    private var work: Job? = null
+    private var waiting: Waiter? = null
+    private var credential = ""
+    /** The saved device that a pairing in progress would replace. */
+    private var replaced: SavedDevice? = null
+
+    private val busy get() = _pairing.value?.isBusy == true
+
+    // The library of this phone
+
+    val library: LocalLibrary? get() = standalone?.library
+    private var local: Connection? = null
+    private var showsLocal = false
+
+    private fun choose() { _current.value = if (showsLocal) local else _connection.value }
+
+    /** The library of this phone, also while a service is on the screen. */
+    fun openLibrary(): Connection? {
+        val parts = standalone ?: return null
+        local?.let { return it }
+        val info = LocalLibrary.INFO
+        val store = ReadingStore(parts.library.notes, ReadingStore.Identity("local", info.workspace, info.member), scope)
+        val new = Connection(ReadingClient(LocalLibrary.ROUTE, "local", parts.library.transport(store::states)), "local", info, ServiceMode.TEAM, Long.MAX_VALUE,
+                             this, store, parts.library)
+        new.clipper = Clipper(parts.library, parts.reader, parts.loader, parts.fitter, scope, background) { new.changed(it.id) }
+        local = new
+        return new
+    }
+
+    fun showLibrary() {
+        val local = openLibrary() ?: return
+        showsLocal = true
+        library?.wasOpen = true
+        choose()
+        local.clipper?.run()
+    }
+
+    /** Something was stored from another app. Whoever has no service finds it when Spark opens. */
+    fun stored() {
+        if (_connection.value == null && store.load() == null) library?.wasOpen = true
+    }
+
+    /** Or the welcome page, where a service can be connected. */
+    fun showService() {
+        local?.store?.flush()
+        showsLocal = false
+        library?.wasOpen = false
+        choose()
+    }
+
+    /** The app comes to the front again. */
+    fun resume() {
+        if (!showsLocal && library?.wasOpen == true) showLibrary() else if (showsLocal) local?.clipper?.run()
+    }
+
+    /** Work that must not stop when its screen closes. */
+    fun work(run: suspend () -> Unit) { scope.launch { run() } }
+
+    /** The app is put away, and may be ended without another word. */
+    fun flush() {
+        local?.store?.flush()
+        _connection.value?.store?.flush()
+    }
+
+    // Opening a link
+
+    /** Shows what the link asks for. Opening a link never contacts anyone. */
+    fun open(text: String) = confirm { PairingLink.parse(text) }
+
+    /** Only for a service with a public certificate, because nobody can compare a fingerprint by hand. */
+    fun open(service: ServiceMode, address: String, code: String) =
+        confirm("请核对服务地址和配对码。地址以 https:// 开头，配对码共 43 个字符。") {
+            PairingLink(service, ServiceRoute(listOf(address.trim())), code.trim())
+        }
+
+    private fun confirm(problem: String? = null, link: () -> PairingLink) {
+        // A link that arrives during a pairing must not throw away its one-time code.
+        if (busy) return
+        _pairing.value = try {
+            Pairing.Confirm(link())
+        } catch (failure: LinkProblem) {
+            Pairing.Failed(problem ?: failure.kind.words)
+        }
+    }
+
+    // Pairing
+
+    fun confirmPairing(label: String, remember: Boolean) {
+        val link = when (val now = _pairing.value) {
+            is Pairing.Confirm -> now.link.also { credential = DeviceCredential.make() }
+            is Pairing.Uncertain -> now.link
+            else -> return
+        }
+        _pairing.value = Pairing.Sending(link)
+        val name = label.trim().let { it.substring(0, it.offsetByCodePoints(0, minOf(60, it.codePointCount(0, it.length)))) }
+        val chosen = credential
+        work?.cancel()
+        work = scope.launch {
+            try {
+                val paired = ReadingClient.pair(link, name.ifEmpty { "手机" }, chosen, transport)
+                wait(paired.client, paired.token, link.service, paired.status, remember)
+                // The person has just asked for this service.
+                if (_connection.value?.token == paired.token) showService()
+            } catch (problem: ReadingProblem) {
+                if (problem.kind == Kind.LOST) _pairing.value = Pairing.Uncertain(link) else endPairing(pairingMessage(problem, link))
+            }
+        }
+    }
+
+    private suspend fun wait(client: ReadingClient, token: String, service: ServiceMode, first: PairingStatus, remember: Boolean) {
+        waiting = Waiter(client, token)
+        replaced = store.load()?.let { if (it.token == token) it.earlier else it }
+        // Keep it now, so that an answer given while the app is closed is not lost.
+        if (remember) _remembers.value = store.save(SavedDevice(service, client.route, token, replaced?.copy(earlier = null)))
+        var status = first
+        while (true) {
+            when (status.state) {
+                PairingStatus.State.ALLOWED -> try {
+                    return finish(client, token, service, status, remember)
+                } catch (problem: ReadingProblem) {
+                    // Allowed, but the first reading call may not have got through. Then keep trying.
+                    if (problem.kind != Kind.UNREACHABLE && problem.kind != Kind.LOST) {
+                        try { client.leave() } catch (_: ReadingProblem) {}
+                        return endPairing(message(problem))
+                    }
+                }
+                PairingStatus.State.DENIED -> return endPairing("配对被拒绝。请核对数字，重新生成二维码再试。")
+                PairingStatus.State.WAITING -> {
+                    if (status.digits == null) return endPairing(message(ReadingProblem(Kind.UNREADABLE)))
+                    _pairing.value = Pairing.Waiting(status)
+                }
+            }
+            delay(2000)
+            try {
+                status = client.status()
+            } catch (problem: ReadingProblem) {
+                // Without an answer from the service nobody knows whether the page allowed it.
+                if (!problem.endsSession) continue
+                // The clock only chooses the words. The answer may have been given while this phone was locked.
+                val late = status.state == PairingStatus.State.WAITING && status.expires < now()
+                return endPairing(if (late) "等待确认已超过五分钟。请重新生成二维码。" else "配对请求已失效。请重新生成二维码。")
+            }
+        }
+    }
+
+    private suspend fun finish(client: ReadingClient, token: String, service: ServiceMode, status: PairingStatus, remember: Boolean) {
+        val info = client.capabilities()
+        if (info.service != service.key || !info.paired) throw ReadingProblem(Kind.WRONG_SERVICE)
+        val old = _connection.value
+        if (remember) {
+            _remembers.value = store.save(SavedDevice(service, client.route, token))
+            // What is still there belongs to the device that is given back now.
+            if (!_remembers.value && store.load()?.let { it.token != token } == true) store.clear()
+        } else {
+            _remembers.value = !store.clear()
+        }
+        // This phone reads one space at a time, so it gives the earlier one back.
+        withdraw(old?.client ?: replaced?.let { ReadingClient(it.route, it.token, transport) })
+        old?.end()
+        _connection.value = Connection(client, token, info, service, status.expires, this,
+                                       ReadingStore(notes, ReadingStore.Identity(service.key, info.workspace, info.member), scope))
+        choose()
+        waiting = null
+        replaced = null
+        // A link opened while a saved connection was being checked still waits for its answer.
+        if (busy) _pairing.value = null
+        credential = ""
+        _restoring.value = false
+        _restoreProblem.value = null
+        _notice.value = if (remember && !_remembers.value) NOT_KEPT else null
+    }
+
+    private fun Connection.end() {
+        store.flush()
+        ended = true
+        pages.clear()
+    }
+
+    private fun withdraw(client: ReadingClient?, after: Job? = null) {
+        if (client == null) return
+        scope.launch {
+            // Leaving before the request has gone out would withdraw nothing.
+            after?.join()
+            try { client.leave() } catch (_: ReadingProblem) {}
+        }
+    }
+
+    private fun endPairing(message: String) {
+        credential = ""
+        _pairing.value = Pairing.Failed(message)
+        keepEarlierDevice()
+    }
+
+    /** A pairing that did not work out leaves the earlier device as it was. */
+    private fun keepEarlierDevice() {
+        val asked = waiting
+        if (asked != null && store.load()?.token == asked.token) store.clear()
+        replaced?.let(store::save)
+        waiting = null
+        replaced = null
+        _remembers.value = store.load() != null
+        work = null
+        // The check of a saved device gave way to this pairing.
+        if (_connection.value == null) restore()
+    }
+
+    /** Closes the pairing page. A request that is waiting is withdrawn. */
+    fun cancelPairing() {
+        val page = _pairing.value
+        _pairing.value = null
+        // Closing a page that has sent nothing leaves the check of a saved device alone.
+        if (page?.isBusy != true) return
+        val stopped = work
+        stopped?.cancel()
+        work = null
+        val client = when (page) {
+            // It may have been registered, so withdraw it with the credential it would have.
+            is Pairing.Sending -> ReadingClient(page.link.route, credential, transport)
+            is Pairing.Uncertain -> ReadingClient(page.link.route, credential, transport)
+            else -> waiting?.client
+        }
+        withdraw(client, after = stopped)
+        credential = ""
+        keepEarlierDevice()
+    }
+
+    // Restarting, leaving and losing access
+
+    fun restore() {
+        if (_connection.value != null || work != null) return
+        val saved = store.load() ?: return
+        _restoring.value = true
+        _restoreProblem.value = null
+        _remembers.value = true
+        replaced = saved.earlier
+        val client = ReadingClient(saved.route, saved.token, transport)
+        work = scope.launch {
+            try {
+                val status = client.status()
+                if (status.state == PairingStatus.State.ALLOWED) {
+                    finish(client, saved.token, saved.service, status, remember = true)
+                } else {
+                    _restoring.value = false
+                    wait(client, saved.token, saved.service, status, remember = true)
+                    // A refusal may have started the check of the earlier device, which is the current work now.
+                    return@launch
+                }
+            } catch (problem: ReadingProblem) {
+                _restoring.value = false
+                val earlier = replaced
+                if (problem.endsSession && earlier != null) {
+                    // The app was closed during a pairing that came to nothing.
+                    replaced = null
+                    store.save(earlier)
+                    work = null
+                    return@launch restore()
+                } else if (problem.endsSession) {
+                    store.clear()
+                    _remembers.value = false
+                    _notice.value = ENDED
+                } else {
+                    _restoreProblem.value = message(problem)
+                }
+            }
+            work = null
+        }
+    }
+
+    fun setRemember(on: Boolean) {
+        val connection = _connection.value ?: return
+        if (on) {
+            _remembers.value = store.save(SavedDevice(connection.service, connection.route, connection.token))
+            _notice.value = if (_remembers.value) null else NOT_KEPT
+        } else {
+            _remembers.value = !store.clear()
+        }
+    }
+
+    /** Removes this device from the service and forgets everything it showed. */
+    fun disconnect(): Job {
+        val connection = _connection.value
+        val saved = store.load()
+        val client = connection?.client ?: saved?.let { ReadingClient(it.route, it.token, transport) }
+        // Given up as well, or a pairing that fails later would bring it back.
+        val earlier = (saved?.earlier ?: replaced)?.takeIf { !busy }
+        if (!busy) replaced = null
+        forget(connection?.token ?: saved?.token, null)
+        return scope.launch {
+            // Its service may not answer for a long time.
+            earlier?.let { launch { try { ReadingClient(it.route, it.token, transport).leave() } catch (_: ReadingProblem) {} } }
+            try {
+                client?.leave()
+            } catch (problem: ReadingProblem) {
+                if (!problem.endsSession) _notice.value = "已在这台设备上断开，但服务没有答复。请到电脑上的设备列表里解除这台设备。"
+            }
+        }
+    }
+
+    private fun forget(token: String?, message: String?) {
+        // A new pairing in progress does not depend on the connection that ended.
+        if (!busy) {
+            work?.cancel()
+            work = null
+        }
+        _connection.value?.end()
+        _connection.value = null
+        choose()
+        _restoring.value = false
+        _restoreProblem.value = null
+        if (replaced?.token == token) replaced = null
+        if (store.load()?.token == token) store.clear()
+        _remembers.value = false
+        _notice.value = message
+    }
+
+    /** Asks whether this device may still read, without reading anything. */
+    suspend fun recheck() {
+        val connection = _connection.value ?: return
+        try {
+            connection.client.status()
+        } catch (problem: ReadingProblem) {
+            check(problem, connection)
+        }
+    }
+
+    /** A refused reading call may concern one item only, so ask about the credential itself before clearing. */
+    internal suspend fun check(problem: ReadingProblem, failed: Connection) {
+        if (!problem.endsSession || _connection.value !== failed) return
+        // Not in the scope of the page that asked: closing the page must not stop the check.
+        scope.launch {
+            try {
+                if (failed.client.status().state == PairingStatus.State.ALLOWED) return@launch
+            } catch (again: ReadingProblem) {
+                if (!again.endsSession) return@launch
+            }
+            if (_connection.value === failed) forget(failed.token, ENDED)
+        }.join()
+    }
+
+    internal companion object {
+        const val NOT_KEPT = "无法在这台设备上安全保存凭据，退出 App 后需要重新配对。"
+        const val ENDED = "这台设备的授权已结束，可能已过期或被解除。请重新配对。"
+
+        fun pairingMessage(problem: ReadingProblem, link: PairingLink): String = when {
+            problem.reason == "pairing_used" -> "配对码已被使用。如果不是你操作的，请在电脑上拒绝那个请求，再重新生成二维码。"
+            problem.reason == "invalid_pairing" || problem.reason == "invalid_credential" -> "配对码已过期或已作废。请重新生成二维码。"
+            problem.reason == "access_denied" -> "这个账号不能配对设备，或已经失去访问权限。"
+            problem.kind == Kind.CERTIFICATE && link.route.certificate == null -> "服务的证书不受信任，已停止连接。"
+            problem.kind == Kind.CERTIFICATE -> "服务的证书与二维码不一致，已停止连接，没有发出配对码。请回到电脑上重新生成二维码。"
+            problem.kind == Kind.WRONG_SERVICE -> "连到的服务与二维码写明的不一致，已撤销这次配对。"
+            problem.kind == Kind.UNREACHABLE && link.route.certificate != null ->
+                "连不上电脑上的 Spark Team。请确认手机和电脑在同一个局域网，并且 Spark Team 正在运行。"
+            else -> message(problem)
+        }
+
+        fun message(problem: ReadingProblem): String = when (problem.kind) {
+            Kind.LIBRARY -> problem.reason.orEmpty()
+            Kind.UNREACHABLE -> "连不上服务，请检查网络后重试。"
+            Kind.LOST -> "没有收到完整答复，请重试。"
+            Kind.CERTIFICATE -> "服务的证书与配对时不一致，已停止连接。如果电脑更换过证书，请重新配对。"
+            Kind.WRONG_SERVICE -> "服务的类型与配对时不一致。"
+            Kind.UNREADABLE -> UNREADABLE
+            Kind.REFUSED -> when (problem.status) {
+                404 -> "找不到这份资料，它可能已被移除，或不再与你共享。"
+                409 -> "资料刚刚更新过，请重新打开。"
+                429 -> "请求太频繁，请稍后再试。"
+                401, 403 -> "没有权限读取。"
+                in 500..599 -> "服务暂时出错，请稍后重试。"
+                else -> UNREADABLE
+            }
+        }
+
+        private const val UNREADABLE = "服务的答复无法读取，请更新 Spark 后重试。"
+    }
+}
