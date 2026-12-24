@@ -128,10 +128,8 @@ import SparkCore
     /// Tells the open article what can be done with it.
     public func look(_ id: String) async {
         read()
-        guard let material = try? await library.material(id), material.isWorkable else { return offers[id] = nil }
-        let hasText = material.hasWords || material.video != nil || material.transcript != nil || material.isSpoken
-        guard hasText || material.audio != nil || !material.isEpisode else { return offers[id] = nil }
-        offers[id] = Offer(kind: !material.isEpisode ? .article : hasText ? .episode : .audio, writer: material.writer, hasWords: material.hasWords,
+        guard let material = try? await library.material(id), material.isWorkable, let kind = Self.kind(of: material) else { return offers[id] = nil }
+        offers[id] = Offer(kind: kind, writer: material.writer, hasWords: material.hasWords,
                            hasAudio: material.audio != nil, seconds: material.seconds, language: Transcript.language(of: material.title + "\n" + material.text))
     }
 
@@ -145,12 +143,65 @@ import SparkCore
             wish()
             return resume()
         }
-        let lacks = job(id)?.lacksTranslation == true || lacking.remove(id) != nil
-        jobs.removeAll { $0.id == id }
-        jobs.append(Job(id: id, title: title, listens: listens, lacksTranslation: lacks ? true : nil))
+        add(id, title: title, listens: listens)
         wish()
         write()
         resume()
+    }
+
+    /// What would happen with several articles at once. The person sees the numbers before anything is sent.
+    public struct Plan: Sendable, Equatable {
+        public struct Article: Sendable, Equatable {
+            public let id, title: String
+        }
+        public internal(set) var articles = [Article]()
+        /// Those that have a summary or are on the list already.
+        public internal(set) var done = 0
+        /// Only audio is there, which is never loaded without a question of its own.
+        public internal(set) var silent = 0
+        /// Too short, not read yet, or a summary itself.
+        public internal(set) var unfit = 0
+
+        public var skipped: String {
+            [(done, "已有小结或正在排队"), (silent, "只有音频，要逐篇点「转写」"), (unfit, "正文太短或还没取到")].filter { $0.0 > 0 }.map { "\($0.0) 篇\($0.1)" }.joined(separator: "，")
+        }
+    }
+
+    public func plan(_ ids: [String]) async -> Plan {
+        read()
+        var plan = Plan()
+        for id in ids {
+            guard !Task.isCancelled else { break }
+            guard job(id)?.isOpen != true else { plan.done += 1; continue }
+            guard let material = try? await library.material(id), material.isWorkable else { plan.unfit += 1; continue }
+            if material.writer != nil { plan.done += 1 } else if let kind = Self.kind(of: material) {
+                if kind == .audio { plan.silent += 1 } else { plan.articles.append(.init(id: id, title: material.title)) }
+            } else { plan.unfit += 1 }
+        }
+        return plan
+    }
+
+    /// Puts all of them on the list at once, except those that got their summary since the person was asked.
+    public func start(_ articles: [Plan.Article]) async {
+        let articles = await plan(articles.map(\.id)).articles
+        guard !articles.isEmpty, read() else { return }
+        for article in articles where job(article.id)?.isOpen != true { add(article.id, title: article.title) }
+        wish()
+        write()
+        resume()
+    }
+
+    private func add(_ id: String, title: String, listens: String? = nil) {
+        let lacks = job(id)?.lacksTranslation == true || lacking.remove(id) != nil
+        jobs.removeAll { $0.id == id }
+        jobs.append(Job(id: id, title: title, listens: listens, lacksTranslation: lacks ? true : nil))
+    }
+
+    /// Nil when there is nothing to read or to hear.
+    private static func kind(of material: LocalLibrary.Material) -> Offer.Kind? {
+        guard material.isEpisode else { return .article }
+        if material.hasWords || material.video != nil || material.transcript != nil || material.isSpoken { return .episode }
+        return material.audio != nil ? .audio : nil
     }
 
     /// A wish of the person goes on by itself. What Spark put on the list and then stopped waits for 「继续」, because it costs money too.

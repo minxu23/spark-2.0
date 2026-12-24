@@ -17,7 +17,8 @@ import Testing
         let session = MobileSession(store: store, notes: root.appending(path: "Reading"), library: LocalLibrary(root.appending(path: "Local")),
                                     readPage: { [weak self] in
                                         guard let page = self?.pages[$0.absoluteString] else { throw URLError(.notConnectedToInternet) }
-                                        return try page.get()
+                                        let (title, text) = try page.get()
+                                        return .init(title: title, text: text)
                                     }, send: service.send, pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
         held.append(session)
         return session

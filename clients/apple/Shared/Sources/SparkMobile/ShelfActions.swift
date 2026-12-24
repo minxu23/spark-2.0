@@ -1,0 +1,130 @@
+import Foundation
+import Observation
+import SparkCore
+
+/// What can be done with the rows of a list, one or many at a time.
+extension Connection {
+    /// Whether the person may put this one into the trash.
+    public func canArchive(_ item: ShelfItem) -> Bool { canWrite && item.kind == .doc && item.owner == info.member }
+
+    /// Moves several articles into the trash and then reads the lists once. Returns what stayed and why.
+    public func archive(_ items: [ShelfItem]) async -> String? {
+        var left = 0, row = 0, reason: String?
+        for item in items {
+            // After three in a row the service is hardly there, and every other one would wait for it as long.
+            guard !ended, row < 3 else { left += 1; continue }
+            // It may have been changed since the row was drawn.
+            if let problem = await move(true, id: item.id, rev: listed(item).rev) { (left, row, reason) = (left + 1, row + 1, reason ?? problem) } else { row = 0 }
+        }
+        await refreshLists()
+        guard left > 0 else { return nil }
+        let why = reason ?? "连接已经断开。"
+        return items.count == 1 ? why : "有 \(left) 篇没有移动。" + why
+    }
+
+    /// Whether it left the lists of this phone.
+    public func isGone(_ item: ShelfItem) -> Bool { !knows(item.key) }
+
+    public enum Shared: Sendable, Equatable {
+        case page(URL)
+        case text(String)
+        case problem(String)
+    }
+
+    /// What another app gets. The page of the article where there is one, as in Spark 1.0. Without one only the person's own text goes out.
+    public func share(_ item: ShelfItem) async -> Shared {
+        if let url = item.link.flatMap(ArticleBlock.webAddress) { return .page(url) }
+        do {
+            let document = try await client.reader(kind: item.kind, id: item.id)
+            if let url = ReaderPage.original(of: document) { return .page(url) }
+            // The words of a publisher are not the person's own either.
+            guard isLocal, try await session?.library?.isPublished(item.id) == false else { return .problem("这篇没有原网页，不能分享。") }
+            let text = document.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            return .text(document.title + "\n\n" + (text.count > 20_000 ? text.prefix(20_000) + "…" : text))
+        } catch {
+            await session?.check(error, from: self)
+            return .problem(MobileSession.message(error))
+        }
+    }
+
+    /// Away from the screen, because years of notes take a while.
+    private nonisolated static func look(for words: SearchWords, in records: [ShelfItem.Key: ReadingRecord]) async -> [ShelfItem.Key: ShelfHit] {
+        var hits = [ShelfItem.Key: ShelfHit]()
+        for (key, record) in records {
+            guard !Task.isCancelled else { break }
+            let state = record.state
+            if let hit = state.written(words, in: key.id) ?? state.quote(words, in: key.id) { hits[key] = hit }
+        }
+        return hits
+    }
+
+    /// The articles whose notes on this phone hold the words, and where.
+    func notes(with words: SearchWords) async -> (hits: [ShelfItem.Key: ShelfHit], items: [ShelfItem], left: Int)? {
+        guard !words.text.isEmpty else { return nil }
+        var items = [ShelfItem](), hits = await Self.look(for: words, in: store.all.filter { $0.value.hasNotes })
+        // One that no list has shown yet is read once, those that were read last first.
+        let all = hits.keys.sorted { (store.record($0).moved ?? .distantPast, $0.name) > (store.record($1).moved ?? .distantPast, $1.name) }
+        var asked = 0, left = 0
+        for key in all {
+            guard !Task.isCancelled, !ended else { return nil }
+            if !knows(key) { asked += 1 }
+            if asked > 20, !knows(key) { left += 1 } else if let item = await item(key) { items.append(item) } else { hits[key] = nil }
+        }
+        return (hits, items.sorted { ($0.updated, $0.id) > ($1.updated, $1.id) }, left)
+    }
+}
+
+extension ReadingRecord {
+    var state: LocalLibrary.State {
+        .init(read: read?.value == true, starred: starred?.value == true, later: later?.value == true,
+              marks: highlights.map { .init(id: $0.id, quote: $0.quote ?? "", note: $0.note) }, reflection: reflection)
+    }
+}
+
+/// Sources that a list shows as one row each, as the groups of Spark 1.0. The person chooses them on this phone.
+@MainActor @Observable public final class FoldedSources {
+    public private(set) var names = Set<String>()
+    @ObservationIgnored private let file: URL?
+    /// False while a locked phone keeps the file closed, so that it is never written over.
+    @ObservationIgnored private var isLoaded = false
+
+    init(folder: URL?, name: String) {
+        file = folder?.appending(path: "Folded").appending(path: name)
+        load()
+    }
+
+    func load() {
+        guard !isLoaded, let file else { return }
+        do {
+            let data = try Data(contentsOf: file)
+            names = (try? JSONDecoder().decode(Set<String>.self, from: data)) ?? []
+        } catch CocoaError.fileReadNoSuchFile {} catch { return }
+        isLoaded = true
+    }
+
+    /// The names of a service that was given up.
+    static func erase(in folder: URL?, except identity: ReadingStore.Identity? = nil) {
+        guard let folder = folder?.appending(path: "Folded") else { return }
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name != identity?.file {
+            try? FileManager.default.removeItem(at: folder.appending(path: name))
+        }
+    }
+
+    /// Only the first row of every folded source, which stands for all of them.
+    public func fold(_ items: [ShelfItem]) -> [ShelfItem] {
+        var seen = Set<String>()
+        return items.filter { item in !holds(item) || seen.insert(item.source ?? "").inserted }
+    }
+
+    public func holds(_ item: ShelfItem) -> Bool { item.source.map(names.contains) == true }
+
+    public func set(_ name: String, _ on: Bool) {
+        load()
+        guard !name.isEmpty, isLoaded || file == nil else { return }
+        if on { names.insert(name) } else { names.remove(name) }
+        guard let file, let data = try? JSONEncoder().encode(names) else { return }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // Only how a list looks, so its loss costs nothing.
+        try? data.write(to: file, options: LocalLibrary.options)
+    }
+}
