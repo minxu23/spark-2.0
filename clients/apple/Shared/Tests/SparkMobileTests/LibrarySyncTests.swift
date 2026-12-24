@@ -10,12 +10,16 @@ private actor ArticleService {
         var rev = 1, archived = false, shared = false
         var category = "", source = ""
         var files = [[String: String]]()
-        var version = 0, read = false, starred = false
+        var version = 0, read = false, starred = false, remark = ""
     }
 
     let base = FakeService()
     var articles = [String: Article]()
-    var away = false, refusesPut: Int?
+    var away = false, refusesPut: Int?, isFull = false
+    /// Changes when the service was set back to a backup.
+    var restored: String?
+    /// Reading these fails.
+    var corrupt = Set<String>()
     /// Replies of these operations get lost once.
     var losing = Set<String>()
     private(set) var operations = [String]()
@@ -40,7 +44,7 @@ private actor ArticleService {
         case "shelf":
             return try reply(200, ["items": articles.filter { !$0.value.archived }.sorted { $0.key < $1.key }.map { id, article in
                 ["kind": "doc", "id": id, "title": article.title, "rev": article.rev, "updated": 100, "owner": "owner", "shared": article.shared, "category": article.category,
-                 "source": article.source, "summary": "", "read": article.read, "starred": article.starred, "later": false, "notes": 0] as [String: Any]
+                 "source": article.source, "summary": "", "read": article.read, "starred": article.starred, "later": false, "notes": article.remark.isEmpty ? 0 : 1] as [String: Any]
             }])
         case "versions":
             return try reply(200, Dictionary(uniqueKeysWithValues: (input["ids"] as! [String]).compactMap { id in
@@ -52,6 +56,7 @@ private actor ArticleService {
             }])
         case "read":
             guard let article else { return try reply(404, ["error": "not_found"]) }
+            if corrupt.contains(id) { return try reply(500, ["error": "attachment_corrupt"]) }
             return try reply(200, ["id": id, "title": article.title, "rev": article.rev, "owner": "owner", "archived": article.archived, "shared": article.shared,
                                    "body": article.body, "attachments": article.files])
         case "reader":
@@ -59,6 +64,7 @@ private actor ArticleService {
             return try reply(200, ["kind": "doc", "id": id, "title": article.title, "rev": article.rev, "updated": 100, "body": article.body, "summary": "", "section": "body",
                                    "paragraph": 0, "marks": [Any](), "version": 0, "owner": "owner", "shared": article.shared])
         case "put":
+            if isFull { return try reply(413, ["error": "storage_limit"]) }
             if let refusesPut { return try reply(refusesPut, ["error": "too_large"]) }
             guard input["base"] as? Int == article?.rev ?? 0, article?.archived != true else { return try conflict() }
             var new = article ?? Article(title: "", body: "", rev: 0)
@@ -75,12 +81,14 @@ private actor ArticleService {
             return try reply(200, ["id": id, "rev": new.rev, "archived": new.archived])
         case "personal_get":
             guard let article else { return try reply(404, ["error": "not_found"]) }
-            return try reply(200, ["version": article.version, "sourceRev": article.rev, "rev": article.rev, "fields": ["read": article.read, "starred": article.starred]])
+            return try reply(200, ["version": article.version, "sourceRev": article.rev, "rev": article.rev, "fields": ["read": article.read, "starred": article.starred, "remark": article.remark] as [String: Any]]
+                .merging(restored.map { ["restored": $0] } ?? [:]) { $1 })
         case "personal_patch":
             guard var new = article, input["baseVersion"] as? Int == new.version, input["sourceRev"] as? Int == new.rev else { return try conflict() }
             let fields = input["set"] as? [String: Any] ?? [:]
             if let read = fields["read"] as? Bool { new.read = read }
             if let starred = fields["starred"] as? Bool { new.starred = starred }
+            if let remark = fields["remark"] as? String { new.remark = remark }
             new.version += 1
             articles[id] = new
             return try reply(200, ["version": new.version, "confirmedAt": 9])
@@ -311,5 +319,197 @@ private actor ArticleService {
         await session.disconnect()
         #expect(session.librarySync == nil)
         #expect(try await session.library?.entry("a") != nil)
+    }
+
+    private func rewrite(_ id: String, _ body: String, rev: Int) async {
+        await service.set { $0.articles[id]?.body = body; $0.articles[id]?.rev = rev }
+    }
+
+    // MARK: Nothing gets lost
+
+    @Test func aDeletedArticleThatComesBackKeepsItsNotes() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "一", starred: true, remark: "读后感") }
+        let (session, sync) = try await connected(), library = try #require(session.library), local = try #require(session.local)
+        await start(sync)
+        #expect(local.store.record(.init(kind: .doc, id: "a")).reflection == "读后感")
+        try await library.setArchived("a", true)
+        #expect(await local.deleteForever("a") == nil)
+        await sync.run(whole: true)
+        #expect(await service.articles["a"]?.archived == true)
+        await service.set { $0.articles["a"]?.archived = false; $0.articles["a"]?.rev = 3 }
+        await sync.run(whole: true)
+        #expect(await service.articles["a"]?.remark == "读后感")
+        #expect(await service.articles["a"]?.starred == true)
+        await rewrite("a", "二", rev: 4)
+        await sync.run(whole: true)
+        #expect(try await library.whole("a")?.body == "二")
+        #expect(await service.articles["a"]?.remark == "读后感")
+        #expect(local.store.record(.init(kind: .doc, id: "a")).reflection == "读后感")
+    }
+
+    @Test func anArticleThatCannotBeReadIsNotDeletedElsewhere() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "一"); $0.articles["b"] = .init(title: "乙", body: "二") }
+        let (session, sync) = try await connected()
+        await start(sync)
+        await session.disconnect()
+        try Data("坏".utf8).write(to: root.appending(path: "Local/Documents/a/entry.json"))
+        let (again, next) = try await connected()
+        await next.run(whole: true)
+        #expect(await service.articles["a"]?.archived == false)
+        // Changed there, it still cannot be put here, and the other one goes on.
+        await rewrite("a", "新", rev: 2)
+        await rewrite("b", "新", rev: 2)
+        await next.run(whole: true)
+        #expect(next.held.map(\.id) == ["a"] && next.problem == nil)
+        #expect(try await again.library?.whole("b")?.body == "新")
+    }
+
+    @Test func deletingASharedArticleHereDoesNotEndTheSharing() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "一", shared: true) }
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        try await library.setArchived("a", true)
+        try await library.delete("a")
+        await sync.run(whole: true)
+        #expect(await service.articles["a"]?.shared == true)
+        #expect(sync.held.map(\.title) == ["甲"])
+        await sync.allow("a")
+        #expect(await service.articles["a"]?.archived == true)
+        #expect(sync.held.isEmpty)
+    }
+
+    /// The consent was for the sharing of that time.
+    @Test func anOldConsentDoesNotEndALaterSharing() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "旧", shared: true) }
+        let (session, sync) = try await connected()
+        await start(sync)
+        try await edit(session, "a", "新")
+        await sync.run(whole: false)
+        await service.set { $0.away = true }
+        await sync.allow("a")
+        await service.set { $0.away = false; $0.articles["a"]?.rev = 2 }
+        await sync.run(whole: true)
+        #expect(await service.articles["a"]?.shared == true)
+        #expect(sync.held.map(\.reason) == [.shared])
+    }
+
+    @Test func aChangeInTheTrashIsKept() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "旧") }
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        try await edit(session, "a", "手机改的")
+        try await library.setArchived("a", true)
+        await rewrite("a", "服务改的", rev: 2)
+        await sync.run(whole: true)
+        var bodies = Set<String>()
+        for entry in try await library.all() { bodies.insert(try #require(try await library.whole(entry.id)).body) }
+        #expect(bodies == ["手机改的", "服务改的"])
+    }
+
+    /// The same on a short round as on a full one.
+    @Test(arguments: [false, true]) func aChangeToWhatWentIntoTheTrashThereIsKept(whole: Bool) async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "旧") }
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        try await edit(session, "a", "手机改的")
+        await service.set { $0.articles["a"]?.archived = true; $0.articles["a"]?.rev = 2 }
+        await sync.run(whole: whole)
+        #expect(await service.articles["a"]?.archived == true)
+        #expect(try await library.entry("a")?.archived == true)
+        let copy = try #require(try await library.all().first { !$0.archived })
+        #expect(await service.articles[copy.id]?.body == "手机改的")
+    }
+
+    @Test func attachmentsThatChangedThereComeHere() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "一") }
+        let (session, sync) = try await connected()
+        await start(sync)
+        let picture = Data("图".utf8)
+        await service.set {
+            $0.articles["a"]?.files = [["name": "a.png", "data": picture.base64EncodedString(), "sha256": SparkTransport.fingerprint(picture)]]
+            $0.articles["a"]?.rev = 2
+        }
+        await sync.run(whole: true)
+        #expect(try await session.library?.whole("a")?.files.map(\.data) == [picture])
+        #expect(try await session.library?.all().count == 1)
+    }
+
+    /// The numbers go on from the backup, so the same one may stand for another text.
+    @Test func afterABackupBothTextsAreKept() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "新的", rev: 5, remark: "新的感想") }
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        await sync.run(whole: true)
+        await service.set { $0.restored = "one"; $0.articles["a"] = .init(title: "甲", body: "备份里的", rev: 5) }
+        await sync.run(whole: false)
+        var bodies = Set<String>()
+        for entry in try await library.all() { bodies.insert(try #require(try await library.whole(entry.id)).body) }
+        #expect(bodies == ["新的", "备份里的"])
+        #expect(session.local?.store.record(.init(kind: .doc, id: "a")).reflection == "新的感想")
+        await sync.run(whole: true)
+        #expect(try await library.all().count == 2)
+    }
+
+    // MARK: One article does not stop the others
+
+    @Test func aDamagedArticleOnTheServiceDoesNotStopTheOthers() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "一"); $0.articles["b"] = .init(title: "乙", body: "二"); $0.corrupt = ["a"] }
+        let (session, sync) = try await connected()
+        let id = try await collect(session, "手机上的", "想法")
+        await start(sync)
+        #expect(try await session.library?.entry("b") != nil)
+        #expect(await service.articles[id] != nil)
+        #expect(sync.held.map(\.id) == ["a"] && sync.problem == nil)
+    }
+
+    @Test func aMissingFileHereDoesNotStopTheOthers() async throws {
+        let (session, sync) = try await connected()
+        let bad = try await collect(session, "缺图", "想法", files: [("图.png", Data("图".utf8))]), good = try await collect(session, "完整", "想法")
+        try FileManager.default.removeItem(at: root.appending(path: "Local/Documents/\(bad)/files"))
+        await start(sync)
+        #expect(await service.articles[good] != nil)
+        #expect(await service.articles[bad] == nil)
+        #expect(sync.held.map(\.id) == [bad])
+    }
+
+    @Test func aFullAccountStopsTheSendingAlone() async throws {
+        await service.set { $0.isFull = true; $0.articles["far"] = .init(title: "服务上的", body: "正文") }
+        let (session, sync) = try await connected()
+        let first = try await collect(session, "一", "想法"), second = try await collect(session, "二", "想法")
+        await start(sync)
+        #expect(try await session.library?.entry("far") != nil)
+        #expect(await service.operations.filter { $0 == "put" }.count == 1)
+        #expect(sync.problem == "你的存储空间已满，请联系管理员提高上限。" && sync.held.isEmpty)
+        await service.forgetOperations()
+        await sync.run(whole: false)
+        #expect(await !service.operations.contains("shelf"))
+        await service.set { $0.isFull = false }
+        await sync.run(whole: false)
+        #expect(await service.articles[first] != nil)
+        #expect(await service.articles[second] != nil)
+        #expect(sync.problem == nil)
+    }
+
+    @Test func whatLiesInTheTrashThereIsNotSentAgainAndAgain() async throws {
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        let id = try await collect(session, "手机上的", "想法")
+        await service.set { $0.articles[id] = .init(title: "手机上的", body: "别的", rev: 2, archived: true) }
+        await start(sync)
+        #expect(try await library.entry(id)?.archived == true)
+        let copy = try #require(try await library.all().first { !$0.archived })
+        #expect(await service.articles[copy.id] != nil)
+        await service.forgetOperations()
+        await sync.run(whole: true)
+        #expect(await !service.operations.contains("put"))
+    }
+
+    @Test func aTextOfOneAccountIsMarkedAsSuch() async throws {
+        let (session, sync) = try await connected()
+        let id = try await collect(session, "手机上的", "想法")
+        await start(sync)
+        #expect(try await session.library?.entry(id)?.origin == nil)
+        await rewrite(id, "在别处改的", rev: 2)
+        await sync.run(whole: true)
+        #expect(try await session.library?.entry(id)?.origin != nil)
     }
 }

@@ -11,11 +11,14 @@ public actor LocalLibrary {
         /// The files are protected while the phone is locked.
         case closed
         case disk
+        /// A file of one article is gone.
+        case missing
 
         public var errorDescription: String? {
             switch self {
             case .closed: "本机资料库暂时读不出来，内容仍在这台设备上。解锁后再试。"
             case .disk: "没有存进本机资料库。请解锁后再试，或检查剩余空间。"
+            case .missing: "这一篇在这台设备上的文件不完整。"
             }
         }
     }
@@ -123,6 +126,8 @@ public actor LocalLibrary {
     /// Also used as the name of a folder.
     static func isName(_ id: String) -> Bool { id.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9_-]{0,127}/) != nil }
 
+    /// Remembers what the person deleted for good. A folder that is merely missing or broken says nothing about that.
+    private func grave(_ id: String) -> URL { root.appending(path: "Deleted").appending(path: id) }
     private func folder(_ id: String) -> URL { documents.appending(path: id) }
     private static func body(_ rev: Int) -> String { "body-\(rev).md" }
 
@@ -173,6 +178,7 @@ public actor LocalLibrary {
             try? FileManager.default.removeItem(at: making)
             throw Problem.disk
         }
+        try? FileManager.default.removeItem(at: grave(entry.id))
         entries[entry.id] = entry
         changed?()
     }
@@ -456,7 +462,11 @@ public actor LocalLibrary {
     /// Only for what already lies in the trash.
     func delete(_ id: String) throws {
         try load()
-        guard entries[id]?.archived == true else { return }
+        guard let entry = entries[id], entry.archived else { return }
+        do {
+            try FileManager.default.createDirectory(at: grave(id).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(entry.title.utf8).write(to: grave(id), options: Self.options)
+        } catch { throw Problem.disk }
         do { try FileManager.default.removeItem(at: folder(id)) } catch CocoaError.fileNoSuchFile {} catch { throw Problem.disk }
         entries[id] = nil
         changed?()
@@ -489,7 +499,12 @@ public actor LocalLibrary {
     struct Whole: Sendable {
         let title, body: String
         let files: [File]
-        var digest: String { LocalLibrary.digest(title, body) }
+        let digest, fileDigest: String
+    }
+
+    /// The same for the same attachments in any order.
+    static func digest(of files: [(name: String, digest: String)]) -> String {
+        SparkTransport.fingerprint(Data(files.map { $0.name + "\n" + $0.digest }.sorted().joined(separator: "\n").utf8))
     }
 
     /// Two texts with the same digest are the same article.
@@ -520,19 +535,36 @@ public actor LocalLibrary {
         return entries.values.filter { $0.link == link && !$0.archived && !known.contains($0.id) }.map(\.id).min()
     }
 
+    /// The title of an article that the person deleted for good.
+    func deleted(_ id: String) throws -> String? {
+        try load()
+        guard entries[id] == nil else { return nil }
+        do { return try String(contentsOf: grave(id), encoding: .utf8) } catch CocoaError.fileReadNoSuchFile { return nil } catch { throw Problem.closed }
+    }
+
+    /// It lies here, but this Spark cannot read it.
+    func isBroken(_ id: String) throws -> Bool {
+        try load()
+        return entries[id] == nil && Self.isName(id) && FileManager.default.fileExists(atPath: folder(id).path)
+    }
+
     func whole(_ id: String) throws -> Whole? {
         try load()
         guard let entry = entries[id] else { return nil }
-        let files = try entry.files.map { file in
-            do { return File(name: file.name, data: try Data(contentsOf: folder(id).appending(path: "files").appending(path: file.digest))) } catch { throw Problem.closed }
+        func data(_ path: String) throws -> Data {
+            do { return try Data(contentsOf: folder(id).appending(path: path)) } catch CocoaError.fileReadNoSuchFile { throw Problem.missing } catch { throw Problem.closed }
         }
-        return Whole(title: entry.title, body: try text(entry), files: files)
+        guard let body = String(data: try data(Self.body(entry.rev)), encoding: .utf8) else { throw Problem.missing }
+        return Whole(title: entry.title, body: body, files: try entry.files.map { File(name: $0.name, data: try data("files/" + $0.digest)) },
+                     digest: Self.digest(entry.title, body), fileDigest: Self.digest(of: entry.files.map { ($0.name, $0.digest) }))
     }
 
     /// Takes in the text of the service. Nil when the article here is no longer the one it was compared with.
-    func bring(_ new: Brought, as id: String, over rev: Int?) throws -> Int? {
+    /// With `copy`, the present text stays beside it under that title.
+    func bring(_ new: Brought, as id: String, over rev: Int?, copy title: String? = nil) throws -> Int? {
         try load()
         guard entries[id]?.rev == rev else { return nil }
+        if let title { try copy(id, titled: title) }
         let files = new.files.map { Entry.File(name: $0.name, digest: SparkTransport.fingerprint($0.data), size: $0.data.count) }
         let category = Self.categories.contains(new.category) ? new.category : ""
         guard let old = entries[id] else {
@@ -552,19 +584,29 @@ public actor LocalLibrary {
             if !new.category.isEmpty { $0.category = category }
             if !new.source.isEmpty { $0.source = new.source }
             if $0.link == nil { $0.link = new.link }
+            // From now on it is a text of that account.
+            if !new.origin.isEmpty { $0.origin = new.origin }
         }
         for file in old.files where !files.contains(where: { $0.digest == file.digest }) { try? FileManager.default.removeItem(at: place.appending(path: file.digest)) }
         return entry.rev
     }
 
-    /// Keeps the text of this phone beside the one that takes its place.
-    func copy(_ id: String, titled title: String) throws -> String? {
-        guard let old = try entry(id), let whole = try whole(id) else { return nil }
-        let name = UUID().uuidString.lowercased()
+    /// Keeps the text of this phone beside the one that takes its place. The name comes from the text, so the same one is kept once.
+    private func copy(_ id: String, titled title: String) throws {
+        guard let old = entries[id], let whole = try whole(id) else { return }
+        var name = "copy-" + SparkTransport.fingerprint(Data((id + "\n" + whole.digest).utf8)).prefix(40)
+        if let kept = entries[name], !kept.archived, try text(kept) == whole.body { return }
+        if FileManager.default.fileExists(atPath: folder(name).path) { name = UUID().uuidString.lowercased() }
         // Without the link, or it would count as the same page.
         try create(Entry(id: name, title: title, rev: 1, created: Self.now, updated: Self.now, category: old.category, source: old.source, summary: old.summary,
                          files: old.files, origin: old.origin), body: whole.body, files: whole.files.map(\.data))
-        return name
+    }
+
+    /// Follows the service into the trash. What was written here since `digest` stays outside, under that title.
+    func bury(_ id: String, since digest: String, copy title: String) throws {
+        guard let entry = try entry(id), !entry.archived else { return }
+        if try whole(id)?.digest != digest { try copy(id, titled: title) }
+        try setArchived(id, true)
     }
 
     func setArchived(_ id: String, _ archived: Bool) throws {

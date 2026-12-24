@@ -12,7 +12,9 @@ import SparkCore
         let remote: String
         /// The revisions on the service and on this phone.
         var rev, local: Int
+        /// The text, the title and the attachments that both had.
         var digest: String
+        var title = "", files = ""
         var archived = false
         /// Other people can read it on the service. Changing it there would end that.
         var shared = false
@@ -44,6 +46,8 @@ import SparkCore
         /// Reports may quote other people, so they stay on the service.
         var reports = Set<String>()
         var last: Date?
+        /// Changes when the service was set back to a backup. Empty when that never happened.
+        var restored: String?
     }
 
     /// An article that waits for the person.
@@ -82,11 +86,20 @@ import SparkCore
     @ObservationIgnored private var again = false
     @ObservationIgnored private var stopped = false
     @ObservationIgnored private var timer: Task<Void, Never>?
-    /// The person agreed to end the sharing of these.
-    @ObservationIgnored private var allowed = Set<String>()
+    /// The person agreed to end the sharing of these, as it was at that revision of the service.
+    @ObservationIgnored private var allowed = [String: Int]()
+    /// What waits after reading from the service, after sending and after joining the notes.
+    @ObservationIgnored private var unread = [Held]()
+    @ObservationIgnored private var unsent = [Held]()
+    @ObservationIgnored private var unjoined = [Held]()
+    /// The account has no room left. Nothing more is stored there in this round.
+    @ObservationIgnored private var isFull = false
+    /// The service was set back, so its numbers say nothing about which text is the later one.
+    @ObservationIgnored private var isSetBack = false
+    @ObservationIgnored private var restoring = ""
     @ObservationIgnored private var rows = [String: ShelfItem]()
     /// Seconds from a change to its sending, and the least time between two full comparisons.
-    @ObservationIgnored var pauses = (change: 5.0, whole: 600.0)
+    @ObservationIgnored var pauses = (change: 5.0, whole: 600.0, retry: 60.0)
 
     init(library: LocalLibrary, connection: Connection) {
         (self.library, self.connection) = (library, connection)
@@ -125,6 +138,11 @@ import SparkCore
     private func save(always: Bool = false) throws {
         unsaved += 1
         guard always || unsaved >= 20 else { return }
+        // Notes that this file knows and their own file does not would count as taken away.
+        for store in [connection?.session?.local?.store, connection?.store].compactMap({ $0 }) {
+            store.flush()
+            guard store.problem == nil else { throw LocalLibrary.Problem.disk }
+        }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(contents).write(to: file, options: LocalLibrary.options)
@@ -139,7 +157,7 @@ import SparkCore
         contents.on = on
         (isOn, isAnswered, problem) = (on, true, nil)
         do { try save(always: true) } catch { problem = MobileSession.message(error) }
-        if on { Task { await run(whole: true) } } else { timer?.cancel(); held = [] }
+        if on { Task { await run(whole: true) } } else { timer?.cancel(); (unread, unsent, unjoined, held) = ([], [], [], []) }
     }
 
     /// Back in front, or newly connected.
@@ -175,9 +193,12 @@ import SparkCore
 
     /// Ends the sharing of this article on the service, so that the text of this phone can go there.
     public func allow(_ id: String) async {
-        allowed.insert(id)
+        guard let pair = contents.pairs[id] else { return }
+        allowed[id] = pair.rev
         await run(whole: false)
     }
+
+    private func mayEnd(_ id: String, _ pair: Pair) -> Bool { !pair.shared || allowed[id] == pair.rev }
 
     private func check() throws {
         guard isOn, !stopped, let connection, !connection.ended, !connection.unconfirmed else { throw CancellationError() }
@@ -189,21 +210,27 @@ import SparkCore
         isWorking = true
         defer { (isWorking, progress) = (false, nil) }
         var whole = whole || last == nil
+        isFull = false
         repeat {
             again = false
             do {
-                if whole { try await fetch() }
+                try await noticeRestore()
+                if whole || isSetBack { try await fetch() }
                 try await send()
                 try await joinStates()
+                show()
                 if whole { (contents.last, last) = (Date(), Date()) }
-                problem = nil
+                problem = isFull ? "你的存储空间已满，请联系管理员提高上限。" : nil
                 try save(always: true)
             } catch {
+                show()
                 if unsaved > 0 { try? save(always: true) }
                 await connection?.session?.local?.refreshLists()
                 guard !(error is CancellationError), let connection, !connection.ended else { return }
                 switch error as? ReadingProblem {
-                case .unreachable, .lost: problem = "连不上服务，连上后接着同步。"
+                case .unreachable, .lost:
+                    problem = "连不上服务，连上后接着同步。"
+                    waitForService(whole)
                 default: problem = MobileSession.message(error)
                 }
                 await connection.session?.check(error, from: connection)
@@ -213,10 +240,43 @@ import SparkCore
         } while again && isOn && !stopped
     }
 
+    private func waitForService(_ whole: Bool) {
+        guard !stopped else { return }
+        timer?.cancel()
+        timer = Task { [weak self, pauses] in
+            guard (try? await Task.sleep(for: .seconds(pauses.retry))) != nil else { return }
+            Task { await self?.run(whole: whole) }
+        }
+    }
+
+    private func show() {
+        var seen = Set<String>()
+        let all = (unread + unsent + unjoined).filter { seen.insert($0.id).inserted }
+        if held != all { held = all }
+    }
+
+    /// After a restore the same number may stand for another text, and notes that are missing were not taken away.
+    private func noticeRestore() async throws {
+        guard let connection, connection.info.continuity?.personal == true, !contents.pairs.isEmpty else { return }
+        let live = contents.pairs.values.filter { !$0.archived && !$0.gone }.map(\.remote)
+        guard let one = try await connection.client.versions(live).keys.min() else { return }
+        let now: String
+        do { now = try await connection.client.personal(kind: .doc, id: one).restored ?? "" } catch ReadingProblem.refused(404, _) { return }
+        try check()
+        if let known = contents.restored, known != now {
+            isSetBack = true
+            for id in contents.pairs.keys { note(id) { ($0.state, $0.listed) = (nil, nil) } }
+        } else {
+            contents.restored = now
+        }
+        restoring = now
+    }
+
     // MARK: From the service
 
     private func fetch() async throws {
         guard let connection else { return }
+        unread = []
         let client = connection.client, member = connection.info.member, asked = Date()
         var found = [ShelfItem](), after = ""
         while found.count < Self.limit {
@@ -237,7 +297,7 @@ import SparkCore
         var wanted = [String]()
         for (id, pair) in contents.pairs {
             guard let rev = versions[pair.remote] else { continue }
-            if rev != pair.rev || pair.archived && !pair.gone { wanted.append(contents.pairs[id]!.remote) }
+            if isSetBack || rev != pair.rev || pair.archived && !pair.gone { wanted.append(contents.pairs[id]!.remote) }
         }
         // The latest come first, because the first round may take a while.
         var seen = Set(wanted)
@@ -248,13 +308,29 @@ import SparkCore
             do { changed = try await take(remote) || changed } catch ReadingProblem.refused(let status, _) where [400, 403, 404, 409].contains(status) {
                 // Gone or changed since the list was made. The next round knows more.
                 _ = try await client.status()
+            } catch let error where Self.isAboutOne(error) {
+                // One article that is damaged must not stop the others, unless the service answers nothing properly.
+                _ = try await client.status()
+                hold(remote, "这一篇的内容不完整，没有取到这台设备。")
             }
             try check()
             try save()
             if place % 50 == 49, changed { await connection.session?.local?.refreshLists() }
         }
         progress = nil
+        if isSetBack { (contents.restored, isSetBack) = (restoring, false) }
         if changed { await connection.session?.local?.refreshLists() }
+    }
+
+    private static func isAboutOne(_ error: Error) -> Bool {
+        switch error {
+        case ReadingProblem.unreadable, ReadingProblem.refused(500, "attachment_corrupt"), LocalLibrary.Problem.missing: true
+        default: false
+        }
+    }
+
+    private func hold(_ remote: String, _ reason: String) {
+        unread.append(Held(id: remote, title: rows[remote]?.title ?? contents.pairs.values.first { $0.remote == remote }?.title ?? "", reason: .refused(reason), rev: 0))
     }
 
     /// Articles that the service no longer lists lie in its trash, or it was set back to an older copy.
@@ -269,16 +345,36 @@ import SparkCore
                 contents.pairs[id] = nil
                 continue
             }
-            if let entry = try await library.entry(id), !entry.archived {
-                // What was written here since does not go with it.
-                if entry.rev != pair.local, let whole = try await library.whole(id), whole.digest != pair.digest { _ = try await library.copy(id, titled: Self.copied(entry.title)) }
-                try await library.setArchived(id, true)
-                connection?.session?.local?.forget(.init(kind: .doc, id: id))
-                contents.pairs[id]?.local = entry.rev
-            }
-            note(id) { ($0.archived, $0.rev, $0.shared) = (true, there.rev, false) }
+            try await bury(id, there.rev)
         }
         await connection?.session?.local?.refreshLists()
+    }
+
+    /// Follows the service into the trash.
+    private func bury(_ id: String, _ rev: Int) async throws {
+        if let pair = contents.pairs[id], let entry = try await library.entry(id), !entry.archived {
+            try await library.bury(id, since: pair.digest, copy: Self.copied(entry.title))
+            connection?.session?.local?.forget(.init(kind: .doc, id: id))
+            note(id) { ($0.local, $0.title) = (entry.rev, entry.title) }
+            again = true
+        }
+        note(id) { ($0.archived, $0.rev, $0.shared) = (true, rev, false) }
+    }
+
+    /// What the service sent, read away from the screen.
+    private struct Unpacked: Sendable {
+        let body, digest, fileDigest: String
+        let link: String?
+        let files: [LocalLibrary.File]
+    }
+
+    private nonisolated static func unpack(_ content: DocumentContent, _ body: String) async throws -> Unpacked {
+        let files = try (content.attachments ?? []).map { file in
+            guard let data = Data(base64Encoded: file.data), SparkTransport.fingerprint(data) == file.sha256 else { throw ReadingProblem.unreadable }
+            return LocalLibrary.File(name: file.name, data: data)
+        }
+        return Unpacked(body: body, digest: LocalLibrary.digest(content.title, body), fileDigest: LocalLibrary.digest(of: (content.attachments ?? []).map { ($0.name, $0.sha256) }),
+                        link: LocalLibrary.link(in: body), files: files)
     }
 
     private static func copied(_ title: String) -> String { String(title.prefix(280)) + "（手机上的改动）" }
@@ -297,62 +393,62 @@ import SparkCore
             } catch ReadingProblem.refused(404, _) {}
             try check()
         }
-        var files = [LocalLibrary.File]()
-        for file in content.attachments ?? [] {
-            guard let data = Data(base64Encoded: file.data), SparkTransport.fingerprint(data) == file.sha256 else { throw ReadingProblem.unreadable }
-            files.append(.init(name: file.name, data: data))
-        }
-        let row = rows[remote], digest = LocalLibrary.digest(content.title, body), link = LocalLibrary.link(in: body)
+        let there = try await Self.unpack(content, body), row = rows[remote]
+        try check()
         let known = contents.pairs.first { $0.value.remote == remote }
         let new = LocalLibrary.Brought(title: content.title, body: body, category: row?.category ?? "", source: row?.source ?? "", updated: row?.updated,
-                                       link: link, files: files, origin: connection.identity.file)
+                                       link: there.link, files: there.files, origin: connection.identity.file)
         func agree(_ id: String, _ local: Int) {
-            var pair = known?.key == id ? known!.value : Pair(remote: remote, rev: content.rev, local: local, digest: digest)
-            (pair.rev, pair.local, pair.digest, pair.shared, pair.archived, pair.gone) = (content.rev, local, digest, content.shared == true, false, false)
+            var pair = contents.pairs[id] ?? Pair(remote: remote, rev: content.rev, local: local, digest: there.digest)
+            (pair.rev, pair.local, pair.shared, pair.archived, pair.gone) = (content.rev, local, content.shared == true, false, false)
+            (pair.digest, pair.title, pair.files) = (there.digest, content.title, there.fileDigest)
             contents.pairs[id] = pair
         }
-        func bring(_ id: String, over rev: Int?) async throws -> Bool {
+        func bring(_ id: String, over rev: Int?, copy title: String? = nil) async throws -> Bool {
+            let isMissing = rev == nil
+            if isMissing, try await library.isBroken(id) {
+                hold(remote, "这台设备上的这一篇读不出来，两边都没有动。")
+                return false
+            }
             // Changed here a moment ago. The next round compares again.
-            guard let rev = try await library.bring(new, as: id, over: rev) else { again = true; return false }
+            guard let rev = try await library.bring(new, as: id, over: rev, copy: title) else { again = true; return false }
+            // The notes here went away together with the article. Nobody took them off the text.
+            if isMissing { note(id) { ($0.state, $0.listed) = (nil, nil) } }
             agree(id, rev)
             await show(id, content.title, rev)
             return true
         }
 
+        let free = LocalLibrary.isName(remote) ? remote : UUID().uuidString.lowercased()
         var id = known?.key
         if id == nil, try await library.entry(remote) != nil { id = remote }
-        if id == nil, let link { id = try await library.linked(link, except: Set(contents.pairs.keys)) }
+        if id == nil, let link = there.link { id = try await library.linked(link, except: Set(contents.pairs.keys)) }
         guard let id, let entry = try await library.entry(id), let own = try await library.whole(id) else {
             // Deleted here for good, and the same as before.
-            if let known, known.value.gone || known.value.archived, known.value.digest == digest, known.value.rev >= content.rev { return false }
-            let free = LocalLibrary.isName(remote) ? remote : UUID().uuidString.lowercased()
+            if let known, known.value.gone || known.value.archived, known.value.digest == there.digest, known.value.rev >= content.rev { return false }
             return try await bring(id ?? free, over: nil)
         }
-        if own.digest == digest {
+        let isSame = own.digest == there.digest && own.fileDigest == there.fileDigest
+        // Only its number moved on, such as by sharing it. What changed here goes there afterwards.
+        let isOnlyHere = !isSetBack && known.map { $0.value.digest == there.digest && $0.value.files == there.fileDigest } == true
+        if isSame || isOnlyHere {
             // Taken out of the trash on the service. An article that was put into the trash here still has to go there.
             let isRestored = known?.value.archived == true && entry.archived
             if isRestored { try await library.setArchived(id, false) }
-            agree(id, entry.rev)
+            agree(id, isSame ? entry.rev : known?.value.local ?? entry.rev)
             return isRestored
         }
         if let known {
-            if entry.rev == known.value.local {
-                // A lower number means that the service was set back, so this phone has the later text.
-                guard content.rev >= known.value.rev else {
-                    agree(id, -1)
-                    return false
-                }
-                return try await bring(id, over: entry.rev)
-            }
+            if !isSetBack, entry.rev == known.value.local, entry.title == known.value.title || own.digest == known.value.digest { return try await bring(id, over: entry.rev) }
         } else if entry.feed != nil, entry.writer == nil, entry.request.isEmpty {
             return try await bring(id, over: entry.rev)
         } else if id != remote {
             // The same page was collected on both sides, and somebody worked on it.
-            return try await bring(remote, over: nil)
+            return try await bring(free, over: nil)
         }
         // Both changed. The text of the service takes the place that both know, and the one of this phone stands beside it.
-        if !entry.archived { _ = try await library.copy(id, titled: Self.copied(entry.title)) }
-        return try await bring(id, over: entry.rev)
+        let isKept = own.digest != there.digest && (isSetBack || own.digest != known?.value.digest)
+        return try await bring(id, over: entry.rev, copy: isKept ? Self.copied(entry.title) : nil)
     }
 
     private func show(_ id: String, _ title: String, _ rev: Int) async {
@@ -375,46 +471,82 @@ import SparkCore
         guard let connection else { return }
         let states = connection.session?.local?.store.states ?? [:], entries = try await library.all()
         var waiting = [Held]()
+        defer { unsent = waiting }
         // A refused text is not sent again before it changes.
-        let refused = held.filter { if case .refused = $0.reason { true } else { false } }
+        let refused = unsent.filter { if case .refused = $0.reason { true } else { false } }
         for entry in entries where contents.pairs[entry.id] != nil || isWanted(entry, states[entry.id]) {
-            if let old = refused.first(where: { $0.id == entry.id && $0.rev == entry.rev }) { waiting.append(old); continue }
+            func wait(_ reason: String) { waiting.append(Held(id: entry.id, title: entry.title, reason: .refused(reason), rev: entry.rev)) }
+            if let old = refused.first(where: { $0.id == entry.id && $0.rev == entry.rev }), !entry.archived { waiting.append(old); continue }
             do {
                 if let pair = contents.pairs[entry.id] {
                     if try await !update(entry, pair) { waiting.append(Held(id: entry.id, title: entry.title, reason: .shared, rev: entry.rev)) }
-                } else {
-                    try await create(entry)
+                } else if !isFull, let reason = try await create(entry) {
+                    wait(reason)
                 }
+            } catch ReadingProblem.refused(413, "storage_limit") {
+                isFull = true
+            } catch LocalLibrary.Problem.missing {
+                wait("这一篇在这台设备上的文件不完整，没有同步。")
+            } catch let error where Self.isAboutOne(error) {
+                _ = try await connection.client.status()
+                wait("服务上的这一篇内容不完整，没有同步。")
             } catch ReadingProblem.refused(let status, _) where [400, 403, 404, 413].contains(status) {
                 // One article that is refused must not stop the others, unless this device may do nothing at all.
                 _ = try await connection.client.status()
-                waiting.append(Held(id: entry.id, title: entry.title, reason: .refused(status == 413 ? "正文或附件太大，服务没有收下。" : "服务没有收下这一篇。"), rev: entry.rev))
+                wait(status == 413 ? "正文或附件太大，服务没有收下。" : "服务没有收下这一篇。")
             }
             try check()
         }
         let present = Set(entries.map(\.id))
-        for (id, pair) in contents.pairs where !present.contains(id) && !pair.gone {
-            if !pair.archived { try await archive(id, pair) }
-            contents.pairs[id]?.gone = true
+        for id in contents.pairs.keys.sorted() where !present.contains(id) {
+            guard let pair = contents.pairs[id], !pair.gone, try await library.entry(id) == nil else { continue }
+            guard let title = try await library.deleted(id) else {
+                // Nobody deleted it. One that cannot be read stays as it is, and one that is lost comes from the service again.
+                if try await !library.isBroken(id) { contents.pairs[id] = nil }
+                continue
+            }
+            if !pair.archived {
+                guard mayEnd(id, pair) else { waiting.append(Held(id: id, title: title, reason: .shared, rev: 0)); continue }
+                try await archive(id, pair)
+            }
+            // Its notes went away with it, which says nothing about those on the service.
+            note(id) { if $0.archived { ($0.gone, $0.state, $0.listed) = (true, nil, nil) } }
             try save()
             try check()
         }
-        if held != waiting { held = waiting }
     }
 
-    private func create(_ entry: LocalLibrary.Entry) async throws {
-        guard let connection, let whole = try await library.whole(entry.id) else { return }
+    /// The reason when the service does not take it.
+    private func create(_ entry: LocalLibrary.Entry) async throws -> String? {
+        guard let connection, let whole = try await library.whole(entry.id) else { return nil }
+        try check()
         do {
             try await connection.writer.create(id: entry.id, request: UUID().uuidString, title: whole.title, body: whole.body, label: (entry.category, Self.label(entry.source)),
                                                attachments: whole.files.map { .init(name: $0.name, data: $0.data) })
-            contents.pairs[entry.id] = Pair(remote: entry.id, rev: 1, local: entry.rev, digest: whole.digest)
+            contents.pairs[entry.id] = Pair(remote: entry.id, rev: 1, local: entry.rev, digest: whole.digest, title: whole.title, files: whole.fileDigest)
         } catch ReadingProblem.refused(409, _) {
             // It is there already, such as after a lost reply or on a phone that was set up again.
             try await take(entry.id)
+            if contents.pairs[entry.id] == nil { return try await find(entry, whole) }
         } catch ReadingProblem.lost {
             do { try await take(entry.id) } catch ReadingProblem.refused(404, _) { throw ReadingProblem.lost }
         }
         try save()
+        return nil
+    }
+
+    /// The service has this article, but not among those that come to this phone.
+    private func find(_ entry: LocalLibrary.Entry, _ whole: LocalLibrary.Whole) async throws -> String? {
+        guard let connection, !contents.reports.contains(entry.id) else { return "服务上的这一篇是报告，没有覆盖。" }
+        let content = try await connection.client.content(entry.id)
+        try check()
+        guard content.archived, content.owner == connection.info.member else { return "服务上已有同一编号的资料，没有覆盖。" }
+        // It lies in the trash there. Nothing here says that it was ever the same, so a text of its own stays outside.
+        let digest = LocalLibrary.digest(content.title, content.body ?? "")
+        contents.pairs[entry.id] = Pair(remote: entry.id, rev: content.rev, local: entry.rev, digest: digest, title: content.title, files: whole.fileDigest)
+        try await bury(entry.id, content.rev)
+        try save()
+        return nil
     }
 
     /// The service takes no control characters in a name.
@@ -425,38 +557,38 @@ import SparkCore
     /// False when the article is shared and the person has to decide.
     private func update(_ entry: LocalLibrary.Entry, _ pair: Pair) async throws -> Bool {
         guard let connection else { return true }
-        let isChanged = entry.rev != pair.local
-        guard isChanged || entry.archived != pair.archived else { return true }
-        guard let whole = try await library.whole(entry.id) else { return true }
+        let id = entry.id
+        guard entry.rev != pair.local || entry.title != pair.title || entry.archived != pair.archived else { return true }
+        guard let whole = try await library.whole(id) else { return true }
         let isNew = whole.digest != pair.digest
-        if !isNew { contents.pairs[entry.id]?.local = entry.rev }
-        guard isNew || entry.archived != pair.archived else { return true }
-        guard !pair.shared || allowed.contains(entry.id) else { return false }
-        var pair = pair
+        if !isNew { note(id) { ($0.local, $0.title) = (entry.rev, entry.title) } }
+        guard isNew && !entry.archived || entry.archived != pair.archived else { return true }
+        guard mayEnd(id, pair) else { return false }
+        try check()
+        if entry.archived {
+            try await archive(id, pair)
+            return true
+        }
         do {
-            if entry.archived {
-                if !pair.archived { try await archive(entry.id, pair) }
-                return true
-            }
+            var rev = pair.rev
             if pair.archived {
-                try await connection.writer.setArchived(false, id: pair.remote, rev: pair.rev)
-                (pair.archived, pair.rev) = (false, pair.rev + 1)
-                contents.pairs[entry.id] = pair
+                try await connection.writer.setArchived(false, id: pair.remote, rev: rev)
+                rev += 1
+                note(id) { ($0.archived, $0.rev, $0.shared) = (false, rev, false) }
             }
-            if isNew {
-                pair.rev = try await connection.writer.save(id: pair.remote, base: pair.rev, request: UUID().uuidString, title: whole.title, body: whole.body)
-                (pair.local, pair.digest) = (entry.rev, whole.digest)
+            if isNew, !isFull {
+                try check()
+                rev = try await connection.writer.save(id: pair.remote, base: rev, request: UUID().uuidString, title: whole.title, body: whole.body)
+                note(id) { ($0.rev, $0.local, $0.digest, $0.title, $0.shared) = (rev, entry.rev, whole.digest, whole.title, false) }
             }
-            pair.shared = false
-            contents.pairs[entry.id] = pair
-            allowed.remove(entry.id)
+            allowed[id] = nil
             let key = ShelfItem.Key(kind: .doc, id: pair.remote)
-            connection.rename(key, whole.title, pair.rev)
+            connection.rename(key, whole.title, rev)
             await connection.pages[key]?.open()
         } catch ReadingProblem.refused(409, _) {
-            try await compare(pair)
+            try await compare(id)
         } catch ReadingProblem.lost {
-            try await compare(pair)
+            try await compare(id)
         }
         try save()
         return true
@@ -464,32 +596,32 @@ import SparkCore
 
     private func archive(_ id: String, _ pair: Pair) async throws {
         guard let connection else { return }
+        try check()
         do {
             try await connection.writer.setArchived(true, id: pair.remote, rev: pair.rev)
             note(id) { ($0.archived, $0.rev, $0.shared) = (true, pair.rev + 1, false) }
-            allowed.remove(id)
+            allowed[id] = nil
             connection.forget(.init(kind: .doc, id: pair.remote))
         } catch ReadingProblem.refused(409, _) {
-            try await compare(pair)
+            try await compare(id)
         } catch ReadingProblem.refused(404, _) {
-            contents.pairs[id]?.archived = true
+            note(id) { $0.archived = true }
         }
         try save()
     }
 
-    /// The service has another number than this phone thought. Only sharing it changes the number as well.
-    private func compare(_ pair: Pair) async throws {
-        guard let connection, let id = contents.pairs.first(where: { $0.value.remote == pair.remote })?.key else { return }
+    /// The service has another number than this phone thought. Sharing it and moving it to the trash change the number as well.
+    private func compare(_ id: String) async throws {
+        guard let connection, let pair = contents.pairs[id] else { return }
         let content = try await connection.client.content(pair.remote)
         try check()
         if content.archived {
-            contents.pairs[id]?.rev = content.rev
-            contents.pairs[id]?.archived = true
+            // It went into the trash there. When this phone was taking it out, only the number was old.
+            if pair.archived { note(id) { $0.rev = content.rev } } else { try await bury(id, content.rev) }
         } else if LocalLibrary.digest(content.title, content.body ?? "") == pair.digest {
             note(id) { ($0.rev, $0.shared, $0.archived) = (content.rev, content.shared == true, false) }
         } else {
             try await take(pair.remote)
-            return
         }
         again = true
     }
@@ -499,9 +631,10 @@ import SparkCore
     private func joinStates() async throws {
         guard let connection, connection.sync.isOn, let local = connection.session?.local, local.store.problem == nil else { return }
         let entries = Dictionary(uniqueKeysWithValues: try await library.all().map { ($0.id, $0) }), here = local.store, there = connection.store
-        for (id, pair) in contents.pairs where !pair.archived && !pair.gone {
+        unjoined = []
+        for id in contents.pairs.keys.sorted() {
             // Highlights only fit the same text.
-            guard let entry = entries[id], !entry.archived, entry.rev == pair.local else { continue }
+            guard let pair = contents.pairs[id], !pair.archived, !pair.gone, let entry = entries[id], !entry.archived, entry.rev == pair.local else { continue }
             let own = ShelfItem.Key(kind: .doc, id: id), far = ShelfItem.Key(kind: .doc, id: pair.remote), row = rows[pair.remote]
             let base = pair.state ?? Personal(), listed = row.map { Listed(read: $0.read == true, starred: $0.starred == true, later: $0.later == true, notes: $0.notes ?? 0) }
             let mine = here.record(own).personal(nil), record = there.record(far)
@@ -511,12 +644,15 @@ import SparkCore
             guard !connection.sync.cutOff else { throw ReadingProblem.unreachable }
             // Only a reading of this article tells what the service has.
             guard there.record(far).version != nil else { continue }
-            guard let state = Self.join(here, own, there, far, row, pair.state) else {
-                held.append(Held(id: id, title: entry.title, reason: .notes, rev: entry.rev))
+            guard let now = contents.pairs[id], now.local == entry.rev, !now.archived else { continue }
+            guard let state = Self.join(here, own, there, far, row, now.state) else {
+                unjoined.append(Held(id: id, title: entry.title, reason: .notes, rev: entry.rev))
                 continue
             }
-            contents.pairs[id]?.state = state
-            if let listed { contents.pairs[id]?.listed = listed }
+            note(id) { pair in
+                pair.state = state
+                if let listed { pair.listed = listed }
+            }
             await connection.sync.settle(far)
             try check()
             try save()
