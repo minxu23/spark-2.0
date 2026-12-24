@@ -109,6 +109,9 @@ def complete(choice, prompt, limit, post=None, sleep=time.sleep, wait=WAIT, once
                 room = "max_completion_tokens"
                 continue
             reason = _REASONS.get(status, "model_down")
+            if once and status not in (429, 503, 529):
+                # A gateway that gave up may stand before a model that is still writing.
+                raise Failure("model_slow" if status in (408, 504, 524) else reason)
             if status != 429 and status < 500:
                 raise Failure(reason)
             after = answered.get("Retry-After", "")

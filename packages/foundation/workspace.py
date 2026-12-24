@@ -105,7 +105,7 @@ class Workspace:
         self.enabled = enabled
         # The worker of a Linux server asks the model of each member. The Mac's worker uses a local one for everybody.
         self.own_models, self.listening, self.worker, self.progress, self.served = False, True, None, {}, {}
-        self.answers = {}
+        self.answers, self.answering = {}, {}
         # When YouTube last refused this server.
         self.turned_away = 0
         require(mode in ("local","team", "cloud") and quota > 0)
@@ -468,6 +468,7 @@ class Workspace:
                         investment=investment.capabilities(can_manage_sources, self.mode),
                         documentImport=available and not paired and role in ("owner", "member"),
                         reading=available, taskExecution=available, episodeTerms=tasks.episode_terms(self, c, me), reviewAnswers=available and review_answers.available(self, role, paired),
+                        reviewChoice=review_answers.shown(self, c, me, role, paired) if available else "",
                         memberModels=available and self.own_models and role != "guest" and not paired, subscriptionSources=can_manage_sources,
                         subscriptionAutomation=can_manage_sources, jobBatch=available and role != "guest", jobPause=available and self.enabled and role != "guest", service=self.mode, member=me, role=role, paired=paired,
                         workspace=c.execute("SELECT id FROM identity").fetchone()[0],

@@ -12,6 +12,7 @@ globalThis.createAnswers = host => {
     too_large: "选材或之前的问答太长，请移除一些段落。", answer_running: "还有一个问题正在回答，请等它结束。",
     revision_conflict: "选材的原文已经变化，请核对后再问。", not_found: "选材的原文已不可用，请核对后再问。"
   };
+  const patient = 10 * 60 * 1000; // The service remembers a question for longer than this.
   const paid = "已经发出的请求可能产生费用。";
 
   let question = "", kind = "answer";
@@ -22,7 +23,10 @@ globalThis.createAnswers = host => {
   const abandoned = new Set(); // Questions given up without a connection. The service may still be working on them.
 
   const available = () => host.capabilities()?.reviewAnswers === true;
-  const model = () => { const terms = host.capabilities()?.episodeTerms; return terms?.paidModel === true ? terms.model : ""; };
+  const model = () => { const terms = host.capabilities()?.episodeTerms; return terms?.paidModel === true && choice() ? terms.model : ""; };
+  // Stands for the provider, its address and the model together.
+  const choice = () => host.capabilities()?.reviewChoice || "";
+  const providers = { openrouter: "OpenRouter", anthropic: "Anthropic", compatible: "你填写的接口地址" };
   const saves = () => host.capabilities()?.reports?.save === true;
 
   // ---- The conversation
@@ -96,14 +100,15 @@ globalThis.createAnswers = host => {
   function ask() {
     const words = question.trim() || (kind === "report" ? "根据选材写一份复盘报告。" : "");
     const review = host.review(), sources = host.sources();
+    if (host.expiring()) return notify("接力来的会话几分钟后就会清除，来不及等回答。请先清空选材，再点「恢复」打开同一次复盘。", true);
     if (!words) return notify("请先写下问题。", true);
     if (host.size(words) > 400 * 1024) return notify("这次复盘的内容太多，再加一个回答就存不下了。请先存为报告，再新建一次复盘。", true);
     if ([...words].length > 4800) return notify("问题最多 4800 字。", true);
     if (review.messages.length > 198) return notify("这次复盘的问答已达上限，请新建一次。", true);
-    const body = { id: crypto.randomUUID(), kind, question: words, history: history(review.messages), sources, model: model() };
-    proposed = { body, review };
+    const body = { id: crypto.randomUUID(), kind, question: words, history: history(review.messages), sources, choice: choice() };
+    proposed = { body, review, model: model() };
     const size = [words, ...body.history.map(turn => turn.text), ...sources.map(source => source.quote)].reduce((sum, text) => sum + [...text].length, 0);
-    modal("发送给模型", `<p>以下内容会发给 <strong>${esc(body.model)}</strong>，费用由服务商向你收取。</p>
+    modal("发送给模型", `<p>以下内容会发给 ${esc(providers[host.capabilities().episodeTerms.provider] ?? "")} 的 <strong>${esc(model())}</strong>，费用由服务商向你收取。</p>
       <dl class="answer-check"><dt>${kinds[kind]}</dt><dd>${esc(words)}</dd>
         <dt>选材 ${sources.length} 段</dt><dd><ul>${host.picks().map(pick => `<li>${esc(pick.title || "原段")} · ${esc([...pick.text].slice(0, 40).join(""))}${[...pick.text].length > 40 ? "…" : ""}</li>`).join("")}</ul></dd>
         ${body.history.length ? `<dt>之前的问答</dt><dd>最近 ${body.history.length} 条</dd>` : ""}
@@ -116,11 +121,12 @@ globalThis.createAnswers = host => {
     proposed = null;
     $("dialog").close();
     if (!chosen || asking) return;
-    if (chosen.review !== host.review() || JSON.stringify(chosen.body.sources) !== JSON.stringify(host.sources()) || chosen.body.model !== model()) {
+    if (chosen.review !== host.review() || JSON.stringify(chosen.body.sources) !== JSON.stringify(host.sources()) || chosen.body.choice !== choice()) {
       return notify("选材或模型刚刚变化，请核对后再发送。", true);
     }
     asking = { ...chosen, sent: false, stopping: false, trouble: 0, patience: 0, since: Date.now() };
     host.rerender();
+    document.querySelector('[data-action="answer-stop"]')?.focus();
     step(asking);
   }
 
@@ -136,7 +142,11 @@ globalThis.createAnswers = host => {
       }
       if (!current()) return;
       let reply = turn.sent ? null : await post("review_ask", turn.body);
-      if (!current()) return;
+      if (!current()) {
+        // It was given up while it was on its way, so the first word to stop may have come too early.
+        if (reply?.state === "running") host.tell("review_stop", { id });
+        return;
+      }
       turn.sent = true;
       if (turn.stopping && (!reply || reply.state === "running")) reply = await post("review_stop", { id });
       else reply ??= await post("review_answer", { id });
@@ -157,9 +167,17 @@ globalThis.createAnswers = host => {
       }
       if (!host.offline(error)) {
         if (turn.sent && error.status === 404) return fail(turn, "服务器重新启动过，这次回答没有保留。" + paid);
+        if (error.message === "answer_running" && error.running) {
+          abandoned.add(error.running);
+          return fail(turn, "上一个问题还在回答，这个问题没有发出。再次发送会先停止上一个，它可能已产生费用。");
+        }
         fail(turn, problems[error.message] ?? host.errorText(error));
         if (["revision_conflict", "not_found"].includes(error.message)) host.verify();
         return;
+      }
+      if (!turn.sent && Date.now() - turn.since > patient) {
+        abandoned.add(turn.body.id);
+        return fail(turn, "一直连不上，已不再重试。" + paid);
       }
       wait = Math.min(15000, 2000 * 2 ** turn.trouble);
       if (!turn.trouble++) host.rerender();
@@ -174,7 +192,7 @@ globalThis.createAnswers = host => {
       return fail(turn, "回答格式不对，没有采用。" + paid);
     }
     asking = null;
-    const signed = `${text}\n\n*由 ${turn.body.model} 根据选材生成，可能有误。*`;
+    const signed = `${text}\n\n*由 ${turn.model} 根据选材生成，可能有误。*`;
     if (question.trim() === turn.body.question) question = "";
     host.answered([{ id: crypto.randomUUID(), role: "user", text: turn.body.question, sourceIndices: [] },
       { id: crypto.randomUUID(), role: "assistant", text: [...signed].length <= 32000 ? signed : text, sourceIndices }]);
@@ -200,18 +218,21 @@ globalThis.createAnswers = host => {
   }
 
   // The review is gone, so is its question. The service is told, if it can be reached.
-  function drop(tell = true) {
+  function drop() {
     proposed = null;
     if (!asking) return;
     clearTimeout(asking.timer);
-    if (tell) post("review_stop", { id: asking.body.id }).catch(() => {});
+    abandoned.add(asking.body.id);
+    host.tell("review_stop", { id: asking.body.id });
     asking = null;
   }
 
   // ---- Reports
 
   const place = pick => `${pick.section === "summary" ? "摘要" : "正文"}第 ${pick.index + 1} 段`;
-  const quoted = text => text.split(/\r\n?|\n/).map(line => "> " + line).join("\n");
+  const quoted = text => text.split(/\r\n?|\n/)
+    // A line such as [1]: … would redefine the numbers of the report.
+    .map(line => "> " + line.replace(/^(\s*)\[(?=[^\]]*\]:)/, "$1\\[")).join("\n");
   const evidence = () => host.picks().map((pick, index) => `[${index + 1}] ${pick.title || "原段"} · ${place(pick)}\n\n${quoted(pick.text)}`).join("\n\n");
 
   let writing = null;
@@ -248,7 +269,14 @@ globalThis.createAnswers = host => {
       const reply = await post("report_save", entry.pending);
       if (reply.id !== entry.id || !Number.isInteger(reply.rev) || reply.rev < 1) throw host.fail(502, "回执格式不匹配");
       entry.rev = reply.rev;
+      const saved = entry.pending;
       entry.pending = null;
+      if (saved.title !== title) {
+        // The first try had arrived after all, with the title of that time.
+        entry.pending = { ...saved, base: entry.rev, title, request: crypto.randomUUID() };
+        entry.rev = (await post("report_save", entry.pending)).rev;
+        entry.pending = null;
+      }
     } catch (error) {
       if ([400, 404, 409, 413].includes(error.status)) entry.pending = null;
       if (["revision_conflict", "not_found"].includes(error.message)) {
@@ -356,7 +384,10 @@ globalThis.createAnswers = host => {
     const rows = [...$("dialog").querySelectorAll("[data-found]")].filter(box => box.checked).map(box => search?.found[Number(box.dataset.found)]).filter(Boolean);
     if (!rows.length) return notify("请先勾选段落。", true);
     const added = host.pick(rows.map(({ quote, index, data }) => ({ kind: data.kind, id: data.id, rev: data.rev, section: "body", index, text: quote, title: data.title })));
-    if (added) $("dialog").close();
+    if (added) {
+      $("dialog").close();
+      ($("review-question") ?? $("workspace-title")).focus();
+    }
     if (added) notify(added < rows.length ? `选材最多 ${host.most()} 段，加入了 ${added} 段。` : `已加入 ${added} 段。`);
   }
 
@@ -404,6 +435,7 @@ globalThis.createAnswers = host => {
     excerpt: () => saves() ? reportButton(host.reportKey(""), "excerpt-report") : "",
     asking: () => Boolean(asking), written: () => Boolean(question.trim()),
     isReport: reader => reader.kind === "doc" && reader.data?.labels?.category === "报告" && Boolean(host.capabilities()?.reports),
-    reset() { drop(false); question = ""; kind = "answer"; reports.clear(); abandoned.clear(); writing = search = null; }
+    gone(ids) { for (const [key, { id }] of reports) if (ids.has(id)) reports.delete(key); },
+    reset() { clearTimeout(asking?.timer); asking = proposed = null; question = ""; kind = "answer"; reports.clear(); abandoned.clear(); writing = search = null; }
   };
 };

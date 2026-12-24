@@ -6,12 +6,13 @@ import threading
 import time
 
 from . import reading, review_sessions
-from .member_models import chosen
+from .member_models import chosen, name
 from .workspace import Problem, fingerprint, require, string
 
 OPERATIONS = ("review_ask", "review_answer", "review_stop")
 KINDS = ("answer", "research", "report")
 MATERIAL = 60_000   # characters of quoted text in one request
+TEXT = 8_000_000    # characters of the articles that it may read to check the quotes
 HISTORY = 24_000
 KEPT = 3600
 PER_MEMBER = 5
@@ -24,25 +25,23 @@ def available(space, role, paired):
     return bool(space.own_models and space.mode in ("team", "cloud") and role != "guest" and not paired)
 
 
-def _own(db, member, sources, now):
-    """Titles of the sources. What others shared may be read here, but not sent to a company of the reader's choice."""
-    titles = {}
-    for source in sources:
-        key = source["kind"], source["id"]
-        if key in titles:
-            continue
-        item = reading.material(db, dict(me=member, guest=False, now=now), dict(kind=key[0], id=key[1]), now=now)
-        require(item["owner"] == member, 403, "not_owner")
+def _own(db, member, items):
+    """What others shared may be read here, but not sent to a company of the reader's choice."""
+    for (kind, key), (owner, _) in items.items():
+        require(owner == member, 403, "not_owner")
         # A report can hold the words of articles that belong to others.
-        require(key[0] != "doc" or not db.execute("SELECT 1 FROM report_access WHERE report=?", (key[1],)).fetchone(), 403, "not_owner")
-        titles[key] = item["title"]
-    return titles
+        require(kind != "doc" or not db.execute("SELECT 1 FROM report_access WHERE report=?", (key,)).fetchone(), 403, "not_owner")
+
+
+def choice_digest(choice):
+    """Names the service, its address and the model that a member agreed to, without showing the address."""
+    return fingerprint(name(choice)) if choice else ""
 
 
 def _check(data):
-    require(set(data) == {"id", "kind", "question", "history", "sources", "model"})
+    require(set(data) == {"id", "kind", "question", "history", "sources", "choice"})
     string(data, "id")
-    string(data, "model", 200)
+    string(data, "choice")
     require(data["kind"] in KINDS)
     string(data, "question", 4800)
     history = data["history"]
@@ -51,6 +50,10 @@ def _check(data):
         require(type(turn) is dict and set(turn) == {"role", "text"} and turn["role"] in ("user", "assistant"))
         string(turn, "text", 32000)
     require(sum(len(turn["text"]) for turn in history) <= HISTORY, 413, "too_large")
+
+
+def shown(space, db, member, role, paired):
+    return choice_digest(chosen(space, db, member)) if available(space, role, paired) else ""
 
 
 def _state(entry):
@@ -76,7 +79,7 @@ def _identify(space, token):
         return info["member"]
 
 
-def _work(space, entry, task):
+def _work(space, me, entry, task):
     try:
         found = space.worker.run(task, entry["stop"].is_set)
         reason = found.get("error")
@@ -91,16 +94,16 @@ def _work(space, entry, task):
         # Interrupted, out of time, or an answer that is none. Neither the question nor the key belongs into a log.
         late = isinstance(problem, Problem) and str(problem) == "interrupted"
         result = dict(state="failed", reason="stopped" if entry["stop"].is_set() else "model_slow" if late else "model_down")
-    finally:
-        TURNS.release()
     with _LOCK:
         entry.update(result, ended=time.time())
+        del space.answering[me]
+    TURNS.release()
 
 
 def _ask(space, token, data):
     _check(data)
     digest = fingerprint(json.dumps(data, sort_keys=True))
-    entry = dict(id=data["id"], kind=data["kind"], model=data["model"], digest=digest, state="running", ended=0,
+    entry = dict(id=data["id"], kind=data["kind"], model="", digest=digest, state="running", ended=0,
                  stop=threading.Event())
     held = None
     try:
@@ -118,29 +121,36 @@ def _ask(space, token, data):
                     require(known["digest"] == digest, 409, "request_changed")
                     return _state(known)
             choice = chosen(space, c, me)
-            require(choice and choice["model"] == data["model"], 409, "terms_changed")
+            require(choice and choice_digest(choice) == data["choice"], 409, "terms_changed")
             c.create_function("doc_hash", 1, fingerprint)
             c.create_function("has_text", 1, reading.has_text)
-            sources = review_sessions.check_sources(c, me, data["sources"], now, saving=True)
-            require(sum(len(source["quote"]) for source in sources) <= MATERIAL, 413, "too_large")
-            titles = _own(c, me, sources, now)
+            items, quotes = {}, data["sources"]
+            require(type(quotes) is list and all(type(source) is dict and type(source.get("quote")) is str for source in quotes))
+            require(sum(len(source["quote"]) for source in quotes) <= MATERIAL, 413, "too_large")
+            sources = review_sessions.check_sources(c, me, quotes, now, saving=True, spent=[], limit=TEXT, items=items)
+            _own(c, me, items)
+            entry["model"] = choice["model"]
             task = dict(version=1, stage="answer", model=choice, kind=data["kind"], question=data["question"], history=data["history"],
-                        materials=[dict(title=titles[source["kind"], source["id"]], text=source["quote"]) for source in sources])
+                        materials=[dict(title=items[source["kind"], source["id"]][1], text=source["quote"]) for source in sources])
             # Within the transaction, so that whoever removes the member or the model finds this entry.
             with _LOCK:
                 mine = [key for key in space.answers if key[0] == me]
-                require(not any(space.answers[key]["state"] == "running" for key in mine), 409, "answer_running")
+                # A question that was forgotten still has its process for a moment.
+                busy = space.answering.get(me)
+                if busy:
+                    raise Problem(409, "answer_running", id=busy["id"])
                 require(TURNS.acquire(blocking=False), 503, "busy")
                 held = me, data["id"]
                 for key in mine[:max(0, len(mine) + 1 - PER_MEMBER)]:
                     del space.answers[key]
-                entry["thread"] = threading.Thread(target=_work, args=(space, entry, task), daemon=True)
-                space.answers[held] = entry
+                entry["thread"] = threading.Thread(target=_work, args=(space, me, entry, task), daemon=True)
+                space.answers[held] = space.answering[me] = entry
         entry["thread"].start()
     except BaseException:
         if held:
             with _LOCK:
                 space.answers.pop(held, None)
+                space.answering.pop(held[0], None)
             TURNS.release()
         raise
     with _LOCK:
@@ -174,7 +184,7 @@ def forget(space, member):
 def close(space):
     """The service ends. The worker has been told to stop, so the processes end too."""
     with _LOCK:
-        entries = list(space.answers.values())
+        entries = list(space.answering.values())
     for entry in entries:
         if entry["thread"].ident:
             entry["thread"].join()
