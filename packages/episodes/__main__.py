@@ -51,8 +51,8 @@ def collect(task):
     if task.get("podcast"):
         return published(task["podcast"], task["allowAudio"])
     progress("正在取字幕")
-    raw, form, lines, starts, duration = captions.fetch(task["video"])
-    return manuscript(raw, form, lines, starts, duration, "youtube")
+    raw, form, lines, starts, duration, title = captions.fetch(task["video"])
+    return dict(manuscript(raw, form, lines, starts, duration, "youtube"), title=title)
 
 
 def published(podcast, listening):
@@ -95,12 +95,12 @@ def transcribe(task):
             # Feeds get lengths wrong at times, so theirs counts only when nothing else tells a part from the whole.
             return listen(path, 0 if whole else task["podcast"]["duration"])
         try:
-            path, expected = captions.audio(task["video"], folder, speech.LONGEST)
+            path, expected, title = captions.audio(task["video"], folder, speech.LONGEST)
         except Failure as change:
             if change.reason != "captions_appeared":
                 raise
             return collect(task)
-        return listen(path, expected)
+        return dict(listen(path, expected), title=title)
 
 
 def listen(path, expected):

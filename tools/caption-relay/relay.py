@@ -83,9 +83,9 @@ def fetch(server, task):
     with tempfile.TemporaryDirectory(prefix="spark-relay-") as folder:
         try:
             if task["want"] == "captions":
-                data, form, _, _, duration = captions.fetch(video)
+                data, form, _, _, duration, title = captions.fetch(video)
             else:
-                path, duration = captions.audio(video, folder, LONGEST)
+                path, duration, title = captions.audio(video, folder, LONGEST)
         except Exception as problem:
             # A fault of this Mac must reach the server too. Otherwise the task would come back forever.
             known = isinstance(problem, captions.Failure)
@@ -93,15 +93,17 @@ def fetch(server, task):
             say("没有取到", video, reason if known else "{}: {}".format(type(problem).__name__, problem))
             server.patiently("relay_submit", id=lease, error=reason, refused=bool(known and problem.detail.get("refused")))
             return
+        # A server from before this field existed refuses it.
+        named = dict(title=title) if task.get("titles") else {}
         if task["want"] == "captions":
-            server.patiently("relay_submit", id=lease, captions=base64.b64encode(data).decode(), format=form, duration=duration)
+            server.patiently("relay_submit", id=lease, captions=base64.b64encode(data).decode(), format=form, duration=duration, **named)
         else:
             size, offset = path.stat().st_size, 0
             with path.open("rb") as file:
                 while offset < size:
                     part = file.read(PART)
                     server.patiently("relay_audio", id=lease, offset=offset, data=base64.b64encode(part).decode(),
-                                     last=offset + len(part) == size, duration=duration)
+                                     last=offset + len(part) == size, duration=duration, **named)
                     offset += len(part)
     say("已推送", video)
 

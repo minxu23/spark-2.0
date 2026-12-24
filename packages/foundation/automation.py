@@ -79,7 +79,7 @@ def enqueue(space, db, rule, now, before):
     for item in picked[:remaining]:
         job = space.job(db,"submit",owner,dict(history.request(item),request="auto-"+uid(),
                                                allowAudio=False,model=automatic_model(space,db,owner)),now)
-        db.execute("INSERT INTO job_titles(job,title) VALUES(?,?)",(job["id"],item["title"]))
+        db.execute("INSERT OR REPLACE INTO job_titles(job,title) VALUES(?,?)",(job["id"],item["title"]))
         label_feed(db,"job",job["id"],source)
     return ("quota" if len(picked)>remaining else "queued" if picked else "checked",
             min(remaining,len(picked)))
