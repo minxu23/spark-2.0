@@ -234,6 +234,21 @@ final class PublicationComposer {
                 reopen()
                 picked = []
                 return .refused("有图片无法公开，整条内容没有发布。已取消全部图片勾选，请重新选择。")
+            case (400, "nickname_taken"):
+                attempted = false
+                return .refused("这个昵称或样子相近的昵称已经有人用了，没有发布。请返回编辑，换一个昵称。")
+            case (400, "nickname_reserved"):
+                attempted = false
+                return .refused("这个昵称像是管理员或官方，没有发布。请返回编辑，换一个昵称。")
+            case (400, "nickname_limit"):
+                attempted = false
+                return .refused("你用过的昵称已经达到上限，没有发布。请返回编辑，沿用以前的昵称，或请管理员处理。")
+            case (400, "nickname_invalid"):
+                attempted = false
+                return .refused("昵称里没有能看见的文字，没有发布。请返回编辑，换一个昵称。")
+            case (413, "storage_limit"):
+                attempted = false
+                return .refused("你的存储空间已满，没有发布。请返回编辑，改短文字或去掉图片，或联系管理员提高上限。")
             case (400, _), (413, _):
                 attempted = false
                 return .refused("服务没有接受这些内容，没有发布。请返回编辑，检查原文链接和文字。")

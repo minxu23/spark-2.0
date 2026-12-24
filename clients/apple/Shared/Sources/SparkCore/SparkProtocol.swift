@@ -444,6 +444,7 @@ public struct ServiceFailure: Error, LocalizedError, Equatable, Sendable {
         case 401, 403: "凭据已失效或权限不足，请重新连接。"
         case 404: "内容已移除或不再共享。"
         case 409: "版本已变化或请求冲突，请保留草稿并重新读取。"
+        case 413 where serverError == "storage_limit": "你的存储空间已满，这次没有保存。请联系管理员提高上限。"
         case 413: "资料超过服务允许的大小。"
         case 429: "已达到本账号的任务限额。"
         case 503: "此服务暂不可用。"

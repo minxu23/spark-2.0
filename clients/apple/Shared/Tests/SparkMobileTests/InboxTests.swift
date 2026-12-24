@@ -87,6 +87,16 @@ import Testing
         #expect(Inbox(folder: folder).items[0].title == "新标题" && !connection.ended)
     }
 
+    @Test func aFullAccountIsNamedAsTheReason() async throws {
+        let service = FakeService()
+        let connection = try await self.connection(service), inbox = Inbox(folder: folder)
+        inbox.add(title: "随手记", text: "潮汐")
+        let id = inbox.items[0].id
+        await service.set { $0.refusals["put"] = (413, "storage_limit") }
+        #expect(await inbox.submit(id, to: connection) == false)
+        #expect(inbox.items[0].submission == nil && inbox.problem?.contains("存储空间已满") == true)
+    }
+
     @Test func anotherPersonNeverReceivesWhatWasAsked() async throws {
         let service = FakeService(), other = FakeService()
         let first = try await connection(service)
