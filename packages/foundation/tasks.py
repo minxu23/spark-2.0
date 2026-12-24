@@ -19,6 +19,8 @@ REASONS = frozenset({
 LANES = ("collect", "transcribe", "summarize")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS job_audio(job TEXT PRIMARY KEY REFERENCES jobs(id));
+CREATE TABLE IF NOT EXISTS job_podcast(job TEXT PRIMARY KEY REFERENCES jobs(id), audio TEXT NOT NULL, captions TEXT NOT NULL,
+                                       form TEXT NOT NULL, duration INTEGER NOT NULL, page TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS job_media(job TEXT PRIMARY KEY REFERENCES jobs(id), duration INTEGER NOT NULL, starts TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS job_models(job TEXT PRIMARY KEY REFERENCES jobs(id), choice TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS job_steps(job TEXT REFERENCES jobs(id), key TEXT, value TEXT NOT NULL, PRIMARY KEY(job,key));
@@ -32,7 +34,7 @@ def original_caption(result):
     if CAPTION_FIELDS.isdisjoint(result):
         return None
     fmt = string(result, "rawTranscriptFormat", 3)
-    require(fmt in ("txt", "vtt", "srt") and (result["source"] == "youtube" or fmt == "txt"))
+    require(fmt in ("txt", "vtt", "srt") and (result["source"] in ("youtube", "podcast") or fmt == "txt"))
     digest = string(result, "rawTranscriptSHA256", 64)
     encoded = string(result, "rawTranscriptBase64", 4 * ((MAX_CAPTION_BYTES + 2) // 3))
     data = base64.b64decode(encoded, validate=True)
@@ -97,11 +99,29 @@ def add_caption(db, result):
 
 
 def describe(data):
-    video = string(data, "video")
     audio = data.get("allowAudio", False)
-    require(re.fullmatch(r"[A-Za-z0-9_-]{11}", video) and type(audio) is bool)
-    require(set(data) <= {"request", "video", "allowAudio", "model"})
+    require(type(audio) is bool and set(data) <= {"request", "video", "allowAudio", "model", "episode"})
+    if "episode" in data:
+        # An entry of the member's own subscriptions. It has no number, and older clients read an empty one.
+        require(data.get("video", "") == "" and re.fullmatch(r"url:[0-9a-f]{64}", string(data, "episode")))
+        return dict(video="", episode=data["episode"], allowAudio=audio)
+    video = string(data, "video")
+    require(re.fullmatch(r"[A-Za-z0-9_-]{11}", video))
     return dict(video=video, allowAudio=audio)
+
+
+def remember_podcast(space, db, member, key, payload):
+    """Keep the addresses with the task, because a feed drops old episodes. A retry takes the current ones."""
+    if "episode" not in payload:
+        return
+    from .subscription_history import media
+    require(space.own_models, 503, "worker_disabled")
+    found = media(db, member, payload["episode"])
+    if found:
+        db.execute("INSERT OR REPLACE INTO job_podcast VALUES(?,?,?,?,?,?)", (key, *found.values()))
+        if payload["allowAudio"] and found["audio"] and not found["captions"]:
+            db.execute("INSERT OR IGNORE INTO job_audio VALUES(?)", (key,))
+    require(db.execute("SELECT 1 FROM job_podcast WHERE job=?", (key,)).fetchone(), 404, "item_not_found")
 
 
 def episode_terms(space=None, db=None, member=None):
@@ -204,6 +224,13 @@ def progress(space, key):
     return {"progress": words} if words else {}
 
 
+def waiting(space, db, member, key, now, shown):
+    if space.own_models and shown["waitReason"] == "queued":
+        from .relays import reason
+        shown["waitReason"] = reason(db, key, member, now) or "queued"
+    return shown
+
+
 def recent(space, db, member, now):
     from .reading import has_text
     db.create_function("has_text", 1, has_text)
@@ -224,7 +251,8 @@ def recent(space, db, member, now):
                           updated=row["updated"], request=row["request"], stage=stage,
                           # Not an action of its own: older clients would run it without showing the price.
                           canSummarize=bool(choice and row["state"] == "done" and row["collected"] and not row["summarized"]),
-                          execution=execution(space,row["state"],stage,row["error"],remaining,row["readable"]),
+                          execution=waiting(space, db, member, row["id"], now,
+                                            execution(space,row["state"],stage,row["error"],remaining,row["readable"])),
                           **json.loads(row["payload"])))
     return {"items": items}
 
@@ -264,12 +292,16 @@ class Stopped(Exception):
 
 def _claim(space, lane):
     """Mark the next task as running. Members take turns, and one who has nothing running goes first."""
-    from . import continuity, storage
+    from . import continuity, relays, storage
     waiting = {None: "", "collect": "AND coalesce(j.transcript,'')='' AND NOT EXISTS (SELECT 1 FROM job_audio WHERE job=j.id)",
                "transcribe": "AND coalesce(j.transcript,'')='' AND EXISTS (SELECT 1 FROM job_audio WHERE job=j.id)",
                "summarize": "AND coalesce(j.transcript,'')!=''"}[lane]
+    now = int(time.time())
     # Release the database before running any external command.
     with space.transaction() as c:
+        if space.own_models:
+            relays.sweep(space, c, now)
+            waiting += " AND NOT EXISTS (SELECT 1 FROM job_relay WHERE job=j.id AND given='')"
         c.create_function("served", 1, lambda owner: space.served.get(owner, 0))
         row = c.execute(f"""SELECT j.*,t.title FROM jobs j LEFT JOIN job_titles t ON t.job=j.id WHERE j.state='queued' {waiting}
                             ORDER BY (SELECT count(*) FROM jobs r WHERE r.owner=j.owner AND r.state IN ('running','pausing','cancelling')),
@@ -302,6 +334,16 @@ def _claim(space, lane):
                 emit(c, me, "done", key)
                 record()
                 return row, None
+        if stage == "collect" and space.own_models:
+            if reuse_asr(c, row):
+                record()
+                return row, None
+            podcast = c.execute("SELECT audio,captions,form,duration FROM job_podcast WHERE job=?", (key,)).fetchone()
+            if podcast:
+                task["podcast"] = dict(podcast)
+            elif relays.hand_over(c, row, now):
+                return row, None
+            task.update(relays.given(space, c, key))
         c.execute("UPDATE jobs SET state='running' WHERE id=?", (key,))
         record()
         emit(c, me, stage, key)
@@ -315,7 +357,7 @@ def _claim(space, lane):
 def _checked(task, result, own):
     """Return the caption of a collected manuscript. Raise for anything a worker must not store."""
     if task["stage"] != "summarize":
-        require(result.get("source") == "youtube" or (task["allowAudio"] and result.get("source") == "local_asr"))
+        require(result.get("source") == ("podcast" if "podcast" in task else "youtube") or (task["allowAudio"] and result.get("source") == "local_asr"))
         string(result, "transcript", 8_000_000)
         string(result, "highlights", 20000)
         # Only the manuscript goes back through the worker's 16 MiB stdin.
@@ -362,7 +404,7 @@ def _patiently(work):
 
 def step(space, execute, lane=None, claimed=None):
     """Run one waiting task. Return whether there was one."""
-    from . import continuity, storage
+    from . import continuity, relays, storage
     if not space.has_room():
         return False
     row, task = _claim(space, lane)
@@ -407,14 +449,20 @@ def step(space, execute, lane=None, claimed=None):
         error = "stage_failed"
     finally:
         space.progress.pop(key, None)
+
     def finish():
         with space.transaction() as c:
             state = c.execute("SELECT state FROM jobs WHERE id=?", (key,)).fetchone()[0]
             later = "paused" if state == "pausing" else "queued"
             full = storage.full(c, me)
+            if own and task.get("given"):
+                relays.forget(space, c, key)
             if state not in ("running", "pausing") or not space.member(c, me):
                 c.execute(f"UPDATE jobs SET state={ENDED.format('cancelled')} WHERE id=?", (key,))
                 emit(c, me, "cancelled", key)
+            elif (own and task["stage"] != "summarize" and error in ("youtube_access", "youtube_limited") and not full
+                  and result.get("refused") is True and "given" not in task and relays.refused(space, c, row, int(time.time()))):
+                c.execute("UPDATE jobs SET state=? WHERE id=?", (later, key))
             elif own and error == "no_captions" and task["stage"] == "collect" and task["allowAudio"] and not full:
                 # Recognition takes hours at times, so it has a lane of its own and holds up nobody's captions.
                 c.execute("INSERT OR IGNORE INTO job_audio VALUES(?)", (key,))

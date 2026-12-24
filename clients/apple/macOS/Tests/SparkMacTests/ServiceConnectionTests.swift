@@ -151,6 +151,7 @@ struct ServiceConnectionTests {
             let request = link.episodeRequest(video:"abcdefghijk",audio:false)
             #expect(request != link.episodeRequest(video:"abcdefghijk",audio:true))
             #expect(request != link.episodeRequest(video:"abcdefghijl",audio:false))
+            #expect(request != link.episodeRequest(video:"abcdefghijk",audio:false,model:"some/model"))
             await #expect(throws:ServiceConnection.Failure.self) {
                 _ = try await api.save(id:"doc",base:0,title:"old",body:"conflict",request:"other")
             }

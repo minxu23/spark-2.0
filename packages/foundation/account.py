@@ -4,7 +4,7 @@ import io
 import secrets
 import zipfile
 
-from . import member_models
+from . import member_models, relays
 from .workspace import cancel_jobs, emit, fingerprint, require, string
 
 OPERATIONS = {"account_export", "account_delete_request", "account_delete_cancel"}
@@ -61,6 +61,7 @@ def call(space, c, op, user, data, now, state):
         cancel_jobs(c, me)
         # Nobody could remove the key any more once the account is closed.
         member_models.forget(space, c, me)
+        relays.clear(c, me)
     else:
         require(not data)
         if op == "account_export":

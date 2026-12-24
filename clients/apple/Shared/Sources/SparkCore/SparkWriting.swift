@@ -23,8 +23,12 @@ public actor WritingClient {
         public let allowAudio, paidModel: Bool
         public let modelCost, audioUploadBytes, remaining: Int
 
-        /// Anything that costs money, uploads audio or is seen by others is not offered on a phone.
-        public var isFreeAndPrivate: Bool { !paidModel && modelCost == 0 && audioUploadBytes == 0 && result == "private" }
+        public let payer, model: String?
+
+        /// The model that the person chose and pays for directly.
+        public var ownModel: String? { paidModel && payer == "member" && model?.isEmpty == false ? model : nil }
+        /// A price of the service itself, an upload of audio or a result that others see is not offered on a phone.
+        public var isAcceptable: Bool { (!paidModel || ownModel != nil) && modelCost == 0 && audioUploadBytes == 0 && result == "private" }
     }
 
     private struct Written: Decodable { let id: String; let rev: Int }
@@ -189,16 +193,18 @@ public actor WritingClient {
     }
 
     /// Returns the id of the task. The same request starts it once.
-    public func submit(request: String, video: String, allowAudio: Bool) async throws -> String {
-        let task: Task = try await call(.submit, ["request": request, "video": video, "allowAudio": allowAudio])
+    public func submit(request: String, video: String, allowAudio: Bool, model: String? = nil) async throws -> String {
+        var payload: [String: Any] = ["request": request, "video": video, "allowAudio": allowAudio]
+        if let model { payload["model"] = model }
+        let task: Task = try await call(.submit, payload)
         return task.id
     }
 
     public enum TaskAction: String, Sendable, CaseIterable { case pause, resume, cancel, retry }
 
-    public func act(_ action: TaskAction, on id: String) async throws {
+    public func act(_ action: TaskAction, on id: String, model: String? = nil) async throws {
         let operation: Operation = switch action { case .pause: .pause; case .resume: .resume; case .cancel: .cancel; case .retry: .retry }
-        let task: Task = try await call(operation, ["id": id])
+        let task: Task = try await call(operation, model.map { ["id": id, "model": $0] } ?? ["id": id])
         guard task.id == id else { throw ReadingProblem.unreadable }
     }
 }

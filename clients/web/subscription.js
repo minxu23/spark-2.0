@@ -11,7 +11,7 @@ const kindName = kind => ({ info: "信息", podcast: "播客" })[kind] ?? kind;
 const serviceName = service => ({ team: "Team · 团队服务", cloud: "Cloud · 云端服务" })[service] ?? "订阅服务";
 const executionLocations = new Map([["team", "Team · 团队服务"], ["cloud", "Cloud · 云端服务"], ["local", "本机"]]);
 const waitReasons = new Map([
-  ["queued", "等待队列处理"], ["paused", "任务已暂停"], ["worker_disabled", "执行器未启用"],
+  ["queued", "等待队列处理"], ["paused", "任务已暂停"], ["relay", "等待 Mac 代取字幕"], ["relay_offline", "代取的 Mac 不在线，等它连上"], ["worker_disabled", "执行器未启用"],
   ["pause_requested", "等待暂停任务"], ["quota_exhausted", "任务额度已用完"], ["stage_failed", "处理失败"],
   ["storage_limit", "存储空间已满"], ["model_unavailable", "整理模型不可用"], ["model_key", "模型密钥无效"],
   ["model_credit", "模型账户余额不足"], ["model_limited", "模型服务限流"], ["model_refused", "模型服务拒绝了请求"],
@@ -190,6 +190,7 @@ function renderProfile(caps) {
           </dl>
         </section>`}
         ${access.renderModel()}
+        ${access.renderRelays()}
         ${access.renderAccount()}
         <section class="profile-section" aria-labelledby="profile-session">
           <h3 id="profile-session">会话</h3>
@@ -357,6 +358,7 @@ const plainReasons = {
   nickname_reserved: "这个昵称像是管理员或官方，不能使用。请换一个。",
   nickname_limit: "你用过的昵称已经达到上限，没有发布。请沿用以前的昵称，或请管理员处理。",
   nickname_invalid: "昵称里没有能看见的文字。请换一个。",
+  relay_limit: "最多添加 5 台电脑，请先撤销不用的。",
   terms_changed: "整理节目的模型已经更换，请刷新后重新确认。",
   invalid_address: "接口地址不能用。请填写公网的 https:// 地址，不带参数，没有保存。",
   invalid_model: "模型名称里有不能用的字符，没有保存。",
@@ -442,7 +444,7 @@ function adopt(snapshot) {
   for (const id of ignored) if (!runnable.has(available.get(id)?.state)) ignored.delete(id);
   for (const id of restored) if (available.get(id)?.state !== "ignored") restored.delete(id);
   if (!available.has(focused)) focused = "";
-  if (!snapshot.episode || !snapshot.items.some(item => item.video && selected.has(item.id))) allowAudio = false;
+  if (!snapshot.episode || !snapshot.items.some(item => mayListen(item) && selected.has(item.id))) allowAudio = false;
 }
 
 // A guest has no subscriptions, and the service refuses the question.
@@ -461,8 +463,11 @@ function adoptJobs(response) {
 }
 const getSource = id => inbox.sources.find(source => source.id === id);
 const getItem = id => inbox.items.find(item => item.id === id);
-const hasVideoJob = item => Boolean(item.video && item.job);
-const selectable = item => runnable.has(item?.state) && (!item.video || (inbox.episode && canProcessEpisodes && !hasVideoJob(item)));
+const hasJob = item => Boolean(item.job);
+// A podcast becomes a task when it publishes its transcript or may be listened to. Otherwise the text of its page is saved.
+const mayListen = item => Boolean(item?.video || item?.audio);
+const isEpisode = (item, listen) => Boolean(item?.video || item?.captions || (item?.audio && listen));
+const selectable = item => runnable.has(item?.state) && !hasJob(item) && (!item.video || (inbox.episode && canProcessEpisodes));
 const groupKey = source => source.group ? `group:${source.group}` : "ungrouped";
 const labelState = item => ignored.has(item.id) ? "待保存忽略" : restored.has(item.id) ? "待保存恢复" : states[item.state];
 const needsAttention = item => ["new", "unknown", "failed"].includes(item.state);
@@ -597,7 +602,7 @@ function renderInbox(items) {
 }
 
 function renderItem(item) {
-  const failedJob = item.state === "failed" && hasVideoJob(item);
+  const failedJob = item.state === "failed" && hasJob(item);
   const action = item.state === "collected" && item.document ? readingButton("doc", item.document) :
     (item.state === "processing" || item.state === "collected") && item.job ?
       button(item.state === "collected" ? "打开任务" : "查看任务", "job", item.job) :
@@ -618,7 +623,7 @@ function detail(item, headingId = "") {
     ${item.published ? `<p class="muted">${esc(item.published)}</p>` : ""}
     <p class="muted">${esc(item.url)}</p>
     ${item.video && (!inbox.episode || !canProcessEpisodes) ? "<p>节目处理未启用或无法确认费用，请检查服务版本。</p>" : ""}
-    <div class="actions">${actions}${item.job ? button(item.state === "failed" && hasVideoJob(item) ? "查看原任务" : "查看任务", "job", item.job) : ""}</div>`;
+    <div class="actions">${actions}${item.job ? button(item.state === "failed" && hasJob(item) ? "查看原任务" : "查看任务", "job", item.job) : ""}</div>`;
 }
 
 function renderSources() {
@@ -1795,7 +1800,9 @@ function renderReader(reader, focusAction) {
   const { data, kind, section, sections, marks, paragraph, editing } = reader;
   const video = data.video;
   const original = kind === "job" && typeof video === "string" && video.length === 11 && /^[A-Za-z0-9_-]{11}$/.test(video)
-    ? `<a class="reader-original" href="https://www.youtube.com/watch?v=${video}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">在 YouTube 查看原视频（新标签页）</a>` : "";
+    ? `<a class="reader-original" href="https://www.youtube.com/watch?v=${video}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">在 YouTube 查看原视频（新标签页）</a>`
+    : kind === "job" && /^https:\/\//.test(data.page ?? "")
+    ? `<a class="reader-original" href="${esc(data.page)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">查看节目网页（新标签页）</a>` : "";
   const tabs = kind === "job" && sections.summary.length && sections.body.length ?
     `<div class="actions reader-tabs" role="group" aria-label="节目稿件">${["summary", "body"].map(key =>
       `<button type="button" data-action="reader-section" data-value="${key}" aria-pressed="${section === key}">
@@ -3208,7 +3215,8 @@ function showPlan() {
   const plan = staged.preview;
   const count = staged.payload.selected.length;
   const items = staged.payload.selected.map(getItem).filter(Boolean);
-  const audioEligible = inbox.episode && items.some(item => item.video);
+  const audioEligible = inbox.episode && items.some(mayListen);
+  const episodes = items.filter(item => isEpisode(item, plan.allowAudio)).length;
   const rows = plan.groups.map(group => `<li>${esc(getSource(group.source)?.name ?? group.source)} · ${esc(group.count)} 篇</li>`).join("");
   const confirmed = staged.phase === "saved";
   const location = executionLocations.get(plan.service) ?? "服务位置未提供";
@@ -3219,11 +3227,12 @@ function showPlan() {
       <div><dt>执行位置</dt><dd>${esc(count ? location : "无需执行采集或整理")}</dd></div>
       <div><dt>结果去向</dt><dd>${esc(destination)}</dd></div>
     </dl>
-    <p>节目任务 ${items.filter(item => item.video).length} 个 · 剩余任务额度 ${esc(plan.remaining)} 次</p>
+    <p>节目任务 ${episodes} 个 · 剩余任务额度 ${esc(plan.remaining)} 次</p>
     <p>待忽略 ${staged.payload.ignore.length} 条 · 待恢复 ${staged.payload.restore.length} 条</p>
-    ${audioEligible ? `<p>${ownModel(plan) ? "翻译和小结由你选的模型完成，费用由模型服务商向你收取" : "模型费用 0"} · 不上传本机音频。优先使用字幕。</p>
-    ${confirmed ? `<p>${plan.allowAudio ? "已授权无字幕时转写" : "仅使用可用字幕"}</p>` :
-      `<p><label><span><input type="checkbox" id="allow-audio" ${plan.allowAudio ? "checked" : ""}> 无字幕时允许转写 · 更改后重新预览</span></label></p>`}` : ""}
+    ${episodes ? `<p>${ownModel(plan) ? "翻译和小结由你选的模型完成，费用由模型服务商向你收取" : "模型费用 0"} · 不上传本机音频。优先使用字幕。</p>` : ""}
+    ${audioEligible ? `${confirmed ? `<p>${plan.allowAudio ? "已授权无字幕时转写" : "仅使用可用字幕"}</p>` :
+      `<p><label><span><input type="checkbox" id="allow-audio" ${plan.allowAudio ? "checked" : ""}> 无字幕时允许转写 · 更改后重新预览</span></label></p>`}${
+      items.some(item => item.audio && !item.captions) ? `<p>${plan.allowAudio ? "普通播客由服务器下载音频并转写，一小时的节目可能要转写一小时。" : "没有文字稿的播客，不允许转写就只收录网页正文。"}</p>` : ""}` : ""}
     <p>${confirmed ? "保存未启动处理。选择「确认启动」后才开始处理。" : "保存计划不会启动处理，只应用本计划的忽略与恢复记录。"}</p>`,
     confirmed ? button("返回清单", "abandon") + button(`确认启动 ${count} 条`, "start", "", "primary") :
       button("返回选择", "close") + button("保存计划", "confirm-plan", "", "primary"));
@@ -3231,7 +3240,7 @@ function showPlan() {
 
 async function preview() {
   const payload = {
-    version: inbox.version, selected: [...selected], ignore: [...ignored], restore: [...restored], allowAudio
+    version: inbox.version, selected: [...selected], ignore: [...ignored], restore: [...restored], allowAudio, podcasts: true
   };
   if (!(payload.selected.length + payload.ignore.length + payload.restore.length)) return;
   staged = null;
@@ -3240,7 +3249,7 @@ async function preview() {
     if (!plan.plan || !Array.isArray(plan.groups) || plan.allowAudio !== payload.allowAudio || plan.count !== payload.selected.length) {
       throw new APIError(502, "计划预览与本次选择不一致");
     }
-    const videos = payload.selected.filter(id => getItem(id)?.video).length;
+    const videos = payload.selected.filter(id => isEpisode(getItem(id), payload.allowAudio)).length;
     if (plan.service !== inbox.service || (videos && (!canProcessEpisodes || !localTerms(plan) ||
         plan.expectedCalls !== videos || !Number.isSafeInteger(plan.remaining) || plan.remaining < videos))) {
       throw new APIError(422, "无法确认执行服务、节目额度或费用，请检查服务版本");
@@ -4204,7 +4213,7 @@ document.addEventListener("click", event => {
       });
       return;
     case "preview":
-      if (!inbox.items.some(entry => entry.video && selected.has(entry.id))) allowAudio = false;
+      if (!inbox.items.some(entry => mayListen(entry) && selected.has(entry.id))) allowAudio = false;
       preview(); return;
     case "confirm-plan": confirmPlan(); return;
     case "start": startPlan(); return;

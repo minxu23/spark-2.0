@@ -11,6 +11,9 @@ from threading import Lock
 
 from . import captions, edition, models, notes, speech
 from .captions import Failure
+from packages.foundation import subscription_fetch
+
+AUDIO_MOST = 500 * 1024 * 1024
 
 _LOCK = Lock()
 
@@ -40,23 +43,68 @@ def manuscript(raw, form, lines, starts, duration, source):
 
 
 def collect(task):
+    if task.get("given"):
+        with open(task["given"], "rb") as file:
+            brought = json.load(file)
+        found = captions.read(base64.b64decode(brought["captions"]), brought["format"], brought["duration"])
+        return manuscript(base64.b64decode(brought["captions"]), brought["format"], *found[2:], "youtube")
+    if task.get("podcast"):
+        return published(task["podcast"], task["allowAudio"])
     progress("正在取字幕")
     raw, form, lines, starts, duration = captions.fetch(task["video"])
     return manuscript(raw, form, lines, starts, duration, "youtube")
 
 
+def published(podcast, listening):
+    """The transcript that a podcast publishes itself. Without a usable one the sound decides."""
+    if not podcast["captions"]:
+        raise Failure("no_captions")
+    progress("正在取文字稿")
+    with tempfile.TemporaryDirectory(prefix="spark-captions-") as folder:
+        path = os.path.join(folder, "captions")
+        try:
+            subscription_fetch.save(podcast["captions"], path, captions.MOST - 1, 60)
+            with open(path, "rb") as file:
+                raw = file.read()
+            _, form, lines, starts, _ = captions.read(raw, podcast["form"], podcast["duration"])
+        except Exception as problem:
+            print("播客文字稿不可用", type(problem).__name__, file=sys.stderr, flush=True)
+            # The sound helps, if there is some that may be used. Otherwise say whether another try can.
+            if podcast["audio"] and listening:
+                raise Failure("no_captions") from None
+            if isinstance(problem, Failure):
+                raise Failure("captions_incomplete" if problem.reason == "captions_incomplete" else "no_captions") from None
+            raise Failure("unavailable" if isinstance(problem, OSError) else "no_captions") from None
+        return manuscript(raw, form, lines, starts, podcast["duration"] or starts[-1], "podcast")
+
+
 def transcribe(task):
     if not speech.installed():
         raise Failure("asr_missing")
+    if task.get("given"):
+        return listen(task["given"], task["expected"])
     with tempfile.TemporaryDirectory(prefix="spark-audio-") as folder:
         progress("正在下载音频")
+        if task.get("podcast"):
+            path = os.path.join(folder, "audio")
+            try:
+                whole = subscription_fetch.save(task["podcast"]["audio"], path, AUDIO_MOST, 3600)
+            except Exception as problem:
+                print("播客音频下载失败", type(problem).__name__, file=sys.stderr, flush=True)
+                raise Failure("audio_unavailable") from None
+            # Feeds get lengths wrong at times, so theirs counts only when nothing else tells a part from the whole.
+            return listen(path, 0 if whole else task["podcast"]["duration"])
         try:
             path, expected = captions.audio(task["video"], folder, speech.LONGEST)
         except Failure as change:
             if change.reason != "captions_appeared":
                 raise
             return collect(task)
-        lines, starts, duration = speech.recognize(path, expected, progress)
+        return listen(path, expected)
+
+
+def listen(path, expected):
+    lines, starts, duration = speech.recognize(path, expected, progress)
     return manuscript("\n".join(lines).encode(), "txt", lines, starts, duration, "local_asr")
 
 
@@ -68,7 +116,7 @@ def summarize(task):
 
     def link(number):
         # Times that do not belong to these chapters would lead to the wrong place.
-        if len(starts) == len(notes.chunks(blocks, edition.CHAPTER_BUDGET)):
+        if video and len(starts) == len(notes.chunks(blocks, edition.CHAPTER_BUDGET)):
             return f"[{edition.clock(starts[number])}](https://www.youtube.com/watch?v={video}&t={starts[number]}s)"
         return None
     summary, body = edition.write(
@@ -76,7 +124,7 @@ def summarize(task):
         "\n".join((choice["provider"], choice.get("base", ""), choice["model"])),
         saved=task.get("steps"), keep=lambda key, value: say(step=key, value=value), progress=progress,
         title=task.get("title", ""), duration=task.get("duration", 0), link=link)
-    origin = "服务器转写的文字" if task.get("source") == "local_asr" else "YouTube 字幕"
+    origin = {"local_asr": "服务器转写的文字", "podcast": "播客自带的文字稿"}.get(task.get("source"), "YouTube 字幕")
     return dict(summary=f"{summary}\n\n*由 {choice['model']} 根据{origin}整理，可能有误。*", transcript=body)
 
 
@@ -107,7 +155,8 @@ def main():
         task = json.loads(sys.stdin.buffer.read())
         result = STAGES[task["stage"]](task)
     except Failure as problem:
-        result = {"error": problem.reason}
+        # Being refused as a server is not the same as a private video.
+        result = {"error": problem.reason, **({"refused": True} if problem.detail.get("refused") else {})}
     except Exception as problem:
         # Neither the text nor the key belongs into a log.
         print("节目处理异常", type(problem).__name__, file=sys.stderr, flush=True)

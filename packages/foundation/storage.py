@@ -46,6 +46,9 @@ _PARTS = (
     ("job_steps", "job", ("key", "value"), "SELECT id FROM jobs WHERE owner=:me"),
     ("job_media", "job", ("starts",), "SELECT id FROM jobs WHERE owner=:me"),
     ("publication_pictures", "publication", ("body",), "SELECT id FROM publications WHERE author=:me"),
+    ("job_podcast", "job", ("audio", "captions"), "SELECT id FROM jobs WHERE owner=:me"),
+    ("feed_audio", "source", ("audio", "captions"),
+     "SELECT id FROM subscription_sources WHERE owner=:me UNION SELECT source FROM feed_single WHERE owner=:me"),
     ("feed_items", "source", ("guid", "title", "url", "published"),
      "SELECT id FROM subscription_sources WHERE owner=:me UNION SELECT source FROM feed_single WHERE owner=:me"),
 )

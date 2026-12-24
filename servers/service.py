@@ -16,6 +16,8 @@ from http.server import BaseHTTPRequestHandler
 from queue import Empty, SimpleQueue
 from . import transport
 
+from packages.episodes import speech
+from packages.foundation import relays
 from packages.foundation.tasks import Stopped
 from packages.foundation.turns import Turns
 from packages.foundation.workspace import DEFAULT_QUOTA, Problem, Workspace, require
@@ -30,8 +32,8 @@ LIMITS = {"collect": 3600, "transcribe": 14 * 3600, "summarize": 4 * 3600, "test
 class ProcessWorker:
     """Runs every task in a process of its own, which can be stopped with everything it started."""
 
-    def __init__(self, command, env, own_models=False):
-        self.command, self.env, self.own_models = command, env, own_models
+    def __init__(self, command, env, own_models=False, listening=True):
+        self.command, self.env, self.own_models, self.listening = command, env, own_models, listening
         # Captions wait for YouTube, recognition for the processor, summaries for a model. None holds up the others.
         self.lanes = ("collect", "transcribe", "summarize", "summarize") if own_models else (None,)
         self.stopping = threading.Event()
@@ -128,7 +130,8 @@ def episodes(folder):
     env = environment()
     env.update(PATH=f"{folder}/venv/bin:{env.get('PATH', os.defpath)}", PYTHONPATH=str(PROJECT), PYTHONDONTWRITEBYTECODE="1",
                PYTHONIOENCODING="utf-8", SPARK_EPISODE_MODELS=str(folder / "models"))
-    return ProcessWorker([python, "-m", "packages.episodes"], env, own_models=True)
+    return ProcessWorker([python, "-m", "packages.episodes"], env, own_models=True,
+                         listening=all((folder / "models" / name).exists() for name in (speech.QWEN, speech.PARAKEET, speech.VAD)))
 
 
 class Session:
@@ -206,8 +209,10 @@ def service(root, mode, *, initialize=False, execute=None, quota=DEFAULT_QUOTA):
         identity = space.call("capabilities", secret, {})
         require(identity["role"] == "owner" and not identity["paired"], 403, "owner_primary_required")
         space.worker, space.own_models = execute, getattr(execute, "own_models", False)
+        space.listening = getattr(execute, "listening", True)
         lanes = getattr(execute, "lanes", (None,)) if execute else ()
         space.recover()
+        relays.tidy(space)
         stop = threading.Event()
 
         def consume(lane):

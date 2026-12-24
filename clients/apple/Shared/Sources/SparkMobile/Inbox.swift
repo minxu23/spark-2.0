@@ -25,6 +25,8 @@ public struct InboxItem: Codable, Sendable, Equatable, Identifiable {
         let identity: ReadingStore.Identity
         let request: String
         public let content: Content
+        /// The model that the person was shown, so that no other one is ever paid for.
+        var model: String? = nil
         public internal(set) var state: State
         public internal(set) var at: Date
         /// The task that an episode became.
@@ -314,7 +316,7 @@ public struct InboxFolder: Sendable {
     }
 
     /// Sends one item that the person has just confirmed, or asks again about one without an answer.
-    public func submit(_ id: UUID, to connection: Connection, asEpisode: Bool = false, allowAudio: Bool = false) async -> Bool {
+    public func submit(_ id: UUID, to connection: Connection, asEpisode: Bool = false, allowAudio: Bool = false, model: String? = nil) async -> Bool {
         guard let folder, var item = items.first(where: { $0.id == id }), item.submission?.state != .sent, !sending.contains(id),
               !connection.ended, connection.canWrite, belongs(item, to: connection) else { return false }
         problem = nil
@@ -331,7 +333,7 @@ public struct InboxFolder: Sendable {
                                     category: labels ? (item.address == nil ? "随手记" : "剪藏") : nil, source: labels ? String(source.prefix(200)) : nil)
             }
             item.staysHere = false
-            item.submission = .init(identity: connection.identity, request: "phone-" + item.id.uuidString.lowercased(), content: content, state: .asked, at: Date())
+            item.submission = .init(identity: connection.identity, request: "phone-" + item.id.uuidString.lowercased(), content: content, model: asEpisode ? model : nil, state: .asked, at: Date())
         }
         guard let submission = item.submission else { return false }
         if case .document = submission.content {
@@ -353,7 +355,7 @@ public struct InboxFolder: Sendable {
                 try await connection.writer.create(id: document, request: submission.request, title: title, body: body,
                                                    label: category.map { ($0, source ?? "") }, attachments: files)
             case .episode(let video, let allowAudio):
-                item.submission?.task = try await connection.writer.submit(request: submission.request, video: video, allowAudio: allowAudio)
+                item.submission?.task = try await connection.writer.submit(request: submission.request, video: video, allowAudio: allowAudio, model: submission.model)
             }
             item.submission?.state = .sent
             item.submission?.at = Date()
@@ -385,6 +387,7 @@ public struct InboxFolder: Sendable {
         case .unreachable, .certificate: first
         // The quota is counted after the first one was looked for. Any other 429 may come from something in front of the service.
         case .refused(429, let reason) where !first: reason == "quota_exhausted"
+        case .refused(409, let reason) where !first: reason == "terms_changed"
         case .refused(let status, _): first ? status < 500 || status == 503 : status == 413
         default: false
         }
@@ -396,7 +399,7 @@ public struct InboxFolder: Sendable {
         case .refused(413, "storage_limit"): "你的存储空间已满，没有提交。请联系管理员提高上限。"
         case .refused(413, _): "超过服务允许的大小，没有提交。"
         case .refused(429, _): "提交次数或空间已用完，没有提交。"
-        case .refused(409, "episode_terms_changed"): "处理条件变了，没有提交。请重新核对。"
+        case .refused(409, "terms_changed"), .refused(409, "episode_terms_changed"): "处理条件变了，没有提交。请重新核对。"
         case .refused(503, _): "服务没有开启节目处理，没有提交。"
         case .unreachable: "连不上服务，没有提交。内容还在这台设备上。"
         default: "没有提交。" + MobileSession.message(error)

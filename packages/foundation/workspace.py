@@ -104,13 +104,13 @@ class Workspace:
     def __init__(self, path, mode, owner=None, quota=DEFAULT_QUOTA, enabled=False):
         self.enabled = enabled
         # The worker of a Linux server asks the model of each member. The Mac's worker uses a local one for everybody.
-        self.own_models, self.worker, self.progress, self.served = False, None, {}, {}
+        self.own_models, self.listening, self.worker, self.progress, self.served = False, True, None, {}, {}
         require(mode in ("local","team", "cloud") and quota > 0)
         self.path, self.mode, self.quota = path, mode, quota
         self.turns, self.callers = Turns(), {}
         with self.transaction() as c:
             from .subscription_history import SCHEMA
-            from . import continuity, investment, library, member_models, reading, reports, tasks
+            from . import continuity, investment, library, member_models, reading, relays, reports, tasks
             c.executescript(SCHEMA + """
             CREATE TABLE IF NOT EXISTS subscription_sources(
                 id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
@@ -150,7 +150,7 @@ class Workspace:
             CREATE TABLE IF NOT EXISTS trash(doc TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS grants(doc TEXT,member TEXT,expires INTEGER,PRIMARY KEY(doc,member));
             CREATE TABLE IF NOT EXISTS writes(owner TEXT,request TEXT,hash TEXT,result TEXT,PRIMARY KEY(owner,request));
-            """ + reading.SCHEMA + library.SCHEMA + reports.SCHEMA + continuity.SCHEMA + investment.SCHEMA + tasks.SCHEMA + member_models.SCHEMA)
+            """ + reading.SCHEMA + library.SCHEMA + reports.SCHEMA + continuity.SCHEMA + investment.SCHEMA + tasks.SCHEMA + relays.SCHEMA + member_models.SCHEMA)
             from . import devices
             c.execute("BEGIN IMMEDIATE")
             if "frozen" not in {r[1] for r in c.execute("PRAGMA table_info(account_deletions)")}:
@@ -290,8 +290,8 @@ class Workspace:
         digest = fingerprint(token)
         c = sqlite3.connect(self.path, timeout=10)
         try:
-            return bool(c.execute("SELECT 1 FROM members WHERE token=? UNION ALL SELECT 1 FROM devices WHERE secret=?",
-                                  (digest, digest)).fetchone())
+            return bool(c.execute("""SELECT 1 FROM members WHERE token=? UNION ALL SELECT 1 FROM devices WHERE secret=?
+                                     UNION ALL SELECT 1 FROM relays WHERE secret=?""", (digest,) * 3).fetchone())
         finally:
             c.close()
 
@@ -299,10 +299,12 @@ class Workspace:
         return shutil.disk_usage(os.path.dirname(os.path.abspath(self.path))).free >= DISK_RESERVE
 
     def call(self, op, token, data):
-        from . import devices, publications, storage, subscription_flow
+        from . import devices, publications, relays, storage, subscription_flow
         require(op not in GROWING or self.has_room(), 507, "storage_full")
         if op in subscription_flow.OPERATIONS:
             return subscription_flow.call(self, op, token, data)
+        if op in relays.WORK:
+            return relays.work(self, op, token, data)
         if op == "model_test":
             from .member_models import test
             return test(self, token, data)
@@ -369,7 +371,7 @@ class Workspace:
         me, role = user["id"], user["role"]
         event["actor"] = me
         self.remember_caller(token, me)
-        from . import account, member_models, storage
+        from . import account, member_models, relays, storage
         if op in GROWING:
             event["stored"] = storage.measure(c, me, op)
         eligible = self.mode == "cloud" and role == "member" and not paired
@@ -422,6 +424,9 @@ class Workspace:
             require(self.mode == "cloud", 403, "cloud_only")
             require(role != "guest", 403, "read_only")
             return storage.call(c, op, user, data, now)
+        if op in relays.OPERATIONS:
+            require(role != "guest", 403, "read_only")
+            return relays.call(self, c, op, me, data, now)
         if op in member_models.OPERATIONS:
             require(role != "guest", 403, "read_only")
             return member_models.call(self, c, op, me, data, now)
@@ -653,8 +658,9 @@ class Workspace:
 
     @staticmethod
     def clear_devices(c, target):
-        from . import devices
+        from . import devices, relays
         devices.clear(c, target)
+        relays.clear(c, target)
 
     def clear_access(self, c, target):
         self.clear_devices(c, target)
@@ -698,6 +704,7 @@ class Workspace:
                 self.check_quota(c,me,now)
                 c.execute("INSERT INTO jobs(id,owner,request,payload,state,created) VALUES(?,?,?,?,'queued',?)",
                           (key,me,request,payload,now))
+                tasks.remember_podcast(self, c, me, key, json.loads(payload))
                 tasks.agree(self, c, me, key, data.get("model"))
                 emit(c,me,"submit",key)
                 created = True
@@ -727,6 +734,8 @@ class Workspace:
         if op=="retry":
             require(state in ("failed","cancelled") or tasks.unfinished(self, c, me, row),409,"not_retryable")
             self.check_quota(c,me,now)
+            if not row["transcript"]:
+                tasks.remember_podcast(self, c, me, key, json.loads(row["payload"]))
             tasks.agree(self, c, me, key, data.get("model"))
             require(state != "done" or tasks.agreed(self, c, me, key), 409, "terms_changed")
             state="queued"
@@ -736,8 +745,8 @@ class Workspace:
             emit(c,me,op,key)
         result=dict(id=key,state=state,video=json.loads(row["payload"])["video"],stage="summarize" if row["transcript"] else "collect")
         from .reading import has_text
-        result["execution"] = tasks.execution(self, state, result["stage"], row["error"],
-            self.remaining(c, me, now), has_text(row["transcript"]) or has_text(row["summary"]))
+        result["execution"] = tasks.waiting(self, c, me, key, now, tasks.execution(self, state, result["stage"], row["error"],
+            self.remaining(c, me, now), has_text(row["transcript"]) or has_text(row["summary"])))
         result.update(tasks.progress(self, key))
         result["canSummarize"] = state == "done" and tasks.unfinished(self, c, me, {**row, "state": state})
         result["revision"] = tasks.revision(c, key)

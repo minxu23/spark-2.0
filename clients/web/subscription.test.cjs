@@ -260,7 +260,7 @@ test("来源编辑携带版本，选择与忽略互斥，陈旧计划保留仍�
   await app.click("restore", "ignored");
   await app.click("preview");
   assert.deepEqual(app.calls.find(call => call.operation === "subscription_plan").body,
-    { version: "v1", selected: ["backlog"], ignore: ["news"], restore: ["ignored"], allowAudio: false });
+    { version: "v1", selected: ["backlog"], ignore: ["news"], restore: ["ignored"], allowAudio: false, podcasts: true });
   assert.match(app.$("selection").textContent, /已选 1[\s\S]*待忽略 1[\s\S]*待恢复 1/);
   assert.match(app.$("feedback").textContent, /重新读取清单/);
 });
@@ -1667,6 +1667,32 @@ test("费用、上传、归属、额度或服务不匹配，不能保存节目�
     assert.ok(!app.$("dialog").open);
     assert.match(app.$("feedback").textContent,/无法确认/);
     assert.ok(!app.calls.some(c => c.operation === "subscription_confirm"));
+  }
+});
+
+test("普通播客：允许转写才成为节目任务，自带文字稿的总是节目任务", async () => {
+  for (const [media, allowed, calls] of [[{audio:true}, false, 0], [{audio:true}, true, 1], [{audio:true, captions:true}, false, 1]]) {
+    const snapshot = fixture();
+    snapshot.episode = true;
+    Object.assign(snapshot.items.find(item => item.id === "backlog"), media);
+    const app = page(snapshot, (op, body) => {
+      if (op === "capabilities") return { subscriptionSources:true, service:"team", remaining:3, episodeTerms:freeTerms };
+      if (op === "subscription_plan") return { plan:"p", groups:[], count:1, service:"team", remaining:3,
+        allowAudio:body.allowAudio, expectedCalls:media.captions || body.allowAudio ? 1 : 0, ...freeTerms };
+    });
+    await app.connect();
+    const checkbox = app.$("main-list").querySelector('[data-select="backlog"]');
+    checkbox.checked = true;
+    await app.fire(checkbox, "change");
+    await app.click("preview");
+    if (allowed) {
+      const listen = app.$("allow-audio");
+      listen.checked = true;
+      await app.fire(listen, "change");
+    }
+    assert.ok(app.$("dialog").open);
+    assert.match(app.$("dialog").textContent, new RegExp(`节目任务 ${calls} 个`));
+    assert.equal(/服务器下载音频并转写/.test(app.$("dialog").textContent), allowed);
   }
 });
 
@@ -4984,4 +5010,33 @@ test("成员选择自己的模型，写小结前说明由谁收费，并带上�
   assert.match(app.$("dialog").textContent, /由 some\/model 翻译和写小结，费用由模型服务商向你收取/);
   await app.click("retry", "job1");
   assert.deepEqual(callsFor(app, "retry"), [{ id: "job1", model: "some/model" }]);
+});
+
+test("添加代取字幕的电脑时密钥只显示一次，离开或撤销后不再显示", async () => {
+  let items = [];
+  const app = page({ ...fixture(), service: "cloud" }, op => {
+    if (op === "capabilities") return { ...cloudMember, memberModels: true };
+    if (op === "shelf") return { items: [], next: null };
+    if (op === "devices") return { items: [], requests: [] };
+    if (op === "relays") return { items, waiting: items.length, everybody: false };
+    if (op === "relay_add") { items = [{ id: "r1", label: "<b>书房", created: 1, seen: 0 }]; return { id: "r1", key: "relay-secret" }; }
+    if (op === "relay_remove") { items = []; return { items, waiting: 0, everybody: false }; }
+  });
+  await app.connect();
+  await app.click("view", "profile");
+  await app.click("relay-add");
+  app.$("relay-form").querySelector('[name="label"]').value = " <b>书房 ";
+  await app.fire(app.$("relay-form"), "submit");
+  assert.deepEqual(callsFor(app, "relay_add"), [{ label: "<b>书房" }]);
+  assert.equal(app.$("relay-key").textContent, "relay-secret");
+  assert.match(app.$("main-list").textContent, /<b>书房\s+还没有连上[\s\S]*有 1 期节目在等代取/);
+  await app.click("relay-copy");
+  assert.deepEqual(app.copied, ["relay-secret"]);
+  await app.click("view", "jobs");
+  await app.click("view", "profile");
+  assert.doesNotMatch(app.$("main-list").textContent, /relay-secret/);
+  app.confirmWith(() => true);
+  await app.click("relay-remove", "r1");
+  assert.deepEqual(callsFor(app, "relay_remove"), [{ id: "r1" }]);
+  assert.match(app.$("main-list").textContent, /还没有添加/);
 });
