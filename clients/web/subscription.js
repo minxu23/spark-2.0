@@ -813,6 +813,38 @@ async function loadRecentReading() {
   }
 }
 
+// Fills a page with an answer to a request that started at `generation`.
+function fillShelf(page, response, generation) {
+  if (!Array.isArray(response.items) || (response.next !== null && typeof response.next !== "string")) {
+    throw new APIError(502, "资料清单格式不匹配");
+  }
+  page.items = response.items.filter(item => {
+    if (!item || !["doc", "job"].includes(item.kind) || typeof item.id !== "string") return false;
+    if (item.kind === "doc") {
+      // Only a shelf request started after the revocation can restore the row.
+      if (documentAccess.unavailable.get(item.id) > generation) return false;
+      documentAccess.unavailable.delete(item.id);
+    }
+    return true;
+  });
+  page.next = page.cursors.includes(response.next) ? null : response.next;
+}
+
+// Reads the page on show again. Focus, scrolling and an open window stay as they are.
+async function rereadShelf() {
+  const page = shelfPage, { generation } = documentAccess;
+  if (!page || page.loading || !isShelf()) return;
+  try {
+    const response = await post("shelf", { query: page.query, after: page.cursors.at(-1), today: page.today, ...shelf.filters() });
+    if (shelfPage !== page || !isShelf()) return;
+    fillShelf(page, response, generation);
+    renderShelf();
+  } catch (error) {
+    // The rows on show are still right, only without the newest.
+    if (shelfPage === page && error.status === 401) disconnect("会话已失效，请重新连接。", true);
+  }
+}
+
 async function loadShelf(cursors = [""], query = $("shelf-query").value.trim(), today) {
   if (today === undefined) {
     const midnight = new Date();
@@ -839,19 +871,7 @@ async function loadShelf(cursors = [""], query = $("shelf-query").value.trim(), 
   try {
     const response = await post("shelf", { query, after: cursors.at(-1), today, ...shelf.filters() });
     if (shelfPage !== page) return;
-    if (!Array.isArray(response.items) || (response.next !== null && typeof response.next !== "string")) {
-      throw new APIError(502, "资料清单格式不匹配");
-    }
-    page.items = response.items.filter(item => {
-      if (!item || !["doc", "job"].includes(item.kind) || typeof item.id !== "string") return false;
-      if (item.kind === "doc") {
-        // Only a shelf request started after the revocation can restore the row.
-        if (documentAccess.unavailable.get(item.id) > generation) return false;
-        documentAccess.unavailable.delete(item.id);
-      }
-      return true;
-    });
-    page.next = cursors.includes(response.next) ? null : response.next;
+    fillShelf(page, response, generation);
   } catch (error) {
     if (shelfPage !== page) return;
     if ([401, 403].includes(error.status)) return disconnect("会话已失效或访问权限已撤销，请重新连接。", true);
@@ -4155,6 +4175,7 @@ shelf = globalThis.createShelf({
   find: (kind, id) => shelfPage?.items.find(item => item.kind === kind && item.id === id),
   items: () => shelfPage?.items ?? [],
   idle: () => view === "shelf" && !busy && !$("dialog").open && !document.activeElement?.closest?.("input, select, textarea"),
+  reread: rereadShelf, place: () => [view, shelfPage?.query, shelfPage?.cursors],
   canWrite: () => canImport(capabilities), openDoc: id => openReader("doc", linkTo(id)), nameFor: contentName,
   readable: item => item.kind !== "doc" || !documentAccess.unavailable.has(item.id),
   waiting: () => inbox.items.filter(item => item.state === "new" && selectable(item)).length,

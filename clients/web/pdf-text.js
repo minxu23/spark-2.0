@@ -1,9 +1,10 @@
-// Plain words as Markdown that shows exactly these words. Addresses and formulas are links and formulas by themselves
-// and stay as they are. The reader looks for double brackets, notes and highlights before Markdown does, so those are entities.
+// Plain words as Markdown that shows exactly these words. Formulas stay formulas, and addresses become links that end where
+// the address does. The reader looks for comments, code, double brackets, notes and highlights before Markdown does,
+// so the signs of those are entities.
 globalThis.plainMarkdown = text => {
-  const signs = { "&": "&amp;", "[": "&#91;", "==": "&#61;=", "~~": "\\~\\~" };
-  return text.replace(/((?:https?:\/\/|www\.)[^\s<>"'\u3000-\u9fff\uff00-\uffef]+|\$\$.+?\$\$|(?<![\\$\d])\$(?![\s$])[^$\n]+?(?<!\s)\$(?![\d$])|\\\(.+?\\\)|\\\[.+?\\\])|&(?=#?\w+;)|\[(?=[[^])|==|~~|[\\<|`*_]/gi,
-    (sign, kept) => kept ?? signs[sign] ?? `\\${sign}`)
+  const signs = { "&": "&amp;", "[": "&#91;", "](": "]&#40;", "<": "&lt;", "`": "&#96;", "==": "&#61;&#61;", "~~": "\\~\\~" };
+  return text.replace(/(https?:\/\/(?:[^\s<>"'()\u3000-\u9fff\uff00-\uffef]|\([^\s<>"'()\u3000-\u9fff\uff00-\uffef]*\))*(?:[^\s<>"'()\u3000-\u9fff\uff00-\uffef.,;:!?*~\]]|\([^\s<>"'()\u3000-\u9fff\uff00-\uffef]*\)))|((?<!\w)www\.(?:[^\s<>"'()\u3000-\u9fff\uff00-\uffef]|\([^\s<>"'()\u3000-\u9fff\uff00-\uffef]*\))*[^\s<>"'()\u3000-\u9fff\uff00-\uffef.,;:!?*~\]]|\$\$.+?\$\$|(?<![\\$\d])\$(?![\s$])[^$\n]+?(?<!\s)\$(?![\d$])|\\\(.+?\\\)|\\\[.+?\\\])|&(?=#?\w+;)|\[(?=[[^])|\]\(|==|~~|[\\<|`*_]/gi,
+    (sign, address, kept) => address ? `<${address}>` : kept ?? signs[sign] ?? `\\${sign}`)
     .replace(/^(\[[^\]]+\]):/, "$1\\:").replace(/^(\d+)([.)])(?=\s|$)/, "$1\\$2").replace(/^(#{1,6}(?:\s|$)|>|~|[-+](?=\s|$)|=+$|-{2,}$)/, "\\$1");
 };
 
@@ -12,6 +13,8 @@ globalThis.createPdfText = ({ load = again => import("/pdf.mjs" + again), maps =
   const mostPages = 500;
   // As for other texts, so that the article can still be edited and exported.
   const mostText = 2 * 1024 * 1024 - 4096;
+  // For the whole file. Nothing else can be done on the page meanwhile.
+  const mostSeconds = 180;
   let library = null, tables = null, missed = false, tries = 0;
   const size = text => new TextEncoder().encode(text).length;
 
@@ -52,7 +55,7 @@ globalThis.createPdfText = ({ load = again => import("/pdf.mjs" + again), maps =
     return text + (chinese.test(text.at(-1)) || chinese.test(next[0]) ? "" : " ") + next;
   }
 
-  const listed = /^(?:[•·▪◦●○■*–—-]|\d{1,3}[.)、]|[(（]?[一二三四五六七八九十]{1,3}[)）、.])\s*\S/;
+  const listed = /^(?:[•·▪◦●○■*–—-]|\d{1,3}(?:[.)](?!\d)|、)|[(（]?[一二三四五六七八九十]{1,3}[)）、.])\s*\S/;
 
   // A PDF knows lines and places only. Lines that follow closely and are full belong to one paragraph.
   function paragraphs(items) {
@@ -86,7 +89,7 @@ globalThis.createPdfText = ({ load = again => import("/pdf.mjs" + again), maps =
       const text = line.text.replace(/[\p{Cc}\p{Cs}\p{Co}\s]+/gu, " ").replace(/\u00ad(?!$)/g, "").trim();
       if (!text) continue;
       const gap = last ? last.bottom - line.bottom : 0;
-      const same = last && !line.parted && !last.parted && !listed.test(text) && Math.abs(last.height - line.height) < .15 * last.height && last.right - last.left >= full &&
+      const same = last && !(line.parted && last.parted) && !listed.test(text) && Math.abs(last.height - line.height) < .15 * last.height && last.right - last.left >= full &&
         // The text goes on at the top of the next column only in the middle of a sentence.
         (gap >= 0 ? gap < 1.9 * last.height : !/[.!?:。！？：]["”’)）]?$/.test(found.at(-1)));
       if (same) found[found.length - 1] = join(found.at(-1), text);
@@ -98,7 +101,7 @@ globalThis.createPdfText = ({ load = again => import("/pdf.mjs" + again), maps =
 
   // Old Chinese tools write a title in an encoding that no one can tell, which gives rows of accented letters.
   const garbled = /[\u00a1-\u00ff]{4}/;
-  const nameless = /^(?:untitled|无标题|microsoft word|powerpoint|幻灯片|slide \d|.*\.(?:docx?|pptx?|xlsx?|pdf|dvi|tex|indd|qxd|wps))/i;
+  const nameless = /^(?:\(?(?:anonymous|unspecified)\)?$|untitled|无标题|microsoft word|powerpoint|幻灯片|slide \d|.*\.(?:docx?|pptx?|xlsx?|pdf|dvi|tex|indd|qxd|wps))/i;
 
   // Gives { title, body, pages, read }. Throws an error with a message for the person as `reason`.
   return async function read(bytes, progress = () => {}, stopped = () => false) {
@@ -113,9 +116,11 @@ globalThis.createPdfText = ({ load = again => import("/pdf.mjs" + again), maps =
     try {
       const file = await within(120, task.promise);
       const parts = [];
+      const begun = Date.now();
       let filled = 0, page = 0, empty = 0;
       while (page < Math.min(file.numPages, mostPages)) {
         if (stopped()) return null;
+        if (Date.now() - begun > mostSeconds * 1000) throw new Error("timeout");
         const place = await within(60, file.getPage(++page));
         const text = paragraphs((await within(60, place.getTextContent())).items).join("\n\n");
         place.cleanup();

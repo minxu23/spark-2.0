@@ -367,23 +367,25 @@ globalThis.createShelf = host => {
       groups.set(name, [...(groups.get(name) ?? []), item]);
     }
     const order = [...categories, "未分类"];
-    return `生成时间：${new Date().toLocaleString("zh-CN", { dateStyle: "long", timeStyle: "short" })}。${more ? `本周收录超过 ${items.length} 篇，只统计最近的这些` : `本周共收录 ${items.length} 篇`}，每类列出最近 ${weekRows} 篇。\n\n` +
+    return `生成时间：${new Date().toLocaleString("zh-CN", { dateStyle: "long", timeStyle: "short" })}。${more ? `本周收录或修改超过 ${items.length} 篇，只统计最近的这些` : `本周共收录或修改 ${items.length} 篇`}，每类列出最近 ${weekRows} 篇。\n\n` +
       [...groups].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b)).map(([name, entries]) => `## ${name} · ${entries.length} 篇\n\n` + entries.slice(0, weekRows).map(item =>
         [`### ${plain([...item.title].slice(0, 160).join("")) || "未命名"}`, plain([...(item.summary ?? "")].slice(0, 300).join("")), plain([item.source, new Date(item.updated * 1000).toLocaleDateString("zh-CN", { month: "long", day: "numeric" })].filter(Boolean).join(" · "))]
           .filter(Boolean).join("\n\n")).join("\n\n")).join("\n\n") + "\n";
   }
 
   // The person may have gone on to something else in the meantime, such as a note that is not saved yet.
-  function shown(id, message) {
+  const place = () => JSON.stringify([chosen, host.place()]);
+  function shown(id, message, before) {
     notify(message);
-    if (!host.idle() || chosen.category !== "报告") return;
+    if (chosen.category !== "报告") return;
+    if (!host.idle() || place() !== before) return void host.reread();
     host.load();
     host.openDoc(id);
   }
 
   async function week() {
     if (!canWeek() || writing) return;
-    const active = ticket, start = monday(), since = start.getTime() / 1000;
+    const active = ticket, before = place(), start = monday(), since = start.getTime() / 1000;
     const pad = number => String(number).padStart(2, "0");
     const title = `本周复盘 ${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`;
     const held = $("main-list").contains(document.activeElement);
@@ -394,7 +396,7 @@ globalThis.createShelf = host => {
       if (active !== ticket) return;
       const written = known.find(item => item.kind === "doc" && item.title === title);
       if (written) {
-        return shown(written.id, "本周复盘已经有了。要重新生成，请先把它移到废纸篓。");
+        return shown(written.id, "本周复盘已经有了。要重新生成，请先把它移到废纸篓。", before);
       }
       const items = [];
       let more = true;
@@ -417,7 +419,7 @@ globalThis.createShelf = host => {
         const versions = await post("versions", { ids: [id] });
         if (active !== ticket) return;
         if (versions[id]) {
-          return shown(id, "本周复盘刚在别处生成好。");
+          return shown(id, "本周复盘已经有了，可能刚在别处生成，或者改过名称、分类。要重新生成，请先把它移到废纸篓。", before);
         }
         id += "-" + crypto.randomUUID();
         ({ rev } = await post("put", { ...report, id, request: id }));
@@ -425,7 +427,7 @@ globalThis.createShelf = host => {
       if (active !== ticket) return;
       if (!Number.isInteger(rev)) throw new Error("invalid receipt");
       loadFacets();
-      shown(id, "本周复盘已存到「报告」。");
+      shown(id, "本周复盘已存到「报告」。", before);
     } catch (error) {
       if (active !== ticket) return;
       if (error.status === 401) return host.lost();

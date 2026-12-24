@@ -6589,7 +6589,7 @@ test("本周复盘摘录自己的资料，每周一篇，原文里的符号不�
   assert.notEqual(puts[0].id, puts[1].id);
   assert.match(title, /^本周复盘 \d{4}-\d{2}-\d{2}$/);
   assert.equal(category, "报告");
-  assert.match(body, /本周共收录 2 篇[\s\S]*## 信息 · 1 篇\n\n### \\# \[标题\]\n\n1\\. \\<b>摘要[\s\S]*## 播客 · 1 篇\n\n### 第二篇/);
+  assert.match(body, /本周共收录或修改 2 篇[\s\S]*## 信息 · 1 篇\n\n### \\# \[标题\]\n\n1\\. &lt;b>摘要[\s\S]*## 播客 · 1 篇\n\n### 第二篇/);
   assert.doesNotMatch(body, /旧报告/);
   await app.click("close");
   written = [labelled("w", { category: "报告", title })];
@@ -6609,6 +6609,18 @@ test("本周复盘摘录自己的资料，每周一篇，原文里的符号不�
   await app.settle();
   assert.equal(callsFor(app, "put").length, 3);
   assert.equal(callsFor(app, "reader").at(-1).id, "a");
+  // The list behind it still gets the new report.
+  assert.equal(callsFor(app, "shelf").at(-1).category, "报告");
+  await app.click("close");
+  // Somebody who searches meanwhile keeps the results.
+  const opened = callsFor(app, "reader").length;
+  await app.click("shelf-week");
+  await searchShelf(app, "别的");
+  for (let i = 0; i < 20 && callsFor(app, "put").length < 4; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  await app.settle();
+  assert.equal(callsFor(app, "put").length, 4);
+  assert.equal(callsFor(app, "reader").length, opened);
+  assert.equal(callsFor(app, "shelf").at(-1).query, "别的");
 });
 
 test("PDF 的文字按段落合起来，不当作 Markdown，读不了时说明原因", async () => {
@@ -6622,7 +6634,7 @@ test("PDF 的文字按段落合起来，不当作 Markdown，读不了时说明�
   const read = context.createPdfText({ load: async () => ({ GlobalWorkerOptions: {}, getDocument: () => ({ promise: fail ? Promise.reject(fail) : Promise.resolve(file()), destroy: () => destroyed++ }) }) });
   const seen = [];
   const found = await read(new Uint8Array(), (...step) => seen.push(step.join("/")));
-  assert.equal(found.body, "## 第 1 页\n\n标题\n\n数据中心正在争夺稳定的电力。\n\nThe supply of \\*power\\* grows\n\n\\# 1\n\n见 https://a.invalid/b_c.html，d\\_e\n\n## 第 3 页\n\n第二栏接着\n\n上一栏继续\n");
+  assert.equal(found.body, "## 第 1 页\n\n标题\n\n数据中心正在争夺稳定的电力。\n\nThe supply of \\*power\\* grows\n\n\\# 1\n\n见 <https://a.invalid/b_c.html>，d\\_e\n\n## 第 3 页\n\n第二栏接着\n\n上一栏继续\n");
   assert.deepEqual([found.title, found.pages, found.read, found.empty, seen.at(-1)], ["", 3, 3, 1, "3/3"]);
   assert.equal(await read(new Uint8Array(), undefined, () => true), null);
   pages = [[]];
@@ -6637,9 +6649,9 @@ test("PDF 的文字按段落合起来，不当作 Markdown，读不了时说明�
 test("摘录和 PDF 里的符号照原样显示，网址和公式不变", () => {
   const context = vm.createContext({});
   vm.runInContext(fs.readFileSync(path.join(__dirname, "pdf-text.js"), "utf8"), context);
-  for (const [text, written] of [["见 https://a.invalid/b_c 和 www.b.invalid/d_e", "见 https://a.invalid/b_c 和 www.b.invalid/d_e"], ["[1]: https://a.invalid/x", "[1]\\: https://a.invalid/x"],
-    ["公式 $x_1$，价格 $5 和 $6 a_b", "公式 $x_1$，价格 $5 和 $6 a\\_b"], ["==a== ~~b~~ [[c]] [^2]", "&#61;=a&#61;= \\~\\~b\\~\\~ &#91;[c]] &#91;^2]"], ["&copy; R&D", "&amp;copy; R&D"],
-    ["2. 方法", "2\\. 方法"], ["- a", "\\- a"], ["3~5", "3~5"], ["<img src=x>", "\\<img src=x>"]])
+  for (const [text, written] of [["见 https://a.invalid/b_c 和 www.b.invalid/d_e", "见 <https://a.invalid/b_c> 和 www.b.invalid/d_e"], ["(https://a.invalid/x_(y)).", "(<https://a.invalid/x_(y)>)."], ["见https://a.invalid/b，运行c_d", "见<https://a.invalid/b>，运行c\\_d"], ["[1]: https://a.invalid/x", "[1]\\: <https://a.invalid/x>"],
+    ["公式 $x_1$，价格 $5 和 $6 a_b", "公式 $x_1$，价格 $5 和 $6 a\\_b"], ["==a== ~~b~~ [[c]] [^2]", "&#61;&#61;a&#61;&#61; \\~\\~b\\~\\~ &#91;[c]] &#91;^2]"], ["&copy; R&D", "&amp;copy; R&D"],
+    ["2. 方法", "2\\. 方法"], ["- a", "\\- a"], ["3~5", "3~5"], ["<img src=x>", "&lt;img src=x>"], ["a[i](x) `~/a`", "a[i]&#40;x) &#96;~/a&#96;"], ["<!-- a -->", "&lt;!-- a -->"]])
     assert.equal(context.plainMarkdown(text), written);
 });
 
@@ -6656,13 +6668,15 @@ test("PDF 转过的页面、表格、列表和断开的词都分得清，载入�
   assert.equal(await body(), "full line one goes on\n\nAnother paragraph");
   items = [at("Year", 50, 700, 30), at("Cost", 400, 700, 50, true), at("2023", 50, 688, 30), at("300", 400, 688, 50, true)];
   assert.equal(await body(), "Year Cost\n\n2023 300");
+  items = [at("1.", 50, 700, 10), at("The committee notes the", 90, 700, 360, true), at("report of 2020 with", 50, 688, 400, true), at("3.5 percent", 50, 676, 400, true)];
+  assert.equal(await body(), "1\\. The committee notes the report of 2020 with 3.5 percent");
   items = [at("• one", 50, 700, 400, true), at("• two", 50, 688, 400, true)];
   assert.equal(await body(), "• one\n\n• two");
   items = [at("elec\u00ad", 50, 700, 400, true), at("tricity https://a.invalid/data-", 50, 688, 400, true), at("center", 50, 676, 400, true)];
-  assert.equal(await body(), "electricity https://a.invalid/data-center");
+  assert.equal(await body(), "electricity <https://a.invalid/data-center>");
   items = [at("שלום", 400, 700, 40), at("עולם", 350, 700, 40, true)];
   assert.equal(await body(), "שלום עולם");
-  for (const [name, kept] of [["红楼梦", "红楼梦"], ["Êý¾ÝÖÐÐÄ", ""], ["A real title", "A real title"], ["report.docx", ""]]) {
+  for (const [name, kept] of [["红楼梦", "红楼梦"], ["Êý¾ÝÖÐÐÄ", ""], ["A real title", "A real title"], ["report.docx", ""], ["(anonymous)", ""]]) {
     title = name;
     assert.equal((await read(new Uint8Array())).title, kept);
   }
