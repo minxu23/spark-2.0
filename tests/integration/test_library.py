@@ -214,13 +214,96 @@ class LibraryCases:
         for bad in ({}, dict(today=0), dict(today=True), dict(today=1, x=1)):
             self.reject(400, "invalid_request", self.device, "brief", **bad)
 
+    def test_series_name_the_shows_and_conferences_of_the_reader(self):
+        now = int(time.time())
+        for key, category, source, age in (("a", "播客", "节目甲", 90), ("b", "播客", "节目甲", 10), ("c", "会议", "示例大会 2026", 50), ("d", "信息", "信息源", 1)):
+            self.put(key, category=category, source=source)
+            self.move(key, now - age)
+        self.assertEqual(self.device("shelf_facets")["series"], [
+            dict(category="播客", name="节目甲", count=2, updated=now - 10), dict(category="会议", name="示例大会 2026", count=1, updated=now - 50)])
+        self.assertEqual(self.owner("shelf_facets")["series"], [])
+
+    def test_related_materials_share_words_and_say_which(self):
+        def put(key, title, body, session=None, **labels):
+            return (session or self.member)("put", id=key, title=title, body=body, base=0, request=key, **labels)
+        put("focus", "数据中心的电力瓶颈", "数据中心正在争夺稳定的电力，Transformer 训练也受影响。")
+        put("power", "电网如何接入新的数据中心", "接入周期很长。")
+        put("latin", "Transformer 十年", "一种模型结构。")
+        put("chance", "散步", "今天的天气很稳定。")
+        put("issue", "数据中心简报", "数据中心的电力。", category="简报")
+        put("foreign", "数据中心的秘密", "数据中心的电力。", session=self.owner)
+        found = self.device("related", kind="doc", id="focus")["items"]
+        self.assertEqual([item["id"] for item in found], ["power", "latin"])
+        self.assertIn("数据中心", found[0]["words"][0])
+        self.assertEqual(found[1]["words"], ["transformer"])
+        self.assertNotIn("text", found[0])
+        self.assertTrue(found[0]["summary"].startswith("接入周期"))
+        self.job("episode", self.me, summary="这一期谈数据中心的电力瓶颈。")
+        self.assertIn(("job", "episode"), [(item["kind"], item["id"]) for item in self.device("related", kind="doc", id="focus")["items"]])
+        self.reject(404, "not_found", self.member, "related", kind="doc", id="foreign")
+        for bad in ({}, dict(kind="x", id="focus"), dict(kind="doc", id=1), dict(kind="doc", id="focus", x=1)):
+            self.reject(400, "invalid_request", self.device, "related", **bad)
+
+    def test_chance_is_no_relation(self):
+        for key, title, body in (("focus", "RAG 检索增强", "我们可以看到一个例子。https://mp.example.invalid/s/abc"),
+                                 ("inside", "Storage", "Storage prices"), ("words", "散步", "今天我们去了一个地方，可以散步。"),
+                                 ("address", "另一篇", "https://mp.example.invalid/s/def"), ("header", "再一篇", "---\ntags: rag\n---\n正文")):
+            self.put(key, body=body)
+            self.member("put", id=key, title=title, body=body, base=1, request="t" + key)
+        self.assertEqual(self.device("related", kind="doc", id="focus")["items"], [])
+
+    def related_to(self, title, body, *others):
+        self.member("put", id="focus", title=title, body=body, base=0, request="focus")
+        for number, (name, text) in enumerate(others):
+            self.member("put", id=str(number), title=name, body=text, base=0, request=str(number))
+        return {item["title"]: item["words"] for item in self.device("related", kind="doc", id="focus")["items"]}
+
+    def test_filler_words_are_no_relation(self):
+        self.assertEqual(self.related_to(
+            "Nuclear plants", "Some would say it's before the grid, which couldn't wait. The module has multiple parts.",
+            ("Sourdough", "Which flour would you use before baking? It couldn't be easier. A module with multiple parts."),
+            ("马拉松", "公司公布了市场数据，增长超过预期。")), {})
+        self.member("put", id="focus", title="台积电", body="公司公布了市场数据，增长超过预期。", base=1, request="again")
+        self.assertEqual(self.device("related", kind="doc", id="focus")["items"], [])
+
+    def test_a_subject_of_many_materials_is_still_one(self):
+        others = [(f"数据中心观察 {number}", "短文") for number in range(6)] + [(f"散文 {number}", "天气") for number in range(12)]
+        self.assertEqual(len(self.related_to("数据中心选址", "正文", *others)), 5)
+
+    def test_words_with_function_characters_stay_whole(self):
+        self.assertEqual(self.related_to("成都的城市规划", "正文", ("首次到成都", "游记"), ("成衣", "都好")), {"首次到成都": ["成都"]})
+
+    def test_a_greeting_is_no_subject(self):
+        greeting = "本节目由某某科技赞助播出，欢迎在各大平台订阅并留下您的评论。"
+        self.assertEqual(self.related_to("咖啡烘焙入门", greeting + "聊聊咖啡烘焙。", ("围棋", greeting), ("咖啡烘焙机", "选购")),
+                         {"咖啡烘焙机": ["咖啡烘焙"]})
+
+    def test_comparing_needs_no_write(self):
+        self.put("focus")
+        with patch.object(self.space, "transaction", side_effect=AssertionError("a write")):
+            self.assertEqual(self.device("related", kind="doc", id="focus")["items"], [])
+
+    def test_two_characters_have_to_be_in_both_titles(self):
+        self.assertEqual(self.related_to("城市里的观鸟指南", "咖啡馆的窗外也能看鸟。", ("北宋汴京的夜市", "城市的灯火。"), ("手冲咖啡", "水温。")), {})
+
+    def test_common_characters_inside_names(self):
+        self.assertEqual(self.related_to("公司法与维也纳、第一性原理", "这周重读百年孤独与拉丁美洲文学。",
+            ("新公司法解读", "正文"), ("维也纳三日", "正文"), ("第一性原理", "正文"), ("百年孤独与拉丁美洲文学", "正文"), ("某公司", "正文")),
+            {"新公司法解读": ["公司法"], "维也纳三日": ["维也纳"], "第一性原理": ["第一性原理"], "百年孤独与拉丁美洲文学": ["百年孤独与拉丁美洲文学"]})
+
+    def test_other_alphabets_and_long_headers(self):
+        header = "---\nnotes: " + "x" * 3000 + "\n---\n"
+        self.assertEqual(self.related_to("Квантовая физика", "正文", ("Физика: квантовая", header + "Schrödinger")),
+                         {"Физика: квантовая": ["квантовая", "физика"]})
+        self.assertEqual(self.device("related", kind="doc", id="focus")["items"][0]["summary"], "Schrödinger")
+
     def test_invalid_filters(self):
         for bad in (dict(category="投资"), dict(owned="all"), dict(list="tags"), dict(source=1), dict(list=["a"])):
             self.reject(400, "invalid_request", self.device, "shelf", **bad)
         self.reject(400, "invalid_request", self.device, "shelf_facets", x=1)
 
     def test_capabilities_and_revoked_device(self):
-        everything = dict(version=1, labels=True, filters=True, lists=True, brief=True)
+        everything = dict(version=1, labels=True, filters=True, lists=True, brief=True, related=True, series=True)
         for session in (self.owner, self.member, self.device):
             self.assertEqual(session("capabilities")["library"], everything)
         self.assertEqual(self.join("guest")("capabilities")["library"], dict(everything, labels=False, lists=False))

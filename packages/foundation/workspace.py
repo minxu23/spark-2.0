@@ -9,6 +9,7 @@ import sqlite3
 import time
 import uuid
 from contextlib import closing, contextmanager
+from time import monotonic
 
 from .turns import Turns
 
@@ -18,11 +19,12 @@ DEFAULT_QUOTA = 100
 REJECTIONS_KEPT = 200
 # Clients give up after 30 seconds.
 TURN_WAIT = 20
+COMPARING = Turns()
 # A full disk would also stop sign-in, withdrawals and backups. Stop adding content before that.
 DISK_RESERVE = 512 * 1024 * 1024
 # Requests that change nothing. They run side by side and never wait for a write.
 READING = frozenset({
-    "capabilities", "search", "versions", "pull", "read", "sharing", "shelf", "reader", "reading_earlier", "shelf_facets", "brief",
+    "capabilities", "search", "versions", "pull", "read", "sharing", "shelf", "reader", "reading_earlier", "shelf_facets", "brief", "related",
     "report_get", "personal_get", "continuity_list", "review_get", "handoff_resolve", "jobs", "status", "preview", "storage",
     "public_sources", "public_latest", "public_marks", "subscription_sources", "subscription_inbox",
     "model_settings", "relays",
@@ -412,10 +414,12 @@ class Workspace:
         if op == "model_test":
             from .member_models import test
             return test(self, token, data)
+        began = monotonic()
         if op in READING:
             try:
                 with self.reading(token, op) as c:
-                    return self.dispatch(c, op, token, data, int(time.time()), {})
+                    result = self.dispatch(c, op, token, data, int(time.time()), {})
+                return self.compared(result, began) if op == "related" else result
             except Unsettled:
                 pass  # The usual way settles it.
         event = {"actor": "", "target": "", "action": op if op in AUDITED_MEMBERSHIP or op in publications.OPERATIONS else None}
@@ -439,7 +443,15 @@ class Workspace:
             c.execute("RELEASE request")
         if failure is not None:
             raise failure
-        return result
+        return self.compared(result, began) if op == "related" else result
+
+    @staticmethod
+    def compared(result, began):
+        """Comparing keeps the processor busy, so it happens outside the database and members take turns."""
+        from .library import related
+        caller, focus, others = result
+        with COMPARING.turn(caller, max(0, TURN_WAIT - (monotonic() - began)), Problem(500, "busy")):
+            return related(focus, others)
 
     def dispatch(self, c, op, token, data, now, event):
         require(type(data) is dict)
