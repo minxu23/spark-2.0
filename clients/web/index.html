@@ -12,6 +12,7 @@
   <script defer src="/markdown.js"></script>
   <script defer src="/reader-text.js"></script>
   <script defer src="/pairing.js"></script>
+  <script defer src="/access.js"></script>
   <script defer src="/investment-analysis.js"></script>
   <script defer src="/investment-reviews.js"></script>
   <script defer src="/investment.js"></script>
@@ -44,15 +45,39 @@
           <button>加入</button>
         </form>
       </details>
+      <details class="join">
+        <summary>账号被移除，收到了恢复码？</summary>
+        <p>恢复码由所有者签发，5 分钟内有效，只能用一次。需要同时填写你原来的访问令牌。恢复后原来的令牌作废，换成新的令牌。</p>
+        <form id="recover" autocomplete="off">
+          <label for="recover-token">原来的访问令牌</label>
+          <input id="recover-token" type="password" required autocomplete="off" spellcheck="false">
+          <label for="recover-code">恢复码</label>
+          <input id="recover-code" type="password" required autocomplete="off" spellcheck="false">
+          <div id="recover-next" hidden>
+            <p>这是恢复后要用的新令牌。请先存好，再点「我已保存，恢复账号」。</p>
+            <p><code id="recover-chosen"></code></p>
+            <button id="recover-copy" type="button">复制新令牌</button>
+          </div>
+          <button id="recover-submit">下一步</button>
+        </form>
+      </details>
     </div>
     <div id="issued" hidden>
-      <h2 id="issued-title" tabindex="-1">已加入，请先保存你的访问令牌</h2>
+      <h2 id="issued-title" tabindex="-1">请先保存你的访问令牌</h2>
       <p>令牌只显示这一次，以后每次连接都要用它。请存进密码管理器，不要发给别人。</p>
       <p><code id="issued-token"></code></p>
-      <p id="issued-guest" hidden>你是访客，网页版目前不支持访客。请在 Mac 客户端用这个令牌连接，阅读分享给你的资料。</p>
+      <p id="issued-guest" hidden>你是访客，只能阅读别人单独共享给你的文章。进入后可以在「我的」复制编号，发给要共享文章的人。</p>
       <div class="actions">
         <button id="issued-copy" type="button">复制令牌</button>
         <button id="issued-enter" type="button" class="primary">我已保存，进入</button>
+      </div>
+    </div>
+    <div id="suspended" hidden>
+      <h2 id="suspended-title" tabindex="-1"></h2>
+      <p id="suspended-text"></p>
+      <div class="actions">
+        <button id="suspended-cancel" type="button" class="primary">撤回注销申请</button>
+        <button id="suspended-refresh" type="button">刷新状态</button>
       </div>
     </div>
   </section>
@@ -75,6 +100,7 @@
       <button type="button" data-action="view" data-value="jobs">任务中心</button>
       <button type="button" data-action="view" data-value="results">成果</button>
       <button type="button" data-action="view" data-value="research" hidden>研究项目</button>
+      <button type="button" data-action="view" data-value="members" hidden>成员管理</button>
     </nav>
     <form id="shelf-form" class="filters shelf-form" role="search" aria-label="搜索资料" hidden>
       <label>搜索 <input id="shelf-query" type="search" placeholder="标题或正文" autocomplete="off"></label>
