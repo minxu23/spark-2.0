@@ -836,6 +836,9 @@ public extension ShelfItem {
                 connection.unconfirmed = false
                 await connection.sync.resume()
                 await followHandoff()
+                // These were asked for without a network. A list that is asking right now came here by itself.
+                for list in [connection.today, connection.shelf] where list.problem != nil && !list.loading { await list.reload() }
+                if connection.brief.problem != nil || connection.facets.problem != nil || connection.reading.problem != nil { await connection.refreshToday() }
             } else {
                 // The role or the abilities changed, so the screens start anew.
                 try await finish(connection.client, token: connection.token, service: connection.service, status: status, remember: true)
