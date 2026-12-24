@@ -260,7 +260,7 @@ globalThis.createShelf = host => {
   }
 
   return {
-    available: () => can("filters"), filters, loadFacets, loadBrief, render, side, title, collected, narrowed, today, act, note, find: host.find,
+    available: () => can("filters"), filters, sources: () => (facets?.sources ?? []).map(({ name }) => name), loadFacets, loadBrief, render, side, title, collected, narrowed, today, act, note, find: host.find,
     pick: (name, value) => { if (["source", "owned"].includes(name)) change({ [name]: value }); },
     clear: () => { chosen = blank(); },
     reset: () => { ticket++; chosen = blank(); facets = brief = null; saving.clear(); }

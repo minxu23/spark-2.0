@@ -8,7 +8,7 @@ const { parseHTML } = require("linkedom");
 
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 const code = fs.readFileSync(path.join(__dirname, "subscription.js"), "utf8");
-const research = ["markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "shelf.js", "investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
+const research = ["markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "shelf.js", "editor.js", "investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
 
 const execution = actions => ({ location: "team", waitReason: "", actions: ["status", ...actions] });
 const freeTerms = { result: "private", paidModel: false, modelCost: 0, audioUploadBytes: 0 };
@@ -5368,4 +5368,160 @@ test("今天选了分类时列出这一类的全部资料，查看全部沿用�
   await app.click("shelf-category", "论文");
   assert.match(app.$("main-list").textContent, /没有符合条件的资料/);
   assert.doesNotMatch(app.$("main-list").textContent, /还没有共享给你/);
+});
+
+// A small service that keeps articles the way the real one does.
+function keeper({ feed = [] } = {}) {
+  const docs = new Map([["a", { title: "旧标题", body: "# 开头\n\n第一段", rev: 3, archived: false, labels: { category: "论文", source: "arXiv" } }]]);
+  const receipts = new Map(), state = { docs, lose: false, items: feed };
+  const app = page(() => null, (op, body) => {
+    const doc = docs.get(body.id);
+    if (op === "put") {
+      const digest = JSON.stringify(body), prior = receipts.get(body.request);
+      if (prior && prior.digest !== digest) return { status: 409, body: { error: "request_changed" } };
+      if (!prior) {
+        if (doc?.archived || body.base !== (doc?.rev ?? 0)) return { status: 409, body: { error: "revision_conflict" } };
+        docs.set(body.id, { title: body.title, body: body.body, rev: body.base + 1, archived: false,
+          labels: { category: body.category ?? doc?.labels.category ?? "", source: doc?.labels.source ?? "" } });
+        receipts.set(body.request, { digest, reply: { id: body.id, rev: body.base + 1 } });
+      }
+      if (state.lose) { state.lose = false; return { status: 503, body: { error: "busy" } }; }
+      return receipts.get(body.request).reply;
+    }
+    if (op === "read" || op === "reader") {
+      if (!doc || doc.archived) return { status: 404, body: { error: "not_found" } };
+      return op === "read" ? { id: body.id, owner: "me", title: doc.title, body: doc.body, rev: doc.rev, archived: false, shared: false, attachments: [] } :
+        readingItem("doc", body.id, { title: doc.title, body: doc.body, rev: doc.rev, version: 0, owner: "me", labels: doc.labels });
+    }
+    if (op === "archive" || op === "restore") {
+      if (body.rev !== doc.rev) return { status: 409, body: { error: "revision_conflict" } };
+      doc.rev++; doc.archived = op === "archive";
+      return { id: body.id, rev: doc.rev, archived: doc.archived };
+    }
+    if (op === "label") { doc.labels = { category: body.category, source: body.source }; return body; }
+    const alive = [...docs].filter(([, entry]) => !entry.archived);
+    if (op === "versions") return Object.fromEntries(alive.map(([id, { rev }]) => [id, rev]));
+    if (op === "pull") return { items: [...docs].map(([id, { title, rev, archived }]) => ({ id, title, rev, archived, owner: "me" })), next: null };
+    if (op === "shelf") return { items: alive.map(([id, { title, rev, labels }]) => labelled(id, { title, rev, ...labels })), next: null };
+    if (op === "subscription_clip") {
+      state.items = body.urls.map((url, index) => ({ id: `c${index}`, source: "single-1", state: "unknown", title: url, url, video: url.includes("youtube") ? "abcdefghijk" : "", document: "", job: "", published: "" }));
+    }
+    if (op === "subscription_plan") return { plan: "p1", count: body.selected.length, allowAudio: false, service: "team", groups: [], model: "仅抓取正文",
+      ...freeTerms, expectedCalls: 0, remaining: 5 };
+    if (op === "subscription_confirm") return { plan: "p1" };
+    if (op === "subscription_start") return { jobs: [], documents: state.items.slice(1).map(item => item.id), failed: ["c0"], leftOut: 0 };
+    return { capabilities: { ...shelfCaps, documentImport: true }, shelf_facets: shelfFacets, continuity_list: { items: [] },
+      personal_get: { version: 0, fields: {} }, brief: { today: 1, total: 0, unread: 0, items: [], edition: null } }[op] ??
+      { ...fixture(), items: state.items };
+  });
+  const write = async (name, value) => {
+    const field = app.$("dialog").querySelector(`[name="${name}"]`);
+    field.value = value;
+    await app.fire(field, "input");
+  };
+  const settle = async () => { for (let i = 0; i < 6; i++) await app.settle(); };
+  const open = async () => {
+    await app.connect({ stay: true });
+    await app.click("view", "shelf");
+    await app.click("document", "a");
+    await settle();
+  };
+  return { app, state, docs, write, settle, open };
+}
+
+test("随手记：关掉后内容还在，回复丢失再保存不重复，存好后出现在书架", async () => {
+  const { app, state, docs, write, settle } = keeper();
+  await app.connect({ stay: true });
+  await app.click("view", "shelf");
+  await app.fire(app.$("capture"), "click");
+  await app.click("capture", "note");
+  await write("body", "# 散步时想到\n\n<b>第二行</b>");
+  await app.click("close");
+  assert.equal(warnsOnLeave(app), true);
+  await app.fire(app.$("capture"), "click");
+  assert.match(app.$("note-form").querySelector('[name="body"]').value, /散步时想到/);
+  state.lose = true;
+  await app.fire(app.$("note-form"), "submit");
+  await settle();
+  assert.equal(app.$("dialog").open, true);
+  await app.fire(app.$("note-form"), "submit");
+  await settle();
+  assert.equal(app.$("dialog").open, false);
+  assert.equal(docs.size, 2);
+  const [, saved] = [...docs][1];
+  assert.deepEqual([saved.title, saved.rev, saved.labels.category], ["散步时想到", 1, "随手记"]);
+  assert.match(app.$("main-list").textContent, /散步时想到/);
+  assert.equal(warnsOnLeave(app), false);
+});
+
+test("编辑文章：预览、别处改过时先选择，覆盖后回到文章并停用旧草稿", async () => {
+  const { app, docs, write, settle, open } = keeper();
+  await open();
+  await app.click("reader-edit", "a");
+  await settle();
+  assert.equal(app.$("edit-form").querySelector('[name="body"]').value, "# 开头\n\n第一段");
+  await write("body", "# 开头\n\n改过的**段落**<img src=x>");
+  await app.click("edit-preview", "1");
+  assert.equal(app.$("edit-preview").querySelector("strong").textContent, "段落");
+  assert.equal(app.$("edit-preview").querySelector("img"), null);
+  Object.assign(docs.get("a"), { body: "另一端的正文", rev: 4 });
+  await app.fire(app.$("edit-form"), "submit");
+  await settle();
+  assert.equal(docs.get("a").body, "另一端的正文");
+  assert.match(app.$("dialog").textContent, /在别处改过/);
+  await app.click("edit-overwrite", "a");
+  await app.flushTimers();
+  await settle();
+  assert.equal(docs.get("a").rev, 5);
+  assert.match(docs.get("a").body, /改过的/);
+  assert.equal(app.$("dialog").classList.contains("as-page"), true);
+  assert.match(app.$("reader-scroll").textContent, /改过的段落/);
+  assert.equal(warnsOnLeave(app), false);
+});
+
+test("改分类和来源，移到废纸篓后可以恢复", async () => {
+  const { app, docs, settle, open } = keeper();
+  await open();
+  await app.click("reader-label", "a");
+  await settle();
+  assert.equal(app.$("label-form").querySelector('[name="source"]').value, "arXiv");
+  assert.equal(app.$("label-form").querySelector('[name="category"]').value, "论文");
+  app.$("label-form").querySelector('[name="category"]').value = "报告";
+  await app.fire(app.$("label-form"), "submit");
+  await settle();
+  assert.deepEqual(docs.get("a").labels, { category: "报告", source: "arXiv" });
+  assert.match(app.$("dialog").querySelector(".reader-head").textContent, /报告/);
+  await app.click("reader-archive", "a");
+  await settle();
+  await app.click("archive-confirm");
+  await settle();
+  assert.equal(docs.get("a").archived, true);
+  assert.doesNotMatch(app.$("main-list").textContent, /旧标题/);
+  await app.click("view", "trash");
+  await settle();
+  assert.equal(app.$("workspace-title").textContent, "废纸篓");
+  await app.click("bin-restore", "a");
+  await settle();
+  assert.equal(docs.get("a").archived, false);
+  assert.match(app.$("main-list").textContent, /废纸篓是空的/);
+  await app.click("view", "shelf");
+  await settle();
+  assert.match(app.$("main-list").textContent, /旧标题/);
+});
+
+test("收录网页链接一步完成，含节目时先看计划", async () => {
+  const { app, settle } = keeper();
+  await app.connect({ stay: true });
+  await app.fire(app.$("capture"), "click");
+  app.$("clip-form").querySelector('[name="urls"]').value = "https://a.invalid/1\nhttps://a.invalid/2";
+  await app.fire(app.$("clip-form"), "submit");
+  await settle();
+  assert.deepEqual(callsFor(app, "subscription_start"), [{ plan: "p1" }]);
+  assert.match(app.$("feedback").textContent, /已收录 1 篇。1 个链接没有抓到/);
+  await app.fire(app.$("capture"), "click");
+  app.$("clip-form").querySelector('[name="urls"]').value = "https://www.youtube.com/watch?v=abcdefghijk";
+  await app.fire(app.$("clip-form"), "submit");
+  await settle();
+  assert.equal(callsFor(app, "subscription_start").length, 1);
+  assert.equal(app.$("workspace-title").textContent, "订阅工作台");
 });
