@@ -138,9 +138,12 @@ import SparkCore
         // Words on the way go through `settle`, which reads the other side as well. Nobody wants a text to change under the cursor.
         guard isOn, !skipped.contains(key), !page.isWriting, timers[key] == nil, !running.contains(key),
               let connection, let document = page.document, page.offlineSince == nil else { return }
+        let version = page.record.version, restored = page.record.restored, erasures = store.erasures
         do {
             let state = try await connection.client.personal(kind: key.kind, id: key.id)
-            guard isOn, !Task.isCancelled, !page.isWriting, timers[key] == nil, !running.contains(key), state.version != page.record.version || state.restored != page.record.restored,
+            // `settle` may have come and gone meanwhile. Then this answer is older than what is known, and would bring back what the person changed.
+            guard page.record.version == version, page.record.restored == restored, store.erasures == erasures, state.version != version || state.restored != restored,
+                  isOn, !Task.isCancelled, !page.isWriting, timers[key] == nil, !running.contains(key),
                   page.document?.rev == document.rev, state.rev ?? document.rev == document.rev, await page.join(state) else { return }
             if page.record.waits { await settle(key, on: page) }
         } catch {

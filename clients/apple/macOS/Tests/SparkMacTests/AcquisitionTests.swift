@@ -9,6 +9,7 @@ import Testing
         ("<script type='application/ld+json'>{\"@graph\":[{\"@type\":\"WebSite\",\"name\":\"站\"},{\"@type\":[\"NewsArticle\"],\"datePublished\":\"2026-12-01T08:30:00+08:00\",\"author\":[{\"name\":\"林一\"},{\"name\":\"周文\"}]}]}</script><meta name='author' content='网站'>", "林一、周文", "2026-12-01T08:30:00+08:00"),
         ("<meta name='author' content=' Lin  Yi '><meta property='article:published_time' content='2026-12-01'>", "Lin Yi", "2026-12-01"),
         ("<script type='application/ld+json'>{broken</script><meta property='article:author' content='林一'>", "林一", ""),
+        ("<script type='application/ld+json'>{\"@type\":\"Article\",\"datePublished\":{\"toString\":null,\"valueOf\":null},\"author\":{\"name\":{\"toString\":null,\"valueOf\":null}}}</script><meta name='author' content='林一'>", "林一", ""),
         ("", "", "")])
     @MainActor func aPageTellsItsAuthorAndDate(_ head:String,_ author:String,_ published:String) async throws {
         let text = String(repeating:"这是一段足够长的合成正文，用来检查网页自己写明的作者和日期。",count:12)

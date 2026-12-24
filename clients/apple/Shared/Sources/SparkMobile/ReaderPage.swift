@@ -72,7 +72,12 @@ import SparkCore
     /// The windows that show it.
     @ObservationIgnored private var openings = 0
     /// The cursor stands in one of its notes.
-    @ObservationIgnored public var isWriting = false
+    public var isWriting: Bool { !editors.isEmpty }
+    @ObservationIgnored private var editors = Set<UUID>()
+
+    public func setWriting(_ isWriting: Bool, in editor: UUID) {
+        if isWriting { editors.insert(editor) } else { editors.remove(editor) }
+    }
     public func show(_ on: Bool) { openings = max(0, openings + (on ? 1 : -1)) }
 
     init(item: ShelfItem, connection: Connection) {
@@ -347,10 +352,10 @@ import SparkCore
             guard following || new != saved ?? document else { return followWanted() }
             let texts = [ReadingSection.summary: new.summary, .body: new.body]
             let highlights = connection.store.record(item.key).highlights
-            let (parsed, outlines, split, spots, digest) = await Task.detached {
+            let (parsed, outlines, split, spots, digest, facts) = await Task.detached { [item] in
                 let parsed = texts.mapValues { ArticleBlock.parse($0, title: new.title) }
                 return (parsed, parsed.mapValues(Self.headings), texts.mapValues(SparkText.paragraphs), Self.locate(highlights, in: parsed),
-                        SparkTransport.fingerprint(Data((new.summary + "\u{0}" + new.body).utf8)))
+                        SparkTransport.fingerprint(Data((new.summary + "\u{0}" + new.body).utf8)), Self.facts(of: new, item))
             }.value
             guard !connection.ended, round == hidings else { return }
             let first = document == nil
@@ -371,7 +376,7 @@ import SparkCore
             self.spots = changed || first ? spots : spots.merging(known) { $1 }
             if changed { (moved, stuck, confirming, earlier) = ([], [], [], nil) }
             original = Self.original(of: new)
-            facts = Self.facts(of: new, item)
+            self.facts = facts
             // One that was made while the text was being read again.
             if record.highlights != highlights { self.spots.merge(Self.locate(record.highlights, in: parsed)) { old, _ in old } }
             if changed { files = [:]; pictures = .none }

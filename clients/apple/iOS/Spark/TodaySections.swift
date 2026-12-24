@@ -125,7 +125,7 @@ struct FoldingTitle: View {
             }
             .frame(minHeight: 44).contentShape(.rect)
         }
-        .buttonStyle(.plain).accessibilityHint(isOpen ? "收起" : "展开")
+        .buttonStyle(.plain).accessibilityValue(isOpen ? "已展开" : "已收起").accessibilityHint(isOpen ? "收起" : "展开")
         .listRowInsets(EdgeInsets(top: 0, leading: 21, bottom: 0, trailing: 21))
     }
 }

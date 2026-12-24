@@ -355,9 +355,10 @@ public struct CaptureFailure: LocalizedError, Sendable {
                   try { const value = JSON.parse(script.textContent); things.push(...[value].flat(), ...[value].flat().flatMap(v => v?.['@graph'] || [])) } catch {}
                 }
                 const article = things.find(t => t && [t['@type']].flat().some(k => /(?:Article|Posting|Report)$/.test(k)) && (t.author || t.datePublished)) || {}
-                const names = [article.author].flat().map(a => clean(String(typeof a === 'string' ? a : a?.name || ''))).filter(Boolean)
+                const word = v => typeof v === 'string' ? clean(v) : ''
+                const names = [article.author].flat().slice(0,20).map(a => word(a) || word(a?.name)).filter(Boolean)
                 return [(names.slice(0,3).join('、') || meta(['author','article:author','dc.creator','parsely-author'])).slice(0,200),
-                        clean(String(article.datePublished || '') || meta(['article:published_time','datePublished','pubdate','publishdate','parsely-pub-date','dc.date'])).slice(0,40)]
+                        (word(article.datePublished) || meta(['article:published_time','datePublished','pubdate','publishdate','parsely-pub-date','dc.date'])).slice(0,40)]
               }
               const visible = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'
               const gate = /(?:sign in|log in|login|subscribe|register)\s+(?:now\s+)?to\s+(?:continue|read|view|access)|(?:please\s+)?(?:sign in|log in)\s+to\s+your account|(?:请)?(?:登录|登陆|注册|订阅|付费)\s*后\s*(?:继续\s*)?(?:阅读|查看)|仅限(?:付费)?会员|请完成.{0,8}验证|完成验证后即可继续访问/i
@@ -483,7 +484,8 @@ public struct CaptureFailure: LocalizedError, Sendable {
               // Some pages hold the same text once for each screen size.
               if (wantsArticle) markdown = markdown.split('\n\n').filter((part,i,all) => part.length < 40 || part !== all[i-1]).join('\n\n')
               if (markdown.length > 2000000) return ['', '', '', '网页正文过大，请手动选择需要的内容。']
-              const [author,published] = facts()
+              let author = '', published = ''
+              try { [author,published] = facts() } catch {}
               return [title.slice(0,500),markdown,(text || image) && !endsInTeaser ? 'body' : 'links','',author,published]
             }
             """#

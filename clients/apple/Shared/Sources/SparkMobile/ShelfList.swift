@@ -23,6 +23,8 @@ import SparkCore
     public private(set) var isCut = false
     /// Articles of a service whose notes on this phone hold the words. The service does not search these.
     public private(set) var noted = [ShelfItem]()
+    /// The answer of the service is there, but the notes of this phone are still being gone through.
+    public private(set) var searching = false
     /// So many more have the words in their notes, but nobody asked the service for them.
     public private(set) var unlisted = 0
     /// The days and months that the person closed.
@@ -30,6 +32,8 @@ import SparkCore
     public var hasMore: Bool { next != nil }
 
     @ObservationIgnored weak var connection: Connection?
+    /// What was asked for last, which is on its way until the list on screen has it.
+    @ObservationIgnored private(set) var wanted = (query: "", order: ShelfOrder.newest)
     private var next: String?
     private var cursors = Set<String>()
     private var round = 0
@@ -55,8 +59,8 @@ import SparkCore
     /// Reads the first page. The current list stays until the new one arrives.
     public func reload(query: String? = nil, order: ShelfOrder? = nil, now: Date = Date()) async {
         round += 1
-        let wanted = query ?? self.query, sorted = connection?.isLocal == true && !onlyToday ? order ?? self.order : .newest
-        await load(query: wanted, order: sorted, after: "", start: onlyToday ? Self.week(now) : 0, round: round)
+        wanted = (query ?? wanted.query, connection?.isLocal == true && !onlyToday ? order ?? wanted.order : .newest)
+        await load(query: wanted.query, order: wanted.order, after: "", start: onlyToday ? Self.week(now) : 0, round: round)
     }
 
     /// Rows of the earlier choice leave at once, so they never stand under the new one.
@@ -108,6 +112,7 @@ import SparkCore
         let asked = Date()
         loading = true
         problem = nil
+        if after.isEmpty { searching = false }
         do {
             let page = try await connection.client.shelf(query: query, today: start, after: after, filter: filter, order: order)
             var rows = page.items, following = page.next
@@ -136,7 +141,12 @@ import SparkCore
             loaded = true
             loading = false
             // The notes of this phone are asked only about everything, because nobody knows whether an unknown article fits a filter.
-            guard after.isEmpty, !connection.isLocal, filter == ShelfFilter(), let own = await connection.notes(with: SearchWords(query)), round == self.round else { return }
+            guard after.isEmpty, !connection.isLocal, filter == ShelfFilter(), !query.isEmpty else { return }
+            searching = true
+            let own = await connection.notes(with: SearchWords(query))
+            guard round == self.round else { return }
+            searching = false
+            guard let own else { return }
             (hits, noted, unlisted) = (own.hits, own.items, own.left)
         } catch {
             guard round == self.round else { return }

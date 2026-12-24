@@ -18,6 +18,8 @@ private actor PersonalService {
     var holding = false
     /// Answers about the notes wait. The count tells how often somebody asked.
     var slow = false, asked = 0
+    /// Only this one of them waits.
+    var late = 0
     var gone = Set<String>(), most = 500
     /// The person has no room left.
     var full = false
@@ -66,11 +68,12 @@ private actor PersonalService {
             return try reply(200, ["type": "reading", "target": ["kind": "doc", "id": "a"], "stateVersion": 0, "sourceRev": rev, "expires": 9])
         case "personal_get":
             asked += 1
+            let number = asked
             var all = fields
             if !marks.isEmpty { all["marksByID"] = marks }
             var state: [String: Any] = ["version": version, "sourceRev": 1, "rev": rev, "fields": all]
             if let restored { state["restored"] = restored }
-            while slow { try await Task.sleep(for: .milliseconds(2)) }
+            while slow || late == number { try await Task.sleep(for: .milliseconds(2)) }
             return try reply(200, state)
         case "personal_patch":
             let request = input["request"] as! String
@@ -226,21 +229,25 @@ private actor PersonalService {
 
     @Test func aLookNeitherTouchesWhatIsTypedNorDropsWhatWaits() async throws {
         let service = PersonalService(), page = try await phone(service).page(.sample("a")), sync = try #require(page.connection?.sync)
+        let editor = UUID(), other = UUID()
         await open(page)
-        page.isWriting = true
+        // One of them closes after the other opened.
+        page.setWriting(true, in: other)
+        page.setWriting(true, in: editor)
+        page.setWriting(false, in: other)
         await elsewhere(service, "别处")
         await sync.glance(page)
         #expect(page.record.reflection.isEmpty)
         // The cursor came while the answer was on its way.
-        page.isWriting = false
+        page.setWriting(false, in: editor)
         await service.set { $0.slow = true }
         let asked = await service.asked, look = Task { await sync.glance(page) }
         while await service.asked == asked { try await Task.sleep(for: .milliseconds(2)) }
-        page.isWriting = true
+        page.setWriting(true, in: editor)
         await service.set { $0.slow = false }
         await look.value
         #expect(page.record.reflection.isEmpty)
-        page.isWriting = false
+        page.setWriting(false, in: editor)
         await sync.glance(page)
         #expect(page.record.reflection == "别处")
 
@@ -254,6 +261,24 @@ private actor PersonalService {
         await sync.glance(page)
         #expect(page.record.reflection == "别处又写\n\n这里" && !page.record.waits)
         #expect(await service.get { $0.fields["remark"] as? String } == "别处又写\n\n这里")
+    }
+
+    /// The answer to a look took so long that the person changed the words and sent them in between.
+    @Test func aLookThatComesLateBringsNothingBack() async throws {
+        let service = PersonalService(), page = try await phone(service).page(.sample("a")), sync = try #require(page.connection?.sync)
+        await open(page)
+        page.setReflection("旧")
+        #expect(await until { !page.record.waits && !sync.isWorking })
+        await service.set { $0.fields["other"] = 1; $0.version += 1; $0.late = $0.asked + 1 }
+        let asked = await service.asked, look = Task { await sync.glance(page) }
+        while await service.asked == asked { try await Task.sleep(for: .milliseconds(2)) }
+        page.setReflection("新")
+        #expect(await until { !page.record.waits && !sync.isWorking })
+        #expect(await service.get { $0.fields["remark"] as? String } == "新")
+        await service.set { $0.late = 0 }
+        await look.value
+        #expect(page.record.reflection == "新" && !page.record.waits)
+        #expect(await service.get { $0.fields["remark"] as? String } == "新")
     }
 
     @Test func aLookLeavesAChangedTextForTheNextOpening() async throws {

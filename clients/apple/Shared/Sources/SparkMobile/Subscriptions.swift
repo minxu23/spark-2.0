@@ -207,6 +207,10 @@ import SparkCore
         (feed.group, feed.skipsShorts) = (group.trimmingCharacters(in: .whitespacesAndNewlines), skipsShorts)
         guard save(feed), feed.title != old else { return }
         do { try await library.rename(feed: id, to: feed.title) } catch { problem = MobileSession.message(error) }
+        if let folded = session?.local?.folded, folded.names.contains(old) {
+            folded.set(feed.title, true)
+            if !feeds.contains(where: { $0.title == old }) { folded.set(old, false) }
+        }
         await session?.local?.refreshLists()
     }
 

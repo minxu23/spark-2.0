@@ -8,6 +8,8 @@ import SwiftUI
     var picked: Set<ShelfItem.Key>?
     /// Waits for the answer whether they go into the trash.
     var discarding = [ShelfItem]()
+    /// Articles are on their way into the trash.
+    var moving = false
     var shared: Shared?
     /// What did not work.
     var problem: String?
@@ -76,7 +78,7 @@ struct RowQuestions: ViewModifier {
                                 isPresented: Binding(get: { !work.discarding.isEmpty }, set: { if !$0 { work.discarding = [] } }), titleVisibility: .visible, presenting: work.discarding) { leaving in
                 Button("移到废纸篓", role: .destructive) { archive(leaving) }
             } message: { leaving in
-                Text((leaving.count == 1 ? "「\(leaving[0].title)」" : "") + connection.trashWords(shared: leaving.contains { $0.shared != false }, syncs: session.librarySync?.isOn == true))
+                Text((leaving.count == 1 ? "「\(leaving[0].title)」" : "") + connection.trashWords(shared: leaving.count { $0.shared != false }, of: leaving.count, syncs: session.librarySync?.isOn == true))
             }
             .alert("没有完成", isPresented: Binding(get: { work.problem != nil }, set: { if !$0 { work.problem = nil } })) {} message: { Text(simplified: work.problem ?? "") }
             .sheet(item: $work.shared) { ShareSheet(item: $0.item).presentationDetents([.medium, .large]) }
@@ -87,10 +89,9 @@ struct RowQuestions: ViewModifier {
 
     private var bar: some View {
         let chosen = chosen
-        return HStack(spacing: 18) {
-            Text("已选 \(chosen.count) 篇").monospacedDigit()
-            Spacer(minLength: 0)
-            Button(chosen.count == items.count ? "全不选" : "全选") { work.picked = chosen.count == items.count ? [] : Set(items.map(\.key)) }
+        let count = Text(work.moving ? "正在移到废纸篓…" : work.wanted != nil ? "正在清点…" : "已选 \(chosen.count) 篇").monospacedDigit()
+        let buttons = HStack(spacing: 18) {
+            Button(chosen.count == items.count ? "全不选" : "全选") { work.picked = chosen.count == items.count ? [] : Set(items.map(\.key)) }.disabled(items.isEmpty || work.moving)
             Menu("处理") {
                 Button("加星标") { mark(.starred, true) }
                 Button("稍后再读") { mark(.later, true) }
@@ -100,8 +101,13 @@ struct RowQuestions: ViewModifier {
                 let own = chosen.filter(connection.canArchive)
                 if !own.isEmpty { Button(own.count == chosen.count ? "移到废纸篓" : "把自己的 \(own.count) 篇移到废纸篓", role: .destructive) { work.discarding = own } }
             }
-            .disabled(chosen.isEmpty)
-            Button("取消") { work.picked = nil }
+            .disabled(chosen.isEmpty || work.moving || work.wanted != nil)
+            Button("取消") { (work.picked, work.wanted) = (nil, nil) }
+        }
+        // Large letters need two lines.
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 18) { count; Spacer(minLength: 0); buttons }.lineLimit(1).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 0) { count; buttons }.frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(RoomyButton()).font(.callout).foregroundStyle(Color.tone(.ink))
         .padding(.horizontal, 21).padding(.vertical, 6)
@@ -114,9 +120,13 @@ struct RowQuestions: ViewModifier {
     }
 
     private func archive(_ leaving: [ShelfItem]) {
+        let picked = work.picked
+        work.moving = true
         Task {
             work.problem = await connection.archive(leaving)
-            work.picked = nil
+            work.moving = false
+            // The person may have begun to choose others meanwhile.
+            if work.picked == picked { work.picked = nil } else { work.picked?.subtract(leaving.map(\.key)) }
             for item in leaving where connection.isGone(item) { _ = place.close(item.key) }
         }
     }
@@ -124,14 +134,14 @@ struct RowQuestions: ViewModifier {
 
 extension Connection {
     /// What follows when an article goes into the trash.
-    func trashWords(shared: Bool, syncs: Bool) -> String {
+    func trashWords(shared: Int, of all: Int, syncs: Bool) -> String {
         if isLocal { return (syncs ? "同步过的文章，在服务上也会移到废纸篓。" : "") + "可以在书架底部的废纸篓里恢复。" }
-        return shared ? "所有设备上都不再显示，共享也会停止。以后恢复，要在 Mac 或网页版重新共享。" : "所有设备上都不再显示。可以在书架底部的废纸篓里恢复。"
+        return shared > 0 ? "所有设备上都不再显示，\(all > 1 && shared < all ? "其中 \(shared) 篇的" : "")共享也会停止。以后恢复，要在 Mac 或网页版重新共享。" : "所有设备上都不再显示。可以在书架底部的废纸篓里恢复。"
     }
 }
 
 extension ReaderPage {
-    func trashWords(syncs: Bool) -> String { connection?.trashWords(shared: isShared, syncs: syncs) ?? "" }
+    func trashWords(syncs: Bool) -> String { connection?.trashWords(shared: isShared ? 1 : 0, of: 1, syncs: syncs) ?? "" }
 }
 
 /// Says how many articles go to which model before anything is sent. Without a model it lets the person choose one first.
@@ -156,7 +166,7 @@ struct SummaryQuestion: ViewModifier {
             .confirmationDialog(title, isPresented: $asking, titleVisibility: .visible) {
                 if let plan, !plan.articles.isEmpty {
                     Button("开始") {
-                        session.episodes?.start(plan.articles)
+                        Task { await session.episodes?.start(plan.articles) }
                         begun()
                     }
                 }

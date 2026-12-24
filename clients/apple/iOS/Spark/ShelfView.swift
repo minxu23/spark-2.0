@@ -124,6 +124,8 @@ struct ShelfView: View {
         .linedRow(margin: 4)
         .task(id: connection.store.stamp) {
             subscriptions.open()
+            // Every letter of a note counts as a change.
+            if !subscriptions.tallies.isEmpty, (try? await Task.sleep(for: .milliseconds(500))) == nil { return }
             await subscriptions.count()
         }
         .sheet(isPresented: $following) {
@@ -234,9 +236,9 @@ struct ShelfChoices: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Chips(choices: [("全部", .all)] + (connection.hasLists && list.base.list == .all ? [("未读", .unread)] : [])
-                  // Nothing in the library of this phone belongs to anyone else.
-                  + (connection.isLocal ? [] : [("我的", .mine), ("共享给我", .others)]), chosen: chosen, choose: choose)
-            if let sources = connection.facets.value?.sources, !sources.isEmpty, list.filter.owned != .others {
+                  // Nothing in the library of this phone belongs to anyone else, and nobody sees where another person's material came from.
+                  + (connection.isLocal || !list.base.source.isEmpty ? [] : [("我的", .mine), ("共享给我", .others)]), chosen: chosen, choose: choose)
+            if let sources = connection.facets.value?.sources, !sources.isEmpty, list.base.source.isEmpty, list.filter.owned != .others {
                 let choice = Binding(get: { list.filter.source }, set: { source in
                     var filter = list.filter
                     filter.source = source

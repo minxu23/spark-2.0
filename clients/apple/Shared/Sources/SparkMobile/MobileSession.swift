@@ -283,9 +283,10 @@ import SparkCore
     /// What was read before, read again after an article came or went.
     func refreshLists() async {
         // The results of a search do not change under the person, and a round over many articles would search again for each.
-        for list in [today, shelf, reports] + lists.values where list.loaded && list.query.isEmpty { await list.reload() }
+        for list in [today, shelf, reports] + lists.values where list.loaded && list.wanted.query.isEmpty { await list.reload() }
         if facets.value != nil { await facets.load() }
         if brief.value != nil { await brief.load() }
+        if isLocal { await session?.subscriptions?.count() }
     }
 
     func knows(_ key: ShelfItem.Key) -> Bool { known[key] != nil }

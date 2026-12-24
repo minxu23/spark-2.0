@@ -580,8 +580,10 @@ private struct Followed: ViewModifier {
 struct Written: ViewModifier {
     let page: ReaderPage
     let isWriting: Bool
+    /// One editor may open while another still closes.
+    @State private var id = UUID()
 
     func body(content: Content) -> some View {
-        content.onChange(of: isWriting, initial: true) { page.isWriting = $1 }.onDisappear { page.isWriting = false }
+        content.onChange(of: isWriting, initial: true) { page.setWriting($1, in: id) }.onDisappear { page.setWriting(false, in: id) }
     }
 }

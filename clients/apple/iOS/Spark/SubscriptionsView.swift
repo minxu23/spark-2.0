@@ -250,6 +250,7 @@ private struct FeedView: View {
     let id: UUID
     let open: (Feed) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(Place.self) private var place
     @State private var title = ""
     @State private var kind = ""
     @State private var group = ""
@@ -262,7 +263,7 @@ private struct FeedView: View {
         Form {
             if let feed {
                 Section {
-                    Button("看它的文章") { open(feed) }
+                    Button("看它的文章") { open(feed) }.disabled(!isSame)
                     Button("现在检查") { Task { await subscriptions.check([id]) } }.disabled(subscriptions.progress != nil)
                 } footer: {
                     FormWords(feed.failure ?? feed.checked.map { $0.formatted(.relative(presentation: .named)) + "检查过。" } ?? "还没有检查。")
@@ -288,7 +289,13 @@ private struct FeedView: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("保存") {
-                    Task { await subscriptions.change(id, title: title, kind: kind, group: group, skipsShorts: skipsShorts); dismiss() }
+                    let old = feed?.title
+                    Task {
+                        await subscriptions.change(id, title: title, kind: kind, group: group, skipsShorts: skipsShorts)
+                        // Its articles stand under the new name now.
+                        if let old, let new = feed?.title, new != old, place.base == ShelfFilter(source: old) { place.base = ShelfFilter(source: new) }
+                        dismiss()
+                    }
                 }
                 .disabled(isSame || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

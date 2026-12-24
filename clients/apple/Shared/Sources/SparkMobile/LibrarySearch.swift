@@ -40,9 +40,10 @@ public struct SearchWords: Sendable, Equatable {
     /// Small letters, and the narrow forms of the wide ones. Every space is one space. Marks are left out, because they may stand inside the words.
     private static func folded(_ source: UnsafeRawBufferPointer, isJSON: Bool = false, skipsLinks: Bool = false) -> [UInt8] {
         var isMark = [Bool](repeating: false, count: 256)
-        for mark in (skipsLinks ? "*_`~\\[]" : "*_`~\\").utf8 { isMark[Int(mark)] = true }
+        for mark in (skipsLinks ? "*_`~\\#>-|[]" : "*_`~\\#>-|").utf8 { isMark[Int(mark)] = true }
         return [UInt8](unsafeUninitializedCapacity: source.count) { target, count in
-            var place = 0
+            // No address ends before this place, so nobody needs to look for its end again.
+            var place = 0, open = 0
             count = 0
             while place < source.count {
                 var byte = source[place], length = 1
@@ -54,11 +55,11 @@ public struct SearchWords: Sendable, Equatable {
                     (byte, length) = (0x20, 3)
                 } else if isJSON, byte == 0x5C, place + 1 < source.count, "nrt".utf8.contains(source[place + 1]) {
                     (byte, length) = (0x20, 2)
-                } else if skipsLinks, byte == 0x5D, place + 1 < source.count, source[place + 1] == 0x28 {
+                } else if skipsLinks, byte == 0x5D, place >= open, place + 1 < source.count, source[place + 1] == 0x28 {
                     // To the end of the address, which stays on its line.
                     var end = place + 2
                     while end < source.count, source[end] != 0x29, source[end] != 0x0A { end += 1 }
-                    if end < source.count, source[end] == 0x29 { length = end + 1 - place }
+                    if end < source.count, source[end] == 0x29 { length = end + 1 - place } else { open = end }
                 }
                 place += length
                 if isMark[Int(byte)] { continue }
@@ -126,6 +127,11 @@ struct LibrarySearch: Sendable {
 
     let words: SearchWords
     let candidates: [Candidate]
+    /// Whether a text may be passed over that is not there any more.
+    var skipsMissing = false
+
+    /// An article got a new text during the search, and its old one is gone.
+    struct Moved: Error {}
 
     /// Articles with the words in their titles come first. The rest keeps its order.
     func run() async throws -> (found: [Found], isCut: Bool) {
@@ -148,7 +154,7 @@ struct LibrarySearch: Sendable {
                 group.addTask {
                     (start, try part[start..<min(start + size, part.endIndex)].map {
                         try Task.checkCancellation()
-                        return look(in: $0)
+                        return try look(in: $0)
                     })
                 }
             }
@@ -156,11 +162,15 @@ struct LibrarySearch: Sendable {
         }
     }
 
-    private func look(in candidate: Candidate) -> Found? {
+    private func look(in candidate: Candidate) throws -> Found? {
         let id = candidate.entry.id
         if let hit = candidate.state.written(words, in: id) { return Found(candidate: candidate, hit: hit) }
         // One text that cannot be read must not hide the others.
-        if let data = try? Data(contentsOf: candidate.folder.appending(path: LocalLibrary.body(candidate.entry.rev))), words.mayStand(in: data),
+        let text: Data?
+        do { text = try Data(contentsOf: candidate.folder.appending(path: LocalLibrary.body(candidate.entry.rev))) }
+        catch CocoaError.fileReadNoSuchFile where !skipsMissing { throw Moved() }
+        catch { text = nil }
+        if let data = text, words.mayStand(in: data),
            let excerpt = words.excerpt(ofArticle: String(decoding: data, as: UTF8.self)) {
             return Found(candidate: candidate, hit: excerpt.isEmpty ? nil : ShelfHit(id: id, place: .body, excerpt: excerpt))
         }

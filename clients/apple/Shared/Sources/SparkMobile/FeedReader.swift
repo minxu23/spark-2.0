@@ -188,8 +188,15 @@ final class FeedReader: NSObject, XMLParserDelegate {
     static func author(_ text: String) -> String {
         // A list may have a hundred thousand items without one.
         guard !text.isEmpty else { return "" }
-        let name = text.firstMatch(of: /<name>(.*?)<\/name>/.dotMatchesNewlines()).map { String($0.1) } ?? text.firstMatch(of: /@\S+\s*\((.+)\)/).map { String($0.1) } ?? text
-        return ArticleFacts.name(line(name)) ?? ""
+        // Without patterns, because a field may be megabytes long and made to keep them busy.
+        let text = text.prefix(4000)
+        if let start = text.range(of: "<name>")?.upperBound, let end = text.range(of: "</name>", range: start..<text.endIndex)?.lowerBound {
+            return ArticleFacts.name(line(String(text[start..<end]))) ?? ""
+        }
+        if let at = text.firstIndex(of: "@"), let start = text[at...].firstIndex(of: "("), let end = text[start...].lastIndex(of: ")") {
+            return ArticleFacts.name(line(String(text[text.index(after: start)..<end]))) ?? ""
+        }
+        return ArticleFacts.name(line(String(text))) ?? ""
     }
 
     static func seconds(_ text: String) -> Int {

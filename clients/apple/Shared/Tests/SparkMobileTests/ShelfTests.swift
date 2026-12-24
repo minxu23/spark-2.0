@@ -178,6 +178,52 @@ import Testing
         #expect(page.current.first { $0.id == page.placeID }?.kind == .code("let answer = 42"))
     }
 
+    @Test func marksOfLinesDoNotHideWords() async throws {
+        let library = library
+        try await add(library, "一", "> foo\n> bar well-known")
+        let list = try await opened(library).connection.shelf
+        for words in ["foo bar", "well-known", "bar well-"] {
+            await list.reload(query: words)
+            #expect(list.items.count == 1, "\(words)")
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func textsMadeToTakeForEverDoNot() async throws {
+        let clock = ContinuousClock()
+        let spaces = String(repeating: " ", count: 100_000), links = String(repeating: "](", count: 200_000), names = String(repeating: "@(<name>", count: 200_000)
+        #expect(clock.measure { _ = ArticleFacts(in: "作者：a\(spaces)b\n作者：" + spaces + "\n作者：林一") } < .seconds(2))
+        #expect(ArticleFacts(in: "作者：a\(spaces)b\n作者：林一").author == "林一")
+        #expect(clock.measure { _ = FeedReader.author(names) } < .seconds(2))
+        #expect(clock.measure { _ = SearchWords("没有").mayStand(in: Data(links.utf8)) } < .seconds(2))
+    }
+
+    @Test func anAuthorCannotPassForAnotherFact() {
+        let line = ArticleFacts(author: ArticleFacts.name("张三 · 时长：9:99:99 · 发表于：1999-01-01")).line, read = ArticleFacts(in: line)
+        #expect(read.seconds == nil && read.published == nil && read.author?.hasPrefix("张三") == true)
+        #expect(ArticleFacts.name("列夫·托尔斯泰") == "列夫·托尔斯泰")
+    }
+
+    /// A page that arrives reloads the lists, also while the words of a person are on their way.
+    @Test func aRefreshKeepsWhatWasAskedFor() async throws {
+        let library = library
+        try await add(library, "苹果", at: 200)
+        try await add(library, "北京", at: 100)
+        let connection = try await opened(library).connection, list = connection.shelf
+        await list.reload()
+        async let search: Void = list.reload(query: "苹果")
+        await Task.yield()
+        #expect(list.query.isEmpty && list.wanted.query == "苹果")
+        await connection.refreshLists()
+        await search
+        #expect(list.query == "苹果" && list.items.map(\.title) == ["苹果"])
+        await list.reload(query: "")
+        async let sort: Void = list.reload(order: .name)
+        await Task.yield()
+        await connection.refreshLists()
+        await sort
+        #expect(list.order == .name && list.items.map(\.title) == ["北京", "苹果"])
+    }
+
     @Test func todayStaysByDayWhateverTheShelfIsSortedBy() async throws {
         let library = library
         try await add(library, "乙", at: Int(Date.now.timeIntervalSince1970))
@@ -332,9 +378,12 @@ import Testing
         #expect(plan.skipped == "1 篇已有小结或正在排队，1 篇只有音频，要逐篇点「转写」，1 篇正文太短或还没取到")
         // Nothing is on the list before the person agrees.
         #expect(episodes.jobs.isEmpty)
-        episodes.start(plan.articles)
+        await episodes.start(plan.articles)
         #expect(episodes.jobs.map(\.id) == [fresh] && episodes.job(fresh)?.isAutomatic == false)
         #expect(await episodes.plan([fresh]).articles.isEmpty)
+        // Another window had it written while the question stood here.
+        await episodes.start([.init(id: done, title: "写过的")])
+        #expect(episodes.jobs.map(\.id) == [fresh])
     }
 
     // MARK: Sources

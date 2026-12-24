@@ -29,9 +29,11 @@ public struct ArticleFacts: Sendable, Equatable {
     /// Reads the beginning of a text of this phone, of the Mac or with a header.
     init(in body: String) {
         for line in body.split(maxSplits: 20, whereSeparator: \.isNewline).prefix(20) {
+            // A line of facts is short, and a page may bring one without end.
+            guard line.utf8.count <= 1000 else { continue }
             for part in line.replacing(" · ", with: "\n").split(separator: "\n") {
-                guard let found = part.wholeMatch(of: /(?:- )?(作者|author|发表于|发表时间|发布时间|播出时间|published|时长)[:：]\s*["']?(.+?)["']?\s*/.ignoresCase()) else { continue }
-                let value = String(found.2)
+                guard let found = part.prefixMatch(of: /(?:- )?(作者|author|发表于|发表时间|发布时间|播出时间|published|时长)[:：]/.ignoresCase()) else { continue }
+                let value = part[found.range.upperBound...].trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
                 switch found.1.lowercased() {
                 case "作者", "author": if author == nil { author = Self.name(value) }
                 case "时长": if seconds == nil { seconds = FeedReader.seconds(value).nonzero }
@@ -43,7 +45,8 @@ public struct ArticleFacts: Sendable, Equatable {
 
     /// Nil for what is no name, such as an address or a list without end.
     static func name(_ text: String) -> String? {
-        let words = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        // The mark between two facts would end the name there, and what follows would pass for another fact.
+        let words = text.split(whereSeparator: \.isWhitespace).joined(separator: " ").replacing(" · ", with: " ")
         return words.isEmpty || words.count > 80 || words.contains("://") || words.contains("@") || words.hasPrefix("[") ? nil : words
     }
 

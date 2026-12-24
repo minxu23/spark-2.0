@@ -181,9 +181,10 @@ import SparkCore
         return plan
     }
 
-    /// Puts all of them on the list at once.
-    public func start(_ articles: [Plan.Article]) {
-        guard read() else { return }
+    /// Puts all of them on the list at once, except those that got their summary since the person was asked.
+    public func start(_ articles: [Plan.Article]) async {
+        let articles = await plan(articles.map(\.id)).articles
+        guard !articles.isEmpty, read() else { return }
         for article in articles where job(article.id)?.isOpen != true { add(article.id, title: article.title) }
         wish()
         write()

@@ -706,8 +706,13 @@ public actor LocalLibrary {
     nonisolated func send(_ states: @escaping States) -> SparkTransport.Send {
         { request, _, _ in
             let now = await states()
-            if let search = try await self.search(request, now) {
+            if var search = try await self.search(request, now) {
                 // Outside, because it may read every text. An article opens meanwhile.
+                for _ in 0..<3 {
+                    do { return (try await search.answer(), Self.reply(to: request, 200)) }
+                    catch is LibrarySearch.Moved { search = try await self.search(request, now) ?? search }
+                }
+                search.skipsMissing = true
                 return (try await search.answer(), Self.reply(to: request, 200))
             }
             return try await self.answer(request, now)
