@@ -680,6 +680,9 @@ body.connected .top :is(button, select) { min-height: 36px; padding-block: .3rem
 .cover[data-cover="8"] { background: #774962; } .cover[data-cover="9"] { background: #665d3b; }
 .series-name { margin-top: .3rem; font-size: .9rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .series-head { display: grid; justify-items: start; gap: .2rem; margin-top: 1rem; }
+.shelf-day + .shelf-day { margin-top: 1.6rem; }
+.day-head { padding-top: .8rem; display: flex; justify-content: space-between; align-items: baseline; gap: .8rem; }
+.day-head h2 { font-size: 1.05rem; }
 .series-head strong { font-size: 1.3rem; }
 .reader-related { max-width: calc(var(--reader-width, 666px) + 5.4rem); margin-inline: auto; padding: 0 2.7rem 5rem; }
 .reader-end:has(+ .reader-related:not([hidden])) { padding-bottom: 2rem; }

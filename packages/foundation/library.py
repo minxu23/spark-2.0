@@ -6,7 +6,7 @@ import re
 from . import reading
 from .workspace import require
 
-OPERATIONS = ("shelf_facets", "brief", "label", "related")
+OPERATIONS = ("shelf_facets", "brief", "label", "related", "mark_read")
 CATEGORIES = ("播客", "会议", "信息", "论文", "剪藏", "简报", "随手记", "报告")
 LISTS = ("starred", "later", "unread", "notes")
 BRIEF_ITEMS = 3
@@ -121,7 +121,28 @@ def relabel(db, data, args):
 def capabilities(available, mode, role):
     enabled = bool(available and mode in ("team", "cloud"))
     return dict(version=1, labels=enabled and role != "guest", filters=enabled,
-                lists=enabled and role != "guest", brief=enabled, related=enabled, series=enabled)
+                lists=enabled and role != "guest", brief=enabled, related=enabled, series=enabled, pins=enabled and role != "guest",
+                markRead=enabled and role != "guest")
+
+
+def mark_read(db, data, args):
+    """Mark what a list shows as read, all at once. What went away in the meantime is left out."""
+    require(not args["guest"], 403, "read_only")
+    require(set(data) == {"items"} and type(data["items"]) is list and 0 < len(data["items"]) <= 100)
+    for item in data["items"]:
+        require(type(item) is dict and set(item) == {"kind", "id"} and item["kind"] in ("doc", "job")
+                and isinstance(item["id"], str) and 0 < len(item["id"]) <= 128)
+    _prepare(db, args)
+    keys = json.dumps([item["kind"] + ":" + item["id"] for item in data["items"]], ensure_ascii=False)
+    rows = db.execute(f"""SELECT kind,id,rev FROM ({_ROWS}) x WHERE NOT read
+                          AND kind||':'||id IN (SELECT value FROM json_each(:keys))""", dict(args, keys=keys)).fetchall()
+    for kind, key, rev in rows:
+        db.execute("""INSERT INTO personal_state(member,kind,resource,version,source_rev,fields,confirmed_at)
+                      VALUES(:me,:kind,:key,1,:rev,'{"read": true}',:now) ON CONFLICT(member,kind,resource) DO UPDATE SET
+                      version=version+1, source_rev=excluded.source_rev, confirmed_at=excluded.confirmed_at,
+                      fields=json_set(fields,'$.read',json('true'))""",
+                   dict(me=args["me"], kind=kind, key=key, rev=rev, now=args["now"]))
+    return dict(marked=len(rows))
 
 
 def _content_hash(body, summary):
@@ -398,6 +419,8 @@ def related(focus, others):
 def call(db, op, data, args):
     if op == "related":
         return _openings(db, data, args)
+    if op == "mark_read":
+        return mark_read(db, data, args)
     if op == "label":
         return relabel(db, data, args)
     return _facets(db, data, args) if op == "shelf_facets" else _brief(db, data, args)

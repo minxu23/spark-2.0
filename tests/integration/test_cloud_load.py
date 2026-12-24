@@ -61,7 +61,7 @@ class Load(unittest.TestCase):
             self.assertFalse(self.space.overdue(c, int(time.time())))
 
     def test_requests_named_as_reading_write_nothing_by_themselves(self):
-        writing = {"put", "submit", "share", "archive", "restore", "reading_save", "personal_patch", "label", "report_save",
+        writing = {"put", "submit", "share", "archive", "restore", "reading_save", "personal_patch", "mark_read", "label", "report_save",
                    "review_save", "review_delete", "handoff_issue", "cancel", "retry", "rotate", "invite", "join", "pair", "redeem"}
         self.assertLessEqual(workspace.QUICK, workspace.READING)
         self.assertFalse(workspace.READING & (writing | workspace.GROWING | workspace.AUDITED_MEMBERSHIP))
