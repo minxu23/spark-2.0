@@ -49,7 +49,7 @@ final class FeedReader: NSObject, XMLParserDelegate {
     static func read(_ data: Data, from source: URL) -> (title: String, items: [FeedItem])? {
         // Entities of a file's own can grow without end, and no feed needs them.
         guard data.count <= FeedSource.limit, data.range(of: Data("<!ENTITY".utf8)) == nil else { return nil }
-        let reader = FeedReader(source: source), parser = XMLParser(data: data)
+        let reader = FeedReader(source: source), parser = XMLParser(data: mended(data))
         parser.shouldResolveExternalEntities = false
         parser.delegate = reader
         let isComplete = parser.parse()
@@ -61,6 +61,30 @@ final class FeedReader: NSObject, XMLParserDelegate {
             item.hasOwnLink = item.audio.isEmpty && links[item.link] == 1 && ["", "/"].contains(URL(string: item.link)?.path() ?? "") == false
             return item
         })
+    }
+
+    /// Browsers and other readers forgive an empty line at the beginning, control characters and the names of HTML.
+    static func mended(_ data: Data) -> Data {
+        // Two bytes for a letter, where these rules do not hold.
+        guard !data.prefix(4).contains(0) else { return data }
+        var result = Data(), rest = data[...]
+        if rest.starts(with: [0xEF, 0xBB, 0xBF]) { rest = rest.dropFirst(3) }
+        rest = rest.drop { $0 == 0x20 || (0x09...0x0D).contains($0) }
+        result.reserveCapacity(rest.count)
+        var place = rest.startIndex
+        while place < rest.endIndex {
+            let byte = rest[place]
+            if byte < 0x20, byte != 0x09, byte != 0x0A, byte != 0x0D { place += 1; continue }
+            if byte == 0x26, let end = rest[place...].prefix(10).firstIndex(of: 0x3B), let name = String(data: rest[(place + 1)..<end], encoding: .ascii),
+               !["amp", "lt", "gt", "quot", "apos"].contains(name), let text = FeedText.names[name] {
+                for scalar in text.unicodeScalars { result.append(Data("&#\(scalar.value);".utf8)) }
+                place = end + 1
+                continue
+            }
+            result.append(byte)
+            place += 1
+        }
+        return result
     }
 
     /// Also in an encoding that the search above does not see.

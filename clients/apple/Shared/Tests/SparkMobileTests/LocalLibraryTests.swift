@@ -167,6 +167,27 @@ import Testing
         #expect(texts.contains("旧文，又写了一段"))
     }
 
+    @Test func aChangedItemThatComesAgainStaysOneArticle() async throws {
+        let library = LocalLibrary(root)
+        var item = InboxItem(title: "一", text: "一")
+        try await library.collect(item, files: [])
+        item.text = "二"
+        try await library.collect(item, files: [])
+        try await library.collect(item, files: [])
+        #expect(try await library.all().count == 2)
+    }
+
+    @Test func twoRoundsTakeAnItemOnce() async throws {
+        let session = session(), inbox = inbox, library = try await opened(session)
+        let id = try #require(inbox.store(title: "一", text: "一"))
+        async let one = session.collect(id, from: inbox)
+        async let two = session.collect(id, from: inbox)
+        let done = await [one, two]
+        #expect(done.contains(true) && inbox.problem == nil && inbox.items.isEmpty)
+        await library.shelf.reload()
+        #expect(library.shelf.items.count == 1)
+    }
+
     @Test func aLongShelfComesInPages() async throws {
         let library = LocalLibrary(root.appending(path: "Local"))
         for index in 0..<105 { try await library.collect(InboxItem(title: "\(index)", text: "正文"), files: []) }

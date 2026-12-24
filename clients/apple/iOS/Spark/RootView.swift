@@ -110,6 +110,8 @@ struct WelcomeView: View {
                 } else if let problem = session.restoreProblem {
                     Note(text: problem, action: ("重新连接", session.restore))
                     GiveUpButton().buttonStyle(RoomyButton())
+                } else if session.isExpired {
+                    GiveUpButton().buttonStyle(RoomyButton())
                 }
                 if session.hasLibrary { Button("直接使用", action: session.showLibrary).buttonStyle(PrimaryButton()) }
                 Button("扫码连接 Team 或 Cloud") { adding = true }.buttonStyle(RoomyButton())

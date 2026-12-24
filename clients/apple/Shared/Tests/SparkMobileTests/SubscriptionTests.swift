@@ -77,6 +77,29 @@ import Testing
         #expect(item.category == "信息" && item.source == "海边 & 书房" && item.summary?.hasPrefix("这是正文里的一句话。") == true)
     }
 
+    @Test func aShowThatMovesBringsNothingTwice() async throws {
+        let session = session()
+        session.showLibrary()
+        let feeds = try #require(session.subscriptions), episodes = try #require(session.episodes)
+        func show(_ host: String, _ days: [Int]) -> String {
+            "<rss><channel><title>电台</title>" + days.map { "<item><title>第\($0)期</title><guid>\(host)\($0)</guid><pubDate>\(String(format: "%02d", $0)) Dec 2026 08:00:00 +0000</pubDate><enclosure url=\"https://\(host)/\($0).mp3\" type=\"audio/mpeg\"/></item>" }.joined() + "</channel></rss>"
+        }
+        web["https://example.com/feed"] = .success(show("one.example", [3, 2, 1]))
+        let offer = try await feeds.look("https://example.com/feed")
+        #expect(await feeds.add(offer, title: "电台", kind: "播客", group: "", start: 3))
+        web["https://example.com/feed"] = .success(show("two.example", [3, 2, 1]))
+        await feeds.check()
+        #expect(try await titles(session).count == 3 && feeds.result == "没有新内容。" && episodes.jobs.isEmpty)
+    }
+
+    @Test func smallMistakesInAFeedAreForgiven() throws {
+        let source = URL(string: "https://example.com/feed")!
+        func item(_ name: String, _ more: String = "") -> String { "<item><title>\(name)\(more)</title><link>https://example.com/\(name)</link></item>" }
+        let text = "\n<?xml version=\"1.0\"?><rss><channel><title>x</title>" + item("a") + item("b", "&nbsp;&hellip;&amp;\u{0B}") + item("c") + "</channel></rss>"
+        let found = try #require(FeedReader.read(Data(text.utf8), from: source))
+        #expect(found.items.count == 3 && found.items[1].title.hasSuffix("…&"))
+    }
+
     @Test func addressesAtHomeAreNotAsked() async throws {
         for address in ["http://192.168.1.1/a", "https://localhost./a", "https://2130706433/a", "https://0x7f.1/a", "https://100.64.1.1/a", "https://router/a", "https://nas.lan/a", "https://[::1]/a", "https://10.0.0.1/a", "file:///etc/hosts"] {
             #expect(FeedSource.encrypted(URL(string: address)!) == nil, "\(address)")

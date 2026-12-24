@@ -184,6 +184,7 @@ import SparkCore
             return
         }
         feeds.removeAll { $0.id == id }
+        if let episodes = session?.episodes { Task { await episodes.dropAutomatic(of: id) } }
     }
 
     public func forgetProblem() { problem = nil }
@@ -281,7 +282,7 @@ import SparkCore
                 if let new = try await library.take(item, of: feed, at: isFirst ? min(item.published ?? at, at) : at) {
                     count += 1
                     // What comes with a new subscription is old, and a whole list of them would cost a lot.
-                    if !isFirst, item.isEpisode, item.published != nil || isAnchored { session?.episodes?.arrived(new, title: item.title) }
+                    if !isFirst, item.isEpisode, item.published.map({ $0 > feed.latest ?? .distantPast }) ?? isAnchored { session?.episodes?.arrived(new, title: item.title) }
                 }
             } catch {
                 problem = MobileSession.message(error)
@@ -298,6 +299,7 @@ import SparkCore
             // A date that is still to come must not make everything before it old.
             feed.since = (wanted.compactMap(\.published).min() ?? found.items.compactMap(\.published).max()).map { min($0, .now) }
         }
+        feed.latest = (found.items.compactMap(\.published).filter { $0 <= .now } + [feed.latest].compactMap { $0 }).max()
         // What the source still shows, and as much again of what it showed before.
         let shown = Set(found.items.flatMap(\.stamps)), all = marks + feed.seen
         feed.seen = all.filter(shown.contains) + all.filter { !shown.contains($0) }.prefix(400)

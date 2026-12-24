@@ -88,11 +88,14 @@ struct EpisodeActions: View {
     let page: ReaderPage
     let episodes: Episodes
     let showWords: () -> Void
+    let listen: () -> Void
     let again: () -> Void
 
     var body: some View {
         if let offer = episodes.offers[page.item.id] {
             if offer.hasWords { Button("文字记录", action: showWords) }
+            // The words may be in the wrong language, or not those of the episode.
+            if offer.hasWords, offer.hasAudio, Listener.isPossible, episodes.job(page.item.id)?.isOpen != true { Button("重新转写…", action: listen) }
             if offer.writer != nil, episodes.assistant.choice != nil, episodes.job(page.item.id)?.isOpen != true {
                 Button(offer.kind == .article ? "重新写小结" : "重新整理", action: again)
             }
@@ -151,7 +154,14 @@ struct EpisodeStatus: View {
     @State private var showing = false
 
     var body: some View {
-        if let words {
+        // Around it, because the last job may end while the page is open.
+        VStack(spacing: 0) { if let words { line(words) } }
+            .sheet(isPresented: $showing) {
+                NavigationStack { JobsView(episodes: episodes).toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { showing = false } } } }
+            }
+    }
+
+    private func line(_ words: String) -> some View {
             Button { showing = true } label: {
                 HStack(spacing: 8) {
                     if episodes.isWorking { ProgressView().controlSize(.small) }
@@ -162,10 +172,6 @@ struct EpisodeStatus: View {
                 .font(.meta).foregroundStyle(Color.tone(episodes.halt == nil ? .muted : .warm)).frame(minHeight: 44).contentShape(.rect)
             }
             .buttonStyle(.plain).accessibilityHint("打开整理任务")
-            .sheet(isPresented: $showing) {
-                NavigationStack { JobsView(episodes: episodes).toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { showing = false } } } }
-            }
-        }
     }
 
     private var words: String? {

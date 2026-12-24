@@ -26,6 +26,8 @@ public struct Feed: Codable, Sendable, Identifiable, Equatable {
     public internal(set) var arrived: Date?
     /// Articles that are older came before the subscription.
     var since: Date?
+    /// The date of the newest one that was seen.
+    var latest: Date?
     /// The marks of what was taken or left out.
     var seen = [String]()
 

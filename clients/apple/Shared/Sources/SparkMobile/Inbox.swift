@@ -23,6 +23,8 @@ public struct InboxItem: Codable, Sendable, Equatable, Identifiable {
         }
 
         let identity: ReadingStore.Identity
+        /// The service itself. Nil in the files of earlier versions.
+        var place: String?
         let request: String
         public let content: Content
         public internal(set) var state: State
@@ -245,6 +247,8 @@ public struct InboxFolder: Sendable {
     public private(set) var problem: String?
     /// Items that are on their way right now.
     public private(set) var sending = Set<UUID>()
+    /// Items that are being put into the library of this phone.
+    @ObservationIgnored var collecting = Set<UUID>()
 
     @ObservationIgnored public let folder: InboxFolder?
     /// The note that is being written. It survives when Spark is ended, in a file that is closed while the phone is locked.
@@ -335,7 +339,7 @@ public struct InboxFolder: Sendable {
 
     /// Whether this connection may finish what was asked before. Another person must never receive it.
     public func belongs(_ item: InboxItem, to connection: Connection) -> Bool {
-        item.submission.map { $0.identity == connection.identity } ?? true
+        item.submission.map { $0.identity == connection.identity && ($0.place ?? connection.route.place) == connection.route.place } ?? true
     }
 
     /// Sends one item that the person has just confirmed, or asks again about one without an answer.
@@ -356,7 +360,7 @@ public struct InboxFolder: Sendable {
                                     category: labels ? (item.address == nil ? "随手记" : "剪藏") : nil, source: labels ? String(source.prefix(200)) : nil)
             }
             item.staysHere = false
-            item.submission = .init(identity: connection.identity, request: "phone-" + item.id.uuidString.lowercased(), content: content, state: .asked, at: Date())
+            item.submission = .init(identity: connection.identity, place: connection.route.place, request: "phone-" + item.id.uuidString.lowercased(), content: content, state: .asked, at: Date())
         }
         guard let submission = item.submission else { return false }
         if case .document = submission.content {
@@ -385,7 +389,7 @@ public struct InboxFolder: Sendable {
             // The service has the words now. The receipt only says what it was, whoever uses this phone next.
             (item.text, item.remark) = ("", "")
             if case .document(let id, let title, _, let category, let source) = submission.content {
-                item.submission = .init(identity: submission.identity, request: submission.request, content: .document(id: id, title: title, body: "", category: category, source: source), state: .sent, at: Date())
+                item.submission = .init(identity: submission.identity, place: submission.place, request: submission.request, content: .document(id: id, title: title, body: "", category: category, source: source), state: .sent, at: Date())
             }
             // Without this note the item would be asked again, which changes nothing on the service.
             if save(item) { folder.dropFiles(of: item) }

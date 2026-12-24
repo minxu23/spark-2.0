@@ -77,8 +77,8 @@ import SparkCore
         // The same person who paired again goes on with what may not have reached the file yet.
         store = earlier.flatMap { $0.identity == identity ? $0 : nil } ?? ReadingStore(folder: notes, identity: identity)
         if clipper == nil { store.meet(client.route.place, isKnown: isKnown) }
-        drafts = DraftStore(folder: notes, identity: identity)
-        offline = OfflineShelf(folder: notes, identity: identity, service: service, info: info, expires: expires, token: token)
+        drafts = DraftStore(folder: notes, identity: identity, place: client.route.place, isKnown: isKnown || clipper != nil)
+        offline = OfflineShelf(folder: notes, identity: identity, service: service, info: info, expires: expires, token: token, place: client.route.place, isKnown: isKnown)
         writer = WritingClient(route: client.route, token: token, send: send)
         sync = ReadingSync(store: store)
         self.client = client
@@ -515,7 +515,7 @@ public extension ShelfItem {
     public internal(set) var handoffProblem: String?
     @ObservationIgnored var waitingHandoff: SparkHandoffPayload?
     /// The days of the saved device are over, so it connects to nothing until the person pairs again.
-    @ObservationIgnored private var isExpired = false
+    public private(set) var isExpired = false
     /// Whether this phone kept a credential, perhaps one that expired.
     public var hasSavedDevice: Bool { store.load() != nil }
     /// Changes of articles that would be deleted if somebody else paired now.
@@ -685,6 +685,11 @@ public extension ShelfItem {
         // This phone reads one space at a time, so it gives the earlier one back.
         let earlier = old?.client ?? replaced.map { ReadingClient(route: $0.route, token: $0.token, send: send) }
         if let earlier, old?.token != token { Task { await leave(earlier) } }
+        // That one may itself have been about to take the place of another.
+        if instead == nil, let first = replaced?.earlier?.first, first.token != token, first.token != old?.token {
+            let client = ReadingClient(route: first.route, token: first.token, send: send)
+            Task { await leave(client) }
+        }
         old?.ended = true
         old?.sync.stop()
         if let old, old.store !== new.store { old.clear() }
@@ -864,6 +869,8 @@ public extension ShelfItem {
         // A pairing that was cut short has left an earlier device behind, which ends as well.
         let earlier = saved?.earlier?.first.flatMap { $0.token == connection?.token ? nil : ReadingClient(route: $0.route, token: $0.token, send: send) }
         forget(connection?.token ?? saved?.token, nil)
+        // A pairing that fails later must not bring it back.
+        if !(pairing?.isBusy ?? false) { replaced = nil }
         for each in [client, earlier].compactMap({ $0 }) { await leave(each) }
     }
 

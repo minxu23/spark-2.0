@@ -17,7 +17,10 @@ struct MineView: View {
         NavigationStack {
             Form {
                 if let notice = session.notice {
-                    Section { Text(simplified: notice) }.listRowBackground(Color.tone(.soft))
+                    Section {
+                        Text(simplified: notice)
+                        Button("知道了", action: session.clearNotice)
+                    }.listRowBackground(Color.tone(.soft))
                 }
                 if connection.expiresSoon() {
                     Section {
@@ -96,7 +99,7 @@ struct MineView: View {
                     FormWords("笔记与进度")
                 } footer: {
                     FormWords(connection.isLocal ? session.librarySync?.isOn == true && session.connection?.sync.isOn == true
-                        ? "已同步的资料，划线、笔记、读后感、星标、稍后再读、已读和读到的位置也会同步，只有你自己能看到。" : "划线、笔记、星标、已读和读到的位置只存在这台设备上。" : connection.sync.isOn
+                        ? "已同步的资料，划线、笔记、读后感、星标、稍后再读、已读和读到的位置也会同步，只有你自己能看到。" : "划线、笔记、星标、已读和读到的位置存在这台设备上，现在不同步。以前同步过的仍在服务上。" : connection.sync.isOn
                         ? "划线、笔记、读后感、星标、已读和读到的位置会存到 \(connection.service.title)，只有你自己能看到。没有网络时先存在这台设备上，连上后再同步。"
                         : "新的划线、笔记、星标、已读和读到的位置只存在这台设备上，以前同步过的仍在服务上。断开连接后仍会保留，重新连接同一个账号就能看到。")
                 }
@@ -128,7 +131,7 @@ struct MineView: View {
                             .tint(Color.tone(.control))
                     } footer: {
                         FormWords("打开后，凭据存入这台设备的钥匙串，不会同步到 iCloud。" + (session.librarySync?.isOn == true ? "资料库同步打开着，你自己的文章也存在这台设备的本机资料库里，断开后仍会留下。"
-                            : "除了你打开离线保存的文章，手机上只存你自己文章里划线的那几句，和没保存完的修改。"))
+                            : "除了你打开离线保存的文章，手机上只存你自己文章里划线的那几句，和没保存完的修改。") + "关闭时，离线保存的文章会一起删掉。")
                     }
                     .listRowBackground(Color.tone(.soft))
                     Section {
@@ -189,15 +192,11 @@ private struct LibrarySection: View {
         } header: {
             FormWords("本机资料库")
         } footer: {
-            FormWords(session.librarySync?.isOn == true ? "存在这台设备上，也会随设备备份。没有同步到服务的资料，删除 App 会一起删掉。" : "只存在这台设备上，会随设备备份。删除 App 会一起删掉。")
+            FormWords(session.librarySync?.isOn == true ? "存在这台设备上，也会随设备备份。没有同步到服务的资料，删除 App 会一起删掉。" : "存在这台设备上，会随设备备份。删除 App 会一起删掉。以前同步到服务的，仍在服务上。")
         }
         .listRowBackground(Color.tone(.soft))
         .task(id: connection.facets.value?.total) { size = await session.librarySize() }
         Section {
-            if let notice = session.notice {
-                Text(simplified: notice).foregroundStyle(Color.tone(.warm))
-                Button("知道了", action: session.clearNotice)
-            }
             if let service = session.connection {
                 Button("切换到 \(service.title)", action: session.showService)
             } else {
@@ -207,6 +206,9 @@ private struct LibrarySection: View {
                 } else if let problem = session.restoreProblem {
                     Text(simplified: problem).foregroundStyle(Color.tone(.warm))
                     Button("重新连接", action: session.restore)
+                    GiveUpButton()
+                } else if session.isExpired {
+                    Text("上次的服务授权已到期。重新配对后可以接着用，也可以放弃它，只用本机资料库。").foregroundStyle(Color.tone(.muted))
                     GiveUpButton()
                 }
                 Button("连接 Team 或 Cloud", action: add)

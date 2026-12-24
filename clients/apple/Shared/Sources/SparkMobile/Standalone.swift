@@ -55,6 +55,9 @@ extension MobileSession {
     /// Puts one collected item into the library. It leaves 「待提交」 only once it is there.
     @discardableResult public func collect(_ id: UUID, from inbox: Inbox) async -> Bool {
         guard let library, let folder = inbox.folder, let item = inbox.items.first(where: { $0.id == id }), item.submission == nil else { return false }
+        // Another window, or the round over all of them, is at it already.
+        guard inbox.collecting.insert(id).inserted else { return false }
+        defer { inbox.collecting.remove(id) }
         var files = [Data]()
         for file in item.files {
             guard let data = folder.data(file, of: id) else {

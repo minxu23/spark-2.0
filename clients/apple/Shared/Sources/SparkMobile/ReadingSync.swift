@@ -33,13 +33,13 @@ import SparkCore
     public var isPossible: Bool { connection.map { $0.canWrite && $0.info.continuity?.supportsPersonal == true } ?? false }
     public var isOn: Bool { !stopped && isPossible && store.syncs == true }
     /// Notes were written while Spark said that they stay on this phone, so the person decides.
-    public var asks: Bool { isPossible && store.syncs == nil && store.problem == nil && store.noted > 0 }
+    public var asks: Bool { isPossible && store.syncs == nil && store.problem == nil && (store.noted > 0 || waiting > 0) }
     /// Articles with something that the service has yet to hear of.
     public var waiting: Int { store.all.values.filter(\.waits).count }
 
     func start() {
         store.changed = { [weak self] in self?.touched($0) }
-        if isPossible, store.syncs == nil, store.problem == nil, store.noted == 0 { store.setSyncs(true) }
+        if isPossible, store.syncs == nil, store.problem == nil, store.noted == 0, waiting == 0 { store.setSyncs(true) }
         Task {
             await connection?.checkOffline()
             await drain()

@@ -297,7 +297,10 @@ import Testing
         #expect(connection.store.problem != nil && page.place == 1)
         #expect(try Data(contentsOf: file) == newer)
         connection.store.erase()
-        #expect(connection.store.problem == nil && !FileManager.default.fileExists(atPath: file.path))
+        #expect(connection.store.problem == nil)
+        // Only the mark of the erasure is left, for what was compared with these notes before.
+        let left = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        #expect((left["records"] as? [String: Any])?.isEmpty == true && left["erasure"] is String && left["version"] as? Int == 1)
     }
 
     @Test func peopleAndSpacesAreKeptApart() {

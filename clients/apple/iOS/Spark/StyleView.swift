@@ -7,6 +7,7 @@ struct StyleView: View {
     /// The settings page has no article behind it.
     var sample = false
     @Environment(\.colorScheme) private var scheme
+    @State private var removing: String?
     @State private var importing = false
 
     private var fonts: FontShelf { .shared }
@@ -34,7 +35,10 @@ struct StyleView: View {
                 picker("标题", $appearance.style.heading)
                 ForEach(fonts.added) { face in
                     LabeledContent(face.title) {
-                        Button("删除", role: .destructive) { fonts.remove(face) }.buttonStyle(RoomyButton())
+                        Button("删除", role: .destructive) { removing = face.id }.buttonStyle(RoomyButton())
+                            .confirmationDialog("删除字体「\(face.title)」？", isPresented: Binding(get: { removing == face.id }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+                                Button("删除", role: .destructive) { fonts.remove(face) }
+                            } message: { Text("以后要用，需要重新加入。") }
                     }
                 }
                 Button("从「文件」加入字体") { importing = true }.tint(Color.tone(.accent))

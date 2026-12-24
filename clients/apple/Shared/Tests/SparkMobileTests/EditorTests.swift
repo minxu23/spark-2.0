@@ -137,6 +137,28 @@ private actor DocumentService {
         #expect(await service.writes == 1)
     }
 
+    @Test func anotherWindowDoesNotDropTheDraft() async throws {
+        let service = DocumentService(), connection = try await phone(service), one = connection.editor("a"), two = connection.editor("a")
+        await one.open()
+        await two.open()
+        one.body = "没存完"
+        one.keep()
+        two.keep()
+        #expect(connection.drafts.drafts.map(\.text.body) == ["没存完"])
+        // Its own words may go when they are taken back.
+        one.body = "第一段\r\n\r\n第二段"
+        one.keep()
+        #expect(connection.drafts.drafts.isEmpty)
+    }
+
+    @Test func draftsStayAwayFromAServiceThatOnlyHasTheSameNames() throws {
+        let identity = ReadingStore.Identity(service: "team", workspace: "w", member: "m")
+        let first = DraftStore(folder: folder, identity: identity, place: "one", isKnown: false)
+        first.keep(Draft(id: "a", base: 1, text: .init(title: "甲", body: "自己的"), updated: Date()))
+        #expect(DraftStore(folder: folder, identity: identity, place: "two", isKnown: true).drafts.isEmpty)
+        #expect(DraftStore(folder: folder, identity: identity, place: "one", isKnown: true).drafts.count == 1)
+    }
+
     @Test func aDraftWithoutRoomIsWrittenLater() async throws {
         let service = DocumentService(), connection = try await phone(service), editor = connection.editor("a")
         await editor.open()
@@ -150,7 +172,7 @@ private actor DocumentService {
         try FileManager.default.removeItem(at: place)
         connection.drafts.load()
         #expect(connection.drafts.problem == nil)
-        #expect(DraftStore(folder: folder, identity: connection.identity).drafts.map(\.text.body) == ["没存完"])
+        #expect(DraftStore(folder: folder, identity: connection.identity, place: connection.route.place).drafts.map(\.text.body) == ["没存完"])
     }
 
     @Test func theLastWordsAreKeptWhenTheDaysAreOver() async throws {
@@ -160,7 +182,7 @@ private actor DocumentService {
         await service.base.set { $0.closed = "device_expired" }
         await held[0].recheck()
         #expect(held[0].connection == nil)
-        #expect(DraftStore(folder: folder, identity: connection.identity).drafts.map(\.text.body) == ["刚写的"])
+        #expect(DraftStore(folder: folder, identity: connection.identity, place: connection.route.place).drafts.map(\.text.body) == ["刚写的"])
         // Nothing can be handed over to a phone that connects to nothing.
         #expect(!held[0].isConnecting)
     }

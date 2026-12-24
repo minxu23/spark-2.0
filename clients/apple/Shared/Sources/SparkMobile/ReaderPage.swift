@@ -60,7 +60,10 @@ import SparkCore
     /// When this text was kept, while the service cannot be reached.
     public private(set) var offlineSince: Date?
     /// Whether a screen shows this page.
-    @ObservationIgnored public var isOpen = false
+    public var isOpen: Bool { openings > 0 }
+    /// The windows that show it.
+    @ObservationIgnored private var openings = 0
+    public func show(_ on: Bool) { openings = max(0, openings + (on ? 1 : -1)) }
 
     init(item: ShelfItem, connection: Connection) {
         self.item = item
@@ -463,7 +466,13 @@ import SparkCore
         spots.merge(Self.locate([new], in: blocks)) { $1 }
     }
 
-    public func setReflection(_ text: String) { store?.change(item.key) { $0.reflection = text } }
+    public func setReflection(_ text: String) {
+        store?.change(item.key) {
+            $0.reflection = text
+            // What is written after that is the person's own.
+            if !SparkText.hasVisibleText(text) { $0.reflectionOrigin = nil }
+        }
+    }
 
     /// The item with the choices made on this phone.
     public var state: ShelfItem { connection?.merged(item) ?? item }

@@ -22,6 +22,7 @@ struct ReaderView: View {
     @State private var listing = false
     @State private var wording = false
     @State private var rewriting = false
+    @State private var listening = false
     @State private var citing = false
     @State private var editor: DocumentEditor?
     @State private var archiving = false
@@ -78,15 +79,17 @@ struct ReaderView: View {
                 }
                 .presentationDetents([.medium, .large]).presentationBackgroundInteraction(.enabled(upThrough: .medium))
             }
+            // Only one sheet can be there, so the text under it is for looking.
+            .onChange(of: styling) { marking.isStyling = $1 }
             .onChange(of: panel && roomy) { takeRoom($1) }
             .onAppear {
-                page.isOpen = true
+                page.show(true)
                 if home == nil { home = place.tab }
                 takeRoom(panel && roomy)
             }
             .onDisappear {
                 takeRoom(false)
-                page.isOpen = false
+                page.show(false)
                 Task { await page.leave() }
             }
             .sheet(isPresented: $listing) { FilesView(page: page) }
@@ -107,8 +110,11 @@ struct ReaderView: View {
             .confirmationDialog("用模型重新写一次？", isPresented: $rewriting, titleVisibility: .visible) {
                 Button("重新写") { page.episodes?.start(page.item.id, title: page.document?.title ?? page.item.title) }
             } message: {
-                Text("文字会再发给 \(page.episodes?.assistant.choice?.model ?? "模型")，可能再产生一次费用。写好后替换现在的内容，你自己改过的地方也会被替换。")
+                Text("文字会再发给 \(page.episodes?.assistant.choice?.model ?? "模型")，可能再产生一次费用。写好后换掉上一次写的内容，你自己改过的那一份会留在下面。")
             }
+            .modifier(ListenQuestion(shown: $listening, offer: page.episodes?.offers[page.item.id]) { language in
+                page.episodes?.start(page.item.id, title: page.document?.title ?? page.item.title, listens: language)
+            })
             .confirmationDialog("移到废纸篓？", isPresented: $archiving, titleVisibility: .visible) {
                 Button("移到废纸篓", role: .destructive, action: archive)
             } message: {
@@ -194,7 +200,7 @@ struct ReaderView: View {
                 .accessibilityLabel("星标")
                 .accessibilityAddTraits(state.starred == true ? .isSelected : [])
                 Button("阅读与外观", systemImage: "textformat.size") { styling = true }
-                Button("笔记", image: .notes) { panel.toggle() }
+                Button("笔记", image: .notes) { panel.toggle() }.disabled(styling)
                 Menu("更多", systemImage: "ellipsis.circle") {
                     // The one under the title is out of reach in the middle of a text.
                     if page.sections.count > 1 { drafts.pickerStyle(.inline) }
@@ -214,11 +220,12 @@ struct ReaderView: View {
                         Button("编辑标题和正文") { editor = page.editor() }
                         Button("移到废纸篓", role: .destructive) { archiving = true }
                     }
-                    if let episodes = page.episodes { EpisodeActions(page: page, episodes: episodes, showWords: { wording = true }, again: { rewriting = true }) }
+                    if let episodes = page.episodes { EpisodeActions(page: page, episodes: episodes, showWords: { wording = true }, listen: { listening = true }, again: { rewriting = true }) }
                     if let original = page.original {
                         Link(page.item.kind == .job ? "在浏览器打开视频" : "在浏览器打开原网页", destination: original)
                     }
                 }
+                .disabled(styling)
             }
         }
     }

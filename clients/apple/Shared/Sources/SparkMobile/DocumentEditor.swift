@@ -36,6 +36,8 @@ import SparkCore
     @ObservationIgnored private var origin: String?
     @ObservationIgnored private var keeping: Task<Void, Never>?
     @ObservationIgnored private var filling = false
+    /// The draft that this editor opened or wrote last.
+    @ObservationIgnored private var kept: Draft.Text?
 
     init(id: String, connection: Connection) {
         (self.id, self.connection) = (id, connection)
@@ -72,6 +74,7 @@ import SparkCore
                 return problem = "这篇现在不能在这里修改。"
             }
             let draft = connection.drafts.draft(id)
+            kept = draft?.text
             fill(draft?.text ?? .init(title: now.title, body: now.body ?? ""))
             (base, sent, origin, copy) = (draft?.base ?? now.rev, draft?.sent, draft?.origin, draft?.copy)
             compare(with: now)
@@ -139,9 +142,12 @@ import SparkCore
         if isChanged || sent != nil {
             let draft = Draft(id: id, base: base, text: text, sent: sent, updated: Date(), isReport: isReport, origin: origin, copy: copy)
             if let old = connection.drafts.draft(id), (old.text, old.base, old.sent, old.copy) == (draft.text, base, sent, copy), old.origin == origin, connection.drafts.problem == nil { return true }
+            kept = draft.text
             return connection.drafts.keep(draft)
         } else {
-            connection.drafts.remove(id)
+            // The same article may be open in another window, whose words are not this editor's to drop.
+            if let own = kept, let draft = connection.drafts.draft(id), draft.text == own { connection.drafts.remove(id) }
+            kept = nil
             return true
         }
     }
@@ -215,7 +221,7 @@ import SparkCore
             }
             let label = connection.info.library?.labels == true ? item.category.map { ($0, item.source ?? "") } : nil
             try await connection.writer.create(id: new, request: "phone-copy-" + new, title: text.title, body: text.body,
-                                               label: label.map { (category: $0.0, source: $0.1) }, attachments: files)
+                                               label: label.map { (category: $0.0, source: $0.1) }, attachments: files, of: connection.isLocal ? id : nil)
             await finish(.init(kind: .doc, id: new), title: text.title, rev: 1, connection)
         } catch ReadingProblem.lost {
             problem = "没有收到答复，副本可能已经存好。再点一次「另存为副本」核对，不会重复。"

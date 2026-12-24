@@ -24,7 +24,7 @@ struct InboxView: View {
             if let problem = inbox.problem { Note(text: problem).plainRow() }
             if inbox.damaged > 0 { Note(text: "有 \(inbox.damaged) 项暂时读不出来，内容仍在这台设备上。").plainRow() }
             if inbox.items.isEmpty {
-                Note(text: session.connection == nil && session.hasLibrary ? "没有待提交的内容。没有连接服务时，收录的内容直接进本机资料库。" : "还没有待提交的内容。在其他 App 里点「分享」，选「收录到 Spark」，或在「今天」点＋。").plainRow()
+                Note(text: session.connection == nil && session.hasLibrary && !session.isExpired ? "没有待提交的内容。没有连接服务时，收录的内容直接进本机资料库。" : "还没有待提交的内容。在其他 App 里点「分享」，选「收录到 Spark」，或在「今天」点＋。").plainRow()
             }
             part("等你核对", waiting)
             part("只存在这台设备", here)

@@ -9,7 +9,17 @@ struct FeedStatus: View {
     @State private var showing = false
 
     var body: some View {
-        if !subscriptions.feeds.isEmpty || subscriptions.problem != nil {
+        // Around it, because the last subscription may leave while the page is open.
+        VStack(spacing: 0) { if !subscriptions.feeds.isEmpty || subscriptions.problem != nil { line } }
+            .sheet(isPresented: $showing) {
+                NavigationStack {
+                    SubscriptionsView(subscriptions: subscriptions) { showing = false }
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { showing = false } } }
+                }
+            }
+    }
+
+    private var line: some View {
             Button { showing = true } label: {
                 HStack(spacing: 8) {
                     if subscriptions.progress != nil { ProgressView().controlSize(.small) }
@@ -20,13 +30,6 @@ struct FeedStatus: View {
                 .font(.meta).foregroundStyle(Color.tone(subscriptions.problem == nil ? .muted : .warm)).frame(minHeight: 44).contentShape(.rect)
             }
             .buttonStyle(.plain).accessibilityHint("打开订阅")
-            .sheet(isPresented: $showing) {
-                NavigationStack {
-                    SubscriptionsView(subscriptions: subscriptions) { showing = false }
-                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { showing = false } } }
-                }
-            }
-        }
     }
 
     private var words: String { subscriptions.problem ?? subscriptions.status }

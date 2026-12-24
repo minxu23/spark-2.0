@@ -126,6 +126,12 @@ public actor LocalLibrary {
     }
 
     /// Also used as the name of a folder.
+    /// The same name for the same text.
+    static func name(of text: String) -> String {
+        let mark = Array(SparkTransport.fingerprint(Data(text.utf8)))
+        return [mark[0..<8], mark[8..<12], mark[12..<16], mark[16..<20], mark[20..<32]].map { String($0) }.joined(separator: "-")
+    }
+
     static func isName(_ id: String) -> Bool { id.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9_-]{0,127}/) != nil }
 
     /// Remembers what the person deleted for good. A folder that is merely missing or broken says nothing about that.
@@ -158,7 +164,7 @@ public actor LocalLibrary {
     }
 
     private func text(_ entry: Entry) throws -> String {
-        do { return try String(contentsOf: folder(entry.id).appending(path: Self.body(entry.rev)), encoding: .utf8) } catch { throw Problem.closed }
+        do { return try String(contentsOf: folder(entry.id).appending(path: Self.body(entry.rev)), encoding: .utf8) } catch CocoaError.fileReadNoSuchFile { throw Problem.missing } catch { throw Problem.closed }
     }
 
     private func save(_ entry: Entry) throws {
@@ -225,7 +231,9 @@ public actor LocalLibrary {
         if let known = entries[id] {
             // An entry of an earlier version does not say what it was made of.
             if let collected = known.collected { if collected == words { return } } else if known.title == String(item.title.prefix(300)), (try? text(known)) == item.body { return }
-            id = UUID().uuidString.lowercased()
+            // The same name every time, because the item may come again.
+            id = Self.name(of: id + words)
+            if entries[id] != nil { return }
         }
         let page = item.address.flatMap { item.text.isEmpty && item.video == nil ? $0 : nil }
         let body = item.body
@@ -241,7 +249,12 @@ public actor LocalLibrary {
         try load()
         let id = "feed-" + FeedItem.stamp(feed.id.uuidString + "\n" + item.stamp), link = item.link.isEmpty ? nil : item.link
         // The person may have collected the page before, or had the same subscription.
-        guard entries[id] == nil, !entries.values.contains(where: { item.hasOwnLink && link != nil && $0.link == link || !item.audio.isEmpty && $0.audio == item.audio })
+        let published = item.published.map { Int($0.timeIntervalSince1970) }, title = String(item.title.prefix(300))
+        guard entries[id] == nil, !entries.values.contains(where: {
+            item.hasOwnLink && link != nil && $0.link == link || !item.audio.isEmpty && $0.audio == item.audio
+                // A show that moves gives its episodes new marks and new addresses.
+                || item.isEpisode && published != nil && $0.feed == feed.id && $0.published == published && $0.title == title
+        })
         else { return nil }
         let page = item.isWhole ? nil : link
         var facts = [String]()
@@ -345,6 +358,14 @@ public actor LocalLibrary {
         }
         /// Reports and briefs are summaries already.
         var isWorkable: Bool { isEpisode || !isWaiting && !["报告", "简报"].contains(category) && text.count >= 400 }
+    }
+
+    /// False for what is deleted or lies in the trash.
+    func isKept(_ id: String) -> Bool { entries[id]?.archived == false }
+
+    func feed(of id: String) throws -> UUID? {
+        try load()
+        return entries[id]?.feed
     }
 
     func material(_ id: String) throws -> Material? {
@@ -573,9 +594,10 @@ public actor LocalLibrary {
 
     /// Takes in the text of the service. Nil when the article here is no longer the one it was compared with.
     /// With `copy`, the present text stays beside it under that title.
-    func bring(_ new: Brought, as id: String, over rev: Int?, copy title: String? = nil) throws -> Int? {
+    func bring(_ new: Brought, as id: String, over rev: Int?, copy title: String? = nil, if wasArchived: Bool? = nil) throws -> Int? {
         try load()
-        guard entries[id]?.rev == rev else { return nil }
+        // It may also have gone into the trash meanwhile.
+        guard entries[id]?.rev == rev, wasArchived == nil || entries[id]?.archived == wasArchived else { return nil }
         if let title { try copy(id, titled: title) }
         let files = new.files.map { Entry.File(name: $0.name, digest: SparkTransport.fingerprint($0.data), size: $0.data.count) }
         let category = Self.categories.contains(new.category) ? new.category : ""
@@ -720,7 +742,9 @@ public actor LocalLibrary {
             contents.append(data)
         }
         try create(Entry(id: id, title: title, rev: 1, created: Self.now, updated: Self.now, category: input["category"] as? String ?? "",
-                         source: input["source"] as? String ?? "", summary: Self.excerpt(body), files: files, request: request), body: body, files: contents)
+                         source: input["source"] as? String ?? "", summary: Self.excerpt(body), files: files, request: request,
+                         // A copy is still the text of the account that it came from.
+                         origin: (input["of"] as? String).flatMap { entries[$0]?.origin }), body: body, files: contents)
         return ["id": id, "rev": 1]
     }
 

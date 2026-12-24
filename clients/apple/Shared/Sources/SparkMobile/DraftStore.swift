@@ -44,6 +44,8 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
         var version = 1
         let identity: ReadingStore.Identity
         let draft: Draft
+        /// The service itself, because the names are only what it says about itself. Nil in the files of earlier versions.
+        var place: String?
     }
 
     public private(set) var drafts = [Draft]()
@@ -51,8 +53,11 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
     @ObservationIgnored let identity: ReadingStore.Identity
     @ObservationIgnored private let folder: URL?
 
-    init(folder: URL?, identity: ReadingStore.Identity) {
-        (self.folder, self.identity) = (folder?.appending(path: "Drafts"), identity)
+    @ObservationIgnored private let place: String
+    @ObservationIgnored private let isKnown: Bool
+
+    init(folder: URL?, identity: ReadingStore.Identity, place: String = "", isKnown: Bool = true) {
+        (self.folder, self.identity, self.place, self.isKnown) = (folder?.appending(path: "Drafts"), identity, place, isKnown)
         load()
     }
 
@@ -63,7 +68,7 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
     public func load() {
         for draft in drafts where unwritten.contains(draft.id) { write(draft) }
         let read = Self.files(in: folder).compactMap { file -> Draft? in
-            Self.contents(of: file).flatMap { $0.identity == identity ? $0.draft : nil }
+            Self.contents(of: file).flatMap { $0.identity == identity && ($0.place.map { $0 == place } ?? isKnown) ? $0.draft : nil }
         }
         let known = Set(drafts.map(\.id))
         let all = (drafts + read.filter { !known.contains($0.id) }).sorted { $0.updated > $1.updated }
@@ -88,7 +93,7 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
             #if os(iOS)
             options.insert(.completeFileProtection)
             #endif
-            try JSONEncoder().encode(Contents(identity: identity, draft: draft)).write(to: folder.appending(path: name(draft.id)), options: options)
+            try JSONEncoder().encode(Contents(identity: identity, draft: draft, place: place)).write(to: folder.appending(path: name(draft.id)), options: options)
             unwritten.remove(draft.id)
             if unwritten.isEmpty { problem = nil }
             return true
@@ -119,7 +124,7 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
     }
 
     private func name(_ id: String) -> String {
-        SparkTransport.fingerprint(Data([identity.service, identity.workspace, identity.member, id].joined(separator: "\n").utf8)) + ".json"
+        SparkTransport.fingerprint(Data(([identity.service, identity.workspace, identity.member, id] + (isKnown ? [] : [place])).joined(separator: "\n").utf8)) + ".json"
     }
 
     private static func files(in folder: URL?) -> [URL] {

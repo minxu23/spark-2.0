@@ -174,11 +174,13 @@ struct NoteEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @FocusState private var writing: Bool
+    @Environment(\.dynamicTypeSize) private var size
 
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
-                if let quote = page.spots[id]?.quote ?? highlight?.quote {
+                // Very large letters need the room for the note.
+                if !size.isAccessibilitySize, let quote = page.spots[id]?.quote ?? highlight?.quote {
                     ScrollView { Text(simplified: quote).foregroundStyle(Color.tone(.muted)).frame(maxWidth: .infinity, alignment: .leading) }
                         .frame(maxHeight: 110).fixedSize(horizontal: false, vertical: true)
                 }
@@ -230,13 +232,16 @@ private struct MarkEditor: View {
     let page: ReaderPage
     let mark: ReadingMark
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var size
     @State private var text = ""
     @State private var deleting = false
+    /// What was typed for a note that has changed since.
+    @State private var left: String?
 
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
-                if let quote = page.quote(of: mark) {
+                if !size.isAccessibilitySize, let quote = page.quote(of: mark) {
                     Text(simplified: quote).lineLimit(4).foregroundStyle(Color.tone(.muted))
                 }
                 TextEditor(text: $text)
@@ -245,6 +250,10 @@ private struct MarkEditor: View {
                     .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14))
                     .accessibilityLabel("批注")
                 if let problem = page.markProblem { Text(simplified: problem).font(.callout).foregroundStyle(Color.tone(.warm)) }
+                if let left {
+                    Text(simplified: "这条批注或原文后来改过。你上次没保存的是：" + left).font(.callout).foregroundStyle(Color.tone(.warm)).lineLimit(4).textSelection(.enabled)
+                    Button("换成上次写的") { (text, self.left) = (left, nil) }.buttonStyle(RoomyButton())
+                }
                 Button("删除批注", role: .destructive) { deleting = true }.buttonStyle(RoomyButton()).foregroundStyle(Color.tone(.warm))
             }
             .foregroundStyle(Color.tone(.ink))
@@ -264,9 +273,15 @@ private struct MarkEditor: View {
         }
         .presentationDetents([.medium, .large])
         .interactiveDismissDisabled(words != mark.note)
-        .onAppear { text = page.unsavedNote(mark) ?? mark.note; page.forgetMarkProblem() }
+        .onAppear {
+            let typed = page.unsavedNote(mark)
+            text = typed.flatMap { $0.fits ? $0.words : nil } ?? mark.note
+            left = typed.flatMap { $0.fits ? nil : $0.words }
+            page.forgetMarkProblem()
+        }
         .onChange(of: text) { if text.unicodeScalars.count > 2000 { text = String(String.UnicodeScalarView(text.unicodeScalars.prefix(2000))) }
-            page.keepUnsaved(words == mark.note ? nil : text, for: mark)
+            // The words of the last time stay until they are used or given up.
+            if left == nil || words != mark.note { page.keepUnsaved(words == mark.note ? nil : text, for: mark) }
         }
     }
 

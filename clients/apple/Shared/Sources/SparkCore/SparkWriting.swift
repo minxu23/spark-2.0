@@ -64,8 +64,10 @@ public actor WritingClient {
 
     /// Stores a new private document. The same request with the same content is stored once, however often it is sent.
     public func create(id: String, request: String, title: String, body: String, label: (category: String, source: String)?,
-                       attachments: [Attachment]) async throws {
+                       attachments: [Attachment], of original: String? = nil) async throws {
         var payload: [String: Any] = ["id": id, "base": 0, "request": request, "title": title, "body": body]
+        // Only the library of a phone asks where a copy came from.
+        if let original { payload["of"] = original }
         if let label { (payload["category"], payload["source"]) = (label.category, label.source) }
         if !attachments.isEmpty {
             payload["attachments"] = attachments.map {

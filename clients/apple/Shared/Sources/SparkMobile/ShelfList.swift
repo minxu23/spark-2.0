@@ -55,9 +55,14 @@ import SparkCore
         guard !loadingMore else { return }
         loadingMore = true
         defer { loadingMore = false }
-        while loading, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
-        guard !loading, let next else { return }
-        await load(query: query, after: next, start: start, round: round)
+        while !Task.isCancelled, let connection, !connection.ended {
+            if loading { try? await Task.sleep(for: .milliseconds(50)); continue }
+            guard let next else { return }
+            let mine = round
+            await load(query: query, after: next, start: start, round: mine)
+            // A reload in between threw this page away.
+            if mine == round { return }
+        }
     }
 
     public func isYesterday(_ now: Date = Date()) -> Bool {
@@ -89,7 +94,8 @@ import SparkCore
                 rows += more.items
                 following = more.next == next ? nil : more.next
             }
-            guard round == self.round, !connection.ended else { return }
+            guard round == self.round else { return }
+            guard !connection.ended else { return loading = false }
             if after.isEmpty {
                 items = []
                 cursors = []

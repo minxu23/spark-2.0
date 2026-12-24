@@ -43,9 +43,11 @@ extension EnvironmentValues {
     }
 
     var undo: Undo?
-    var note: Note?
-    var footnote: Footnote?
-    var file: File?
+    /// The sheet for the look of the text is open, and no other one could appear.
+    var isStyling = false
+    var note: Note? { didSet { if isStyling, note != nil { note = nil } } }
+    var footnote: Footnote? { didSet { if isStyling, footnote != nil { footnote = nil } } }
+    var file: File? { didSet { if isStyling, file != nil { file = nil } } }
 }
 
 /// One text of an article that can be selected, marked and tapped.
