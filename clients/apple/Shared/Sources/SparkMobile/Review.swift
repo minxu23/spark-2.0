@@ -85,7 +85,7 @@ public struct Review: Codable, Sendable, Equatable {
         switch kind {
         case .reading:
             let count = read(texts, states).count
-            return Outlook(articles: min(count, ReviewPrompt.maxReadItems), questions: 1, problem: count == 0 ? "近 \(days) 天没有阅读记录。打开一篇停留 20 秒才算读过。" : nil)
+            return Outlook(articles: min(count, ReviewPrompt.maxReadItems), questions: 1, problem: count == 0 ? "近 \(days) 天没有阅读记录。打开一篇停留 20 秒，或者往下读过，就算读过。" : nil)
         case .clips:
             let count = clipped(texts).count
             return Outlook(articles: min(count, ReviewPrompt.maxClipItems), questions: 1, problem: count == 0 ? "近 \(days) 天没有剪藏。" : nil)

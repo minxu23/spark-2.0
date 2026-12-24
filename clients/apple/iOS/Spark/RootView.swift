@@ -29,7 +29,7 @@ struct RootView: View {
                         }
                     }
                     .tabItem { Label("书架", image: "TabShelf") }.tag(Place.Tab.shelf)
-                    if !connection.isLocal, connection.hasReviews || connection.hasFilters {
+                    if connection.hasReviews || connection.hasFilters {
                         ReviewView(connection: connection)
                             .tabItem { Label("复盘", image: "TabReview") }.tag(Place.Tab.review)
                     }
