@@ -26,6 +26,9 @@ CREATE INDEX IF NOT EXISTS feed_guid ON feed_items(source,guid);
 CREATE TABLE IF NOT EXISTS feed_history(
     owner TEXT, id TEXT, ignored INTEGER DEFAULT 0, document TEXT DEFAULT '', failed INTEGER DEFAULT 0,
     PRIMARY KEY(owner,id));
+-- The article address that a document names in its first lines, for the text it has since that revision.
+-- If header_item changes, give this table a new name.
+CREATE TABLE IF NOT EXISTS doc_links(doc TEXT PRIMARY KEY, since INTEGER NOT NULL, item TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS feed_plans(
     owner TEXT, id TEXT PRIMARY KEY, created INTEGER, version TEXT, changes TEXT,
     confirmed INTEGER DEFAULT 0, receipt TEXT);
@@ -89,17 +92,33 @@ def header_item(header):
 
 def library(c, owner):
     found = {}
-    for row in c.execute("SELECT id,substr(body,1,4096) AS header FROM docs WHERE owner=?", (owner,)):
-        key = header_item(row["header"])
+    # An older version of the service may have replaced the text without noting its address. Then the text decides.
+    for row in c.execute("""SELECT d.id,l.item,CASE WHEN l.item IS NULL THEN substr(d.body,1,4096) END AS header
+                            FROM docs d LEFT JOIN doc_texts t ON t.doc=d.id
+                            LEFT JOIN doc_links l ON l.doc=d.id AND l.since=t.since WHERE d.owner=?""", (owner,)):
+        key = header_item(row["header"]) if row["item"] is None else row["item"]
         if key:
             found[key] = row["id"]
     return found
 
 
+def remember_link(c, doc, body):
+    """Called for every new text, after `reading.text_replaced`."""
+    c.execute("INSERT OR REPLACE INTO doc_links SELECT doc,since,? FROM doc_texts WHERE doc=?", (header_item(body[:4096]), doc))
+
+
+def initialize(c):
+    for row in c.execute("""SELECT doc FROM doc_texts t WHERE NOT EXISTS (
+                            SELECT 1 FROM doc_links WHERE doc=t.doc AND since=t.since)""").fetchall():
+        for text in c.execute("SELECT substr(body,1,4096) FROM docs WHERE id=?", (row["doc"],)).fetchall():
+            remember_link(c, row["doc"], text[0])
+
+
 def jobs(c, owner):
+    from .reading import filled
     result = {}
     rank = {"failed": 0, "processing": 1, "collected": 2}
-    for row in c.execute("SELECT id,state,payload,coalesce(transcript,'')!='' AS written FROM jobs WHERE owner=? ORDER BY rowid", (owner,)):
+    for row in c.execute(f"SELECT id,state,payload,{filled('transcript')} AS written FROM jobs WHERE owner=? ORDER BY rowid", (owner,)):
         payload = json.loads(row["payload"])
         key = payload.get("episode") or "yt:" + payload["video"]
         state = row["state"]

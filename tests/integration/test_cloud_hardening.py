@@ -242,7 +242,7 @@ class Hardening(unittest.TestCase):
 
         def attempt():
             try:
-                self.call(self.alice, "capabilities")
+                self.put(self.alice, "busy", "正文")
             except sqlite3.OperationalError as problem:
                 failures.append(str(problem))
         worker = threading.Thread(target=attempt)

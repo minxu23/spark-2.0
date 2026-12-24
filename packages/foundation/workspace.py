@@ -8,7 +8,7 @@ import shutil
 import sqlite3
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 
 from .turns import Turns
 
@@ -20,11 +20,32 @@ REJECTIONS_KEPT = 200
 TURN_WAIT = 20
 # A full disk would also stop sign-in, withdrawals and backups. Stop adding content before that.
 DISK_RESERVE = 512 * 1024 * 1024
+# Requests that change nothing. They run side by side and never wait for a write.
+READING = frozenset({
+    "capabilities", "search", "versions", "pull", "read", "sharing", "shelf", "reader", "reading_earlier", "shelf_facets", "brief",
+    "report_get", "personal_get", "continuity_list", "review_get", "handoff_resolve", "jobs", "status", "preview", "storage",
+    "public_sources", "public_latest", "public_marks", "subscription_sources", "subscription_inbox",
+    "model_settings", "relays",
+    "investment_list", "investment_get", "investment_history", "investment_members", "investment_material_read",
+    "investment_context", "investment_today", "investment_lessons",
+})
+# More at once would only share the same processors. One member leaves places for the others.
+READERS, READERS_EACH = 6, 3
 GROWING = frozenset({
     "put", "submit", "publication_publish", "review_save", "report_save", "personal_patch", "reading_save", "public_collect",
     "subscription_save", "subscription_clip", "subscription_check", "subscription_plan", "subscription_confirm", "subscription_start",
     "investment_create", "investment_write", "investment_project_save", "investment_material_add",
 })
+# The access of a guest has ended, and the audit does not say so yet.
+GUEST_ENDED = """role='guest' AND expires>0 AND expires<=?
+              AND (active OR EXISTS (
+                  SELECT 1 FROM audit WHERE action='revoke' AND result='success'
+                    AND actor='owner' AND target=members.id AND at>=members.expires
+              ))
+              AND NOT EXISTS (
+                  SELECT 1 FROM audit WHERE action='guest_expired'
+                    AND actor=members.id AND target=members.id AND at>=members.expires
+              )"""
 AUDITED_MEMBERSHIP = frozenset({
     "account_export", "account_delete_request", "account_delete_cancel",
     "invite", "invitations", "withdraw", "join", "revoke", "recover_member",
@@ -100,6 +121,10 @@ def cancel_jobs(c, owner, key=None):
     """, (owner, key, key))
 
 
+class Unsettled(Exception):
+    """A request that was thought to only read has something to write."""
+
+
 class Workspace:
     def __init__(self, path, mode, owner=None, quota=DEFAULT_QUOTA, enabled=False):
         self.enabled = enabled
@@ -109,11 +134,14 @@ class Workspace:
         self.turned_away = 0
         require(mode in ("local","team", "cloud") and quota > 0)
         self.path, self.mode, self.quota = path, mode, quota
-        self.turns, self.callers = Turns(), {}
+        self.turns, self.readers, self.callers = Turns(), Turns(READERS, READERS_EACH), {}
+        if mode != "local":
+            # Readers keep seeing the last finished state while somebody writes, and nobody waits for them.
+            with closing(sqlite3.connect(path, timeout=10)) as c:
+                c.execute("PRAGMA journal_mode=WAL")
         with self.transaction() as c:
-            from .subscription_history import SCHEMA
-            from . import continuity, investment, library, member_models, reading, relays, reports, tasks
-            c.executescript(SCHEMA + """
+            from . import continuity, investment, library, member_models, reading, relays, reports, subscription_history, tasks
+            c.executescript(subscription_history.SCHEMA + """
             CREATE TABLE IF NOT EXISTS subscription_sources(
                 id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
                 url TEXT NOT NULL, group_name TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
@@ -172,6 +200,7 @@ class Workspace:
             devices.initialize(c)
             library.initialize(c)
             reading.initialize(c)
+            subscription_history.initialize(c)
             investment.initialize(c)
             if self.mode == "cloud":
                 storage.initialize(c)
@@ -209,17 +238,7 @@ class Workspace:
         c.execute("""
             INSERT INTO audit(actor,action,target,at,result)
             SELECT id,'guest_expired',id,expires,'denied' FROM members
-            WHERE role='guest' AND expires>0 AND expires<=?
-              AND (active OR EXISTS (
-                  SELECT 1 FROM audit WHERE action='revoke' AND result='success'
-                    AND actor='owner' AND target=members.id AND at>=members.expires
-              ))
-              AND NOT EXISTS (
-                  SELECT 1 FROM audit WHERE action='guest_expired'
-                    AND actor=members.id AND target=members.id AND at>=members.expires
-              )
-            ORDER BY expires,id
-        """, (now,))
+            WHERE """ + GUEST_ENDED + " ORDER BY expires,id", (now,))
 
     @contextmanager
     def transaction(self, token=None):
@@ -234,6 +253,37 @@ class Workspace:
                 c.commit()
             finally:
                 c.close()
+
+    @contextmanager
+    def reading(self, token):
+        """One consistent state of the database, without the write lock. Raises Unsettled when a write is due first."""
+        caller = self.callers.get(token, token)
+        with self.readers.turn(caller, TURN_WAIT, sqlite3.OperationalError("busy")):
+            c = sqlite3.connect(self.path, timeout=10)
+            c.row_factory = sqlite3.Row
+            try:
+                c.execute("PRAGMA query_only=ON")
+                c.execute("BEGIN")
+                if self.overdue(c, int(time.time())):
+                    raise Unsettled
+                try:
+                    yield c
+                except sqlite3.OperationalError as problem:
+                    if problem.sqlite_errorcode & 0xff == sqlite3.SQLITE_READONLY:
+                        raise Unsettled from problem
+                    raise
+            finally:
+                c.close()
+
+    @staticmethod
+    def overdue(c, now):
+        """Whether a term has ended that `call` must record before it answers anybody."""
+        from .devices import REMEMBERED
+        return any(c.execute(query, terms).fetchone() for query, terms in (
+            ("SELECT 1 FROM account_deletions WHERE frozen=0 AND due<=?", (now,)),
+            ("SELECT 1 FROM devices WHERE expires<=?", (now - REMEMBERED,)),
+            ("SELECT 1 FROM pair_requests WHERE expires<=?", (now,)),
+            (f"SELECT 1 FROM members WHERE {GUEST_ENDED}", (now,))))
 
     def remember_caller(self, token, member):
         """All credentials of one member share their turns."""
@@ -310,6 +360,12 @@ class Workspace:
         if op == "model_test":
             from .member_models import test
             return test(self, token, data)
+        if op in READING:
+            try:
+                with self.reading(token) as c:
+                    return self.dispatch(c, op, token, data, int(time.time()), {})
+            except Unsettled:
+                pass  # The usual way settles it.
         event = {"actor": "", "target": "", "action": op if op in AUDITED_MEMBERSHIP or op in publications.OPERATIONS else None}
         failure = None
         with self.transaction(token) as c:
@@ -814,7 +870,7 @@ class Workspace:
 
     def write(self, c, me, row, data, now):
         """Store one checked article. The caller keeps the receipt."""
-        from . import assets, library, reading, reports
+        from . import assets, library, reading, reports, subscription_history
         key, rev = data["id"], row["rev"] if row else 0
         require(not c.execute("SELECT 1 FROM trash WHERE doc=?", (key,)).fetchone(), 409, "revision_conflict")
         base = data.get("base")
@@ -824,6 +880,7 @@ class Workspace:
         if "attachments" in data:
             assets.save(c, key, data["attachments"])
         reading.text_replaced(c, key, me, row["body"] if row else "", body, base + 1)
+        subscription_history.remember_link(c, key, body)
         # New revisions are private. A previous grant never exposes new edits.
         c.execute("INSERT OR REPLACE INTO docs VALUES(?,?,?,?,?,0)", (key, me, title, body, base + 1))
         c.execute("DELETE FROM grants WHERE doc=?", (key,))
@@ -872,9 +929,14 @@ class Workspace:
             require(isinstance(after,str))
             # Full visible-ID reconciliation also drops expired or revoked shares.
             docs=[]
-            fields = "id,owner,rev,team,title,body" if query else "id,owner,rev,team,title"
-            for row in c.execute(f"SELECT {fields} FROM docs WHERE id>? ORDER BY id",(after,)):
-                if (op=="pull" or not archived(row["id"])) and visible(row) and (not query or query.casefold() in (row["title"]+"\n"+row["body"]).casefold()):
+            from .reading import CANDIDATES
+            fields, index, words = "id,owner,rev,team,title", "INDEXED BY docs_listed", query.casefold()
+            if query:
+                fields, index = fields+",body", ""
+            for row in c.execute(f"SELECT {fields} FROM docs {index} WHERE id>:after AND id IN {CANDIDATES} ORDER BY id",
+                                 dict(after=after,me=me,guest=role=="guest")):
+                if ((not words or words in (row["title"]+"\n"+row["body"]).casefold())
+                        and (op=="pull" or not archived(row["id"])) and visible(row)):
                     docs.append(view(row))
                     if len(docs)==101:
                         break

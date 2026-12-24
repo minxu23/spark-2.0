@@ -306,6 +306,8 @@ def backup(directory):
         copy = sqlite3.connect(tmp / "service.sqlite")
         try:
             source.backup(copy)
+            # The running service keeps its newest changes in a second file. A backup is one file by itself.
+            copy.execute("PRAGMA journal_mode=DELETE")
         finally:
             copy.close()
             source.close()
