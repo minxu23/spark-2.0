@@ -213,7 +213,9 @@ struct ShelfListing: View {
     private var rows: some View {
         // Read once, because a long list is long to go through.
         let shown = shown, lines = folds ? connection.folded.fold(shown) : shown
-        let days = list.hasDays && connection.hasFilters ? ShelfDays.of(lines, moment: list.moment) : []
+        let days = list.hasDays && connection.hasFilters ? ShelfDays.of(shown, moment: list.moment) : []
+        // A folded source stands under one day, and still counts under the others.
+        let kept = Set(lines.map(\.key))
         return List(selection: $selection) {
             if list.onlyToday { ExpiryNote(); SyncQuestion(connection: connection); LibrarySyncQuestion() }
             if list.onlyToday, connection.isLocal, let subscriptions = session.subscriptions { FeedStatus(subscriptions: subscriptions).plainRow() }
@@ -245,7 +247,7 @@ struct ShelfListing: View {
             ForEach(days) { day in
                 let isClosed = list.closed.contains(day.id), isLast = day.id == days.last?.id
                 Section {
-                    if !isClosed { ForEach(day.items, id: \.key) { line($0, isUnderDay: true) } }
+                    if !isClosed { ForEach(day.items.filter { kept.contains($0.key) }, id: \.key) { line($0, isUnderDay: true) } }
                     if isLast { following(isClosed: isClosed) }
                 } header: {
                     FoldingTitle(day.title, detail: isLast && list.hasMore ? "" : "\(day.items.count) 篇", isOpen: !isClosed) { list.closed.formSymmetricDifference([day.id]) }
