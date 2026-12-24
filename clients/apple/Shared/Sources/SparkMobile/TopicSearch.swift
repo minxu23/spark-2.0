@@ -122,7 +122,7 @@ enum TopicSearch {
         var recent: [(Sample, String)] = [], older: [(Sample, String)] = []
         for n in notes {
             try Task.checkCancellation()
-            guard let text = try n.whole() else { continue }
+            guard let text = try n.titled() else { continue }
             let ns = text as NSString
             var hit: NSRange?
             for p in pats {
@@ -316,7 +316,7 @@ enum TopicSearch {
         var totalLen = 0
         for n in notes {
             try Task.checkCancellation()
-            guard let text = try n.whole() else { continue }
+            guard let text = try n.titled() else { continue }
             let low = text.lowercased(), titleLow = n.title.lowercased()
             var tf: [String: Int] = [:]
             for t in cjkTerms { let c = count(t.lowercased(), in: low); if c > 0 { tf[t.lowercased()] = c } }

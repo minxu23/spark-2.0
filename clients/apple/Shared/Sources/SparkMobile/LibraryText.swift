@@ -55,6 +55,9 @@ struct LibraryText: Sendable {
         return String(Self.withoutPictures(text).prefix(Self.most))
     }
 
+    /// A file of Spark 1.0 begins with its title, and the search counts on that.
+    func titled() throws -> String? { try whole().map { title + "\n\n" + $0 } }
+
     /// The summary and the text apart from each other.
     func parts() throws -> (summary: String, text: String)? {
         guard let body = try body() else { return nil }

@@ -204,6 +204,30 @@ import Testing
         func next() -> Int { lock.withLock { count += 1; return count } }
     }
 
+    @Test func aTopicIsAlsoFoundByTheTitleAlone() async throws {
+        let session = try session()
+        try await add(session, "a", "小城的旧书店", "说的是一条街。")
+        try await add(session, "b", "别的事", "说说晚饭。")
+        let texts = try await session.library!.texts()
+        let sought = TopicSearch.Sought(meaning: "", label: "书店", terms: [.init(word: "书店", weight: 3)], remark: "")
+        #expect(try TopicSearch.candidates(sought, in: texts).map(\.id) == ["a"])
+    }
+
+    @Test func anotherTryLooksForNewArticles() async throws {
+        world.answers { $0.contains("你是检索助手") ? "含义|A|书店|书店|1\n近期|A\nA|3|书店" : $0.contains("检索筛选") ? "1|5|讲这个\n2|5|讲这个\n3|5|讲这个" : Self.report }
+        let session = try session(), episodes = try #require(session.episodes)
+        try await add(session, "a", "小城的旧书店", "说的是一条街。")
+        episodes.start(Review(.topic, topic: "书店"))
+        await episodes.finished()
+        let id = try #require(episodes.jobs.first?.id)
+        #expect(episodes.job(id)?.state == .failed && episodes.job(id)?.words.contains("只有 1 篇") == true, "\(episodes.job(id)?.words ?? "")")
+        for name in ["b", "c"] { try await add(session, name, "又一家书店 \(name)", "说的是另一条街。") }
+        episodes.retry(id)
+        await episodes.finished()
+        #expect(episodes.job(id)?.state == .done, "\(episodes.job(id)?.words ?? "")")
+        #expect(try await session.library!.entry(id)?.sources?.count == 3)
+    }
+
     @Test func oneRefusalEndsAReport() async throws {
         world.answers { _ in throw ModelClient.Failure("密钥不对", isRefusal: true) }
         let session = try session(), episodes = try #require(session.episodes)

@@ -13,8 +13,12 @@ public struct Review: Codable, Sendable, Equatable {
     public var months: Int
     /// The articles that the person chose.
     public var articles: [String]
-    /// Every span of time ends here, also when the work goes on another day.
+    /// Every span of time ends here, also when the work goes on another day. The job does not know it, only its folder.
     var begun = Date.now
+    private enum CodingKeys: CodingKey { case kind, days, topic, months, articles }
+    public static func == (one: Review, other: Review) -> Bool {
+        (one.kind, one.days, one.topic, one.months, one.articles) == (other.kind, other.days, other.topic, other.months, other.articles)
+    }
 
     public init(_ kind: Kind, days: Int = 7, topic: String = "", months: Int = 6, articles: [String] = []) {
         (self.kind, self.days, self.months, self.articles) = (kind, days, months, articles)
@@ -56,6 +60,12 @@ public struct Review: Codable, Sendable, Equatable {
     private var since: Date { begun.addingTimeInterval(-Double(days) * 86_400) }
     private var period: String { ReviewLead.period(lo: ReviewPrompt.ymd(since), hi: ReviewPrompt.ymd(begun), days: days) }
     private var written: String { ReviewLead.zhDate(ReviewPrompt.ymd(begun)) }
+
+    /// There is nothing to write about. Another try begins anew, because by then there may be.
+    struct Nothing: LocalizedError {
+        let errorDescription: String?
+        init(_ words: String) { errorDescription = words }
+    }
 
     // MARK: Choosing
 
@@ -113,8 +123,7 @@ public struct Review: Codable, Sendable, Equatable {
 
     /// Gathers what the last question needs. `keep` stores what earlier steps chose.
     @concurrent func draft(_ texts: [LibraryText], _ states: [String: LocalLibrary.State], ask: @escaping SpeechScript.Ask, keep: Keeper, tell: @Sendable (String) async -> Void) async throws -> Draft {
-        typealias Failure = ModelClient.Failure
-        if let problem = outlook(texts, states).problem { throw Failure(problem) }
+        if let problem = outlook(texts, states).problem { throw Nothing(problem) }
         switch kind {
         case .reading:
             let all = read(texts, states), items = try items(Array(all.prefix(ReviewPrompt.maxReadItems)), states), known = Set(all.map(\.id))
@@ -127,12 +136,12 @@ public struct Review: Codable, Sendable, Equatable {
                          facts: ["这段时间存了 \(all.count) 篇，更早的 \(earlier) 篇"], lead: ReviewLead.clips(period: period, count: all.count), items)
         case .picked:
             let items = try items(picked(texts), states, withText: true)
-            guard items.count > 1 else { throw Failure("综合小结至少要选 2 篇有正文的文章。") }
+            guard items.count > 1 else { throw Nothing("综合小结至少要选 2 篇有正文的文章。") }
             return draft(ReviewPrompt.picked(items), prefix: "综合小结：", title: ReviewPrompt.pickedTitle(items[0].title, count: items.count),
                          facts: ["选了 \(items.count) 篇"], lead: ReviewLead.picked(count: items.count, written: written), items)
         case .topic:
             let (found, remark) = try await search(texts, ask, keep, tell), items = try items(Array(found.prefix(ReviewPrompt.maxTopicItems)), states)
-            guard items.count >= 3 else { throw Failure("资料库里跟「\(topic)」相关的内容只有 \(items.count) 篇，不够复盘。") }
+            guard items.count >= 3 else { throw Nothing(items.isEmpty ? "资料库里没有找到跟「\(topic)」相关的内容。" : "资料库里跟「\(topic)」相关的内容只有 \(items.count) 篇，不够复盘。") }
             await tell("正在用 \(items.count) 篇写来龙去脉")
             let dates = items.map(\.date).filter { !$0.isEmpty }.sorted()
             let span = dates.isEmpty ? "日期不详" : "\(ReviewPrompt.fmtDate(dates[0])) 到 \(ReviewPrompt.fmtDate(dates[dates.count - 1]))"
@@ -145,10 +154,10 @@ public struct Review: Codable, Sendable, Equatable {
                 let (old, new) = claimed(topic.isEmpty ? texts : try await search(texts, ask, keep, tell).found)
                 return Sides(old: try items(old, states), new: try items(new, states))
             }
-            guard !sides.old.isEmpty else { throw Failure("\(months) 个月以前\(topic.isEmpty ? "" : "跟「\(topic)」相关、")写过小结的内容一篇都没有，没有可检验的判断。") }
+            guard !sides.old.isEmpty else { throw Nothing("\(months) 个月以前\(topic.isEmpty ? "" : "跟「\(topic)」相关、")写过小结的内容一篇都没有，没有可检验的判断。") }
             await tell("正在从 \(sides.old.count) 篇较早的内容里摘判断")
             let claims = ReviewPrompt.claims(in: try await ask(ReviewPrompt.extraction(sides.old, topic), 6000, 600), of: sides.old)
-            guard !claims.isEmpty else { throw Failure("较早的内容里没有摘出能检验的判断或预测。") }
+            guard !claims.isEmpty else { throw Nothing("较早的内容里没有摘出能检验的判断或预测。") }
             await tell("正在对照之后的 \(sides.new.count) 篇检验 \(claims.count) 条判断")
             let day = ReviewLead.zhCompact(cutoff.replacing("-", with: ""))
             return draft(ReviewPrompt.verdict(claims, sides.new, topic), prefix: "", title: title,
@@ -196,10 +205,8 @@ extension Episodes {
     /// Puts a report on the list. It has its name from the beginning, so it is written once however often the work is interrupted.
     public func start(_ review: Review) {
         guard loadList() else { return }
-        var review = review
-        review.begun = .now
         // Two taps are one wish.
-        guard !open.contains(where: { if case .review(var other) = $0.work { other.begun = review.begun; return other == review } else { return false } }) else { return }
+        guard !open.contains(where: { $0.work == .review(review) }) else { return }
         add("report-" + UUID().uuidString.lowercased(), title: review.title, work: .review(review))
         begin()
     }
@@ -210,8 +217,16 @@ extension Episodes {
         if written == nil {
             let ask = ask(desk, client), texts = try await library.texts(), states = states
             step(id, "正在读资料库")
-            let draft = try await keep("draft") {
-                try await review.draft(texts, states, ask: ask, keep: keep) { words in await self.step(id, words) }
+            var review = review
+            review.begun = try await keep("begun") { .now }
+            let draft: Review.Draft
+            do {
+                draft = try await keep("draft") { [review] in
+                    try await review.draft(texts, states, ask: ask, keep: keep) { words in await self.step(id, words) }
+                }
+            } catch let error as Review.Nothing {
+                await library.forgetAnswers(for: desk)
+                throw error
             }
             step(id, "正在用 \(draft.sources.count) 篇写复盘")
             let (title, text) = review.kind == .claims ? ("", try await ask(draft.prompt, 8000, 1200)) : ReviewPrompt.splitTitle(try await ask(draft.prompt, 8000, 1200))
