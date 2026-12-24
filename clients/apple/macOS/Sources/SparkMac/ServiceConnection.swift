@@ -7,10 +7,17 @@ struct ServiceConnection: Sendable {
         let modelCost, audioUploadBytes: Int
         let result: String
         var payer: String? = nil
+        var provider: String? = nil
         var model: String? = nil
 
         /// The model that the member chose and pays for directly. Nil while the service works without one.
         var ownModel: String? { paidModel && payer == "member" && model?.isEmpty == false ? model : nil }
+        static func note(_ model: String) -> String { "翻译和小结用你选的 \(model)，费用由模型服务商向你收取。" }
+        static let changed = "整理节目的模型或费用条件已变化"
+        /// Whether these are still the terms that a preview named. The service itself compares only the name of the model.
+        func still(_ model: String?, from provider: String?) -> Bool {
+            ownModel == model && (model == nil || self.provider == provider)
+        }
         /// The service charges nothing itself. Any other price is unknown here and stops the task.
         var acceptable: Bool {
             (!paidModel || ownModel != nil) && modelCost == 0 && audioUploadBytes == 0 && result == "private"
@@ -194,6 +201,7 @@ struct ServiceConnection: Sendable {
         let remaining: Int
         let modelCost, audioUploadBytes: Int
         var payer: String? = nil
+        var provider: String? = nil
         var model: String? = nil
 
         var ownModel: String? { paidModel && payer == "member" && model?.isEmpty == false ? model : nil }
@@ -219,7 +227,7 @@ struct ServiceConnection: Sendable {
             case 401,403: "凭据已失效或权限不足，请重新连接。"
             case 404: "内容已移除或不再共享。"
             case 409 where reason == "source_unreadable": SourceReach.refusal
-            case 409 where modelChanged: "整理节目的模型或费用条件已变化，这次没有提交。请重新预览后再确认。"
+            case 409 where modelChanged: EpisodeTerms.changed + "，这次没有提交。请重新预览后再确认。"
             case 409: "版本已变化，请保留草稿并重新读取。"
             case 413 where reason == "storage_limit": "你的存储空间已满，这次没有保存。请联系管理员提高上限。"
             case 413: "资料超过服务允许的大小。"

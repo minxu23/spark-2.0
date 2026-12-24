@@ -26,7 +26,7 @@ struct RemoteSubscriptionView: View {
   @State private var query = ""
   @State private var showOutput = false
   @State private var compact = false
-  @State private var starting = false
+  @State private var starting: String?
   @State private var scope: RemoteSubscriptionScope = .all
   @State private var schedule: RemoteScheduleDraft?
   @State private var shelfChoices: [String: Bool] = [:]
@@ -76,7 +76,8 @@ struct RemoteSubscriptionView: View {
         do { try await Task.sleep(for: .seconds(5)) } catch { return }
         guard model.inbox != nil else { continue }
         do { try await model.verify(link) } catch {
-          if !Task.isCancelled {
+          // A running request checks the permission itself. Its answer must not be lost.
+          if !Task.isCancelled && !model.busy {
             model.suspend(error)
           }
         }
@@ -89,7 +90,7 @@ struct RemoteSubscriptionView: View {
       if model.inbox == nil {
         clearFilters()
         showOutput = false
-        starting = false
+        starting = nil
         schedule = nil
       }
     }
@@ -101,11 +102,11 @@ struct RemoteSubscriptionView: View {
     .onChange(of: model.preview != nil) {
       if model.preview != nil { showOutput = true }
     }
-    .alert("确认启动远端处理？", isPresented: $starting) {
+    .alert("确认启动远端处理？", isPresented: Binding(get: { starting != nil }, set: { if !$0 { starting = nil } }), presenting: starting) { _ in
       Button("开始处理") { model.run(link) { try await model.start(link) } }
       Button("取消", role: .cancel) {}
-    } message: {
-      Text(model.preview?.startNote ?? "将按保存的计划处理所选条目，可能消耗额度。")
+    } message: { note in
+      Text(note)
     }
     .alert(
       "停止后续检查，保留已有文章？",
@@ -625,7 +626,7 @@ struct RemoteSubscriptionView: View {
         if m.saved == nil {
           Button("保存计划（不启动）") { m.run(link) { try await m.confirm(link) } }
         } else {
-          Button("开始处理…") { starting = true }
+          Button("开始处理…") { starting = p.startNote }
         }
       }
       if !compact && !m.detail.isEmpty {

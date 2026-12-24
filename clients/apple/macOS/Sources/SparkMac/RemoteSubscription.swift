@@ -100,6 +100,7 @@ struct RemoteSubscription: Decodable, Sendable {
     let modelCost, audioUploadBytes: Int?
     let result: String?
     var payer: String? = nil
+    var provider: String? = nil
 
     /// The model that the member chose and pays for directly.
     var ownModel: String? { paidModel == true && payer == "member" && !model.isEmpty ? model : nil }
@@ -109,7 +110,7 @@ struct RemoteSubscription: Decodable, Sendable {
       let start = "将按保存的计划处理 \(count) 篇。"
       guard let calls = expectedCalls, calls > 0 else { return start + "不使用任务额度，不调用模型。" }
       let quota = start + "其中 \(calls) 期节目，使用 \(calls) 次任务额度。"
-      return quota + (ownModel.map { "翻译和小结用你选的 \($0)，费用由模型服务商向你收取。" } ?? "模型费用为零。")
+      return quota + (ownModel.map(ServiceConnection.EpisodeTerms.note) ?? "处理方式：\(model)。模型费用为零。")
     }
 
     func permits(videos: Int) -> Bool {
@@ -162,6 +163,7 @@ final class RemoteSubscriptionModel {
   var inbox: Box?
   private(set) var canAutomate = false
   private var episodeQuota: Int?
+  private var episodeTerms: ServiceConnection.EpisodeTerms?
   private(set) var canAutoCollect = false
   var choices = Box.Choices() {
     didSet {
@@ -243,6 +245,7 @@ final class RemoteSubscriptionModel {
     try Task.checkCancellation()
     canAutomate = info.canAutomateSubscriptions
     episodeQuota = info.canRunEpisodes ? info.remaining : nil
+    episodeTerms = info.episodeTerms
     canAutoCollect = canAutomate && info.canRunEpisodes
   }
 
@@ -274,16 +277,24 @@ final class RemoteSubscriptionModel {
         }
         preview = nil
         saved = nil
-        if code == 404 || code == 409 || (error as? URLError)?.code == .timedOut {
+        let unanswered = error is UnansweredStart
+        if unanswered || code == 404 || code == 409 || (error as? URLError)?.code == .timedOut {
           do { try await load(link) } catch {
             guard generation == stamp else { return }
             suspend(error)
+            if unanswered { notice += UnansweredStart.note }
             return
           }
           let failure = error as? ServiceConnection.Failure
-          notice = failure?.reason == "source_unreadable" ? SourceReach.refusal
-            : failure?.modelChanged == true ? "整理节目的模型或费用条件已变化，没有开始处理。请重新预览。"
-            : "来源可能重复、版本变化或请求超时。请核对最新清单再操作。"
+          if unanswered {
+            notice = UnansweredStart.note
+          } else if failure?.reason == "source_unreadable" {
+            notice = SourceReach.refusal
+          } else if failure?.modelChanged == true {
+            notice = ServiceConnection.EpisodeTerms.changed + "，没有开始处理。请重新预览。"
+          } else {
+            notice = "来源可能重复、版本变化或请求超时。请核对最新清单再操作。"
+          }
         } else {
           notice = code == 400 ? "请检查输入。" : "请求失败，请刷新清单核对结果。"
         }
@@ -374,11 +385,25 @@ final class RemoteSubscriptionModel {
     let receipt: Box.Saved = try await link.api.call("subscription_confirm", ["plan": preview.plan])
     guard receipt.plan == preview.plan else { throw ServiceConnection.Failure(code: 409) }
     saved = receipt.plan
+    notice = "计划已保存，尚未启动处理。"
     if preview.count == 0 {
       choices = .init()
-      try await load(link)
+      try await reload(link, after: "计划已保存")
     }
-    notice = "计划已保存，尚未启动处理。"
+  }
+
+  /// The change before this was made. A list that can't be read again must not look like a failure of that change.
+  private func reload(_ link: ServiceLink, after done: String) async throws {
+    do { try await load(link) } catch {
+      let code = (error as? ServiceConnection.Failure)?.code
+      if Task.isCancelled || code == 401 || code == 403 { throw error }
+      notice = done + "，清单未能刷新。请点「刷新清单」。"
+    }
+  }
+
+  /// The service may have started the plan, or may still do so.
+  struct UnansweredStart: Error {
+    static let note = "没有收到启动结果，可能已开始处理。请稍后刷新清单和任务，核对后再重新选择。"
   }
 
   func retryFailed() {
@@ -403,8 +428,19 @@ final class RemoteSubscriptionModel {
     guard let saved, let preview, preview.count > 0 else { return }
     guard (preview.expectedCalls ?? 0) <= (episodeQuota ?? 0) else { throw ServiceConnection.Failure(code: 409) }
     self.saved = nil
-    result = try await link.api.call("subscription_start", ["plan": saved]) as Box.Result
+    result = nil
+    if (preview.expectedCalls ?? 0) > 0, episodeTerms?.still(preview.ownModel, from: preview.provider) != true {
+      throw ServiceConnection.Failure(code: 409, reason: "terms_changed")
+    }
+    do {
+      result = try await link.api.call("subscription_start", ["plan": saved]) as Box.Result
+    } catch let error as ServiceConnection.Failure where error.code < 500 || error.reason == "worker_disabled" {
+      throw error
+    } catch {
+      if Task.isCancelled { throw error }
+      throw UnansweredStart()
+    }
     choices = .init()
-    try await load(link)
+    try await reload(link, after: "已开始处理")
   }
 }
