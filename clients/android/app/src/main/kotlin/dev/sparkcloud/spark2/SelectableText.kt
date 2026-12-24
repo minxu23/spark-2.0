@@ -41,6 +41,7 @@ import dev.sparkcloud.spark2.core.ArticleText
 import dev.sparkcloud.spark2.core.ReaderPage
 import dev.sparkcloud.spark2.core.firstPoints
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /** How one text of an article looks. Sizes are in sp. */
 data class Look(val size: Float = 19f, val line: Float = 35.7f, val bold: Boolean = false, val muted: Boolean = false)
@@ -161,7 +162,8 @@ private class MarkableView(context: Context, private val touch: () -> TextTouch)
         setTextColor(color.toArgb())
         setTextSize(TypedValue.COMPLEX_UNIT_PX, with(density) { look.size.sp.toPx() })
         typeface = if (look.bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        val height = with(density) { look.line.sp.roundToPx() }
+        // Large letters grow less than small ones, and the space between their lines must follow the letters.
+        val height = (textSize * look.line / look.size).roundToInt()
         setLineSpacing((height - paint.getFontMetricsInt(null)).toFloat(), 1f)
         // Setting the same text again would take the selection away.
         if (spans !== shown) {

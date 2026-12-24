@@ -31,6 +31,8 @@ class Clip(
     val files: List<NamedFile> = emptyList(),
     /** The same one again is stored once. */
     val id: String = UUID.randomUUID().toString(),
+    /** The title is only what stood beside the link, so the one of the page is better. */
+    val isGuess: Boolean = false,
 ) {
     /** The text of the document. A page that was not read says so, so its link is never taken for the whole article. */
     internal val body: String
@@ -115,7 +117,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
         /** The text of the web page is still to be read, or could not be read for this reason. */
         @Serializable
-        data class Page(val address: String, val reason: String? = null,
+        data class Page(val address: String, /** The title that was only guessed. */ val guess: String? = null, val reason: String? = null,
                         /** How often reading it began and never ended. */ val begun: Int = 0)
     }
 
@@ -247,7 +249,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         if (clip.files.sumOf { it.data.size.toLong() } + clip.text.length > MOST_BYTES) throw Problem(Problem.Kind.TOO_LARGE)
         if (clip.address == null && clip.files.isEmpty() && !SparkText.hasVisibleText(clip.text)) throw Problem(Problem.Kind.EMPTY)
         val names = safeNames(clip.files.map { it.name })
-        val named = Clip(clip.title, clip.address, clip.text, clip.remark, clip.files.zip(names) { file, name -> NamedFile(name, file.data) }, clip.id)
+        val named = Clip(clip.title, clip.address, clip.text, clip.remark, clip.files.zip(names) { file, name -> NamedFile(name, file.data) }, clip.id, clip.isGuess)
         return work {
             val body = named.body
             val title = clip.title.trim().firstPoints(TITLE_LIMIT)
@@ -261,7 +263,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             }
             create(Entry(id = id, title = title, rev = 1, created = clock(), updated = clock(),
                          category = if (clip.address == null) "随手记" else "剪藏", source = clip.address?.let(WebAddress::host).orEmpty().take(200),
-                         summary = excerpt(body), files = named.files.map(::attached), page = clip.address?.takeIf { clip.text.isEmpty() }?.let { Entry.Page(it) },
+                         summary = excerpt(body), files = named.files.map(::attached), page = clip.address?.takeIf { clip.text.isEmpty() }?.let { Entry.Page(it, guess = title.takeIf { clip.isGuess }) },
                          link = clip.address, collected = mark), body, named.files.map { it.data })
             id
         }
@@ -338,15 +340,18 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             return@work null
         }
         // A title that the person wrote stays.
-        val isPlain = entry.title.isEmpty() || entry.title == page.address || entry.title == WebAddress.host(page.address)
+        val isPlain = entry.title.isEmpty() || entry.title == page.address || entry.title == WebAddress.host(page.address) || entry.title == page.guess
         val name = if (isPlain && SparkText.hasVisibleText(title)) title.trim().firstPoints(TITLE_LIMIT) else entry.title
         val more = add(files, id)
         var body = old.replaceRange(place, place + missing.length, text)
         // What is known already stands there.
         val line = ArticleFacts(facts.author.takeIf { entry.author == null }, facts.published.takeIf { entry.published == null }).line
-        if (line.isNotEmpty()) {
+        // What the person wrote beside the link is not lost with the title.
+        val said = page.guess?.takeIf { it == entry.title && it !in name && name !in it && it !in old }.orEmpty()
+        val head = listOf(said, line).filter { it.isNotEmpty() }.joinToString("\n\n")
+        if (head.isNotEmpty()) {
             val origin = body.indexOf("原网页：" + page.address)
-            body = if (origin in 0 until place) body.substring(0, origin) + line + "\n\n" + body.substring(origin) else line + "\n\n" + body
+            body = if (origin in 0 until place) body.substring(0, origin) + head + "\n\n" + body.substring(origin) else head + "\n\n" + body
         }
         replace(entry, name, body) {
             it.copy(page = null, given = null, files = it.files + more, author = entry.author ?: facts.author, published = entry.published ?: facts.published,

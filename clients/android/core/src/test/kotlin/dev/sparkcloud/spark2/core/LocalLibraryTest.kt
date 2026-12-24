@@ -36,7 +36,7 @@ class LocalLibraryTest {
 
     private fun TestScope.session(library: LocalLibrary = library(), service: FakeService = FakeService()) = MobileSession(
         MemoryStore(), service, backgroundScope, StandardTestDispatcher(testScheduler), File(root, "Service"),
-        Standalone(library, { read(it) }, { asked += it; web[it] ?: throw IOException("gone") }, {
+        Standalone(library, { read(it) }, { address, _ -> asked += address; web[address] ?: throw IOException("gone") }, {
             if (it.size < 3) PictureFitter.Answer.Tiny else PictureFitter.Answer.Picture(it, "png")
         }, { _, _ -> throw PageReader.Offline() })) { time }
 
@@ -487,12 +487,27 @@ class LocalLibraryTest {
         assertTrue(list.answers(""))
     }
 
+    @Test fun aGuessedTitleGivesWayToThePage() = runTest {
+        read = { PageReader.Page("原题", "作者： 林一\n\n日期： 2024年12月20日\n\n正文。") }
+        val library = library()
+        val connection = connection(library)
+        val said = connection.collect(Clip("看看这篇", "https://a.example/1", isGuess = true))
+        val own = connection.collect(Clip("我的标题", "https://a.example/2"))
+        testScheduler.runCurrent()
+        assertEquals("原题" to "我的标题", library.item(said)!!.title to library.item(own)!!.title)
+        assertTrue(library.content(said).body.startsWith("看看这篇\n\n发表于：2024-12-20 · 作者：林一\n\n原网页："))
+        assertEquals("林一", library.item(said)!!.author)
+        assertNull(ArticleFacts.ofPage("正文里说：作者很多。\n\n第二段").author)
+    }
+
     @Test(timeout = 20_000) fun onePictureThatIsNamedThousandsOfTimesIsQuick() = runTest {
-        val pictures = PagePictures({ byteArrayOf(1) }, { PictureFitter.Answer.Picture(it, "png") })
+        val pictures = PagePictures({ _, _ -> byteArrayOf(1) }, { PictureFitter.Answer.Picture(it, "png") })
         val few = pictures.take("前![a](https://a.example/1.png)中![b](https://a.example/2.png)后\n第二行\n\n> 引![c](https://a.example/1.png)文\n\n尾", emptyList(), isNew = true)
         assertEquals("前中后\n第二行\n\n![a](<图片-1.png>)\n\n![b](<图片-2.png>)\n\n> 引文\n> \n> ![c](<图片-1.png>)\n\n尾", few.text)
         val many = "x![a](https://a.example/1.png)".repeat(1999) + "\n" + "y\n".repeat(500_000)
         assertEquals(1, pictures.take(many, emptyList(), isNew = true).files.size)
+        val rest = pictures.take((1..36).joinToString("\n\n") { "![a](https://a.example/$it.png)" }, emptyList(), isNew = true)
+        assertTrue(rest.files.size == 24 && "还有 12 张没有存" in rest.note!!)
         assertTrue(ReaderPage.parts(ArticleText("字".repeat(8_000_000), emptyList())).size > 1000)
     }
 }

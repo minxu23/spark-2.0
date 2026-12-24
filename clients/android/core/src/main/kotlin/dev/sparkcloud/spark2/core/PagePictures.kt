@@ -3,6 +3,7 @@ package dev.sparkcloud.spark2.core
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -14,17 +15,19 @@ import okhttp3.Callback
 import okhttp3.CookieJar
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okio.Buffer
 
-/** Loads one file from the web, without cookies and without saying where its address was seen. */
+/** Loads one file from the web, without cookies. */
 fun interface WebLoader {
     class TooLarge : IOException("too large")
 
-    suspend fun load(address: String): ByteArray
+    /** [site] is the page that shows the file, told only when a server refuses without it, and then only its host. */
+    suspend fun load(address: String, site: String?): ByteArray
 
     /** The site answered, and not with the file. */
     class Refused(val status: Int) : IOException("status $status")
@@ -78,14 +81,22 @@ fun interface WebLoader {
             return data.readByteArray()
         }
 
-        val network = WebLoader { ask(it).data }
+        val network = WebLoader { address, site ->
+            try { ask(address).data } catch (refused: Refused) {
+                // Some servers give their pictures only to pages of their own.
+                val origin = site?.toHttpUrlOrNull()?.takeIf { it.isHttps }?.resolve("/") ?: throw refused
+                if (refused.status !in listOf(401, 403)) throw refused
+                ask(address, referer = origin.toString()).data
+            }
+        }
 
         /** Every step of a redirect is asked for with encryption. With a [body] of JSON it is sent there, and not followed. */
-        suspend fun ask(address: String, body: String? = null): Answer {
+        suspend fun ask(address: String, body: String? = null, referer: String? = null): Answer {
             var next = address
             repeat(8) {
                 val url = WebAddress.encrypted(next) ?: throw IOException("refused address")
                 val request = Request.Builder().url(url).header("User-Agent", "Spark/1.0")
+                if (referer != null) request.header("Referer", referer)
                 if (body != null) request.post(body.toRequestBody("application/json".toMediaType()))
                 val call = steps.newCall(request.build())
                 val answer = suspendCancellableCoroutine { done ->
@@ -126,9 +137,13 @@ fun interface PictureFitter {
 /** Fetches the pictures that a page shows, so that the article keeps them without the network. The rules follow `PagePictures.swift`. */
 internal class PagePictures(private val loader: WebLoader, private val fitter: PictureFitter) {
     /** The text names the stored pictures. One that is missing keeps its address there. */
-    class Taken(val text: String, val files: List<NamedFile> = emptyList(), private val missing: Int = 0, private val tiny: Int = 0) {
+    class Taken(val text: String, val files: List<NamedFile> = emptyList(), private val missing: Int = 0, private val tiny: Int = 0,
+                /** Were not asked for, because an article keeps only so many. */
+                private val over: Int = 0, private val isFull: Boolean = false) {
         val note get() = when {
-            missing > 0 -> "有 $missing 张图片没有取到，可以在浏览器里看。"
+            missing > 0 || over > 0 -> listOf(
+                if (over == 0) "" else if (isFull) "一篇最多存 ${LocalLibrary.MOST_FILES} 个附件，还有 $over 张图片没有存，可以在浏览器里看。" else "图片很多，还有 $over 张没有存。可以在右上角的菜单里点「把图片存到手机」接着存。",
+                if (missing == 0) "" else "有 $missing 张图片没有取到，可以在浏览器里看。").joinToString("")
             tiny > 0 && files.isEmpty() -> "网页里只有图标大小的图片，没有存下。"
             else -> null
         }
@@ -143,13 +158,16 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
      * In a text that [isNew], icons leave it and a picture in the middle of a line gets a place of its own, where the reader draws it.
      * In an article that is there already the notes count the paragraphs, so only pictures that stand alone take part.
      */
-    suspend fun take(source: String, beside: List<LocalLibrary.Entry.Attached>, isNew: Boolean): Taken {
+    suspend fun take(source: String, beside: List<LocalLibrary.Entry.Attached>, isNew: Boolean, site: String? = null): Taken {
         if ("![" !in source) return Taken(source)
         var text = SparkText.normalizeLineEndings(source)
         if (isNew) text = apart(text)
         val references = references(text).filter { isNew || it.isAlone }
         val addresses = references.map { it.address }.distinct()
-        val found = load(addresses.take(maxOf(0, minOf(MOST, LocalLibrary.MOST_FILES - beside.size))))
+        val asked = addresses.take(maxOf(0, minOf(MOST, LocalLibrary.MOST_FILES - beside.size)))
+        val over = addresses.size - asked.size
+        // A new article waits for its pictures, one that is there does not.
+        val found = load(asked, site, if (isNew) 20.seconds else 60.seconds)
 
         val names = mutableMapOf<String, String?>()
         val used = beside.map { it.name.lowercase() }.toMutableSet()
@@ -158,7 +176,7 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
         var missing = 0
         var tiny = 0
         var room = minOf(MOST_BYTES, LocalLibrary.MOST_BYTES - beside.sumOf { it.size })
-        for (address in addresses) {
+        for (address in asked) {
             // One after the other, because an open picture is many times as large as its file.
             when (val answer = found[address]?.let { fitter.fit(it) } ?: PictureFitter.Answer.Missing) {
                 is PictureFitter.Answer.Picture -> if (answer.data.size > room) missing += 1 else {
@@ -173,7 +191,7 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
                 PictureFitter.Answer.Missing -> missing += 1
             }
         }
-        if (names.isEmpty()) return Taken(if (isNew) text else source, files, missing, tiny)
+        if (names.isEmpty()) return Taken(if (isNew) text else source, files, missing, tiny, over, beside.size >= LocalLibrary.MOST_FILES)
         // Once from the front to the back, because a page may name one picture thousands of times in one paragraph.
         val result = StringBuilder()
         val below = StringBuilder()
@@ -199,13 +217,13 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
             }
         }
         if (below.isNotEmpty()) close()
-        return Taken(result.append(text, at, text.length).toString(), files, missing, tiny)
+        return Taken(result.append(text, at, text.length).toString(), files, missing, tiny, over, beside.size + files.size >= LocalLibrary.MOST_FILES)
     }
 
-    private suspend fun load(addresses: List<String>): Map<String, ByteArray> {
+    private suspend fun load(addresses: List<String>, site: String?, patience: Duration): Map<String, ByteArray> {
         val found = ConcurrentHashMap<String, ByteArray>()
         var loaded = 0L
-        withTimeoutOrNull(PATIENCE) {
+        withTimeoutOrNull(patience) {
             var rest = addresses
             while (rest.isNotEmpty()) {
                 // Each of them may be as large as the limit of one.
@@ -215,7 +233,7 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
                     rest.take(count).map { address ->
                         async {
                             try {
-                                loader.load(address).also { found[address] = it }.size.toLong()
+                                loader.load(address, site).also { found[address] = it }.size.toLong()
                             } catch (_: WebLoader.TooLarge) { WebLoader.LIMIT } catch (_: IOException) { 0 }
                         }
                     }.awaitAll()
@@ -232,7 +250,6 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
         const val MOST_BYTES = 8 * 1024 * 1024
         /** What one page may load in all, because the network may be a paid one. */
         const val MOST_LOADED = 40L * 1024 * 1024
-        private val PATIENCE = 45.seconds
 
         /** What follows the words of a picture. Its parts are bounded, because a page may open thousands that it never closes. */
         private val TARGET = Regex("""\]\((?:<(https?:[^>]{1,4000})>|(https?:[^)\s]{1,4000}))(?:\s{1,20}"[^"]{0,1000}")?\)""")

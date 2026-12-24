@@ -108,7 +108,7 @@ private fun Form(library: Connection, incoming: Incoming, close: () -> Unit, don
             saving = true
             scope.launch {
                 try {
-                    done(library.collect(Clip(title.trim().ifEmpty { incoming.title }, incoming.address, incoming.text, remark.trim(), incoming.files, id), later))
+                    done(library.collect(Clip(title.trim().ifEmpty { incoming.title }, incoming.address, incoming.text, remark.trim(), incoming.files, id, incoming.isGuess && title == incoming.title), later))
                 } catch (failed: LocalLibrary.Problem) {
                     problem = failed.words
                     saving = false

@@ -21,7 +21,7 @@ import kotlinx.coroutines.withContext
 /** What another app hands over, or what the person chose from the files of the phone. */
 class Incoming(
     val title: String, val address: String? = null, val text: String = "", val remark: String = "", val files: List<NamedFile> = emptyList(),
-    val missed: Int = 0, val tooLarge: Int = 0, val tooMany: Int = 0,
+    val isGuess: Boolean = false, val missed: Int = 0, val tooLarge: Int = 0, val tooMany: Int = 0,
 ) {
     val isEmpty get() = address == null && files.isEmpty() && !SparkText.hasVisibleText(text)
 
@@ -62,9 +62,13 @@ class Incoming(
             val link = LinkText.only(words)
             var title = subject.trim()
             var remark = ""
+            var isGuess = false
             if (link != null) {
                 // Many apps share a title, the address and an invitation as one text.
-                if (title.isEmpty() || title == words) title = link.rest.firstPoints(120)
+                if (title.isEmpty() || title == words) {
+                    title = link.rest.firstPoints(120)
+                    isGuess = title.isNotEmpty()
+                }
                 if (link.rest.isNotEmpty() && link.rest != title) remark = link.rest
             } else if (words.isNotEmpty() && words != title) texts.add(0, words)
             if (title.length > 120) {
@@ -76,7 +80,7 @@ class Incoming(
             if (texts.isEmpty() && link == null && files.isEmpty() && words.isNotEmpty()) texts += words
             val text = texts.joinToString("\n\n")
             if (title.isEmpty()) title = name ?: NoteDraft.title(text).ifEmpty { files.firstOrNull()?.name ?: link?.address?.let(WebAddress::host) ?: "未命名" }
-            return Incoming(title, link?.address, text, remark, files, missed, tooLarge, maxOf(0, uris.size - LocalLibrary.MOST_FILES))
+            return Incoming(title, link?.address, text, remark, files, isGuess, missed, tooLarge, maxOf(0, uris.size - LocalLibrary.MOST_FILES))
         }
 
         private fun isText(name: String) = name.substringAfterLast('.', "").lowercase() in listOf("txt", "md", "markdown")

@@ -43,7 +43,7 @@ class SubscriptionTest {
 
     private fun TestScope.session() = MobileSession(
         MemoryStore(), FakeService(), backgroundScope, StandardTestDispatcher(testScheduler), File(root, "Reading"),
-        Standalone(LocalLibrary(File(root, "Local"), StandardTestDispatcher(testScheduler)) { time }, { throw PageReader.Offline() }, { throw IOException("gone") },
+        Standalone(LocalLibrary(File(root, "Local"), StandardTestDispatcher(testScheduler)) { time }, { throw PageReader.Offline() }, { _, _ -> throw IOException("gone") },
                    { PictureFitter.Answer.Missing }, load)) { time }
 
     private fun TestScope.opened() = session().also { it.showLibrary() }

@@ -103,8 +103,10 @@ class Clipper internal constructor(
             val page = reader.read(url)
             val entry = library.entry(id) ?: return true
             // A subscription brings many articles that nobody may open, so their pictures wait until the person asks.
-            val taken = if (entry.feed != null) PagePictures.Taken(page.text) else withContext(background) { pictures.take(page.text, entry.files, isNew = true) }
-            val new = library.arrived(id, page.title, taken.text, page.facts, taken.files)
+            val taken = if (entry.feed != null) PagePictures.Taken(page.text) else withContext(background) { pictures.take(page.text, entry.files, isNew = true, site = url) }
+            val told = if (page.facts.author == null || page.facts.published == null) ArticleFacts.ofPage(page.text) else page.facts
+            val facts = ArticleFacts(page.facts.author ?: told.author, page.facts.published ?: told.published)
+            val new = library.arrived(id, page.title, taken.text, facts, taken.files)
             step = State.Step.READY
             set(id) { it.copy(pictures = taken.note) }
             if (new != null) changed(new)
@@ -144,7 +146,7 @@ class Clipper internal constructor(
         try {
             val entry = library.entry(id) ?: return
             val body = library.content(id).body
-            val taken = withContext(background) { pictures.take(body, entry.files, isNew = false) }
+            val taken = withContext(background) { pictures.take(body, entry.files, isNew = false, site = entry.link) }
             note = taken.note
             if (taken.text != body) {
                 val new = library.illustrate(id, entry.rev, taken.text, taken.files)

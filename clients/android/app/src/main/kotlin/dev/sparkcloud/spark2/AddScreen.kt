@@ -128,7 +128,10 @@ fun EditorScreen(connection: Connection, id: String, saved: (String) -> Unit, cl
     DisposableEffect(editor) { onDispose { editor.keep() } }
     val leave = { if (editor.isChanged) leaving = true else close() }
     BackHandler(onBack = leave)
-    Sheet("编辑", "取消", leave) {
+    Sheet("编辑", "取消", leave, if (!state.ready || state.conflict) null else ({
+        // Above the keyboard, whatever the length of the text.
+        PlainButton(if (state.saving) "正在保存…" else "保存", if (state.saving) Spark.colors.muted else Spark.colors.accent) { if (!state.saving) scope.launch { editor.save() } }
+    })) {
         state.problem?.let { Note(it) }
         if (!state.ready) { if (state.problem == null) Working("正在读取…"); return@Sheet }
         if (state.resumed) Note("这是上次没有保存的修改。", "放弃，重新读取") { editor.discard(); scope.launch { editor.open() } }
@@ -139,7 +142,6 @@ fun EditorScreen(connection: Connection, id: String, saved: (String) -> Unit, cl
         }
         Field(state.title, { editor.change(title = it) }, "标题", hint = "标题", locked = state.saving)
         Field(state.body, { editor.change(body = it) }, "正文", hint = "正文，支持 Markdown", lines = 18, locked = state.saving)
-        if (!state.conflict) PrimaryButton(if (state.saving) "正在保存…" else "保存", !state.saving) { scope.launch { editor.save() } }
     }
     if (leaving) AlertDialog({ leaving = false }, { PlainButton("留着，下次继续") { leaving = false; if (editor.keep()) close() } }, containerColor = Spark.colors.paper,
                              dismissButton = { PlainButton("放弃修改", Spark.colors.warm) { leaving = false; editor.discard(); close() } },

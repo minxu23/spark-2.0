@@ -146,12 +146,13 @@ fun Working(text: String) = Row(horizontalArrangement = Arrangement.spacedBy(10.
 
 /** A page over the others, with one way back. */
 @Composable
-fun Sheet(title: String, close: String, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) =
+fun Sheet(title: String, close: String, onClose: () -> Unit, action: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) =
     // Without the pointer input a finger beside the words would reach the page below.
     Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.paper).safeDrawingPadding().imePadding()) {
         Box(Modifier.fillMaxWidth().padding(horizontal = 21.dp), Alignment.Center) {
             Box(Modifier.align(Alignment.CenterStart)) { PlainButton(close, run = onClose) }
             Text(title, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold)
+            if (action != null) Box(Modifier.align(Alignment.CenterEnd)) { action() }
         }
         Page(content = content)
     }

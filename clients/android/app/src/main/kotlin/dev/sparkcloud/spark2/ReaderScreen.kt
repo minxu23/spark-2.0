@@ -100,7 +100,7 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
         }
         val problem = state.problem
         when {
-            state.document != null -> key(state.section) { Article(connection, page, state, { place.over = Place.Over.Mark(page, it) }, open) }
+            state.document != null -> key(state.section) { Article(connection, page, state, { id, isNew -> place.over = Place.Over.Mark(page, id, isNew) }, open) }
             problem != null -> Page { Note(problem, "重试", open) }
             else -> Box(Modifier.fillMaxSize(), Alignment.Center) { Working("正在读取…") }
         }
@@ -161,7 +161,7 @@ private fun Drafts(state: ReaderPage.State, page: ReaderPage) =
     }
 
 @Composable
-private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.State, mark: (String) -> Unit, open: () -> Unit) {
+private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.State, mark: (String, Boolean) -> Unit, open: () -> Unit) {
     val section = state.section
     val context = LocalContext.current
     // The title is the first row, so every block sits one further down.
@@ -180,9 +180,10 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
         val links: (String) -> Unit = { context.browse(it) }
         BlockTouch({ path, from ->
             TextTouch({ start, end, writes ->
+                val before = page.state.value.highlights.map { it.id }
                 val id = page.highlight(path, from + start, from + end)
-                if (id == null) tell(context, "没有存下这处划线，请重新选择。") else if (writes) mark(id)
-            }, mark, links, { footnote = it })
+                if (id == null) tell(context, "没有存下这处划线，请重新选择。") else if (writes) mark(id, id !in before)
+            }, { mark(it, false) }, links, { footnote = it })
         }, links) { name, data -> context.lend(name, data) }
     }
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -251,13 +252,18 @@ private fun LimitedField(text: String, change: (String) -> Unit, name: String, h
 
 /** The note of one highlight. Leaving in any way keeps what was written. */
 @Composable
-fun MarkScreen(page: ReaderPage, id: String, close: () -> Unit) {
+fun MarkScreen(page: ReaderPage, id: String, isNew: Boolean, close: () -> Unit) {
     val state by page.state.collectAsStateWithLifecycle()
     val highlight = state.record.highlights.firstOrNull { it.id == id }
     var words by remember(id) { mutableStateOf(highlight?.note.orEmpty()) }
     var deleting by remember(id) { mutableStateOf(false) }
-    BackHandler(onBack = close)
-    Sheet("划线", "完成", close) {
+    val leave = {
+        // It was made only for the note that was not written.
+        if (isNew && words.isBlank()) page.removeHighlight(id)
+        close()
+    }
+    BackHandler(onBack = leave)
+    Sheet("划线", "完成", leave) {
         if (highlight == null) return@Sheet
         (state.spots[id]?.quote ?: highlight.quote)?.let { Text(it.take(600), Modifier.background(Spark.colors.mark)) }
         Trouble(page)
@@ -275,7 +281,7 @@ fun NotesScreen(page: ReaderPage, close: () -> Unit) {
     val context = LocalContext.current
     var reflection by remember(page) { mutableStateOf(state.record.reflection) }
     var editing by remember(page) { mutableStateOf<String?>(null) }
-    editing?.let { return MarkScreen(page, it) { editing = null } }
+    editing?.let { return MarkScreen(page, it, false) { editing = null } }
     BackHandler(onBack = close)
     Sheet("笔记", "关闭", close) {
         Trouble(page)
