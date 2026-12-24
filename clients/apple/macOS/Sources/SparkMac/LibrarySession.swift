@@ -215,6 +215,8 @@ struct LibraryCommands: Commands {
                 .disabled(session?.workspace.local == nil || session?.welcome != false)
             Button("批量新建研究项目…") { session?.workspace.research.listing = true }
                 .disabled(session?.workspace.local == nil || session?.welcome != false)
+            Button("从文件夹导入研究材料…") { session?.workspace.research.intaking = true }
+                .disabled(session?.workspace.local == nil || session?.welcome != false)
             Button("管理订阅"){session?.workspace.tools("订阅")}
                 .keyboardShortcut("u",modifiers:[.command,.shift]).disabled(session?.workspace.local==nil)
             Button("资料库起始页") { if Self.idle { session?.returnToStart() } }.disabled(session?.busy != false)
