@@ -90,7 +90,10 @@ struct VaultPanel: View {
                 Text(verbatim: box.folder.path).font(.caption).foregroundStyle(Theme.muted).textSelection(.enabled)
                     .lineLimit(2).truncationMode(.middle)
                 HStack(spacing: 8) {
-                    VaultPasswordField(text: $password, focus: $focus, isShown: isShown, submit: unlock).id(isShown)
+                    VaultPasswordField(text: $password, focus: $focus, isShown: isShown, submit: unlock) {
+                        session.message = "刚才的字符不是英文键盘能打出的，没有收进去。密码里确实有的话，点眼睛图标后再输。"
+                    }
+                    .id(isShown)
                         .frame(width: 280).disabled(session.busy)
                     Button(isShown ? "隐藏密码" : "显示密码", systemImage: isShown ? "eye.slash" : "eye") {
                         isShown.toggle()
@@ -309,7 +312,8 @@ private struct VaultBlock: View {
 }
 
 /// One field for the hidden and the shown password. macOS would put other quotes and dashes into a plain text field,
-/// and would select the whole text whenever it takes the focus.
+/// and would select the whole text whenever it takes the focus. A Chinese input method can also slip a character into a
+/// hidden field that nobody sees, which 1.0 found out with SwiftUI's field. So, as there, only Roman keyboards may type.
 struct VaultPasswordField: NSViewRepresentable {
     enum Focus { case end, all }
 
@@ -317,11 +321,12 @@ struct VaultPasswordField: NSViewRepresentable {
     @Binding var focus: Focus?
     let isShown: Bool
     let submit: () -> Void
+    var refused: () -> Void = {}
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSTextField {
-        let field = isShown ? NSTextField() : NSSecureTextField()
+        let field = isShown ? NSTextField() : RomanSecureField()
         field.placeholderString = "保险箱密码"
         field.bezelStyle = .roundedBezel
         field.isBezeled = true
@@ -357,6 +362,16 @@ struct VaultPasswordField: NSViewRepresentable {
         editor.isAutomaticTextReplacementEnabled = false
         editor.isAutomaticSpellingCorrectionEnabled = false
         editor.isContinuousSpellCheckingEnabled = false
+        editor.inputContext?.allowedInputSourceLocales = [NSAllRomanInputSourcesLocaleIdentifier]
+    }
+
+    /// The system resets the limit whenever the field takes the focus, also by a click.
+    private final class RomanSecureField: NSSecureTextField {
+        override func becomeFirstResponder() -> Bool {
+            let accepted = super.becomeFirstResponder()
+            if accepted, let editor = currentEditor() as? NSTextView { VaultPasswordField.quiet(editor) }
+            return accepted
+        }
     }
 
     @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
@@ -368,7 +383,15 @@ struct VaultPasswordField: NSViewRepresentable {
         }
 
         func controlTextDidChange(_ note: Notification) {
-            if let field = note.object as? NSTextField { parent.text = field.stringValue }
+            guard let field = note.object as? NSTextField else { return }
+            // An older password with other characters can be entered while it is shown.
+            guard parent.isShown || VaultSession.isRoman(field.stringValue) else {
+                field.stringValue = parent.text
+                NSSound.beep()
+                parent.refused()
+                return
+            }
+            parent.text = field.stringValue
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
