@@ -297,16 +297,25 @@ class LibraryCases:
                          {"Физика: квантовая": ["квантовая", "физика"]})
         self.assertEqual(self.device("related", kind="doc", id="focus")["items"][0]["summary"], "Schrödinger")
 
+    def test_pinned_sources_are_kept_for_every_device(self):
+        me = dict(target=dict(kind="preferences"))
+        self.member("personal_patch", **me, baseVersion=0, request="look", set=dict(appearance=dict(theme="pine")), remove=[])
+        saved = self.device("personal_patch", **me, baseVersion=1, request="pins", set=dict(pins=["节目甲", "来源乙"]), remove=[])
+        self.assertEqual(self.member("personal_get", **me), dict(version=saved["version"], fields=dict(appearance=dict(theme="pine"), pins=["节目甲", "来源乙"])))
+        self.assertEqual(self.owner("personal_get", **me)["fields"], {})
+        for bad in ("a", [""], ["a", "a"], [1], ["x" * 201], [str(n) for n in range(51)]):
+            self.reject(400, "invalid_request", self.member, "personal_patch", **me, baseVersion=2, request="bad", set=dict(pins=bad), remove=[])
+
     def test_invalid_filters(self):
         for bad in (dict(category="投资"), dict(owned="all"), dict(list="tags"), dict(source=1), dict(list=["a"])):
             self.reject(400, "invalid_request", self.device, "shelf", **bad)
         self.reject(400, "invalid_request", self.device, "shelf_facets", x=1)
 
     def test_capabilities_and_revoked_device(self):
-        everything = dict(version=1, labels=True, filters=True, lists=True, brief=True, related=True, series=True)
+        everything = dict(version=1, labels=True, filters=True, lists=True, brief=True, related=True, series=True, pins=True)
         for session in (self.owner, self.member, self.device):
             self.assertEqual(session("capabilities")["library"], everything)
-        self.assertEqual(self.join("guest")("capabilities")["library"], dict(everything, labels=False, lists=False))
+        self.assertEqual(self.join("guest")("capabilities")["library"], dict(everything, labels=False, lists=False, pins=False))
         self.member("unpair", id=self.member("devices")["items"][0]["id"])
         for op, data in (("shelf", {}), ("shelf_facets", {}), ("brief", dict(today=1))):
             self.reject(403, "access_denied", self.device, op, **data)

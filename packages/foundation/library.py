@@ -121,7 +121,7 @@ def relabel(db, data, args):
 def capabilities(available, mode, role):
     enabled = bool(available and mode in ("team", "cloud"))
     return dict(version=1, labels=enabled and role != "guest", filters=enabled,
-                lists=enabled and role != "guest", brief=enabled, related=enabled, series=enabled)
+                lists=enabled and role != "guest", brief=enabled, related=enabled, series=enabled, pins=enabled and role != "guest")
 
 
 def _content_hash(body, summary):

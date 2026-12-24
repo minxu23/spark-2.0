@@ -15,7 +15,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parents[1]
 # The service hard-codes these client files. Anything else in clients/web is for development.
-WEB = ("index.html", "subscription.css", "subscription.js", "markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "shelf.js", "editor.js", "answers.js", "comfort.js", "look.js", "investment.css", "investment-analysis.js", "investment-reviews.js", "investment.js", "icon-cloud.png")
+WEB = ("index.html", "subscription.css", "subscription.js", "markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "shelf.js", "editor.js", "answers.js", "comfort.js", "look.js", "pdf-text.js", "pdf.mjs", "pdf-worker.mjs", "pdf-maps.json", "investment.css", "investment-analysis.js", "investment-reviews.js", "investment.js", "icon-cloud.png")
 # Research projects read their field table from here.
 RULES = "contracts/schemas/investment/records.json"
 INSTALLER = ("install.sh", "python.sh", "manage.py", "spark-cloud.service",
