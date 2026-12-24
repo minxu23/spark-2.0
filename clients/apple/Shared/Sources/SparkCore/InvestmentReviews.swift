@@ -82,7 +82,7 @@ public struct InvestmentMemoChanges: Codable, Equatable, Sendable {
 
 /// The parts of a memo that come from records, in the versions of the moment it was submitted.
 public struct InvestmentMemoParts: Equatable, Sendable {
-    public let options, valuations, assumptions, prerequisites, gaps, dissent, replies: [InvestmentRecord]
+    public let options, outlooks, valuations, assumptions, prerequisites, gaps, dissent, replies: [InvestmentRecord]
     /// Rounds that had not opened yet.
     public let waiting: [InvestmentRecord]
     /// Rounds that were cancelled. Their opinions stay closed, but that some were submitted is told.
@@ -212,10 +212,19 @@ extension InvestmentProject {
         }
     }
 
+    // MARK: Subjects
+
+    /// Refuses to drop a subject that a metric or outlook still names. It can't leave the project before them.
+    public func verifySubjects(_ next: InvestmentValue) throws {
+        let gone = Set(InvestmentSchema.subjectIDs(info.data)).subtracting(InvestmentSchema.subjectIDs(next))
+        let used = ["metric", "outlook"].flatMap(current).filter { gone.contains($0.text("subject")) }
+        guard used.isEmpty else { throw InvestmentProblem(409, "subject_in_use", field: "subjects", records: used.map(\.key)) }
+    }
+
     // MARK: Memos
 
     /// What a reader of two versions of a memo wants to know about. The rest is noise there.
-    private static let compared: Set = ["option", "calculation", "thesis", "condition", "task", "round", "opinion", "observation", "promise"]
+    private static let compared: Set = ["option", "calculation", "thesis", "condition", "task", "round", "opinion", "observation", "promise", "outlook"]
     static let written = ["title", "request", "amount", "option", "strategy", "worst", "plan", "summary"]
 
     public func parts(of memo: InvestmentRecord) -> InvestmentMemoParts {
@@ -229,7 +238,7 @@ extension InvestmentProject {
         }
         let heard = Set(dissent.map(\.id))
         return InvestmentMemoParts(
-            options: pointed["option"] ?? [], valuations: pointed["calculation"] ?? [],
+            options: pointed["option"] ?? [], outlooks: pointed["outlook"] ?? [], valuations: pointed["calculation"] ?? [],
             assumptions: (pointed["thesis"] ?? []).filter { $0.text("status") != "retired" },
             prerequisites: (pointed["condition"] ?? []).filter { $0.text("purpose") == "prerequisite" || $0.data?["blocking"]?.flag == true },
             gaps: (pointed["task"] ?? []).filter { $0.text("state") == "open" },

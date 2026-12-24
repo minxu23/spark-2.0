@@ -89,7 +89,8 @@ def capabilities(available, mode):
     # `review` covers stage 19C: rounds, opinions, memos, who may see a material, and lessons across projects.
     # `categories` says that a material can carry what kind of document it is.
     # `excerpts` says that quoted passages can stay when a material is withdrawn.
-    return dict(version=1, projects=available, analysis=available, review=available, excerpts=available, categories=available, competition=available, participants=available and mode == "team", tracking=available)
+    # `outlook` covers what could go right and wrong, who was interviewed, and subjects side by side.
+    return dict(version=1, projects=available, outlook=available, analysis=available, review=available, excerpts=available, categories=available, competition=available, participants=available and mode == "team", tracking=available)
 
 
 def limit(ok):
@@ -131,7 +132,8 @@ def participants(c, project):
 def load(c, row, types=None):
     details = json.loads(row["data"])
     target = rules.Project(row["kind"], row["lead"], row["state"], details["timezone"],
-                           external=details.get("external", False), secrets=details.get("secrets", ()))
+                           external=details.get("external", False), secrets=details.get("secrets", ()),
+                           named=rules.subject_names(details))
     if types:
         # A report record that was changed or deleted still says what the text was made from.
         found = c.execute(f"""SELECT r.* FROM investment_records r JOIN (
@@ -192,7 +194,7 @@ class View:
         kind, hidden = item["type"], self.restricted
         drop = lambda source, *names: {key: field for key, field in source.items() if key not in names}
         if kind == "evidence" and value["material"] in hidden:
-            return drop(value, "note", "subject", "origin")
+            return drop(value, "note", "subject", "origin", "informant")
         if kind == "link" and self._touches(value["evidence"]):
             return drop(value, "note")
         if kind == "observation" and ("observation", item["id"]) in self.veiled:
@@ -478,6 +480,12 @@ def project_save(c, me, data, now):
         if "data" in data:
             require(row["state"] == "active", 409, "archived")
             rules.valid_project(data["data"])
+            gone = set(rules.subject_ids(json.loads(row["data"]))) - set(rules.subject_ids(data["data"]))
+            if gone:
+                target = load(c, row, ("metric", "outlook"))
+                used = [name for subject in sorted(gone) for name in target.naming(subject)]
+                if used:
+                    raise Refused(409, "subject_in_use", "subjects", used)
         else:
             need(data["state"] in ("active", "archived"), "state")
         rev = row["rev"] + 1

@@ -13,6 +13,7 @@ ENDPOINTS = {"openrouter": "https://openrouter.ai/api/v1/chat/completions", "ant
 PROVIDERS = (*ENDPOINTS, "compatible")
 MOST = 4 * 1024 * 1024
 WAIT = 300
+SHORTEST = 60   # seconds that an answer needs at least to be worth sending a request
 TRIES = 4
 _REASONS = {401: "model_key", 403: "model_key", 402: "model_credit", 400: "model_refused", 404: "model_refused", 413: "model_refused",
             422: "model_refused", 429: "model_limited"}
@@ -25,7 +26,11 @@ def address(choice):
     return url
 
 
-def _post(url, headers, body):
+class Unanswered(OSError):
+    """The request was sent, so the provider may be working on it and may bill it."""
+
+
+def _post(url, headers, body, wait=WAIT):
     parts, host = _target(url)
     port = parts.port or 443
     answers = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
@@ -43,14 +48,17 @@ def _post(url, headers, body):
         raw.settimeout(30)
         raw.connect(place)
         with context.wrap_socket(raw, server_hostname=host) as stream:
-            stream.settimeout(WAIT)
+            stream.settimeout(wait)
             stream.sendall(f"POST {parts.path or '/'} HTTP/1.1\r\n{head}\r\n".encode("ascii") + body)
-            with HTTPResponse(stream) as response:
-                response.begin()
-                content = response.read(MOST + 1)
-                if len(content) > MOST:
-                    raise Failure("model_answer")
-                return response.status, response.headers, content
+            try:
+                with HTTPResponse(stream) as response:
+                    response.begin()
+                    content = response.read(MOST + 1)
+                    if len(content) > MOST:
+                        raise Failure("model_answer")
+                    return response.status, response.headers, content
+            except (OSError, HTTPException) as problem:
+                raise Unanswered(type(problem).__name__) from None
 
 
 def _text(provider, content):
@@ -70,22 +78,32 @@ def _text(provider, content):
     return text
 
 
-def complete(choice, prompt, limit, post=None, sleep=time.sleep):
-    """One answer as text. Waits and asks again when the provider is busy."""
+def complete(choice, prompt, limit, post=None, sleep=time.sleep, wait=WAIT, once=False, end=None):
+    """One answer as text. Waits and asks again when the provider is busy.
+
+    With `once`, a request that was sent and not answered is not repeated, because it may be billed again.
+    After `end`, on the monotonic clock, nobody waits any more, so nothing is sent shortly before it."""
     provider, key = choice["provider"], choice["key"]
     headers = ({"x-api-key": key, "anthropic-version": "2023-06-01"} if provider == "anthropic"
                else {"Authorization": "Bearer " + key})
     room = "max_tokens"
     reason = "model_down"
     for turn in range(TRIES):
+        left = wait if end is None else min(wait, end - time.monotonic())
+        if end is not None and left < SHORTEST:
+            raise Failure(reason if turn else "model_slow")
         pause = 5 * 2 ** turn + random.random()
         body = json.dumps({"model": choice["model"], room: limit, "messages": [{"role": "user", "content": prompt}]},
                           ensure_ascii=False).encode()
         try:
-            status, answered, content = (post or _post)(address(choice), headers, body)
+            status, answered, content = (post(address(choice), headers, body) if post else _post(address(choice), headers, body, left))
         except ValueError:
             # Not a public HTTPS address.
             raise Failure("model_refused") from None
+        except Unanswered:
+            if once:
+                raise Failure("model_slow") from None
+            reason = "model_down"
         except (OSError, HTTPException):
             reason = "model_down"
         else:
@@ -96,6 +114,9 @@ def complete(choice, prompt, limit, post=None, sleep=time.sleep):
                 room = "max_completion_tokens"
                 continue
             reason = _REASONS.get(status, "model_down")
+            if once and status not in (429, 503, 529):
+                # A gateway that gave up may stand before a model that is still writing.
+                raise Failure("model_slow" if status in (408, 504, 524) else reason)
             if status != 429 and status < 500:
                 raise Failure(reason)
             after = answered.get("Retry-After", "")

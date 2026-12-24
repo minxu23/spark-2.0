@@ -5,7 +5,7 @@ enum InvestmentSheet: Identifiable {
     case form(InvestmentForm.Request), quote(InvestmentRecord), excerpt(InvestmentRecord), material(InvestmentMaterial), review(InvestmentRecord)
     case history(String, String), snapshot(InvestmentRecord), info, manual, permission(InvestmentMaterial), withdraw(InvestmentMaterial)
     case members, track(InvestmentTrack?), export, suggest, questions
-    case sources, importing, intake, starters, preview, calculation(InvestmentRecord?), plan(InvestmentRecord?)
+    case sources, importing, intake, starters, subjects, assign, preview, calculation(InvestmentRecord?), plan(InvestmentRecord?)
     case round, cancelRound(InvestmentRecord), opinion(InvestmentRecord), critique(InvestmentRecord), reply(InvestmentRecord, Int)
     case writeMemo, memo(InvestmentRecord)
 
@@ -31,6 +31,8 @@ enum InvestmentSheet: Identifiable {
         case .importing: "importing"
         case .intake: "intake"
         case .starters: "starters"
+        case .subjects: "subjects"
+        case .assign: "assign"
         case .preview: "preview"
         case .calculation(let item): "calculation" + (item?.id ?? "")
         case .plan(let item): "plan" + (item?.id ?? "")
@@ -559,7 +561,7 @@ struct InvestmentBrief {
         add("评审与决策材料", shown.filter { ["round", "memo"].contains($0.type) || $0.type == "opinion" && $0.text("state") == "submitted" }.map {
             ($0.type == "round" ? $0.data?["cancelled"] == nil ? "评审：" : "已取消的评审：" : $0.type == "memo" ? "提交了决策材料：" : "") + project.label($0)
         })
-        add("待办、事件与方案", latest.filter { ["task", "event", "option"].contains($0.type) }.map { item in
+        add("待办、事件、方案与设想", latest.filter { ["task", "event", "option", "outlook"].contains($0.type) }.map { item in
             guard item.data != nil else { return "已删除：" + project.label(item.key) }
             let state = item.type == "event" ? InvestmentLabel.value("status", item.text("status")) : InvestmentLabel.value("state", item.text("state"))
             return project.label(item) + (state.isEmpty ? "" : "（" + state + "）")
@@ -638,6 +640,7 @@ private struct InvestmentJudgement: View {
             }
 
             if project.info.enterprise { InvestmentOptions(context: context) }
+            if context.entry.outlook { InvestmentOutlooks(context: context) }
 
             InvestmentHeading("待办") {
                 add("从模板加入问题…") { context.present(.questions) }
@@ -727,6 +730,7 @@ struct InvestmentEvidenceRow: View {
                 InvestmentRecordMenu(context: context, record: evidence)
             }
             Text([material.map { $0.title + ($0.available ? "" : "（原文已撤回）") }, InvestmentLabel.position(evidence.data?["position"]), InvestmentLabel.value("nature", evidence.text("nature")),
+                  evidence.data?["informant"]?.string.map { InvestmentLabel.value("informant", $0) },
                   evidence.data?["subject"]?.string.map { "对象 " + $0 }, evidence.data?["verdict"]?.string.map { InvestmentLabel.value("verdict", $0) },
                   material?.kind == "manual" ? "尚未核对原文" : nil].compactMap { $0 }.joined(separator: "　·　"))
                 .font(.caption).foregroundStyle(Theme.muted)
@@ -790,6 +794,7 @@ private struct InvestmentMaterials: View {
                 Button("从文件夹导入…") { context.present(.intake) }
             }
         }
+        if context.entry.outlook, let interviews = context.project.interviews { Text(interviews).font(.callout).foregroundStyle(Theme.muted).padding(.bottom, 6) }
         if materials.isEmpty { Text("还没有材料。可以从文件夹导入，也可以在文章里选中一段，或在书架的右键菜单里选择「加入研究项目…」。").foregroundStyle(Theme.muted) }
         ForEach(materials.filter { chosen.isEmpty || ($0.category ?? Self.unsorted) == chosen }) { material in
             HStack(alignment: .firstTextBaseline) {
@@ -840,6 +845,9 @@ private struct InvestmentMetrics: View {
         let project = context.project
         let metrics = project.current("metric")
         VStack(alignment: .leading, spacing: 0) {
+            // With several subjects their metrics make a long list, so the comparison comes first.
+            let sided = context.entry.outlook && project.subjects.count > 1
+            if sided { InvestmentSubjects(context: context) }
             if context.entry.analysis { InvestmentDataSources(context: context) }
             InvestmentHeading("指标") {
                 if context.editable {
@@ -854,17 +862,18 @@ private struct InvestmentMetrics: View {
                     ($0.data?["period"]?.text("end") ?? "", $0.id) > ($1.data?["period"]?.text("end") ?? "", $1.id)
                 }
                 HStack(alignment: .firstTextBaseline) {
-                    Text(metric.text("name")).font(.system(size: 15, weight: .semibold))
+                    Text(project.label(metric)).font(.system(size: 15, weight: .semibold))
                     Text([metric.text("unit"), metric.text("currency"), InvestmentLabel.value("scope", metric.text("scope")),
                           InvestmentLabel.value("span", metric.text("span"))].filter { !$0.isEmpty }.joined(separator: " · ")).foregroundStyle(Theme.muted)
                     Spacer()
-                    if context.editable { Button("录入…") { context.form("observation", preset: ["metric": .text(metric.id)]) }.accessibilityLabel("录入" + metric.text("name")) }
+                    if context.editable { Button("录入…") { context.form("observation", preset: ["metric": .text(metric.id)]) }.accessibilityLabel("录入" + project.label(metric)) }
                     InvestmentRecordMenu(context: context, record: metric)
                 }.padding(.top, 18).padding(.bottom, 6)
                 if rows.isEmpty { Text("还没有数值。").foregroundStyle(Theme.muted) }
                 ForEach(rows) { InvestmentFigureRow(context: context, observation: $0, metric: metric) }
                 Theme.rule.frame(height: 1).padding(.top, 8)
             }
+            if context.entry.outlook, !sided { InvestmentSubjects(context: context) }
             if context.entry.analysis {
                 InvestmentPreviews(context: context)
                 InvestmentPromises(context: context)

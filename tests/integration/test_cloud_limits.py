@@ -10,6 +10,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from test_cloud_hardening import copy_database
 from packages.foundation import automation, nicknames, storage, subscription_flow, subscription_history as history
 from packages.foundation.restoration import settle
 from packages.foundation.workspace import Problem, Workspace
@@ -63,7 +64,7 @@ class Cloud(unittest.TestCase):
 
     def backup(self):
         with self.space.transaction():
-            return shutil.copy(self.root / "state/service.sqlite", self.root / "backup.sqlite")
+            return copy_database(self.root / "state/service.sqlite", self.root / "backup.sqlite")
 
 
 class Storage(Cloud):
@@ -87,7 +88,7 @@ class Storage(Cloud):
 
     def test_every_table_with_contents_of_a_member_is_counted(self):
         # A new table must be added to storage.py, or listed here with the reason why it need not be.
-        small = {"trash", "grants", "doc_texts", "report_access", "material_labels", "job_titles", "job_versions",
+        small = {"trash", "grants", "doc_texts", "doc_links", "report_access", "material_labels", "job_titles", "job_versions",
                  "job_audio", "job_models", "member_models", "relays", "job_relay",  # one short row per item
                  "members", "member_versions", "account_deletions", "invites", "retired_tokens", "devices", "pairing", "pair_requests",
                  "handoff_refs", "continuity_activities", "feed_rules", "feed_checks", "feed_single", "nicknames", "storage_limits",

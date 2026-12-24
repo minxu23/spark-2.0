@@ -1,0 +1,39 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+// Pairing, reading and article text. Nothing here needs Android, so its tests run on any computer.
+plugins {
+    id("org.jetbrains.kotlin.jvm")
+    id("org.jetbrains.kotlin.plugin.serialization")
+}
+
+kotlin { compilerOptions { jvmTarget = JvmTarget.JVM_17 } }
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+// The article samples also run on a device, because Android has its own regular expressions.
+sourceSets.test { kotlin.srcDir("src/sharedTest/kotlin") }
+
+dependencies {
+    api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    implementation("com.squareup.okhttp3:okhttp:5.3.2")
+    implementation("org.commonmark:commonmark:0.27.0")
+    implementation("org.commonmark:commonmark-ext-autolink:0.27.0")
+    implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.27.0")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+}
+
+tasks.test {
+    val samples = rootDir.resolve("../../contracts/formats/mobile-samples.json")
+    inputs.file(samples)
+    systemProperty("spark.samples", samples.path)
+    // The file that tools/pairing-live.py writes. Without it the test over a real connection is skipped.
+    val live = providers.environmentVariable("SPARK_PAIRING_LIVE").orNull
+    if (live != null) {
+        systemProperty("spark.live", live)
+        outputs.upToDateWhen { false }
+    }
+}
