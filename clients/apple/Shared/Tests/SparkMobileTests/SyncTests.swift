@@ -444,8 +444,9 @@ private actor PersonalService {
     @Test func whatOthersShareIsNeverKept() async throws {
         let service = PersonalService(), connection = try await phone(service)
         connection.offline.turn(true)
-        let theirs = ReaderDocument(kind: .doc, id: "b", title: "他人", rev: 1, updated: 1, body: "他人的正文", summary: "", section: .body, paragraph: 0,
-                                    marks: [], version: 0, owner: "someone", shared: true, video: nil)
+        let theirs = try JSONDecoder().decode(ReaderDocument.self, from: Data(#"""
+        {"kind":"doc","id":"b","title":"他人","rev":1,"updated":1,"body":"他人的正文","summary":"","section":"body","paragraph":0,"marks":[],"version":0,"owner":"someone","shared":true}
+        """#.utf8))
         connection.offline.keep(theirs)
         #expect(connection.offline.entries.isEmpty)
         connection.offline.turn(false)
