@@ -3,13 +3,16 @@ import base64
 import io
 import json
 import secrets
+import sqlite3
 import tempfile
 import time
 import unittest
 import zipfile
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
+from packages.foundation import investment, restoration
 from packages.foundation import investment_rules as rules
 from packages.foundation import subscription_history as history
 from packages.foundation.workspace import Problem, Workspace
@@ -89,7 +92,7 @@ class TeamProjects(Base, unittest.TestCase):
         guest, _ = self.join("guest")
         device = Session(self.space, self.space.call("redeem", self.lead("pair")["pairing"], {"label": "平板"})["token"])
         for session, reason in ((guest, "access_denied"), (device, "primary_only")):
-            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, analysis=False, review=False, excerpts=False, competition=False, participants=False, tracking=False))
+            self.assertEqual(session("capabilities")["investment"], dict(version=1, projects=False, analysis=False, review=False, excerpts=False, categories=False, competition=False, participants=False, tracking=False))
             self.reject(reason, session, "list")
         self.assertTrue(self.peer("capabilities")["investment"]["participants"])
         for session in (self.owner, self.peer):
@@ -179,6 +182,102 @@ class TeamProjects(Base, unittest.TestCase):
             self.write(self.lead, project, ("option", "o2", 0, kept["data"]))
         self.write(self.lead, project, ("decision", "d1", 0, dict(kind="diary", action="respond", reason="对手降价", date="2026-11-01")))
         self.write(self.lead, project, ("option", "o1", 1, None))
+
+    def test_numbers_and_zones_out_of_range_are_refused(self):
+        project = self.create()
+        for op, data in (("get", dict(since=1 << 70)), ("get", dict(after=1 << 63)), ("history", dict(at=5, after=1 << 70)),
+                         ("history", dict(at=1 << 39)), ("history", dict(at=253402300799))):
+            self.reject("invalid_request", self.lead, op, id=project, **data)
+        for kind in ([], {}, None):
+            self.reject("invalid_request", self.lead, "history", id=project, type=kind, record="r")
+            self.reject("invalid_request", self.lead, "write", id=project, request="r", changes=[dict(type=kind, id="r", base=0, data={})])
+        self.lead("investment_history", id=project, at=investment.MAX_MOMENT)
+        for zone in ("Asia/Nowhere", "America/Argentina", "Asia/Shanghai\0"):
+            self.reject("invalid_request", self.lead, "create", request=self.request(), kind="security", data=dict(name="甲", timezone=zone))
+
+    def test_nobody_can_take_a_material_from_the_others(self):
+        project = self.create()
+        other, other_id = self.join()
+        self.team(project, (self.peer_id, "edit", []), (other_id, "edit", []))
+        self.add(self.lead, project, text="甲", title="公告", kind="manual")
+        self.add(self.peer, project, "mine", text="乙", title="笔记", kind="manual", viewers=[self.peer_id])
+        report = dict(title="摘要", materials=["mine"], asOf="2026-01-01")
+        change = lambda base, **more: [dict(type="report", id="r", base=base, data=dict(report, **more))]
+        self.reject("not_owner", self.peer, "write", id=project, request="a", changes=change(0, material="m1"))
+        self.add(other, project, "theirs", text="丙", title="报告", kind="manual")
+        self.write(other, project, ("report", "r", 0, dict(report, material="theirs", materials=["m1"])))
+        # Naming another source later would close it in the same way. Other changes stay possible.
+        self.reject("not_owner", self.peer, "write", id=project, request="b", changes=change(1, material="theirs", materials=["m1", "mine"]))
+        self.write(self.peer, project, ("report", "r", 1, dict(report, title="新标题", material="theirs", materials=["m1"])))
+        self.peer("investment_material_withdraw", id=project, material="mine", request="c", confirm=True)
+        for key in ("m1", "theirs"):
+            self.lead("investment_material_read", id=project, material=key)
+
+    def test_a_restored_backup_keeps_later_changes_of_access(self):
+        project = self.create()
+        self.team(project, (self.peer_id, "edit", []))
+        backup = self.path.with_suffix(".backup")
+        with closing(sqlite3.connect(self.path)) as c, closing(sqlite3.connect(backup)) as copy:
+            c.backup(copy)
+        seq = self.lead("investment_get", id=project)["project"]["seq"]
+        self.lead("investment_members", id=project, rev=seq, request="hand-over", members=[
+            dict(member=self.peer_id, name="", access="lead", duties=["recorder"]), dict(member=self.lead_id, name="", access="read", duties=[])])
+        restored = Workspace(backup, self.mode)
+        restoration.settle(restored, self.path)
+        with restored.transaction() as c:
+            self.assertEqual({tuple(row) for row in c.execute("SELECT member,access FROM investment_members")},
+                             {(self.peer_id, "lead"), (self.lead_id, "read")})
+            self.assertEqual(c.execute("SELECT lead FROM investment_projects").fetchone()[0], self.peer_id)
+
+    def test_materials_carry_a_category(self):
+        project = self.create()
+        self.assertTrue(self.lead("capabilities")["investment"]["categories"])
+        self.add(self.lead, project, text="甲", title="公告", kind="manual", category="disclosure")
+        self.add(self.lead, project, "m2", text="乙", title="笔记", kind="manual")
+        shown = lambda: {item["id"]: item.get("category") for item in self.lead("investment_get", id=project)["materials"]}
+        self.assertEqual(shown(), dict(m1="disclosure", m2=None))
+        save = lambda **more: self.lead("investment_material_save", id=project, request=self.request(), model="none", export=False, **more)
+        save(material="m2", category="news")
+        save(material="m1")
+        self.assertEqual(shown(), dict(m1="disclosure", m2="news"))
+        save(material="m1", category="")
+        self.assertEqual(shown(), dict(m1=None, m2="news"))
+        for value in ("secret", 3, ["news"]):
+            self.reject("invalid_request", self.lead, "material_save", id=project, request="x", material="m1", model="none", export=False, category=value)
+
+    def test_a_full_disk_stops_new_content_but_not_withdrawals(self):
+        project = self.create()
+        self.add(self.lead, project, text="甲", title="公告", kind="manual")
+        with mock.patch.object(Workspace, "has_room", return_value=False):
+            self.reject("storage_full", self.lead, "write", id=project, request="a", changes=[])
+            self.reject("storage_full", self.lead, "create", request="b", kind="security", data={})
+            self.lead("investment_material_withdraw", id=project, material="m1", request="c", confirm=True)
+
+    def test_old_versions_count_towards_the_size_of_a_project(self):
+        project = self.create()
+        self.write(self.lead, project, ("thesis", "t1", 0, thesis(self.lead_id)))
+        self.add(self.lead, project, text="甲", title="公告", kind="manual")
+        with mock.patch.object(investment, "MAX_HISTORY", 700):
+            self.write(self.lead, project, ("thesis", "t1", 1, None))
+            self.reject("project_limit", self.lead, "write", id=project, request="a",
+                        changes=[dict(type="thesis", id="t1", base=2, data=thesis(self.lead_id, reason="重新提出" * 80))])
+            self.lead("investment_material_withdraw", id=project, material="m1", request="b", confirm=True)
+
+    def test_many_conditions_stay_fast(self):
+        project = self.create(kind="security")
+        self.write(self.lead, project, ("metric", "gm", 0, METRIC))
+        with self.space.transaction() as c:
+            seq = c.execute("SELECT rev FROM investment_projects WHERE id=?", (project,)).fetchone()[0]
+            rows = [("observation", f"o{n}", dict(metric="gm", kind="actual", confirmed=True, value=str(n),
+                     period=dict(type="month", year=1950 + n // 12, n=n % 12 + 1, end="2000-01-01"))) for n in range(2400)]
+            rows += [("condition", f"c{n}", dict(text="低于下限", kind="metric", purpose="refute", owner=self.lead_id,
+                      rule=dict(RULE, period="month"))) for n in range(2400)]
+            c.executemany("INSERT INTO investment_records(project,type,id,rev,seq,at,author,data) VALUES(?,?,?,1,?,1,?,?)", [
+                (project, kind, key, seq + n, self.lead_id, rules.compact(data)) for n, (kind, key, data) in enumerate(rows, 1)])
+            c.execute("UPDATE investment_projects SET rev=? WHERE id=?", (seq + len(rows), project))
+        started = time.perf_counter()
+        self.write(self.lead, project, ("thesis", "t1", 0, thesis(self.lead_id)))
+        self.assertLess(time.perf_counter() - started, 1.5)
 
     def test_lead_leaves(self):
         project, personal = self.create(), self.create(kind="security")
@@ -657,6 +756,13 @@ class Reviews(Base, unittest.TestCase):
             self.assertEqual(view["reviews"]["r1"]["tally"]["people"], 2)
             again = self.view(session, since=view["project"]["rev"], view=view["view"])
             self.assertEqual((again["records"], again.get("reset")), ([], None))
+
+    def test_exporting_a_memo_does_not_tell_of_a_sealed_opinion(self):
+        self.add(self.peer, self.project, text="甲", title="公告", kind="manual")
+        self.write(self.lead, self.project, self.round(materials=["m1"]), ("memo", "w1", 0, dict(title="甲", request="乙")))
+        self.write(self.peer, self.project, self.opinion("g1", "finance", "模型的话", model="fixture", materials=["m1"]))
+        self.assertEqual(self.lead("investment_memo_export", id=self.project, memo="w1")["hidden"], [])
+        self.assertEqual(self.peer("investment_memo_export", id=self.project, memo="w1")["hidden"], ["g1"])
 
     def test_the_deadline_opens_a_round(self):
         self.write(self.lead, self.project, self.round())

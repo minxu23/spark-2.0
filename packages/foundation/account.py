@@ -10,7 +10,7 @@ OPERATIONS = {"account_export", "account_delete_request", "account_delete_cancel
 WAIT = 30 * 86400
 MAX_BYTES = 8 * 1024 * 1024
 MAX_FILES = 1000
-SCOPE = "仅本人未归档 Markdown（标题、正文）和已完成节目（标题、摘要、转写、高亮）。不含附件、音视频、字幕文件、批注、他人分享或账户信息。"
+SCOPE = "仅本人未归档 Markdown（标题、正文）和已完成节目（标题、摘要、转写、高亮）。不含附件、音视频、字幕文件、批注、研究项目、他人分享或账户信息。研究项目请在项目里单独导出。"
 
 
 def status(c, me, now):
