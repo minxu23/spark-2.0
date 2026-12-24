@@ -86,6 +86,7 @@ def reuse_asr(db, job):
         db.execute("INSERT INTO job_captions(job,format,digest,body) VALUES(?,'txt',?,?)",
                    (job["id"], row["digest"], row["body"]))
         db.execute("INSERT OR REPLACE INTO job_media SELECT ?,duration,starts FROM job_media WHERE job=?", (job["id"], row["id"]))
+        entitle(db, job["id"], (db.execute("SELECT title FROM job_titles WHERE job=?", (row["id"],)).fetchone() or [""])[0])
         emit(db, job["owner"], "asr_reused", job["id"])
         return True
     return False
@@ -110,17 +111,26 @@ def describe(data):
     return dict(video=video, allowAudio=audio)
 
 
+def entitle(db, key, title):
+    """A task that began with a link alone gets its title later. One from a feed keeps the title it has."""
+    if title:
+        # A pasted link stands in for the title at first.
+        db.execute("""INSERT INTO job_titles(job,title) VALUES(?,?) ON CONFLICT(job) DO UPDATE SET title=excluded.title
+                      WHERE job_titles.title LIKE 'https://%'""", (key, title))
+
+
 def remember_podcast(space, db, member, key, payload):
     """Keep the addresses with the task, because a feed drops old episodes. A retry takes the current ones."""
     if "episode" not in payload:
         return
-    from .subscription_history import media
+    from .subscription_history import media, title_of
     require(space.own_models, 503, "worker_disabled")
     found = media(db, member, payload["episode"])
     if found:
         db.execute("INSERT OR REPLACE INTO job_podcast VALUES(?,?,?,?,?,?)", (key, *found.values()))
         if payload["allowAudio"] and found["audio"] and not found["captions"]:
             db.execute("INSERT OR IGNORE INTO job_audio VALUES(?)", (key,))
+        entitle(db, key, title_of(db, member, payload["episode"]))
     require(db.execute("SELECT 1 FROM job_podcast WHERE job=?", (key,)).fetchone(), 404, "item_not_found")
 
 
@@ -368,6 +378,7 @@ def _checked(task, result, own):
         require(len(json.dumps(summary_input, ensure_ascii=False).encode()) <= 16_777_216)
         if own:
             require(type(result.get("duration")) is int and 0 <= result["duration"] <= 864000)
+            require(type(result.get("title", "")) is str and len(result.get("title", "")) <= 500)
             starts = result.get("starts")
             require(type(starts) is list and len(starts) <= 10000 and all(type(at) is int and 0 <= at <= 864000 for at in starts))
         return original_caption(result)
@@ -482,6 +493,7 @@ def step(space, execute, lane=None, claimed=None):
                 c.execute("UPDATE jobs SET state=?,transcript=?,source=?,highlights=? WHERE id=?",
                           (later, result["transcript"], result["source"], result["highlights"], key))
                 if own:
+                    entitle(c, key, result.get("title"))
                     c.execute("INSERT OR REPLACE INTO job_media VALUES(?,?,?)", (key, result["duration"], json.dumps(result["starts"])))
                 if caption is not None:
                     c.execute("INSERT INTO job_captions(job,format,digest,body) VALUES(?,?,?,?)", (key, *caption))

@@ -165,6 +165,11 @@ def length(info):
     return round(value) if isinstance(value, (int, float)) and 1 <= value <= 864000 else 0
 
 
+def title(info):
+    value = info.get("title")
+    return " ".join(value.split())[:500] if isinstance(value, str) else ""
+
+
 def _pending(info, now):
     """YouTube writes its own captions some time after a video appears."""
     if "/shorts/" in str(info.get("webpage_url")) or 0 < length(info) <= 180:
@@ -265,7 +270,7 @@ def incomplete(last, duration):
 
 
 def fetch(video):
-    """Captions of one video as (bytes, format, lines, starts, duration)."""
+    """Captions of one video as (bytes, format, lines, starts, duration, title)."""
     info, (code, written, form) = listing(video)
     with tempfile.TemporaryDirectory(prefix="spark-captions-") as folder:
         tool(["--skip-download", "--write-subs" if written else "--write-auto-subs", "--sub-langs", code, "--sub-format", form,
@@ -274,7 +279,7 @@ def fetch(video):
         if not path.is_file() or path.stat().st_size >= MOST:
             raise Failure("stage_failed")
         data = path.read_bytes()
-    return read(data, form, length(info))
+    return *read(data, form, length(info)), title(info)
 
 
 def read(data, form, duration):
@@ -314,4 +319,4 @@ def audio(video, folder, longest):
     files = [path for path in Path(folder).iterdir() if path.is_file() and path.name.startswith("audio.") and path.suffix != ".part"]
     if len(files) != 1 or not 0 < files[0].stat().st_size <= AUDIO_MOST:
         raise Failure("audio_unavailable")
-    return files[0], length(info)
+    return files[0], length(info), title(info)

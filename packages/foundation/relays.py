@@ -185,7 +185,7 @@ def _claim(space, c, relay, now):
     want, lease = "audio" if row["listens"] else "captions", uid()
     c.execute("UPDATE job_relay SET relay=?,lease=?,until=? WHERE job=?", (relay["id"], lease, now + LEASE[want], row["job"]))
     path(space, row["job"]).unlink(missing_ok=True)
-    return dict(id=lease, video=json.loads(row["payload"])["video"], want=want)
+    return dict(id=lease, video=json.loads(row["payload"])["video"], want=want, titles=True)
 
 
 def _write(file, content, mode):
@@ -197,6 +197,13 @@ def _write(file, content, mode):
 def _seconds(data):
     require(type(data.get("duration")) is int and 0 <= data["duration"] <= 864000)
     return data["duration"]
+
+
+def _title(data):
+    """Relays from before 2026-12-24 send none."""
+    title = data.get("title", "")
+    require(isinstance(title, str) and len(title) <= 500)
+    return title
 
 
 def _bytes(value, most):
@@ -216,7 +223,9 @@ def _room(space, c, owner, size):
 
 
 def _captions(space, c, row, data):
-    require(set(data) == {"id", "captions", "format", "duration"} and data["format"] in ("vtt", "srt"))
+    from . import tasks
+    require(set(data) - {"title"} == {"id", "captions", "format", "duration"} and data["format"] in ("vtt", "srt"))
+    tasks.entitle(c, row["job"], _title(data))
     _room(space, c, row["owner"], len(_bytes(data["captions"], CAPTIONS_MOST)) * 2)
     # The worker reads them like captions that it fetched itself, in a process of its own.
     _write(path(space, row["job"]), json.dumps(dict(captions=data["captions"], format=data["format"], duration=_seconds(data))).encode(), "wb")
@@ -225,7 +234,8 @@ def _captions(space, c, row, data):
 
 
 def _audio(space, c, row, data, now):
-    require(set(data) == {"id", "offset", "data", "last", "duration"} and type(data["offset"]) is int and type(data["last"]) is bool)
+    from . import tasks
+    require(set(data) - {"title"} == {"id", "offset", "data", "last", "duration"} and type(data["offset"]) is int and type(data["last"]) is bool)
     require(json.loads(row["payload"])["allowAudio"] and c.execute("SELECT 1 FROM job_audio WHERE job=?", (row["job"],)).fetchone(), 409, "lease_lost")
     content, file = _bytes(data["data"], PART_MOST), path(space, row["job"])
     size = file.stat().st_size if file.exists() else 0
@@ -237,6 +247,7 @@ def _audio(space, c, row, data, now):
         _write(file, content, "ab")
     c.execute("UPDATE job_relay SET until=? WHERE job=?", (now + LEASE["audio"], row["job"]))
     if data["last"]:
+        tasks.entitle(c, row["job"], _title(data))
         c.execute("UPDATE job_relay SET given='audio',duration=?,lease=NULL,until=0 WHERE job=?", (_seconds(data), row["job"]))
     return {"accepted": True}
 
