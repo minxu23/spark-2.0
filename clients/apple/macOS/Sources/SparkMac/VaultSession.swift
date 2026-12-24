@@ -140,7 +140,7 @@ final class VaultSession {
         var parts = ["已输入 \(marks.count) 个字符"]
         if let first = marks.first, let last = marks.last,
            [first, last].contains(where: CharacterSet.whitespacesAndNewlines.contains) { parts.append("开头或结尾有空格") }
-        let foreign = foreign(password)
+        let foreign = Self.foreign(password)
         if foreign > 0 { parts.append("有 \(foreign) 个不是英文键盘的字符。如果不是有意输入的，请切到英文输入法") }
         return parts.joined(separator: "，")
     }
