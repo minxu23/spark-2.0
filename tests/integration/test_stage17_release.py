@@ -86,6 +86,7 @@ class Stage17ReleaseTests(unittest.TestCase):
             self.write(self.project / "tools" / name, "synthetic build tool input\n")
         for name, data in {
             "packages/foundation/__init__.py": "# synthetic foundation\n",
+            "packages/episodes/speech.py": "# synthetic episodes\n",
             "servers/service.py": (
                 "from pathlib import Path\n"
                 'Path.home().joinpath("service-imported").touch()\n'
@@ -156,6 +157,23 @@ class Stage17ReleaseTests(unittest.TestCase):
         for launcher in (team, cloud):
             self.assertEqual(launcher.stat().st_mode & 0o777, 0o700)
         self.assert_launchers(valid=True)
+
+    def test_packaged_service_finds_all_its_modules(self):
+        """The launcher checks the files against the package's own list, so a folder missing from the list goes unnoticed there."""
+        runtime = self.stage.parent / "runtime"
+        listed = self.run_command(sys.executable, "-I", "-B", "-c", (
+            "import runpy,sys\n"
+            f"m=runpy.run_path({str(ROOT / 'tools/verify-baseline.py')!r})\n"
+            "print(*[name for name in m['packaged_files']() if name.startswith('runtime/')], sep='\\n')"))
+        self.assert_ok(listed)
+        for name in listed.stdout.splitlines():
+            path = runtime.parent / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name.removeprefix("runtime/"), path)
+        modules = [".".join(path.relative_to(runtime).with_suffix("").parts) for path in runtime.rglob("*.py") if path.stem != "__main__"]
+        self.assertIn("packages.episodes.speech", modules)
+        self.assert_ok(subprocess.run([sys.executable, "-B", "-c", "import importlib,sys\nfor name in sys.argv[1:]: importlib.import_module(name)", *modules],
+                                      cwd=runtime, env=self.env, capture_output=True, encoding="utf-8", timeout=30, check=False))
 
     def test_launchers_with_different_versions_are_rejected(self):
         with (self.stage / LAUNCHERS[1]).open("ab") as stream:

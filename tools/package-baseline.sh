@@ -22,8 +22,9 @@ app="$out/Spark 2.0.app"
 cmp "$source_app/Contents/MacOS/SparkMac" "$app/Contents/MacOS/SparkMac"
 codesign --verify --strict "$app"
 runtime="$out/runtime"
-mkdir -p "$runtime"/{servers,packages/foundation,clients/web,contracts/schemas/investment}
+mkdir -p "$runtime"/{servers,packages/foundation,packages/episodes,clients/web,contracts/schemas/investment}
 cp packages/foundation/*.py "$runtime/packages/foundation/"
+cp packages/episodes/*.py "$runtime/packages/episodes/"
 cp servers/{service,transport}.py "$runtime/servers/"
 cp clients/web/{index.html,subscription.css,subscription.js,markdown.js,reader-text.js,exact-marks.js,pairing.js,access.js,investment.css,investment-analysis.js,investment-reviews.js,investment.js,icon-team.png,icon-cloud.png} "$runtime/clients/web/"
 cp contracts/schemas/investment/records.json "$runtime/contracts/schemas/investment/"

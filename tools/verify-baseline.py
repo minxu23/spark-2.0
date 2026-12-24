@@ -29,8 +29,8 @@ def tree(base, paths):
 
 
 def packaged_files():
-    files = {f"runtime/packages/foundation/{p.name}": p for p in
-             (ROOT / "packages/foundation").glob("*.py")}
+    files = {f"runtime/packages/{folder}/{p.name}": p for folder in ("foundation", "episodes")
+             for p in (ROOT / "packages" / folder).glob("*.py")}
     for f in ("servers/service.py", "servers/transport.py", "clients/web/index.html",
               "clients/web/subscription.css", "clients/web/subscription.js", "clients/web/markdown.js", "clients/web/reader-text.js", "clients/web/exact-marks.js", "clients/web/pairing.js", "clients/web/access.js", "clients/web/investment.css",
               "clients/web/investment-analysis.js", "clients/web/investment-reviews.js", "clients/web/investment.js",
