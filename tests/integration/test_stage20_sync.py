@@ -1,8 +1,10 @@
 """Service work before 20C: shared sources, notes on former texts, expired devices and synced reports."""
+import json
 import sqlite3
 import time
 import unittest
 from contextlib import closing
+from pathlib import Path
 from unittest.mock import patch
 
 import test_review_continuity as review
@@ -188,6 +190,109 @@ class SyncCases:
         self.mark(self.primary, settled=[item["id"]])
         Workspace(self.space.path, self.mode)
         self.assertEqual(self.earlier(self.primary)["items"], [])
+
+    # Marks on exact words
+
+    def exact(self, token, words=None, key="m1", note="", version=0, target=None, **extra):
+        target = target or dict(kind="doc", id=review.DOC_ID)
+        item = self.call("reader", token, **target)
+        if words is not None:
+            index, text = next((i, part) for i, part in enumerate(item["body"].split("\n\n")) if words in part)
+            start = text.index(words)
+            extra["set"] = dict(extra.get("set", {}), marksByID={key: dict(
+                section="body", paragraph=index, start=start, end=start + len(words), quote=words, note=note)})
+        return dict(target=target, sourceRev=item["rev"], baseVersion=version, request=f"{key}-{version}", **extra)
+
+    def exact_marks(self, token, key=review.DOC_ID):
+        return self.call("personal_get", token, target=dict(kind="doc", id=key))["fields"].get("marksByID", {})
+
+    def test_two_marks_in_one_paragraph_live_apart(self):
+        other = self.join("member")
+        rev = self.put_doc(self.primary)
+        self.share(self.primary, rev, other["id"])
+        first = self.exact(self.primary, FIRST[:3], note="甲")
+        receipt = self.call("personal_patch", self.primary, **first)
+        self.assertEqual(self.call("personal_patch", self.primary, **first), receipt)
+        self.call("personal_patch", self.paired, **self.exact(self.paired, FIRST[1:4], "m2", "乙", 1))
+        # A device that missed the second mark has to read again, and nothing is lost.
+        self.assertEqual(self.send("personal_patch", self.primary, **self.exact(self.primary, FIRST[:2], "m3", "丙", 1)), STALE)
+        self.mark(self.primary, (0, "段级"))
+        marks = self.exact_marks(self.primary)
+        self.assertEqual([(key, mark["quote"], mark["start"], mark["end"], mark["note"], mark["state"])
+                          for key, mark in marks.items()],
+                         [("m1", FIRST[:3], 0, 3, "甲", "current"), ("m2", FIRST[1:4], 1, 4, "乙", "current")])
+        self.assertEqual(self.exact_marks(other["token"]), {})
+        self.assertEqual(self.call("shelf_facets", self.primary)["lists"]["notes"], 1)
+        self.call("personal_patch", self.primary, **self.exact(self.primary, version=2, set=dict(starred=True)))
+        self.call("personal_patch", self.primary, **self.exact(self.primary, version=3, remove=["marksByID.m1"]))
+        self.assertEqual(list(self.exact_marks(self.paired)), ["m2"])
+        self.call("personal_patch", self.primary, **self.exact(self.primary, version=4, remove=["marksByID"]))
+        fields = self.call("personal_get", self.primary, target=dict(kind="doc", id=review.DOC_ID))["fields"]
+        self.assertEqual(fields, dict(starred=True))
+
+    def test_exact_mark_input(self):
+        self.put_doc(self.primary)
+        good = self.exact(self.primary, FIRST[:3])
+        mark = good["set"]["marksByID"]["m1"]
+        for change in (dict(quote="别的字"), dict(end=mark["end"] + 1), dict(start=-1), dict(start=True), dict(paragraph=9),
+                       dict(section="title"), dict(note="长" * 2001), dict(note=None), dict(extra=1),
+                       dict(start=0, end=0, quote="")):
+            with self.subTest(change=change):
+                bad = dict(good, set=dict(marksByID=dict(m1=dict(mark, **change))))
+                self.assertEqual(self.send("personal_patch", self.primary, **bad)[0], 400)
+        for name in ("", "a.b", "字", "x" * 65):
+            with self.subTest(name=name):
+                self.assertEqual(self.send("personal_patch", self.primary, **dict(good, set=dict(marksByID={name: mark})))[0], 400)
+        self.assertEqual(self.send("personal_patch", self.primary, **dict(good, remove=["marksByID.m1"]))[0], 400)
+        self.assertEqual(self.send("personal_patch", self.primary, **dict(good, remove=["marksByID"]))[0], 400)
+        preferences = dict(target=dict(kind="preferences"), baseVersion=0, request="p", set=good["set"])
+        self.assertEqual(self.send("personal_patch", self.primary, **preferences)[0], 400)
+        self.assertEqual(self.exact_marks(self.primary), {})
+        with patch("packages.foundation.exact_marks.LIMIT", 1):
+            self.call("personal_patch", self.primary, **good)
+            self.assertEqual(self.send("personal_patch", self.primary, **self.exact(self.primary, FIRST[:2], "m2", version=1)),
+                             (413, {"error": "too_many_marks"}))
+            swap = self.exact(self.primary, FIRST[:2], "m2", version=1, remove=["marksByID.m1"])
+            self.call("personal_patch", self.primary, **swap)
+        self.assertEqual(list(self.exact_marks(self.primary)), ["m2"])
+
+    def test_exact_marks_follow_the_samples(self):
+        samples = json.loads((Path(__file__).parents[2] / "contracts/formats/mobile-samples.json").read_text(encoding="utf-8"))
+        for number, sample in enumerate(samples["marks"]):
+            with self.subTest(sample["why"]):
+                key = f"sample-{number}"
+                rev = self.call("put", self.primary, id=key, title="样例", body=sample["text"], base=0, request=key)["rev"]
+                fields = {name: sample[name] for name in ("paragraph", "start", "end", "quote")}
+                self.call("personal_patch", self.primary, **self.exact(
+                    self.primary, key=key, target=dict(kind="doc", id=key),
+                    set=dict(marksByID=dict(m=dict(fields, section="body", note="")))))
+                if sample["edited"] != sample["text"]:
+                    self.call("put", self.primary, id=key, title="样例", body=sample["edited"], base=rev, request=key + "-edit")
+                mark = self.exact_marks(self.primary, key)["m"]
+                self.assertEqual(mark["state"], sample["state"])
+                self.assertEqual({name: mark[name] for name in ("paragraph", "start", "end") if name in mark}, sample.get("now", {}))
+
+    def test_exact_mark_whose_words_are_gone(self):
+        other = self.join("member")
+        rev = self.put_doc(self.primary)
+        rev = self.share(self.primary, rev, other["id"])
+        for token in (self.primary, other["token"]):
+            self.call("personal_patch", token, **self.exact(token, SECOND[:4], note="留着"))
+        self.share(self.primary, self.put_doc(self.primary, body=FIRST, base=rev), other["id"])
+        mine, theirs = self.exact_marks(self.primary)["m1"], self.exact_marks(other["token"])["m1"]
+        self.assertEqual((mine["state"], mine["quote"], mine["note"]), ("changed", SECOND[:4], "留着"))
+        self.assertNotIn("start", mine)
+        self.assertEqual((theirs["state"], theirs["note"]), ("changed", "留着"))
+        self.assertNotIn("quote", theirs)
+        # Its note can still be edited, but not into a mark that never existed.
+        edit = dict(marksByID=dict(m1=dict(note="改过")))
+        self.call("personal_patch", other["token"], **self.exact(other["token"], version=1, set=edit))
+        self.assertEqual(self.exact_marks(other["token"])["m1"]["note"], "改过")
+        self.assertEqual(self.send("personal_patch", other["token"], **self.exact(
+            other["token"], version=2, set=dict(marksByID=dict(m9=dict(note="无"))))), STALE)
+        rev = self.call("read", self.primary, id=review.DOC_ID)["rev"]
+        self.share(self.primary, rev)
+        self.assertEqual(self.send("personal_get", other["token"], target=dict(kind="doc", id=review.DOC_ID)), NOT_FOUND)
 
     # Expired and removed devices
 

@@ -2,7 +2,7 @@
 import json
 import secrets
 
-from . import review_sessions
+from . import exact_marks, review_sessions
 from .workspace import Problem, fingerprint, require, string, uid
 
 OPERATIONS = review_sessions.OPERATIONS + (
@@ -13,7 +13,7 @@ OPERATIONS = review_sessions.OPERATIONS + (
     "handoff_resolve",
 )
 
-SCHEMA = review_sessions.SCHEMA + """
+SCHEMA = review_sessions.SCHEMA + exact_marks.SCHEMA + """
 CREATE TABLE IF NOT EXISTS continuity_activities(
     member TEXT NOT NULL,
     type TEXT NOT NULL CHECK(type IN ('reading','review','task')),
@@ -69,7 +69,7 @@ def capabilities(available, mode, role):
         "version": 1,
         "recent": enabled,
         "personal": enabled,
-        "exactMarks": False,
+        "exactMarks": enabled,
         "review": enabled,
         "handoff": enabled,
     }
@@ -304,6 +304,9 @@ def _personal_get(db, user, data, now):
                    if "rev" in pos and reading.same_text(db, item, pos["rev"])}
         if current:
             fields["positions"] = current
+    marks = exact_marks.load(db, me, item)
+    if marks:
+        fields["marksByID"] = marks
     return {
         "version": row["version"] if row else 0,
         "sourceRev": row["source_rev"] if row else item["rev"],
@@ -323,14 +326,12 @@ def _personal_patch(db, user, data, now):
     removes = data.get("remove", [])
     require(type(updates) is dict and type(removes) is list and (updates or removes))
     require(all(isinstance(k, str) and 0 < len(k) <= 200 and k.strip() for k in removes))
+    require(len(removes) <= exact_marks.LIMIT + 64)
 
     kind = target["kind"]
     is_prefs = kind == "preferences"
     allowed = _PREFERENCE_FIELDS if is_prefs else _RESOURCE_FIELDS
     nested_key = "appearance" if is_prefs else "positions"
-
-    if "marksByID" in updates or any(r == "marksByID" or r.startswith("marksByID.") for r in removes):
-        raise Problem(403, "capability_disabled")
 
     me = user["id"]
     resource = "" if is_prefs else target["id"]
@@ -354,8 +355,16 @@ def _personal_patch(db, user, data, now):
         require(digest == prev["hash"], 409, "request_changed")
         return json.loads(prev["result"])
 
+    marked, unmarked = {}, []
     if not is_prefs:
         require(source_rev == item["rev"], 409, "revision_conflict")
+        # Exact marks have a table of their own, so that lists need not read them.
+        marked = updates.get("marksByID", {})
+        updates = {key: value for key, value in updates.items() if key != "marksByID"}
+        unmarked = None if "marksByID" in removes else [
+            exact_marks.name(path.partition(".")[2]) for path in removes if path.startswith("marksByID.")]
+        removes = [path for path in removes if path != "marksByID" and not path.startswith("marksByID.")]
+        require(type(marked) is dict and not (marked and unmarked is None) and not set(marked) & set(unmarked or ()))
 
     require(set(updates) <= allowed)
     for key, value in updates.items():
@@ -387,6 +396,8 @@ def _personal_patch(db, user, data, now):
     current_version = row["version"] if row else 0
     require(base_version == current_version, 409, "revision_conflict")
     fields = json.loads(row["fields"]) if row else {}
+    if marked or unmarked is None or unmarked:
+        exact_marks.save(db, me, item, marked, unmarked, now)
 
     for key, value in updates.items():
         if key == nested_key:
