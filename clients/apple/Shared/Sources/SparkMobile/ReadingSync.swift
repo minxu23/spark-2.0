@@ -25,7 +25,7 @@ import SparkCore
     @ObservationIgnored private var countsChanged = false
     @ObservationIgnored private var stopped = false
     /// Seconds from a change to its sending, and from a failure to the next try.
-    @ObservationIgnored var pauses = (change: 1.5, place: 4.0, retry: 60.0)
+    @ObservationIgnored var pauses = (change: 1.5, place: 4.0, retry: 60.0, watch: 30.0)
 
     init(store: ReadingStore) { self.store = store }
 
@@ -125,6 +125,32 @@ import SparkCore
             again.remove(key)
             done = await round(key, page, leaving: self.leaving.remove(key) != nil)
         } while done && again.contains(key) && isOn
+    }
+
+    /// Shows what another device changes in an article while it stays on the screen. Ends with the task that called it.
+    public func watch(_ page: ReaderPage) async {
+        while (try? await Task.sleep(for: .seconds(pauses.watch))) != nil { await glance(page) }
+    }
+
+    /// Reads only the notes and choices. A new text would move the lines under the reader, so it waits until the article is opened again.
+    func glance(_ page: ReaderPage) async {
+        let key = page.item.key
+        // Words on the way go through `settle`, which reads the other side as well. Nobody wants a text to change under the cursor.
+        guard isOn, !skipped.contains(key), !page.isWriting, timers[key] == nil, !running.contains(key),
+              let connection, let document = page.document, page.offlineSince == nil else { return }
+        do {
+            let state = try await connection.client.personal(kind: key.kind, id: key.id)
+            guard isOn, !Task.isCancelled, !page.isWriting, timers[key] == nil, !running.contains(key), state.version != page.record.version || state.restored != page.record.restored,
+                  page.document?.rev == document.rev, state.rev ?? document.rev == document.rev, await page.join(state) else { return }
+            if page.record.waits { await settle(key, on: page) }
+        } catch {
+            guard !Task.isCancelled else { return }
+            switch error as? ReadingProblem {
+            // Nothing waits, so the next look is early enough.
+            case .unreachable, .lost, .refused(429, _), .refused(500..., _): return
+            default: await failed(error, page, connection)
+            }
+        }
     }
 
     private func round(_ key: ShelfItem.Key, _ shown: ReaderPage?, leaving: Bool) async -> Bool {

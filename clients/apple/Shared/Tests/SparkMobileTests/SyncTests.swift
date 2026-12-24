@@ -16,6 +16,8 @@ private actor PersonalService {
     var restored: String?
     /// Saves arrive, but their replies wait.
     var holding = false
+    /// Answers about the notes wait. The count tells how often somebody asked.
+    var slow = false, asked = 0
     var gone = Set<String>(), most = 500
     /// The person has no room left.
     var full = false
@@ -63,10 +65,12 @@ private actor PersonalService {
             guard input["ref"] as? String == "ref-1" else { return try reply(404, ["error": "not_found"]) }
             return try reply(200, ["type": "reading", "target": ["kind": "doc", "id": "a"], "stateVersion": 0, "sourceRev": rev, "expires": 9])
         case "personal_get":
+            asked += 1
             var all = fields
             if !marks.isEmpty { all["marksByID"] = marks }
             var state: [String: Any] = ["version": version, "sourceRev": 1, "rev": rev, "fields": all]
             if let restored { state["restored"] = restored }
+            while slow { try await Task.sleep(for: .milliseconds(2)) }
             return try reply(200, state)
         case "personal_patch":
             let request = input["request"] as! String
@@ -126,7 +130,7 @@ private actor PersonalService {
         session.confirmPairing(label: "合成手机", remember: remember)
         _ = await until { session.connection != nil }
         let connection = try #require(session.connection)
-        connection.sync.pauses = (0.01, 0.01, 60)
+        connection.sync.pauses = (0.01, 0.01, 60, 0.02)
         return connection
     }
 
@@ -183,6 +187,104 @@ private actor PersonalService {
         #expect(two.record.reflection == "手机\n\n平板")
         await open(one)
         #expect(Set(one.record.highlights.map(\.note)) == ["平板写的", "手机写的"] && one.record.reflection == "手机\n\n平板")
+    }
+
+    /// Another device, by the words that the service has.
+    private func elsewhere(_ service: PersonalService, _ words: String) async {
+        await service.set {
+            $0.version += 1
+            $0.fields["remark"] = words
+            for name in $0.marks.keys { $0.marks[name]!["note"] = words }
+        }
+    }
+
+    @Test func anOpenArticleShowsWhatAnotherDeviceWrote() async throws {
+        let service = PersonalService(), page = try await phone(service).page(.sample("a")), sync = try #require(page.connection?.sync)
+        await open(page)
+        let id = try #require(page.highlight(0..<3, at: [1]))
+        #expect(await until { !page.record.waits })
+        page.go(to: .body, block: page.current[1].id)
+        let place = page.placeID, spots = page.spots
+        let watching = Task { await sync.watch(page) }
+        // The other device also read on, which is no reason to move this one.
+        await service.set { ($0.readingVersion, $0.paragraph) = ($0.readingVersion + 1, 2) }
+        await elsewhere(service, "别处写的")
+        #expect(await until { page.record.reflection == "别处写的" })
+        #expect(page.record.highlights.map(\.note) == ["别处写的"] && page.record.highlights[0].id == id)
+        #expect(page.placeID == place && page.spots == spots && !page.record.waits)
+
+        // Nothing is asked once the article or the app left the screen.
+        watching.cancel()
+        await watching.value
+        let asked = await service.asked
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await service.asked == asked)
+    }
+
+    @Test func aLookNeitherTouchesWhatIsTypedNorDropsWhatWaits() async throws {
+        let service = PersonalService(), page = try await phone(service).page(.sample("a")), sync = try #require(page.connection?.sync)
+        await open(page)
+        page.isWriting = true
+        await elsewhere(service, "别处")
+        await sync.glance(page)
+        #expect(page.record.reflection.isEmpty)
+        // The cursor came while the answer was on its way.
+        page.isWriting = false
+        await service.set { $0.slow = true }
+        let asked = await service.asked, look = Task { await sync.glance(page) }
+        while await service.asked == asked { try await Task.sleep(for: .milliseconds(2)) }
+        page.isWriting = true
+        await service.set { $0.slow = false }
+        await look.value
+        #expect(page.record.reflection.isEmpty)
+        page.isWriting = false
+        await sync.glance(page)
+        #expect(page.record.reflection == "别处")
+
+        // Both wrote, and this phone could not send. Both stay.
+        await service.set { $0.away = true }
+        page.setReflection("这里")
+        #expect(await until { sync.cutOff && !sync.isWorking })
+        await sync.glance(page)
+        await elsewhere(service, "别处又写")
+        await service.set { $0.away = false }
+        await sync.glance(page)
+        #expect(page.record.reflection == "别处又写\n\n这里" && !page.record.waits)
+        #expect(await service.get { $0.fields["remark"] as? String } == "别处又写\n\n这里")
+    }
+
+    @Test func aLookLeavesAChangedTextForTheNextOpening() async throws {
+        let service = PersonalService(), page = try await phone(service).page(.sample("a"))
+        await open(page)
+        await service.set { ($0.rev, $0.body) = (2, "新的正文") }
+        await elsewhere(service, "别处")
+        await page.connection?.sync.glance(page)
+        #expect(page.document?.rev == 1 && page.record.reflection.isEmpty)
+        await open(page)
+        #expect(page.document?.rev == 2 && page.record.reflection == "别处")
+    }
+
+    @Test func aLateAnswerAfterTheEndChangesNothing() async throws {
+        let service = PersonalService(), page = try await phone(service).page(.sample("a")), connection = try #require(page.connection), session = try #require(connection.session)
+        await open(page)
+        await elsewhere(service, "别处")
+        await service.set { $0.slow = true }
+        let asked = await service.asked, look = Task { await connection.sync.glance(page) }
+        while await service.asked == asked { try await Task.sleep(for: .milliseconds(2)) }
+        await service.set { $0.expired = true }
+        await session.check(ReadingProblem.refused(status: 403, reason: "access_denied"), from: connection)
+        #expect(connection.ended && session.connection == nil)
+        await service.set { $0.slow = false }
+        await look.value
+        #expect(page.record.reflection.isEmpty && connection.store.record(page.item.key).reflection.isEmpty)
+    }
+
+    @Test func aLookFindsThatTheAccessIsGone() async throws {
+        let service = PersonalService(), page = try await phone(service).page(.sample("a")), connection = try #require(page.connection)
+        await open(page)
+        await service.set { $0.expired = true }
+        await connection.sync.glance(page)
+        #expect(connection.ended && connection.session?.connection == nil)
     }
 
     @Test func aRefusedSaveKeepsWhatWasWritten() async throws {
