@@ -96,7 +96,7 @@ struct MineView: View {
                     FormWords("笔记与进度")
                 } footer: {
                     FormWords(connection.isLocal ? session.librarySync?.isOn == true && session.connection?.sync.isOn == true
-                        ? "已同步的资料，划线、笔记、星标、已读和读到的位置也会同步，只有你自己能看到。" : "划线、笔记、星标、已读和读到的位置只存在这台设备上。" : connection.sync.isOn
+                        ? "已同步的资料，划线、笔记、读后感、星标、稍后再读、已读和读到的位置也会同步，只有你自己能看到。" : "划线、笔记、星标、已读和读到的位置只存在这台设备上。" : connection.sync.isOn
                         ? "划线、笔记、读后感、星标、已读和读到的位置会存到 \(connection.service.title)，只有你自己能看到。没有网络时先存在这台设备上，连上后再同步。"
                         : "新的划线、笔记、星标、已读和读到的位置只存在这台设备上，以前同步过的仍在服务上。断开连接后仍会保留，重新连接同一个账号就能看到。")
                 }

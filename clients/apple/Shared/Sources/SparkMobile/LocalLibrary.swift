@@ -493,7 +493,7 @@ public actor LocalLibrary {
         let updated: Int?
         let link: String?
         let files: [File]
-        let origin: String
+        let origin: String?
     }
 
     struct Whole: Sendable {
@@ -530,9 +530,9 @@ public actor LocalLibrary {
         return entries[id]
     }
 
-    func linked(_ link: String, except known: Set<String>) throws -> String? {
+    func linked(_ link: String, except known: Set<String>, of origin: String) throws -> String? {
         try load()
-        return entries.values.filter { $0.link == link && !$0.archived && !known.contains($0.id) }.map(\.id).min()
+        return entries.values.filter { $0.link == link && !$0.archived && !known.contains($0.id) && ($0.origin == nil || $0.origin == origin) }.map(\.id).min()
     }
 
     /// The title of an article that the person deleted for good.
@@ -585,7 +585,7 @@ public actor LocalLibrary {
             if !new.source.isEmpty { $0.source = new.source }
             if $0.link == nil { $0.link = new.link }
             // From now on it is a text of that account.
-            if !new.origin.isEmpty { $0.origin = new.origin }
+            $0.origin = new.origin
         }
         for file in old.files where !files.contains(where: { $0.digest == file.digest }) { try? FileManager.default.removeItem(at: place.appending(path: file.digest)) }
         return entry.rev
@@ -594,8 +594,8 @@ public actor LocalLibrary {
     /// Keeps the text of this phone beside the one that takes its place. The name comes from the text, so the same one is kept once.
     private func copy(_ id: String, titled title: String) throws {
         guard let old = entries[id], let whole = try whole(id) else { return }
-        var name = "copy-" + SparkTransport.fingerprint(Data((id + "\n" + whole.digest).utf8)).prefix(40)
-        if let kept = entries[name], !kept.archived, try text(kept) == whole.body { return }
+        var name = "copy-" + SparkTransport.fingerprint(Data([id, whole.digest, whole.fileDigest].joined(separator: "\n").utf8)).prefix(40)
+        if let kept = entries[name], !kept.archived, kept.files == old.files, try text(kept) == whole.body { return }
         if FileManager.default.fileExists(atPath: folder(name).path) { name = UUID().uuidString.lowercased() }
         // Without the link, or it would count as the same page.
         try create(Entry(id: name, title: title, rev: 1, created: Self.now, updated: Self.now, category: old.category, source: old.source, summary: old.summary,

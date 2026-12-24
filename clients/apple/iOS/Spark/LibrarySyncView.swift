@@ -10,7 +10,7 @@ struct LibrarySyncQuestion: View {
         if let sync = session.librarySync, sync.asks, let service = session.connection?.service.title {
             VStack(alignment: .leading, spacing: 4) {
                 Text("让这台设备和 \(service) 保持一致？").fontWeight(.semibold)
-                Text("你收录和整理过的资料会存到 \(service)，只有你自己能看到。\(service) 上你自己的文章也会存到这台设备，先取最近的 \(LibrarySync.limit) 篇，含图片和附件，建议连着无线网络开始。以后联网时自动同步，断开服务后这些资料仍留在本机资料库。")
+                Text("你收录、改过、整理过的，以及加了星标、稍后再读或笔记的资料，会存到 \(service)，只有你自己能看到。\(service) 上你自己的文章也会存到这台设备，先取最近的 \(LibrarySync.limit) 篇，含图片和附件，建议连着无线网络开始。以后联网时自动同步，断开服务后这些资料仍留在本机资料库。")
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 24) {
                     Button("开始同步") { sync.turn(true) }.fontWeight(.medium)
@@ -48,8 +48,8 @@ struct LibrarySyncSection: View {
                         Text(verbatim: held.title).lineLimit(2)
                         switch held.reason {
                         case .shared:
-                            Text("这篇在 \(service) 上共享给了别人。同步你在这里的改动会结束共享。").font(.footnote).foregroundStyle(Color.tone(.muted))
-                            Button("结束共享并同步") { sharing = held }.font(.footnote)
+                            Text("这篇在 \(service) 上共享给了别人。同步你在这里的改动会停止共享。").font(.footnote).foregroundStyle(Color.tone(.muted))
+                            Button("停止共享并同步") { sharing = held }.font(.footnote)
                         case .refused(let reason): Text(simplified: reason).font(.footnote).foregroundStyle(Color.tone(.muted))
                         case .notes: Text("两边都改过同一条笔记，合起来超过了长度上限。请先删短其中一条。").font(.footnote).foregroundStyle(Color.tone(.muted))
                         }
@@ -57,13 +57,13 @@ struct LibrarySyncSection: View {
                 }
             }
         } footer: {
-            FormWords("你收录的、加了星标或笔记的、改过的和整理过的资料会同步。订阅带来而没有动过的只留在这台设备上。报告和别人共享给你的不会存到这里。两边都改过同一篇时，两份都保留。模型密钥不会同步。")
+            FormWords("你收录的、改过的、整理过的，以及加了星标、稍后再读或笔记的资料会同步。订阅带来而没有动过的只留在这台设备上。报告和别人共享给你的不会存到这里。两边都改过同一篇时，两份都保留。模型密钥不会同步。")
         }
         .listRowBackground(Color.tone(.soft))
-        .confirmationDialog("结束「\(sharing?.title ?? "")」的共享？", isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } }), titleVisibility: .visible, presenting: sharing) { held in
-            Button("结束共享并同步", role: .destructive) { Task { await sync.allow(held.id) } }
+        .confirmationDialog("停止共享「\(sharing?.title ?? "")」？", isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } }), titleVisibility: .visible, presenting: sharing) { held in
+            Button("停止共享并同步", role: .destructive) { Task { await sync.allow(held) } }
         } message: { _ in
-            Text("其他人将看不到这篇。需要时可以在电脑上重新共享。")
+            Text("其他人将看不到这篇。需要时可以在 Mac 或网页版重新共享。")
         }
     }
 }
