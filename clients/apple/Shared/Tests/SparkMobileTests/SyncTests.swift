@@ -222,6 +222,7 @@ private actor PersonalService {
         #expect(await until { !connection.sync.isWorking && connection.sync.waiting == 1 })
         try await Task.sleep(for: .milliseconds(50))
         connection.store.flush()
+        connection.sync.stop()
         await service.set { $0.away = false }
         // The app was closed meanwhile, and the article is not opened again.
         let again = try await phone(service)
@@ -477,6 +478,7 @@ private actor PersonalService {
         #expect(await until { !connection.sync.isWorking && connection.sync.waiting == 2 })
         try await Task.sleep(for: .milliseconds(50))
         connection.store.flush()
+        connection.sync.stop()
         await service.set { $0.away = false; $0.gone = ["a"] }
         let again = try await phone(service)
         #expect(await until { again.sync.waiting == 1 })
@@ -501,7 +503,7 @@ private actor PersonalService {
 
     @Test func erasingThisPhoneNeverDeletesOnTheService() async throws {
         let service = PersonalService(), connection = try await phone(service), page = connection.page(.sample("a"))
-        await page.open()
+        await open(page)
         await service.set { $0.holding = true }
         _ = page.highlight(0..<3, at: [1])
         #expect(await until { await service.get { $0.marks.count } == 1 })
@@ -510,20 +512,20 @@ private actor PersonalService {
         await service.set { $0.holding = false }
         #expect(await until { !connection.sync.isWorking })
         #expect(!page.record.waits)
-        await page.open()
+        await open(page)
         #expect(await until { page.record.highlights.count == 1 && !page.record.waits })
         #expect(await service.get { $0.marks.count } == 1)
     }
 
     @Test func aServiceThatWasSetBackGetsEverythingAgain() async throws {
         let service = PersonalService(), page = try await phone(service).page(.sample("a"))
-        await page.open()
+        await open(page)
         page.setReflection("读后感")
         page.set(.starred, true)
         _ = page.highlight(0..<3, at: [1])
         #expect(await until { !page.record.waits })
         await service.set { $0.version = 0; $0.fields = [:]; $0.marks = [:] }
-        await page.open()
+        await open(page)
         #expect(await until { !page.record.waits })
         #expect(page.record.reflection == "读后感" && page.state.starred == true)
         #expect(await service.get { $0.fields["remark"] as? String } == "读后感")
@@ -532,12 +534,12 @@ private actor PersonalService {
 
     @Test func wordsForAHighlightThatWasDeletedElsewhereAreKept() async throws {
         let service = PersonalService(), page = try await phone(service).page(.sample("a"))
-        await page.open()
+        await open(page)
         let id = try #require(page.highlight(0..<3, at: [1]))
         #expect(await until { !page.record.waits })
         page.beginNote(id)
         await service.set { $0.marks = [:]; $0.version += 1 }
-        await page.open()
+        await open(page)
         #expect(page.record.highlights.isEmpty)
         page.setNote(id, "刚写的")
         #expect(await until { !page.record.waits })
@@ -546,7 +548,7 @@ private actor PersonalService {
 
     @Test func aPlaceReadWithoutANetworkFollows() async throws {
         let service = PersonalService(), connection = try await phone(service), page = connection.page(.sample("a"))
-        await page.open()
+        await open(page)
         await service.set { $0.away = true }
         page.place = 2
         await page.leave()
@@ -569,7 +571,7 @@ private actor PersonalService {
 
     @Test func numbersOfAFormerTextDoNotCount() async throws {
         let service = PersonalService(), connection = try await phone(service), page = connection.page(.sample("a"))
-        await page.open()
+        await open(page)
         for place in [1, 2, 1] {
             page.place = place
             await page.leave()
@@ -577,7 +579,7 @@ private actor PersonalService {
         #expect(await service.readingVersion == 3)
         // The text was edited, which starts the count again, and another device read on.
         await service.set { $0.rev = 2; $0.readingVersion = 1; $0.paragraph = 2 }
-        await page.open()
+        await open(page)
         #expect(page.place == 2)
     }
 
