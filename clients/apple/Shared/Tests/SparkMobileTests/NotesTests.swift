@@ -54,6 +54,34 @@ import Testing
         #expect(await service.operations.allSatisfy { ["redeem", "pair_status", "capabilities", "reader", "pair_leave"].contains($0) })
     }
 
+    @Test func wordsOfSeveralParagraphsReadAsOne() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "第一段\n\n第二段\n\n> 译文\n\n第三段\n\n## 题\n\n第四段") }
+        let page = try await connection(service).page(.sample("a"))
+        await page.open()
+        let blocks = page.current.map(\.id), parts = [RunMap.Part(path: [blocks[0]], range: 1..<3), .init(path: [blocks[1]], range: 0..<3), .init(path: [blocks[3]], range: 0..<2)]
+        let ids = page.highlight(parts)
+        // Each paragraph has its own, so other devices need to know nothing new. A translation between them does not part them.
+        #expect(ids.count == 3 && page.record.highlights.map(\.paragraph) == [0, 1, 3] && page.highlight(parts) == ids)
+        #expect(page.marked.map(\.ids) == [ids] && page.marked[0].quote == "一段\n第二段\n第三" && page.marked[0].last.id == ids[2])
+        page.setNote(ids[2], "想法")
+        #expect(page.marked.count == 1 && page.marked[0].note == "想法" && page.notesText.contains("> 一段\n> 第二段\n> 第三\n\n想法"))
+
+        // One that ends before the end of its paragraph, or stands behind a heading, is another one.
+        let other = try #require(page.highlight(0..<3, at: [blocks[5]]))
+        #expect(page.marked.map(\.ids) == [ids, [other]])
+        // A note ends what was marked in one go.
+        page.setNote(ids[0], "先前的")
+        #expect(page.marked.map(\.ids) == [[ids[0]], [ids[1], ids[2]], [other]])
+        page.setNote(ids[0], "")
+
+        let old = page.removeHighlights(ids)
+        #expect(old.count == 3 && page.record.highlights.map(\.id) == [other])
+        for highlight in old { page.putBack(highlight) }
+        #expect(page.marked.map(\.ids) == [ids, [other]] && page.marked[0].note == "想法")
+        #expect(page.highlight([]).isEmpty && page.highlight([RunMap.Part(path: [99], range: 0..<1)]).isEmpty)
+    }
+
     /// SwiftUI can show the same page twice in a row and cancel the task of the first.
     @Test func aScreenThatGoesAwayLeavesNoEndlessWait() async throws {
         let service = FakeService()

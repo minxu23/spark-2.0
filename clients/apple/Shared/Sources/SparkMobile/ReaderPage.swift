@@ -491,31 +491,86 @@ import SparkCore
             if !note.isEmpty { parts.append(note) }
         }
         if !record.reflection.isEmpty { parts.append(record.reflection) }
-        for highlight in highlightsInOrder { add(spots[highlight.id]?.quote ?? highlight.quote, highlight.note) }
+        for marked in marked { add(marked.quote, marked.note) }
         for mark in document?.marks ?? [] { add(quote(of: mark), mark.note) }
         guard !parts.isEmpty else { return "" }
         return (["# " + (document?.title ?? item.title)] + parts + (original.map { ["原网页：\($0.absoluteString)"] } ?? [])).joined(separator: "\n\n") + "\n"
     }
 
-    /// Marks a range of the characters on the screen. The same range again gives the highlight that is there.
-    @discardableResult public func highlight(_ range: Range<Int>, at path: [Int]) -> UUID? {
-        if let same = highlights(at: path).first(where: { $0.range == range }) { return same.highlight.id }
-        guard let store, let document, let connection, let passage = Passage.all(in: current).first(where: { $0.path == path }) else { return nil }
-        let scalars = Array(ArticleText.plain(passage.source).unicodeScalars)
-        guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= scalars.count else { return nil }
-        var words = String.UnicodeScalarView()
-        words.append(contentsOf: scalars[range])
-        let quote = String(words), now = Date()
-        guard SparkText.hasVisibleText(quote) else { return nil }
-        let own = keepsWords(document, connection)
-        let new = Highlight(id: UUID(), section: section, paragraph: passage.paragraph, leaf: passage.leaf, start: range.lowerBound,
-                            seal: PassageSeal(scalars[range]), quote: own ? quote : nil, note: "", created: now, updated: now)
-        spots[new.id] = Spot(path: path, range: range, quote: quote)
-        guard store.change(item.key, { $0.highlights.append(new) }) else {
-            spots[new.id] = nil
-            return nil
+    /// What the person marked in one go. Each paragraph has its own highlight, and those that follow each other read as one.
+    public struct Marked: Identifiable {
+        public let parts: [Highlight]
+        /// The words as they stand now, or as they were kept.
+        public let quote: String?
+
+        public var id: UUID { parts[0].id }
+        /// The last one carries the note, as in Spark 1.0.
+        public var last: Highlight { parts[parts.count - 1] }
+        public var note: String { last.note }
+        public var ids: [UUID] { parts.map(\.id) }
+    }
+
+    /// The highlights in the order of the text, joined where one goes on in the next paragraph.
+    public var marked: [Marked] {
+        var groups = [[Highlight]](), passages = [ReadingSection: [Passage]](), places = [ReadingSection: [[Int]: Int]]()
+        func goesOn(_ one: Highlight, _ next: Highlight) -> Bool {
+            // A note ends what was marked in one go. What waits for an answer of the person stays alone.
+            guard one.section == next.section, one.note.isEmpty, ![one, next].contains(where: { moved.contains($0.id) || $0.doubled == true }),
+                  let from = spots[one.id]?.all.last, let to = spots[next.id], to.range.lowerBound == 0 else { return false }
+            let blocks = blocks[one.section] ?? []
+            if passages[one.section] == nil {
+                let all = Passage.all(in: blocks)
+                (passages[one.section], places[one.section]) = (all, Dictionary(all.enumerated().map { ($1.path, $0) }) { first, _ in first })
+            }
+            guard let all = passages[one.section], let start = places[one.section]?[from.path], let end = places[one.section]?[to.path], start < end,
+                  let low = blocks.firstIndex(where: { $0.id == from.path[0] }), let high = blocks.firstIndex(where: { $0.id == to.path[0] }),
+                  from.range.upperBound == ArticleText.plain(all[start].source).unicodeScalars.count else { return false }
+            if low == high { return end == start + 1 }
+            // A translation may stand between two paragraphs, and nothing else.
+            return blocks[(low + 1)..<high].allSatisfy { if case .quote = $0.kind { true } else { false } }
+                && all[(start + 1)..<end].allSatisfy { $0.path[0] != from.path[0] && $0.path[0] != to.path[0] }
         }
-        return new.id
+        for highlight in highlightsInOrder {
+            if let last = groups.last?.last, goesOn(last, highlight) { groups[groups.count - 1].append(highlight) } else { groups.append([highlight]) }
+        }
+        return groups.map { parts in
+            let words = parts.compactMap { spots[$0.id]?.words ?? $0.quote }
+            return Marked(parts: parts, quote: words.isEmpty ? nil : words.joined(separator: "\n"))
+        }
+    }
+
+    public func marked(with id: UUID) -> Marked? { marked.first { $0.ids.contains(id) } }
+
+    /// Marks a range of the characters on the screen. The same range again gives the highlight that is there.
+    @discardableResult public func highlight(_ range: Range<Int>, at path: [Int]) -> UUID? { highlight([RunMap.Part(path: path, range: range)]).last }
+
+    /// Marks words in several texts at once, one highlight for each of them, so other devices need to know nothing new.
+    /// Returns them in the order of the text. Empty when nothing was kept.
+    @discardableResult public func highlight(_ parts: [RunMap.Part]) -> [UUID] {
+        guard let store, let document, let connection else { return [] }
+        let own = keepsWords(document, connection), now = Date(), passages = Dictionary(Passage.all(in: current).map { ($0.path, $0) }) { first, _ in first }
+        var ids = [UUID](), new = [Highlight]()
+        for part in parts {
+            if let same = highlights(at: part.path).first(where: { $0.range == part.range }) { ids.append(same.highlight.id); continue }
+            guard let passage = passages[part.path] else { continue }
+            let scalars = Array(ArticleText.plain(passage.source).unicodeScalars), range = part.range
+            guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= scalars.count else { continue }
+            var words = String.UnicodeScalarView()
+            words.append(contentsOf: scalars[range])
+            let quote = String(words)
+            guard SparkText.hasVisibleText(quote) else { continue }
+            let made = Highlight(id: UUID(), section: section, paragraph: passage.paragraph, leaf: passage.leaf, start: range.lowerBound,
+                                 seal: PassageSeal(scalars[range]), quote: own ? quote : nil, note: "", created: now, updated: now)
+            spots[made.id] = Spot(path: part.path, range: range, quote: quote)
+            new.append(made)
+            ids.append(made.id)
+        }
+        guard !new.isEmpty else { return ids }
+        guard store.change(item.key, { $0.highlights += new }) else {
+            for made in new { spots[made.id] = nil }
+            return []
+        }
+        return ids
     }
 
     /// The words of other people never reach the disk. A report of this person may quote them.
@@ -556,6 +611,9 @@ import SparkCore
         spots[id] = nil
         return old
     }
+
+    /// Takes away all that was marked in one go.
+    @discardableResult public func removeHighlights(_ ids: [UUID]) -> [Highlight] { ids.compactMap(removeHighlight) }
 
     /// The removal may have reached the service or be on its way, so this counts as a new one.
     public func putBack(_ highlight: Highlight) {
