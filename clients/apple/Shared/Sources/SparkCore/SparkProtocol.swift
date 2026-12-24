@@ -86,6 +86,13 @@ public struct Capabilities: Codable, Sendable, Equatable {
     public var parsedService: ServiceMode? { ServiceMode(rawValue: service) }
     public var parsedRole: ServiceRole? { ServiceRole(rawValue: role) }
     public var isActive: Bool { deletionState == nil || deletionState == "active" }
+
+    /// The same person in the same space with the same abilities. How much is left of a quota does not count.
+    public func allowsTheSame(as other: Capabilities) -> Bool {
+        (workspace, service, member, role, paired, episode) == (other.workspace, other.service, other.member, other.role, other.paired, other.episode)
+            && (reading, taskExecution, deletionState, readingEarlier) == (other.reading, other.taskExecution, other.deletionState, other.readingEarlier)
+            && (continuity, library, reports) == (other.continuity, other.library, other.reports)
+    }
 }
 
 public struct PairingReceipt: Codable, Sendable, Equatable {

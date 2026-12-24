@@ -190,6 +190,19 @@ struct ShelfListing: View {
             } header: {
                 if list.onlyToday, connection.hasFilters { SectionTitle("最新更新") } else { header }
             }
+            if list.problem != nil, !connection.offline.entries.isEmpty {
+                Section {
+                    ForEach(connection.offline.entries, id: \.key) { entry in
+                        let chosen = marks && selection == entry.key
+                        Text(verbatim: entry.title).font(.rowTitle).fontWeight(chosen ? .bold : nil).foregroundStyle(Color.tone(.ink))
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .accessibilityAddTraits(.isButton)
+                            .itemRow(entry.key, selected: chosen)
+                    }
+                } header: {
+                    SectionTitle("离线可读")
+                }
+            }
             if !local.isEmpty {
                 Section {
                     ForEach(local, id: \.key) { item in

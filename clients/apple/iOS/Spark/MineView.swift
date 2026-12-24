@@ -87,11 +87,23 @@ struct MineView: View {
                     }
                     .listRowBackground(Color.tone(.soft))
                 }
+                if connection.offline.isPossible, connection.canWrite {
+                    Section {
+                        if let problem = connection.offline.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
+                        Toggle("离线保存我自己的文章", isOn: Binding(get: { connection.offline.isOn }, set: connection.offline.turn)).tint(Color.tone(.control))
+                        if connection.offline.isOn {
+                            LabeledContent("已保存", value: "\(connection.offline.entries.count) 篇，" + Int64(connection.offline.bytes).formatted(.byteCount(style: .file)))
+                        }
+                    } footer: {
+                        FormWords("打开后，你在这里读过的自己的文章会加密存在这台设备上，没有网络时也能读，不含图片和附件。别人共享给你的不会保存。关闭、断开连接或授权被解除时会全部删掉。要在重新启动后离线阅读，还要打开下面的「保持连接」。")
+                    }
+                    .listRowBackground(Color.tone(.soft))
+                }
                 Section {
                     Toggle("在这台设备上保持连接", isOn: Binding(get: { session.remembers }, set: session.setRemember))
                         .tint(Color.tone(.control))
                 } footer: {
-                    FormWords("打开后，凭据存入这台设备的钥匙串，不会同步到 iCloud。文章不会保存在手机上，只有你自己文章里划线的那几句，和没保存完的修改会存下来。")
+                    FormWords("打开后，凭据存入这台设备的钥匙串，不会同步到 iCloud。除了你打开离线保存的文章，手机上只存你自己文章里划线的那几句，和没保存完的修改。")
                 }
                 .listRowBackground(Color.tone(.soft))
                 Section {

@@ -32,6 +32,10 @@ import SparkCore
     public let drafts: DraftStore
     /// The person's own articles in the trash, without their texts.
     public let trash: Remote<[DocumentContent]>
+    /// The person's own articles for a time without a network.
+    public let offline: OfflineShelf
+    /// Opened without a network. The service has yet to confirm that this device may still read.
+    public internal(set) var unconfirmed = false
     /// Brings the reading state of this phone and of the service together.
     public let sync: ReadingSync
     let identity: ReadingStore.Identity
@@ -65,6 +69,7 @@ import SparkCore
         // The same person who paired again goes on with what may not have reached the file yet.
         store = earlier.flatMap { $0.identity == identity ? $0 : nil } ?? ReadingStore(folder: notes, identity: identity)
         drafts = DraftStore(folder: notes, identity: identity)
+        offline = OfflineShelf(folder: notes, identity: identity, service: service, info: info, expires: expires, token: token)
         writer = WritingClient(route: client.route, token: token, send: send)
         sync = ReadingSync(store: store)
         self.client = client
@@ -146,6 +151,8 @@ import SparkCore
 
     /// Reads today's page again: the brief, where reading stopped, and the list.
     public func refreshToday() async {
+        if unconfirmed { await session?.recheck() }
+        guard !ended else { return }
         async let list: Void = today.reload()
         async let brief: Void = hasBrief ? self.brief.load() : ()
         async let reading: Void = hasRecent ? self.reading.load() : ()
@@ -208,7 +215,10 @@ import SparkCore
         do {
             document = try await client.reader(kind: key.kind, id: key.id)
         } catch {
-            if !ended, (error as? ReadingProblem)?.hidesContent == true { store.dropQuotes(key) }
+            if !ended, (error as? ReadingProblem)?.hidesContent == true {
+                store.dropQuotes(key)
+                offline.remove(key)
+            }
             return nil
         }
         guard !ended else { return nil }
@@ -366,6 +376,7 @@ import SparkCore
         if let page = pages[key] { return page }
         let briefed = (brief.value?.items ?? []) + [brief.value?.edition].compactMap { $0 }
         if let item = known[key] ?? briefed.first(where: { $0.key == key }) { return page(item) }
+        if let entry = offline.entries.first(where: { $0.key == key }) { return page(kind: key.kind, id: key.id, title: entry.title, updated: Int(entry.saved.timeIntervalSince1970)) }
         if let entry = opened.first(where: { $0.key == key }) { return page(kind: key.kind, id: key.id, title: entry.title, updated: Int(entry.at.timeIntervalSince1970)) }
         return reading.value?.first { $0.target == .resource(kind: key.kind, id: key.id) }.map {
             page(kind: key.kind, id: key.id, title: $0.title, updated: $0.confirmedAt)
@@ -390,7 +401,7 @@ import SparkCore
     func clear(keepsQuotes: Bool = false) {
         sync.stop()
         (pages, known, lists, reviews, local, resumed, opened) = ([:], [:], [:], [:], [:], nil, [])
-        if !keepsQuotes { store.dropQuotes(); drafts.erase() }
+        if !keepsQuotes { store.dropQuotes(); drafts.erase(); offline.erase() }
         store.flush()
     }
 
@@ -582,12 +593,13 @@ public extension ShelfItem {
         }
         // This phone reads one space at a time, so it gives the earlier one back.
         let earlier = old?.client ?? replaced.map { ReadingClient(route: $0.route, token: $0.token, send: send) }
-        if let earlier { Task { try? await earlier.leave() } }
+        if let earlier, old?.token != token { Task { try? await earlier.leave() } }
         old?.ended = true
         old?.sync.stop()
         if let old, old.store !== new.store { old.clear() }
         ReadingStore.dropQuotes(in: notes, except: new.store.identity)
         DraftStore.erase(in: notes, except: new.store.identity)
+        OfflineShelf.erase(in: notes, except: new.store.identity)
         connection = new
         waiting = nil
         replaced = nil
@@ -684,14 +696,27 @@ public extension ShelfItem {
                     store.clear()
                     ReadingStore.dropQuotes(in: notes)
                     DraftStore.erase(in: notes)
+                    OfflineShelf.erase(in: notes)
                     remembers = false
                     notice = "这台设备的授权已结束，可能已过期或被解除。请重新配对。"
+                } else if [.unreachable, .lost].contains(error as? ReadingProblem), let start = OfflineShelf.start(in: notes, token: saved.token) {
+                    readOffline(client, saved, start)
                 } else {
                     restoreProblem = Self.message(error)
                 }
             }
             work = nil
         }
+    }
+
+    /// Opens what this phone kept. The first answer of the service decides whether it may stay.
+    private func readOffline(_ client: ReadingClient, _ saved: SavedDevice, _ start: OfflineShelf.Start) {
+        guard start.service == saved.service else { return restoreProblem = Self.message(ReadingProblem.unreachable) }
+        let new = Connection(client: client, token: saved.token, info: start.info, service: start.service, expires: start.expires, notes: notes, send: send)
+        new.session = self
+        new.unconfirmed = true
+        connection = new
+        new.sync.start()
     }
 
     public func setRemember(_ on: Bool) {
@@ -726,7 +751,7 @@ public extension ShelfItem {
         }
         connection?.ended = true
         connection?.clear(keepsQuotes: expired)
-        if !expired { ReadingStore.dropQuotes(in: notes); DraftStore.erase(in: notes) }
+        if !expired { ReadingStore.dropQuotes(in: notes); DraftStore.erase(in: notes); OfflineShelf.erase(in: notes) }
         connection = nil
         restoring = false
         restoreProblem = nil
@@ -753,7 +778,18 @@ public extension ShelfItem {
     public func recheck() async {
         guard let connection else { return }
         do {
-            _ = try await connection.client.status()
+            let status = try await connection.client.status()
+            guard connection.unconfirmed, status.state == .allowed else { return }
+            let info = try await connection.client.capabilities()
+            guard connection === self.connection, connection.unconfirmed else { return }
+            if info.allowsTheSame(as: connection.info), status.expires == connection.expires {
+                connection.unconfirmed = false
+                await connection.sync.resume()
+                await followHandoff()
+            } else {
+                // The role or the abilities changed, so the screens start anew.
+                try await finish(connection.client, token: connection.token, service: connection.service, status: status, remember: true)
+            }
         } catch {
             await check(error, from: connection)
         }

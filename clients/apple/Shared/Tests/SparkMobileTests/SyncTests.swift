@@ -382,4 +382,73 @@ private actor PersonalService {
         #expect(await until { held[1].handoffProblem?.contains("别的") == true })
         #expect(held[1].destination == nil)
     }
+
+    /// The app starts again with the credential it kept.
+    private func restart(_ service: PersonalService, _ store: any DeviceStore) async -> MobileSession {
+        let session = MobileSession(store: store, notes: folder.appending(path: "one"), send: service.send, pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
+        held.append(session)
+        session.restore()
+        _ = await until { session.connection != nil || session.restoreProblem != nil || session.notice != nil }
+        return session
+    }
+
+    @Test func ownArticlesOpenWithoutANetwork() async throws {
+        let service = PersonalService(), store = MemoryStore()
+        let connection = try await phone(service, store: store, remember: true)
+        connection.offline.turn(true)
+        await connection.page(.sample("a")).open()
+        #expect(connection.offline.entries.map(\.id) == ["a"])
+        connection.store.flush()
+
+        await service.set { $0.away = true }
+        let session = await restart(service, store), later = try #require(session.connection)
+        #expect(later.unconfirmed)
+        let page = try #require(later.page(.init(kind: .doc, id: "a")))
+        await page.open()
+        #expect(page.document?.body.hasPrefix("第一段") == true && page.offlineSince != nil && page.problem == nil)
+        _ = page.highlight(0..<3, at: [1])
+        #expect(page.record.highlights.count == 1)
+
+        // Back on the network the page stays, and the note follows.
+        await service.set { $0.away = false }
+        await session.recheck()
+        #expect(session.connection === later && !later.unconfirmed)
+        await page.open()
+        #expect(page.offlineSince == nil)
+        #expect(await until { await service.marks.count == 1 })
+    }
+
+    @Test func offlineArticlesLeaveWithTheAccess() async throws {
+        let service = PersonalService(), store = MemoryStore()
+        let connection = try await phone(service, store: store, remember: true)
+        connection.offline.turn(true)
+        await connection.page(.sample("a")).open()
+        let kept = folder.appending(path: "one").appending(path: "Offline")
+        func files() -> Int { (try? FileManager.default.subpathsOfDirectory(atPath: kept.path).filter { $0.hasSuffix(".json") }.count) ?? 0 }
+        #expect(files() == 2)
+        // Expired: locked, but not gone.
+        await service.set { $0.expired = true }
+        let locked = await restart(service, store)
+        #expect(locked.connection == nil && files() == 2)
+        await service.set { $0.expired = false }
+        await service.set { $0.away = true }
+        let session = await restart(service, store)
+        #expect(session.connection?.unconfirmed == true)
+        // Taken away while there was no network.
+        await service.set { $0.away = false }
+        await service.base.set { $0.closed = "access_denied" }
+        await session.recheck()
+        #expect(session.connection == nil && files() == 0)
+    }
+
+    @Test func whatOthersShareIsNeverKept() async throws {
+        let service = PersonalService(), connection = try await phone(service)
+        connection.offline.turn(true)
+        let theirs = ReaderDocument(kind: .doc, id: "b", title: "他人", rev: 1, updated: 1, body: "他人的正文", summary: "", section: .body, paragraph: 0,
+                                    marks: [], version: 0, owner: "someone", shared: true, video: nil)
+        connection.offline.keep(theirs)
+        #expect(connection.offline.entries.isEmpty)
+        connection.offline.turn(false)
+        #expect(!connection.offline.isOn)
+    }
 }
