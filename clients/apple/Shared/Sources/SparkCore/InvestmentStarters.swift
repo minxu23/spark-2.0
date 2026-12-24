@@ -16,9 +16,22 @@ public enum InvestmentStarters {
         }
     }
 
-    private struct Table: Decodable { let metrics: [Metric] }
+    /// What to write down so that a number means the same to everyone.
+    public struct Definition: Decodable, Equatable, Sendable {
+        public let words: [String]
+        public let hint: String
+    }
 
-    public static let metrics: [Metric] = (try? decode(Data(source.utf8))) ?? []
+    struct Table: Decodable, Equatable { let metrics: [Metric], definitions: [Definition] }
+    static let table = try? JSONDecoder().decode(Table.self, from: Data(source.utf8))
+
+    /// Hints for a metric that goes by a name people define in different ways.
+    public static func hints(for name: String) -> [String] {
+        (table?.definitions ?? []).filter { $0.words.contains { name.localizedCaseInsensitiveContains($0) } }.map(\.hint)
+    }
+
+
+    public static let metrics: [Metric] = table?.metrics ?? []
     public static func decode(_ data: Data) throws -> [Metric] { try JSONDecoder().decode(Table.self, from: data).metrics }
 
     static let currencies = ["CNY": "元", "HKD": "港元", "USD": "美元"]
@@ -89,6 +102,20 @@ public enum InvestmentStarters {
         {"name": "研发费用率", "unit": "%", "money": false, "span": "single"},
         {"name": "存货周转天数", "unit": "天", "money": false, "span": "single"},
         {"name": "资产负债率", "unit": "%", "money": false, "span": "instant"}
+      ],
+      "definitions": [
+        {"words": ["签约额", "订单额", "新签"], "hint": "签下的合同总额，不等于收入。收入要在交付之后分期确认，两者分成两个指标。"},
+        {"words": ["ARR", "MRR", "年度经常性", "月度经常性", "经常性收入"], "hint": "只算会自动续下去的订阅收入。一次性费用、实施费和还没生效的合同不算。"},
+        {"words": ["累计"], "hint": "累计数只会上升，看不出放慢。请另记每一期新增的数。"},
+        {"words": ["获客成本", "CAC"], "hint": "写明是否包含自然流量带来的客户。把免费来的客户算进去，付费渠道的成本会显得偏低。"},
+        {"words": ["活跃用户", "DAU", "MAU", "日活", "月活"], "hint": "写明做了什么才算活跃，按天、周还是月计算。只是打开过和真正用过差别很大。"},
+        {"words": ["流失率", "留存率", "续约率"], "hint": "写明按客户数还是按金额，按月还是按年。扩容带来的收入会掩盖流失。"},
+        {"words": ["GMV", "成交额", "交易额"], "hint": "平台上的成交总额，不是公司的收入。收入只是其中抽成的部分。"},
+        {"words": ["毛利"], "hint": "写明成本里包括什么。客服、云服务和支付手续费不计入，毛利率会偏高。"},
+        {"words": ["市场规模", "TAM", "市场空间"], "hint": "写明按客户数乘以价格算，还是引用机构的总数。只算真正可能购买的客户。"},
+        {"words": ["LTV", "客户终身价值", "生命周期价值"], "hint": "用毛利而不是收入计算，并写明假设客户会留多久。"},
+        {"words": ["增长率", "增速", "同比", "环比"], "hint": "写明和哪一期比。基数很小时，百分比会显得很高，请同时记录绝对数。"},
+        {"words": ["现金消耗", "烧钱", "可用月数"], "hint": "写明是否扣除了收入，有没有计入一次性的融资或付款。"}
       ]
     }
     """

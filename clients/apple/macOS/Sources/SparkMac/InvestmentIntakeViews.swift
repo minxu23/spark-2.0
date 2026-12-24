@@ -204,6 +204,8 @@ struct InvestmentIntakeSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text((intake.store.entry(id)?.project.info.name ?? "") + "：将新增 \(merge.added) 个数值" + (merge.same > 0 ? "，\(merge.same) 个已有相同数值" : "") + "。").fontWeight(.medium)
                 if !merge.metrics.isEmpty { Text("新建指标：" + merge.metrics.joined(separator: "、") + "。没有写明口径的按合并、单期记录。").font(.callout).foregroundStyle(Theme.muted) }
+                // The file doesn't say whose figures these are, so the person has to see where they go.
+                if let owned = intake.store.entry(id)?.project.owned(merge), !owned.isEmpty { Text("放进已有的指标：" + owned.joined(separator: "、") + "。请确认是同一个对象。").font(.callout).foregroundStyle(Theme.gold) }
                 InvestmentIntakeProblems(texts: merge.problems)
             }
         }
