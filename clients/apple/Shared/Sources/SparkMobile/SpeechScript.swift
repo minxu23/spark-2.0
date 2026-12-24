@@ -522,7 +522,7 @@ enum SpeechScript {
         return out + rest
     }
 
-    private static func mapParallel<T: Sendable, R: Sendable>(_ items: [T], _ fn: @escaping @Sendable (T) async throws -> R) async throws -> [R] {
+    static func mapParallel<T: Sendable, R: Sendable>(_ items: [T], _ fn: @escaping @Sendable (T) async throws -> R) async throws -> [R] {
         var out = [R?](repeating: nil, count: items.count), problem: (any Error)?
         await withTaskGroup(of: (Int, Swift.Result<R, any Error>).self) { group in
             var next = 0

@@ -45,22 +45,26 @@ enum FollowUp {
         start(text).map { String(text[..<$0]).trimmingCharacters(in: .whitespacesAndNewlines) } ?? text
     }
 
+    /// A block of code that the model left open would run over all that follows.
+    static func closed(_ text: String) -> String {
+        text.components(separatedBy: "\n").count { $0.drop { $0 == " " }.hasPrefix("```") } % 2 == 1 ? text + "\n```" : text
+    }
+
     /// An answer must neither end the section nor open a block of code that runs over the rest of the article.
     private static func answer(_ text: String) -> String {
         var fences = 0
-        var lines = text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n").map { line -> String in
+        let lines = text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n").map { line -> String in
             if line.drop(while: { $0 == " " }).hasPrefix("```") { fences += 1 }
             guard fences % 2 == 0 else { return line }
             return line.replacing(#/^ {0,3}#{1,3}(?=\s|$)/#, with: "####").replacing(/^\[\^/, with: "\\[^")
         }
-        if fences % 2 == 1 { lines.append("```") }
-        return lines.joined(separator: "\n")
+        return closed(lines.joined(separator: "\n"))
     }
 
     /// Answers that stand there already are not added again, such as after the app ended while it kept them.
     static func appending(_ text: String, _ turns: [Turn]) -> String {
-        let text = text.trimmingCharacters(in: .newlines), known = start(text).map { text[$0...] }
-        let blocks = turns.map { "### \(DiscussPrompt.flat($0.q))\n\n\(answer($0.a))" }.filter { known?.contains($0) != true }.joined(separator: "\n\n")
+        let text = text.trimmingCharacters(in: .newlines), known = start(text).map { text[$0...] + "\n\n### " }
+        let blocks = turns.map { "### \(DiscussPrompt.flat($0.q))\n\n\(answer($0.a))" }.filter { known?.contains("\n\n" + $0 + "\n\n### ") != true }.joined(separator: "\n\n")
         guard !blocks.isEmpty else { return text + "\n" }
         return text + (known == nil ? "\n\n## \(heading)\n\n" : "\n\n") + blocks + "\n"
     }

@@ -104,6 +104,12 @@ import Testing
         #expect(episodes.offers[id]?.canTranslate == false && episodes.offers[id]?.writer == nil)
     }
 
+    @Test func whatWouldNotBeKnownAgainIsNoTranslation() {
+        let pieces = ArticleTranslation.pieces("## Introducing GPT-5\n\nSome more words here")
+        #expect(!ArticleTranslation.fits("GPT-5", pieces[0]) && ArticleTranslation.fits("GPT-5 来了", pieces[0]) && ArticleTranslation.fits("Introducing GPT-5", pieces[0]))
+        #expect(ArticleTranslation.missing("日本語の文章がここにあります。\n\n> これは引用された文です。") == 2)
+    }
+
     @Test func aSecondTryAsksOnlyForWhatIsMissing() async throws {
         world.answers { prompt in Self.translated(prompt.components(separatedBy: "\n").filter { !$0.contains("nobody has to finish") }.joined(separator: "\n")) }
         let session = try session(), episodes = try #require(session.episodes)
@@ -239,6 +245,55 @@ import Testing
         #expect(try await body(session, id).contains("## 这几篇在讲什么"))
     }
 
+    @Test func claimsAreCheckedAgainstWhatCameLater() async throws {
+        world.answers { $0.contains("只输出 JSON 行") ? #"{"claim": "早晨会变长", "who": "作者", "source": 1, "horizon": "一年"}"# : "## 检验结果\n应验了。\n```\n没有结束的代码" }
+        let session = try session(), episodes = try #require(session.episodes)
+        try await add(session, "a", "旧的", "早晨会越来越长。", daysAgo: 300, writer: "x", tldr: "一句话", origin: "one")
+        try await add(session, "b", "新的", "早晨变长了。", writer: "x", tldr: "一句话")
+        episodes.start(Review(.claims))
+        await episodes.finished()
+        let job = try #require(episodes.jobs.first), text = try await body(session, job.id)
+        #expect(job.state == .done && world.asked.count == 2, "\(job.words)")
+        #expect(world.asked[1].contains("[C1] 早晨会变长（作者") && world.asked[1].contains("[E1] 《新的》"))
+        #expect(text.contains("应验了") && text.contains("代码\n```\n\n## 出处") && text.contains("《旧的》"))
+        #expect(try await session.library!.entry(job.id)?.origin == "one")
+    }
+
+    /// The others were sent already, so what they bring is kept, and another try asks for the one that failed.
+    @Test func aBatchThatFailsDoesNotCostTheOthers() async throws {
+        let counter = Counter()
+        let answers: @Sendable (String) throws -> String = { prompt in
+            if prompt.contains("你是检索助手") { return "含义|A|书店|书店|1\n近期|A\nA|3|书店" }
+            if prompt.contains("片段：") { return (1...15).map { "\($0) | 5 | 讲这个" }.joined(separator: "\n") }
+            return Self.report
+        }
+        world.answers { prompt in
+            if prompt.contains("片段："), counter.next() == 1 { throw ModelClient.Failure("服务出错") }
+            return try answers(prompt)
+        }
+        let session = try session(), episodes = try #require(session.episodes)
+        for place in 0..<40 { try await add(session, "s\(place)", "书店 \(place)", "说的是第 \(place) 家书店。") }
+        episodes.start(Review(.topic, topic: "书店"))
+        await episodes.finished()
+        let id = try #require(episodes.jobs.first?.id)
+        #expect(episodes.job(id)?.state == .failed)
+        world.answers(answers)
+        episodes.retry(id)
+        await episodes.finished()
+        #expect(episodes.job(id)?.state == .done, "\(episodes.job(id)?.words ?? "")")
+        // One about the meaning, three batches, one of them again, and the report.
+        #expect(world.asked.count == 6 && Set(world.asked).count == 5)
+    }
+
+    @Test func claimsOnATopicAreNotPaidForWithoutSummaries() async throws {
+        let session = try session(), episodes = try #require(session.episodes)
+        for place in 0..<20 { try await add(session, "s\(place)", "书店 \(place)", "说的是书店。", daysAgo: place * 30) }
+        #expect(await episodes.outlook(Review(.claims, topic: "书店")).problem != nil)
+        episodes.start(Review(.claims, topic: "书店"))
+        await episodes.finished()
+        #expect(episodes.jobs.first?.state == .failed && world.asked.isEmpty)
+    }
+
     @Test func claimsNeedSomethingThatCameLater() async throws {
         let session = try session(), episodes = try #require(session.episodes)
         try await add(session, "a", "旧的", "早晨会越来越长。", daysAgo: 300, writer: "x", tldr: "一句话")
@@ -250,7 +305,7 @@ import Testing
     /// Text from outside may begin many pictures and end none.
     @Test(.timeLimit(.minutes(1))) func hostileTextIsReadQuickly() async throws {
         let session = try session()
-        try await add(session, "a", "怪文", String(repeating: "![", count: 150_000) + String(repeating: "![a](", count: 50_000) + " ![图](<attachments/a (1).png>)尾巴")
+        try await add(session, "a", "怪文", String(repeating: "![", count: 150_000) + String(repeating: "![a](", count: 50_000) + " ![图](<attachments/a (1).png>)![见 [1]](https://a.example/attachments_(b).png \"题\")尾巴")
         let begun = Date(), text = try #require(try await session.library!.texts().first), whole = try text.whole(.max)
         #expect(whole?.hasSuffix("尾巴") == true && whole?.contains("attachments") == false && Date().timeIntervalSince(begun) < 5)
     }
@@ -380,6 +435,8 @@ import Testing
         let turns = [FollowUp.Turn(q: "为什么？", a: "安静。"), .init(q: "还有呢？", a: "没有了。")]
         let once = FollowUp.appending("正文", [turns[0]])
         #expect(FollowUp.appending(once, turns) == FollowUp.appending("正文", turns))
+        // A shorter answer to the same question is another one.
+        #expect(FollowUp.appending(once, [.init(q: "为什么？", a: "安")]).hasSuffix("### 为什么？\n\n安\n"))
     }
 
     /// A report of the person's own can stand on an article that has the words of an account by now.
@@ -450,6 +507,10 @@ import Testing
         let before = world.asked.count
         #expect(await talk.ask("火星呢？"))
         #expect(world.asked.count == before + 1 && talk.turns[1].answer == DiscussPrompt.notFound)
+        // Everything that there is.
+        world.answers { $0.contains("[1]") ? "有一篇 [1]。" : "早晨\n列全：是" }
+        #expect(await talk.ask("有哪些早晨的？"))
+        #expect(talk.turns[2].sources.map(\.id) == ["a"] && world.asked.last?.contains("说说晚饭") == false)
     }
 
     /// The same cases that Spark 1.0 checks on both of its sides.

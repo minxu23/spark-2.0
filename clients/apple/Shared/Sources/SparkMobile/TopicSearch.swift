@@ -356,16 +356,13 @@ enum TopicSearch {
     static func screen(_ topic: String, _ all: [Candidate], meaning: String, ask: @escaping SpeechScript.Ask) async throws -> [Candidate] {
         let batches = stride(from: 0, to: all.count, by: screenBatch).map { $0..<min($0 + screenBatch, all.count) }
         // 几批同时问，手机上等得短一些
-        let results = try await withThrowingTaskGroup(of: (Range<Int>, String?).self) { group in
-            for r in batches {
-                let items = all[r].enumerated().map { i, c in
-                    "[\(i + 1)] 标题：\(c.title)\n    日期：\(c.date.isEmpty ? "未注明" : c.date)｜位置：\(c.place.isEmpty ? "." : c.place)\n    片段：\(c.snippet.prefix(240))"
-                }.joined(separator: "\n\n")
-                let prompt = SpeechScript.fill(screenPrompt, ["topic": topic, "meaning": meaning.isEmpty ? "" : "（指：\(meaning)）", "items": items])
-                // 模型不肯判断的一批保持未判定，别的错误都停下
-                group.addTask { do { return (r, try await ask(prompt, 2000, 300)) } catch let error as ModelClient.Failure where error.isAboutText { return (r, nil) } }
-            }
-            return try await group.reduce(into: []) { $0.append($1) }
+        let results = try await SpeechScript.mapParallel(batches) { r -> (Range<Int>, String?) in
+            let items = all[r].enumerated().map { i, c in
+                "[\(i + 1)] 标题：\(c.title)\n    日期：\(c.date.isEmpty ? "未注明" : c.date)｜位置：\(c.place.isEmpty ? "." : c.place)\n    片段：\(c.snippet.prefix(240))"
+            }.joined(separator: "\n\n")
+            let prompt = SpeechScript.fill(screenPrompt, ["topic": topic, "meaning": meaning.isEmpty ? "" : "（指：\(meaning)）", "items": items])
+            // 模型不肯判断的一批保持未判定，别的错误都停下
+            do { return (r, try await ask(prompt, 2000, 300)) } catch let error as ModelClient.Failure where error.isAboutText { return (r, nil) }
         }
         var all = all
         for (r, raw) in results {

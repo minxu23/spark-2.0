@@ -37,11 +37,18 @@ enum ArticleTranslation {
         let letters = text.unicodeScalars.filter(\.properties.isAlphabetic)
         return letters.count { (0x4E00...0x9FFF).contains($0.value) } * 5 <= letters.count || letters.contains { (0x3040...0x30FF).contains($0.value) }
     }
+    private static func isJapanese(_ text: String) -> Bool {
+        let kana = text.unicodeScalars.count { (0x3040...0x30FF).contains($0.value) }
+        return kana * 5 > text.unicodeScalars.count(where: \.properties.isAlphabetic)
+    }
+    /// Whether it would be known again as the translation of this piece. Otherwise the next try would pay for it again, and add another one.
+    static func fits(_ translation: String, _ piece: Piece) -> Bool { isTranslation("> " + piece.marker + translation, of: piece) }
     private static let item = #"^([-*+] |\d{1,3}[.)] )"#
 
     /// Whether a quote can be the translation of what stands above it: it has Chinese words, or it says the same letters, such as a name.
     private static func isTranslation(_ quote: String, of piece: Piece) -> Bool {
-        if has(quote, #"\p{Han}"#) { return true }
+        // A quote in Japanese belongs to the article.
+        if has(quote, #"\p{Han}"#) { return !isJapanese(quote) }
         func letters(_ text: String) -> String { String(String.UnicodeScalarView(text.lowercased().unicodeScalars.filter { $0.isASCII && $0.properties.isAlphabetic || (0x30...0x39).contains($0.value) })) }
         let own = letters(String(quote.dropFirst(2)))
         return has(own, "[a-z]") && [piece.source, piece.marker + piece.source].map(letters).contains(own)

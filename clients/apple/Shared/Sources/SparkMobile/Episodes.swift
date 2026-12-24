@@ -499,7 +499,7 @@ import SparkCore
         var translations = [Int: String]()
         for (number, text) in found where places.indices.contains(number - 1) {
             let place = places[number - 1]
-            if TranslationRule.plausible(source: pieces[place].source, translated: text, heading: pieces[place].marker.hasPrefix("#")) { translations[place] = SpeechScript.zhPunctuation(text) }
+            if TranslationRule.plausible(source: pieces[place].source, translated: text, heading: pieces[place].marker.hasPrefix("#")), ArticleTranslation.fits(text, pieces[place]) { translations[place] = SpeechScript.zhPunctuation(text) }
         }
         guard !translations.isEmpty else {
             await library.forgetAnswers(for: .article(id))

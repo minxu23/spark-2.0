@@ -46,7 +46,7 @@ struct LibraryText: Sendable {
     }
 
     /// Hostile text may begin thousands of pictures and end none, so nothing here looks past the next beginning.
-    private static func withoutPictures(_ text: String) -> String { RX.sub(#"!\[[^\[\]\n]*\]\((?:<[^<>\n]*>)?[^()\n]*\)"#, "", text) }
+    private static func withoutPictures(_ text: String) -> String { RX.sub(#"!\[(?:[^\[\]\n]|\[[^\[\]\n]*\])*+\]\((?:<[^<>\n]*>)?(?:[^()\n]|\([^()\n]*\))*+\)"#, "", text) }
 
     /// Everything that can be found in it, with its summary and its edited text. Questions that were answered before are no source.
     func whole(_ most: Int = most) throws -> String? {

@@ -278,7 +278,7 @@ enum DiscussPrompt {
     static func document(turns: [SavedTurn], tag: String, generated: String) -> (title: String, body: String, meta: [String]) {
         let meta = ["生成时间：\(generated)", tag.isEmpty ? "范围：整个资料库" : "范围：主题「\(tag)」", "共 \(turns.count) 轮"]
         let blocks = turns.map { t -> String in
-            var part = ["## 问：\(flat(t.q))", t.a.trimmingCharacters(in: .whitespacesAndNewlines)]
+            var part = ["## 问：\(flat(t.q))", FollowUp.closed(t.a.trimmingCharacters(in: .whitespacesAndNewlines))]
             if !t.sources.isEmpty { part.append("出处：\n" + t.sources.map(sourceLine).joined(separator: "\n")) }
             return part.joined(separator: "\n\n")
         }

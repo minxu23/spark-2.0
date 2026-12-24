@@ -117,9 +117,9 @@ public struct Review: Codable, Sendable, Equatable {
         case .topic:
             return Outlook(articles: texts.count, questions: 6, problem: topic.isEmpty ? "先写下一个主题。" : texts.isEmpty ? "资料库里还没有文章。" : nil)
         case .claims:
-            guard topic.isEmpty else { return Outlook(articles: texts.count, questions: 7, problem: texts.isEmpty ? "资料库里还没有文章。" : nil) }
+            // Of a topic there cannot be more than of everything.
             let (old, new) = claimed(texts)
-            return Outlook(articles: old.count + new.count, questions: 2, problem: !old.isEmpty && new.isEmpty ? nothingNew : old.isEmpty ? "\(months) 个月以前写过小结的内容一篇都没有，没有可检验的判断。" : nil)
+            return Outlook(articles: topic.isEmpty ? old.count + new.count : texts.count(where: \.isSummarized), questions: topic.isEmpty ? 2 : 7, problem: !old.isEmpty && new.isEmpty ? nothingNew : old.isEmpty ? "\(months) 个月以前写过小结的内容一篇都没有，没有可检验的判断。" : nil)
         }
     }
 
@@ -137,7 +137,8 @@ public struct Review: Codable, Sendable, Equatable {
 
     /// Gathers what the last question needs. `keep` stores what earlier steps chose.
     @concurrent func draft(_ texts: [LibraryText], _ states: [String: LocalLibrary.State], ask: @escaping SpeechScript.Ask, keep: Keeper, tell: @Sendable (String) async -> Void) async throws -> Draft {
-        if let problem = outlook(texts, states).problem { throw Nothing(problem) }
+        // What an earlier step chose counts, also when the library has less by now.
+        if await !keep.has("sides"), let problem = outlook(texts, states).problem { throw Nothing(problem) }
         switch kind {
         case .reading:
             let all = read(texts, states), items = try items(Array(all.suffix(ReviewPrompt.maxReadItems)), states), known = Set(all.map(\.id))
@@ -165,7 +166,7 @@ public struct Review: Codable, Sendable, Equatable {
         case .claims:
             struct Sides: Codable { let old, new: [ReviewPrompt.Item]; let remark: String; let seen: [String] }
             let sides = try await keep("sides") {
-                let result = topic.isEmpty ? nil : try await search(texts, ask, keep, tell), (old, new) = claimed(result?.found ?? texts)
+                let result = topic.isEmpty ? nil : try await search(texts.filter(\.isSummarized), ask, keep, tell), (old, new) = claimed(result?.found ?? texts)
                 return Sides(old: try items(old, states), new: try items(new, states), remark: result?.sought.remark ?? "", seen: result?.sought.sampled ?? [])
             }
             guard !sides.old.isEmpty else { throw Nothing("\(months) 个月以前\(topic.isEmpty ? "" : "跟「\(topic)」相关、")写过小结的内容一篇都没有，没有可检验的判断。") }
@@ -208,6 +209,8 @@ public struct Review: Codable, Sendable, Equatable {
             try await library.store(String(decoding: JSONEncoder().encode(value), as: UTF8.self), as: name, for: desk)
             return value
         }
+
+        func has(_ name: String) async -> Bool { await library.answer(name, for: desk) != nil }
 
         func accounts(of articles: [String], _ states: [String: LocalLibrary.State]) async throws -> Set<String> {
             try await self("accounts") { [library] in try await library.accounts(of: articles, states) }
@@ -262,7 +265,7 @@ extension Episodes {
             // The person may have taken it off the list during the last answer.
             guard self.job(id)?.wish == job.wish else { throw Gone() }
             let facts = ["生成时间：" + Review.stamp(client.choice.model)] + (title.isEmpty ? [] : draft.titled) + draft.facts
-            let body = [facts.map { "- " + $0 }.joined(separator: "\n"), draft.lead, answer, "## 出处\n\n" + draft.names.map { "- " + $0 }.joined(separator: "\n")].joined(separator: "\n\n")
+            let body = [facts.map { "- " + $0 }.joined(separator: "\n"), draft.lead, FollowUp.closed(answer), "## 出处\n\n" + draft.names.map { "- " + $0 }.joined(separator: "\n")].joined(separator: "\n\n")
             written = try await library.report(id, title: title.isEmpty ? draft.title : draft.prefix + title, body: body, summary: draft.lead, writer: client.choice.title, sources: draft.sources, accounts: accounts)
         }
         guard let written else { throw Gone() }

@@ -581,6 +581,11 @@ import SparkCore
         defer { unsent = waiting + (isDone ? [] : earlier.filter { !visited.contains($0.id) }) }
         // A refused text is not sent again before it changes.
         let refused = earlier.filter { if case .refused = $0.reason { true } else { false } }
+        // Answers made of another account's words stand in it now.
+        for entry in entries where !isOurs(entry) && !entry.archived && contents.pairs[entry.id] != nil {
+            visited.insert(entry.id)
+            waiting.append(Held(id: entry.id, title: entry.title, reason: .refused("里面存了用别的账号的内容写的回答，不再同步到这里。"), rev: entry.rev))
+        }
         for entry in entries where isOurs(entry) && (contents.pairs[entry.id] != nil || isWanted(entry, states[entry.id])) {
             guard !tired.contains(entry.id) else { continue }
             visited.insert(entry.id)
