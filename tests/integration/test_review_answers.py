@@ -151,10 +151,39 @@ class Writing(unittest.TestCase):
         return asked, lambda: answers.write(self.task, ask)
 
     def test_numbers_are_checked_and_brought_into_one_form(self):
-        asked, write = self.run_with("下降【1】，也有例外 [1, 2]。")
+        asked, write = self.run_with("下降【资料1】，也有例外 [资料1、资料2]。[12]")
         self.assertEqual(write(), dict(text="下降[1]，也有例外 [1][2]。", sourceIndices=[0, 1]))
-        for part in ("[1] 出自《甲》\n第一段。", "[2] 出自《乙》\n第二段。", "问：之前", "答：之后", "怎么变？"):
+        for part in ("[资料1] 出自《甲》\n第一段。", "[资料2] 出自《乙》\n第二段。", "问：之前", "答：之后", "怎么变？"):
             self.assertIn(part, asked[0])
+
+    def test_footnotes_are_not_citations(self):
+        task = dict(self.task, materials=[dict(title="甲", text="增长 5%[2]。"), dict(title="乙", text="第二段。")])
+        asked = []
+        def ask(prompt, limit):
+            asked.append(prompt)
+            return "增长 5%[2]。" if len(asked) == 1 else "增长 5%[2]。[资料1]"
+        self.assertEqual(answers.write(task, ask), dict(text="增长 5%。[1]", sourceIndices=[0]))
+        self.assertEqual(len(asked), 2)
+        # A plain number is clear when no source has any.
+        self.assertEqual(answers.settle("下降 [2, 1]", self.task), ("下降 [2][1]", [0, 1]))
+
+    def test_saying_that_the_sources_are_silent_is_an_answer(self):
+        asked, write = self.run_with("资料没有提到质量。")
+        self.assertEqual(write(), dict(text="资料没有提到质量。", sourceIndices=[]))
+        self.assertEqual(len(asked), 1)
+
+    def test_a_request_that_was_sent_is_not_paid_again(self):
+        from packages.episodes import models
+        tries = []
+        def post(*_):
+            tries.append(1)
+            raise models.Unanswered("TimeoutError")
+        choice = dict(provider="openrouter", model="m", key="k", base="")
+        for once, count, reason in ((True, 1, "model_slow"), (False, models.TRIES, "model_down")):
+            tries.clear()
+            with self.assertRaises(Failure) as caught:
+                models.complete(choice, "x", 10, post=post, sleep=lambda _: None, once=once)
+            self.assertEqual((len(tries), caught.exception.reason), (count, reason))
 
     def test_the_worker_asks_the_chosen_model(self):
         from packages.episodes import __main__ as worker
@@ -165,7 +194,7 @@ class Writing(unittest.TestCase):
     def test_one_repair_and_no_more(self):
         asked, write = self.run_with("下降 [3]", "下降 [2]")
         self.assertEqual(write()["sourceIndices"], [1])
-        self.assertIn("[1][2]", asked[1])
+        self.assertIn("[资料1][资料2]", asked[1])
         _, write = self.run_with("没有出处", "还是没有")
         with self.assertRaises(Failure) as caught:
             write()

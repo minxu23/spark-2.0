@@ -82,14 +82,15 @@ def _work(space, entry, task):
         reason = found.get("error")
         if not reason:
             text, indices = found["text"], found["sourceIndices"]
-            require(type(text) is str and 0 < len(text) <= 32000 and type(indices) is list and indices
+            require(type(text) is str and 0 < len(text) <= 32000 and type(indices) is list
                     and all(type(i) is int and 0 <= i < len(task["materials"]) for i in indices))
             result = dict(state="done", text=text, sourceIndices=indices)
         else:
             result = dict(state="failed", reason=str(reason))
-    except Exception:
+    except Exception as problem:
         # Interrupted, out of time, or an answer that is none. Neither the question nor the key belongs into a log.
-        result = dict(state="failed", reason="stopped" if entry["stop"].is_set() else "model_down")
+        late = isinstance(problem, Problem) and str(problem) == "interrupted"
+        result = dict(state="failed", reason="stopped" if entry["stop"].is_set() else "model_slow" if late else "model_down")
     finally:
         TURNS.release()
     with _LOCK:

@@ -894,12 +894,14 @@ function validSnapshot({version,confirmedAt,sources,content}) {
 }
 
 function detachReview() {
+  // An answer belongs to the paragraphs that it was asked about.
+  answers?.drop();
   savedReview = pendingReview = null;
   relay = "";
   content = newReview();
 }
 
-const reviewDirty = () => savedReview ? snapshotOf(content) !== savedReview.snapshot :
+const reviewDirty = () => savedReview ? snapshotOf(content) !== savedReview.snapshot || picks.length !== savedReview.count :
   Boolean(content.draft || content.messages.length || content.title !== newReview().title);
 
 // A different selection starts a new session, but the title and draft are the person's own words.
@@ -975,6 +977,7 @@ function drawReview() {
   $("main-list").innerHTML = html;
   answers.drawn(picks.length);
   composing = "";
+  if (unkept) keepAnswer();
   if (ref && $("review-ref")) $("review-ref").value = ref;
   const next = field && $(field.id);
   if (!next) return;
@@ -1007,8 +1010,7 @@ function reviewSources() {
 
 function sameSources(latest) {
   // Paragraphs that joined a conversation stand at the end until they are saved.
-  const joined = content.messages.length > 0 && latest.sources?.length < picks.length;
-  return validSnapshot(latest) && (joined || latest.sources.length === picks.length) &&
+  return validSnapshot(latest) && latest.sources.length === savedReview.count && latest.sources.length <= picks.length &&
       latest.sources.every((s,i) => s && s.kind === picks[i].kind && s.id === picks[i].id &&
         s.rev === picks[i].rev && s.section === picks[i].section &&
         s.paragraph === picks[i].index && canonicalReviewQuote(s.quote) === canonicalReviewQuote(picks[i].text));
@@ -1099,7 +1101,7 @@ async function reviewAction(action, value) {
       picks = sources.map(({kind,id,rev,section,paragraph,quote}) => ({kind,id,rev,section,index:paragraph,text:quote}));
       content = {title:remote.title, draft:remote.draft,
         messages:remote.messages.map(({id,role,text,sourceIndices}) => ({id,role,text,sourceIndices}))};
-      savedReview = {target,version,snapshot:snapshotOf(content)};
+      savedReview = {target,version,snapshot:snapshotOf(content),count:picks.length};
       return verifyReview(true);
     }
     if (!picks.length) throw Error();
@@ -1110,23 +1112,20 @@ async function reviewAction(action, value) {
       if (typeof result.ref !== "string" || !result.ref) throw Error();
       relay = result.ref;
     } else {
-      const deleting = action === "review-delete";
-      const target = savedReview?.target ?? pendingReview?.target ?? {kind:"session",id:crypto.randomUUID()};
-      const body = {target,baseVersion:savedReview?.version ?? 0,
-        ...(deleting ? {} : {sources:reviewSources(),content})};
-      const snapshot = snapshotOf(content);
-      const key = JSON.stringify(body);
-      if (pendingReview?.key !== key) pendingReview = {key,target,request:crypto.randomUUID()};
-      const result = await postReview(deleting ? "review_delete" : "review_save",{...body,request:pendingReview.request});
-      if (!current()) return;
-      if (!Number.isSafeInteger(result.version) || result.version <= body.baseVersion) throw Error();
-      if (deleting) {
-        if (result.deleted !== true) throw Error();
+      if (action === "review-delete") {
+        await settlePending(postReview);
+        if (!current()) return;
+        const body = {target:savedReview.target,baseVersion:savedReview.version};
+        const key = JSON.stringify(body);
+        if (pendingReview?.key !== key) pendingReview = {key,target:body.target,request:crypto.randomUUID()};
+        const result = await postReview("review_delete",{...body,request:pendingReview.request});
+        if (!current()) return;
+        if (!Number.isSafeInteger(result.version) || result.version <= body.baseVersion || result.deleted !== true) throw Error();
         resetReview();
         reviewStatus = "会话已删除。";
       } else {
-        savedReview = {target,version:result.version,snapshot};
-        pendingReview = null;
+        await sendReview(postReview);
+        if (!current()) return;
         reviewStatus = "会话已保存。";
       }
       listReviews();
@@ -1189,29 +1188,26 @@ function resetReview() {
 }
 
 // An answer costs money, so it goes into the saved session at once, without interrupting what is being typed.
-let keeping = null;
+let keeping = null, unkept = false;
 function keepAnswer() {
-  if (!syncReview() || !picks.length || keeping || foregroundCheck === reviewTicket || !validContent(content, picks.length)) return;
-  const kept = content, snapshot = snapshotOf(content), active = session;
-  const target = savedReview?.target ?? pendingReview?.target ?? { kind: "session", id: crypto.randomUUID() };
-  const body = { target, baseVersion: savedReview?.version ?? 0, sources: reviewSources(), content: JSON.parse(snapshot) };
-  const key = JSON.stringify(body);
-  if (pendingReview?.key !== key) pendingReview = { key, target, request: crypto.randomUUID() };
+  if (!syncReview() || !picks.length) return;
+  // Another check or save is on its way. The page is drawn again when it ends, and then it is this one's turn.
+  unkept = Boolean(keeping) || foregroundCheck === reviewTicket;
+  if (unkept) return;
+  if (!validContent(content, picks.length)) { reviewStatus = notKept; return; }
+  const kept = content, active = session;
   // A check that began before must not take the new version for a change from elsewhere.
   reviewTicket++;
   keeping = (async () => {
     try {
-      const result = await post("review_save", { ...body, request: pendingReview.request });
+      await sendReview(post);
       if (content !== kept) return;
-      if (!Number.isSafeInteger(result.version) || result.version <= body.baseVersion) throw new Error();
-      savedReview = { target, version: result.version, snapshot };
-      pendingReview = null;
       reviewStatus = "回答已随会话保存。";
       if (view === "review") listReviews();
     } catch (error) {
       if (active !== session) return;
       if (error.status === 401) return disconnect("会话已失效，请重新连接。", true);
-      if (content === kept) reviewStatus = "回答还没有保存到会话，请点「保存会话」。";
+      if (content === kept) reviewStatus = notKept;
     } finally {
       keeping = null;
     }
@@ -1219,11 +1215,47 @@ function keepAnswer() {
   })();
 }
 
+const notKept = "回答还没有保存到会话，请检查标题后点「保存会话」。";
+
+// Whether a save without an answer arrived is found out by sending it once more, as it was.
+async function settlePending(send) {
+  const before = pendingReview;
+  if (!before?.body) return;
+  try {
+    const { version } = await send("review_save", { ...before.body, request: before.request });
+    if (pendingReview !== before) return;
+    if (!Number.isSafeInteger(version) || version <= before.body.baseVersion) throw new Error();
+    savedReview = { target: before.target, version, snapshot: snapshotOf(before.body.content), count: before.body.sources.length };
+  } catch (error) {
+    if (![400, 404, 409, 413].includes(error.status)) throw error;
+  }
+  if (pendingReview === before) pendingReview = null;
+}
+
+async function sendReview(send) {
+  const kept = content;
+  const compose = () => ({ target: savedReview?.target ?? pendingReview?.target ?? { kind: "session", id: crypto.randomUUID() },
+    baseVersion: savedReview?.version ?? 0, sources: reviewSources(), content: JSON.parse(snapshotOf(content)) });
+  let body = compose();
+  if (pendingReview && pendingReview.key !== JSON.stringify(body)) {
+    await settlePending(send);
+    if (content !== kept) return;
+    body = compose();
+  }
+  const key = JSON.stringify(body);
+  if (pendingReview?.key !== key) pendingReview = { key, body, target: body.target, request: crypto.randomUUID() };
+  const { version } = await send("review_save", { ...body, request: pendingReview.request });
+  if (content !== kept) return;
+  if (!Number.isSafeInteger(version) || version <= body.baseVersion) throw new Error();
+  savedReview = { target: body.target, version, snapshot: snapshotOf(body.content), count: body.sources.length };
+  pendingReview = null;
+}
+
 const answering = () => answers.asking() && (notify("正在回答，请等它结束或先停止。", true), true);
 
 // With a conversation, new paragraphs join at the end, so that its numbers stay right.
 function changedPicks(joined) {
-  if (!joined || !content.messages.length) detachKeepingDraft();
+  if (!joined || !content.messages.length && !answers.asking()) detachKeepingDraft();
   reportReady = false;
   reviewTicket++;
   reviewStatus = "";
@@ -1314,11 +1346,12 @@ function invalidatePicks(predicate, reason, readable = false) {
   if (!picks.some(predicate)) return;
   const keep = !reason || (readable && !reviewDeadline && reviewDirty());
   if (!keep && (savedReview || pendingReview || content.messages.length || content.draft)) { clearPrivateReview(); return; }
+  const asked = answers.asking();
   if (keep) detachKeepingDraft();
   else detachReview();
   picks = picks.filter(p => !predicate(p));
   reportReady = false;
-  reviewStatus = reason;
+  reviewStatus = reason + (asked ? "正在回答的问题已停止，可能已产生费用。" : "");
   reviewTicket++;
 }
 
@@ -1962,15 +1995,17 @@ const saveText = (title, text) => download(text,
   `${title.replace(/[\\/:*?"<>|\p{Cc}\p{Cf}]/gu, " ").replace(/^[\s.]+|\s+$/g, "").slice(0, 80) || "资料"}.md`, "text/markdown;charset=utf-8");
 
 function notesText(reader) {
-  const quote = text => text.split("\n").map(line => "> " + line).join("\n");
-  const exactly = exact.list(reader);
-  const rows = exactly ?? (reader.marks ?? []).map(({ section, paragraph, note }) => ({ quote: reader.sections[section]?.[paragraph] ?? "", note }));
+  const quote = text => text.split(/\r\n?|\n/).map(line => "> " + line).join("\n");
+  // Marks on words and marks on whole paragraphs are kept apart by the service.
+  const rows = [...(exact.list(reader) ?? []),
+    ...(reader.marks ?? []).map(({ section, paragraph, note }) => ({ quote: reader.sections[section]?.[paragraph] ?? "", note }))];
   return rows.length ? "---\n\n## 我的划线和笔记\n\n" + rows.map(({ quote: words, note }) =>
     [words ? quote(words) : "", note ? `**笔记**\n\n${note}` : ""].filter(Boolean).join("\n\n")).join("\n\n") : "";
 }
 
 function downloadText(reader, withNotes) {
   if (!reader?.data) return;
+  if (withNotes && hasContinuity("exactMarks") && !exact.list(reader)) return notify("划线和笔记还没有读到，请稍后再下载。", true);
   const { kind, data } = reader;
   const parts = [`# ${data.title || readingKind(kind)}`, ...(kind === "job" && data.summary?.trim() ? ["## 小结", data.summary, "## 整理稿"] : []), data.body ?? "", withNotes ? notesText(reader) : ""];
   saveText(data.title || readingKind(kind), parts.filter(part => part.trim()).join("\n\n") + "\n");
@@ -4062,6 +4097,7 @@ answers = globalThis.createAnswers({
   fail: (status, message) => new APIError(status, message),
   capabilities: () => capabilities, lost: () => disconnect("会话已失效，请重新连接。", true),
   review: () => content, picks: () => picks, sources: reviewSources, paragraphs, most: mostPicks, pick: addPicks,
+  size: words => new TextEncoder().encode(JSON.stringify([reviewSources(), content, words])).length,
   reportKey: text => JSON.stringify([text, reviewSources()]), reading: () => reading, save: saveText, added: addedToShelf,
   verify: () => { if (view === "review") verifyReview(); },
   preview: text => editorPreview(text),
@@ -4070,6 +4106,7 @@ answers = globalThis.createAnswers({
     if (!content.messages.length && content.title === newReview().title) content.title = [...messages[0].text.replace(/\s+/g, " ").trim()].slice(0, 60).join("") || content.title;
     content.messages.push(...messages);
     reviewStatus = "";
+    if (!content.title.trim()) content.title = newReview().title;
     keepAnswer();
     if (view === "review") render();
     else notify("复盘的回答写好了，可以去「复盘」查看。");

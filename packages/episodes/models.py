@@ -25,7 +25,11 @@ def address(choice):
     return url
 
 
-def _post(url, headers, body):
+class Unanswered(OSError):
+    """The request was sent, so the provider may be working on it and may bill it."""
+
+
+def _post(url, headers, body, wait=WAIT):
     parts, host = _target(url)
     port = parts.port or 443
     answers = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
@@ -43,14 +47,17 @@ def _post(url, headers, body):
         raw.settimeout(30)
         raw.connect(place)
         with context.wrap_socket(raw, server_hostname=host) as stream:
-            stream.settimeout(WAIT)
+            stream.settimeout(wait)
             stream.sendall(f"POST {parts.path or '/'} HTTP/1.1\r\n{head}\r\n".encode("ascii") + body)
-            with HTTPResponse(stream) as response:
-                response.begin()
-                content = response.read(MOST + 1)
-                if len(content) > MOST:
-                    raise Failure("model_answer")
-                return response.status, response.headers, content
+            try:
+                with HTTPResponse(stream) as response:
+                    response.begin()
+                    content = response.read(MOST + 1)
+                    if len(content) > MOST:
+                        raise Failure("model_answer")
+                    return response.status, response.headers, content
+            except (OSError, HTTPException) as problem:
+                raise Unanswered(type(problem).__name__) from None
 
 
 def _text(provider, content):
@@ -70,8 +77,10 @@ def _text(provider, content):
     return text
 
 
-def complete(choice, prompt, limit, post=None, sleep=time.sleep):
-    """One answer as text. Waits and asks again when the provider is busy."""
+def complete(choice, prompt, limit, post=None, sleep=time.sleep, wait=WAIT, once=False):
+    """One answer as text. Waits and asks again when the provider is busy.
+
+    With `once`, a request that was sent and not answered is not repeated, because it may be billed again."""
     provider, key = choice["provider"], choice["key"]
     headers = ({"x-api-key": key, "anthropic-version": "2023-06-01"} if provider == "anthropic"
                else {"Authorization": "Bearer " + key})
@@ -82,10 +91,14 @@ def complete(choice, prompt, limit, post=None, sleep=time.sleep):
         body = json.dumps({"model": choice["model"], room: limit, "messages": [{"role": "user", "content": prompt}]},
                           ensure_ascii=False).encode()
         try:
-            status, answered, content = (post or _post)(address(choice), headers, body)
+            status, answered, content = (post(address(choice), headers, body) if post else _post(address(choice), headers, body, wait))
         except ValueError:
             # Not a public HTTPS address.
             raise Failure("model_refused") from None
+        except Unanswered:
+            if once:
+                raise Failure("model_slow") from None
+            reason = "model_down"
         except (OSError, HTTPException):
             reason = "model_down"
         else:

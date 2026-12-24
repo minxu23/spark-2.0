@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 from threading import Lock
 
 from . import answers, captions, edition, models, notes, speech
@@ -140,7 +141,10 @@ def test(task):
 
 
 def answer(task):
-    return answers.write(task, lambda prompt, limit: models.complete(task["model"], prompt, limit))
+    # The service stops this stage after 15 minutes. Correcting the citations has to fit in as well.
+    end = time.monotonic() + 840
+    return answers.write(task, lambda prompt, limit: models.complete(
+        task["model"], prompt, limit, wait=max(1, min(600, end - time.monotonic())), once=True))
 
 
 STAGES = dict(collect=collect, transcribe=transcribe, summarize=summarize, test=test, answer=answer)

@@ -7,7 +7,7 @@ globalThis.createAnswers = host => {
   const problems = {
     model_key: "模型的密钥无效，请到「我的」里检查。", model_credit: "模型服务商的账户余额不足。", model_limited: "模型服务商限流，请稍后再试。",
     model_refused: "模型服务商拒绝了请求，请检查模型名称和地址，或减少选材。", model_answer: "模型的回答不完整，没有采用。可以再试一次，或换一个模型。",
-    model_down: "模型没有回应，请稍后再试。", answer_citations: "回答里的出处无法核对，没有采用。可以再试一次，或换一个模型。", stopped: "已停止。",
+    model_down: "模型没有回应，请稍后再试。", model_slow: "模型太久没有答完，已不再等待。可以减少选材，或换一个模型。", answer_citations: "回答里的出处无法核对，没有采用。可以再试一次，或换一个模型。", stopped: "已停止。",
     terms_changed: "模型已经更换，请再点一次，核对后发送。", not_owner: "选材里有别人共享的内容，不能发给模型。请移除后再问。",
     too_large: "选材或之前的问答太长，请移除一些段落。", answer_running: "还有一个问题正在回答，请等它结束。",
     revision_conflict: "选材的原文已经变化，请核对后再问。", not_found: "选材的原文已不可用，请核对后再问。"
@@ -19,6 +19,7 @@ globalThis.createAnswers = host => {
   const reports = new Map();  // What was saved as a report on this page, by its text and sources.
   let search = null;          // The paragraphs found by keywords.
   let ticket = 0;
+  const abandoned = new Set(); // Questions given up without a connection. The service may still be working on them.
 
   const available = () => host.capabilities()?.reviewAnswers === true;
   const model = () => { const terms = host.capabilities()?.episodeTerms; return terms?.paidModel === true ? terms.model : ""; };
@@ -96,6 +97,7 @@ globalThis.createAnswers = host => {
     const words = question.trim() || (kind === "report" ? "根据选材写一份复盘报告。" : "");
     const review = host.review(), sources = host.sources();
     if (!words) return notify("请先写下问题。", true);
+    if (host.size(words) > 400 * 1024) return notify("这次复盘的内容太多，再加一个回答就存不下了。请先存为报告，再新建一次复盘。", true);
     if ([...words].length > 4800) return notify("问题最多 4800 字。", true);
     if (review.messages.length > 198) return notify("这次复盘的问答已达上限，请新建一次。", true);
     const body = { id: crypto.randomUUID(), kind, question: words, history: history(review.messages), sources, model: model() };
@@ -117,7 +119,7 @@ globalThis.createAnswers = host => {
     if (chosen.review !== host.review() || JSON.stringify(chosen.body.sources) !== JSON.stringify(host.sources()) || chosen.body.model !== model()) {
       return notify("选材或模型刚刚变化，请核对后再发送。", true);
     }
-    asking = { ...chosen, sent: false, stopping: false, trouble: 0, since: Date.now() };
+    asking = { ...chosen, sent: false, stopping: false, trouble: 0, patience: 0, since: Date.now() };
     host.rerender();
     step(asking);
   }
@@ -127,6 +129,12 @@ globalThis.createAnswers = host => {
     let wait = Date.now() - turn.since > 30000 ? 4000 : 1500;
     try {
       const { id } = turn.body;
+      if (!turn.sent) for (const old of abandoned) {
+        await post("review_stop", { id: old }).catch(error => { if (error.status !== 404) throw error; });
+        abandoned.delete(old);
+        turn.patience = 8;
+      }
+      if (!current()) return;
       let reply = turn.sent ? null : await post("review_ask", turn.body);
       if (!current()) return;
       turn.sent = true;
@@ -142,6 +150,11 @@ globalThis.createAnswers = host => {
     } catch (error) {
       if (!current()) return;
       if (error.status === 401) return host.lost();
+      if (error.message === "answer_running" && turn.patience-- > 0) {
+        // The one before is being stopped at this moment.
+        turn.timer = setTimeout(() => step(turn), wait);
+        return;
+      }
       if (!host.offline(error)) {
         if (turn.sent && error.status === 404) return fail(turn, "服务器重新启动过，这次回答没有保留。" + paid);
         fail(turn, problems[error.message] ?? host.errorText(error));
@@ -156,7 +169,7 @@ globalThis.createAnswers = host => {
 
   function finish(turn, { text, sourceIndices }) {
     const count = turn.body.sources.length;
-    if (typeof text !== "string" || !text.trim() || !Array.isArray(sourceIndices) || !sourceIndices.length ||
+    if (typeof text !== "string" || !text.trim() || !Array.isArray(sourceIndices) ||
         new Set(sourceIndices).size !== sourceIndices.length || !sourceIndices.every(i => Number.isInteger(i) && i >= 0 && i < count)) {
       return fail(turn, "回答格式不对，没有采用。" + paid);
     }
@@ -179,6 +192,7 @@ globalThis.createAnswers = host => {
       // Nobody answers. Waiting longer is the person's choice.
       const turn = asking;
       clearTimeout(turn.timer);
+      abandoned.add(turn.body.id);
       return fail(turn, "已不再等待。" + paid);
     }
     asking.stopping = true;
@@ -390,6 +404,6 @@ globalThis.createAnswers = host => {
     excerpt: () => saves() ? reportButton(host.reportKey(""), "excerpt-report") : "",
     asking: () => Boolean(asking), written: () => Boolean(question.trim()),
     isReport: reader => reader.kind === "doc" && reader.data?.labels?.category === "报告" && Boolean(host.capabilities()?.reports),
-    reset() { drop(false); question = ""; kind = "answer"; reports.clear(); writing = search = null; }
+    reset() { drop(false); question = ""; kind = "answer"; reports.clear(); abandoned.clear(); writing = search = null; }
   };
 };
