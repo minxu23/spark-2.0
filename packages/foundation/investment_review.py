@@ -1,7 +1,7 @@
 """Figures about reviews and committee memos. Mirrors InvestmentReview in SparkCore."""
 
 # What a reader of two versions of a memo wants to know about. The rest is noise there.
-COMPARED = ("option", "calculation", "thesis", "condition", "task", "round", "opinion", "observation", "promise")
+COMPARED = ("option", "calculation", "thesis", "condition", "task", "round", "opinion", "observation", "promise", "outlook")
 WRITTEN = ("title", "request", "amount", "option", "strategy", "worst", "plan", "summary")
 DISSENT = ("oppose", "conditional", "undecided")
 
@@ -56,7 +56,7 @@ def compiled(target, memo):
         item["data"]["stance"] in DISSENT or item["id"] in disputed or any(point["kind"] == "question" for point in item["data"]["points"]))]
     heard = {item["id"] for item in dissent}
     return dict(
-        options=keys(pointed("option")), valuations=keys(pointed("calculation")),
+        options=keys(pointed("option")), outlooks=keys(pointed("outlook")), valuations=keys(pointed("calculation")),
         assumptions=keys(item for item in pointed("thesis") if item["data"]["status"] != "retired"),
         prerequisites=keys(item for item in pointed("condition") if item["data"]["purpose"] == "prerequisite" or item["data"].get("blocking")),
         gaps=keys(item for item in pointed("task") if item["data"]["state"] == "open"),

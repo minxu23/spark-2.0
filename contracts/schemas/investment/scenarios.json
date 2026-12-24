@@ -8338,7 +8338,8 @@
         "r1"
        ],
        "cancelled": [],
-       "changes": null
+       "changes": null,
+       "outlooks": []
       }
      }
     },
@@ -8532,7 +8533,8 @@
         ],
         "added": [],
         "removed": []
-       }
+       },
+       "outlooks": []
       }
      }
     },
@@ -8732,7 +8734,8 @@
         ],
         "added": [],
         "removed": []
-       }
+       },
+       "outlooks": []
       }
      }
     },
@@ -8929,6 +8932,274 @@
       }
      ],
      "error": "invalid_request"
+    }
+   ]
+  },
+  {
+   "name": "成败设想：对象要在项目里，决策材料自动带上当时的版本",
+   "kind": "enterprise",
+   "named": [
+    "s1"
+   ],
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "option",
+       "id": "b0",
+       "base": 0,
+       "data": {
+        "name": "暂缓",
+        "baseline": true
+       }
+      },
+      {
+       "type": "thesis",
+       "id": "t1",
+       "base": 0,
+       "data": {
+        "statement": "需求持续",
+        "status": "pending",
+        "owner": "m1"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "metric",
+       "id": "gm",
+       "base": 0,
+       "data": {
+        "name": "毛利率",
+        "unit": "%",
+        "scope": "consolidated",
+        "span": "single",
+        "subject": "s2"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "outlook",
+       "id": "u1",
+       "base": 0,
+       "data": {
+        "title": "乐观与悲观",
+        "subject": "s2",
+        "strength": "迁移成本高",
+        "upside": "五年内占三成份额",
+        "premises": [
+         "t1"
+        ],
+        "downside": "投入全部损失"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "metric",
+       "id": "gm",
+       "base": 0,
+       "data": {
+        "name": "毛利率",
+        "unit": "%",
+        "scope": "consolidated",
+        "span": "single",
+        "subject": "s1"
+       }
+      },
+      {
+       "type": "outlook",
+       "id": "u1",
+       "base": 0,
+       "data": {
+        "title": "乐观与悲观",
+        "subject": "s1",
+        "strength": "迁移成本高",
+        "upside": "五年内占三成份额",
+        "premises": [
+         "t1"
+        ],
+        "downside": "投入全部损失"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "thesis",
+       "id": "t1",
+       "base": 1,
+       "data": null
+      }
+     ],
+     "error": "still_referenced"
+    },
+    {
+     "changes": [
+      {
+       "type": "memo",
+       "id": "w1",
+       "base": 0,
+       "data": {
+        "title": "第一版",
+        "request": "批准投入"
+       }
+      }
+     ],
+     "memo": {
+      "w1": {
+       "valuations": [],
+       "prerequisites": [],
+       "gaps": [],
+       "dissent": [],
+       "replies": [],
+       "waiting": [],
+       "cancelled": [],
+       "options": [
+        [
+         "option",
+         "b0",
+         1
+        ]
+       ],
+       "outlooks": [
+        [
+         "outlook",
+         "u1",
+         1
+        ]
+       ],
+       "assumptions": [
+        [
+         "thesis",
+         "t1",
+         1
+        ]
+       ],
+       "changes": null
+      }
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "outlook",
+       "id": "u1",
+       "base": 1,
+       "data": {
+        "title": "乐观与悲观",
+        "subject": "s1",
+        "strength": "迁移成本高",
+        "upside": "五年内占三成份额",
+        "premises": [
+         "t1"
+        ],
+        "downside": "投入损失一半"
+       }
+      }
+     ],
+     "memo": {
+      "w1": {
+       "valuations": [],
+       "prerequisites": [],
+       "gaps": [],
+       "dissent": [],
+       "replies": [],
+       "waiting": [],
+       "cancelled": [],
+       "options": [
+        [
+         "option",
+         "b0",
+         1
+        ]
+       ],
+       "outlooks": [
+        [
+         "outlook",
+         "u1",
+         1
+        ]
+       ],
+       "assumptions": [
+        [
+         "thesis",
+         "t1",
+         1
+        ]
+       ],
+       "changes": null
+      }
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "memo",
+       "id": "w2",
+       "base": 0,
+       "data": {
+        "title": "第一版",
+        "request": "批准投入"
+       }
+      }
+     ],
+     "memo": {
+      "w2": {
+       "valuations": [],
+       "prerequisites": [],
+       "gaps": [],
+       "dissent": [],
+       "replies": [],
+       "waiting": [],
+       "cancelled": [],
+       "options": [
+        [
+         "option",
+         "b0",
+         1
+        ]
+       ],
+       "outlooks": [
+        [
+         "outlook",
+         "u1",
+         2
+        ]
+       ],
+       "assumptions": [
+        [
+         "thesis",
+         "t1",
+         1
+        ]
+       ],
+       "changes": {
+        "previous": "w1",
+        "fields": [],
+        "records": [
+         [
+          "outlook",
+          "u1",
+          1,
+          2
+         ]
+        ],
+        "added": [],
+        "removed": []
+       }
+      }
+     }
     }
    ]
   }

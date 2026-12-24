@@ -1752,6 +1752,80 @@
    },
    "ok": false,
    "field": "memo"
+  },
+  {
+   "name": "outlook 完整",
+   "type": "outlook",
+   "data": {
+    "title": "乐观与悲观",
+    "subject": "s1",
+    "strength": "迁移成本高",
+    "upside": "五年内占三成份额",
+    "premises": [
+     "t1"
+    ],
+    "downside": "投入全部损失"
+   },
+   "ok": true
+  },
+  {
+   "name": "outlook 只写做成",
+   "type": "outlook",
+   "data": {
+    "title": "乐观与悲观",
+    "subject": "s1",
+    "strength": "迁移成本高",
+    "upside": "五年内占三成份额",
+    "premises": [
+     "t1"
+    ]
+   },
+   "ok": false,
+   "field": "downside"
+  },
+  {
+   "name": "outlook 只写最坏",
+   "type": "outlook",
+   "data": {
+    "title": "乐观与悲观",
+    "subject": "s1",
+    "strength": "迁移成本高",
+    "premises": [
+     "t1"
+    ],
+    "downside": "投入全部损失"
+   },
+   "ok": false,
+   "field": "upside"
+  },
+  {
+   "name": "evidence 写明访谈来源",
+   "type": "evidence",
+   "data": {
+    "material": "a1",
+    "position": {
+     "section": "body",
+     "paragraph": 0
+    },
+    "nature": "party",
+    "informant": "prospect"
+   },
+   "ok": true
+  },
+  {
+   "name": "evidence 访谈来源不在名单里",
+   "type": "evidence",
+   "data": {
+    "material": "a1",
+    "position": {
+     "section": "body",
+     "paragraph": 0
+    },
+    "nature": "party",
+    "informant": "friend"
+   },
+   "ok": false,
+   "field": "informant"
   }
  ]
 }
