@@ -335,7 +335,7 @@ extension Article {
             if note.meta.subject.isEmpty, let raw=meta["话题"], let topics=try? JSONDecoder().decode([String].self,from:Data(raw.utf8)) {
                 note.meta.subject=topics.first ?? ""
             }
-            for match in body.prefix(100000).matches(of: /\]\(<?([^()<>\n]+?\.(?:mp3|m4a|wav|aac|flac|mp4|mov|jpg|jpeg|png|webp))>?(?:#[^)]*)?\)/.ignoresCase()) {
+            for match in body.prefix(100000).matches(of: /\]\(<?([^()<>\n]+?\.(?:mp3|mpeg|mpga|m4a|wav|aac|flac|aiff?|ogg|opus|amr|webm|mp4|mov|jpg|jpeg|png|webp))>?(?:#[^)]*)?\)/.ignoresCase()) {
                 let path = String(match.1)
                 if path.contains(":") { continue }
                 let ext = (path as NSString).pathExtension.lowercased()

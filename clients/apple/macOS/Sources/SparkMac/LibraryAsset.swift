@@ -8,9 +8,17 @@ struct LibraryAsset: Sendable {
         "webp":"image/webp","avif":"image/avif","heic":"image/heic","bmp":"image/bmp",
         "pdf":"application/pdf","mp3":"audio/mpeg","wav":"audio/wav","m4a":"audio/mp4",
         "aac":"audio/aac","ogg":"audio/ogg","flac":"audio/flac","mp4":"video/mp4",
+        "mpeg":"audio/mpeg","mpga":"audio/mpeg","opus":"audio/ogg","aif":"audio/aiff","aiff":"audio/aiff","amr":"audio/amr",
         "m4v":"video/mp4","mov":"video/quicktime","webm":"video/webm",
         "vtt":"text/vtt","srt":"application/x-subrip","txt":"text/plain"
     ]
+    /// Servers have several names for the same kind of audio.
+    static func commonType(_ mime: String) -> String {
+        ["audio/mp3":"audio/mpeg","audio/x-mp3":"audio/mpeg","audio/mpeg3":"audio/mpeg","audio/x-mpeg":"audio/mpeg",
+         "audio/x-m4a":"audio/mp4","audio/m4a":"audio/mp4","audio/x-wav":"audio/wav","audio/wave":"audio/wav","audio/vnd.wave":"audio/wav",
+         "audio/x-aac":"audio/aac","audio/aacp":"audio/aac","audio/opus":"audio/ogg","audio/x-flac":"audio/flac",
+         "audio/x-aiff":"audio/aiff"][mime.lowercased()] ?? mime.lowercased()
+    }
     let path: String
     let mime: String
     let location: LibraryLocation

@@ -13,6 +13,8 @@ struct ShelfMetadata: Sendable, Codable {
     var eventDate: Date?
     var published: Date?
     var collected: Date?
+    /// The place in the program of a meeting. A summary of the whole meeting has 0.
+    var agendaOrder: Int?
     init(_ meta:[String:String] = [:]) {
         func first(_ keys:String...) -> String {
             for key in keys {
@@ -42,6 +44,7 @@ struct ShelfMetadata: Sendable, Codable {
         speaker = first("speaker","speakers","guest","guests","嘉宾")
         format = first("session_type","track","演讲类型")
         audio = first("audio_file","audio","media_file","video_file")
+        agendaOrder = meta["agenda_order"].flatMap { Int($0) }
         cover = first("cover","cover_file","artwork","image")
         if let link = URL(string:first("链接","url","link")), link.scheme=="https", link.host != nil, link.user==nil, link.password==nil {
             episodeURL=link
@@ -203,7 +206,11 @@ private extension Character {
     func refresh(_ items:[Article]) {
         var counters:[String:Int] = [:]
         order = [:]
-        for item in items where item.kind == "会议" {
+        let sessions = items.filter { $0.kind == "会议" }.enumerated()
+            .sorted { ($0.element.meta.agendaOrder ?? .max, $0.offset) < ($1.element.meta.agendaOrder ?? .max, $1.offset) }.map(\.element)
+        for item in sessions {
+            // The summary is not one of the sessions.
+            if item.meta.agendaOrder == 0 { continue }
             counters[item.edition,default:0] += 1
             order[item.id] = counters[item.edition]
         }

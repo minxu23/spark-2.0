@@ -3,7 +3,7 @@ import Foundation
 
 // Cache parsed source documents only. Reassemble tags and manifests on every scan.
 enum LibraryIndex {
-  static let documentCachePrefix = "doc4:"
+  static let documentCachePrefix = "doc5:"
   struct Record: Sendable {
     let inode:UInt64
     let digest: SHA256.Digest

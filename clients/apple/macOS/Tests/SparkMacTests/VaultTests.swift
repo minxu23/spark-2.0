@@ -1,0 +1,136 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import SparkMac
+
+/// Made with the vault code of Spark 1.0 and a weak key derivation. All texts are synthetic.
+enum VaultFixture {
+    struct Vector { let password, header, id, plain, blob: String }
+
+    static let password = "sample-Pass 1"
+    static let id = "a6834762ae73f3ca"
+    static let header = #"{"version":1,"kdf":{"algorithm":"pbkdf2-sha256","iterations":1000,"salt":"L0OPKkg/OQfxrMJkLgJprQ=="},"wrapped_key":{"nonce":"g2Ds3FKSwedDs846","ciphertext":"7UdNOqmioRENcjtfYOqQpIKpmtkTwHRq2Ygf4aho/Jo=","tag":"MA18kCIP6LNBYJz3uk7hBA=="}}"#
+    static let blob = """
+        U1BLRU5DMVRJy6dP64tIsqrrxrkGasLTUFTidmiMt8irfiJ9TMMJOZPpkNud8ELYue+0wGO3AFo+pC1KeQAuGWZy7M0gpbrco+043bIy+EbEdqh0JpQ1xITBC5xFwy8LW92g7k2ZhW8/
+        4QNMp9LIjk0jcYu5YsU3YFpy4l03wQfRWxq9SrwKU/h5v7u+W1QaRoPGkNH/9eIqP6MIzOi1b0VZ7xo3To4kG89PVTZaDkcQmCGwIIbNr5HmE/s5qK9FR9gDwTJ2Y7dzKW5Rc7Z4F8ER
+        qMnzpZEiCVn9GbrFyNZQ9eiqh46k55uBwsufwNywccmOUacnc6tJjt/Lrl4jq8WoX/mTQ94BruXu3EhnIh4TI2y6tqs0XQQ4kLCZgrgrK86nUeYH/y0AytPoqSMLYl2K2fnRmXfSYzFp
+        3QrBgJzsSqTQDcCMwDvq9atGueWYaGiD7LtiRNrRLoE5FW2yg0i9iPio+8woTQncia/7vF9SCcEpQXwVsLVaPewS5ZpHcHGAhBWF+tY+T3xsY4cAT0yjz4CiLMsaa7wQ8V8QLziSF2te
+        b9I+0NRQhgiGNZ2DqJyM/RrWf8AClG3+3uYuT8dSA0HyWnskAy6vUlCJ8O7eZxp9DI4t8sYrI+ktM88Nu3rgUkvHeNQTh3cp2U1kEhgS4ruiOPw6D2+LCV/7lz3ODETM7oKmUF5A70N0
+        yQzd5heGzSCKWZUUKy58rFAaaU9OmXNhayCvgwfQOZ88uyVaVXOWZXvpTjhzy5HN7fPBbsM3bYR3H8h4iSTFI0GEDOUXaF3tv8u4p0cww92jgj+/jkxsOm0Q+PlcWcv14bfhmuaObQTo
+        Cjs74q67IdyDPqXJ62P81Q44Ut2Eo66t72U40jlV2mg05lp/CBNsRJdJmQeLK0orFDLYJ5NET4hAIDG7OTqLk+UI9cBliTLOBzOYbD1ZzDAYVmImkcUw7oMEhS4r+p0pEvFKTTpSWuat
+        hH45qF5Fm7rno0EVdoZYG7MojFQPMY7IORq/vAx1YMTqkIRn7OEsMGlxsGIEaRny3PLpp/rnUP3AxnVD++gylOGzOs7QHhNxx4eIRjp2+SKkUMdVJdDcsEgpM5cV/pqD5w7JyWDlmRGr
+        xGMiPX8B8P8mUA+p6eY7/ec97JOcn/yoXlJ1JPtjJv4uk2v09lcXGumALgMeUl+/nCO3noOUOqDjy2dm+cdYcBhVO85O/nQebgVugmCRd4j5vaDP5XVQ5qOnoojLNy0wnrlskb1l1Fjx
+        5ImaXtS5T21dmsD5yAkivjpJuyXzdEb/i+OvIGH6seTDOlY=
+        """
+
+    /// The vectors that 1.0 uses to compare its own clients.
+    static let vectors: [Vector] = [
+        .init(password: "\u{4FDD}\u{9669}\u{7BB1}\u{5BC6}\u{7801}-\u{6D4B}\u{8BD5}1", header: #"{"version":1,"kdf":{"algorithm":"pbkdf2-sha256","iterations":1000,"salt":"AAECAwQFBgcICQoLDA0ODw=="},"wrapped_key":{"nonce":"oKGio6Slpqeoqaqr","ciphertext":"eAX9efC4mU9sSUmboCJVnWjsZNgO4HbjqzgygCnU1mA=","tag":"q7EyP42ob2snqUr6Umvtgg=="}}"#,
+              id: "15c27816b4154159", plain: "LS0tCnRpdGxlOiDmtYvor5Xmlofnq6AKLS0tCgojIOagh+mimAoK5q2j5paH6YeM5pyJ5Lit5paH77yM6L+Y5pyJ5qCH54K544CCCg==", blob: "U1BLRU5DMRAREhMUFRYXGBkaG8ZzeX19LRQEQcZNdz9WUbZmlRycGkXOZq69hV1wj2uaj61gWK+uLReVOONjKNa1TngLNj/L+kn6rCfhZ0XkQF32phwmMPGuFr24ewjDvmqYpuCiFZ/IU87652TF"),
+        .init(password: "p\u{E4}ssw\u{F6}rd \u{1F510}", header: #"{"version":1,"kdf":{"algorithm":"pbkdf2-sha256","iterations":1000,"salt":"EBESExQVFhcYGRobHB0eHw=="},"wrapped_key":{"nonce":"rK2ur7CxsrO0tba3","ciphertext":"V4B6X7VJ0sCe6vCQ4fEpcGsXhS93+2j8GKWFtdSZU1s=","tag":"zgKt4TGYVCoOnMRnFAed1w=="}}"#,
+              id: "c2bb3ccfff6a5dec", plain: "SGVsbG8g8J+RiyB3b3JsZCDwn4yN8J+agAo=", blob: "U1BLRU5DMRwdHh8gISIjJCUmJ6FOTTuvLooIIqovmOSYZS0pqy5KuXYI82WAwvrBKTzaNmHj11JDvrevHQ=="),
+        .init(password: "cafe\u{301}", header: #"{"version":1,"kdf":{"algorithm":"pbkdf2-sha256","iterations":1000,"salt":"ICEiIyQlJicoKSorLC0uLw=="},"wrapped_key":{"nonce":"uLm6u7y9vr/AwcLD","ciphertext":"q+KYan5oJkLWu0WTNb9jilbzKqT78W0rWFPXYPIDvNs=","tag":"GTyMiHfmk62F2u2nwmQnog=="}}"#,
+              id: "69453e62c1eea568", plain: "", blob: "U1BLRU5DMSgpKissLS4vMDEyM77HNzBOVhlCJgyCwKcLXpw=")
+    ]
+
+    static func make(_ root: URL, header: String = header, files: [String: Data]? = nil) throws -> URL {
+        let folder = root.appendingPathComponent("Spark/保险箱", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(header.utf8).write(to: folder.appendingPathComponent(".vault.json"))
+        for (name, bytes) in try files ?? [id: #require(Data(base64Encoded: blob, options: .ignoreUnknownCharacters))] {
+            try bytes.write(to: folder.appendingPathComponent(name + ".spark-enc"))
+        }
+        return folder
+    }
+}
+
+@MainActor
+struct VaultTests {
+    private func snapshot(_ folder: URL) throws -> [String: Data] {
+        var result = [String: Data]()
+        for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
+            result[name] = try Data(contentsOf: folder.appendingPathComponent(name))
+        }
+        return result
+    }
+
+    @Test func opensWhatSparkOneWrote() throws {
+        for vector in VaultFixture.vectors {
+            let root = try WorkflowTests().root()
+            let blob = try #require(Data(base64Encoded: vector.blob))
+            _ = try VaultFixture.make(root, header: vector.header, files: [vector.id: blob])
+            let box = try #require(VaultBox(near: root))
+            let key = try box.unlock(vector.password, weakest: 1000)
+            #expect(try box.decrypt(vector.id, key: key) == Data(base64Encoded: vector.plain))
+            #expect(throws: VaultBox.Issue.wrongPassword) { try box.unlock(vector.password + "x", weakest: 1000) }
+            #expect(throws: VaultBox.Issue.damaged) { try box.unlock(vector.password) }
+        }
+    }
+
+    @Test func readsAnArticleWithItsPictureAndNotes() throws {
+        let root = try WorkflowTests().root()
+        let folder = try VaultFixture.make(root), before = try snapshot(folder)
+        for place in [root, root.appendingPathComponent("Spark"), folder] { #expect(VaultBox(near: place)?.folder.path == VaultBox(near: root)?.folder.path) }
+        let box = try #require(VaultBox(near: root))
+        let item = try box.open(VaultFixture.id, key: box.unlock(VaultFixture.password, weakest: 1000))
+        #expect(item.summary.title == "合成文章")
+        #expect(item.summary.kind == "剪藏")
+        #expect(item.body.hasPrefix("# 合成文章\n\n第一段。"))
+        #expect(item.attachment("attachments/%E5%9B%BE%201.png")?.bytes.starts(with: [0x89, 0x50]) == true)
+        #expect(item.remark == "合成备注")
+        #expect(item.excerpts.count == 1)
+
+        let target = try WorkflowTests().root()
+        let first = try item.export(to: target, outside: [root]), second = try item.export(to: target, outside: [root])
+        #expect(first.lastPathComponent == "合成文章" && second.lastPathComponent == "合成文章 2")
+        #expect(try Data(contentsOf: first.appendingPathComponent("合成文章.md")) == item.files[0].bytes)
+        #expect(try Data(contentsOf: first.appendingPathComponent("attachments/图 1.png")) == item.files[1].bytes)
+        #expect(throws: LibraryWriter.Failure.self) { try item.export(to: root.appendingPathComponent("Spark"), outside: [root]) }
+        // The library around the vault is refused too when another library is open.
+        let elsewhere = try WorkflowTests().root()
+        for place in [root, root.appendingPathComponent("Spark"), folder] {
+            #expect(throws: LibraryWriter.Failure.self) { try item.export(to: place, outside: [elsewhere] + box.surroundings) }
+        }
+        #expect(try snapshot(folder) == before)
+    }
+
+    @Test func refusesChangedFilesAndLinks() throws {
+        let root = try WorkflowTests().root()
+        var blob = try #require(Data(base64Encoded: VaultFixture.blob, options: .ignoreUnknownCharacters))
+        let good = blob
+        blob[blob.count - 1] ^= 1
+        let folder = try VaultFixture.make(root, files: [VaultFixture.id: blob, "0000000000000001": good, "0000000000000002": Data("SPKENC1".utf8)])
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("0000000000000003.spark-enc"),
+                                                   withDestinationURL: folder.appendingPathComponent("0000000000000001.spark-enc"))
+        let box = try #require(VaultBox(near: root)), key = try box.unlock(VaultFixture.password, weakest: 1000)
+        let ids = try box.list().ids
+        #expect(ids.count == 4)
+        for id in ids { #expect(throws: VaultBox.Issue.self) { try box.open(id, key: key) } }
+    }
+
+    @Test func locksWhenIdleAndWaitsAfterWrongPasswords() async throws {
+        let root = try WorkflowTests().root()
+        _ = try VaultFixture.make(root)
+        var time = ContinuousClock.now
+        let session = VaultSession(near: root, weakest: 1000, now: { time })
+        await session.unlock(VaultFixture.password)
+        #expect(session.unlocked && session.items.map(\.title) == ["合成文章"])
+        await session.open(VaultFixture.id)
+        #expect(session.item != nil)
+        time += .seconds(599)
+        session.lockIfIdle()
+        #expect(session.unlocked)
+        time += .seconds(1)
+        session.lockIfIdle()
+        #expect(!session.unlocked && session.items.isEmpty && session.item == nil)
+
+        for _ in 0..<5 { await session.unlock("wrong") }
+        let again = VaultSession(near: root, weakest: 1000, now: { time })
+        await again.unlock(VaultFixture.password)
+        #expect(!again.unlocked && again.message.contains("30 秒"))
+        time += .seconds(30)
+        await again.unlock(VaultFixture.password)
+        #expect(again.unlocked)
+        again.lock()
+    }
+}

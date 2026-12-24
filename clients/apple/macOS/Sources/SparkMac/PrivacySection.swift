@@ -13,19 +13,21 @@ struct PrivacySection: View {
     @State private var services = false
     @State private var tasks = false
     @State private var models = false
+    @State private var vault = false
     @State private var rebuild: Task<Void, Never>?
     @State private var confirmRebuild = false
     @State private var indexMessage = ""
 
     private enum Page: String {
         case privacy = "隐私与数据", storage = "存储与缓存", backup = "备份与恢复"
-        case export = "导出资料", models = "模型与费用", permissions = "连接与服务权限"
+        case cleanup = "数据清理", export = "导出资料", models = "模型与费用", permissions = "连接与服务权限"
 
         var id: String {
             switch self {
             case .privacy: "privacy"
             case .storage: "storage"
             case .backup: "backup"
+            case .cleanup: "cleanup"
             case .export: "export"
             case .models: "models"
             case .permissions: "permissions"
@@ -62,6 +64,8 @@ struct PrivacySection: View {
                 case .backup:
                     PrivacyBackupPanel(workspace: workspace, location: currentLibrary.location)
                         .id(currentLibrary.location.storageID)
+                case .cleanup:
+                    CleanupPanel(workspace: workspace, location: currentLibrary.location).id(currentLibrary.location.storageID)
                 case .export:
                     LibraryExportPanel(location: currentLibrary.location).id(currentLibrary.location.storageID)
                 case .models:
@@ -84,6 +88,7 @@ struct PrivacySection: View {
         .background(Theme.paper)
         .foregroundStyle(Theme.ink).tint(prefs.control)
         .sheet(isPresented: $services) { ServicePanel(workspace: workspace) }
+        .sheet(isPresented: $vault) { VaultPanel(library: currentLibrary.location.folder) }
         .sheet(isPresented: $models) {
             if let jobs = workspace.jobs { PrivacyModelSettings(jobs: jobs) }
         }
@@ -111,12 +116,11 @@ struct PrivacySection: View {
             Section("存储位置") {
                 navigation(.storage, "books.vertical", currentLibrary.location.folder.lastPathComponent)
                 navigation(.backup, "clock.arrow.circlepath", "创建本机副本，或校验备份后恢复到新文件夹")
-                Label {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("保险箱")
-                        Text("排除在索引、备份和导出之外。锁定状态不可查看。").foregroundStyle(Theme.muted)
-                    }
-                } icon: { Image(systemName: "lock").foregroundStyle(prefs.signal) }
+                navigation(.cleanup, "photo.stack", "找出没有文章在用的图片和重复图片，确认后移进废纸篓")
+                Button { vault = true } label: {
+                    row("lock", "保险箱", "输入 1.0 的密码后只读查看。排除在索引、备份和导出之外")
+                }
+                .buttonStyle(.plain).accessibilityLabel("保险箱").accessibilityIdentifier("privacy.open.vault")
                 Label {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("废纸篓")
@@ -198,20 +202,24 @@ struct PrivacySection: View {
         Button {
             pages.append(destination)
         } label: {
-            HStack(spacing: 12) {
-                Image(systemName: icon).foregroundStyle(prefs.signal).frame(width: 18)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(destination.rawValue).fontWeight(.semibold)
-                    Text(verbatim: detail).font(.callout).foregroundStyle(Theme.muted)
-                        .lineLimit(2).truncationMode(.middle)
-                }
-                Spacer()
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.muted)
-            }.padding(.vertical, 6).contentShape(Rectangle())
+            row(icon, destination.rawValue, detail)
         }.buttonStyle(.plain)
             .accessibilityLabel(destination.rawValue)
             .accessibilityHint(detail)
             .accessibilityIdentifier("privacy.open." + destination.id)
+    }
+
+    private func row(_ icon: String, _ title: String, _ detail: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).foregroundStyle(prefs.signal).frame(width: 18)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).fontWeight(.semibold)
+                Text(verbatim: detail).font(.callout).foregroundStyle(Theme.muted)
+                    .lineLimit(2).truncationMode(.middle)
+            }
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.muted)
+        }.padding(.vertical, 6).contentShape(Rectangle())
     }
 
     private var canRebuild: Bool {
@@ -313,6 +321,7 @@ struct PrivacySection: View {
         Section("何时发送数据") {
             Text("云端问答需选择 1 至 8 篇资料并点「发送并问答」。会发送问题、标题、正文和批注节选，接续时还会带上当前分支最近六轮对话节选。")
             Text("用云端模型收录或重试整理播客时，须点「发送并整理」才会分批发送所选节目的字幕或转写正文。模型变更后须重新确认。云端连接测试也需确认，仅发送固定测试短句。这些模型请求可能计费。")
+            Text("会议的「大会总结…」用报告模型。选用云端模型时，点「发送并生成」才会发送所选议题的标题和小结节选。")
             Text("服务中的「发送副本…」须预览并确认目标，发送标题与正文，副本初始为私有。共享本人远端资料须确认接收范围，已有附件也随之开放。编辑远端正文时，「保存到原空间」会直接写回并撤销原共享。")
             Text("连接服务时验证凭据并读取服务能力。普通书架搜索在本机进行。「统一搜索」点搜索即向所有已连接空间发送查询词。")
             Text("远端任务点「预览」即发送视频编号和转写选项，再由「提交」启动任务。预览和提交均无需上传本机音视频。")

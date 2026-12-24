@@ -11,7 +11,7 @@ struct RSSPodcast:Sendable {
               let url=URL(string:address,relativeTo:feed.url)?.absoluteURL,
               LocalTasks.valid(url), let host=url.host?.lowercased(),
               url.port == nil || url.port == 443,
-              host == feed.url.host?.lowercased() || host == feed.mediaHost?.lowercased(),
+              host == feed.url.host?.lowercased() || feed.mediaHosts.contains(host),
               url.pathExtension.lowercased()=="vtt", url.fragment == nil else {
             throw LibraryWriter.Failure("请检查 VTT 地址及订阅授权的媒体域名。")
         }

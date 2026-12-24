@@ -141,17 +141,27 @@ extension ShelfPage {
     @ViewBuilder func conferences(_ items:[Article],_ all:[Article])->some View {
         let grouped = Dictionary(grouping:all,by:\.edition)
         if let entries = grouped[view.source],let x=entries.first {
+            // The summary comes first, then the sessions in the order of the program where it is known.
+            let numbers = catalog.order
+            let ordered = entries.contains { $0.meta.agendaOrder != nil } ? items.enumerated().sorted { left, right in
+                func place(_ item:Article)->Int { item.meta.agendaOrder == 0 ? 0 : numbers[item.id] ?? .max }
+                return (place(left.element),left.offset) < (place(right.element),right.offset)
+            }.map(\.element) : items
             let family = grouped.values.compactMap(\.first).filter { $0.seriesName==x.seriesName }.sorted { $0.eventYear>$1.eventYear }
             columns {
                 HStack {
                     link("‹　返回会议书架"){catalog.back(ws)}
                     Spacer()
+                    if ws.isLocal,ws.jobs != nil {
+                        MeetingButton(workspace:ws,articles:entries)
+                        MeetingSummaryButton(workspace:ws,articles:entries)
+                    }
                     Text(x.shelfSubject).font(.caption).foregroundStyle(Theme.muted)
                 }.padding(.bottom,24)
                 Text(x.edition).font(.system(size:24,weight:.bold))
                 Text(items.count==entries.count ? "共 \(items.count) 篇资料":"\(items.count) / \(entries.count) 篇匹配")
                     .foregroundStyle(Theme.muted).padding(.top,6).padding(.bottom,33)
-                ForEach(Array(items.prefix(view.limit))){ a in details(a).id(a.id) }
+                ForEach(Array(ordered.prefix(view.limit))){ a in details(a).id(a.id) }
                 more(items.count,"篇")
             } rail:{
                 heading("同系列会议"){EmptyView()}.padding(.bottom,14)
@@ -221,6 +231,7 @@ extension ShelfPage {
             choice("全部主题",topicsForShelf(all),\.group)
             choice("全部系列",orderedUnique(all.map(\.seriesName)).sorted(),\.family)
             Text("\(n) 场").font(.system(size:12)).foregroundStyle(Theme.muted)
+            if ws.isLocal,ws.jobs != nil { MeetingButton(workspace:ws,articles:[]) }
         }.fixedSize()
     }
     var conferenceModes:some View {
