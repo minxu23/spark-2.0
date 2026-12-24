@@ -40,6 +40,7 @@ struct MineView: View {
                     }
                     .listRowBackground(Color.tone(.soft))
                 }
+                if let sync = session.librarySync, sync.isPossible, let service = session.connection?.service.title { LibrarySyncSection(sync: sync, service: service) }
                 if connection.isLocal, let subscriptions = session.subscriptions {
                     Section {
                         NavigationLink { SubscriptionsView(subscriptions: subscriptions) } label: {
@@ -94,7 +95,8 @@ struct MineView: View {
                 } header: {
                     FormWords("笔记与进度")
                 } footer: {
-                    FormWords(connection.isLocal ? "划线、笔记、星标、已读和读到的位置只存在这台设备上。" : connection.sync.isOn
+                    FormWords(connection.isLocal ? session.librarySync?.isOn == true && session.connection?.sync.isOn == true
+                        ? "已同步的资料，划线、笔记、读后感、星标、稍后再读、已读和读到的位置也会同步，只有你自己能看到。" : "划线、笔记、星标、已读和读到的位置只存在这台设备上。" : connection.sync.isOn
                         ? "划线、笔记、读后感、星标、已读和读到的位置会存到 \(connection.service.title)，只有你自己能看到。没有网络时先存在这台设备上，连上后再同步。"
                         : "新的划线、笔记、星标、已读和读到的位置只存在这台设备上，以前同步过的仍在服务上。断开连接后仍会保留，重新连接同一个账号就能看到。")
                 }
@@ -133,7 +135,7 @@ struct MineView: View {
                         Button("连接其他服务") { adding = true }
                         Button("断开连接", role: .destructive) { leaving = true }
                     } footer: {
-                        FormWords("只有你确认的提交、保存、移到废纸篓、任务操作和你自己的阅读记录，会改动服务上的资料。版本 \(version)")
+                        FormWords("只有你确认的提交、保存、移到废纸篓、任务操作、你自己的阅读记录和你打开的资料库同步，会改动服务上的资料。版本 \(version)")
                     }
                     .listRowBackground(Color.tone(.soft))
                 }
@@ -186,7 +188,7 @@ private struct LibrarySection: View {
         } header: {
             FormWords("本机资料库")
         } footer: {
-            FormWords("只存在这台设备上，会随设备备份。删除 App 会一起删掉。")
+            FormWords(session.librarySync?.isOn == true ? "存在这台设备上，也会随设备备份。没有同步到服务的资料，删除 App 会一起删掉。" : "只存在这台设备上，会随设备备份。删除 App 会一起删掉。")
         }
         .listRowBackground(Color.tone(.soft))
         .task(id: connection.facets.value?.total) { size = await session.librarySize() }

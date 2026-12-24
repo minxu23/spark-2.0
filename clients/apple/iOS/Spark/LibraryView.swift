@@ -185,7 +185,7 @@ struct ShelfListing: View {
 
     private var rows: some View {
         List(selection: $selection) {
-            if list.onlyToday { ExpiryNote(); SyncQuestion(connection: connection) }
+            if list.onlyToday { ExpiryNote(); SyncQuestion(connection: connection); LibrarySyncQuestion() }
             if list.onlyToday, connection.isLocal, let subscriptions = session.subscriptions { FeedStatus(subscriptions: subscriptions).plainRow() }
             if list.onlyToday, connection.isLocal, let episodes = session.episodes { EpisodeStatus(episodes: episodes).plainRow() }
             if list.onlyToday, connection.hasFilters {

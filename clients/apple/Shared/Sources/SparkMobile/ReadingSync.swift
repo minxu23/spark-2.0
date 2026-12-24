@@ -18,7 +18,7 @@ import SparkCore
     @ObservationIgnored private var again = Set<ShelfItem.Key>()
     @ObservationIgnored private var retry: Task<Void, Never>?
     /// The service did not answer the last time.
-    @ObservationIgnored private var cutOff = false
+    @ObservationIgnored private(set) var cutOff = false
     /// Gone, or refused for a reason that asking again does not change. They wait until the app comes back to the front.
     @ObservationIgnored private var skipped = Set<ShelfItem.Key>()
     @ObservationIgnored private var leaving = Set<ShelfItem.Key>()
