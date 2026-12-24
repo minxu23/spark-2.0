@@ -7,18 +7,29 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import dev.sparkcloud.spark2.core.HttpsTransport
+import dev.sparkcloud.spark2.core.LocalLibrary
 import dev.sparkcloud.spark2.core.MobileSession
+import dev.sparkcloud.spark2.core.NoteDraft
+import dev.sparkcloud.spark2.core.Standalone
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 class SparkApp : Application() {
-    /** Belongs to the process, so that turning the phone or closing the window does not end a pairing. */
-    val session by lazy { MobileSession(KeystoreStore(this), HttpsTransport(), CoroutineScope(SupervisorJob() + Dispatchers.Main)) }
+    private val root by lazy { File(filesDir, "Library") }
+
+    /** Belongs to the process, so that turning the phone or closing the window does not end a pairing or the reading of a page. */
+    val session by lazy {
+        MobileSession(KeystoreStore(this), HttpsTransport(), CoroutineScope(SupervisorJob() + Dispatchers.Main), notes = File(filesDir, "Reading"),
+                      standalone = Standalone(LocalLibrary(root), PageCapture(this), fitter = Pictures))
+    }
+    val note by lazy { NoteDraft(root) }
 }
 
 class MainActivity : ComponentActivity() {
-    private val session get() = (application as SparkApp).session
+    private val app get() = application as SparkApp
+    private val session get() = app.session
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -26,7 +37,17 @@ class MainActivity : ComponentActivity() {
         session.restore()
         // An activity that comes back still carries the link of its first start.
         if (savedInstanceState == null) read(intent) else forgetLink()
-        setContent { SparkTheme { RootScreen(session) } }
+        setContent { SparkTheme { RootScreen(session, app.note) } }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        session.resume()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        session.flush()
     }
 
     override fun onNewIntent(intent: Intent) {

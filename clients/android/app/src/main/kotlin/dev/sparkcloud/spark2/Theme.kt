@@ -173,3 +173,18 @@ private val weekday = formatter("M月d日 EEEE")
 fun dayText(seconds: Long): String = moment(seconds).format(day)
 fun timeText(seconds: Long): String = moment(seconds).format(time)
 fun todayText(): String = LocalDateTime.now().format(weekday)
+private val near = formatter("M月d日")
+
+fun shortDay(seconds: Long): String {
+    val then = moment(seconds)
+    val now = LocalDateTime.now()
+    return when {
+        then.toLocalDate() == now.toLocalDate() -> then.format(time)
+        then.toLocalDate() == now.toLocalDate().minusDays(1) -> "昨天"
+        then.year == now.year -> then.format(near)
+        else -> then.format(day)
+    }
+}
+
+/** One line at the edge of the screen that leaves by itself. */
+fun tell(context: android.content.Context, words: String) = android.widget.Toast.makeText(context.applicationContext, words, android.widget.Toast.LENGTH_LONG).show()

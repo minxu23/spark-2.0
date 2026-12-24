@@ -237,6 +237,9 @@ class MobileSession(
         if (local == null && library?.wasOpen == true) showLibrary() else if (showsLocal) local?.clipper?.run()
     }
 
+    /** Work that must not stop when its screen closes. */
+    fun work(run: suspend () -> Unit) { scope.launch { run() } }
+
     /** The app is put away, and may be ended without another word. */
     fun flush() {
         local?.store?.flush()

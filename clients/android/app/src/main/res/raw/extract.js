@@ -1,0 +1,133 @@
+(pageURL, wantsArticle) => {
+  if (!document.body) return []
+  const candidates = 'article,main,[role="main"],.post-content,.entry-content,.article-body'
+  const live = document.querySelector('article,.post-content,.entry-content,.article-body')
+    || document.querySelector('main,[role="main"]') || document.body
+  const clean = s => s.replace(/\s+/g,' ').trim()
+  const titleText = clean(document.title)
+  const visible = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'
+  const gate = /(?:sign in|log in|login|subscribe|register)\s+(?:now\s+)?to\s+(?:continue|read|view|access)|(?:please\s+)?(?:sign in|log in)\s+to\s+your account|(?:请)?(?:登录|登陆|注册|订阅|付费)\s*后\s*(?:继续\s*)?(?:阅读|查看)|仅限(?:付费)?会员|请完成.{0,8}验证|完成验证后即可继续访问/i
+  const blockedTitle = /^(?:403(?: forbidden)?|404(?: not found)?|access denied|forbidden|page not found|just a moment|verify (?:that )?you are human|sign in|log in|login|登录|请登录|访问受限|页面不存在)(?:\s*[.!…。]*\s*$|\s*[|:：–—-])/i
+  const accountPath = /(?:^|\/)(?:login|log-in|signin|sign-in|auth)(?:\/|$)/i
+  const blocked = gate.test(titleText) || blockedTitle.test(titleText) || accountPath.test(new URL(pageURL).pathname)
+    || [...document.querySelectorAll('div,section,span,p,h1,h2,a,[role="alert"],[role="dialog"],[aria-modal="true"],form,.paywall')].some(e => {
+      const value = clean(e.textContent)
+      return value.length <= 240 && (gate.test(value) ||
+        (e.matches('h1,h2,[role="alert"]') && blockedTitle.test(value))) && visible(e)
+    })
+    || [...live.querySelectorAll('input[type="password"]')].some(visible)
+  // Only the beginning of a paid article is public. A note in the middle of the text is an advertisement.
+  const offer = /keep\s+reading|continue\s+reading|finish\s+this\s+article|already\s+a\s+(?:subscriber|member)|subscribe(?:rs?)?\s+(?:to|only)|(?:订阅|付费|会员|登录)后?.{0,6}(?:阅读|查看|解锁)|阅读全文/i
+  const paid = wantsArticle && [...live.querySelectorAll('[class*="paywall" i],[id*="paywall" i]')].some(e => {
+    const value = clean(e.textContent)
+    if (!value || value.length > 2000 || !offer.test(value) || !visible(e)) return false
+    const texts = [...live.querySelectorAll('p')].filter(p => !e.contains(p) && !p.closest('[class*="comment" i],[id*="comment" i],footer,aside'))
+    const size = list => list.reduce((sum,p) => sum + clean(p.textContent).length, 0)
+    const after = size(texts.filter(p => e.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING))
+    return size(texts) > 0 && after*3 <= size(texts)
+  })
+  if (paid) return ['', '', '', '网页只公开了文章的开头，其余部分需要订阅。请打开原网页阅读，或手动粘贴。']
+  if (blocked) return ['', '', '', '网页要求登录、订阅或验证，或页面不可用。请核对原网页。']
+  const placeholder = /^(?:(?:please\s+)?(?:loading(?: (?:page|content|article|image))?|wait|enable javascript(?: to (?:continue|view this page))?)|载入中|加载中|请稍候|暂无内容|正在(?:载入|加载)|没有(?:正文|内容))[\s.。…!！]*$/i
+  const loading = live.matches('[aria-busy="true"]') ||
+    [...live.querySelectorAll('h1,h2,h3,button,[role="status"],[aria-busy="true"]')].some(e =>
+      (e.matches('[aria-busy="true"]') || placeholder.test(clean(e.textContent))) && visible(e))
+  if (loading || placeholder.test(titleText)) return [titleText, '', '', '']
+  const d = document.body.cloneNode(true)
+  d.querySelectorAll('style,script,noscript,template,nav,aside:not(:has(address)),footer,form,button,label[role="button"],[hidden],[inert],[aria-hidden="true"],[role="navigation"],[role="dialog"],.advertisement,.cookie-banner,.share,.mw-editsection,.mw-cite-backlink').forEach(e=>e.remove())
+  const widest = d.querySelectorAll('article').length>1 ? (d.querySelector('main') || d)
+    : [...d.querySelectorAll(candidates)].sort((a,b)=>b.textContent.length-a.textContent.length)[0] || d
+  const teaser = /^(?:read more|continue reading(?: on .+)?|阅读原文|阅读全文|继续阅读|查看全文)[\s.。…»›!！]*$/i
+  const teased = e => {
+    const tail = [...e.querySelectorAll('a[href]')].at(-1)
+    return !!tail && teaser.test(clean(tail.textContent)) && clean(e.textContent).endsWith(clean(tail.textContent))
+  }
+  // A heading that leads to the front page is the name of the site.
+  const isSiteName = e => [...e.querySelectorAll('a[href]')].some(a => {
+    try { const u = new URL(a.getAttribute('href'),pageURL); return u.pathname === '/' && !u.search && !u.hash } catch {return false}
+  })
+  const headingOf = e => clean([...e.querySelectorAll('h1')].find(h => !isSiteName(h))?.textContent || '')
+  const heading = headingOf(widest)
+  // Cleaning may remove the link that shows this is only an excerpt.
+  const wasTeased = teased(widest)
+  const pick = wantsArticle && articleOf(d) || widest
+  // Some pages add the name of the site to the name of the window.
+  const declared = clean(document.querySelector('meta[property="og:title"]')?.getAttribute('content') || '')
+  const title = headingOf(pick) || heading || (declared && titleText.startsWith(declared) ? declared : titleText)
+  const content = pick.cloneNode(true)
+  content.querySelectorAll('header,h1,h2,h3,h4,h5,h6,a').forEach(e=>e.remove())
+  const prose = clean(content.textContent)
+  let base = pageURL
+  try {
+    const declared = document.querySelector('base[href]')?.getAttribute('href')
+    const resolved = declared && new URL(declared,pageURL)
+    if (resolved && resolved.origin === new URL(pageURL).origin && !resolved.username && !resolved.password) base = resolved.href
+  } catch {}
+  const link = (s,plain) => {
+    if (!s || !s.trim()) return ''
+    try {
+      const u = new URL(s,base)
+      return (u.protocol === 'https:' || plain && u.protocol === 'http:') && !u.username && !u.password ? u.href : ''
+    } catch {return ''}
+  }
+  // Some pages keep an address of their own in data-src and the real one in src.
+  const source = e => {
+    const late = e.dataset.src || '', now = e.getAttribute('src') || ''
+    return /^(?:https?:)?\/\//i.test(late) || !/^https:\/\//i.test(now) ? late || now : now
+  }
+  const links = [...pick.querySelectorAll('a[href]')]
+  const linkList = links.some(e => link(e.getAttribute('href')))
+  const image = widest.matches(candidates) && [...pick.querySelectorAll('img')].some(e =>
+    !placeholder.test(clean(e.alt || '')) && link(source(e)))
+  if (placeholder.test(prose) || blockedTitle.test(prose)) return [title, '', '', '']
+  // A long article can end with previews of others.
+  const endsInTeaser = (wasTeased || teased(pick)) && prose.length < 2000
+  const text = prose && /[\p{L}\p{N}]/u.test(prose) && !teaser.test(prose)
+  if (!text && !image && !linkList) return [title, '', '', '']
+  // Brackets inside the name of a link would end it early. Those of a picture belong there.
+  const named = s => s.includes('](') ? s : s.replace(/\[/g,'（').replace(/\]/g,'）')
+  const render = n => {
+    if(n.nodeType===3) return n.textContent.replace(/\s+/g,' ')
+    if(n.nodeType!==1) return ''
+    const t=n.tagName, body=()=>Array.from(n.childNodes,render).join('').trim()
+    if(t==='PRE')return '\n\n```\n'+n.textContent+'\n```\n\n'
+    if(t==='CODE')return '`'+body()+'`'
+    if(t==='BR')return '\n'
+    if(t==='IMG'){let src=link(source(n));return src?'\n\n!['+(n.alt||'').replace(/[\[\]\s]+/g,' ').trim()+'](<'+src+'>)\n\n':''}
+    if(t==='A'&&n.hasAttribute('href')&&link(n.getAttribute('href'),wantsArticle)) {
+      const text = body(), end = '](<'+link(n.getAttribute('href'),wantsArticle)+'>)'
+      if (!wantsArticle) return '['+text+end
+      // The way back from a note, and the marks that lead to it. Inside Spark both lead nowhere.
+      if (n.matches('.footnote-backref,.footnote-back,.reversefootnote,[role="doc-backlink"]')) return ''
+      const at = link(n.getAttribute('href'),true).split('#')
+      if (at.length > 1 && at[0] === pageURL.split('#')[0]) return text
+      // Buttons in a row are separate links.
+      if (!/\n/.test(text)) return !text ? '' : n.querySelector('div,p') ? '\n\n['+named(text)+end+'\n\n' : '['+named(text)+end
+      // A link can't go across paragraphs, so its pictures and its words are written apart.
+      const picture = /!\[[^\]]*\]\(<[^>]*>\)/g
+      const words = clean(text.replace(picture,'').split('\n').map(s => s.trim().replace(/^(?:#{1,6}|>|-)\s+/,'')).join(' '))
+      return '\n\n'+[...(text.match(picture) || []),...(words ? ['['+named(words)+end] : [])].join('\n\n')+'\n\n'
+    }
+    if(t==='TABLE')return '\n\n'+Array.from(n.rows,(r,i)=>'| '+Array.from(r.cells,c=>(wantsArticle?clean(Array.from(c.childNodes,render).join('')):c.textContent.trim()).replace(/\|/g,'\\|')).join(' | ')+' |'+(i?'':'\n|'+'---|'.repeat(r.cells.length))).join('\n')+'\n\n'
+    if(t==='LI') {
+      const list = n.parentElement
+      if (!wantsArticle || list?.tagName !== 'OL') return '\n- '+body()
+      const start = parseInt(list.getAttribute('start') || '1',10) || 1
+      return '\n'+(start+[...list.children].filter(e => e.tagName === 'LI').indexOf(n))+'. '+body()
+    }
+    if(t==='DT'||t==='DD')return '\n'+body()+'\n'
+    if(t==='BLOCKQUOTE')return '\n\n> '+body().replace(/\n/g,'\n> ')+'\n\n'
+    if(/^H[1-6]$/.test(t))return clean(n.textContent)===title?'':'\n\n'+'#'.repeat(+t[1])+' '+body()+'\n\n'
+    if(/^(?:STRONG|B|EM|I)$/.test(t)) {
+      const text = body(), mark = t==='STRONG'||t==='B' ? '**' : '*'
+      return text ? mark+text+mark : ''
+    }
+    if(/^(DIV|SECTION|P|UL|OL|FIGURE|FIGCAPTION)$/.test(t))return '\n\n'+body()+'\n\n'
+    return body()
+  }
+  let markdown = render(pick).replace(/\n{3,}/g,'\n\n').trim()
+  // Some pages hold the same text once for each screen size.
+  if (wantsArticle) markdown = markdown.split('\n\n').filter((part,i,all) => part.length < 40 || part !== all[i-1]).join('\n\n')
+  if (markdown.length > 2000000) return ['', '', '', '网页正文过大，请手动选择需要的内容。']
+  return [title.slice(0,500),markdown,(text || image) && !endsInTeaser ? 'body' : 'links','']
+}

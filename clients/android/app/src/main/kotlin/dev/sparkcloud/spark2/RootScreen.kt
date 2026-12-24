@@ -34,6 +34,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.MobileSession
+import dev.sparkcloud.spark2.core.NoteDraft
+import dev.sparkcloud.spark2.core.ReaderPage
+import dev.sparkcloud.spark2.core.ShelfFilter
 import dev.sparkcloud.spark2.core.ShelfItem
 import kotlinx.coroutines.launch
 
@@ -43,46 +46,72 @@ class Place {
         TODAY("今天", R.drawable.tab_today), SHELF("书架", R.drawable.tab_shelf), MINE("我的", R.drawable.tab_mine)
     }
 
+    /** What lies over the lists and the article. */
+    sealed interface Over {
+        data object Add : Over
+        data object Trash : Over
+        class Edit(val id: String) : Over
+        class Notes(val page: ReaderPage) : Over
+    }
+
     var tab by mutableStateOf(Tab.TODAY)
     var today by mutableStateOf<ShelfItem.Key?>(null)
     var shelf by mutableStateOf<ShelfItem.Key?>(null)
+    /** The part of the shelf that is open. Null shows the overview. */
+    var part by mutableStateOf<ShelfFilter?>(null)
     var search by mutableStateOf("")
     /** The search button of another tab asks for the keyboard. */
     var searching by mutableStateOf(false)
+    var over by mutableStateOf<Over?>(null)
     val todayRows = LazyListState()
-    val shelfRows = LazyListState()
+    private val rows = mutableMapOf<ShelfFilter, LazyListState>()
+
+    fun rows(part: ShelfFilter) = rows.getOrPut(part) { LazyListState() }
+
+    fun open(filter: ShelfFilter?, search: Boolean = false) {
+        if (filter != part) this.search = ""
+        part = filter
+        shelf = null
+        searching = search
+        tab = Tab.SHELF
+    }
 }
 
 @Composable
-fun RootScreen(session: MobileSession) {
-    val connection by session.connection.collectAsStateWithLifecycle()
+fun RootScreen(session: MobileSession, note: NoteDraft) {
+    val current by session.current.collectAsStateWithLifecycle()
     val pairing by session.pairing.collectAsStateWithLifecycle()
     var adding by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     // Access may have ended while the app was away.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { session.recheck() } }
 
-    val covered = pairing != null || adding
+    val connection = current
+    val place = remember(connection) { Place() }
+    val covered = pairing != null || adding || place.over != null
     Box(Modifier.fillMaxSize().background(Spark.colors.paper)) {
         // What lies below keeps its place, and a screen reader does not reach it.
         Box(if (covered) Modifier.clearAndSetSemantics {} else Modifier) {
-            val current = connection
-            if (current == null) {
-                WelcomeScreen(session) { adding = true }
-            } else {
-                val place = remember(current) { Place() }
+            if (connection == null) WelcomeScreen(session) { adding = true } else {
                 val reading = (if (place.tab == Place.Tab.TODAY) place.today else if (place.tab == Place.Tab.SHELF) place.shelf else null) != null
                 Column {
                     Box(Modifier.weight(1f)) {
                         when (place.tab) {
-                            Place.Tab.TODAY -> LibraryScreen(current, current.today, place, place.today, place.todayRows, covered) { place.today = it }
-                            Place.Tab.SHELF -> LibraryScreen(current, current.shelf, place, place.shelf, place.shelfRows, covered) { place.shelf = it }
-                            Place.Tab.MINE -> MineScreen(session, current) { adding = true }
+                            Place.Tab.TODAY -> TodayScreen(connection, place, covered)
+                            Place.Tab.SHELF -> ShelfScreen(connection, place, covered)
+                            Place.Tab.MINE -> MineScreen(session, connection, place) { adding = true }
                         }
                     }
                     if (!reading) Tabs(place)
                 }
             }
+        }
+        if (connection != null) when (val over = place.over) {
+            Place.Over.Add -> AddScreen(connection, place, note)
+            Place.Over.Trash -> TrashScreen(connection, place)
+            is Place.Over.Edit -> EditorScreen(connection, over.id) { place.over = null }
+            is Place.Over.Notes -> NotesScreen(over.page) { place.over = null }
+            null -> Unit
         }
         val step = pairing
         if (step != null) {
@@ -118,8 +147,10 @@ private fun WelcomeScreen(session: MobileSession, add: () -> Unit) {
             Icon(painterResource(R.drawable.spark_mark), null, Modifier.size(26.dp), Spark.colors.signal)
             Text("Spark", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 23.sp)
         }
-        Heading("在手机上接着读", Spark.title)
-        Text("连接你的 Spark Team 或 Spark Cloud，搜索并阅读里面的文章和节目。这个版本只能阅读，不会改动任何资料。", color = Spark.colors.muted)
+        Heading("收下来，慢慢读", Spark.title)
+        Text("在手机上收录网页和随手记，搜索、阅读、划线都不用连电脑。资料只存在这台手机上。", color = Spark.colors.muted)
+        PrimaryButton("直接使用", run = session::showLibrary)
+        Text("已经在用 Spark Team 或 Spark Cloud，也可以连接后阅读里面的文章和节目。", color = Spark.colors.muted)
         notice?.let { Note(it) }
         if (restoring) {
             Working("正在连接上次的服务…")
@@ -127,7 +158,7 @@ private fun WelcomeScreen(session: MobileSession, add: () -> Unit) {
             Note(it, "重新连接", session::restore)
             PlainButton("放弃这个连接", Spark.colors.warm) { session.disconnect() }
         }
-        PrimaryButton("扫码连接", run = add)
+        PlainButton("扫码连接服务", run = add)
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             listOf("在 Mac 版打开「成员与设备」，或在网页版打开「我的」里的「配对移动设备」，生成配对码。",
                    "用这里的「扫码连接」或系统相机扫描二维码。",

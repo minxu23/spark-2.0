@@ -4,45 +4,89 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.text.font.FontWeight
 import dev.sparkcloud.spark2.core.Connection
+import dev.sparkcloud.spark2.core.LocalLibrary
 import dev.sparkcloud.spark2.core.MobileSession
 
 @Composable
-fun MineScreen(session: MobileSession, connection: Connection, add: () -> Unit) {
+fun MineScreen(session: MobileSession, connection: Connection, place: Place, add: () -> Unit) {
     val notice by session.notice.collectAsStateWithLifecycle()
-    val remembers by session.remembers.collectAsStateWithLifecycle()
-    var leaving by remember { mutableStateOf(false) }
-    val expiry = dayText(connection.expires)
+    val service by session.connection.collectAsStateWithLifecycle()
+    val restoring by session.restoring.collectAsStateWithLifecycle()
+    val problem by session.restoreProblem.collectAsStateWithLifecycle()
     Page(Modifier.statusBarsPadding()) {
         Heading("我的", Spark.title)
         notice?.let { Note(it) }
-        if (connection.expiresSoon()) Note("这台设备的授权将在 ${expiry}到期。请在到期前重新配对。", "重新配对", add)
-        Panel {
-            Fact("服务", connection.service.title)
-            Fact("地址", connection.route.hosts.first())
-            Fact("工作空间", connection.info.workspace.take(8))
-            Fact("身份", connection.info.roleTitle)
-            Fact("授权到期", expiry)
+        if (connection.isLocal) LibraryPanel(connection, place) else Panel {
+            Text("本机资料库", fontWeight = FontWeight.SemiBold)
+            Meta("收录网页、写随手记、划线，只存在这台手机上。")
+            PlainButton("打开本机资料库", run = session::showLibrary)
         }
-        Panel {
-            Toggle("在这台设备上保持连接", "打开后，凭据加密存在这台设备上，不会备份或转移到其他手机。文章不会保存在手机上。", remembers, session::setRemember)
+        val now = service
+        when {
+            now != null -> ServicePanel(session, now, connection === now, add)
+            restoring -> Panel { Working("正在连接上次的服务…") }
+            else -> Panel {
+                Text("Spark Team 或 Spark Cloud", fontWeight = FontWeight.SemiBold)
+                Meta("连接后可以阅读里面的文章和节目。本机资料库的内容不会上传。")
+                problem?.let {
+                    Note(it, "重新连接", session::restore)
+                    PlainButton("放弃这个连接", Spark.colors.warm) { session.disconnect() }
+                }
+                PlainButton("扫码连接", run = add)
+            }
         }
-        Panel {
-            PlainButton("连接其他服务", run = add)
-            PlainButton("断开连接", Spark.colors.warm) { leaving = true }
-        }
-        Meta("这个版本只能阅读。版本 ${BuildConfig.VERSION_NAME}")
+        Meta("版本 ${BuildConfig.VERSION_NAME}")
+    }
+}
+
+@Composable
+private fun LibraryPanel(connection: Connection, place: Place) {
+    val stamp by connection.store.stamp.collectAsStateWithLifecycle()
+    val trouble by connection.store.problem.collectAsStateWithLifecycle()
+    var size by remember { mutableStateOf<LocalLibrary.Size?>(null) }
+    LaunchedEffect(connection, stamp) { size = connection.size() }
+    trouble?.let { Note(it) }
+    Panel {
+        Text("本机资料库", fontWeight = FontWeight.SemiBold)
+        size?.let { Fact("资料", "${it.count} 篇，占用 ${bytesText(it.bytes)}") }
+        Meta("只存在这台手机上，不会备份。卸载 Spark 会一起删除。")
+        PlainButton("废纸篓") { place.over = Place.Over.Trash }
+    }
+}
+
+private fun bytesText(bytes: Long) = if (bytes < 1_048_576) "${(bytes + 1023) / 1024} KB" else "%.1f MB".format(java.util.Locale.CHINA, bytes / 1_048_576.0)
+
+@Composable
+private fun ServicePanel(session: MobileSession, service: Connection, isShown: Boolean, add: () -> Unit) {
+    val remembers by session.remembers.collectAsStateWithLifecycle()
+    var leaving by remember { mutableStateOf(false) }
+    val expiry = dayText(service.expires)
+    if (service.expiresSoon()) Note("这台设备的授权将在 ${expiry}到期。请在到期前重新配对。", "重新配对", add)
+    Panel {
+        Text(service.service.title, fontWeight = FontWeight.SemiBold)
+        if (!isShown) PlainButton("打开 ${service.service.title}", run = session::showService)
+        Fact("地址", service.route.hosts.first())
+        Fact("工作空间", service.info.workspace.take(8))
+        Fact("身份", service.info.roleTitle)
+        Fact("授权到期", expiry)
+        Meta("这个版本里，服务上的资料只能阅读。")
+        Toggle("在这台设备上保持连接", "打开后，凭据加密存在这台设备上，不会备份或转移到其他手机。服务上的文章不会保存在手机上。", remembers, session::setRemember)
+        PlainButton("连接其他服务", run = add)
+        PlainButton("断开连接", Spark.colors.warm) { leaving = true }
     }
     if (leaving) {
         AlertDialog({ leaving = false }, { PlainButton("断开连接", Spark.colors.warm) { leaving = false; session.disconnect() } },
                     dismissButton = { PlainButton("取消") { leaving = false } },
-                    title = { Text("断开 ${connection.service.title}？") },
+                    title = { Text("断开 ${service.service.title}？") },
                     text = { Text("服务会解除这台设备的授权。再次使用时需要重新配对，服务上的资料不受影响。") })
     }
 }

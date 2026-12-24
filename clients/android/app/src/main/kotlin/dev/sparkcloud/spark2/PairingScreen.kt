@@ -116,15 +116,15 @@ fun Toggle(title: String, detail: String, on: Boolean, change: (Boolean) -> Unit
 ) {
     Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
         Text(title)
-        Meta(detail)
+        if (detail.isNotEmpty()) Meta(detail)
     }
     Switch(on, null)
 }
 
 @Composable
 fun Field(text: String, change: (String) -> Unit, name: String, modifier: Modifier = Modifier, hint: String? = null,
-          style: TextStyle = Spark.body, keyboard: KeyboardOptions = KeyboardOptions.Default, trailing: (@Composable () -> Unit)? = null) =
-    TextField(text, change, modifier.fillMaxWidth().semantics { contentDescription = name }, singleLine = true, textStyle = style,
+          style: TextStyle = Spark.body, keyboard: KeyboardOptions = KeyboardOptions.Default, lines: Int = 1, trailing: (@Composable () -> Unit)? = null) =
+    TextField(text, change, modifier.fillMaxWidth().semantics { contentDescription = name }, singleLine = lines == 1, maxLines = lines, textStyle = style,
               placeholder = hint?.let { { Text(it, color = Spark.colors.muted) } }, trailingIcon = trailing, keyboardOptions = keyboard,
               shape = RoundedCornerShape(14.dp),
               colors = TextFieldDefaults.colors(

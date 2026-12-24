@@ -1,0 +1,158 @@
+package dev.sparkcloud.spark2
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.sparkcloud.spark2.core.Clip
+import dev.sparkcloud.spark2.core.Connection
+import dev.sparkcloud.spark2.core.LinkText
+import dev.sparkcloud.spark2.core.LocalLibrary
+import dev.sparkcloud.spark2.core.NoteDraft
+import dev.sparkcloud.spark2.core.SparkText
+import kotlinx.coroutines.launch
+
+/** 「收录」: a web page, a note or files of the phone. */
+@Composable
+fun AddScreen(connection: Connection, place: Place, note: NoteDraft) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var incoming by remember { mutableStateOf<Incoming?>(null) }
+    var link by remember { mutableStateOf("") }
+    var words by remember { mutableStateOf(note.text) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val close = { place.over = null }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) scope.launch { incoming = Incoming.of("", "", uris, context) }
+    }
+    BackHandler { if (incoming != null) incoming = null else close() }
+    val chosen = incoming
+    Sheet("收录", "关闭", close) {
+        if (chosen != null) {
+            CollectForm(connection, chosen, close = { incoming = null }) { close(); tell(context, if (chosen.address != null) "已存进本机资料库，正在取正文" else "已存进本机资料库") }
+            return@Sheet
+        }
+        problem?.let { Note(it) }
+        Panel {
+            Text("网页", fontWeight = FontWeight.SemiBold)
+            Field(link, { link = it; problem = null }, "网页地址", hint = "https://…", keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri))
+            PlainButton("收录网页", if (link.isBlank()) Spark.colors.muted else Spark.colors.accent) {
+                if (link.isBlank()) return@PlainButton
+                val address = LinkText.typed(link)
+                if (address == null) problem = "没有看懂这个地址。请粘贴完整的网页链接。"
+                else scope.launch { incoming = Incoming.of(address, "", emptyList(), context) }
+            }
+        }
+        Panel {
+            Text("随手记", fontWeight = FontWeight.SemiBold)
+            Field(words, { words = it; note.set(it); problem = null }, "随手记", hint = "想到什么写什么，第一行会作为标题", lines = 14)
+            PlainButton(if (saving) "正在存…" else "存下", if (!SparkText.hasVisibleText(words) || saving) Spark.colors.muted else Spark.colors.accent) {
+                if (!SparkText.hasVisibleText(words) || saving) return@PlainButton
+                saving = true
+                scope.launch {
+                    try {
+                        connection.collect(Clip(NoteDraft.title(words).ifEmpty { "随手记" }, text = words))
+                        note.set("")
+                        close()
+                        tell(context, "已存进本机资料库")
+                    } catch (failed: LocalLibrary.Problem) {
+                        problem = failed.words
+                        saving = false
+                    }
+                }
+            }
+        }
+        Panel {
+            Text("文件", fontWeight = FontWeight.SemiBold)
+            Meta("图片和 PDF 作为附件，文本和 Markdown 成为正文。一次最多 32 个，合计不超过 10 MB。")
+            PlainButton("选择文件") { pick.launch("*/*") }
+        }
+        Meta("在浏览器或其他应用里点「分享」，再选「收录到 Spark」，也能存进来。")
+    }
+}
+
+/** Changes the title and the text. */
+@Composable
+fun EditorScreen(connection: Connection, id: String, close: () -> Unit) {
+    val editor = remember(id) { connection.editor(id) } ?: return close()
+    val state by editor.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var leaving by remember { mutableStateOf(false) }
+    LaunchedEffect(editor) { editor.open() }
+    LaunchedEffect(state.saved) { if (state.saved != null) close() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { editor.keep() }
+    DisposableEffect(editor) { onDispose { editor.keep() } }
+    val leave = { if (editor.isChanged) leaving = true else close() }
+    BackHandler(onBack = leave)
+    Sheet("编辑", "取消", leave) {
+        state.problem?.let { Note(it) }
+        if (!state.ready) { if (state.problem == null) Working("正在读取…"); return@Sheet }
+        if (state.resumed) Note("这是上次没有保存的修改。", "放弃，重新读取") { editor.discard(); scope.launch { editor.open() } }
+        if (state.conflict) Panel {
+            Text("这篇在你编辑时有了新内容，没有直接覆盖。可以把你的修改另存一篇，或放弃修改看最新内容。")
+            PlainButton("另存为新的一篇") { scope.launch { editor.saveCopy() } }
+            PlainButton("放弃我的修改", Spark.colors.warm) { editor.discard(); scope.launch { editor.open() } }
+        }
+        Field(state.title, { editor.change(title = it) }, "标题", hint = "标题")
+        Field(state.body, { editor.change(body = it) }, "正文", hint = "正文，支持 Markdown", lines = 18)
+        if (!state.conflict) PrimaryButton(if (state.saving) "正在保存…" else "保存", !state.saving) { scope.launch { editor.save() } }
+    }
+    if (leaving) AlertDialog({ leaving = false }, { PlainButton("留着，下次继续") { leaving = false; if (editor.keep()) close() } }, containerColor = Spark.colors.paper,
+                             dismissButton = { PlainButton("放弃修改", Spark.colors.warm) { leaving = false; editor.discard(); close() } },
+                             title = { Text("修改还没有保存") }, text = { Text("可以留着草稿，下次编辑这篇时接着改。") })
+}
+
+@Composable
+fun TrashScreen(connection: Connection, place: Place) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var items by remember { mutableStateOf<List<LocalLibrary.Trashed>?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf<LocalLibrary.Trashed?>(null) }
+    var round by remember { mutableIntStateOf(0) }
+    val close = { place.over = null }
+    BackHandler(onBack = close)
+    LaunchedEffect(round) { try { items = connection.trash() } catch (failed: LocalLibrary.Problem) { problem = failed.words } }
+    Sheet("废纸篓", "关闭", close) {
+        problem?.let { Note(it) }
+        val now = items
+        if (now == null) { if (problem == null) Working("正在读取…"); return@Sheet }
+        if (now.isEmpty()) Meta("废纸篓是空的。") else Meta("这里的内容不会自动删除，搜索和书架里看不到。")
+        now.forEach { item ->
+            Panel {
+                Text(item.title, fontWeight = FontWeight.Medium)
+                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    PlainButton("恢复") { scope.launch { problem = connection.setArchived(item.id, false); if (problem == null) tell(context, "已恢复到书架"); round += 1 } }
+                    PlainButton("彻底删除", Spark.colors.warm) { deleting = item }
+                }
+            }
+        }
+    }
+    deleting?.let { item ->
+        AlertDialog({ deleting = null }, { PlainButton("彻底删除", Spark.colors.warm) { deleting = null; scope.launch { problem = connection.deleteForever(item.id); round += 1 } } },
+                    containerColor = Spark.colors.paper, dismissButton = { PlainButton("取消") { deleting = null } },
+                    title = { Text("彻底删除「${item.title.take(40)}」？") }, text = { Text("正文、附件、划线和笔记都会从这台手机上删除，不能恢复。") })
+    }
+}
