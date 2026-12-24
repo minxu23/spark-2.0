@@ -97,10 +97,13 @@ struct InvestmentDataSources: View {
     let context: InvestmentContext
     var body: some View {
         HStack(spacing: 10) {
-            Text("美国公司可从 SEC 导入，内地和香港的公司请手工录入。").foregroundStyle(Theme.muted)
+            Text("美国公司可从 SEC 导入，内地和香港的公司请手工录入，或从 CSV 导入。").foregroundStyle(Theme.muted)
             Button("各市场的数据…") { context.present(.sources) }.buttonStyle(.link).foregroundStyle(Theme.accent)
             Spacer()
-            if context.editable { Button("从 SEC 导入…") { context.present(.importing) } }
+            if context.editable {
+                Button("从文件夹导入…") { context.present(.intake) }
+                Button("从 SEC 导入…") { context.present(.importing) }
+            }
         }.padding(.top, 6)
         if context.current, let news = context.store.newFiling(context.entry) {
             HStack {

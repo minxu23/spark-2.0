@@ -9,7 +9,7 @@ import Testing
 struct InvestmentRemoteTests {
     /// Breaks the connection before or after a request reaches the service.
     private final class Network: @unchecked Sendable {
-        enum Mode { case up, down, loseAnswer }
+        enum Mode { case up, down, loseAnswer, full }
         private let lock = NSLock()
         private var state = Mode.up
         var mode: Mode {
@@ -18,6 +18,9 @@ struct InvestmentRemoteTests {
         }
         func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
             if mode == .down { throw URLError(.notConnectedToInternet) }
+            if mode == .full, let url = request.url, let refusal = HTTPURLResponse(url: url, statusCode: 507, httpVersion: nil, headerFields: nil) {
+                return (Data(#"{"error":"storage_full"}"#.utf8), refusal)
+            }
             let answer = try await ServiceConnection.transmit(request)
             if mode == .loseAnswer { throw URLError(.networkConnectionLost) }
             return answer
@@ -48,6 +51,72 @@ struct InvestmentRemoteTests {
     private func thesis(_ text: String, me: String, base: Int = 0, reason: String? = nil) -> InvestmentChange {
         let data: InvestmentValue = ["statement": .text(text), "status": "pending", "owner": .text(me)]
         return .init("thesis", "t1", base: base, data.setting("reason", reason.map { .text($0) }))
+    }
+
+    @Test func importedFilesArriveOnceEvenWhenTheAnswerIsLost() async throws {
+        let a = try await Person("A"), id = try await project(a.store, a.link)
+        let chosen = FileManager.default.temporaryDirectory.appendingPathComponent("SparkIntake-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: chosen.appendingPathComponent("公告"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: chosen) }
+        for n in 1...3 { try Data("第 \(n) 份公告".utf8).write(to: chosen.appendingPathComponent("公告/\(n).txt")) }
+        try Data((InvestmentTable.template + "毛利率,%,,2026Q3,实际,38,,,\n").utf8).write(to: chosen.appendingPathComponent("数值.csv"))
+        for mode in [Network.Mode.down, .loseAnswer] {
+            let intake = InvestmentIntake(store: a.store, project: id)
+            await intake.load([chosen])
+            a.network.mode = mode
+            await intake.run()
+            a.network.mode = .up
+            // It stops at once and leaves nothing waiting that could arrive a second time.
+            #expect(!intake.interruption.isEmpty && intake.items.count { $0.outcome != nil } == 1 && a.store.drafts(id).isEmpty)
+            await a.store.load(open: id)
+        }
+        let intake = InvestmentIntake(store: a.store, project: id)
+        await intake.load([chosen])
+        #expect(intake.plan().duplicates.count == 1)
+        await intake.run()
+        let entry = try #require(a.store.entry(id))
+        #expect(entry.project.availableMaterials.count == 3 && entry.project.current("observation").count == 1)
+        #expect(entry.project.availableMaterials.allSatisfy { $0.model == .none && $0.category == (entry.sorts ? "disclosure" : nil) })
+        #expect(entry.sorts == (ProcessInfo.processInfo.environment["SPARK_INVESTMENT_OLD"] == nil))
+        guard entry.sorts else { return }
+
+        // The others see the category. Only the person who put the material in can change it, and its permissions stay.
+        let b = try await Person("B")
+        var people = try await a.store.candidates(id)
+        people[try #require(people.firstIndex { $0.member == b.link.info.member })].access = "edit"
+        try await a.store.save(id, base: entry.project.info.seq, participants: people.filter { !$0.access.isEmpty })
+        let material = try #require(entry.project.availableMaterials.first)
+        try await a.store.allow(id, material.id, model: .local, export: true)
+        try await a.store.sort(id, #require(a.store.entry(id)?.project.materials[material.id]), as: "policy")
+        await b.store.load(open: id)
+        let seen = try #require(b.store.entry(id)?.project.materials[material.id])
+        #expect(seen.category == "policy" && seen.model == .local && seen.export)
+        await #expect(throws: InvestmentProblem.self) { try await b.store.sort(id, seen, as: "news") }
+
+        // A report is registered together with its own text. Nobody else can say what a material was made from.
+        func report(_ key: String, _ own: String) -> InvestmentChange {
+            .init("report", key, ["title": "毛利率复核", "material": .text(own), "materials": .list([.text(material.id)]), "asOf": "2026-11-01"])
+        }
+        try await b.store.write(id, [report("r1", "m9")], material: .init(kind: "document", resource: "Spark/研究报告/复核.md", title: "毛利率复核", text: .init(body: "正文"), model: .none), materialID: "m9")
+        #expect(b.store.entry(id)?.project.record("report", "r1")?.data?.strings("materials") == [material.id])
+        let other = try #require(entry.project.availableMaterials.last)
+        await #expect(throws: InvestmentProblem(403, "not_owner")) { try await b.store.write(id, [report("r2", other.id)]) }
+    }
+
+    @Test func aFullServerSaysSoAndLeavesNoDraft() async throws {
+        let a = try await Person("A"), id = try await project(a.store, a.link)
+        let chosen = FileManager.default.temporaryDirectory.appendingPathComponent("SparkIntake-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: chosen, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: chosen) }
+        for n in 1...3 { try Data("第 \(n) 份".utf8).write(to: chosen.appendingPathComponent("\(n).txt")) }
+        let intake = InvestmentIntake(store: a.store, project: id)
+        await intake.load([chosen])
+        a.network.mode = .full
+        await #expect(throws: InvestmentProblem(507, "storage_full")) { try await a.store.write(id, [thesis("扩产后毛利率回到 40%", me: a.link.info.member)]) }
+        await intake.run()
+        #expect(a.store.drafts(id).isEmpty && a.store.entry(id)?.remote?.offline == false)
+        #expect(intake.interruption.contains("存储空间不足") && intake.items.count { $0.outcome != nil } == 1)
+        #expect(InvestmentProblem(507, "storage_full").localizedDescription == "服务器的存储空间不足，这次没有保存。请联系管理员。")
     }
 
     @Test func twoPeopleShareAProjectUntilOneIsRemoved() async throws {

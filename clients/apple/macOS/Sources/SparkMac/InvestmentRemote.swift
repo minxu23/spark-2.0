@@ -11,6 +11,8 @@ struct InvestmentCapability: Decodable, Sendable {
     var excerpts: Bool?
     /// Projects that study rivals or an industry.
     var competition: Bool?
+    /// What kind of material each one is.
+    var categories: Bool?
 }
 
 struct InvestmentParticipant: Decodable, Equatable, Identifiable, Sendable {
@@ -118,7 +120,7 @@ extension ServiceConnection {
     private func research<T: Decodable & Sendable>(_ op: String, _ payload: InvestmentValue = [:]) async throws -> T {
         let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(payload)) as? [String: Any]
         do { return try await call("investment_" + op, object ?? [:]) } catch let failure as Failure {
-            guard let reason = failure.reason, failure.code < 500, failure.code != 401, reason != "access_denied" else { throw failure }
+            guard let reason = failure.reason, failure.code < 500 || reason == "storage_full", failure.code != 401, reason != "access_denied" else { throw failure }
             throw InvestmentProblem(failure.code, reason, field: failure.field, records: failure.records)
         }
     }
@@ -189,7 +191,8 @@ extension ServiceConnection {
                 "summary": .text(material.text.summary), "origin": .text(material.origin), "published": .text(String(material.published.prefix(10))),
                 "file": .text(material.file ?? ""), "model": .text(material.model.rawValue), "export": .bool(material.export)
             ]
-            payload = payload.setting("material", sent.setting("viewers", material.viewers.map { .list($0.map { .text($0) }) }))
+            payload = payload.setting("material", sent.setting("viewers", material.viewers.map { .list($0.map { .text($0) }) })
+                .setting("category", material.category.map { .text($0) }))
         }
         let written: Written = try await research("write", payload)
         return written.material
@@ -208,10 +211,10 @@ extension ServiceConnection {
     }
 
     /// `viewers` stays as it is when nil. An empty list means everyone.
-    func allowResearch(_ id: String, _ material: String, model: InvestmentMaterial.Processing, export: Bool, viewers: [String]?) async throws {
+    func allowResearch(_ id: String, _ material: String, model: InvestmentMaterial.Processing, export: Bool, viewers: [String]?, category: String? = nil) async throws {
         let payload: InvestmentValue = ["id": .text(id), "material": .text(material), "request": .text(UUID().uuidString),
                                         "model": .text(model.rawValue), "export": .bool(export)]
-        let _: Done = try await research("material_save", payload.setting("viewers", viewers.map { .list($0.map { .text($0) }) }))
+        let _: Done = try await research("material_save", payload.setting("viewers", viewers.map { .list($0.map { .text($0) }) }).setting("category", category.map { .text($0) }))
     }
 
     func withdrawResearch(_ id: String, _ request: String, _ material: String, excerpts: Bool?) async throws {

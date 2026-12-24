@@ -29,6 +29,7 @@ struct InvestmentSheetView: View {
             case .questions: InvestmentQuestionSheet(store: store, entry: entry)
             case .sources: InvestmentSourcesSheet()
             case .importing: InvestmentImportSheet(store: store, project: project)
+            case .intake: InvestmentIntakeSheet(store: store, project: project)
             case .starters: InvestmentStarterSheet(store: store, project: project)
             case .preview: InvestmentPreviewForm(store: store, project: project)
             case .calculation(let record): InvestmentCalculationForm(store: store, project: project, record: record)
@@ -50,15 +51,18 @@ struct InvestmentFrame<Content: View, Actions: View>: View {
     let title: String
     let width: CGFloat
     let error: String
+    /// False once there is nothing left to cancel and `actions` holds the button that closes.
+    let cancels: Bool
     let content: Content
     let actions: Actions
     @Environment(\.dismiss) private var dismiss
 
-    init(_ title: String, width: CGFloat = 520, error: String = "", @ViewBuilder content: () -> Content,
+    init(_ title: String, width: CGFloat = 520, error: String = "", cancels: Bool = true, @ViewBuilder content: () -> Content,
          @ViewBuilder actions: () -> Actions = { EmptyView() }) {
         self.title = title
         self.width = width
         self.error = error
+        self.cancels = cancels
         self.content = content()
         self.actions = actions()
     }
@@ -72,7 +76,7 @@ struct InvestmentFrame<Content: View, Actions: View>: View {
             if !error.isEmpty { Text(error).foregroundStyle(Theme.gold).textSelection(.enabled).padding(.top, 10) }
             HStack {
                 Spacer()
-                Button(Actions.self == EmptyView.self ? "关闭" : "取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                if cancels { Button(Actions.self == EmptyView.self ? "关闭" : "取消", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction) }
                 actions
             }.padding(.top, 16)
         }
