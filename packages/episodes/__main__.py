@@ -9,7 +9,7 @@ import sys
 import tempfile
 from threading import Lock
 
-from . import captions, edition, models, notes, speech
+from . import answers, captions, edition, models, notes, speech
 from .captions import Failure
 from packages.foundation import subscription_fetch
 
@@ -139,7 +139,11 @@ def test(task):
     return {"ok": True}
 
 
-STAGES = dict(collect=collect, transcribe=transcribe, summarize=summarize, test=test)
+def answer(task):
+    return answers.write(task, lambda prompt, limit: models.complete(task["model"], prompt, limit))
+
+
+STAGES = dict(collect=collect, transcribe=transcribe, summarize=summarize, test=test, answer=answer)
 
 
 def main():

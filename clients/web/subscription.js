@@ -34,6 +34,7 @@ let access = null;
 let exact = null;
 let shelf = null;
 let editor = null;
+let answers = null;
 const readingViews = new Set(["today", "shelf", "review"]);
 const workbenchViews = new Map([["inbox", "待处理"], ["overview", "工作概览"], ["sources", "管理来源"],
   ["jobs", "任务中心"], ["results", "成果"], ["research", "研究项目"], ["members", "成员管理"]]);
@@ -316,7 +317,7 @@ function disconnect(message = "", error = false, keep = error) {
   laterStep = null;
   lock(false);
   inbox = null;
-  const others = composer !== null || personalDrafts.size > 0 || readingDrafts.size > 0 || reviewDirty() || research?.dirty() || exact.unsaved();
+  const others = composer !== null || answers.asking() || answers.written() || personalDrafts.size > 0 || readingDrafts.size > 0 || reviewDirty() || research?.dirty() || exact.unsaved();
   const kept = editor.reset(keep);
   choices = [];
   clipping = null;
@@ -332,6 +333,7 @@ function disconnect(message = "", error = false, keep = error) {
   pairingTicket = null;
   if (!joining?.unsure) joining = null;
   showChosen();
+  answers.reset();
   access.reset();
   shelf.reset();
   remember("");
@@ -941,20 +943,19 @@ function reviewTools() {
   return `<div class="actions">${recentReviews.map((r,i) => button("恢复 · " + (r.title || r.target.id),"review-open",i)).join("")}
     ${relayReview() ? '<label>接力码 <input id="review-ref" autocomplete="off"></label>' + button("接收复盘","review-resolve") : ""}</div>
     ${picks.length || reviewDirty() ? `<label>标题 <input id="review-title" value="${esc(content.title)}"></label>
-    ${content.messages.map(m => `<p>${m.role === "user" ? "我" : "助手"} · ${esc(m.text)}
-      ${m.sourceIndices.map(i => button("原段 " + (i+1),"review-cite",i)).join("")}</p>`).join("")}
     <label>随保存同步的草稿 <textarea id="review-draft">${esc(content.draft || "")}</textarea></label>
     <div class="actions">${button("保存会话","review-save","","",!picks.length)}
-    ${savedReview ? button("删除会话","review-delete") + (relayReview() ? button("接力已保存版本","review-issue") : "") : ""}</div>
+    ${savedReview ? button("删除会话","review-delete") + (relayReview() ? button("接力已保存版本","review-issue") : "") : ""}
+    ${content.messages.length ? button("导出 Markdown","review-export") : ""}</div>
     ${relay ? '<p>接力码（5 分钟有效）<code>' + esc(relay) + '</code></p>' : ""}` : ""}`;
 }
 
-const reviewFields = new Set(["review-title", "review-draft", "review-ref"]);
-let composing = false;
+const reviewFields = new Set(["review-title", "review-draft", "review-ref", "review-question"]);
+let composing = "";
 let reviewRedraw = false;
-document.addEventListener("compositionstart", ({target}) => { composing = reviewFields.has(target.id); });
+document.addEventListener("compositionstart", ({target}) => { composing = reviewFields.has(target.id) ? target.id : ""; });
 document.addEventListener("compositionend", () => {
-  composing = false;
+  composing = "";
   if (!reviewRedraw) return;
   reviewRedraw = false;
   // The final input event of the composition is delivered first.
@@ -964,7 +965,7 @@ document.addEventListener("compositionend", () => {
 // Redraw without interrupting the field in use.
 function drawReview() {
   const html = renderReview();
-  if (composing && $("review-draft") && html.includes('id="review-draft"')) {
+  if (composing && $(composing) && html.includes(`id="${composing}"`)) {
     reviewRedraw = true;
     return;
   }
@@ -972,7 +973,8 @@ function drawReview() {
   const ref = $("review-ref")?.value;
   const { selectionStart, selectionEnd, scrollTop } = field ?? {};
   $("main-list").innerHTML = html;
-  composing = false;
+  answers.drawn(picks.length);
+  composing = "";
   if (ref && $("review-ref")) $("review-ref").value = ref;
   const next = field && $(field.id);
   if (!next) return;
@@ -1004,7 +1006,9 @@ function reviewSources() {
 }
 
 function sameSources(latest) {
-  return validSnapshot(latest) && latest.sources.length === picks.length &&
+  // Paragraphs that joined a conversation stand at the end until they are saved.
+  const joined = content.messages.length > 0 && latest.sources?.length < picks.length;
+  return validSnapshot(latest) && (joined || latest.sources.length === picks.length) &&
       latest.sources.every((s,i) => s && s.kind === picks[i].kind && s.id === picks[i].id &&
         s.rev === picks[i].rev && s.section === picks[i].section &&
         s.paragraph === picks[i].index && canonicalReviewQuote(s.quote) === canonicalReviewQuote(picks[i].text));
@@ -1021,7 +1025,7 @@ function keepReviewCopy(latest) {
 
 function clearPrivateReview() {
   resetReview();
-  if (reading?.citation) {
+  if (reading?.citation && !reading.report) {
     stopReading();
     $("dialog").close();
     $("dialog").replaceChildren();
@@ -1045,6 +1049,11 @@ async function postReview(operation, payload) {
 
 async function reviewAction(action, value) {
   if (!syncReview() || view !== "review" || foregroundCheck === reviewTicket) return;
+  if (["review-open", "review-resolve", "review-delete"].includes(action) && answering()) return;
+  if (keeping) {
+    await keeping;
+    if (view !== "review" || foregroundCheck === reviewTicket) return;
+  }
   const usesHandoff = action === "review-issue" || action === "review-resolve";
   if (usesHandoff && !relayReview()) return;
   const ref = $("review-ref")?.value.trim();
@@ -1168,6 +1177,7 @@ function keepReviewOffline() {
 }
 
 function resetReview() {
+  answers?.drop();
   setReviewDeadline(0);
   detachReview();
   recentGeneration++;
@@ -1176,6 +1186,73 @@ function resetReview() {
   reportReady = false;
   reviewStatus = "";
   reviewTicket++;
+}
+
+// An answer costs money, so it goes into the saved session at once, without interrupting what is being typed.
+let keeping = null;
+function keepAnswer() {
+  if (!syncReview() || !picks.length || keeping || foregroundCheck === reviewTicket || !validContent(content, picks.length)) return;
+  const kept = content, snapshot = snapshotOf(content), active = session;
+  const target = savedReview?.target ?? pendingReview?.target ?? { kind: "session", id: crypto.randomUUID() };
+  const body = { target, baseVersion: savedReview?.version ?? 0, sources: reviewSources(), content: JSON.parse(snapshot) };
+  const key = JSON.stringify(body);
+  if (pendingReview?.key !== key) pendingReview = { key, target, request: crypto.randomUUID() };
+  // A check that began before must not take the new version for a change from elsewhere.
+  reviewTicket++;
+  keeping = (async () => {
+    try {
+      const result = await post("review_save", { ...body, request: pendingReview.request });
+      if (content !== kept) return;
+      if (!Number.isSafeInteger(result.version) || result.version <= body.baseVersion) throw new Error();
+      savedReview = { target, version: result.version, snapshot };
+      pendingReview = null;
+      reviewStatus = "回答已随会话保存。";
+      if (view === "review") listReviews();
+    } catch (error) {
+      if (active !== session) return;
+      if (error.status === 401) return disconnect("会话已失效，请重新连接。", true);
+      if (content === kept) reviewStatus = "回答还没有保存到会话，请点「保存会话」。";
+    } finally {
+      keeping = null;
+    }
+    if (active === session && view === "review") render();
+  })();
+}
+
+const answering = () => answers.asking() && (notify("正在回答，请等它结束或先停止。", true), true);
+
+// With a conversation, new paragraphs join at the end, so that its numbers stay right.
+function changedPicks(joined) {
+  if (!joined || !content.messages.length) detachKeepingDraft();
+  reportReady = false;
+  reviewTicket++;
+  reviewStatus = "";
+}
+const mayDrop = () => !answering() && (!content.messages.length ||
+  window.confirm("移出这一段会清空页面上的问答。已保存的会话仍在「复盘」顶部。继续？"));
+const mostPicks = () => syncReview() ? 20 : 12;
+
+function addPicks(rows) {
+  const fresh = rows.filter(row => row.text.length <= 12000 && !picks.some(p => p.kind === row.kind && p.id === row.id && p.section === row.section && p.index === row.index))
+    .slice(0, Math.max(0, mostPicks() - picks.length));
+  if (!fresh.length) { notify("没有加入新的段落。选材可能已达上限，或这些段落已经选过。", true); return 0; }
+  picks.push(...fresh);
+  changedPicks(true);
+  render();
+  return fresh.length;
+}
+
+// The whole article, or as many of its longest paragraphs as there is room for, in their order.
+function pickArticle(reader) {
+  const { kind, id, data, section, sections } = reader;
+  const room = mostPicks() - picks.length;
+  const all = sections[section].map((text, index) => ({ kind, id, rev: data.rev, section, index, text, title: data.title }))
+    .filter(({ text, index }) => pickIndex(reader, index) < 0 && text.length <= 12000 && !/^#{1,6}\s|^!\[[^\]]*\]\([^)]*\)$/.test(text.trim()) && text.trim());
+  const chosen = new Set([...all].sort((a, b) => b.text.length - a.text.length).slice(0, Math.max(0, room)));
+  const added = addPicks(all.filter(row => chosen.has(row)));
+  if (!added) return;
+  renderReader(reader);
+  notify(added < all.length ? `选材最多 ${mostPicks()} 段，已加入最长的 ${added} 段，还有 ${all.length - added} 段没有加入。` : `已加入 ${added} 段，可在「复盘」查看。`);
 }
 
 function pickIndex(reader, index) {
@@ -1187,17 +1264,16 @@ function togglePick(reader, index, control) {
   const text = reader.sections[reader.section][index];
   if (!text) return;
   const old = pickIndex(reader, index);
-  if (old >= 0) picks.splice(old, 1);
-  else {
-    if (picks.length >= (syncReview() ? 20 : 12)) return notify("选材已达上限，请先移除部分选材。", true);
+  if (old >= 0) {
+    if (!mayDrop()) return;
+    picks.splice(old, 1);
+  } else {
+    if (picks.length >= mostPicks()) return notify("选材已达上限，请先移除部分选材。", true);
     if (text.length > 12000) return notify("这一段过长，请选择较短的段落。", true);
     picks.push({kind: reader.kind, id: reader.id, rev: reader.data.rev,
       section: reader.section, index, text, title: reader.data.title});
   }
-  detachKeepingDraft();
-  reportReady = false;
-  reviewTicket++;
-  reviewStatus = "";
+  changedPicks(old < 0);
   control.setAttribute("aria-pressed",String(old < 0));
   control.textContent = old >= 0 ? "加入复盘" : "移出复盘";
   notify(`已选 ${picks.length} 段 · 关闭阅读器后可在「复盘」查看。`);
@@ -1214,12 +1290,15 @@ function renderReview() {
     <div class="actions">${reportReady ? button("回到原段", "review-cite", i) : ""}${button("移除", "review-remove", i)}</div>
   </article>`).join("");
   return `<section class="panel review-panel"><h2>${title} · ${picks.length} 段</h2>
-    <p class="muted">按选材顺序摘录原文。${syncReview() ? "点击保存后跨端同步。" : "仅本次会话可见，刷新或断开后清空。"}不调用模型，不计费。</p>
-    ${reviewTools()}
+    <p class="muted">按选材顺序摘录原文。${syncReview() ? "点击保存后跨端同步。" : "仅本次会话可见，刷新或断开后清空。"}摘录不调用模型，不计费。</p>
+    ${answers.turns(content)}
     ${reviewStatus ? `<p role="status">${esc(reviewStatus)}</p>` : ""}
-    ${picks.length ? `<div class="actions">${reportReady ? "" : button("生成摘录报告","review-build","","primary")}
+    ${answers.form(picks.length)}
+    ${reviewTools()}
+    ${picks.length ? `<div class="actions">${reportReady ? "" : button("生成摘录报告","review-build","","primary")}${answers.excerpt()}
+        ${button("按关键词找段落","find-open")}
         ${button("继续选材","view","shelf")}${button("清空选材","review-clear")}</div>${cards}`
-      : `${reviewDirty() ? "<p>未保存的标题和草稿仍在本页。重新选材后可保存。</p>" : ""}<p>打开一篇资料，在段落操作中选择「加入复盘」。</p>${button("去书架选材","view","shelf","primary")}`}
+      : `${reviewDirty() ? "<p>未保存的标题和草稿仍在本页。重新选材后可保存。</p>" : ""}<p>打开一篇资料，在段落操作中选择「加入复盘」。</p><div class="actions">${button("去书架选材","view","shelf","primary")}${button("按关键词找段落","find-open")}</div>`}
   </section>`;
 }
 
@@ -1244,6 +1323,7 @@ function invalidatePicks(predicate, reason, readable = false) {
 }
 
 async function citeReview(pick, control) {
+  if (keeping) await keeping;
   if (!pick || !reviewAlive()) return;
   if (savedReview) {
     const ticket = reviewTicket;
@@ -1265,7 +1345,8 @@ async function citeReview(pick, control) {
 }
 
 async function verifyReview(build = false, background = false) {
-  if (background && foregroundCheck === reviewTicket) return;
+  if (background && (keeping || foregroundCheck === reviewTicket)) return;
+  if (keeping) await keeping;
   const ticket = ++reviewTicket;
   const current = () => ticket === reviewTicket && view === "review" && reviewAlive();
   if (!background) {
@@ -1315,7 +1396,7 @@ async function verifyReview(build = false, background = false) {
   if (picks.some(stale)) {
     invalidatePicks(stale, "来源已更新或不可用，相关选材已移除，请重新选择。",
       picks.filter(stale).every(p => verified.has(readingKey(p.kind,p.id))));
-    if (reading?.citation && stale(reading.citation)) {
+    if (reading?.citation && !reading.report && stale(reading.citation)) {
       stopReading();
       $("dialog").close();
       $("dialog").replaceChildren();
@@ -1631,7 +1712,7 @@ async function loadReader(reader) {
       render();
       if (reading !== reader) return;
     }
-    if (reader.citation && !reviewAlive()) return;
+    if (reader.citation && !reader.report && !reviewAlive()) return;
     if (reader.citation && !matchesPick(reader.citation,response)) {
       invalidatePicks(p => p.kind === kind && p.id === id, "来源已更新，请重新选材。", true);
       render();
@@ -1700,13 +1781,14 @@ function failReader(reader, error) {
   readerMessage(errorText(error), button("重新打开", "reader-reload"));
 }
 
-function openReader(kind, control, citation = null, resume = null) {
+// `report` is the report that led to this citation.
+function openReader(kind, control, citation = null, resume = null, report = "") {
   if (capabilities?.reading !== true) return;
   stopReading();
   const id = citation?.id ?? control.dataset.value;
   const key = readingKey(kind, id);
   const draft = readingDrafts.get(key) ?? { edits: new Map(), pending: null, copies: [] };
-  const reader = { kind, id, key, draft, opener: resume ? resume.opener : $("dialog").contains(control) ? null : control, citation, resume };
+  const reader = { kind, id, key, draft, opener: resume ? resume.opener : $("dialog").contains(control) ? null : control, citation, resume, report };
   reading = reader;
   loadReader(reader);
 }
@@ -1837,13 +1919,19 @@ function showPanels(reader) {
   if (!available && reader.panel === "personal") reader.panel = null;
   if (!access.shares(reader) && reader.panel === "share") reader.panel = null;
   if (!exact.available(reader) && reader.panel === "marks") reader.panel = null;
-  for (const [name, id] of [["outline", "reader-outline"], ["marks", "reader-marks"], ["layout", "reader-layout"], ["personal", "reader-personal"], ["share", "reader-share"], ["more", "reader-more"]]) {
+  if (!answers.isReport(reader) && reader.panel === "basis") reader.panel = null;
+  for (const [name, id] of [["outline", "reader-outline"], ["marks", "reader-marks"], ["basis", "reader-basis"], ["layout", "reader-layout"], ["personal", "reader-personal"], ["share", "reader-share"], ["more", "reader-more"]]) {
     const control = $(`${id}-toggle`);
     if (!control) return;
     $(id).hidden = reader.panel !== name;
     if (name === "outline" && reader.panel === name) $(id).innerHTML = outlineList(reader);
+    if (name === "basis" && reader.panel === name) {
+      $(id).innerHTML = answers.basisPanel(reader);
+      if (!reader.basis) answers.loadBasis(reader);
+    }
     control.setAttribute("aria-expanded", String(reader.panel === name));
   }
+  $("reader-basis-toggle").hidden = !answers.isReport(reader);
   $("reader-outline-toggle").hidden = headingsOf(reader).length < 2;
   showFlags(reader);
   const toggle = $("reader-personal-toggle");
@@ -1870,12 +1958,22 @@ function outlineList(reader) {
 }
 
 // The text as it is kept: both parts of an episode, or the article.
-function downloadText(reader) {
+const saveText = (title, text) => download(text,
+  `${title.replace(/[\\/:*?"<>|\p{Cc}\p{Cf}]/gu, " ").replace(/^[\s.]+|\s+$/g, "").slice(0, 80) || "资料"}.md`, "text/markdown;charset=utf-8");
+
+function notesText(reader) {
+  const quote = text => text.split("\n").map(line => "> " + line).join("\n");
+  const exactly = exact.list(reader);
+  const rows = exactly ?? (reader.marks ?? []).map(({ section, paragraph, note }) => ({ quote: reader.sections[section]?.[paragraph] ?? "", note }));
+  return rows.length ? "---\n\n## 我的划线和笔记\n\n" + rows.map(({ quote: words, note }) =>
+    [words ? quote(words) : "", note ? `**笔记**\n\n${note}` : ""].filter(Boolean).join("\n\n")).join("\n\n") : "";
+}
+
+function downloadText(reader, withNotes) {
   if (!reader?.data) return;
   const { kind, data } = reader;
-  const parts = [`# ${data.title || readingKind(kind)}`, ...(kind === "job" && data.summary?.trim() ? ["## 小结", data.summary, "## 整理稿"] : []), data.body ?? ""];
-  const name = (data.title || readingKind(kind)).replace(/[\\/:*?"<>|\p{Cc}\p{Cf}]/gu, " ").replace(/^[\s.]+|\s+$/g, "").slice(0, 80) || "资料";
-  download(parts.filter(part => part.trim()).join("\n\n") + "\n", `${name}.md`, "text/markdown;charset=utf-8");
+  const parts = [`# ${data.title || readingKind(kind)}`, ...(kind === "job" && data.summary?.trim() ? ["## 小结", data.summary, "## 整理稿"] : []), data.body ?? "", withNotes ? notesText(reader) : ""];
+  saveText(data.title || readingKind(kind), parts.filter(part => part.trim()).join("\n\n") + "\n");
 }
 
 const flagWords = { starred: ["加星标", "取消星标"], later: ["稍后再读", "移出稍后再读"], read: ["标为读过", "标为没读"] };
@@ -1982,6 +2080,7 @@ function renderReader(reader, focusAction) {
   readerPage(`<div class="reader-shell">
     <div class="reader-bar">
       <button type="button" class="reader-back" data-action="close"><svg class="icon" aria-hidden="true"><use href="#i-back"></use></svg>返回列表</button>
+      ${reader.report ? button("回到报告", "reader-to-report", reader.report) : ""}
       ${tabs}
       <div id="reader-language" class="actions reader-tabs" role="group" aria-label="语言" hidden>${readerView.languages.map(([value, name]) =>
         `<button type="button" data-action="reader-language" data-value="${value}">${name}</button>`).join("")}</div>
@@ -1990,6 +2089,7 @@ function renderReader(reader, focusAction) {
         ${panel("outline", "reader-outline", "目录")}
         ${flag("starred")}${flag("later")}
         ${panel("marks", "reader-marks", "")}
+        ${panel("basis", "reader-basis", "依据")}
         ${panel("personal", "reader-personal", "")}
         ${panel("share", "reader-share", "共享")}
         <button type="button" id="reader-more-toggle" data-action="reader-panel" data-value="more" aria-controls="reader-more">${editor.drafted(reader.id) ? "更多 · 有未保存的修改" : "更多"}</button>
@@ -1998,12 +2098,15 @@ function renderReader(reader, focusAction) {
     <section id="reader-outline" class="reader-panel" aria-label="目录" hidden></section>
     ${layoutPanel()}
     <section id="reader-marks" class="reader-panel" aria-label="划线与笔记" hidden></section>
+    <section id="reader-basis" class="reader-panel" aria-label="依据" hidden></section>
     <section id="reader-personal" class="reader-panel" aria-label="个人状态" hidden></section>
     <section id="reader-share" class="reader-panel" aria-label="共享" hidden></section>
     <section id="reader-more" class="reader-panel" aria-label="更多" hidden><h3>更多</h3><div class="reader-actions">
       ${ownArticle(reader) ? button(editor.drafted(reader.id) ? "继续编辑" : "编辑正文", "reader-edit", reader.id) +
         (editor.labels() && data.labels ? button("分类与来源", "reader-label", reader.id) : "") : ""}
+      ${isGuest() ? "" : button("整篇加入复盘", "reader-pick-all")}
       ${button("下载 Markdown", "reader-download")}
+      ${button("下载，附上划线和笔记", "reader-download", "notes")}
       ${ownArticle(reader) ? button("移到废纸篓", "reader-archive", reader.id) : ""}</div></section>
     <div id="reader-scroll" tabindex="0" role="region" aria-label="${sectionName(kind, section)}">
       <header class="reader-head"><h2 id="dialog-title">${esc(data.title || readingKind(kind))}</h2>
@@ -3947,6 +4050,46 @@ shelf = globalThis.createShelf({
   load: () => { if (isShelf()) loadShelf(); }
 });
 
+// Stands in for the control that opened a document, so that the focus finds it in the list later.
+function linkTo(id) {
+  const link = document.createElement("button");
+  Object.assign(link.dataset, { action: "document", value: id });
+  return link;
+}
+
+answers = globalThis.createAnswers({
+  $, esc, button, modal, notify, post, run, errorText, offline: connectionFailure, rerender: () => { if (inbox && view === "review") render(); },
+  fail: (status, message) => new APIError(status, message),
+  capabilities: () => capabilities, lost: () => disconnect("会话已失效，请重新连接。", true),
+  review: () => content, picks: () => picks, sources: reviewSources, paragraphs, most: mostPicks, pick: addPicks,
+  reportKey: text => JSON.stringify([text, reviewSources()]), reading: () => reading, save: saveText, added: addedToShelf,
+  verify: () => { if (view === "review") verifyReview(); },
+  preview: text => editorPreview(text),
+  answered: messages => {
+    // Without a name of its own, the session is found again by its first question.
+    if (!content.messages.length && content.title === newReview().title) content.title = [...messages[0].text.replace(/\s+/g, " ").trim()].slice(0, 60).join("") || content.title;
+    content.messages.push(...messages);
+    reviewStatus = "";
+    keepAnswer();
+    if (view === "review") render();
+    else notify("复盘的回答写好了，可以去「复盘」查看。");
+  },
+  failed: message => {
+    reviewStatus = message;
+    if (view === "review") render();
+    else notify("复盘：" + message, true);
+  },
+  chooseModel: () => access.act("model-edit"),
+  open: id => openReader("doc", linkTo(id)),
+  cite: ({ kind, id, rev, section, paragraph, quote }, reader) => returnFromReader(() =>
+    openReader(kind, linkTo(id), { kind, id, rev, section, index: paragraph, text: quote }, null, reader.id))
+});
+
+function editorPreview(body) {
+  const sections = paragraphs(body), outline = { ...readerView.survey(sections), indented: passages(body) };
+  return sections.map((_, index) => `<div class="reader-text">${readerView.html(sections, index, outline)}</div>`).join("");
+}
+
 const ownArticle = reader => reader?.kind === "doc" && Boolean(reader.data) && reader.data.owner === capabilities?.member && editor.available();
 editor = globalThis.createEditor({
   $, esc, button, option, modal, notify, post, run, errorText, offline: connectionFailure, rerender: render,
@@ -3960,18 +4103,11 @@ editor = globalThis.createEditor({
     $("import-panel").open = true;
     $("import-file").focus();
   },
-  preview: body => {
-    const sections = paragraphs(body), outline = { ...readerView.survey(sections), indented: passages(body) };
-    return sections.map((_, index) => `<div class="reader-text">${readerView.html(sections, index, outline)}</div>`).join("");
-  },
+  preview: editorPreview,
   added: addedToShelf,
   removed: id => { discardUnavailableReading("doc", new Set([id])); addedToShelf(id); },
   restored: id => { documentAccess.unavailable.delete(id); shelf.loadFacets(); },
-  reopen: id => {
-    const link = document.createElement("button");
-    Object.assign(link.dataset, { action: "document", value: id });
-    openReader("doc", link);
-  }
+  reopen: id => openReader("doc", linkTo(id))
 });
 
 // investment.js is optional: without it the page works as before.
@@ -4157,7 +4293,7 @@ $("issued-enter").addEventListener("click", () => {
   connect();
 });
 
-const hasUnsaved = () => composer !== null || editor.unsaved() || research?.dirty() || reviewDirty() || personalDrafts.size > 0 || readingDrafts.size > 0 || exact.unsaved();
+const hasUnsaved = () => composer !== null || answers.asking() || answers.written() || editor.unsaved() || research?.dirty() || reviewDirty() || personalDrafts.size > 0 || readingDrafts.size > 0 || exact.unsaved();
 function leaveSession() {
   if (hasUnsaved() && !window.confirm("有未保存的划线、批注、个人状态、复盘草稿或未发布的内容，断开后会清空。仍要断开？")) return;
   disconnect();
@@ -4623,7 +4759,7 @@ document.addEventListener("click", event => {
   }
   const item = getItem(value);
   const source = getSource(value);
-  if (publicAction(action, value) || access.act(action, value) || exact.act(action, value) || research?.act(action, value) || shelf.act(action, value) || editor.act(action, value)) return;
+  if (publicAction(action, value) || access.act(action, value) || exact.act(action, value) || research?.act(action, value) || shelf.act(action, value) || answers.act(action, value) || editor.act(action, value)) return;
   switch (action) {
     case "profile-disconnect": leaveSession(); return;
     case "profile-refresh":
@@ -4685,7 +4821,13 @@ document.addEventListener("click", event => {
     case "reader-archive":
       if (ownArticle(reading)) { const { data } = reading; returnFromReader(() => editor.askArchive({ id: value, ...data })); }
       return;
-    case "reader-download": downloadText(reading); return;
+    case "reader-download": downloadText(reading, value === "notes"); return;
+    case "reader-pick-all":
+      if (reading?.data && !reading.returning) pickArticle(reading);
+      return;
+    case "reader-to-report":
+      returnFromReader(() => openReader("doc", linkTo(value)));
+      return;
     case "reload": run(async () => { await load(); if (view === "overview") await loadJobs(); }); return;
     case "attention":
       setView("inbox"); resetFilters(); $("state").value = "attention"; break;
@@ -4836,9 +4978,12 @@ document.addEventListener("click", event => {
       reviewAction(action,value); return;
     case "review-build": verifyReview(true); return;
     case "review-clear":
+      if (answering()) return;
       if (reviewDirty() && !window.confirm("清空选材和未保存的标题、草稿？")) return;
       resetReview(); listReviews(); render(); $("workspace-title").focus(); return;
     case "review-remove":
+      if (!mayDrop()) return;
+      if (content.messages.length) detachKeepingDraft();
       invalidatePicks(p => p === picks[Number(value)], "");
       render();
       $("workspace-title").focus();

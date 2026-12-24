@@ -8,7 +8,7 @@ const { parseHTML } = require("linkedom");
 
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 const code = fs.readFileSync(path.join(__dirname, "subscription.js"), "utf8");
-const research = ["markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "shelf.js", "editor.js", "investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
+const research = ["markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "shelf.js", "editor.js", "answers.js", "investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
 
 const execution = actions => ({ location: "team", waitReason: "", actions: ["status", ...actions] });
 const freeTerms = { result: "private", paidModel: false, modelCost: 0, audioUploadBytes: 0 };
@@ -5772,4 +5772,201 @@ test("只显示一次的邀请码还在页面上时，后退先确认", async ()
   history.back();
   await settle();
   assert.equal(app.$("workspace-title").textContent, "今天");
+});
+
+// A review whose questions are answered by the member's own model.
+function answering({ paid = true } = {}) {
+  const docs = { example: readingItem("doc", "example", { rev: 3, title: "甲", owner: "A", body: "开头\n\n完整引用\n\n第三段成本" }) };
+  const state = { docs, version: 0, saved: null, reply: null, down: false, reports: [], sources: [] };
+  const app = page({ ...reviewSnapshot, service: "cloud" }, (op, body) => {
+    if (op === "capabilities") return { version: 1, service: "cloud", role: "member", paired: false, workspace: "ws", member: "A", subscriptionSources: true, reading: true,
+      continuity: { version: 1, recent: true, review: true, handoff: true }, reviewAnswers: true, memberModels: true, reports: { version: 1, save: true },
+      episodeTerms: paid ? { paidModel: true, payer: "member", provider: "openrouter", model: "some/model" } : { paidModel: false } };
+    if (op === "shelf") return { items: [shelfItem("doc", "example")], next: null };
+    if (op === "reader") return docs[body.id] ?? { status: 404, body: { error: "not_found" } };
+    if (op === "versions") return { example: 3 };
+    if (op === "continuity_list") return { items: [] };
+    if (op === "review_ask" || op === "review_answer") {
+      if (state.down) return { status: 503, body: { error: "busy" } };
+      if (state.refuse) return { status: 409, body: { error: state.refuse } };
+      return { id: body.id, kind: "answer", model: "some/model", ...(op === "review_answer" && state.reply ? state.reply : { state: "running" }) };
+    }
+    if (op === "review_stop") return { id: body.id, kind: "answer", model: "some/model", state: "failed", reason: "stopped" };
+    if (op === "review_save") {
+      if (body.baseVersion !== state.version) return { status: 409, body: { error: "revision_conflict" } };
+      state.version++;
+      state.saved = { version: state.version, confirmedAt: 5, sources: body.sources, content: body.content };
+      return { version: state.version, confirmedAt: 5 };
+    }
+    if (op === "review_get") return state.saved;
+    if (op === "report_save") {
+      state.reports.push(body);
+      if (state.lose) { state.lose = false; return { status: 503, body: { error: "busy" } }; }
+      docs[body.id] = readingItem("doc", body.id, { rev: 1, title: body.title, owner: "A", body: body.body, labels: { category: "报告", source: "" } });
+      return { id: body.id, rev: 1 };
+    }
+    if (op === "report_get") return { id: body.id, title: "报告", rev: 1, sources: state.sources, next: null };
+  });
+  const settle = async () => { for (let i = 0; i < 8; i++) await app.settle(); };
+  const ask = async (words = "成本怎么变？") => {
+    app.$("review-question").value = words;
+    await app.fire(app.$("review-question"), "input");
+    await app.click("answer-ask");
+  };
+  const tick = async () => { await app.flushTimers(); await settle(); };
+  return { app, state, ask, settle, tick };
+}
+const reply = { state: "done", text: "单价会下降[1]。", sourceIndices: [0] };
+
+test("复盘提问：先核对内容和模型才发送，回答带原段编号并自动保存", async () => {
+  const { app, state, ask, settle, tick } = answering();
+  await selectReview(app);
+  await ask();
+  assert.equal(callsFor(app, "review_ask").length, 0);
+  assert.match(app.$("dialog").textContent, /some\/model.*费用由服务商向你收取.*成本怎么变？.*选材 1 段/s);
+  await app.click("answer-send");
+  await settle();
+  const [sent] = callsFor(app, "review_ask");
+  assert.deepEqual([sent.kind, sent.question, sent.model, sent.history], ["answer", "成本怎么变？", "some/model", []]);
+  assert.deepEqual(sent.sources, [{ kind: "doc", id: "example", rev: 3, section: "body", paragraph: 1, quote: "完整引用" }]);
+  assert.match(reviewText(app), /正在回答/);
+  assert.equal(warnsOnLeave(app), true);
+  state.reply = reply;
+  await tick();
+  assert.match(reviewText(app), /单价会下降\[1\]。.*由 some\/model 根据选材生成/s);
+  assert.equal(app.document.querySelector(".citation").dataset.value, "0");
+  assert.deepEqual(state.saved.content.messages.map(({ role, sourceIndices }) => [role, sourceIndices]), [["user", []], ["assistant", [0]]]);
+  assert.match(reviewText(app), /回答已随会话保存/);
+  assert.equal(state.saved.content.title, "成本怎么变？");
+  assert.equal(app.$("review-question").value, "");
+  assert.equal(warnsOnLeave(app), false);
+  // The next question carries the conversation.
+  await ask("那质量呢？");
+  await app.click("answer-send");
+  await settle();
+  assert.deepEqual(callsFor(app, "review_ask")[1].history.map(turn => turn.role), ["user", "assistant"]);
+  await tick();
+  assert.equal(state.version, 2);
+  assert.equal(state.saved.content.messages.length, 4);
+});
+
+test("提问时断线重试同一个请求，停止和失败都保留问题", async () => {
+  const { app, state, ask, settle, tick } = answering();
+  await selectReview(app);
+  await ask();
+  state.down = true;
+  await app.click("answer-send");
+  await settle();
+  assert.match(reviewText(app), /正在重试。同一个问题不会重复计费/);
+  state.down = false;
+  await tick();
+  const asked = callsFor(app, "review_ask");
+  assert.equal(asked.length, 2);
+  assert.deepEqual(asked[0], asked[1]);
+  await app.click("answer-stop");
+  await tick();
+  assert.equal(callsFor(app, "review_stop").length, 1);
+  assert.match(reviewText(app), /已停止。已经发出的请求可能产生费用/);
+  assert.equal(app.$("review-question").value, "成本怎么变？");
+  state.refuse = "not_owner";
+  await app.click("answer-ask");
+  await app.click("answer-send");
+  await settle();
+  assert.match(reviewText(app), /别人共享的内容，不能发给模型/);
+  assert.equal(app.$("review-question").value, "成本怎么变？");
+  state.refuse = "";
+  state.reply = { state: "done", text: "没有根据", sourceIndices: [4] };
+  await app.click("answer-ask");
+  await app.click("answer-send");
+  await settle();
+  await tick();
+  assert.match(reviewText(app), /回答格式不对，没有采用/);
+  assert.doesNotMatch(reviewText(app), /没有根据/);
+});
+
+test("有了问答以后，新选的段落接在后面，移出段落先确认", async () => {
+  const { app, state, ask, settle, tick } = answering();
+  await selectReview(app);
+  await ask();
+  await app.click("answer-send");
+  await settle();
+  // No question may lose its paragraphs while it is being answered.
+  await app.click("review-remove", "0");
+  assert.match(reviewText(app), /完整引用/);
+  state.reply = reply;
+  await tick();
+  await app.click("view", "shelf");
+  await app.click("document", "example");
+  await app.click("reader-pick", "2");
+  await app.click("close");
+  await openReview(app);
+  assert.match(reviewText(app), /单价会下降/);
+  await app.click("review-save");
+  assert.deepEqual([state.version, state.saved.sources.map(source => source.paragraph)], [2, [1, 2]]);
+  app.confirmWith(() => false);
+  await app.click("review-remove", "0");
+  assert.match(reviewText(app), /单价会下降/);
+  app.confirmWith(() => true);
+  await app.click("review-remove", "0");
+  assert.doesNotMatch(reviewText(app), /单价会下降|完整引用/);
+});
+
+test("回答存为报告：回复丢失后重试不重复，书架里能回到原段", async () => {
+  const { app, state, ask, settle, tick } = answering();
+  await selectReview(app);
+  await ask();
+  await app.click("answer-send");
+  await settle();
+  state.reply = reply;
+  await tick();
+  await app.click("answer-report");
+  assert.equal(app.$("report-form").querySelector("[name=title]").value, "成本怎么变？");
+  state.lose = true;
+  await app.fire(app.$("report-form"), "submit");
+  await settle();
+  await app.fire(app.$("report-form"), "submit");
+  await settle();
+  assert.equal(state.reports.length, 2);
+  assert.deepEqual(state.reports[0], state.reports[1]);
+  const [{ id, body, sources }] = state.reports;
+  assert.match(body, /单价会下降\[1\]。[^]*## 依据[^]*\[1\] [^]*第 2 段[^]*> 完整引用/);
+  assert.equal(sources.length, 1);
+  state.sources = [{ state: "current", kind: "doc", id: "example", title: "甲", rev: 3, section: "body", paragraph: 1, quote: "完整引用" }, { state: "unavailable" }];
+  await app.click("report-open");
+  await settle();
+  await app.click("reader-panel", "basis");
+  await settle();
+  assert.match(app.$("reader-basis").textContent, /甲.*完整引用.*原文已不可用/s);
+  await app.click("report-source", "0");
+  await settle();
+  assert.equal(app.$("dialog").querySelector(".review-focus .reader-text").textContent, "完整引用");
+  await app.click("reader-to-report");
+  await settle();
+  assert.match(app.$("dialog-title").textContent, /成本怎么变/);
+  assert.equal(id.startsWith("report-"), true);
+});
+
+test("按关键词找段落并加入，整篇加入复盘", async () => {
+  const { app, settle } = answering({ paid: false });
+  await app.connect();
+  await openReview(app);
+  await app.click("find-open");
+  app.$("find-form").querySelector("[name=words]").value = "成本 没有的词";
+  await app.fire(app.$("find-form"), "submit");
+  await settle();
+  const boxes = app.$("find-results").querySelectorAll("[data-found]");
+  assert.equal(boxes.length, 1);
+  boxes[0].checked = true;
+  await app.click("find-add");
+  await settle();
+  assert.match(reviewText(app), /第三段成本/);
+  // Without a model nothing can be sent, and the page says how to get one.
+  assert.equal(app.$("review-question"), null);
+  assert.equal(reviewControls(app, "answer-model").length, 1);
+  await app.click("view", "shelf");
+  await app.click("document", "example");
+  await app.click("reader-pick-all");
+  await app.click("close");
+  await openReview(app);
+  assert.match(reviewText(app), /本次选材 · 3 段/);
 });
