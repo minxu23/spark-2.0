@@ -353,6 +353,7 @@ public enum InvestmentFilings {
             if !skipping.isEmpty {
                 if closing && name == skipping { skipping = ""; continue }
                 if !closing, name == "script" || name == "style" {
+                    if tag.last == 47 { continue }
                     index = find(">", in: bytes, from: find("</" + name, in: bytes, from: index)) + 1
                     continue
                 }

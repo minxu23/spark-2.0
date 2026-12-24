@@ -156,6 +156,9 @@ struct InvestmentImportTests {
         func text(_ html: String) -> String { InvestmentFilings.text(html: Data(html.utf8)) }
         #expect(text("<p>毛利率 < 30%，收入 5 亿元。</p>") == "毛利率 < 30%，收入 5 亿元。")
         #expect(text("<html><head><title>x</title><script>if (a<p) {}</script><body><p>正文</p>") == "正文")
+        for tag in ["<script src=\"a.js\"/>", "<style/>"] {
+            #expect(text("<head>\(tag)<title>x</title></head><body><p>正文</p></body>") == "正文")
+        }
         #expect(text("<head><meta charset=utf-8><p>正文</p>") == "正文" && text("<head><title>x</title></head><p>正文</p>") == "正文")
     }
 
