@@ -227,7 +227,10 @@ import SparkCore
     }
 
     /// Also asks again for a page that was read before, because its owner may have changed or withdrawn it.
-    public func open() async {
+    /// A screen can appear twice while it opens, and the first one takes its task with it. So the page itself does the work.
+    public func open() async { await Task { await load() }.value }
+
+    private func load() async {
         await read()
         guard document != nil, problem == nil, offlineSince == nil else { return }
         await loadEarlier()
@@ -239,11 +242,23 @@ import SparkCore
         await connection?.sync.settle(item.key, on: self)
     }
 
+    /// Whoever comes while the text is on its way waits for the same one.
     func read() async {
-        guard let connection, !connection.ended, !loading else { return }
+        if let arriving { return await arriving.value }
+        guard let connection, !connection.ended else { return }
         loading = true
         (problem, failure) = (nil, nil)
-        defer { loading = false }
+        let task = Task {
+            await fetch(connection)
+            (loading, arriving) = (false, nil)
+        }
+        arriving = task
+        await task.value
+    }
+
+    @ObservationIgnored private var arriving: Task<Void, Never>?
+
+    private func fetch(_ connection: Connection) async {
         let round = hidings
         do {
             let new: ReaderDocument
