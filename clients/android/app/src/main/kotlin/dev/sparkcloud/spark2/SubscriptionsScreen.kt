@@ -1,0 +1,360 @@
+package dev.sparkcloud.spark2
+
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.sparkcloud.spark2.core.Feed
+import dev.sparkcloud.spark2.core.LocalLibrary
+import dev.sparkcloud.spark2.core.MobileSession
+import dev.sparkcloud.spark2.core.ShelfFilter
+import dev.sparkcloud.spark2.core.Subscriptions
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** One line on 「今天」: when the sources were asked last and what came, or how far the round is. */
+@Composable
+fun FeedStatus(subscriptions: Subscriptions, open: () -> Unit) {
+    val state by subscriptions.state.collectAsStateWithLifecycle()
+    LaunchedEffect(subscriptions) { subscriptions.open() }
+    if (state.feeds.isEmpty() && state.problem == null) return
+    Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().clickable(onClickLabel = "打开订阅", role = Role.Button, onClick = open).heightIn(min = 48.dp).padding(horizontal = 21.dp, vertical = 6.dp),
+        Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        if (state.progress != null) CircularProgressIndicator(Modifier.size(16.dp), color = Spark.colors.control, strokeWidth = 2.dp)
+        Text(state.problem ?: state.status, Modifier.weight(1f), color = if (state.problem == null) Spark.colors.muted else Spark.colors.warm, style = Spark.meta)
+        Icon(painterResource(R.drawable.chevron), null, Modifier.size(18.dp), Spark.colors.muted)
+    }
+}
+
+private val Subscriptions.State.status: String
+    get() {
+        progress?.let { return "正在检查订阅，${it.done}/${it.total}" }
+        return (lastChecked?.let { agoText(it) + "检查过订阅" } ?: "订阅还没有检查过") + (result?.let { "，$it" } ?: "")
+    }
+
+/** The subscriptions of this phone by the groups that the person gave them, as in Spark 1.0. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, place: Place) {
+    val context = LocalContext.current
+    val look = (context.applicationContext as SparkApp).look
+    val state by subscriptions.state.collectAsStateWithLifecycle()
+    var kind by rememberSaveable { mutableStateOf("") }
+    var words by rememberSaveable { mutableStateOf("") }
+    /** Groups that the person opened or closed by hand. */
+    var turned by remember { mutableStateOf(emptySet<String>()) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var changing by rememberSaveable { mutableStateOf<String?>(null) }
+    var listing by remember { mutableStateOf<Subscriptions.Listing?>(null) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var menu by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) session.work {
+            problem = null
+            listing = context.contents(uri)?.let { subscriptions.listing(it) }
+            if (listing == null) problem = "这个文件里没有订阅清单。请选择 OPML 文件，或 Spark 1.0 的订阅清单。"
+        }
+    }
+    val close = { subscriptions.forgetProblem(); place.over = null }
+    val open = { feed: Feed -> close(); place.open(ShelfFilter(source = feed.title)) }
+    val check = { ids: Set<String>? -> session.work { subscriptions.check(ids) } }
+    val stamp by session.openLibrary()!!.store.stamp.collectAsStateWithLifecycle()
+    LaunchedEffect(stamp, state.progress == null) { subscriptions.open(); subscriptions.count() }
+
+    changing?.let { id ->
+        val feed = state.feeds.firstOrNull { it.id == id }
+        if (feed != null) return FeedScreen(session, subscriptions, state, feed, place, open) { changing = null }
+        if (state.loaded) changing = null
+    }
+    if (adding) return AddFeedScreen(subscriptions, state) { adding = false }
+    listing?.let { list -> return ImportScreen(session, subscriptions, list) { listing = null } }
+
+    BackHandler(onBack = close)
+    val wanted = words.trim()
+    val groups = remember(state.feeds, state.tallies, kind, wanted, look.feedOrder) {
+        state.feeds.filter { (kind.isEmpty() || it.kind == kind) && (wanted.isEmpty() || it.title.contains(wanted, true) || it.group.contains(wanted, true)) }
+            .groupBy { it.group.ifEmpty { it.kind } }.mapValues { state.sorted(it.value, look.feedOrder) }.toSortedMap(java.text.Collator.getInstance(java.util.Locale.CHINA)).toList()
+    }
+    Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.paper).safeDrawingPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(start = 21.dp, end = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            PlainButton("关闭", run = close)
+            Text("订阅", Modifier.weight(1f).padding(start = 18.dp).semantics { heading() }, fontWeight = FontWeight.SemiBold)
+            if (state.progress != null) PlainButton("停止", run = subscriptions::stop)
+            else if (state.feeds.isNotEmpty()) IconButton({ check(null) }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.refresh), "全部检查", tint = Spark.colors.accent) }
+            IconButton({ adding = true }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.add), "添加订阅", tint = Spark.colors.accent) }
+            Box {
+                IconButton({ menu = true }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.more), "更多操作", tint = Spark.colors.accent) }
+                DropdownMenu(menu, { menu = false }, containerColor = Spark.colors.soft) {
+                    OrderItems(Subscriptions.Order.entries, look.feedOrder, { it.title }) { look.feedOrder = it; menu = false }
+                    HorizontalDivider(color = Spark.colors.rule)
+                    DropdownMenuItem({ Text("导入订阅清单") }, { menu = false; try { picker.launch("*/*") } catch (_: android.content.ActivityNotFoundException) { problem = "这台手机上没有可以选文件的应用。" } })
+                }
+            }
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            item("head") {
+                Inset {
+                    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                        if (state.feeds.isNotEmpty()) Meta(state.status)
+                        (problem ?: state.problem)?.let { Note(it) }
+                        if (state.damaged > 0) Note("有 ${state.damaged} 个订阅读不出来，文件仍在这台手机上。")
+                        if (state.failed.isNotEmpty() && state.progress == null) PlainButton("重试没有打开的 ${state.failed.size} 个") { check(state.failed.map { it.id }.toSet()) }
+                        if (!state.loaded) Working("正在读取…")
+                        else if (state.feeds.isEmpty()) Note("还没有订阅。可以加网站、博客、播客、YouTube 频道或播放列表，新内容会直接收到这台手机上。", "添加订阅") { adding = true }
+                        else Field(words, { words = it }, "搜索名称或分组", hint = "搜索名称或分组", keyboard = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search))
+                        if (state.feeds.map { it.kind }.distinct().size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
+                            Choice("全部", kind.isEmpty()) { kind = "" }
+                            Feed.KINDS.forEach { name -> Choice(name, kind == name) { kind = name } }
+                        }
+                    }
+                }
+            }
+            if (groups.isEmpty() && state.feeds.isNotEmpty()) item("none") { Inset { Note("没有符合的订阅。") } }
+            groups.forEach { (name, feeds) ->
+                // Short groups are open and long ones closed. A search opens all.
+                val isOpen = wanted.isNotEmpty() || (feeds.size <= 8) != (name in turned)
+                item("group $name") {
+                    Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(end = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val unread = state.unread(feeds)
+                        FoldingTitle(name, if (unread > 0) "$unread 篇没读" else "${feeds.size} 个", isOpen, Modifier.weight(1f)) { if (wanted.isEmpty()) turned = if (name in turned) turned - name else turned + name }
+                        IconButton({ check(feeds.map { it.id }.toSet()) }, Modifier.size(48.dp), enabled = state.progress == null) {
+                            Icon(painterResource(R.drawable.refresh), "只检查「$name」这一组", Modifier.size(20.dp), if (state.progress == null) Spark.colors.accent else Spark.colors.muted)
+                        }
+                    }
+                }
+                if (isOpen) items(feeds, { it.id }) { feed ->
+                    Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().combinedClickable(role = Role.Button, onClickLabel = "打开它的文章", onLongClickLabel = "设置", onLongClick = { changing = feed.id }) { open(feed) }
+                            .heightIn(min = 56.dp).padding(start = 21.dp, end = 9.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                        val tally = state.tally(feed)
+                        Column(Modifier.weight(1f).padding(vertical = 8.dp), Arrangement.spacedBy(3.dp)) {
+                            Text(feed.title, fontWeight = FontWeight.Medium)
+                            Text(detail(feed, tally), color = if (feed.failure == null) Spark.colors.muted else Spark.colors.warm, style = Spark.meta)
+                        }
+                        val unread = tally?.unread ?: 0
+                        if (unread > 0) Text("$unread", Modifier.background(Spark.colors.control, CircleShape).padding(horizontal = 8.dp, vertical = 1.dp).semantics { contentDescription = "$unread 篇没读" },
+                                             color = Spark.colors.onControl, style = Spark.meta, fontWeight = FontWeight.SemiBold)
+                        IconButton({ changing = feed.id }, Modifier.size(48.dp)) { Icon(painterResource(R.drawable.more), "「${feed.title}」的设置", tint = Spark.colors.muted) }
+                    }
+                }
+            }
+            if (state.feeds.isNotEmpty()) item("automatic") {
+                Inset { Toggle("打开 Spark 时自动检查", "距上次检查满一小时才会再检查。只读文字，不下载音频和视频。", state.isAutomatic) { on -> session.work { subscriptions.setAutomatic(on) } } }
+            }
+        }
+    }
+}
+
+private fun detail(feed: Feed, tally: LocalLibrary.Tally?): String = feed.failure
+    ?: if (tally == null) feed.kind + if (feed.checked == null) "，还没有检查" else "，还没有内容" else "${tally.count} 篇，${if (isToday(tally.latest)) "今天" else shortDay(tally.latest)}更新"
+
+/** One subscription: its articles, its name and what it leaves out. */
+@Composable
+private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, state: Subscriptions.State, feed: Feed, place: Place, open: (Feed) -> Unit, close: () -> Unit) {
+    var title by rememberSaveable(feed.id) { mutableStateOf(feed.title) }
+    var kind by rememberSaveable(feed.id) { mutableStateOf(feed.kind) }
+    var group by rememberSaveable(feed.id) { mutableStateOf(feed.group) }
+    var skipsShorts by rememberSaveable(feed.id) { mutableStateOf(feed.skipsShorts) }
+    var removing by remember { mutableStateOf(false) }
+    BackHandler(onBack = close)
+    val isSame = title == feed.title && kind == feed.kind && group == feed.group && skipsShorts == feed.skipsShorts
+    Sheet("订阅设置", "返回", close, if (isSame || title.isBlank()) null else ({
+        PlainButton("保存") {
+            val old = feed.title
+            session.work {
+                subscriptions.change(feed.id, title, kind, group, skipsShorts)
+                // Its articles stand under the new name now.
+                val new = subscriptions.state.value.feeds.firstOrNull { it.id == feed.id }?.title
+                if (new != null && place.part == ShelfFilter(source = old)) place.part = ShelfFilter(source = new)
+            }
+            close()
+        }
+    })) {
+        Meta(feed.failure ?: feed.checked?.let { agoText(it) + "检查过。" } ?: "还没有检查。")
+        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            PlainButton("看它的文章") { open(feed) }
+            PlainButton("现在检查", if (state.progress == null) Spark.colors.accent else Spark.colors.muted) { if (state.progress == null) session.work { subscriptions.check(setOf(feed.id)) } }
+        }
+        Field(title, { title = it }, "名称", hint = "名称")
+        FeedPlace(state, kind, { kind = it }, group) { group = it }
+        Meta("改类型只影响以后收到的内容。")
+        if ("youtube.com" in feed.address) Toggle("跳过短视频", "", skipsShorts) { skipsShorts = it }
+        SelectionContainer { Meta(feed.address) }
+        PlainButton("退订", Spark.colors.warm) { removing = true }
+    }
+    if (removing) AlertDialog({ removing = false }, { PlainButton("退订", Spark.colors.warm) { removing = false; session.work { subscriptions.remove(feed.id) }; close() } }, containerColor = Spark.colors.paper,
+                              dismissButton = { PlainButton("取消") { removing = false } }, title = { Text("退订「${feed.title}」？") }, text = { Text("已经收到的文章会留在资料库里。") })
+}
+
+/** The part of the shelf and the group of a subscription. */
+@Composable
+private fun FeedPlace(state: Subscriptions.State, kind: String, choose: (String) -> Unit, group: String, name: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Meta("类型")
+        Feed.KINDS.forEach { one -> Choice(one, kind == one) { choose(one) } }
+    }
+    Column {
+        Field(group, name, "分组", hint = "分组（可选）")
+        if (state.groups.isNotEmpty()) Box {
+            PlainButton("选已有的分组") { open = true }
+            DropdownMenu(open, { open = false }, containerColor = Spark.colors.soft) { state.groups.forEach { one -> DropdownMenuItem({ Text(one) }, { open = false; name(one) }) } }
+        }
+    }
+}
+
+@Composable
+private fun Stepper(title: String, value: Int, range: IntRange, change: (Int) -> Unit) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+    Text(title, Modifier.weight(1f))
+    PlainButton("少一篇", if (value > range.first) Spark.colors.accent else Spark.colors.muted) { if (value > range.first) change(value - 1) }
+    PlainButton("多一篇", if (value < range.last) Spark.colors.accent else Spark.colors.muted) { if (value < range.last) change(value + 1) }
+}
+
+/** An address first, then what lies there, and only then the subscription. */
+@Composable
+private fun AddFeedScreen(subscriptions: Subscriptions, state: Subscriptions.State, close: () -> Unit) {
+    val session = (LocalContext.current.applicationContext as SparkApp).session
+    val scope = rememberCoroutineScope()
+    var address by rememberSaveable { mutableStateOf("") }
+    var offer by remember { mutableStateOf<Subscriptions.Offer?>(null) }
+    var title by remember { mutableStateOf("") }
+    var kind by remember { mutableStateOf("") }
+    var group by rememberSaveable { mutableStateOf("") }
+    var start by rememberSaveable { mutableIntStateOf(5) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var search by remember { mutableStateOf<Job?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    BackHandler(onBack = close)
+    fun look() {
+        if (search != null || offer != null || address.isBlank()) return
+        problem = null
+        search = scope.launch {
+            try {
+                val found = subscriptions.look(address)
+                offer = found
+                title = found.title
+                kind = found.kind
+            } catch (refused: Subscriptions.Refused) { problem = refused.words }
+            search = null
+        }
+    }
+    val found = offer
+    Sheet("添加订阅", "取消", close, if (found == null) null else ({
+        PlainButton(if (saving) "正在添加…" else "添加", if (saving) Spark.colors.muted else Spark.colors.accent) {
+            if (saving) return@PlainButton
+            saving = true
+            // Goes on when the page is closed.
+            session.work {
+                val isDone = subscriptions.add(found, title, kind, group, start)
+                saving = false
+                if (isDone) close() else problem = subscriptions.state.value.problem ?: "没有添加成功，请再试一次。"
+            }
+        }
+    })) {
+        Field(address, {
+            address = it
+            search?.cancel()
+            search = null
+            offer = null
+            problem = null
+        }, "网址", hint = "网址", locked = saving, keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Search), actions = KeyboardActions(onSearch = { look() }))
+        problem?.let { Note(it) } ?: Meta("网站或博客首页、RSS 地址、Apple 播客节目页、YouTube 频道或播放列表。")
+        if (search != null) Working("正在查找…") else if (found == null) PlainButton("查找", if (address.isBlank()) Spark.colors.muted else Spark.colors.accent, ::look)
+        if (found == null) return@Sheet
+        Field(title, { title = it }, "名称", hint = "名称")
+        FeedPlace(state, kind, { kind = it }, group) { group = it }
+        Stepper("先收最近 $start 篇", start, 0..20) { start = it }
+        Meta("更早的不收。" + if (state.isAutomatic) "以后打开 Spark 时自动收新内容。" else "以后检查时再收新内容。")
+        if (found.recent.isNotEmpty()) Panel {
+            Meta("最近的内容")
+            found.recent.forEach { Text(it) }
+        }
+    }
+}
+
+@Composable
+private fun ImportScreen(session: MobileSession, subscriptions: Subscriptions, listing: Subscriptions.Listing, close: () -> Unit) {
+    var start by remember { mutableIntStateOf(1) }
+    BackHandler(onBack = close)
+    Sheet("导入订阅清单", "取消", close, if (listing.count == 0) null else ({ PlainButton("导入") { session.work { subscriptions.add(listing, start) }; close() } })) {
+        Fact("可以导入", "${listing.count} 个")
+        if (listing.known > 0) Fact("已经订阅", "${listing.known} 个")
+        if (listing.left > 0) Fact("没有订阅地址，不导入", "${listing.left} 个")
+        Stepper("每个来源先收 $start 篇", start, 0..5) { start = it }
+        Meta("导入后会逐个检查，来源多时要几分钟，可以随时停止。")
+    }
+}
+
+/** One byte more than a list may have tells that it is too large. */
+private suspend fun Context.contents(uri: Uri): ByteArray? = withContext(Dispatchers.IO) {
+    try {
+        contentResolver.openInputStream(uri)?.use { input ->
+            val data = java.io.ByteArrayOutputStream()
+            val part = ByteArray(65_536)
+            while (data.size() <= 8_000_000) {
+                val count = input.read(part)
+                if (count < 0) break
+                data.write(part, 0, count)
+            }
+            data.toByteArray()
+        }
+    } catch (_: IOException) { null } catch (_: SecurityException) { null }
+}

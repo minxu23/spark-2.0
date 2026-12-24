@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,6 +56,7 @@ import dev.sparkcloud.spark2.core.ReaderPage
 import dev.sparkcloud.spark2.core.ResourceKind
 import dev.sparkcloud.spark2.core.ShelfFilter
 import dev.sparkcloud.spark2.core.ShelfItem
+import dev.sparkcloud.spark2.core.ShelfList
 import kotlinx.coroutines.launch
 
 /** Where the person is on one connection. Another account gets a new one, so nothing of the earlier one can stay on the screen. */
@@ -67,6 +69,7 @@ class Place {
     sealed interface Over {
         data object Add : Over
         data object Trash : Over
+        data object Feeds : Over
         data class Edit(val id: String) : Over
         class Mark(val page: ReaderPage, val id: String, val isNew: Boolean = false) : Over
         class Notes(val page: ReaderPage) : Over
@@ -99,6 +102,7 @@ class Place {
         when (val now = over) {
             Over.Add -> box.putString("over", "add")
             Over.Trash -> box.putString("over", "trash")
+            Over.Feeds -> box.putString("over", "feeds")
             is Over.Edit -> { box.putString("over", "edit"); box.putString("id", now.id) }
             is Over.Mark, is Over.Notes, null -> Unit
         }
@@ -111,11 +115,14 @@ class Place {
         shelf = key("shelf")
         part = box.getStringArray("part")?.let { (category, source, list) -> ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)) }
         search = box.getString("search").orEmpty()
-        over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "edit" -> box.getString("id")?.let(Over::Edit); else -> null }
+        over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "edit" -> box.getString("id")?.let(Over::Edit); else -> null }
     }
 
     /** The first row of each list when it was last shown. */
     val tops = mutableMapOf<LazyListState, Any>()
+
+    /** Days that the person closed, by list. */
+    val closed = mutableStateMapOf<ShelfList, Set<String>>()
 
     fun rows(part: ShelfFilter) = rows.getOrPut(part) { LazyListState() }
 
@@ -181,6 +188,7 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
         if (connection != null) when (val over = place.over) {
             Place.Over.Add -> AddScreen(connection, place, note)
             Place.Over.Trash -> TrashScreen(connection, place)
+            Place.Over.Feeds -> session.subscriptions?.let { SubscriptionsScreen(session, it, place) }
             is Place.Over.Edit -> EditorScreen(connection, over.id, { saved ->
                 place.over = null
                 if (saved != over.id) {

@@ -51,7 +51,8 @@ class ShelfList internal constructor(
     val isStale get() = state.value.loaded && state.value.filter.list != ShelfFilter.Collected.ALL && stamp != connection.store.stamp.value
 
     /** Whether the list is the answer to this search, and no other one is on its way. */
-    fun answers(query: String) = state.value.let { it.loaded && it.problem == null && it.query == query } && wanted == query
+    fun answers(query: String, order: ShelfOrder = state.value.order) =
+        state.value.let { it.loaded && it.problem == null && it.query == query && it.order == order } && wanted == query && wantedOrder == order
 
     /** Reads the first page. The current list stays until the new one arrives. */
     suspend fun reload(query: String = wanted, now: Instant = Instant.now(), order: ShelfOrder = wantedOrder) {

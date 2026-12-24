@@ -25,6 +25,7 @@ class SparkApp : Application() {
         MobileSession(KeystoreStore(this), HttpsTransport(), CoroutineScope(SupervisorJob() + Dispatchers.Main), notes = File(filesDir, "Reading"),
                       standalone = PageCapture(this).let { capture -> Standalone(LocalLibrary(root), capture, Pictures) { capture.isOffline } })
     }
+    val look by lazy { ListLook(getSharedPreferences("look", MODE_PRIVATE)) }
     val note by lazy { NoteDraft(root) }
 }
 

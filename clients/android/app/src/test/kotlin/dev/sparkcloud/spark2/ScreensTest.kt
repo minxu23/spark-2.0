@@ -85,7 +85,7 @@ class ScreensTest {
     @Test fun writesANoteAndReadsItAgain() {
         shot("01-welcome")
         start()
-        waitFor("今天还没有收录")
+        waitFor("最近一周还没有新内容")
         shot("02-today-empty")
         screen.onNodeWithContentDescription("收录").performClick()
         screen.onNode(hasSetTextAction() and hasText("想到什么写什么", substring = true)).performTextInput("第一条随手记\n\n这里是正文。")
@@ -157,7 +157,7 @@ let x = 1
         waitFor("移到废纸篓")
         shot("14-menu")
         screen.onNodeWithText("移到废纸篓").performClick()
-        waitFor("今天还没有收录")
+        waitFor("最近一周还没有新内容")
         screen.onNodeWithText("书架").performClick()
         waitFor("废纸篓")
         shot("15-shelf")
@@ -233,7 +233,7 @@ let x = 1
 
     @Test fun aFormThatIsBeingFilledInComesBackAndDoesNotFillInAnotherOne() {
         start()
-        waitFor("今天还没有收录")
+        waitFor("最近一周还没有新内容")
         screen.onNodeWithContentDescription("收录").performClick()
         fun ask(address: String, before: String = "https://…") {
             screen.onNode(hasSetTextAction() and hasText(before, substring = true)).performTextReplacement(address)
@@ -275,5 +275,98 @@ let x = 1
         waitFor("继续阅读")
         screen.runOnUiThread { app.session.work { app.session.openLibrary()!!.setArchived(id, true) } }
         waitFor("继续阅读", gone = true)
+    }
+
+    /** Subscriptions as an earlier start left them, and an article of one of them. */
+    private fun follow() {
+        val folder = File(app.filesDir, "Library/Feeds").apply { mkdirs() }
+        File(folder, "manual").createNewFile()
+        fun feed(id: String, title: String, kind: String, group: String, more: String = "") = File(folder, "$id.json").writeText(
+            """{"id":"$id","title":"$title","kind":"$kind","group":"$group","address":"https://$title/feed","added":1,"start":5$more}""")
+        feed("A", "news.example.com", "信息", "技术", ",\"checked\":1798000000")
+        feed("B", "blog.example.org", "信息", "技术", ",\"failure\":\"地址已经失效（404）。\"")
+        feed("C", "show.example.net", "播客", "")
+    }
+
+    private fun shared(title: String, text: String, host: String) {
+        var done = false
+        screen.runOnUiThread { app.session.work { app.session.openLibrary()!!.collect(Clip(title, "https://$host/${title.hashCode()}", text)); done = true } }
+        wait { done }
+    }
+
+    @Test fun subscriptionsStandInGroupsAndOpenTheirArticles() {
+        follow()
+        start()
+        shared("新闻一篇", "正文", "news.example.com")
+        waitFor("新闻一篇")
+        waitFor("检查过订阅")
+        shot("30-today-feeds")
+        screen.onNodeWithText("检查过订阅", substring = true).performClick()
+        waitFor("blog.example.org")
+        waitFor("1 篇没读")
+        shot("31-subscriptions")
+        screen.onNodeWithContentDescription("「news.example.com」的设置").performClick()
+        waitFor("退订")
+        shot("32-feed")
+        screen.onNode(hasSetTextAction() and hasText("news.example.com")).performTextReplacement("每日新闻")
+        screen.onNodeWithText("保存").performClick()
+        waitFor("每日新闻")
+        screen.onNodeWithContentDescription("添加订阅").performClick()
+        waitFor("RSS 地址")
+        shot("33-add-feed")
+        screen.onNodeWithText("取消").performClick()
+        waitFor("show.example.net")
+        screen.onNodeWithText("show.example.net").performClick()
+        waitFor("这里还没有资料")
+        shot("34-feed-empty")
+    }
+
+    @Test fun severalRowsAreChosenFoldedAndSearched() {
+        start()
+        shared("甲篇", "开头。\n\n这里说到**量子**计算机。", "news.example.com")
+        shared("乙篇", "别的内容", "news.example.com")
+        shared("丙篇", "第三篇", "blog.example.org")
+        screen.onNodeWithText("书架").performClick()
+        waitFor("全部资料")
+        screen.onNodeWithText("全部资料").performClick()
+        waitFor("甲篇")
+        waitFor("今天，")
+        shot("40-shelf-days")
+        // A closed day keeps its title.
+        screen.onNodeWithText("今天，", substring = true).performClick()
+        waitFor("甲篇", gone = true)
+        screen.onNodeWithText("今天，", substring = true).performClick()
+        waitFor("甲篇")
+        screen.runOnUiThread { app.session.openLibrary()!!.folded!!.set("news.example.com", true) }
+        waitFor("2 篇没读")
+        shot("41-folded")
+        screen.onNodeWithText("2 篇没读", substring = true).performClick()
+        waitFor("甲篇")
+        screen.onNodeWithContentDescription("列表操作").performClick()
+        waitFor("不再折成一行")
+        shot("42-menu")
+        screen.onNodeWithText("不再折成一行").performClick()
+        screen.onNode(hasSetTextAction()).performTextInput("量子计算机")
+        waitFor("找到 1 篇")
+        waitFor("这里说到量子计算机。")
+        shot("43-search")
+        screen.onNodeWithText("甲篇").performClick()
+        wait { texts().any { "量子计算机" in it.text } }
+        screen.onNodeWithContentDescription("返回").performClick()
+        waitFor("清除")
+        screen.onNodeWithText("清除").performClick()
+        waitFor("乙篇")
+        screen.onNodeWithContentDescription("列表操作").performClick()
+        screen.onNodeWithText("选择多篇").performClick()
+        waitFor("已选 0 篇")
+        screen.onNodeWithText("全选").performClick()
+        waitFor("已选 2 篇")
+        shot("44-picked")
+        screen.onNodeWithText("处理").performClick()
+        screen.onNodeWithText("移到废纸篓").performClick()
+        waitFor("把 2 篇移到废纸篓？")
+        shot("45-question")
+        screen.onAllNodesWithText("移到废纸篓").let { it[it.fetchSemanticsNodes().size - 1] }.performClick()
+        waitFor("这里还没有资料")
     }
 }

@@ -89,6 +89,7 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { open() }
     // The editor may have stored a new text while it covered this page.
     LaunchedEffect(covered) { if (!covered) page.open() }
+    LaunchedEffect(state.asksNotes, covered) { if (state.asksNotes && !covered) { page.openedNotes(); place.over = Place.Over.Notes(page) } }
     Column(Modifier.fillMaxSize().background(Spark.colors.paper).statusBarsPadding()) {
         Box(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 9.dp), Alignment.Center) {
             Box(Modifier.align(Alignment.CenterStart)) { BackButton(back) }
@@ -137,7 +138,7 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
                 entry("分享文章") { state.document?.let { context.share(it.title, state.original?.let { link -> "${it.title}\n$link" } ?: "${it.title}\n\n${it.body}") } }
                 if (state.notesText.isNotEmpty()) entry("分享笔记") { context.share(state.document?.title.orEmpty(), state.notesText) }
                 HorizontalDivider(color = Spark.colors.rule)
-                ItemActions(connection, connection.merged(page.item), back) { menu = false }
+                ItemActions(connection, connection.merged(page.item), archived = back) { menu = false }
             }
         }
     }
