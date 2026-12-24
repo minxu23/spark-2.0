@@ -97,9 +97,14 @@ import SwiftUI
         (base, review) = (nil, nil)
     }
 
-    /// Leaves an article that is gone. False when no tab shows it itself.
+    /// Leaves an article that is gone. False when the open tab shows it on top of something else.
     func close(_ key: ShelfItem.Key) -> Bool {
-        let shows = today == key || shelf == key || review == .report(key)
+        let shows = switch tab {
+        case .today: today == key
+        case .shelf: shelf == key
+        case .review: review == .report(key)
+        case .mine: false
+        }
         if today == key { today = nil }
         if shelf == key { shelf = nil }
         if review == .report(key) { review = nil }

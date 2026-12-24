@@ -31,7 +31,7 @@ struct TodaySections: View {
         }
         if let resumed = connection.resumed {
             row(resumed.item.key, resumed.item.title, "这台设备上次读到这里，" + resumed.moved.formatted(.relative(presentation: .named)))
-        } else if let activity = connection.reading.value?.first, let kind = ResourceKind(rawValue: activity.target.kind),
+        } else if let activity = connection.stoppedElsewhere, let kind = ResourceKind(rawValue: activity.target.kind),
            let id = activity.target.id {
             row(ShelfItem.Key(kind: kind, id: id), activity.title, stopped(activity))
         }

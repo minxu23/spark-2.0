@@ -83,7 +83,7 @@ import SparkCore
         reports = ShelfList(onlyToday: false, base: ShelfFilter(category: "报告"))
         facets = Remote { try await $0.facets() }
         brief = Remote { try await $0.brief(today: ShelfList.midnight()) }
-        reading = Remote { try await $0.recent(.reading, limit: 1) }
+        reading = Remote { try await $0.recent(.reading, limit: 20) }
         trash = Remote { [member = info.member] in try await $0.archived(by: member) }
         openings = Remote { try await $0.recent(.reading, limit: 100) }
         sessions = Remote { try await $0.recent(.review, limit: 200) }
@@ -162,9 +162,18 @@ import SparkCore
         await refreshResumed()
     }
 
+    /// Whether this phone itself caused what the service lists.
+    private func isOwn(_ activity: ContinuityActivity) -> Bool {
+        guard let kind = ResourceKind(rawValue: activity.target.kind), let id = activity.target.id else { return false }
+        return store.record(.init(kind: kind, id: id)).own == activity.stateVersion
+    }
+
+    /// Where another device stopped last.
+    public var stoppedElsewhere: ContinuityActivity? { reading.value?.first { !isOwn($0) } }
+
     /// Looks for the article that was left unfinished on this phone.
     public func refreshResumed() async {
-        let other = Double(reading.value?.first?.confirmedAt ?? 0)
+        let other = Double(stoppedElsewhere?.confirmedAt ?? 0)
         let left = store.all.compactMap { key, record -> (key: ShelfItem.Key, moved: Date)? in
             guard let moved = record.moved, moved.timeIntervalSince1970 > other, record.read?.value != true,
                   let section = record.section, record.places[section.rawValue]?.paragraph ?? 0 > 0 else { return nil }
@@ -185,7 +194,7 @@ import SparkCore
         var all = [ShelfItem.Key: Opened]()
         for activity in openings.value ?? [] {
             guard let kind = ResourceKind(rawValue: activity.target.kind), let id = activity.target.id else { continue }
-            let device = activity.deviceLabel.flatMap { $0.isEmpty ? nil : $0 }
+            let device = isOwn(activity) ? nil : activity.deviceLabel.flatMap { $0.isEmpty ? nil : $0 }
             all[.init(kind: kind, id: id)] = Opened(key: .init(kind: kind, id: id), title: known[.init(kind: kind, id: id)]?.title ?? activity.title,
                                                     at: Date(timeIntervalSince1970: Double(activity.confirmedAt)), device: device)
         }

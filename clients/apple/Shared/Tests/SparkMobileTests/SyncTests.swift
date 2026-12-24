@@ -13,6 +13,7 @@ private actor PersonalService {
     /// Replies of these operations get lost once.
     var losing = Set<String>(), away = false, refuseQuotes = Set<String>()
     var expired = false
+    var gone = Set<String>(), most = 500
     var earlier = [[String: Any]](), report: [[String: Any]]?
     /// Another device writes these just before the next save arrives.
     var rival: String?
@@ -34,8 +35,9 @@ private actor PersonalService {
         }
         if expired { return try reply(403, ["error": "access_denied", "expired": true]) }
         switch operation {
+        case "reader" where gone.contains(input["id"] as! String): return try reply(404, ["error": "not_found"])
         case "reader":
-            return try reply(200, ["kind": "doc", "id": "a", "title": "标题", "rev": rev, "updated": 9, "body": body, "summary": "", "section": "body",
+            return try reply(200, ["kind": "doc", "id": input["id"]!, "title": "标题", "rev": rev, "updated": 9, "body": body, "summary": "", "section": "body",
                                    "paragraph": paragraph, "marks": notes, "version": readingVersion, "owner": "owner", "shared": false])
         case "reading_save":
             guard input["version"] as? Int == readingVersion, input["rev"] as? Int == rev else { return try reply(409, ["error": "revision_conflict"]) }
@@ -85,6 +87,7 @@ private actor PersonalService {
             for path in input["remove"] as? [String] ?? [] {
                 if path.hasPrefix("marksByID.") { new[String(path.dropFirst(10))] = nil } else { fields[path] = nil }
             }
+            if new.count > most { return try reply(413, ["error": "too_large"]) }
             marks = new
             version += 1
             receipts[request] = ["version": version, "confirmedAt": 9]
@@ -451,5 +454,38 @@ private actor PersonalService {
         #expect(connection.offline.entries.isEmpty)
         connection.offline.turn(false)
         #expect(!connection.offline.isOn)
+    }
+
+    @Test func oneArticleThatIsGoneDoesNotHoldTheOthers() async throws {
+        let service = PersonalService(), connection = try await phone(service)
+        let first = connection.page(.sample("a")), second = connection.page(.sample("b"))
+        await first.open()
+        await second.open()
+        await service.set { $0.away = true }
+        _ = first.highlight(0..<3, at: [1])
+        _ = second.highlight(0..<3, at: [2])
+        #expect(await until { !connection.sync.isWorking && connection.sync.waiting == 2 })
+        try await Task.sleep(for: .milliseconds(50))
+        connection.store.flush()
+        await service.set { $0.away = false; $0.gone = ["a"] }
+        let again = try await phone(service)
+        #expect(await until { again.sync.waiting == 1 })
+        #expect(await service.marks.count == 1)
+    }
+
+    @Test func aFullArticleStillLosesWhatWasTakenAway() async throws {
+        let service = PersonalService(), page = try await phone(service).page(.sample("a"))
+        await page.open()
+        let old = try #require(page.highlight(0..<3, at: [0]))
+        #expect(await until { !page.record.waits })
+        await service.set { $0.most = 1; $0.away = true }
+        page.removeHighlight(old)
+        _ = page.highlight(0..<3, at: [1])
+        _ = page.highlight(0..<3, at: [2])
+        await service.set { $0.away = false }
+        await page.open()
+        #expect(await until { await service.marks.count == 1 && service.marks[old.uuidString] == nil })
+        #expect(await until { page.stuck.count == 1 })
+        #expect(page.record.highlights.count == 2)
     }
 }

@@ -33,6 +33,7 @@ public actor WritingClient {
     private let route: ServiceRoute
     private let token: String
     private let send: SparkTransport.Send
+    private var preferred = 0
 
     public init(route: ServiceRoute, token: String, send: @escaping SparkTransport.Send = SparkTransport.send) {
         (self.route, self.token, self.send) = (route, token, send)
@@ -40,18 +41,25 @@ public actor WritingClient {
 
     /// Moves on to the next address only when nothing was sent. After `lost` nobody knows whether the service acted.
     private func call<T: Decodable>(_ operation: Operation, _ payload: [String: Any]) async throws -> T {
-        for address in route.addresses {
+        // Starts with the address that answered last.
+        var problem = ReadingProblem.unreachable
+        for index in route.addresses.indices.map({ (preferred + $0) % route.addresses.count }) {
+            let address = route.addresses[index]
             do {
                 let request = try ReadingClient.request(operation.rawValue, at: address, bearer: token, payload: payload)
                 let (data, response) = try await send(request, route.certificate, .init(idle: 15, total: operation == .put ? 180 : 30))
+                preferred = index
                 return try ReadingClient.decode(data, response)
             } catch ReadingProblem.unreachable {
                 continue
+            } catch ReadingProblem.certificate {
+                // Another computer has this address now. Nothing was sent to it.
+                problem = .certificate
             } catch is CancellationError {
                 throw ReadingProblem.lost
             }
         }
-        throw ReadingProblem.unreachable
+        throw problem
     }
 
     /// Stores a new private document. The same request with the same content is stored once, however often it is sent.

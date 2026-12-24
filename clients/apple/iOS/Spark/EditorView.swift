@@ -28,7 +28,7 @@ struct EditorView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("关闭") { if editor.isChanged { discarding = true } else { dismiss() } } }
                 ToolbarItem(placement: .confirmationAction) {
                     if editor.saving { ProgressView() } else {
-                        Button("保存", action: save).disabled(!editor.isChanged && !editor.uncertain || editor.conflict != nil)
+                        Button("保存", action: save).disabled(!editor.isChanged && !editor.uncertain || editor.conflict != nil || editor.isOrphan)
                     }
                 }
             }
@@ -74,6 +74,9 @@ struct EditorView: View {
     private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let problem = editor.problem ?? editor.draftProblem { Note(text: problem) }
+            if editor.isOrphan {
+                Note(text: "这篇已在废纸篓里，或者已经删除。没保存的修改还在，可以另存为一篇新的。", action: ("另存为副本", { Task { await editor.saveCopy() } }))
+            }
             if editor.conflict != nil {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("另一台设备改过这篇，两份都还在。").fontWeight(.semibold)
