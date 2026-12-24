@@ -22,7 +22,7 @@ public struct Bilingual: Sendable, Equatable {
             // A translation has none of its own.
             guard originals[block.id] == nil, let words = Self.text(block) else { continue }
             let next = index + 1 < blocks.count ? blocks[index + 1] : nil
-            if let next, Self.isForeign(words), case .quote(let inner) = next.kind, let translation = Self.text(next), Self.hasHan(translation), !Self.isForeign(translation) {
+            if let next, Self.isForeign(words), case .quote(let inner) = next.kind, let translation = Self.text(next), Self.isTranslation(translation, of: words) {
                 (pairs[block.id], originals[next.id]) = (next.id, block)
                 // Several items of a list may have their translations in one quote.
                 let items = inner.count { if case .item = $0.kind { true } else { false } }
@@ -78,9 +78,24 @@ public struct Bilingual: Sendable, Equatable {
     private static func isHan(_ letter: Unicode.Scalar) -> Bool { (0x4E00...0x9FFF).contains(letter.value) }
     private static func hasHan(_ text: String) -> Bool { text.unicodeScalars.contains(where: isHan) }
 
+    /// Addresses say nothing about the language around them.
+    private static func words(_ text: String) -> String {
+        text.contains("://") ? text.replacing(/\]\(<[^>]*>\)|\]\([^)\s]*\)|https?:\/\/[^\s)>]+/, with: "]") : text
+    }
+
+    /// Mostly Chinese, or beside its Chinese only names that the original has too.
+    private static func isTranslation(_ text: String, of original: String) -> Bool {
+        guard hasHan(words(text)) else { return false }
+        if !isForeign(text) { return true }
+        func names(_ text: String) -> Set<String> {
+            Set(words(text).lowercased().split { !($0.isLetter && !$0.unicodeScalars.contains(where: isHan)) }.map(String.init))
+        }
+        return names(text).isSubset(of: names(original))
+    }
+
     /// Below a Chinese paragraph a quote is a quote. Japanese has its own letters beside the Chinese ones.
     private static func isForeign(_ text: String) -> Bool {
-        let letters = text.unicodeScalars.filter(\.properties.isAlphabetic)
+        let letters = words(text).unicodeScalars.filter(\.properties.isAlphabetic)
         return !letters.isEmpty && (letters.count(where: isHan) * 5 <= letters.count || letters.contains { (0x3040...0x30FF).contains($0.value) })
     }
 }

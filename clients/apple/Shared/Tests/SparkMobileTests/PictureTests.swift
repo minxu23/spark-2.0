@@ -138,6 +138,21 @@ import UniformTypeIdentifiers
         #expect(later.text == "- 一 \(picture)\n\n\(own)")
     }
 
+    @Test func marksWithoutWordsGoAndTheOrderStays() async {
+        func apart(_ text: String) -> String { PagePictures.apart(text) }
+        let a = "![A](<https://a.example/1.png>)", b = "![B](<https://a.example/2.png>)"
+        #expect(apart("- \(a)\n- \(b)") == "\(a)\n\n\(b)")
+        #expect(apart("## \(a)\n\n**\(a)**\n\n1. \(b)\n\n> *\(b)*") == "\(a)\n\n\(a)\n\n\(b)\n\n> \(b)")
+        #expect(apart("| \(a) | 一 |\n|---|---|\n\n- 一 \(a)\n\n---\n\n```\n- \(a)\n```") == "| \(a) | 一 |\n|---|---|\n\n- 一 \(a)\n\n---\n\n```\n- \(a)\n```")
+        await web.set(["https://a.example/1.png": Self.picture(80, 60), "https://a.example/2.png": Self.picture(60, 80)])
+        let taken = await PagePictures(load: web.load).take("文 \(a)\r\n\(b)\r\n尾", beside: [], isNew: true)
+        #expect(taken.text == "文 \n\n![A](<图片-1.png>)\n\n![B](<图片-2.png>)\n\n尾")
+        // Nothing to store leaves the article as it is, and says so.
+        await web.set(["https://a.example/1.png": Self.picture(16, 16)])
+        let icon = await PagePictures(load: web.load).take("文\r\n\r\n\(a)", beside: [], isNew: false)
+        #expect(icon.text == "文\r\n\r\n\(a)" && icon.note != nil)
+    }
+
     @Test func onePageLoadsNoMoreThanItMay() async {
         let load: Subscriptions.Load = { [web] in _ = try? await web.load($0); throw URLError(.dataLengthExceedsMaximum) }
         let text = (0..<24).map { "![](<https://a.example/\($0).png>)" }.joined(separator: "\n\n")
@@ -161,6 +176,11 @@ import UniformTypeIdentifiers
     @Test func picturesOfAFeedKeepTheirAddress() {
         let html = #"<p>前<img src="/a.png" alt="一[张]图"></p><img src="https://t.example/x.gif" width="1" height="1"><p>笑<img class="wp-smiley" alt="😀" src="https://s.example/f.png"></p>"#
         #expect(FeedText.markdown(html, base: URL(string: "https://a.example/x")) == "前\n\n![一 张 图](<https://a.example/a.png>)\n\n笑😀")
+        func text(_ html: String) -> String { FeedText.markdown(html, base: URL(string: "https://a.example/x")) }
+        let picture = "![](<https://a.example/a.png>)"
+        #expect(text(#"<p>前文 <a href="/b"><img src="/a.png">说明</a> 后文</p>"#) == "前文\n\n\(picture)\n\n[说明](<https://a.example/b>) 后文")
+        #expect(text(#"<strong><img src="/a.png"></strong><h2><img src="/a.png">标题</h2>"#) == "\(picture)\n\n\(picture)\n\n## 标题")
+        #expect(text(#"<ul><li><b><img src="/a.png"></b></li><li>二</li></ul>"#) == "\(picture)\n\n- 二")
     }
 
     @Test func aPageThatNeverAnswersDoesNotHoldTheText() async {
@@ -203,6 +223,12 @@ import UniformTypeIdentifiers
         #expect(shown("- One\n- Two\n\n> - 一\n> - 二" + more, .chinese)?.prefix(3) == ["•一", "•二", "甲。"])
         // Made on this phone: what stands above the text does not count.
         #expect(shown("原网页：https://a.example/x\n\n## 小结\n\n一段小结。\n\n## 整理稿\n\n*由 模型 整理。*\n\nHello.\n\n> 你好。", .chinese)?.last == "你好。")
+    }
+
+    @Test func addressesAndNamesDoNotHideATranslation() {
+        let link = "(<https://www.example.com/articles/how-to-build-things>)"
+        #expect(shown("See [this]\(link).\n\n> 见[这里]\(link)。\n\nClaude Code supports GitHub Actions.\n\n> Claude Code 支持 GitHub Actions。", .chinese)?.count == 2)
+        #expect(shown((1...3).map { "第\($0)段，见[这里]\(link)。\n\n> 引用第\($0)句。" }.joined(separator: "\n\n"), .chinese) == nil)
     }
 
     @Test func quotesInAnOrdinaryArticleStay() {

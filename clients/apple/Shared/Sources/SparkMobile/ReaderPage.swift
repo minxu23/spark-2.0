@@ -33,8 +33,8 @@ import SparkCore
     @ObservationIgnored var paragraphs = [ReadingSection: [String]]()
     /// Counts the jumps that the screen has to follow, as opposed to its own scrolling.
     public private(set) var jumps = 0
-    /// Those of them that go to a passage somebody asked for, and not to where another device stopped.
-    public private(set) var passages = 0
+    /// Somebody asked for the passage at the place of the page. It is not where another device stopped, and the screen has not shown it yet.
+    public var isAsked = false
     /// Where the highlights of this phone stand in the text. One that is missing here was not found again.
     public internal(set) var spots = [UUID: Spot]()
     /// Highlights whose words stand somewhere else since an edit. The person confirms the new place.
@@ -174,7 +174,7 @@ import SparkCore
     private func go(to block: Int) {
         place = block
         jumps += 1
-        passages += 1
+        isAsked = true
     }
 
     /// Goes to a heading of the outline or to a note.

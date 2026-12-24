@@ -598,7 +598,7 @@ import SparkCore
                 wait(Self.incomplete)
             } catch ReadingProblem.lost {
                 _ = try await connection.client.status()
-                isSlow = true
+                (isSlow, tired) = (true, tired.union([entry.id]))
             } catch let error where Self.isAboutOne(error) {
                 _ = try await connection.client.status()
                 wait("服务上的这一篇内容不完整，没有同步。请在电脑上打开它，重新保存一次。")

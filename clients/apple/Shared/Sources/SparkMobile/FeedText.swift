@@ -66,7 +66,7 @@ enum FeedText {
                 case .link(let address):
                     add(inner.isEmpty || address.isEmpty || inner.contains("\n") || inner.contains("](") ? ended.text
                         : "[" + inner.replacing("[", with: "（").replacing("]", with: "）") + "](<\(address)>)" + trail)
-                case .bold: add(inner.isEmpty || inner.contains("\n") || inner.contains("**") ? ended.text : "**\(inner)**" + trail)
+                case .bold: add(inner.isEmpty || inner.contains("\n") || inner.contains("**") || inner.hasPrefix("![") ? ended.text : "**\(inner)**" + trail)
                 case .code: add(inner.isEmpty || inner.contains("`") || inner.contains("\n") ? ended.text : "`\(inner)`" + trail)
                 case .quote:
                     endBlock()
@@ -108,9 +108,15 @@ enum FeedText {
                 guard code == 0, !["width", "height"].contains(where: { attribute($0, more).flatMap { Int($0) }.map { $0 < 40 } == true }),
                       let address = attribute("src", more).flatMap({ URL(string: $0, relativeTo: base)?.absoluteURL }), address.scheme?.lowercased() == "https",
                       !address.absoluteString.contains(where: { "<>".contains($0) || $0.isWhitespace }) else { continue }
-                if lists.isEmpty { endBlock() }
-                add("![\(alt)](<\(address.absoluteString)>)")
-                if lists.isEmpty { endBlock() }
+                let picture = "![\(alt)](<\(address.absoluteString)>)"
+                guard lists.isEmpty else { add(picture); continue }
+                // It stands alone, so the link or the bold words around it end before it and go on after it.
+                var around = [Open.Kind]()
+                while let kind = open.last?.kind, kind != .text, kind != .quote { around.append(kind); close { $0 == kind } }
+                let mark = ["### ", "## "].first { open[open.count - 1].text.hasSuffix($0) } ?? ""
+                open[open.count - 1].text.removeLast(mark.count)
+                endBlock(); add(picture); endBlock(); add(mark)
+                for kind in around.reversed() { begin(kind) }
             case "pre":
                 if isEnd, code > 0 { code -= 1; add("\n```"); endBlock() } else if !isEnd { endBlock(); code += 1; add("```\n") }
             case "strong", "b":
@@ -141,7 +147,7 @@ enum FeedText {
         write(source.substring(from: last))
         while open.count > 1 { let kind = open[open.count - 1].kind; close { $0 == kind } }
         if code > 0 { add("\n```") }
-        return tidy(open[0].text)
+        return PagePictures.apart(tidy(open[0].text))
     }
 
     static func attribute(_ name: String, _ attributes: String) -> String? {

@@ -114,7 +114,9 @@ struct ReaderView: View {
                 }
             }
             // A note may stand on the text that is hidden.
-            .onChange(of: page.passages) {
+            .onChange(of: page.isAsked, initial: true) {
+                guard page.isAsked else { return }
+                page.isAsked = false
                 if let block = page.placeID, !page.shows(block, in: language) { showsBoth = true }
             }
             .sheet(isPresented: $outlining) { OutlineView(page: page, language: language).presentationDetents([.medium, .large]) }
