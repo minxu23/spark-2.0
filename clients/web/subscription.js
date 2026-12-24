@@ -4154,7 +4154,7 @@ shelf = globalThis.createShelf({
   lost: () => disconnect("会话已失效，请重新连接。", true),
   find: (kind, id) => shelfPage?.items.find(item => item.kind === kind && item.id === id),
   items: () => shelfPage?.items ?? [],
-  idle: () => view === "shelf" && !busy && !$("dialog").open,
+  idle: () => view === "shelf" && !busy && !$("dialog").open && !document.activeElement?.closest?.("input, select, textarea"),
   canWrite: () => canImport(capabilities), openDoc: id => openReader("doc", linkTo(id)), nameFor: contentName,
   readable: item => item.kind !== "doc" || !documentAccess.unavailable.has(item.id),
   waiting: () => inbox.items.filter(item => item.state === "new" && selectable(item)).length,
@@ -4685,6 +4685,7 @@ $("import-form").addEventListener("submit", event => {
     if (isPdf) {
       const left = () => scope !== session || view !== "shelf" || $("import-file").files?.[0] !== file;
       let text;
+      notify("正在读取 PDF…");
       try { text = await readPdf(new Uint8Array(bytes), (page, pages) => { if (!left()) notify(`正在读取 PDF，第 ${page} / ${pages} 页…`); }, left); }
       catch (error) { if (!left()) notify(error.reason ?? "无法读取这份 PDF。", true); return; }
       if (!text || left()) return;

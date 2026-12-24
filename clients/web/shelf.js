@@ -321,7 +321,7 @@ globalThis.createShelf = host => {
   async function readDay(day) {
     const items = host.items().filter(item => !item.read && new Date(item.updated * 1000).setHours(0, 0, 0, 0) / 1000 === day).slice(0, 100);
     if (!items.length || marking || !can("markRead") || !host.marks()) return;
-    const active = ticket;
+    const active = ticket, held = $("main-list").contains(document.activeElement);
     marking = { day };
     redraw();
     try {
@@ -340,6 +340,11 @@ globalThis.createShelf = host => {
       if (active === ticket) {
         marking = null;
         redraw();
+        // The button of this day is back after a failure and gone after a success. Then the next day follows.
+        if (held && lost()) {
+          const left = [...$("main-list").querySelectorAll('[data-action="shelf-read"]')];
+          (left.find(el => Number(el.dataset.value) <= day) ?? left[0] ?? $("main-list").querySelector(".shelf-day .open"))?.focus();
+        }
       }
     }
   }
@@ -353,17 +358,16 @@ globalThis.createShelf = host => {
     day.setDate(day.getDate() - (day.getDay() + 6) % 7);
     return day;
   };
-  // A title or summary is shown as it is, so nothing in it may count as Markdown. An escaped bracket would start a formula.
-  const plain = text => String(text ?? "").replace(/\s+/g, " ").trim().replace(/[\\`*_<>#|~!]/g, "\\$&").replace(/^(\d+)([.)])/, "$1\\$2").replace(/^([-+=])/, "\\$1");
+  const plain = text => globalThis.plainMarkdown(String(text ?? "").replace(/\s+/g, " ").trim());
 
-  function weekText(items) {
+  function weekText(items, more) {
     const groups = new Map();
     for (const item of items) {
       const name = item.category || (item.kind === "doc" ? "未分类" : "播客");
       groups.set(name, [...(groups.get(name) ?? []), item]);
     }
     const order = [...categories, "未分类"];
-    return `生成时间：${new Date().toLocaleString("zh-CN", { dateStyle: "long", timeStyle: "short" })}。本周共收录 ${items.length} 篇，每类列出最近 ${weekRows} 篇。\n\n` +
+    return `生成时间：${new Date().toLocaleString("zh-CN", { dateStyle: "long", timeStyle: "short" })}。${more ? `本周收录超过 ${items.length} 篇，只统计最近的这些` : `本周共收录 ${items.length} 篇`}，每类列出最近 ${weekRows} 篇。\n\n` +
       [...groups].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b)).map(([name, entries]) => `## ${name} · ${entries.length} 篇\n\n` + entries.slice(0, weekRows).map(item =>
         [`### ${plain([...item.title].slice(0, 160).join("")) || "未命名"}`, plain([...(item.summary ?? "")].slice(0, 300).join("")), plain([item.source, new Date(item.updated * 1000).toLocaleDateString("zh-CN", { month: "long", day: "numeric" })].filter(Boolean).join(" · "))]
           .filter(Boolean).join("\n\n")).join("\n\n")).join("\n\n") + "\n";
@@ -372,7 +376,9 @@ globalThis.createShelf = host => {
   // The person may have gone on to something else in the meantime, such as a note that is not saved yet.
   function shown(id, message) {
     notify(message);
-    if (host.idle()) host.openDoc(id);
+    if (!host.idle() || chosen.category !== "报告") return;
+    host.load();
+    host.openDoc(id);
   }
 
   async function week() {
@@ -380,6 +386,7 @@ globalThis.createShelf = host => {
     const active = ticket, start = monday(), since = start.getTime() / 1000;
     const pad = number => String(number).padStart(2, "0");
     const title = `本周复盘 ${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`;
+    const held = $("main-list").contains(document.activeElement);
     writing = true;
     redraw();
     try {
@@ -390,26 +397,26 @@ globalThis.createShelf = host => {
         return shown(written.id, "本周复盘已经有了。要重新生成，请先把它移到废纸篓。");
       }
       const items = [];
-      for (let after = "", more = 0; more < 10; more++) {
+      let more = true;
+      for (let after = "", page = 0; more && page < 10; page++) {
         const reply = await post("shelf", { query: "", after, today: since, owned: "mine" });
         if (active !== ticket) return;
         items.push(...reply.items.filter(item => !["简报", "报告"].includes(item.category)));
-        if (!reply.next) break;
         after = reply.next;
+        more = Boolean(after);
       }
       if (!items.length) return notify("本周还没有收录资料。");
       // The same name on two devices makes one report. One in the trash still has it, and then a new name is due.
       let id = await host.nameFor("week", title), rev;
       if (active !== ticket) return;
-      const report = { base: 0, title, body: weekText(items), category: "报告", source: "本周摘录" };
+      const report = { base: 0, title, body: weekText(items, more), category: "报告", source: "本周摘录" };
       try {
-        ({ rev } = await post("put", { ...report, id, request: id }));
+        ({ rev } = await post("put", { ...report, id, request: crypto.randomUUID() }));
       } catch (error) {
         if (active !== ticket || error.status !== 409) throw error;
         const versions = await post("versions", { ids: [id] });
         if (active !== ticket) return;
         if (versions[id]) {
-          host.load();
           return shown(id, "本周复盘刚在别处生成好。");
         }
         id += "-" + crypto.randomUUID();
@@ -417,7 +424,6 @@ globalThis.createShelf = host => {
       }
       if (active !== ticket) return;
       if (!Number.isInteger(rev)) throw new Error("invalid receipt");
-      host.load();
       loadFacets();
       shown(id, "本周复盘已存到「报告」。");
     } catch (error) {
@@ -428,6 +434,7 @@ globalThis.createShelf = host => {
       if (active === ticket) {
         writing = false;
         redraw();
+        if (held && !$("dialog").open) focusAgain("main-list", { action: "shelf-week" });
       }
     }
   }
