@@ -438,6 +438,13 @@ import Testing
         let id = try #require(talk.report)
         #expect(try await session.library!.entry(id)?.sources == ["a"])
         #expect(try await body(session, id).contains("怎样过早晨"))
+        // Thrown away, it is not kept any more, and can be kept again.
+        #expect(!talk.canKeep)
+        try await session.library!.setArchived(id, true)
+        await talk.load()
+        #expect(talk.canKeep && talk.report == nil)
+        await talk.keep()
+        #expect(talk.report != nil && talk.report != id && !talk.canKeep)
         // Nothing fits, so nothing more is asked.
         world.answers { _ in "火星" }
         let before = world.asked.count

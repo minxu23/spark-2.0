@@ -27,7 +27,8 @@ public struct Review: Codable, Sendable, Equatable {
 
     public static let whatIsRead = "打开一篇停留 \(ReaderPage.stay.components.seconds) 秒，或者往下读过，就算读过。"
     /// So many articles are looked at for a topic, and so many of them are used.
-    public static let mostScreened = TopicSearch.defaultCandidates, mostOnTopic = ReviewPrompt.maxTopicItems
+    public static let mostScreened = TopicSearch.defaultCandidates, mostOnTopic = ReviewPrompt.maxTopicItems,
+                      mostOld = ReviewPrompt.maxOldItems, mostNew = ReviewPrompt.maxNewItems
     static var newID: String { "report-" + UUID().uuidString.lowercased() }
     static func stamp(_ model: String) -> String { "\(ReviewLead.zhStamp(.now))（在手机上生成，\(model)）" }
 
@@ -45,6 +46,8 @@ public struct Review: Codable, Sendable, Equatable {
     /// What would be sent. The person sees it before anything is.
     public struct Outlook: Sendable, Equatable {
         public let articles: Int
+        /// So many would fit, of which the latest are used.
+        public var all = 0
         /// How often the model is asked at most.
         public let questions: Int
         /// Why nothing can be written.
@@ -104,10 +107,10 @@ public struct Review: Codable, Sendable, Equatable {
         switch kind {
         case .reading:
             let count = read(texts, states).count
-            return Outlook(articles: min(count, ReviewPrompt.maxReadItems), questions: 1, problem: count == 0 ? "近 \(days) 天没有阅读记录。\(Self.whatIsRead)" : nil)
+            return Outlook(articles: min(count, ReviewPrompt.maxReadItems), all: count, questions: 1, problem: count == 0 ? "近 \(days) 天没有阅读记录。\(Self.whatIsRead)" : nil)
         case .clips:
             let count = clipped(texts).count
-            return Outlook(articles: min(count, ReviewPrompt.maxClipItems), questions: 1, problem: count == 0 ? "近 \(days) 天没有剪藏。" : nil)
+            return Outlook(articles: min(count, ReviewPrompt.maxClipItems), all: count, questions: 1, problem: count == 0 ? "近 \(days) 天没有剪藏。" : nil)
         case .picked:
             let count = picked(texts).count
             return Outlook(articles: count, questions: 1, problem: count < 2 ? "综合小结至少要选 2 篇有正文的文章，报告和简报不算。" : count > ReviewPrompt.maxPicked ? "一次最多选 \(ReviewPrompt.maxPicked) 篇。" : nil)

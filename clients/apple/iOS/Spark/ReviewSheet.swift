@@ -79,7 +79,7 @@ struct ReviewSheet: View {
                 } footer: { FormWords(explanation) }
                 .listRowBackground(Color.tone(.soft))
                 Section {
-                    if let problem = outlook?.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) } else if let model = episodes.assistant.choice?.model {
+                    if counted != key { Text("正在清点…").foregroundStyle(Color.tone(.muted)) } else if let problem = outlook?.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) } else if let model = episodes.assistant.choice?.model {
                         LabeledContent("模型") { Text(verbatim: model) }
                     } else { Button("先选一个模型") { choosing = true } }
                 } footer: { if let words = cost { FormWords(words) } }
@@ -121,15 +121,15 @@ struct ReviewSheet: View {
         case .reading: "读了什么、主要收获、反复出现的话题。\(Review.whatIsRead)"
         case .clips: "存下来的文章归成几个话题、各自要点、关注点怎么变的。"
         case .topic: "按主题检索资料库，按时间排开写。"
-        case .claims: "从写过小结的内容里摘出当时的判断，对照后来的内容。不填主题，就检验那段时间以前的全部内容。"
+        case .claims: "从写过小结的内容里摘出当时的判断，对照后来的内容。不填主题，就检验那段时间以前的全部判断。每次最多用较早的 \(Review.mostOld) 篇和之后的 \(Review.mostNew) 篇，都从最近的取起。"
         case .picked: "写出这几篇共同的话题、各自的要点和分歧。"
         }
     }
 
     private var cost: String? {
-        guard let outlook, outlook.problem == nil, let model = episodes.assistant.choice?.model else { return nil }
+        guard counted == key, let outlook, outlook.problem == nil, let model = episodes.assistant.choice?.model else { return nil }
         let what = switch wish.kind {
-        case .reading, .clips: "会把这 \(outlook.articles) 篇的标题、小结或开头，还有你的读后感、划线和笔记（每篇最多 12 处）发给 \(model)，问 1 次。"
+        case .reading, .clips: (outlook.all > outlook.articles ? "一共 \(outlook.all) 篇，用最近的 \(outlook.articles) 篇。" : "") + "会把这 \(outlook.articles) 篇的标题、小结或开头，还有你的读后感、划线和笔记（每篇最多 12 处）发给 \(model)，问 1 次。"
         case .picked: "会把这 \(outlook.articles) 篇的正文，还有你的读后感、划线和笔记（每篇最多 12 处）发给 \(model)，问 1 次。太长的只取前面一部分。" + (outlook.articles < wish.articles.count ? "其余的没有正文，或者是报告、简报，不用。" : "")
         case .topic: "在 \(outlook.articles) 篇里检索。先把提到这个主题的几段文字发给 \(model) 弄清含义，再请它判断最多 \(Review.mostScreened) 篇的标题和片段是否相关，最后用最多 \(Review.mostOnTopic) 篇的小结或开头写。最多问 \(outlook.questions) 次。"
         case .claims: topic.trimmingCharacters(in: .whitespaces).isEmpty ? "会把 \(outlook.articles) 篇的小结发给 \(model)，最多问 \(outlook.questions) 次。"
@@ -205,6 +205,7 @@ struct ReviewJobRow: View {
             HStack(spacing: 18) {
                 // This one keeps its place, or the second of two quick taps on the other would throw the work away.
                 Button(job.isOpen ? "停止" : "移除") { episodes.remove(job.id) }
+                if job.state == .waiting, episodes.halt == nil, !episodes.isWorking { Button("继续", action: episodes.resume) }
                 if job.state == .failed { Button("重试") { episodes.retry(job.id) } }
             }
             .buttonStyle(RoomyButton()).font(.callout)

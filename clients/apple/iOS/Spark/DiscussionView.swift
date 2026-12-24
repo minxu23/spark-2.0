@@ -6,6 +6,7 @@ import SwiftUI
 struct DiscussionView: View {
     @Bindable var discussion: Discussion
     @State private var clearing = false
+    @State private var placed = false
     @State private var choosing = false
     @State private var opened: ReaderPage?
     @FocusState private var focused: Bool
@@ -46,7 +47,12 @@ struct DiscussionView: View {
             .onChange(of: discussion.asking) { if $1 != nil { showStatus(reader) } }
             // What became of a tap stands below a long answer.
             .onChange(of: discussion.news) { showStatus(reader) }
-            .onAppear { if let last = discussion.turns.last { reader.scrollTo(last.id, anchor: .top) } }
+            .onAppear {
+                // Whoever comes back from a source goes on where they were.
+                guard !placed else { return }
+                placed = true
+                if discussion.asking != nil || discussion.problem != nil { reader.scrollTo("status", anchor: .bottom) } else if let last = discussion.turns.last { reader.scrollTo(last.id, anchor: .top) }
+            }
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Color.tone(.paper).ignoresSafeArea())
@@ -55,7 +61,10 @@ struct DiscussionView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if !discussion.turns.isEmpty {
-                    Button(isLibrary ? "存成复盘" : "存进本文") { Task { await discussion.keep() } }.disabled(!discussion.canKeep)
+                    Button(isLibrary ? "存成复盘" : "存进本文") { Task {
+                        await discussion.keep()
+                        AccessibilityNotification.Announcement(discussion.problem ?? discussion.status).post()
+                    } }.disabled(!discussion.canKeep)
                     Button("重新开始", systemImage: "arrow.counterclockwise") { clearing = true }.disabled(discussion.isBusy)
                 }
             }
@@ -103,7 +112,9 @@ struct DiscussionView: View {
         let end = { if time != .invalid { app.endBackgroundTask(time); time = .invalid } }
         time = app.beginBackgroundTask(expirationHandler: end)
         Task {
-            if await discussion.ask(discussion.draft) { AccessibilityNotification.Announcement("回答写好了").post() } else if let problem = discussion.problem { AccessibilityNotification.Announcement(problem).post() }
+            let isAnswered = await discussion.ask(discussion.draft)
+            // That an answer could not be stored matters more than that it came.
+            if let words = discussion.problem ?? (isAnswered ? "回答写好了" : nil) { AccessibilityNotification.Announcement(words).post() }
             end()
         }
     }

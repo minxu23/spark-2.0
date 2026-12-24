@@ -30,6 +30,8 @@ import Observation
     private struct Saved: Codable {
         var turns: [Turn]
         var kept: Int
+        /// The report that all kept ones are in.
+        var report: String?
     }
 
     public nonisolated static let longest = DiscussPrompt.maxQuestionChars
@@ -57,29 +59,36 @@ import Observation
     @ObservationIgnored private let episodes: Episodes
     @ObservationIgnored private var work: Task<Bool, Never>?
     @ObservationIgnored private var loaded = false
+    @ObservationIgnored private var keptIn: String?
     private var library: LocalLibrary { episodes.library }
     private var desk: LocalLibrary.Desk { .questions(subject) }
 
     init(_ subject: Subject, _ episodes: Episodes) { (self.subject, self.episodes) = (subject, episodes) }
 
-    /// The conversation of an earlier day.
+    /// The conversation of an earlier day. What was kept in a report that is gone is not kept any more.
     public func load() async {
+        await read()
+        guard !isBusy, let id = keptIn, let entry = try? await library.entry(id) as LocalLibrary.Entry??, entry?.archived != false, !isBusy, keptIn == id else { return }
+        (kept, keptIn, report, status) = (0, nil, nil, "")
+    }
+
+    private func read() async {
         guard !loaded else { return }
         let text = await library.answer("turns", for: desk)
         guard !loaded else { return }
         loaded = true
-        if let text, let saved = try? JSONDecoder().decode(Saved.self, from: Data(text.utf8)) { (turns, kept) = (saved.turns + turns, saved.kept) }
+        if let text, let saved = try? JSONDecoder().decode(Saved.self, from: Data(text.utf8)) { (turns, kept, keptIn) = (saved.turns + turns, saved.kept, saved.report) }
     }
 
     /// False when it could not be written down. The answer is on the screen all the same.
     @discardableResult private func write() async -> Bool {
-        guard let data = try? JSONEncoder().encode(Saved(turns: turns, kept: kept)) else { return false }
+        guard let data = try? JSONEncoder().encode(Saved(turns: turns, kept: kept, report: keptIn)) else { return false }
         return (try? await library.keep(answer: String(decoding: data, as: UTF8.self), to: "turns", for: desk)) != nil
     }
 
     public func clear() async {
         guard !isBusy else { return }
-        (turns, kept, status, problem, report) = ([], 0, "", nil, nil)
+        (turns, kept, status, problem, report, keptIn) = ([], 0, "", nil, nil, nil)
         await library.forgetAnswers(for: desk)
     }
 
@@ -97,8 +106,10 @@ import Observation
             return false
         }
         (asking, problem, report, status) = (question, nil, nil, "正在回答…")
+        episodes.asking += 1
         let task = Task {
-            await load()
+            defer { episodes.asking -= 1 }
+            await read()
             do {
                 var turn = try await answer(question)
                 // Earlier answers were a part of the question.
@@ -181,11 +192,14 @@ import Observation
                                                   generated: Review.stamp(model.isEmpty ? "模型" : model))
                 var known = Set<String>()
                 // The same conversation again is the same report, also when the app ended before it knew that it was kept.
-                let id = "report-" + turns[count - 1].id.uuidString.lowercased(), body = made.meta.map { "- " + $0 }.joined(separator: "\n") + "\n\n" + made.body
+                var id = "report-" + turns[count - 1].id.uuidString.lowercased()
+                // Unless the person threw that one away.
+                if try await library.entry(id)?.archived == true { id = Review.newID }
+                let body = made.meta.map { "- " + $0 }.joined(separator: "\n") + "\n\n" + made.body
                 let new = try await library.report(id, title: made.title, body: body, summary: ArticleText.plain(turns[0].answer).replacing(/\s+/, with: " "), writer: turns.last { !$0.writer.isEmpty }?.writer ?? "",
                                                    sources: turns.flatMap(\.sources).map(\.id).filter { known.insert($0).inserted }, accounts: Set(turns.flatMap(\.accounts)))
                 await local?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
-                (status, report) = ("已存成一篇复盘。", id)
+                (status, report, keptIn) = ("已存成一篇复盘。", id, id)
             }
             kept = count
             news += 1

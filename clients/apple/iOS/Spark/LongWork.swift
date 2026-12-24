@@ -11,7 +11,6 @@ import UIKit
 
     /// Called while Spark is still on the screen, as the system demands.
     static func follow(_ episodes: Episodes) {
-        UIApplication.shared.isIdleTimerDisabled = episodes.isWorking
         guard #available(iOS 26.0, *), episodes.isWorking, !isAsked, UIApplication.shared.applicationState == .active else { return }
         if !isRegistered {
             isRegistered = BGTaskScheduler.shared.register(forTaskWithIdentifier: name, using: .main) { task in

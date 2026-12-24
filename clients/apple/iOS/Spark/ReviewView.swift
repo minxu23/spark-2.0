@@ -46,6 +46,8 @@ struct ReviewView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .columns($columns, fitting: place.leavesList(on: .review) ? .detailOnly : .all, article: place.review)
+        // What was interrupted goes on, as on the page of all tasks.
+        .task { episodes?.resume() }
         .task { if !connection.reports.loaded, connection.sessions.value == nil { await load() } }
     }
 
@@ -89,9 +91,8 @@ struct ReviewView: View {
             if !reports.items.isEmpty {
                 Section {
                     ForEach(reports.items, id: \.key) { item in
-                        ItemRow(item: item, style: .shelf, selected: chosen(.report(item.key)))
-                            .itemRow(ReviewChoice.report(item.key), selected: chosen(.report(item.key)))
-                            .modifier(ItemActions(connection: connection, item: item, work: work, choosesMany: false))
+                        let row = ItemRow(item: item, style: .shelf, selected: chosen(.report(item.key))).itemRow(ReviewChoice.report(item.key), selected: chosen(.report(item.key)))
+                        if connection.isLocal { row.modifier(ItemActions(connection: connection, item: item, work: work, choosesMany: false)) } else { row }
                     }
                     if reports.hasMore, reports.problem == nil {
                         HStack { Spacer(); ProgressView(); Spacer() }

@@ -111,6 +111,9 @@ import SparkCore
     public var running: Job? { jobs.first { $0.state == .running } }
     public var open: [Job] { jobs.filter(\.isOpen) }
     public var isWorking: Bool { running != nil }
+    /// So many questions wait for an answer. A phone that locks itself meanwhile breaks the connection.
+    var asking = 0
+    public var isAwaited: Bool { isWorking || asking > 0 }
     public func job(_ id: String) -> Job? { jobs.first { $0.id == id } }
 
     // MARK: The list

@@ -586,6 +586,7 @@ import SparkCore
     /// So long in front of the person makes an article one that was read, for a report on that. After Spark 1.0 (`ReadLog.swift`).
     public nonisolated static let stay = Duration.seconds(20)
 
+    public var isLocal: Bool { connection?.isLocal == true }
     public func stayed(_ now: Date = Date()) {
         guard document != nil else { return }
         store?.change(item.key, shows: false) { $0.stayed = now }
