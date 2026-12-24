@@ -50,12 +50,14 @@ globalThis.createShelf = host => {
   // Only what was chosen is sent, so the request stays the one that older services know.
   const filters = () => can("filters") ? Object.fromEntries(Object.entries(chosen).filter(([, value]) => value)) : {};
 
+  // Only the latest answer counts, whatever order they arrive in.
+  let asked = 0, askedBrief = 0;
   async function loadFacets() {
     if (!can("filters")) return;
-    const active = ticket;
+    const active = ticket, turn = ++asked;
     try {
       const reply = await post("shelf_facets");
-      if (active !== ticket || !Array.isArray(reply?.categories) || !Array.isArray(reply.sources)) return;
+      if (active !== ticket || turn !== asked || !Array.isArray(reply?.categories) || !Array.isArray(reply.sources)) return;
       facets = reply;
       redraw();
     } catch (error) {
@@ -66,10 +68,10 @@ globalThis.createShelf = host => {
 
   async function loadBrief() {
     if (!can("brief")) return;
-    const active = ticket;
+    const active = ticket, turn = ++askedBrief;
     try {
       const reply = await post("brief", { today: midnight() });
-      if (active !== ticket || !Array.isArray(reply?.items)) return;
+      if (active !== ticket || turn !== askedBrief || !Array.isArray(reply?.items)) return;
       brief = reply;
       redraw();
     } catch (error) {
@@ -210,7 +212,8 @@ globalThis.createShelf = host => {
         }
       }
       if (active !== ticket) return;
-      item[flag] = value;
+      // The list may have been read again since the click.
+      for (const row of [item, host.find(kind, id)]) if (row) row[flag] = value;
       loadFacets();
     } catch (error) {
       if (active !== ticket) return;
@@ -225,15 +228,27 @@ globalThis.createShelf = host => {
     }
   }
 
+  // What is chosen now, for a step in the browser's history. It comes back from there, so it is checked.
+  const choice = () => Object.fromEntries(Object.entries(chosen).filter(([, value]) => value));
+  function choose(kept) {
+    const { category = "", source = "", owned = "", list = "" } = kept ?? {};
+    chosen = !can("filters") ? blank() : {
+      category: category === "none" || categories.includes(category) ? category : "",
+      source: typeof source === "string" ? source : "",
+      owned: ["mine", "others"].includes(owned) ? owned : "",
+      list: can("lists") && (list === "unread" || Object.hasOwn(lists, list)) ? list : ""
+    };
+  }
+
   // Opens the shelf with exactly this choice.
   function open(choice) {
-    host.show();
-    chosen = { ...blank(), ...choice };
+    host.show(() => { chosen = { ...blank(), ...choice }; });
     host.load();
   }
 
   function change(choice) {
     chosen = { ...chosen, ...choice };
+    host.changed();
     host.load();
   }
 
@@ -260,7 +275,7 @@ globalThis.createShelf = host => {
   }
 
   return {
-    available: () => can("filters"), filters, loadFacets, loadBrief, render, side, title, collected, narrowed, today, act, note, find: host.find,
+    available: () => can("filters"), filters, sources: () => (facets?.sources ?? []).map(({ name }) => name), loadFacets, loadBrief, render, side, title, collected, narrowed, today, act, note, choice, choose, find: host.find,
     pick: (name, value) => { if (["source", "owned"].includes(name)) change({ [name]: value }); },
     clear: () => { chosen = blank(); },
     reset: () => { ticket++; chosen = blank(); facets = brief = null; saving.clear(); }

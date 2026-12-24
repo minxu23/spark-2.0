@@ -163,6 +163,7 @@ class LibraryCases:
             self.assertEqual((row["owner"], row["category"], row["source"], row["starred"], row["read"], row["notes"]),
                              (self.me, "信息", "", False, False, 0))
             self.assertEqual(session("shelf", source="我的私人订阅")["items"], [])
+            self.assertEqual(session("reader", kind="doc", id="a")["labels"], dict(category="信息", source=""))
             self.assertEqual(session("shelf", owned="mine")["items"], [])
             self.assertNotIn("我的私人订阅", json.dumps([session("shelf_facets"), session("brief", today=1)], ensure_ascii=False))
         self.reject(403, "read_only", guest, "shelf", list="starred")

@@ -620,6 +620,14 @@ body.connected .top :is(button, select) { min-height: 36px; padding-block: .3rem
 }
 
 /* Like the phone apps, small windows keep the four entries within reach at the bottom. */
+.reader-actions { display: grid; gap: .5rem; margin-top: .8rem; justify-items: start; }
+.editor-tabs { justify-content: flex-start !important; margin-bottom: .4rem; }
+.editor-tabs button[aria-pressed="true"] { color: var(--accent); background: var(--selection); border-color: var(--selected-border); }
+.editor textarea { width: 100%; resize: vertical; line-height: 1.7; }
+dialog:has(#edit-form) { width: min(56rem, 100% - 2rem); }
+#edit-form textarea { min-height: 45dvh; }
+.editor-preview { max-height: 60dvh; margin-top: 1rem; padding: 1rem; overflow: auto; border: 1px solid var(--rule); border-radius: 9px; background: var(--paper); }
+.editor-preview .reader-text + .reader-text { margin-top: 1em; }
 @media (max-width: 980px) {
   /* Too narrow for two columns, so a panel opens above the text. */
   .as-page .reader-shell, .as-page .reader-shell:has(> .reader-panel:not([hidden])) { grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr); }
