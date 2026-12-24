@@ -520,6 +520,8 @@ public extension ShelfItem {
     let library: LocalLibrary?
     /// Only with a library, where their articles go.
     public let subscriptions: Subscriptions?
+    /// The summaries that this phone writes, and the model that the person chose for them.
+    public let episodes: Episodes?
     let readPage: Clipper.Read
     private let send: SparkTransport.Send
     private let pause: @Sendable (Duration) async throws -> Void
@@ -530,7 +532,9 @@ public extension ShelfItem {
     private var replaced: SavedDevice?
 
     public init(store: any DeviceStore, notes: URL? = nil, library: LocalLibrary? = nil, readPage: @escaping Clipper.Read = Clipper.page,
-                loadFeed: @escaping Subscriptions.Load = Subscriptions.network, send: @escaping SparkTransport.Send = SparkTransport.send,
+                loadFeed: @escaping Subscriptions.Load = Subscriptions.network,
+                keys: any KeyStore = KeychainKeys(service: "com.minxu.spark2.models"), askModel: @escaping Assistant.Load = Assistant.network,
+                hear: @escaping Listener.Hear = Listener.hear, send: @escaping SparkTransport.Send = SparkTransport.send,
                 pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.store = store
         self.notes = notes
@@ -538,7 +542,9 @@ public extension ShelfItem {
         self.send = send
         self.pause = pause
         subscriptions = library.map { Subscriptions(library: $0, load: loadFeed) }
+        episodes = library.map { Episodes(library: $0, assistant: Assistant(folder: $0.root, keys: keys, load: askModel), load: loadFeed, hear: hear) }
         subscriptions?.session = self
+        episodes?.session = self
     }
 
     // MARK: Opening a link
@@ -922,6 +928,7 @@ public extension ShelfItem {
         case .wrongService: "服务的类型与配对时不一致。"
         case .expired: "这台设备的授权已到期，请重新配对。"
         case .revised: "引用的原文已经改过，原来的摘录不再显示。"
+        case .refused(413, "storage_limit"): "你的存储空间已满，请联系管理员提高上限。"
         case .refused(404, _): "找不到这份资料，它可能已被移除，或不再与你共享。"
         case .refused(409, _): "资料刚刚更新过，请重新打开。"
         case .refused(429, _): "请求太频繁，请稍后再试。"

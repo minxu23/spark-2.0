@@ -393,6 +393,7 @@ public struct InboxFolder: Sendable {
     static func refusal(_ error: Error) -> String {
         switch error as? ReadingProblem {
         case .refused(403, _): "当前身份不能提交资料，没有提交。"
+        case .refused(413, "storage_limit"): "你的存储空间已满，没有提交。请联系管理员提高上限。"
         case .refused(413, _): "超过服务允许的大小，没有提交。"
         case .refused(429, _): "提交次数或空间已用完，没有提交。"
         case .refused(409, "episode_terms_changed"): "处理条件变了，没有提交。请重新核对。"

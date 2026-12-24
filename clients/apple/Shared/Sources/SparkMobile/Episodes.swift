@@ -1,0 +1,450 @@
+import Foundation
+import Observation
+import SparkCore
+
+/// Writes summaries on this phone, one after the other: the words of an episode first, then what the chosen model makes of them.
+/// The list lies in a file, and every answer of the model is kept until its article is done, so an interruption costs nothing.
+@MainActor @Observable public final class Episodes {
+    public struct Job: Codable, Sendable, Equatable, Identifiable {
+        public enum State: String, Codable, Sendable { case waiting, running, failed, done }
+
+        /// The article.
+        public let id: String
+        /// The same article may be started again before the earlier work has ended.
+        var wish = UUID()
+        public internal(set) var title: String
+        public internal(set) var state = State.waiting
+        /// The step it is at, why it failed, or what came of it.
+        public internal(set) var words = "排队中"
+        /// The person allowed to load the audio of this one, and said what language to listen for.
+        var listens: String?
+        public internal(set) var isAutomatic = false
+        /// It failed because there was nothing to read.
+        public internal(set) var isWordless = false
+        public internal(set) var changed = Date.now
+
+        public var isOpen: Bool { state == .waiting || state == .running }
+    }
+
+    /// What can be done with an open article.
+    public struct Offer: Sendable, Equatable {
+        public enum Kind: Sendable, Equatable {
+            /// There are captions, a text of the publisher, or words that were heard before.
+            case episode
+            /// Only the audio is there. It is loaded when the person wants that.
+            case audio
+            case article
+        }
+        public let kind: Kind
+        /// Nil until there is a summary.
+        public let writer: String?
+        public let hasWords: Bool
+        /// Whether there is audio to listen to when there are no captions.
+        public let hasAudio: Bool
+        public let seconds: Int
+        /// What the episode is probably spoken in.
+        public let language: String
+    }
+
+    public private(set) var jobs = [Job]()
+    /// The article was deleted, or lies in the trash.
+    struct Gone: Error {}
+
+    private struct Saved: Codable { var jobs: [Job]; var halt: String? }
+
+    /// Articles that a screen asked about.
+    public private(set) var offers = [String: Offer]()
+    /// Why the rest waits: three in a row failed, which is hardly the fault of the episodes.
+    public private(set) var halt: String?
+    public let assistant: Assistant
+
+    @ObservationIgnored weak var session: MobileSession?
+    @ObservationIgnored private let library: LocalLibrary
+    @ObservationIgnored private let load: Subscriptions.Load
+    @ObservationIgnored private let hear: Listener.Hear
+    @ObservationIgnored private let file: URL
+    @ObservationIgnored private var loaded = false
+    @ObservationIgnored private var work: Task<Void, Never>?
+    /// Somebody wanted to go on while the work was still ending.
+    @ObservationIgnored private var again = false
+    @ObservationIgnored private var current: Task<String, any Error>?
+
+    init(library: LocalLibrary, assistant: Assistant, load: @escaping Subscriptions.Load, hear: @escaping Listener.Hear) {
+        (self.library, self.assistant, self.load, self.hear) = (library, assistant, load, hear)
+        file = library.root.appending(path: "jobs.json")
+    }
+
+    public var running: Job? { jobs.first { $0.state == .running } }
+    public var open: [Job] { jobs.filter(\.isOpen) }
+    public var isWorking: Bool { running != nil }
+    public func job(_ id: String) -> Job? { jobs.first { $0.id == id } }
+
+    // MARK: The list
+
+    /// False while the phone is locked, so that an unread list is never written over.
+    @discardableResult private func read() -> Bool {
+        guard !loaded else { return true }
+        do {
+            let data = try Data(contentsOf: file)
+            if let saved = try? JSONDecoder().decode(Saved.self, from: data) { (jobs, halt) = (saved.jobs, saved.halt) }
+        } catch CocoaError.fileReadNoSuchFile {} catch { return false }
+        for index in jobs.indices where jobs[index].state == .running { (jobs[index].state, jobs[index].words) = (.waiting, "上次被打断，接着做") }
+        loaded = true
+        return true
+    }
+
+    private func write() {
+        guard loaded else { return }
+        // Its loss would only empty the list of work.
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(Saved(jobs: jobs, halt: halt)).write(to: file, options: LocalLibrary.workOptions)
+    }
+
+    private func change(_ id: String, keeps: Bool = true, _ change: (inout Job) -> Void) {
+        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        change(&jobs[index])
+        jobs[index].changed = .now
+        if keeps { write() }
+    }
+
+    // MARK: Wishes
+
+    /// Tells the open article what can be done with it.
+    public func look(_ id: String) async {
+        read()
+        guard let material = try? await library.material(id), material.isWorkable else { return offers[id] = nil }
+        let hasText = material.hasWords || material.video != nil || material.transcript != nil || material.isSpoken
+        guard hasText || material.audio != nil || !material.isEpisode else { return offers[id] = nil }
+        offers[id] = Offer(kind: !material.isEpisode ? .article : hasText ? .episode : .audio, writer: material.writer, hasWords: material.hasWords,
+                           hasAudio: material.audio != nil, seconds: material.seconds, language: Transcript.language(of: material.title + "\n" + material.text))
+    }
+
+    /// Puts an article on the list. `listens` names the language when the person wants its audio written down.
+    public func start(_ id: String, title: String, listens: String? = nil) {
+        guard read(), job(id)?.isOpen != true else { return }
+        jobs.removeAll { $0.id == id }
+        jobs.append(Job(id: id, title: title, listens: listens))
+        halt = nil
+        write()
+        resume()
+    }
+
+    /// New episodes of the subscriptions, when the person wants them done without being asked.
+    func arrived(_ id: String, title: String) {
+        guard assistant.isAutomatic, assistant.choice != nil, read(), job(id) == nil else { return }
+        jobs.append(Job(id: id, title: title, isAutomatic: true))
+        write()
+    }
+
+    public func retry(_ id: String) {
+        halt = nil
+        change(id) { ($0.state, $0.words, $0.isWordless) = (.waiting, "排队中", false) }
+        resume()
+    }
+
+    /// Stops it, or takes it off the list. What it brought stays.
+    public func remove(_ id: String) {
+        if job(id)?.state == .running { current?.cancel() }
+        jobs.removeAll { $0.id == id }
+        write()
+        Task { await library.forgetAnswers(for: id) }
+    }
+
+    public func clearDone() {
+        jobs.removeAll { !$0.isOpen }
+        write()
+    }
+
+    public func goOn() {
+        halt = nil
+        write()
+        resume()
+    }
+
+    /// Goes on with what waits. Called whenever the app comes back.
+    public func resume() {
+        guard work == nil else { return again = true }
+        guard read(), halt == nil, jobs.contains(where: { $0.state == .waiting }) else { return }
+        assistant.reload()
+        work = Task {
+            await run()
+            work = nil
+            if again {
+                again = false
+                resume()
+            }
+        }
+    }
+
+    /// Waits for the work that is going on, for a task of the system that keeps the app awake.
+    public func finished() async { while let work { await work.value } }
+
+    /// Leaves the rest for later.
+    public func pause() {
+        again = false
+        work?.cancel()
+        current?.cancel()
+    }
+
+    // MARK: Working
+
+    /// There is nothing to read, but perhaps something to listen to.
+    private struct Wordless: LocalizedError {
+        let hasAudio: Bool
+        var errorDescription: String? { hasAudio ? "这一期没有字幕或文字稿。可以下载音频，在这台设备上转写。" : "这一期没有字幕或文字稿，也没有可以下载的音频。" }
+    }
+
+    private func run() async {
+        var failures = 0, later = Set<UUID>()
+        func next() -> Job? {
+            let waiting = jobs.filter { $0.state == .waiting && !later.contains($0.wish) }
+            // The person's own wishes go first.
+            return waiting.first { !$0.isAutomatic } ?? waiting.first
+        }
+        while !Task.isCancelled, let next = next() {
+            let id = next.id
+            change(id) { ($0.state, $0.words) = (.running, "正在准备") }
+            let task = Task { try await self.work(on: next) }
+            current = task
+            let result = await task.result
+            current = nil
+            // Taken off the list, and perhaps put on it again.
+            guard job(id)?.wish == next.wish else { continue }
+            switch result {
+            case .success(let words):
+                failures = 0
+                change(id) { ($0.state, $0.words, $0.listens) = (.done, words, nil) }
+                // The latest twenty tell enough.
+                let old = jobs.filter { $0.state == .done }.dropLast(20).map(\.id)
+                if !old.isEmpty { jobs.removeAll { old.contains($0.id) && $0.state == .done }; write() }
+            case .failure(let error):
+                if let reason = Self.interruption(error) ?? (Task.isCancelled ? "已暂停，打开 Spark 时接着做" : nil) {
+                    change(id) { ($0.state, $0.words) = (.waiting, reason) }
+                    return
+                }
+                if error is Gone {
+                    change(id) { ($0.state, $0.words) = (.done, "这篇已经不在资料库里") }
+                    continue
+                }
+                if error is Captions.Blocked {
+                    // Nobody can do anything about it now, and it says nothing about the others.
+                    later.insert(next.wish)
+                    change(id) { ($0.state, $0.words) = (.waiting, Self.message(error)) }
+                    continue
+                }
+                if error is Wordless, next.isAutomatic {
+                    // Nobody asked for this one, and its page offers the audio.
+                    jobs.removeAll { $0.id == id }
+                    write()
+                    continue
+                }
+                change(id) { ($0.state, $0.words, $0.isWordless) = (.failed, Self.message(error), error is Wordless) }
+                await look(id)
+                if error is Wordless { continue }
+                // An answer that was no use must not come again.
+                if error is SpeechScript.Failure { await library.forgetAnswers(for: id) }
+                failures += 1
+                if failures == 3, jobs.contains(where: { $0.state == .waiting }) {
+                    halt = "连续 3 篇没有做成，先停下了。" + Self.message(error)
+                    write()
+                    return
+                }
+            }
+        }
+    }
+
+    /// Why the work waits, for everything that is no failure.
+    private static func interruption(_ error: any Error) -> String? {
+        switch error {
+        case let error as ModelClient.Interrupted: error.reason
+        case let error as LocalLibrary.Problem: error.localizedDescription
+        case is CancellationError: "已停下，打开 Spark 时接着做"
+        case let error as URLError where [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff].contains(error.code):
+            "没有网络，连上后接着做"
+        case let error as URLError where error.code == .cancelled: "已停下，打开 Spark 时接着做"
+        default: nil
+        }
+    }
+
+    private static func message(_ error: any Error) -> String {
+        switch error {
+        case is FeedSource.Failure, is FeedSource.Refused, is URLError: Subscriptions.message(error)
+        case let error as any LocalizedError: error.errorDescription ?? "没有做成，请重试。"
+        default: "没有做成，请重试。"
+        }
+    }
+
+    private func step(_ id: String, _ words: String) { change(id, keeps: false) { if $0.state == .running { $0.words = words } } }
+
+    private func work(on job: Job) async throws -> String {
+        let id = job.id
+        guard let material = try await library.material(id) else { throw Gone() }
+        guard !material.isEpisode || material.isSpoken && material.video == nil && material.transcript == nil && !material.hasWords else {
+            let words = try await words(of: job, material)
+            guard let client = assistant.client else { return "已存下文字记录。选好模型后可以整理" }
+            // The words may have brought a title. With another one every question would be new after an interruption.
+            return try await write(id, words, try await library.material(id) ?? material, client)
+        }
+        guard let client = assistant.client else { throw ModelClient.Failure("还没有选好模型。请到「我的」里的「助手与模型」设置。") }
+        return try await sum(up: id, material, client)
+    }
+
+    /// The words of an episode: from earlier, from YouTube, from the podcast, and from its audio only when the person said so.
+    private func words(of job: Job, _ material: LocalLibrary.Material) async throws -> Transcript {
+        let id = job.id
+        if let words = try await library.words(of: id) { return words }
+        var words: Transcript?
+        if let address = material.transcript.flatMap(URL.init(string:)) {
+            step(id, "正在读取文字稿")
+            var request = URLRequest(url: address)
+            request.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
+            do { 
+                let data = try await load(request).data
+                words = await Task.detached { Transcript.published(data, language: nil) }.value
+            } catch {
+                // The next way may work, unless there is no network at all.
+                if Self.interruption(error) != nil { throw error }
+            }
+        }
+        var refusal: (any Error)?
+        if words == nil, let video = material.video {
+            step(id, "正在取字幕")
+            do {
+                let (found, hasCaptions) = try await Captions(load: load).read(video)
+                if hasCaptions { words = found }
+            } catch {
+                if Self.interruption(error) != nil { throw error }
+                refusal = error
+            }
+        }
+        if words == nil, let language = job.listens, let audio = material.audio.flatMap(URL.init(string:)) {
+            let parts = try await hear(audio, language) { [weak self] words in Task { @MainActor in self?.step(id, words) } }
+            guard parts.reduce(0, { $0 + $1.text.count }) >= 50 else { throw ModelClient.Failure("音频里没有听出文字。请核对选的语言。") }
+            words = Transcript(parts: parts, language: language, origin: .heard)
+        }
+        guard let words else { throw refusal ?? Wordless(hasAudio: material.audio != nil) }
+        guard let new = try await library.keep(words, of: id) else { throw Gone() }
+        change(id) { $0.title = new.title }
+        await session?.local?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
+        return words
+    }
+
+    /// Asks the model, and takes the answer of an earlier attempt where there is one. A question that comes twice
+    /// in one attempt wants another answer.
+    private func ask(_ id: String, _ client: ModelClient) -> SpeechScript.Ask {
+        actor Asked {
+            var all = Set<String>()
+            func isNew(_ question: String) -> Bool { all.insert(question).inserted }
+        }
+        let asked = Asked(), library = library
+        return { prompt, limit, timeout in
+            let question = SparkTransport.fingerprint(Data((client.choice.title + client.choice.base + "\n" + prompt).utf8))
+            if await asked.isNew(question), let answer = await library.answer(question, for: id) { return answer }
+            let answer = try await client.complete(prompt, limit: limit, timeout: timeout)
+            do { try await library.keep(answer: answer, to: question, for: id) } catch is LocalLibrary.Problem {
+                throw ModelClient.Interrupted(reason: "没有存下进度，请检查剩余空间")
+            }
+            return answer
+        }
+    }
+
+    private func write(_ id: String, _ words: Transcript, _ material: LocalLibrary.Material, _ client: ModelClient) async throws -> String {
+        let ask = ask(id, client), title = Self.withoutTags(words.title.isEmpty ? material.title : material.title.hasPrefix("http") ? words.title : material.title)
+        let seconds = material.seconds > 0 ? material.seconds : words.seconds
+        // A short one is read as fast as its summary.
+        let isShort = material.isSubscribed && (1...180).contains(seconds)
+        var summary = EpisodePrompt.Summary()
+        if !isShort {
+            step(id, "正在写小结")
+            summary = EpisodePrompt.parse(try await ask(EpisodePrompt.episode(title: title, seconds: seconds, paragraphs: words.paragraphs), 8000, 600))
+        }
+        step(id, "正在分辨发言人")
+        var speakers = words.named
+        if speakers == nil, !isShort {
+            let about = words.about.isEmpty ? String(ArticleText.plain(String(material.text.prefix(20_000))).prefix(3000)) : words.about
+            let guess = try await SpeakerLabels.label(title: title, paragraphs: words.paragraphs, description: about,
+                                                      showTitle: material.isSubscribed ? material.source : words.show, hostName: "",
+                                                      dialogue: material.isSubscribed, ask: ask)
+            if case .labeled(let found) = guess { speakers = found }
+        }
+        step(id, "正在写整理稿")
+        var script: SpeechScript.Result?, failure: (any Error)?
+        let isTooLong = Self.isTooLong(words.parts.map(\.text))
+        if !isTooLong { do { script = try await SpeechScript.generate(title: title, paragraphs: words.paragraphs, lang: words.language, speakers: speakers, ask: ask) } catch {
+            // The summary is worth keeping without it, but not in the place of a whole one.
+            guard Self.interruption(error) == nil, !Task.isCancelled, !(error is ModelClient.Interrupted), !isShort, material.writer == nil else { throw error }
+            failure = error
+        } }
+        guard script != nil || !isShort else { throw ModelClient.Failure("整理稿没有写成，请重试。") }
+        try Task.checkCancellation()
+        var parts = [String]()
+        let source = words.origin == .heard ? "本机转写的文字" : words.origin.title
+        if !isShort { parts.append(Self.summary(summary, video: material.video, by: client, from: source)) }
+        if let script {
+            let names = speakers?.mode == "multi" && words.named == nil ? "，发言人是根据上下文推测的" : ""
+            parts.append("## 整理稿\n\n*由 \(client.choice.model) 根据\(source)整理\(names)，可能有改写或翻译误差。*\n\n" + script.text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        try await put(id, parts.joined(separator: "\n\n"), tldr: summary.tldr, client)
+        // What was answered stays, so another try asks only for the rest.
+        if let failure { throw ModelClient.Failure("已写好小结。整理稿没有写成：" + Self.message(failure)) }
+        await library.forgetAnswers(for: id)
+        return isTooLong ? "文字太长，只写了小结" : isShort ? "已写好整理稿" : "已写好小结和整理稿"
+    }
+
+    /// About twelve hours of talk. A whole text costs a question for every few pages, and nobody asked what a broken file would cost.
+    private static func isTooLong(_ texts: [String]) -> Bool { texts.reduce(0) { $0 + $1.count } > 600_000 }
+
+    private static func summary(_ summary: EpisodePrompt.Summary, video: String? = nil, by client: ModelClient, from source: String) -> String {
+        var parts = ["## 小结"]
+        if !summary.tldr.isEmpty { parts.append("**\(summary.tldr)**") }
+        let facts = [summary.guests.isEmpty ? "" : "嘉宾：" + summary.guests.joined(separator: "、"),
+                     summary.topics.isEmpty ? "" : "话题：" + summary.topics.joined(separator: "、")].filter { !$0.isEmpty }
+        if !facts.isEmpty { parts.append(facts.joined(separator: "\n\n")) }
+        parts.append(EpisodePrompt.linked(summary.body, video: video))
+        parts.append("*由 \(client.choice.model) 根据\(source)写成，可能有误。*")
+        return parts.joined(separator: "\n\n")
+    }
+
+    /// An article, or an episode whose words stand in the article itself.
+    private func sum(up id: String, _ material: LocalLibrary.Material, _ client: ModelClient) async throws -> String {
+        guard material.isWorkable else { throw ModelClient.Failure("正文太短，不用写小结。") }
+        let ask = ask(id, client)
+        step(id, "正在写小结")
+        guard material.isEpisode else {
+            let summary = EpisodePrompt.parseArticle(try await ask(EpisodePrompt.article(source: material.source, title: material.title, text: ArticleText.plain(String(material.text.prefix(2 * EpisodePrompt.most)))), 4000, 600))
+            try await put(id, Self.summary(summary, by: client, from: "原文"), tldr: summary.tldr, client)
+            await library.forgetAnswers(for: id)
+            return "已写好小结"
+        }
+        let paragraphs = SpeechScript.splitParagraphs(material.text)
+        let summary = EpisodePrompt.parse(try await ask(EpisodePrompt.episode(title: material.title, seconds: material.seconds, paragraphs: paragraphs.map { (0, $0) }), 8000, 600))
+        var translations = [String: String]()
+        let language = Transcript.language(of: material.text)
+        if !language.hasPrefix("zh"), material.writer == nil, !Self.isTooLong(paragraphs) {
+            step(id, "正在翻译文字稿")
+            // Pictures and rules look like the cues of a stage, which are not translated.
+            let texts = paragraphs.map { $0.hasPrefix("![") || $0.hasPrefix("---") || $0.hasPrefix("```") ? "[-]" : $0 }
+            for (number, text) in try await SpeechScript.translate(texts, langName: SpeechScript.langName(language), ask: ask) where texts.indices.contains(number - 1) {
+                translations[paragraphs[number - 1]] = text
+            }
+        }
+        try await put(id, Self.summary(summary, by: client, from: "原文"), tldr: summary.tldr, client, translations)
+        await library.forgetAnswers(for: id)
+        return translations.isEmpty ? "已写好小结" : "已写好小结，文字稿配了译文"
+    }
+
+    private func put(_ id: String, _ made: String, tldr: String, _ client: ModelClient, _ translations: [String: String] = [:]) async throws {
+        try Task.checkCancellation()
+        guard let new = try await library.finish(id, made: made, tldr: tldr, writer: client.choice.title, translations: translations) else { throw Gone() }
+        await look(id)
+        await session?.local?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
+    }
+
+    /// The words of an episode, for its page.
+    public func words(of id: String) async -> Transcript? { try? await library.words(of: id) }
+
+    private static func withoutTags(_ title: String) -> String {
+        let short = title.replacing(/(?:\s+#[^\s#\d][^\s#]*)+\s*$/, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return short.isEmpty ? title : short
+    }
+}
