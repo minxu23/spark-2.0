@@ -105,7 +105,7 @@ struct RemoteSubscriptionView: View {
       Button("开始处理") { model.run(link) { try await model.start(link) } }
       Button("取消", role: .cancel) {}
     } message: {
-      Text("将按保存的计划处理所选条目，可能消耗额度。")
+      Text(model.preview?.startNote ?? "将按保存的计划处理所选条目，可能消耗额度。")
     }
     .alert(
       "停止后续检查，保留已有文章？",

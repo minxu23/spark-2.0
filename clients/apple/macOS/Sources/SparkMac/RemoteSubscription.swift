@@ -104,6 +104,14 @@ struct RemoteSubscription: Decodable, Sendable {
     /// The model that the member chose and pays for directly.
     var ownModel: String? { paidModel == true && payer == "member" && !model.isEmpty ? model : nil }
 
+    /// What the member agrees to when the saved plan starts.
+    var startNote: String {
+      let start = "将按保存的计划处理 \(count) 篇。"
+      guard let calls = expectedCalls, calls > 0 else { return start + "不使用任务额度，不调用模型。" }
+      let quota = start + "其中 \(calls) 期节目，使用 \(calls) 次任务额度。"
+      return quota + (ownModel.map { "翻译和小结用你选的 \($0)，费用由模型服务商向你收取。" } ?? "模型费用为零。")
+    }
+
     func permits(videos: Int) -> Bool {
       if videos == 0 { return (expectedCalls ?? 0) == 0 }
       return expectedCalls == videos && remaining >= Double(videos) && remaining.rounded() == remaining
@@ -272,8 +280,10 @@ final class RemoteSubscriptionModel {
             suspend(error)
             return
           }
-          notice = (error as? ServiceConnection.Failure)?.reason == "source_unreadable"
-            ? SourceReach.refusal : "来源可能重复、版本变化或请求超时。请核对最新清单再操作。"
+          let failure = error as? ServiceConnection.Failure
+          notice = failure?.reason == "source_unreadable" ? SourceReach.refusal
+            : failure?.modelChanged == true ? "整理节目的模型或费用条件已变化，没有开始处理。请重新预览。"
+            : "来源可能重复、版本变化或请求超时。请核对最新清单再操作。"
         } else {
           notice = code == 400 ? "请检查输入。" : "请求失败，请刷新清单核对结果。"
         }

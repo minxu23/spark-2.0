@@ -212,11 +212,14 @@ struct ServiceConnection: Sendable {
         var reason: String? = nil
         var field = ""
         var records: [String] = []
+        /// The service refused because the model or its price is not the one that the member confirmed.
+        var modelChanged: Bool { code == 409 && (reason == "terms_changed" || reason == "episode_terms_changed") }
         var errorDescription: String? {
             switch code {
             case 401,403: "凭据已失效或权限不足，请重新连接。"
             case 404: "内容已移除或不再共享。"
             case 409 where reason == "source_unreadable": SourceReach.refusal
+            case 409 where modelChanged: "整理节目的模型或费用条件已变化，这次没有提交。请重新预览后再确认。"
             case 409: "版本已变化，请保留草稿并重新读取。"
             case 413 where reason == "storage_limit": "你的存储空间已满，这次没有保存。请联系管理员提高上限。"
             case 413: "资料超过服务允许的大小。"

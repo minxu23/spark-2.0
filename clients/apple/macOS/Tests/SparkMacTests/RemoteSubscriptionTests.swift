@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct RemoteSubscriptionTests {
   typealias Box = RemoteSubscription
-  func link(_ status: Int = 200, partial: Bool = false) throws -> ServiceLink {
+  func link(_ status: Int = 200, partial: Bool = false, startRefusal: String? = nil) throws -> ServiceLink {
     let info = ServiceConnection.Info(
       version: 1, workspace: "w", service: "team", member: "m", role: "member", paired: false,
       episode: false, subscriptionSources: true, remaining: 3)
@@ -40,6 +40,11 @@ struct RemoteSubscriptionTests {
       case "/v1/subscription_confirm":
         #expect(body["plan"] as? String == "p")
         json = #"{"plan":"p"}"#
+      case "/v1/subscription_start" where startRefusal != nil:
+        return (
+          Data(#"{"error":"\#(startRefusal!)"}"#.utf8),
+          HTTPURLResponse(url: url, statusCode: 409, httpVersion: nil, headerFields: nil)!
+        )
       case "/v1/subscription_start":
         #expect(body["plan"] as? String == "p")
         json =
@@ -74,6 +79,51 @@ struct RemoteSubscriptionTests {
     try await m.start(l)
     #expect(m.result?.documents == ["d"])
     #expect(m.saved == nil)
+  }
+
+  /// The member agreed to another model than the one that is set now.
+  @Test(arguments: [("terms_changed", true), ("inbox_changed", false)])
+  func changedModelStopsTheStart(reason: String, named: Bool) async throws {
+    let m = RemoteSubscriptionModel()
+    let l = try link(startRefusal: reason)
+    try await m.verify(l)
+    try await m.load(l, check: ["s"])
+    let box = try #require(m.inbox)
+    m.choices.set(box.items[0], .select, true, episode: false)
+    try await m.plan(l, box: box)
+    try await m.confirm(l)
+    m.run(l) { try await m.start(l) }
+    while m.busy { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(m.result == nil)
+    #expect(m.preview == nil && m.saved == nil)
+    #expect(m.notice.contains("模型") == named)
+    #expect(m.choices.ids(.select) == ["i"])
+  }
+
+  @Test func startNamesTheModelAndWhoIsPaid() throws {
+    func note(_ calls: Int, _ rest: String) throws -> String {
+      try JSONDecoder().decode(
+        Box.Preview.self,
+        from: Data(
+          #"{"plan":"p","groups":[],"count":3,"service":"cloud","allowAudio":false,"remaining":9,"expectedCalls":\#(calls),\#(rest)}"#
+            .utf8)).startNote
+    }
+    let own = try note(2, #""model":"M-1","paidModel":true,"payer":"member""#)
+    #expect(own.contains("3 篇") && own.contains("2 次任务额度"))
+    #expect(own.contains("M-1") && own.contains("费用由模型服务商向你收取"))
+    let free = try note(2, #""model":"服务端本地整理","paidModel":false"#)
+    #expect(free.contains("模型费用为零") && !free.contains("收取"))
+    let articles = try note(0, #""model":"仅抓取正文""#)
+    #expect(articles.contains("不调用模型") && !articles.contains("费用"))
+  }
+
+  @Test func changedModelIsNotAVersionConflict() {
+    typealias Failure = ServiceConnection.Failure
+    for reason in ["terms_changed", "episode_terms_changed"] {
+      #expect(Failure(code: 409, reason: reason).localizedDescription.contains("模型"))
+    }
+    #expect(!Failure(code: 409, reason: "revision_conflict").modelChanged)
+    #expect(!Failure(code: 400, reason: "terms_changed").modelChanged)
   }
 
   @Test func states() {
