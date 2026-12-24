@@ -43,7 +43,7 @@ import UniformTypeIdentifiers
 
     private func session(_ send: @escaping SparkTransport.Send = FakeService().send) -> MobileSession {
         let session = MobileSession(store: MemoryStore(), notes: root.appending(path: "Reading"), library: LocalLibrary(root.appending(path: "Local")),
-                                    readPage: { [weak self] _ in ("题目", self?.text ?? "") }, loadFeed: web.load, send: send, pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
+                                    readPage: { [weak self] _ in .init(title: "题目", text: self?.text ?? "") }, loadFeed: web.load, send: send, pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
         held.append(session)
         session.showLibrary()
         return session

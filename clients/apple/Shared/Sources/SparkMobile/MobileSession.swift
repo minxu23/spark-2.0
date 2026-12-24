@@ -40,6 +40,7 @@ import SparkCore
     public let sync: ReadingSync
     /// Only the library of this phone reads web pages by itself.
     public let clipper: Clipper?
+    public let folded: FoldedSources
     let identity: ReadingStore.Identity
     let writer: WritingClient
     let token: String
@@ -79,6 +80,7 @@ import SparkCore
         if clipper == nil { store.meet(client.route.place, isKnown: isKnown) }
         drafts = DraftStore(folder: notes, identity: identity, place: client.route.place, isKnown: isKnown || clipper != nil)
         offline = OfflineShelf(folder: notes, identity: identity, service: service, info: info, expires: expires, token: token, place: client.route.place, isKnown: isKnown)
+        folded = FoldedSources(folder: notes, name: identity.file)
         writer = WritingClient(route: client.route, token: token, send: send)
         sync = ReadingSync(store: store)
         self.client = client
@@ -273,37 +275,44 @@ import SparkCore
 
     /// The person saved this article here, which made it private.
     func rename(_ key: ShelfItem.Key, _ title: String, _ rev: Int) {
-        guard let old = known[key] else { return }
-        known[key] = ShelfItem(kind: old.kind, id: old.id, title: title, rev: rev, updated: Int(Date().timeIntervalSince1970), owner: old.owner,
-                               shared: false, category: old.category, source: old.source, summary: old.summary, read: old.read,
-                               starred: old.starred, later: old.later, notes: old.notes)
+        guard var item = known[key] else { return }
+        (item.title, item.rev, item.updated, item.shared) = (title, rev, Int(Date().timeIntervalSince1970), false)
+        known[key] = item
     }
 
     /// What was read before, read again after an article came or went.
     func refreshLists() async {
-        for list in [today, shelf, reports] + lists.values where list.loaded { await list.reload() }
+        // The results of a search do not change under the person, and a round over many articles would search again for each.
+        for list in [today, shelf, reports] + lists.values where list.loaded && list.wanted.query.isEmpty { await list.reload() }
         if facets.value != nil { await facets.load() }
         if brief.value != nil { await brief.load() }
+        folded.load()
+        if isLocal { await session?.subscriptions?.count() }
     }
+
+    func knows(_ key: ShelfItem.Key) -> Bool { known[key] != nil }
 
     /// The item as the service listed it last.
     func listed(_ item: ShelfItem) -> ShelfItem { known[item.key] ?? item }
 
     /// An item as this phone shows it: the choices made here stand before those of the service.
     public func merged(_ item: ShelfItem) -> ShelfItem {
-        let item = listed(item), record = store.record(item.key)
+        var item = listed(item)
+        let record = store.record(item.key)
         guard isLocal || record.read != nil || record.starred != nil || record.later != nil else { return item }
         // The library itself got these from the record, so a missing one means no and not that somebody else knows.
         func chosen(_ flag: LocalFlag?, _ service: Bool?) -> Bool? { flag?.value ?? (isLocal ? false : service) }
-        return ShelfItem(kind: item.kind, id: item.id, title: item.title, rev: item.rev, updated: item.updated, owner: item.owner,
-                         shared: item.shared, category: item.category, source: item.source, summary: item.summary,
-                         read: chosen(record.read, item.read), starred: chosen(record.starred, item.starred),
-                         later: chosen(record.later, item.later), notes: item.notes)
+        (item.read, item.starred, item.later) = (chosen(record.read, item.read), chosen(record.starred, item.starred), chosen(record.later, item.later))
+        return item
     }
 
     public func set(_ flag: ReadingFlag, _ on: Bool, of item: ShelfItem) {
         guard !ended else { return }
         store.set(flag, on, of: listed(item))
+    }
+
+    public func set(_ flag: ReadingFlag, _ on: Bool, of items: [ShelfItem]) {
+        sync.gather { for item in items { set(flag, on, of: item) } }
     }
 
     /// Whether this phone took an item off a list that the service still shows it on.
@@ -517,6 +526,8 @@ public extension ShelfItem {
     /// Where a handoff leads, until the screens have followed.
     public internal(set) var destination: Destination?
     public internal(set) var handoffProblem: String?
+    /// What did not work, told on whatever page the person is by then.
+    public var unfinished: String?
     @ObservationIgnored var waitingHandoff: SparkHandoffPayload?
     /// The days of the saved device are over, so it connects to nothing until the person pairs again.
     public private(set) var isExpired = false
@@ -700,6 +711,7 @@ public extension ShelfItem {
         if let old, old.store !== new.store { old.clear() }
         ReadingStore.dropQuotes(in: notes, except: new.store.identity)
         DraftStore.erase(in: notes, except: new.store.identity)
+        FoldedSources.erase(in: notes, except: new.store.identity)
         OfflineShelf.erase(in: notes, except: new.store.identity)
         connection = new
         isExpired = false
@@ -811,6 +823,7 @@ public extension ShelfItem {
                     ReadingStore.dropQuotes(in: notes)
                     DraftStore.erase(in: notes)
                     OfflineShelf.erase(in: notes)
+                    FoldedSources.erase(in: notes)
                     remembers = false
                     notice = "这台设备的授权已结束，可能已过期或被解除。请重新配对。"
                 } else if [.unreachable, .lost].contains(error as? ReadingProblem), let start = OfflineShelf.start(in: notes, token: saved.token) {
@@ -901,7 +914,7 @@ public extension ShelfItem {
         librarySync?.stop()
         librarySync = nil
         connection?.clear(keepsQuotes: expired)
-        if !expired { ReadingStore.dropQuotes(in: notes); DraftStore.erase(in: notes); OfflineShelf.erase(in: notes) }
+        if !expired { ReadingStore.dropQuotes(in: notes); DraftStore.erase(in: notes); OfflineShelf.erase(in: notes); FoldedSources.erase(in: notes) }
         connection = nil
         restoring = false
         restoreProblem = nil

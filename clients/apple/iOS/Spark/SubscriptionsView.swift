@@ -56,6 +56,11 @@ struct SubscriptionsView: View {
     @State private var picking = false
     @State private var listing: Subscriptions.Listing?
     @State private var problem: String?
+    @State private var changing: Feed.ID?
+    @State private var wanted: [String]?
+    @AppStorage("feeds.order") private var order = Subscriptions.Order.newest
+    @Environment(Place.self) private var place
+    @Environment(MobileSession.self) private var session
 
     private struct Group: Identifiable {
         let id: String
@@ -67,7 +72,7 @@ struct SubscriptionsView: View {
         let shown = subscriptions.feeds.filter {
             (kind.isEmpty || $0.kind == kind) && (words.isEmpty || $0.title.localizedCaseInsensitiveContains(words) || $0.group.localizedCaseInsensitiveContains(words))
         }
-        return Dictionary(grouping: shown) { $0.group.isEmpty ? $0.kind : $0.group }.map { Group(id: $0.key, feeds: $0.value) }
+        return Dictionary(grouping: shown) { $0.group.isEmpty ? $0.kind : $0.group }.map { Group(id: $0.key, feeds: subscriptions.sorted($0.value, by: order)) }
             .sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
     }
 
@@ -96,20 +101,28 @@ struct SubscriptionsView: View {
                 Section {
                     if isOpen(group) {
                         ForEach(group.feeds) { feed in
-                            NavigationLink { FeedView(subscriptions: subscriptions, id: feed.id, leave: leave) } label: { FeedRow(feed: feed) }
+                            FeedRow(feed: feed, tally: subscriptions.tally(feed)) { open(feed) } change: { changing = feed.id }
                                 .itemRow(feed.id, selected: false)
+                                .swipeActions { Button("检查") { Task { await subscriptions.check([feed.id]) } }.tint(Color.tone(.control)).disabled(subscriptions.progress != nil) }
+                                .contextMenu {
+                                    Button("检查这个订阅") { Task { await subscriptions.check([feed.id]) } }.disabled(subscriptions.progress != nil)
+                                    Button("整理没读过的…") { summarize([feed]) }
+                                    Button("设置") { changing = feed.id }
+                                }
                         }
                     }
                 } header: {
-                    Button { turned.formSymmetricDifference([group.id]) } label: {
-                        HStack {
-                            SectionTitle(group.id, detail: "\(group.feeds.count) 个")
-                            Image(systemName: "chevron.right").imageScale(.small).foregroundStyle(Color.tone(.muted))
-                                .rotationEffect(.degrees(isOpen(group) ? 90 : 0)).accessibilityHidden(true)
+                    HStack(spacing: 8) {
+                        FoldingTitle(group.id, detail: detail(group), isOpen: isOpen(group)) { turned.formSymmetricDifference([group.id]) }.disabled(!words.isEmpty)
+                        Menu {
+                            Button("只检查这一组") { Task { await subscriptions.check(Set(group.feeds.map(\.id))) } }.disabled(subscriptions.progress != nil)
+                            Button("整理没读过的…") { summarize(group.feeds) }
                         }
-                        .frame(minHeight: 44).contentShape(.rect)
+                        // Inside the label, so that a finger may land beside the sign.
+                        label: { Label("「\(group.id)」这一组", systemImage: "ellipsis.circle").labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).contentShape(.rect) }
+                        .textCase(nil)
                     }
-                    .buttonStyle(.plain).disabled(!words.isEmpty).accessibilityHint(isOpen(group) ? "收起" : "展开")
+                    .listRowInsets(EdgeInsets(top: 0, leading: 21, bottom: 0, trailing: 10))
                 }
             }
             if !subscriptions.feeds.isEmpty {
@@ -131,6 +144,11 @@ struct SubscriptionsView: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
+                Menu("排序", systemImage: "arrow.up.arrow.down") {
+                    Picker("排序", selection: $order) { ForEach(Subscriptions.Order.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.inline)
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu("添加", systemImage: "plus") {
                     Button("添加订阅") { adding = true }
                     Button("导入订阅清单") { picking = true }
@@ -138,6 +156,10 @@ struct SubscriptionsView: View {
             }
         }
         .onAppear { subscriptions.open() }
+        // New articles come with the last step of a round, and reading them changes the notes of this phone.
+        .task(id: Counted(stamp: session.local?.store.stamp, isDone: subscriptions.progress == nil)) { await subscriptions.count() }
+        .navigationDestination(item: $changing) { FeedView(subscriptions: subscriptions, id: $0) { open($0) } }
+        .modifier(SummaryQuestion(wanted: $wanted))
         .onDisappear { subscriptions.forgetProblem() }
         .refreshable { await subscriptions.check() }
         .sheet(isPresented: $adding) { AddFeedView(subscriptions: subscriptions) }
@@ -146,6 +168,24 @@ struct SubscriptionsView: View {
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.xml, .json, .data]) { read($0) }
     }
+
+    private struct Counted: Equatable {
+        let stamp: Int?
+        let isDone: Bool
+    }
+
+    private func detail(_ group: Group) -> String {
+        let unread = subscriptions.unread(in: group.feeds)
+        return unread > 0 ? "\(unread) 篇没读" : "\(group.feeds.count) 个"
+    }
+
+    /// Its articles, on the shelf.
+    private func open(_ feed: Feed) {
+        leave()
+        place.open(source: feed.title)
+    }
+
+    private func summarize(_ feeds: [Feed]) { Task { wanted = await subscriptions.unread(of: feeds.map(\.title)) } }
 
     private func read(_ choice: Result<URL, any Error>) {
         guard case .success(let url) = choice else { return }
@@ -159,22 +199,51 @@ struct SubscriptionsView: View {
     }
 }
 
+private extension Subscriptions.Order {
+    var title: String {
+        switch self {
+        case .newest: "按最近更新"
+        case .name: "按名称"
+        case .unread: "未读多的在前"
+        }
+    }
+}
+
+/// Opens its articles. Its settings have a button of their own.
 private struct FeedRow: View {
     let feed: Feed
+    let tally: LocalLibrary.Tally?
+    let open: () -> Void
+    let change: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(verbatim: feed.title).font(.rowTitle).foregroundStyle(Color.tone(.ink))
-            Text(simplified: detail).font(.meta).foregroundStyle(Color.tone(feed.failure == nil ? .muted : .warm))
+        HStack(spacing: 6) {
+            Button(action: open) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(verbatim: feed.title).font(.rowTitle).foregroundStyle(Color.tone(.ink))
+                        Text(simplified: detail).font(.meta).foregroundStyle(Color.tone(feed.failure == nil ? .muted : .warm))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if let unread = tally?.unread, unread > 0 {
+                        Text(unread, format: .number).font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(Color.tone(.onControl))
+                            .padding(.horizontal, 7).padding(.vertical, 2).background(Color.tone(.control), in: Capsule())
+                            .accessibilityLabel("\(unread) 篇没读")
+                    }
+                }
+                .frame(minHeight: 44).contentShape(.rect)
+            }
+            .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityHint("打开它的文章")
+            Button(action: change) { Label("「\(feed.title)」的设置", systemImage: "info.circle").labelStyle(.iconOnly).frame(width: 44) }
+                // Under the sign of its group, which stands a little nearer to the edge.
+                .buttonStyle(RoomyButton()).padding(.trailing, -11)
         }
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 
     private var detail: String {
         if let failure = feed.failure { return failure }
-        if let arrived = feed.arrived { return feed.kind + "，" + arrived.formatted(.relative(presentation: .named)) + "有新内容" }
-        return feed.kind + (feed.checked == nil ? "，还没有检查" : "，还没有新内容")
+        guard let tally else { return feed.kind + (feed.checked == nil ? "，还没有检查" : "，还没有内容") }
+        return "\(tally.count) 篇，" + Date(timeIntervalSince1970: Double(tally.latest)).formatted(.dateTime.month().day()) + "更新"
     }
 }
 
@@ -182,9 +251,9 @@ private struct FeedRow: View {
 private struct FeedView: View {
     let subscriptions: Subscriptions
     let id: UUID
-    let leave: () -> Void
-    @Environment(Place.self) private var place
+    let open: (Feed) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(Place.self) private var place
     @State private var title = ""
     @State private var kind = ""
     @State private var group = ""
@@ -197,10 +266,7 @@ private struct FeedView: View {
         Form {
             if let feed {
                 Section {
-                    Button("看它的文章") {
-                        leave()
-                        (place.tab, place.shelf, place.base) = (.shelf, nil, .init(source: feed.title))
-                    }
+                    Button("看它的文章") { open(feed) }.disabled(!isSame)
                     Button("现在检查") { Task { await subscriptions.check([id]) } }.disabled(subscriptions.progress != nil)
                 } footer: {
                     FormWords(feed.failure ?? feed.checked.map { $0.formatted(.relative(presentation: .named)) + "检查过。" } ?? "还没有检查。")
@@ -226,7 +292,13 @@ private struct FeedView: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("保存") {
-                    Task { await subscriptions.change(id, title: title, kind: kind, group: group, skipsShorts: skipsShorts); dismiss() }
+                    let old = feed?.title
+                    Task {
+                        await subscriptions.change(id, title: title, kind: kind, group: group, skipsShorts: skipsShorts)
+                        // Its articles stand under the new name now.
+                        if let old, let new = feed?.title, new != old, place.base == ShelfFilter(source: old) { place.base = ShelfFilter(source: new) }
+                        dismiss()
+                    }
                 }
                 .disabled(isSame || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

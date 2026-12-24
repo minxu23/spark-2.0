@@ -10,6 +10,8 @@ struct ShelfView: View {
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var columns = NavigationSplitViewVisibility.doubleColumn
     @State private var trashing = false
+    @State private var following = false
+    @Environment(MobileSession.self) private var session
 
     var body: some View {
         @Bindable var place = place
@@ -61,6 +63,7 @@ struct ShelfView: View {
             Section {
                 row(ShelfFilter(list: .recent), count: nil)
                 row(ShelfFilter(), count: connection.facets.value?.total)
+                if connection.isLocal, let subscriptions = session.subscriptions { subscriptionsRow(subscriptions) }
             }
             if let facets = connection.facets.value {
                 Section {
@@ -104,6 +107,32 @@ struct ShelfView: View {
         .navigationTitle("书架")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { Button("搜索", image: .search, action: place.searchAll) }
+        }
+    }
+
+    /// It opens over the shelf, and one of them then opens its articles here.
+    private func subscriptionsRow(_ subscriptions: Subscriptions) -> some View {
+        Button { following = true } label: {
+            HStack(spacing: 12) {
+                Text("订阅").font(.rowTitle).foregroundStyle(Color.tone(.ink))
+                Spacer()
+                if subscriptions.unread > 0 { Text("\(subscriptions.unread) 篇没读").font(.meta).foregroundStyle(Color.tone(.muted)).monospacedDigit() }
+            }
+            .frame(minHeight: 44).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .linedRow(margin: 4)
+        .task(id: connection.store.stamp) {
+            subscriptions.open()
+            // Every letter of a note counts as a change.
+            if !subscriptions.tallies.isEmpty, (try? await Task.sleep(for: .milliseconds(500))) == nil { return }
+            await subscriptions.count()
+        }
+        .sheet(isPresented: $following) {
+            NavigationStack {
+                SubscriptionsView(subscriptions: subscriptions) { following = false }
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { following = false } } }
+            }
         }
     }
 
@@ -207,9 +236,9 @@ struct ShelfChoices: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Chips(choices: [("全部", .all)] + (connection.hasLists && list.base.list == .all ? [("未读", .unread)] : [])
-                  // Nothing in the library of this phone belongs to anyone else.
-                  + (connection.isLocal ? [] : [("我的", .mine), ("共享给我", .others)]), chosen: chosen, choose: choose)
-            if let sources = connection.facets.value?.sources, !sources.isEmpty, list.filter.owned != .others {
+                  // Nothing in the library of this phone belongs to anyone else, and nobody sees where another person's material came from.
+                  + (connection.isLocal || !list.base.source.isEmpty ? [] : [("我的", .mine), ("共享给我", .others)]), chosen: chosen, choose: choose)
+            if let sources = connection.facets.value?.sources, !sources.isEmpty, list.base.source.isEmpty, list.filter.owned != .others {
                 let choice = Binding(get: { list.filter.source }, set: { source in
                     var filter = list.filter
                     filter.source = source
