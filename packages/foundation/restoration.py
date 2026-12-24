@@ -30,6 +30,10 @@ DELETE FROM grants WHERE NOT EXISTS (SELECT 1 FROM previous.grants g JOIN previo
   WHERE g.doc=grants.doc AND g.member=grants.member AND p.rev=d.rev);
 UPDATE grants SET expires=min(grants.expires,g.expires) FROM previous.grants g WHERE g.doc=grants.doc AND g.member=grants.member;
 UPDATE docs SET team=0 WHERE team AND NOT EXISTS (SELECT 1 FROM previous.docs p WHERE p.id=docs.id AND p.rev=docs.rev AND p.team);
+DELETE FROM investment_members WHERE project IN (SELECT id FROM previous.investment_projects);
+INSERT INTO investment_members(project,member,name,access,duties) SELECT project,member,name,access,duties
+  FROM previous.investment_members WHERE project IN (SELECT id FROM investment_projects);
+UPDATE investment_projects SET lead=p.lead FROM previous.investment_projects p WHERE p.id=investment_projects.id;
 UPDATE investment_materials SET withdrawn=p.withdrawn,excerpts=p.excerpts,viewers=p.viewers,model=p.model,export=p.export
   FROM previous.investment_materials p WHERE p.project=investment_materials.project AND p.id=investment_materials.id;
 DELETE FROM investment_texts WHERE NOT EXISTS (SELECT 1 FROM investment_materials m
