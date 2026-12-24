@@ -79,9 +79,9 @@ class ReviewContinuityCases:
         self.assertEqual(self.call("review_get", token, target=payload["target"]),
                          dict(receipt, sources=payload["sources"], content=payload["content"]))
 
-    def assert_unrecoverable(self, issued):
+    def assert_unrecoverable(self, issued, answer=NOT_FOUND):
         for token in (self.primary, self.paired):
-            self.assertIn(self.send("review_get", token, target=TARGET), (NOT_FOUND, STALE))
+            self.assertEqual(self.send("review_get", token, target=TARGET), answer)
             self.assertEqual(self.activity(token), EMPTY_PAGE)
             self.assertEqual(self.send("handoff_resolve", token, ref=issued["ref"]), NOT_FOUND)
 
@@ -272,7 +272,7 @@ class ReviewContinuityCases:
         issued = self.issue(self.primary, saved["version"])
         self.call("handoff_resolve", self.paired, ref=issued["ref"])
         self.put_doc(self.primary, base=rev, body="新稿插入段。\n\n" + BODY)
-        self.assert_unrecoverable(issued)
+        self.assert_unrecoverable(issued, (404, {"error": "not_found", "changed": True}))
         self.assertIn(self.send("review_save", self.paired,
                                 **dict(old, request="stale-source", baseVersion=1)), (NOT_FOUND, STALE))
         current = self.source(self.paired, paragraph=1)

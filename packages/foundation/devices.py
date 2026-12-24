@@ -4,8 +4,10 @@ import unicodedata
 
 LIFETIME = 30 * 86400
 WINDOW = 300
+# An expired device stays on record this long, so that its phone can tell expiry from removal.
+REMEMBERED = 90 * 86400
 
-from .workspace import emit, new_credential, require, string, uid
+from .workspace import Problem, emit, new_credential, require, string, uid
 
 
 def initialize(db):
@@ -52,7 +54,13 @@ def initialize(db):
     db.execute("CREATE UNIQUE INDEX IF NOT EXISTS pairing_by_member ON pairing(member)")
 
 
+def expired(db, digest, now, member):
+    row = db.execute("SELECT member FROM devices WHERE secret=? AND expires<=?", (digest, now)).fetchone()
+    return bool(row and member(db, row["member"], now))
+
+
 def expire(db, now):
+    db.execute("DELETE FROM devices WHERE expires<=?", (now - REMEMBERED,))
     db.execute("DELETE FROM pair_requests WHERE expires<=?", (now,))
 
 
@@ -88,10 +96,12 @@ def redeem(db, digest, data, now, member, service):
 def own(db, op, digest, now, member, service, event):
     """What a phone may ask about its own credential, before and after the answer."""
     request = db.execute("SELECT * FROM pair_requests WHERE secret=? AND expires>?", (digest, now)).fetchone()
-    device = request or db.execute("SELECT * FROM devices WHERE secret=? AND expires>?", (digest, now)).fetchone()
+    device = request or db.execute("SELECT * FROM devices WHERE secret=?", (digest,)).fetchone()
     require(device and member(db, device["member"], now), 403, "access_denied")
     event.update(actor=device["member"], target=device["id"])
     if op == "pair_status":
+        if device["expires"] <= now:
+            raise Problem(403, "access_denied", expired=True)
         result = dict(id=device["id"], state=request["state"] if request else "allowed",
                       expires=device["expires"], service=service)
         return dict(result, digits=request["digits"]) if request else result
@@ -124,11 +134,15 @@ def manage(db, op, me, data, now):
         emit(db, me, op, key)
         return dict(id=key, pairing=secret, expires=expires, **({"confirm": True} if confirm else {}))
     if op == "devices":
+        # Left out when empty, which is also the answer that older clients know.
+        ended = [dict(row) for row in db.execute(
+            "SELECT id,label,expires FROM devices WHERE member=? AND expires<=? ORDER BY expires DESC", (me, now))]
         return {"items": [dict(row) for row in db.execute(
                     "SELECT id,label,expires FROM devices WHERE member=? AND expires>?", (me, now))],
                 "requests": [dict(row) for row in db.execute(
                     "SELECT id,label,digits,expires FROM pair_requests WHERE member=? AND state='waiting' AND expires>?",
-                    (me, now))]}
+                    (me, now))],
+                **({"expired": ended} if ended else {})}
     key = string(data, "id")
     if op in ("pair_allow", "pair_deny"):
         request = db.execute("SELECT * FROM pair_requests WHERE id=? AND member=? AND expires>?", (key, me, now)).fetchone()

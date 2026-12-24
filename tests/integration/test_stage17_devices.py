@@ -19,6 +19,7 @@ DOC = {"kind": "doc", "id": "stage17-shared"}
 BODY = "阶段十七合成正文。\n\n第二段。"
 LABEL = "Synthetic phone"
 ACCESS_DENIED = (403, "access_denied")
+ACCESS_EXPIRED = (*ACCESS_DENIED, {"expired": True})
 NOT_FOUND = (404, "not_found")
 UNKNOWN_OPERATION = (404, "unknown_operation")
 
@@ -76,10 +77,10 @@ class Stage17Devices:
         return result
 
     def reject(self, expected, operation, token, **data):
-        code, error = expected
+        code, error, *more = expected
         status, result = self.post(self.server, operation, token, **data)
         self.assertEqual(status, code, operation)
-        self.assertTrue(result == {"error": error}, f"{operation}: expected only {error}")
+        self.assertTrue(result == dict({"error": error}, **(more[0] if more else {})), f"{operation}: expected only {error}")
 
     def join(self):
         invite = self.call("invite", self.owner, role="member")
@@ -129,11 +130,11 @@ class Stage17Devices:
         self.now = first["expires"] - 1
         self.assertEqual(self.call("reader", first["token"], **DOC), opened)
         self.now += 1
-        for state, item in (("revoked", second), ("expired", first)):
+        for state, item, answer in (("revoked", second, ACCESS_DENIED), ("expired", first, ACCESS_EXPIRED)):
             with self.subTest(state=state):
-                self.reject(ACCESS_DENIED, "capabilities", item["token"])
-                self.reject(ACCESS_DENIED, "reader", item["token"], **DOC)
-                self.reject(ACCESS_DENIED, "reading_save", item["token"], **write)
+                self.reject(answer, "capabilities", item["token"])
+                self.reject(answer, "reader", item["token"], **DOC)
+                self.reject(answer, "reading_save", item["token"], **write)
         self.assertEqual([row["id"] for row in self.call("devices", self.primary)["items"]], [third["id"]])
         self.assertEqual(self.call("reader", third["token"], **DOC), opened)
         self.assertEqual(self.call("reader", self.primary, **DOC), opened)

@@ -92,12 +92,13 @@
 | 第 19C 批之后 | [第 19C 批之后代码审查](审查记录/第19C批之后代码审查.md) |
 | 20A 开工前 | [20A 开工前代码审查](审查记录/20A开工前代码审查.md) |
 | 20A iPhone 与 iPad | [20A 手机接入代码审查](审查记录/20A手机接入代码审查.md) |
+| 20C 服务端准备 | [20C 服务端准备代码审查](审查记录/20C服务端准备代码审查.md) |
 | Spark Cloud 已完成的功能 | [Spark Cloud 两轮对抗审查](审查记录/Spark%20Cloud两轮对抗审查.md) |
 | Mac、Web 与 Team | [两轮对抗审查](审查记录/Mac、Web与Team两轮对抗审查.md) |
 
 ## 其他目录里的文档
 
-- 接口与同步协议　[阅读与配对](../contracts/api/阅读与配对.md) · [移动端第 15 至 17 阶段接口](../contracts/api/移动端第15至17阶段接口.md) · [公共订阅与广场](../contracts/api/公共订阅与广场.md) · [投资研究](../contracts/api/投资研究.md) · [书架、列表与简报](../contracts/api/书架列表与简报.md) · [移动端同步与恢复](../contracts/sync/移动端同步与恢复.md)
+- 接口与同步协议　[阅读与配对](../contracts/api/阅读与配对.md) · [移动端第 15 至 17 阶段接口](../contracts/api/移动端第15至17阶段接口.md) · [复盘报告与旧批注](../contracts/api/复盘报告与旧批注.md) · [精确划线](../contracts/api/精确划线.md) · [公共订阅与广场](../contracts/api/公共订阅与广场.md) · [投资研究](../contracts/api/投资研究.md) · [书架、列表与简报](../contracts/api/书架列表与简报.md) · [移动端同步与恢复](../contracts/sync/移动端同步与恢复.md)
 - 设计　[视觉与交互规范](../design/system/视觉与交互规范.md) · [设计工作台](../design/prototypes/apple/设计预览.html)
 - Web　[G5 旧版降级自测简报](../clients/web/G5旧版降级自测简报.md)
 
