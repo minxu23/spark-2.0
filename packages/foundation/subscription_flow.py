@@ -282,8 +282,8 @@ def call(space, op, token, data):
             require(not data)
             return history.inbox(c, owner, space)
         if op == "subscription_clip":
-            history.clip(c,owner,data)
-            return history.inbox(c,owner,space)
+            clipped = history.clip(c,owner,data)
+            return dict(history.inbox(c,owner,space),clipped=clipped)
         if op == "subscription_plan":
             return preview(space, c, owner, now, data, history.inbox(c, owner, space))
         row = load(c, owner, data, now)

@@ -134,14 +134,17 @@ def jobs(c, owner):
 def clip(c, owner, data):
     urls = data.get("urls")
     require(set(data) == {"urls"} and type(urls) is list and 0 < len(urls) <= 100)
+    keys = []
     for raw in urls:
         url = address({"url":raw})
         key, video = identity(url)
+        keys.append(key)
         kind = "podcast" if video else "info"
         c.execute("INSERT OR IGNORE INTO feed_single VALUES(?,?,?)", (owner, "single-" + fingerprint(owner+kind),kind))
         source = c.execute("SELECT source FROM feed_single WHERE owner=? AND kind=?",(owner,kind)).fetchone()[0]
         c.execute("INSERT OR IGNORE INTO feed_items VALUES(?,?,?,?,?,?,?,?)",
                   (source,key,"",url[:500],url,"",video,"unknown"))
+    return list(dict.fromkeys(keys))
 
 
 # Where the entries of a member come from. Only podcasts have episodes: an article may also carry a sound file.

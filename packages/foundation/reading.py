@@ -283,7 +283,14 @@ def reading_state(db, op, member, data, item, now=0, role=None, device_label=Non
     if op=="reader":
         state = json.loads(saved["state"]) if saved else dict(
             section="body" if has_text(item["body"]) else "summary",paragraph=0,marks=[])
-        return dict(item,version=version,**state)
+        saved_labels = db.execute("SELECT category,source FROM material_labels WHERE kind=? AND id=?",
+                                  (item["kind"],item["id"])).fetchone()
+        labels = dict(saved_labels) if saved_labels else dict(category="",source="")
+        if item["kind"] == "job" and not labels["category"]:
+            labels["category"] = "播客"
+        if item["owner"] != member:
+            labels["source"] = ""  # A subscription name can be private, as on the shelf.
+        return dict(item,version=version,labels=labels,**state)
     check_revision(item,data)
     require(type(data.get("version")) is int and data["version"]==version,409,"revision_conflict")
     state = checked_state(data,item)
