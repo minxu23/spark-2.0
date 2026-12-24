@@ -10,6 +10,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from test_cloud_hardening import copy_database
 from packages.foundation import automation, nicknames, storage, subscription_flow, subscription_history as history
 from packages.foundation.restoration import settle
 from packages.foundation.workspace import Problem, Workspace
@@ -63,7 +64,7 @@ class Cloud(unittest.TestCase):
 
     def backup(self):
         with self.space.transaction():
-            return shutil.copy(self.root / "state/service.sqlite", self.root / "backup.sqlite")
+            return copy_database(self.root / "state/service.sqlite", self.root / "backup.sqlite")
 
 
 class Storage(Cloud):

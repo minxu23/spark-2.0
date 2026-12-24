@@ -428,6 +428,11 @@ def install(args):
                        "import sys; from servers.service import service\n"
                        "with service(sys.argv[1], 'cloud', initialize=True): pass", STATE,
                        cwd=release / "runtime")
+        else:
+            # Bringing a large database to the new layout can take longer than the start of the service may.
+            as_service(sys.executable, "-B", "-c",
+                       "import sys; from packages.foundation.workspace import Workspace\n"
+                       "Workspace(sys.argv[1], 'cloud')", STATE / "service.sqlite", cwd=release / "runtime")
         systemctl("daemon-reload")
         systemctl("enable", "--quiet", "spark-cloud")
         systemctl("enable", "--now", "--quiet", BACKUP_TIMER.name)

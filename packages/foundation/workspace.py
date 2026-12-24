@@ -26,11 +26,15 @@ READING = frozenset({
     "report_get", "personal_get", "continuity_list", "review_get", "handoff_resolve", "jobs", "status", "preview", "storage",
     "public_sources", "public_latest", "public_marks", "subscription_sources", "subscription_inbox",
     "model_settings", "relays",
-    "investment_list", "investment_get", "investment_history", "investment_members", "investment_material_read",
+    "investment_list", "investment_get", "investment_history", "investment_material_read",
     "investment_context", "investment_today", "investment_lessons",
 })
-# More at once would only share the same processors. One member leaves places for the others.
-READERS, READERS_EACH = 6, 3
+# These open one thing and are done in milliseconds.
+QUICK = frozenset({"capabilities", "read", "versions", "sharing", "reader", "reading_earlier", "personal_get", "status", "preview",
+                   "storage", "model_settings", "relays", "subscription_sources"})
+# Python runs one thread at a time. More long requests at once slow each other down so much that all of them end later.
+# So two members may ask for lists at the same time, and what is quick never waits behind lists.
+LISTS_AT_ONCE, QUICK_AT_ONCE = 2, 2
 GROWING = frozenset({
     "put", "submit", "publication_publish", "review_save", "report_save", "personal_patch", "reading_save", "public_collect",
     "subscription_save", "subscription_clip", "subscription_check", "subscription_plan", "subscription_confirm", "subscription_start",
@@ -134,7 +138,8 @@ class Workspace:
         self.turned_away = 0
         require(mode in ("local","team", "cloud") and quota > 0)
         self.path, self.mode, self.quota = path, mode, quota
-        self.turns, self.readers, self.callers = Turns(), Turns(READERS, READERS_EACH), {}
+        self.turns, self.callers = Turns(), {}
+        self.lists, self.quick = Turns(LISTS_AT_ONCE, 1), Turns(QUICK_AT_ONCE, 1)
         if mode != "local":
             # Readers keep seeing the last finished state while somebody writes, and nobody waits for them.
             with closing(sqlite3.connect(path, timeout=10)) as c:
@@ -243,7 +248,7 @@ class Workspace:
     @contextmanager
     def transaction(self, token=None):
         """SQLite lets waiting writers in at random, so requests queue here first and members take turns."""
-        caller = self.callers.get(token, token)
+        caller = token and self.caller(token)
         with self.turns.turn(caller, TURN_WAIT, sqlite3.OperationalError("busy")):
             c = sqlite3.connect(self.path, timeout=10)
             c.row_factory = sqlite3.Row
@@ -255,10 +260,10 @@ class Workspace:
                 c.close()
 
     @contextmanager
-    def reading(self, token):
+    def reading(self, token, op=""):
         """One consistent state of the database, without the write lock. Raises Unsettled when a write is due first."""
-        caller = self.callers.get(token, token)
-        with self.readers.turn(caller, TURN_WAIT, sqlite3.OperationalError("busy")):
+        places = self.quick if op in QUICK else self.lists
+        with places.turn(self.caller(token), TURN_WAIT, sqlite3.OperationalError("busy")):
             c = sqlite3.connect(self.path, timeout=10)
             c.row_factory = sqlite3.Row
             try:
@@ -284,6 +289,25 @@ class Workspace:
             ("SELECT 1 FROM devices WHERE expires<=?", (now - REMEMBERED,)),
             ("SELECT 1 FROM pair_requests WHERE expires<=?", (now,)),
             (f"SELECT 1 FROM members WHERE {GUEST_ENDED}", (now,))))
+
+    def caller(self, token):
+        """Whose turn a request uses. All unknown credentials share one, so that inventing many gains nothing."""
+        known = self.callers.get(token) if isinstance(token, str) else ""
+        if known is not None:
+            return known
+        with closing(sqlite3.connect(self.path, timeout=10)) as c:
+            row = c.execute("""SELECT id FROM members WHERE token=:key UNION ALL SELECT member FROM devices WHERE secret=:key
+                               UNION ALL SELECT member FROM relays WHERE secret=:key""", dict(key=fingerprint(token))).fetchone()
+        return row[0] if row else ""
+
+    @contextmanager
+    def kept_open(self):
+        """While a service runs, one idle connection keeps the files beside the database in place.
+
+        Otherwise every request that is alone would create and remove them, which takes time and fails on a full disk."""
+        with closing(sqlite3.connect(self.path, timeout=10)) as c:
+            c.execute("SELECT 1 FROM space").fetchall()
+            yield
 
     def remember_caller(self, token, member):
         """All credentials of one member share their turns."""
@@ -362,7 +386,7 @@ class Workspace:
             return test(self, token, data)
         if op in READING:
             try:
-                with self.reading(token) as c:
+                with self.reading(token, op) as c:
                     return self.dispatch(c, op, token, data, int(time.time()), {})
             except Unsettled:
                 pass  # The usual way settles it.

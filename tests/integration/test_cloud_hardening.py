@@ -1,4 +1,5 @@
 """Hostile input, one member against the others, and what an old backup may bring back."""
+from contextlib import closing
 import http.client
 import json
 from pathlib import Path
@@ -21,9 +22,18 @@ from servers.service import listener, service
 START = automation.start
 
 
+def copy_database(source, target):
+    """The newest changes of a running service lie in a second file, so copying the first one is not enough."""
+    with closing(sqlite3.connect(source)) as old, closing(sqlite3.connect(target)) as new:
+        old.backup(new)
+        new.execute("PRAGMA journal_mode=DELETE")
+    return target
+
+
 class Hardening(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        # The YouTube scheduler may still look into the database for a moment when a test ends.
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(ignore_cleanup_errors=True)))
         self.enterContext(patch.object(automation, "start", return_value=None))
         self.open()
         self.alice, self.bob = self.join(), self.join()
@@ -309,7 +319,7 @@ class Hardening(unittest.TestCase):
         self.assertNotIn("restored", self.call(self.alice, "personal_get", target=target))
         with self.space.transaction() as c:
             backup = self.root / "backup.sqlite"
-            shutil.copy(self.root / "state/service.sqlite", backup)
+            copy_database(self.root / "state/service.sqlite", backup)
 
         self.space.call("join", unused, {})
         self.call(self.alice, "share", id="ended", rev=2, scope="private")
@@ -347,7 +357,7 @@ class Hardening(unittest.TestCase):
                   sources=[dict(kind="doc", id="source", rev=rev, section="body", paragraph=0, quote="原文")])
         with self.space.transaction():
             backup = self.root / "backup.sqlite"
-            shutil.copy(self.root / "state/service.sqlite", backup)
+            copy_database(self.root / "state/service.sqlite", backup)
         self.call(self.bob, "share", id="source", rev=rev, scope="private")
         self.refused(404, "not_found", self.call, self.alice, "read", id="report")
         self.close()

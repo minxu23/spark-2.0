@@ -63,11 +63,27 @@ class Load(unittest.TestCase):
     def test_requests_named_as_reading_write_nothing_by_themselves(self):
         writing = {"put", "submit", "share", "archive", "restore", "reading_save", "personal_patch", "label", "report_save",
                    "review_save", "review_delete", "handoff_issue", "cancel", "retry", "rotate", "invite", "join", "pair", "redeem"}
+        self.assertLessEqual(workspace.QUICK, workspace.READING)
         self.assertFalse(workspace.READING & (writing | workspace.GROWING | workspace.AUDITED_MEMBERSHIP))
         # One that writes after all is answered in the usual way.
         with patch.object(workspace, "READING", workspace.READING | {"label"}):
             self.put(self.alice, "a", "正文")
             self.assertEqual(self.call(self.alice, "label", id="a", category="论文", source="")["category"], "论文")
+
+    def test_devices_and_unknown_credentials_share_a_turn(self):
+        pairing = self.call(self.alice, "pair")["pairing"]
+        phone = self.space.call("redeem", pairing, dict(label="手机"))["token"]
+        self.space.callers.clear()
+        self.assertEqual(self.space.caller(phone), self.alice["id"])
+        self.assertEqual(self.space.caller("x" * 43), self.space.caller("y" * 43))
+        self.assertNotIn(self.space.caller("x" * 43), (None, self.alice["id"]))
+
+    def test_what_is_quick_does_not_wait_behind_lists(self):
+        with patch.object(workspace, "TURN_WAIT", 0.05), self.space.reading(self.alice["token"]), self.space.reading(self.bob["token"]):
+            for who in (self.alice, self.bob):
+                self.assertEqual(self.call(who, "capabilities")["member"], who["id"])
+            with self.assertRaises(sqlite3.OperationalError):
+                self.call(self.alice, "shelf")
 
     def test_places_are_shared_among_callers(self):
         turns, order = Turns(2, 1), []
@@ -109,11 +125,11 @@ class Load(unittest.TestCase):
         time.sleep(0.2)
         with patch.object(workspace, "TURN_WAIT", 0.5):
             self.assertEqual(self.call(self.bob, "shelf")["items"], [])
-        self.assertEqual(len(inside), workspace.READERS_EACH)
+        self.assertEqual(len(inside), 1)
         done.set()
         for thread in threads:
             thread.join()
-        self.assertEqual((self.space.readers.free, len(inside)), (workspace.READERS, 8))
+        self.assertEqual((self.space.lists.free, len(inside)), (workspace.LISTS_AT_ONCE, 8))
 
     def test_lists_find_their_rows_in_indexes(self):
         # A list that looks at the documents of the whole service gets slower with every new member.
