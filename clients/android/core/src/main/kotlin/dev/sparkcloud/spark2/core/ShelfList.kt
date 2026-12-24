@@ -29,6 +29,8 @@ class ShelfList internal constructor(
         val hits: Map<ShelfItem.Key, ShelfHit> = emptyMap(),
         /** The search found more than it shows. */
         val isCut: Boolean = false,
+        /** The state of the library that the answer shows. */
+        val change: Int = 0,
     ) {
         val hasMore get() = next != null
         /** Whether the rows stand under their days, as opposed to names and results of a search. */
@@ -48,7 +50,7 @@ class ShelfList internal constructor(
     private var wantedOrder = ShelfOrder.NEWEST
 
     /** The person marked or read something since, which can bring articles into this list or take them out. */
-    val isStale get() = state.value.loaded && state.value.filter.list != ShelfFilter.Collected.ALL && stamp != connection.store.stamp.value
+    val isStale get() = isSearch && connection.isLocal && state.value.loaded && state.value.change != connection.changes.value || state.value.loaded && state.value.filter.list != ShelfFilter.Collected.ALL && stamp != connection.store.stamp.value
 
     internal val isSearch get() = wanted.isNotEmpty()
 
@@ -89,6 +91,7 @@ class ShelfList internal constructor(
         _state.update { it.copy(loading = true, problem = null) }
         val before = state.value
         val stamp = connection.store.stamp.value
+        val change = connection.changes.value
         try {
             val page = connection.client.shelf(query, start, after, before.filter, order)
             var rows = page.items
@@ -110,7 +113,7 @@ class ShelfList internal constructor(
                 val items = (if (after.isEmpty()) emptyList() else old.items) + rows
                 // A repeated cursor would go round for ever.
                 State(items.distinctBy { it.key }, loaded = true, query = query, filter = old.filter, next = next?.takeIf(cursors::add), order = order,
-                      hits = page.hits.associateBy { ShelfItem.Key(ResourceKind.DOC, it.id) }, isCut = page.isCut)
+                      hits = page.hits.associateBy { ShelfItem.Key(ResourceKind.DOC, it.id) }, isCut = page.isCut, change = if (after.isEmpty()) change else old.change)
             }
         } catch (stopped: CancellationException) {
             if (round == this.round) {

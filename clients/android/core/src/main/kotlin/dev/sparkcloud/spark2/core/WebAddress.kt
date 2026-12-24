@@ -39,6 +39,9 @@ object WebAddress {
 
     fun host(address: String): String? = address.toHttpUrlOrNull()?.host
 
+    /** The part of a host that belongs to one owner. */
+    fun site(address: String): String? = address.toHttpUrlOrNull()?.let { it.topPrivateDomain() ?: it.host }
+
     /** Whether a page may load this script or style: only from its own site and never from the network at home. */
     fun isOwnPart(page: String, part: String): Boolean {
         fun site(url: okhttp3.HttpUrl) = url.topPrivateDomain() ?: url.host

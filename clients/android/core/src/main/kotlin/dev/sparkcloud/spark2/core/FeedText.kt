@@ -22,6 +22,10 @@ internal object FeedText {
     private val SKIPPED = setOf("script", "style", "noscript", "svg", "iframe", "form", "button", "select", "textarea", "template", "nav")
     /** At most this much of one text is read. */
     private const val LIMIT = 1_000_000
+    /** The text may become longer than the page, because every link is written out. */
+    private const val MOST = 2_000_000
+    /** A longer address leads nowhere, and written out for every link it would fill the memory. */
+    const val ADDRESS = 2000
     /** Deeper marks are read as if they were not there. Without a limit a small hostile text grows without end. */
     private const val DEPTH = 64
     private const val QUOTES = 8
@@ -129,6 +133,7 @@ internal object FeedText {
         for (tag in tags(html)) {
             write(html.substring(last, tag.start))
             last = tag.end
+            if (open.any { it.text.length > MOST }) return ""
             if (tag.name.isEmpty()) continue
             val isAlone = tag.more.endsWith("/")
             val inside = hidden
@@ -195,7 +200,8 @@ internal object FeedText {
         return PagePictures.apart(tidy(open[0].text.toString()))
     }
 
-    fun absolute(address: String, base: HttpUrl?): HttpUrl? = if (base == null) address.toHttpUrlOrNull() else base.resolve(address)
+    fun absolute(address: String, base: HttpUrl?): HttpUrl? =
+        if (address.length > ADDRESS) null else (if (base == null) address.toHttpUrlOrNull() else base.resolve(address))?.takeIf { it.toString().length <= ADDRESS }
 
     private val patterns = ConcurrentHashMap<String, Regex>()
 

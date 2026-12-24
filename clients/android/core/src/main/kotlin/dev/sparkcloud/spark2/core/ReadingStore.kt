@@ -2,13 +2,16 @@ package dev.sparkcloud.spark2.core
 
 import java.io.File
 import java.io.IOException
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 
@@ -49,7 +52,8 @@ data class ReadingRecord(
 }
 
 /** The reading state of one person in one space, kept in one file on this phone. Use it from the main thread only. */
-class ReadingStore internal constructor(folder: File?, private val identity: Identity, private val scope: CoroutineScope) {
+class ReadingStore internal constructor(folder: File?, private val identity: Identity, private val scope: CoroutineScope,
+                                        private val background: CoroutineContext = Dispatchers.IO) {
     @Serializable
     internal data class Identity(val service: String, val workspace: String, val member: String) {
         /** The address is left out, because a computer changes it with its network. */
@@ -107,27 +111,61 @@ class ReadingStore internal constructor(folder: File?, private val identity: Ide
         if (new == EMPTY) records.remove(key) else records[key] = new
         dirty = true
         if (shows) _stamp.value += 1
-        if (saving?.isActive != true) saving = scope.launch {
-            delay(1000)
-            flush()
-        }
+        keep()
         return true
+    }
+
+    /** Writes soon, and once for many changes. */
+    private fun keep() {
+        if (saving?.isActive == true) return
+        saving = scope.launch {
+            delay(1000)
+            if (!dirty) return@launch
+            // With thousands of notes this takes longer than one picture of the screen may.
+            val now = copy()
+            val isWritten = withContext(background) { write(now) }
+            val isChanged = dirty
+            told(isWritten)
+            saving = null
+            if (isChanged) keep()
+        }
+    }
+
+    private class Copy(val number: Int, val records: Map<ShelfItem.Key, ReadingRecord>)
+    private var number = 0
+    /** Held while the file is written. [written] is the newest copy in it. */
+    private val writing = Any()
+    private var written = 0
+
+    private fun copy(): Copy {
+        dirty = false
+        number += 1
+        return Copy(number, HashMap(records))
+    }
+
+    /** False when it cannot be stored. An older copy never replaces a newer one. */
+    private fun write(copy: Copy): Boolean = synchronized(writing) {
+        val place = file ?: return true
+        if (copy.number <= written) return true
+        try {
+            place.parentFile.makeFolder()
+            place.replace(json.encodeToString(Contents(identity = identity, records = copy.records.mapKeys { it.key.name })).toByteArray())
+            written = copy.number
+            true
+        } catch (_: IOException) { false }
+    }
+
+    private fun told(isWritten: Boolean) {
+        if (!isWritten) dirty = true
+        _problem.value = if (isWritten) null else "笔记和进度没有存进这台手机。请检查剩余空间，先不要关闭 Spark。"
     }
 
     /** Writes at once, before the app is put away. */
     fun flush() {
         saving?.cancel()
         saving = null
-        if (!load() || !dirty) return
-        val place = file ?: return
-        try {
-            place.parentFile.makeFolder()
-            place.replace(json.encodeToString(Contents(identity = identity, records = records.mapKeys { it.key.name })).toByteArray())
-            dirty = false
-            _problem.value = null
-        } catch (_: IOException) {
-            _problem.value = "笔记和进度没有存进这台手机。请检查剩余空间，先不要关闭 Spark。"
-        }
+        // Also what is on its way, because the app may end before it arrives.
+        if (load() && file != null && (dirty || number > synchronized(writing) { written })) told(write(copy()))
     }
 
     /** The choices and notes of the person, by article, for the lists of the library. */

@@ -89,7 +89,7 @@ fun FeedStatus(subscriptions: Subscriptions, open: () -> Unit) {
 private val Subscriptions.State.status: String
     get() {
         progress?.let { return "正在检查订阅，${it.done}/${it.total}" }
-        val last = lastChecked ?: return result ?: "订阅还没有检查过"
+        val last = lastChecked ?: return result ?: feeds.count { it.checked == null }.let { if (it == feeds.size) "订阅还没有检查过" else "有 $it 个订阅还没有检查过" }
         return agoText(last) + "检查过订阅" + (result?.let { "，$it" } ?: "")
     }
 

@@ -2,6 +2,7 @@ package dev.sparkcloud.spark2.core
 
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.net.UnknownHostException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
@@ -43,6 +44,8 @@ data class Feed internal constructor(
     internal val since: Long? = null,
     /** The date of the newest one that was seen. */
     internal val latest: Long? = null,
+    /** What the server gave with the feed when it was read last. */
+    internal val mark: String? = null,
     /** The marks of what was taken or left out. */
     internal val seen: List<String> = emptyList(),
 ) {
@@ -52,8 +55,8 @@ data class Feed internal constructor(
 /** Finds and reads feeds on the network. The rules are those of `FeedSource.swift`. */
 internal class FeedSource(private val load: Load) {
     fun interface Load {
-        /** With a [body] of JSON it is sent there. */
-        suspend fun load(address: String, body: String?): WebLoader.Answer
+        /** With a [body] of JSON it is sent there. The [mark] of an earlier answer is refused with 304 when there is nothing newer. */
+        suspend fun load(address: String, body: String?, mark: String?): WebLoader.Answer
     }
 
     /** The words are shown to the person. */
@@ -66,29 +69,41 @@ internal class FeedSource(private val load: Load) {
         val items: List<FeedItem>,
         /** The videos of a channel, without dates, and reaching further back than its feed. */
         val isNewestFirst: Boolean = false,
+        val mark: String? = null,
     ) {
         val kind get() = if (items.any { it.isEpisode }) "播客" else "信息"
     }
 
-    private suspend fun get(address: String): WebLoader.Answer = load.load(WebAddress.encrypted(address) ?: throw Failure("地址不对。"), null)
+    private suspend fun get(address: String, mark: String? = null): WebLoader.Answer = load.load(WebAddress.encrypted(address) ?: throw Failure("地址不对。"), null, mark)
 
     // Finding
 
     /** Reads a feed from its own address or from a page that names it. */
-    suspend fun find(address: String, skipsShorts: Boolean = false): Found {
+    suspend fun find(address: String, skipsShorts: Boolean = false, mark: String? = null): Found {
         val url = address.toHttpUrlOrNull() ?: throw Failure("地址不对。")
         known(url, skipsShorts)?.let { return it }
-        val answer = get(address)
+        val answer = get(address, mark)
         val base = answer.address.toHttpUrl()
-        FeedReader.read(answer.data, base)?.let { return Found(it.title.ifEmpty { url.host }, answer.address, it.items) }
+        FeedReader.read(answer.data, base)?.let { return Found(it.title.ifEmpty { url.host }, answer.lasting, it.items, mark = answer.mark) }
         val next = named(String(answer.data, 0, minOf(answer.data.size, 1_000_000)), base) ?: throw Failure("这个网页没有提供订阅地址。可以换成它的 RSS 或 Atom 地址再试。")
         val feed = get(next)
         val read = FeedReader.read(feed.data, feed.address.toHttpUrl()) ?: throw Failure("这个网页给出的订阅地址读不出来。")
-        return Found(read.title.ifEmpty { url.host }, feed.address, read.items)
+        return Found(read.title.ifEmpty { url.host }, feed.lasting, read.items)
     }
 
-    /** Reads a subscription again. */
-    suspend fun read(feed: Feed): Found = find(feed.feed ?: feed.address, feed.skipsShorts).also { found -> found.items.forEach { it.stamps } }
+    /** Reads a subscription again. Null when the server has nothing newer. */
+    suspend fun read(feed: Feed): Found? {
+        val place = feed.feed ?: feed.address
+        val found = try { find(place, feed.skipsShorts, feed.mark) } catch (problem: Exception) {
+            if (feed.mark != null && (problem as? WebLoader.Refused)?.status == 304) return null
+            // The place may have been one for a short time. What the person entered counts.
+            val isGone = problem is Failure || problem is UnknownHostException || problem is WebLoader.Refused && problem.status in 400..499 && problem.status != 429
+            if (!isGone || place == feed.address) throw problem
+            try { find(feed.address, feed.skipsShorts) } catch (_: Failure) { throw problem } catch (_: WebLoader.Refused) { throw problem }
+        } catch (_: OutOfMemoryError) { throw WebLoader.TooLarge() }
+        found.items.forEach { it.stamps }
+        return found
+    }
 
     /** Places that do not name their feeds on the page. Null for all others. */
     private suspend fun known(url: HttpUrl, skipsShorts: Boolean): Found? {
@@ -134,7 +149,7 @@ internal class FeedSource(private val load: Load) {
             fields()
             putJsonObject("context") { putJsonObject("client") { put("clientName", "WEB"); put("clientVersion", "2.20260101.00.00"); put("hl", "en") } }
         }
-        return tree(load.load("https://www.youtube.com/youtubei/v1/$operation?prettyPrint=false", body.toString()).data)
+        return tree(load.load("https://www.youtube.com/youtubei/v1/$operation?prettyPrint=false", body.toString(), null).data)
     }
 
     private suspend fun playlist(id: String): Pair<String, List<FeedItem>> {

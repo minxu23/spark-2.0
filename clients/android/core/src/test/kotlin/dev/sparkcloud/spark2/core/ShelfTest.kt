@@ -32,7 +32,7 @@ class ShelfTest {
 
     private fun TestScope.session(library: LocalLibrary) = MobileSession(
         MemoryStore(), FakeService(), backgroundScope, StandardTestDispatcher(testScheduler), File(root, "Service"),
-        Standalone(library, { throw PageReader.Offline() }, { _, _ -> throw IOException("gone") }, { PictureFitter.Answer.Missing }, { _, _ -> throw PageReader.Offline() })) { NOW }.also { it.showLibrary() }
+        Standalone(library, { throw PageReader.Offline() }, { _, _ -> throw IOException("gone") }, { PictureFitter.Answer.Missing }, { _, _, _ -> throw PageReader.Offline() })) { NOW }.also { it.showLibrary() }
 
     private fun TestScope.connection(library: LocalLibrary) = session(library).current.value!!
 

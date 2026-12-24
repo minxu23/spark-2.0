@@ -103,8 +103,8 @@ class SearchWords(text: String) {
                 }
                 if (char == '<' && text.startsWith("<br", place, ignoreCase = true)) {
                     // A line break of a web page.
-                    val end = text.indexOf('>', place)
-                    if (end in 0..place + 5) { char = ' '; place = end }
+                    val end = (place + 3..place + 5).firstOrNull { text.getOrNull(it) == '>' }
+                    if (end != null) { char = ' '; place = end }
                 }
                 place += 1
                 // A wide mark counts as the narrow one here too.

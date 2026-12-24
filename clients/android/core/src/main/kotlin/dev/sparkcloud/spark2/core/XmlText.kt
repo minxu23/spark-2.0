@@ -51,7 +51,7 @@ internal object XmlText {
                 text.startsWith("<?", mark) -> after("?>", mark + 2)
                 text.startsWith("<!", mark) -> {
                     val end = text.indexOf('>', mark)
-                    val inner = text.indexOf('[', mark)
+                    val inner = if (end < 0) -1 else text.substring(mark, end).indexOf('[').let { if (it < 0) -1 else mark + it }
                     if (inner in 0 until end) after("]", inner).let { if (it < 0) -1 else after(">", it) } else if (end < 0) -1 else end + 1
                 }
                 text.startsWith("</", mark) -> {

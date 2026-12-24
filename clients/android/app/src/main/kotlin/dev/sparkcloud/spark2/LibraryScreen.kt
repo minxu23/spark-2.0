@@ -228,6 +228,8 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
                 }
                 if (connection.hasFacets && part.source.isEmpty()) Sources(connection, state.filter.source) { scope.launch { list.choose(state.filter.copy(source = it)) } }
                 if (state.query.isNotEmpty()) Meta("找到 ${state.items.size} 篇" + if (state.hasMore || state.isCut) "以上" else "")
+                val changes by connection.changes.collectAsStateWithLifecycle()
+                if (connection.isLocal && state.query.isNotEmpty() && !state.loading && changes != state.change) PlainButton("资料库有变化，重新搜索") { scope.launch { list.reload() } }
             }
         }
         Rows(connection, list, place, rows, Modifier.weight(1f), today = false, work = work, covered = covered, reload = { list.reload(words) }, empty = {

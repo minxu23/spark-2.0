@@ -38,7 +38,7 @@ class LocalLibraryTest {
         MemoryStore(), service, backgroundScope, StandardTestDispatcher(testScheduler), File(root, "Service"),
         Standalone(library, { read(it) }, { address, _ -> asked += address; web[address] ?: throw IOException("gone") }, {
             if (it.size < 3) PictureFitter.Answer.Tiny else PictureFitter.Answer.Picture(it, "png")
-        }, { _, _ -> throw PageReader.Offline() })) { time }
+        }, { _, _, _ -> throw PageReader.Offline() })) { time }
 
     private fun TestScope.connection(library: LocalLibrary = library()): Connection = session(library).also { it.showLibrary() }.current.value!!
 

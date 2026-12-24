@@ -282,7 +282,7 @@ let x = 1
         val folder = File(app.filesDir, "Library/Feeds").apply { mkdirs() }
         File(folder, "manual").createNewFile()
         fun feed(id: String, title: String, kind: String, group: String, more: String = "") = File(folder, "$id.json").writeText(
-            """{"id":"$id","title":"$title","kind":"$kind","group":"$group","address":"https://$title/feed","added":1,"start":5$more}""")
+            """{"id":"$id","title":"$title","kind":"$kind","group":"$group","address":"https://$title/feed","added":1,"attempted":1798000000,"start":5$more}""")
         feed("A", "news.example.com", "信息", "技术", ",\"checked\":1798000000")
         feed("B", "blog.example.org", "信息", "技术", ",\"failure\":\"地址已经失效（404）。\"")
         feed("C", "show.example.net", "播客", "")

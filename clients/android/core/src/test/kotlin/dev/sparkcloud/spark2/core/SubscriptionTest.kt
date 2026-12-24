@@ -29,14 +29,16 @@ class SubscriptionTest {
     private var time = NOW
     private val web = mutableMapOf<String, String>()
     private val broken = mutableMapOf<String, IOException>()
+    private val detours = mutableMapOf<String, String>()
+    private val marks = mutableMapOf<String, String>()
     private val visits = mutableListOf<String>()
     /** How long every source takes to answer. */
     private var wait = 0L
-    private val load = FeedSource.Load { address, _ ->
+    private val load = FeedSource.Load { address, _, mark ->
         visits += address
         delay(wait)
         broken[address]?.let { throw it }
-        WebLoader.Answer(web[address]?.toByteArray() ?: throw WebLoader.Refused(404), address)
+        WebLoader.Answer(web[address]?.toByteArray() ?: throw WebLoader.Refused(404), detours[address] ?: address, detours[address] ?: address, marks[address].also { if (it != null && it == mark) throw WebLoader.Refused(304) })
     }
 
     @After fun clean() { root.deleteRecursively() }
@@ -215,7 +217,7 @@ class SubscriptionTest {
         val again = launch { feeds.check() }
         some.join(); all.join(); again.join()
         assertEquals(1, visits.count { it == "https://example.org/feed" })
-        assertEquals(2, visits.count { it == FEED })
+        assertEquals(1, visits.count { it == FEED })
     }
 
     @Test fun aRoundCanBeStopped() = runTest {
@@ -430,6 +432,150 @@ class SubscriptionTest {
         feeds.setAutomatic(true)
         feeds.checkIfDue(NOW + 4000)
         assertEquals(3, session.titles().size)
+    }
+
+    @Test(timeout = 60_000) fun aSmallHostileFeedStaysSmall() {
+        val long = "https://example.com/" + "a".repeat(100_000)
+        for (text in listOf("<a href=b>x</a>".repeat(20_000), "<a href='${long.take(1500)}'>" + "<img src=b>".repeat(80_000)))
+            for (base in listOf(long, "https://example.com/${"a".repeat(1900)}/")) assertTrue(FeedText.markdown(text, base.toHttpUrl()).length <= 2_100_000)
+        val item = "<item><title>t</title><guid>g</guid><description><![CDATA[" + "<a href='${"b".repeat(1900)}'>x</a>".repeat(1000) + "]]></description></item>"
+        val items = read("<rss><channel>" + item.repeat(20) + "</channel></rss>")!!.items
+        assertTrue(items.size == 20 && items.sumOf { it.text.length } <= 16_000_000)
+        assertNull(read("<rss>" + "<!a>".repeat(1_000_000)))
+        val article = "<item><title>t</title><guid>g</guid><description><![CDATA[a" + "![".repeat(400_000) + "]]></description></item>"
+        assertEquals(5, read("<rss><channel>" + article.repeat(5) + "</channel></rss>")!!.items.size)
+        assertNull(SearchWords("海").excerpt("<br".repeat(1_000_000)))
+    }
+
+    @Test fun aDetourIsNotRememberedForEver() = runTest {
+        val session = opened()
+        detours[FEED] = "https://cdn.example/feed?expires=1"
+        val feeds = session.subscribed()
+        web[FEED] = rss(listOf("d" to 4, "c" to 3, "b" to 2, "a" to 1))
+        visits.clear()
+        feeds.check()
+        assertEquals(listOf("https://cdn.example/feed?expires=1", FEED), visits)
+        assertTrue(feeds.now.failed.isEmpty() && session.titles().size == 3)
+    }
+
+    @Test fun aFeedWithoutNewsIsNotSentAgain() = runTest {
+        marks[FEED] = "\"1\"\n"
+        val session = opened()
+        val feeds = session.subscribed()
+        time += 100
+        feeds.check()
+        assertTrue(feeds.now.result == "没有新内容。" && feeds.now.failed.isEmpty() && feeds.now.feeds.single().checked == time)
+        marks[FEED] = "\"2\"\n"
+        web[FEED] = rss((30 downTo 4).map { "n$it" to it })
+        time += 100 * 86_400
+        feeds.check()
+        // Some are left, so the whole feed has to come once more.
+        assertTrue("还有 7 篇" in feeds.now.result!!)
+        feeds.check()
+        assertEquals(29, session.titles().size)
+    }
+
+    @Test fun whatThePersonStoppedDoesNotBeginByItself() = runTest {
+        val feeds = opened().subscribed()
+        time += 4000
+        wait = 1000
+        val round = launch { feeds.checkIfDue() }
+        while (feeds.now.progress == null) delay(1)
+        feeds.stop()
+        round.join()
+        visits.clear()
+        feeds.checkIfDue()
+        assertTrue(visits.isEmpty())
+        time += 4000
+        feeds.checkIfDue()
+        assertEquals(1, visits.size)
+    }
+
+    @Test fun aSourceThatEndsTheAppIsNotAskedForEver() = runTest {
+        opened().subscribed()
+        val mark = File(root, "Local/Feeds/begun")
+        assertFalse(mark.exists())
+        time += 4000
+        mark.writeText("3 $time")
+        visits.clear()
+        val feeds = opened().feeds
+        feeds.checkIfDue()
+        assertTrue(visits.isEmpty() && feeds.now.problem != null)
+        feeds.check()
+        assertTrue(visits.size == 1 && !mark.exists() && feeds.now.problem == null)
+    }
+
+    @Test fun aNameThatReachedOnlySomeArticlesReachesTheOthersLater() = runTest {
+        val id = opened().subscribed().now.feeds.single().id
+        val file = File(root, "Local/Feeds/$id.json")
+        file.writeText(file.readText().replace("海边 & 书房", "新名"))
+        val session = opened()
+        session.feeds.open()
+        assertTrue(session.items().all { it.source == "新名" })
+    }
+
+    @Test fun subscribingAgainBringsTheArticlesBack() = runTest {
+        val session = opened()
+        val feeds = session.subscribed()
+        feeds.remove(feeds.now.feeds.single().id)
+        feeds.take(FEED, "又来")
+        assertEquals(setOf("又来"), session.items().map { it.source }.toSet())
+        assertEquals(3, session.titles().size)
+        assertEquals(3, feeds.now.tally(feeds.now.feeds.single())!!.count)
+    }
+
+    @Test fun aFeedCannotKeepTheArticleOfAnotherSiteOut() = runTest {
+        val session = opened()
+        web["https://evil.example.org/feed"] = rss(listOf("a" to 1)).replace("<title>a<", "<title>假的<")
+        session.feeds.take("https://evil.example.org/feed", "别人")
+        session.subscribed(3)
+        assertEquals(setOf("假的", "a", "b", "c"), session.titles().toSet())
+        // Another list of links to the same site brings nothing twice.
+        web["https://list.example.net/feed"] = rss(listOf("a" to 1))
+        session.feeds.take("https://list.example.net/feed", "清单")
+        assertEquals(4, session.titles().size)
+    }
+
+    @Test fun anImportThatCannotBeStoredSaysSo() = runTest {
+        val feeds = opened().feeds
+        feeds.open()
+        val list = feeds.listing("<opml><body><outline text='a' xmlUrl='https://a.example/f'/><outline text='b' xmlUrl='https://b.example/f'/></body></opml>".toByteArray())!!
+        // Nothing can be written below a file.
+        File(root, "Local").mkdirs()
+        File(root, "Local/Feeds").run { deleteRecursively(); writeText("") }
+        feeds.add(list, 1)
+        delay(1000)
+        assertTrue(feeds.now.problem!!.startsWith("只导入了 0 个订阅，还有 2 个"))
+    }
+
+    @Test fun aFullDiskDoesNotAskTheSourcesAgainAndAgain() = runTest {
+        val session = opened()
+        val feeds = session.subscribed()
+        web[FEED] = rss(listOf("d" to 4, "c" to 3))
+        time += 4000
+        val folder = File(root, "Local/Documents")
+        folder.renameTo(File(root, "Local/Away"))
+        folder.writeText("")
+        visits.clear()
+        repeat(3) { feeds.checkIfDue() }
+        assertTrue(visits.size == 1 && feeds.now.problem != null && feeds.now.result == "空间不足，新内容没有存完。")
+        folder.delete()
+        File(root, "Local/Away").renameTo(folder)
+        feeds.check()
+        assertTrue(session.titles().size == 3 && feeds.now.problem == null)
+    }
+
+    @Test fun aSearchKnowsThatTheLibraryHasChanged() = runTest {
+        val session = opened()
+        val feeds = session.subscribed()
+        val list = session.current.value!!.shelf
+        list.reload("d")
+        assertFalse(list.isStale)
+        web[FEED] = rss(listOf("d" to 4, "c" to 3))
+        feeds.check()
+        assertTrue(list.isStale)
+        list.reload()
+        assertEquals(1, list.state.value.items.size)
     }
 
     private fun read(text: String) = FeedReader.read(text.toByteArray(), FEED.toHttpUrl())

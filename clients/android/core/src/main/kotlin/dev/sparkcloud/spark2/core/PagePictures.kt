@@ -31,7 +31,9 @@ fun interface WebLoader {
 
     /** The site answered, and not with the file. */
     class Refused(val status: Int) : IOException("status $status")
-    class Answer(val data: ByteArray, /** Where the file lay in the end. */ val address: String)
+    class Answer(val data: ByteArray, /** Where the file lay in the end. */ val address: String,
+                 /** Where it is to be looked for the next time. A detour that is not meant to last is left out. */ val lasting: String = address,
+                 /** What the server wants to hear the next time, so that it need not send the same file again. */ val mark: String? = null)
 
     companion object {
         const val LIMIT = 8_000_000L
@@ -90,15 +92,23 @@ fun interface WebLoader {
             }
         }
 
-        /** Every step of a redirect is asked for with encryption. With a [body] of JSON it is sent there, and not followed. */
-        suspend fun ask(address: String, body: String? = null, referer: String? = null): Answer {
+        /**
+         * Every step of a redirect is asked for with encryption. With a [body] of JSON it is sent there, and not followed.
+         * A server that knows the [mark] of the file and has nothing newer refuses with 304.
+         */
+        suspend fun ask(address: String, body: String? = null, referer: String? = null, mark: String? = null): Answer {
             var next = address
+            var lasting: String? = null
             val first = WebAddress.host(address)
             repeat(8) {
                 val url = WebAddress.encrypted(next) ?: throw IOException("refused address")
                 val request = Request.Builder().url(url).header("User-Agent", "Spark/1.0")
                 // Not to another server that the picture was moved to.
                 if (referer != null && url.toHttpUrlOrNull()?.host == first) request.header("Referer", referer)
+                mark?.split('\n')?.let { (tag, date) ->
+                    if (tag.isNotEmpty()) request.header("If-None-Match", tag)
+                    if (date.isNotEmpty()) request.header("If-Modified-Since", date)
+                }
                 if (body != null) request.post(body.toRequestBody("application/json".toMediaType()))
                 val call = steps.newCall(request.build())
                 val answer = suspendCancellableCoroutine { done ->
@@ -109,9 +119,16 @@ fun interface WebLoader {
                         override fun onResponse(call: Call, response: Response) = done.resumeWith(runCatching {
                             response.use {
                                 val target = it.header("Location")?.takeIf { _ -> body == null && it.isRedirect }?.let(it.request.url::resolve)
-                                if (target != null) Answer(ByteArray(0), target.toString()) to true
+                                if (target != null) {
+                                    if (it.code !in listOf(301, 308) && lasting == null) lasting = url
+                                    Answer(ByteArray(0), target.toString()) to true
+                                }
                                 else if (it.code != 200) throw Refused(it.code)
-                                else Answer(contents(it), it.request.url.toString()) to false
+                                else {
+                                    fun header(name: String) = it.header(name)?.takeIf { value -> value.length <= 300 }.orEmpty()
+                                    val new = header("ETag") + "\n" + header("Last-Modified")
+                                    Answer(contents(it), it.request.url.toString(), lasting ?: it.request.url.toString(), new.takeIf { it.length > 1 }) to false
+                                }
                             }
                         })
                     })

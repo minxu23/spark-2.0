@@ -112,8 +112,10 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val audio: String? = null,
         val video: String? = null,
         val transcript: String? = null,
-        /** What the feed itself gave of the text, for a page that cannot be read. */
-        val given: String? = null,
+        /** The address of that subscription as the person entered it. */
+        val from: String? = null,
+        /** The feed itself gave more of the text than the entry shows. It lies beside the article, for a page that cannot be read. */
+        val hasGiven: Boolean = false,
     ) {
         @Serializable
         data class Attached(val name: String, val digest: String, val size: Int)
@@ -183,6 +185,10 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         loaded = true
     }
 
+    private fun givenFile(entry: Entry) = File(folder(entry.id), "given.md")
+    private fun given(entry: Entry): String? =
+        if (!entry.hasGiven) null else try { givenFile(entry).contents()?.let { String(it) } } catch (_: IOException) { throw Problem(Problem.Kind.CLOSED) }
+
     private fun text(entry: Entry): String =
         try { file(entry).contents()?.let { String(it) } } catch (_: IOException) { throw Problem(Problem.Kind.CLOSED) } ?: throw Problem(Problem.Kind.MISSING)
 
@@ -195,12 +201,13 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         return entry
     }
 
-    private fun create(entry: Entry, body: String, files: List<ByteArray>): Entry {
+    private fun create(entry: Entry, body: String, files: List<ByteArray>, given: String? = null): Entry {
         val making = File(documents, ".new-" + UUID.randomUUID())
         try {
             File(making, "files").makeFolder()
             entry.files.zip(files).forEach { (file, data) -> File(File(making, "files"), file.digest).replace(data) }
             File(making, "body-${entry.rev}.md").replace(body.toByteArray())
+            if (given != null) File(making, "given.md").replace(given.toByteArray())
             File(making, "entry.json").replace(json.encodeToString(entry).toByteArray())
             if (folder(entry.id).exists()) throw FileAlreadyExistsException(entry.id)
             Files.move(making.toPath(), folder(entry.id).toPath(), StandardCopyOption.ATOMIC_MOVE)
@@ -279,7 +286,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             try { File(File(folder(id), "files"), file.digest).contents() } catch (_: IOException) { null } ?: throw Problem(Problem.Kind.MISSING)
         }
         create(old.copy(id = UUID.randomUUID().toString(), title = title.trim().firstPoints(TITLE_LIMIT), rev = 1, created = clock(), updated = clock(), summary = excerpt(body),
-                        archived = false, page = null, collected = null), body, files).id
+                        archived = false, page = null, collected = null, hasGiven = false), body, files).id
     }
 
     /** Takes in what a subscription brought. Null when it is there already. */
@@ -287,9 +294,11 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val id = "feed-" + FeedItem.stamp(of.id + "\n" + item.stamp)
         val link = item.link.ifEmpty { null }
         val title = item.title.firstPoints(TITLE_LIMIT)
-        // The person may have collected the page before, or had the same subscription.
-        val isKnown = id in entries || entries.values.any {
-            item.hasOwnLink && link != null && it.link == link || item.audio.isNotEmpty() && it.audio == item.audio ||
+        // A feed may name any address. It must not keep the article of that site out with words of its own.
+        fun isTrue(old: Entry) = old.feed == null || old.feed == of.id || old.from == null || WebAddress.site(of.address) != WebAddress.site(link!!) || WebAddress.site(old.from) == WebAddress.site(link)
+        // The person may have collected the page before, or had the same subscription. One that cannot be read is there too.
+        val isKnown = id in entries || folder(id).exists() || entries.values.any {
+            item.hasOwnLink && link != null && it.link == link && isTrue(it) || item.audio.isNotEmpty() && it.audio == item.audio ||
                 // A show that moves gives its episodes new marks and new addresses.
                 item.isEpisode && item.published != null && it.feed == of.id && it.published == item.published && it.title == title
         }
@@ -298,16 +307,28 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         // Many shows name themselves as the author.
         val facts = ArticleFacts(item.author.takeIf { it.isNotEmpty() && it != of.title }, item.published, item.seconds.takeIf { it > 0 })
         val begin = if (page == null) "" else excerpt(item.text)
+        val given = item.text.takeIf { page != null && it.length > begin.length }
         val body = listOf(facts.line, if (begin.isEmpty()) "" else "> $begin", link?.let { "原网页：$it" }.orEmpty(), if (page == null) item.text else PLACEHOLDER)
             .filter { it.isNotEmpty() }.joinToString("\n\n")
         create(Entry(id = id, title = title, rev = 1, created = clock(), updated = at, category = of.kind, source = of.title, summary = excerpt(item.text),
                      page = page?.let { Entry.Page(it) }, link = link, author = facts.author, published = item.published, feed = of.id, seconds = facts.seconds,
                      audio = item.audio.ifEmpty { null }, video = item.video.ifEmpty { null }, transcript = item.transcript.ifEmpty { null },
-                     given = item.text.takeIf { page != null && it.length > begin.length }), body, emptyList()).id
+                     from = of.address, hasGiven = given != null), body, emptyList(), given).id
     }
 
-    internal suspend fun rename(feed: String, name: String) = work {
-        entries.values.filter { it.feed == feed && it.source != name }.forEach { save(it.copy(source = name)) }
+    /**
+     * Gives the articles the name of their subscription, and those of an earlier subscription to the same address to the new one.
+     * Only some at a time, so that others get their turn at the library. True while there may be more.
+     */
+    internal suspend fun follow(feeds: List<Feed>): Boolean = work {
+        val names = feeds.associateBy { it.id }
+        val places = feeds.associateBy { it.address }
+        val some = entries.values.asSequence().filter { it.feed != null }.mapNotNull { entry ->
+            val feed = names[entry.feed] ?: places[entry.from]
+            if (feed == null || feed.id == entry.feed && feed.title == entry.source) null else entry.copy(feed = feed.id, source = feed.title)
+        }.take(20).toList()
+        some.forEach(::save)
+        some.size == 20
     }
 
     internal suspend fun tallies(states: Map<String, State>): Map<String, Tally> = work {
@@ -336,10 +357,11 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val entry = entries[id] ?: return@work null
         val page = entry.page ?: return@work null
         val old = text(entry)
-        val missing = if (PLACEHOLDER in old || entry.given == null) PLACEHOLDER else entry.given
+        val missing = if (PLACEHOLDER in old) PLACEHOLDER else given(entry) ?: PLACEHOLDER
         val place = old.lastIndexOf(missing)
         if (place < 0) {
-            save(entry.copy(page = null, given = null))
+            save(entry.copy(page = null, hasGiven = false))
+            givenFile(entry).delete()
             return@work null
         }
         // A title that the person wrote stays.
@@ -357,10 +379,10 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             body = if (origin in 0 until place) body.substring(0, origin) + head + "\n\n" + body.substring(origin) else head + "\n\n" + body
         }
         replace(entry, name, body) {
-            it.copy(page = null, given = null, files = it.files + more, author = entry.author ?: facts.author, published = entry.published ?: facts.published,
+            it.copy(page = null, hasGiven = false, files = it.files + more, author = entry.author ?: facts.author, published = entry.published ?: facts.published,
                     // Reading its page does not make an article newer.
                     updated = if (entry.feed == null) it.updated else entry.updated)
-        }
+        }.also { givenFile(entry).delete() }
     }
 
     /** The text that the feed gave takes the place of the page. */
@@ -370,8 +392,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             val page = entry.page.copy(reason = reason)
             val old = text(entry)
             val place = old.lastIndexOf(PLACEHOLDER)
-            if (entry.given == null || place < 0) save(entry.copy(page = page))
-            else replace(entry, entry.title, old.replaceRange(place, place + PLACEHOLDER.length, entry.given)) { it.copy(page = page, updated = entry.updated) }
+            val given = given(entry)
+            if (given == null || place < 0) save(entry.copy(page = page))
+            else replace(entry, entry.title, old.replaceRange(place, place + PLACEHOLDER.length, given)) { it.copy(page = page, updated = entry.updated) }
         }
     }
 

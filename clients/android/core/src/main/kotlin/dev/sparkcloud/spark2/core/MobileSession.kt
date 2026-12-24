@@ -216,8 +216,8 @@ class Connection internal constructor(
 class Standalone internal constructor(val library: LocalLibrary, val reader: PageReader, val loader: WebLoader, val fitter: PictureFitter, internal val feeds: FeedSource.Load) {
     /** [isOffline] tells a missing network from a site that does not answer. */
     constructor(library: LocalLibrary, reader: PageReader, fitter: PictureFitter, isOffline: () -> Boolean) :
-        this(library, reader, WebLoader.network, fitter, { address, body ->
-            try { WebLoader.ask(address, body) } catch (problem: java.io.IOException) { throw if (problem !is WebLoader.Refused && isOffline()) PageReader.Offline() else problem }
+        this(library, reader, WebLoader.network, fitter, { address, body, mark ->
+            try { WebLoader.ask(address, body, mark = mark) } catch (problem: java.io.IOException) { throw if (problem !is WebLoader.Refused && isOffline()) PageReader.Offline() else problem }
         })
 }
 
@@ -289,7 +289,7 @@ class MobileSession(
         val parts = standalone ?: return null
         local?.let { return it }
         val info = LocalLibrary.INFO
-        val store = ReadingStore(parts.library.notes, ReadingStore.Identity("local", info.workspace, info.member), scope)
+        val store = ReadingStore(parts.library.notes, ReadingStore.Identity("local", info.workspace, info.member), scope, background)
         val new = Connection(ReadingClient(LocalLibrary.ROUTE, "local", parts.library.transport(store::states)), "local", info, ServiceMode.TEAM, Long.MAX_VALUE,
                              this, store, parts.library)
         new.clipper = Clipper(parts.library, parts.reader, parts.loader, parts.fitter, scope, background) { new.changed(it.id) }
@@ -432,7 +432,7 @@ class MobileSession(
         withdraw(old?.client ?: replaced?.let { ReadingClient(it.route, it.token, transport) })
         old?.end()
         _connection.value = Connection(client, token, info, service, status.expires, this,
-                                       ReadingStore(notes, ReadingStore.Identity(service.key, info.workspace, info.member), scope))
+                                       ReadingStore(notes, ReadingStore.Identity(service.key, info.workspace, info.member), scope, background))
         choose()
         waiting = null
         replaced = null

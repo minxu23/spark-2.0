@@ -51,6 +51,8 @@ internal class FeedReader private constructor(private val source: HttpUrl) : Xml
     private var level = 0
     private val fields = mutableMapOf<String, String>()
     private val buffer = StringBuilder()
+    /** Of all texts together. */
+    private var length = 0L
 
     private fun isField(depth: Int) = depth == 1 || depth == 2 && path[level] == "media:group"
 
@@ -115,9 +117,31 @@ internal class FeedReader private constructor(private val source: HttpUrl) : Xml
         val base = link.toHttpUrlOrNull() ?: source
         val long = FeedText.markdown(first("content:encoded", "content"), base)
         val short = FeedText.markdown(first("description", "summary", "media:description", "itunes:summary"), base)
-        val text = if (long.length >= short.length) long else short
+        var text = if (long.length >= short.length) long else short
+        // Written out as Markdown, a small file can become many times as large.
+        length += text.length
+        if (length > MOST) text = ""
         // Addresses of pictures are long and say nothing.
-        fun size(text: String) = text.replace(ADDRESSES, "").length
+        fun size(text: String): Int {
+            var size = 0
+            var place = 0
+            // Each end is looked for once, whatever a feed is made of.
+            var close = -1
+            var end = -1
+            fun next(mark: Char, from: Int) = text.indexOf(mark, from).let { if (it < 0) text.length else it }
+            while (place < text.length && size < 2000) {
+                if (text.startsWith("![", place)) {
+                    if (close < place + 2) close = next(']', place + 2)
+                    if (text.startsWith("](<", close)) {
+                        if (end < close + 3) end = next('>', close + 3)
+                        if (text.getOrNull(end + 1) == ')') { place = end + 2; continue }
+                    }
+                }
+                size += 1
+                place += 1
+            }
+            return size
+        }
         // A feed does not say whether it holds the whole article.
         val isWhole = audio.isNotEmpty() || video.isNotEmpty() || link.isEmpty() || !CUT.containsMatchIn(text.takeLast(80)) && (size(long) >= 800 || size(short) >= 2000)
         var name = line(first("title"))
@@ -129,14 +153,14 @@ internal class FeedReader private constructor(private val source: HttpUrl) : Xml
                           author(first("dc:creator", "author", "itunes:author")), key, audio, video, address(first("timed", "words")), seconds(first("itunes:duration")))
     }
 
-    private fun address(text: String): String =
-        if (text.isEmpty()) "" else source.resolve(text)?.toString()?.substringBefore('#')?.takeIf { ArticleBlock.webAddress(it) != null }.orEmpty()
+    private fun address(text: String): String = if (text.isEmpty()) "" else
+        FeedText.absolute(text, source)?.toString()?.substringBefore('#')?.takeIf { ArticleBlock.webAddress(it) != null }.orEmpty()
 
     companion object {
+        private const val MOST = 16_000_000
         private val LINK = listOf("href")
         private val PICTURE = listOf("src", "alt", "width", "height", "class")
         private val SOUND = Regex("\\.(?:mp3|m4a)(?:\\?|$)")
-        private val ADDRESSES = Regex("!\\[[^\\]]{0,1000}\\]\\(<[^>]{0,4000}>\\)")
         private val CUT = Regex("(?:\\[?(?:…|\\.\\.\\.)\\]?|(?:[Rr]ead [Mm]ore|READ MORE|[Cc]ontinue [Rr]eading)[\\s\\p{P}\\p{S}]*|阅读全文[\\s\\p{P}\\p{S}]*|阅读更多[\\s\\p{P}\\p{S}]*)(?:\\]\\(<[^>]*>\\))?$")
 
         /** Null when this is no feed. */

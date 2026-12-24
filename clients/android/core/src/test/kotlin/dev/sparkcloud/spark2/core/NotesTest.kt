@@ -24,7 +24,7 @@ class NotesTest {
     private fun TestScope.connection(): Connection {
         val here = StandardTestDispatcher(testScheduler)
         return MobileSession(MemoryStore(), FakeService(), backgroundScope, here, null,
-                             Standalone(LocalLibrary(root, here) { NOW }, { throw PageReader.Offline() }, { _, _ -> ByteArray(0) }, { PictureFitter.Answer.Missing }, { _, _ -> throw PageReader.Offline() })) { NOW }
+                             Standalone(LocalLibrary(root, here) { NOW }, { throw PageReader.Offline() }, { _, _ -> ByteArray(0) }, { PictureFitter.Answer.Missing }, { _, _, _ -> throw PageReader.Offline() })) { NOW }
             .also { it.showLibrary() }.current.value!!
     }
 
