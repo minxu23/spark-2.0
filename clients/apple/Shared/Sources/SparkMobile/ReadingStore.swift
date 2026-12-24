@@ -52,6 +52,10 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     var removed: [String: [String]]?
     /// The number of the service's personal state when it was last read.
     var version: Int?
+    /// The text that `seen`, `own` and `reported` belong to. The service counts anew for every text.
+    var rev: Int?
+    /// The place has not reached the service.
+    var unsent: Bool?
     /// The number of the reading state that this phone wrote last.
     var own: Int?
     /// The place this phone reported last.
@@ -68,6 +72,23 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     var remarkWaits: Bool { reflection != (remark?.agreed ?? "") }
     /// Whether the service has yet to hear of something that a person did here on purpose.
     public var waits: Bool { flagsWait || remarkWaits || removed?.isEmpty == false || highlights.contains(where: \.waits) }
+    /// Also what a person did not do on purpose, such as reading on.
+    var isPending: Bool { waits || unsent == true }
+
+    /// Numbers of another text say nothing about this one.
+    mutating func belongs(to rev: Int) {
+        guard rev != self.rev else { return }
+        (self.rev, seen, own, reported) = (rev, 0, nil, nil)
+    }
+
+    /// The service was set back to an older copy, so what it had taken over may be missing there.
+    mutating func startOver() {
+        for flag in [ReadingFlag.read, .starred, .later] { self[flag]?.agreed = nil }
+        remark = nil
+        for index in highlights.indices { highlights[index].agreed = nil }
+        filed = nil
+    }
+
     /// Notes that no other device can show yet.
     var hasOwnNotes: Bool { remarkWaits || highlights.contains { !$0.isShared } }
 
@@ -102,6 +123,8 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     @ObservationIgnored var changed: ((ShelfItem.Key) -> Void)?
 
     @ObservationIgnored private var records = [ShelfItem.Key: ReadingRecord]()
+    /// Counts erasures. An answer that was asked for before one must not bring anything back or take anything away.
+    @ObservationIgnored private(set) var erasures = 0
     @ObservationIgnored let identity: Identity
     @ObservationIgnored private let file: URL?
     @ObservationIgnored private var loaded = false
@@ -253,6 +276,7 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
             }
         }
         (records, loaded, dirty, problem) = ([:], true, false, nil)
+        erasures += 1
         stamp += 1
         // The choice about syncing was not a note.
         if syncs != nil { dirty = true; saveSoon() }

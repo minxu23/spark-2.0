@@ -25,7 +25,7 @@ struct EditorView: View {
             .background(Color.tone(.paper))
             .navigationTitle("编辑").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { if editor.isChanged { discarding = true } else { dismiss() } } }
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { if editor.isChanged { discarding = true } else { dismiss() } }.disabled(editor.saving) }
                 ToolbarItem(placement: .confirmationAction) {
                     if editor.saving { ProgressView() } else {
                         Button("保存", action: save).disabled(!editor.isChanged && !editor.uncertain || editor.conflict != nil || editor.isOrphan)
@@ -33,7 +33,7 @@ struct EditorView: View {
                 }
             }
             .confirmationDialog("保存后会停止共享", isPresented: $warning, titleVisibility: .visible) {
-                Button("另存为我的副本") { Task { await editor.saveCopy() } }
+                if !editor.isReport { Button("另存为我的副本") { Task { await editor.saveCopy() } } }
                 Button("保存并停止共享", role: .destructive) { Task { await editor.save() } }
             } message: {
                 Text("这篇正在共享给其他人。保存后他们就看不到了，手机上不能重新共享，要回到 Mac 或网页版再共享一次。")
@@ -73,16 +73,18 @@ struct EditorView: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let problem = editor.problem ?? editor.draftProblem { Note(text: problem) }
+            if let problem = editor.draftProblem { Note(text: problem) }
+            if let problem = editor.problem { Note(text: problem) }
             if editor.isOrphan {
-                Note(text: "这篇已在废纸篓里，或者已经删除。没保存的修改还在，可以另存为一篇新的。", action: ("另存为副本", { Task { await editor.saveCopy() } }))
+                Note(text: "这篇已在废纸篓里，或者已经删除。没保存的修改还在" + (editor.isReport ? "，恢复后可以接着改。" : "，可以另存为一篇新的。"),
+                     action: editor.isReport ? nil : ("另存为副本", { Task { await editor.saveCopy() } }))
             }
             if editor.conflict != nil {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("另一台设备改过这篇，两份都还在。").fontWeight(.semibold)
                     Button("看服务上的版本") { comparing = true }
                     Button("用我的版本接着改") { editor.keepMine() }
-                    Button("把我的另存为副本") { Task { await editor.saveCopy() } }
+                    if !editor.isReport { Button("把我的另存为副本") { Task { await editor.saveCopy() } } }
                     Button("放弃我的，用服务上的", role: .destructive) { editor.takeTheirs() }.foregroundStyle(Color.tone(.warm))
                 }
                 .buttonStyle(RoomyButton()).font(.callout)

@@ -68,7 +68,7 @@ struct SyncQuestion: View {
         if connection.sync.asks {
             VStack(alignment: .leading, spacing: 4) {
                 Text("现在可以在你的设备之间同步").fontWeight(.semibold)
-                Text("这台设备上有 \(connection.store.noted) 篇的划线和笔记。同步后会存到 \(connection.service.title)，用同一个账号的手机、平板和电脑都能接着读。其他成员看不到。")
+                Text("这台设备上有 \(connection.store.noted) 篇的划线和笔记。同步后会存到 \(connection.service.title)，用同一个账号的手机和平板都能接着读。电脑上能看到读后感和星标，暂时还不显示划线。其他成员看不到。")
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 24) {
                     Button("开始同步") { connection.sync.turn(true) }.fontWeight(.medium)

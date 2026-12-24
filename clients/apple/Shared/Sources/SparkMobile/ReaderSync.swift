@@ -23,13 +23,22 @@ extension ReaderPage {
         for _ in 0..<2 {
             guard let connection, connection.sync.isOn, let base = saved ?? document, let index = places[section], current.indices.contains(index) else { return }
             let place = SentPlace(section: section, paragraph: current[index].paragraph)
-            guard place != SentPlace(section: base.section, paragraph: base.paragraph) else { return }
-            connection.store.change(item.key, shows: false) { $0.reported = place }
+            guard place != SentPlace(section: base.section, paragraph: base.paragraph) else {
+                connection.store.change(item.key, shows: false) { $0.unsent = nil }
+                return
+            }
+            connection.store.change(item.key, shows: false) {
+                $0.belongs(to: base.rev)
+                $0.reported = place
+            }
             do {
                 let new = try await connection.writer.reading(base, section: place.section, paragraph: place.paragraph, marks: base.marks)
                 guard !connection.ended, document?.rev == base.rev else { return }
                 saved = new
-                connection.store.change(item.key, shows: false) { ($0.seen, $0.own) = (new.version, new.version) }
+                connection.store.change(item.key, shows: false) {
+                    $0.belongs(to: new.rev)
+                    ($0.seen, $0.own, $0.unsent) = (new.version, new.version, nil)
+                }
                 return
             } catch ReadingProblem.refused(409, _), ReadingProblem.lost {
                 // Another device moved, or this one did and nobody told it. Reading again decides which place counts.
@@ -93,21 +102,21 @@ extension ReaderPage {
     /// Takes over what the service has. False when the text changed meanwhile.
     func join(_ state: PersonalState) async -> Bool {
         guard let connection, let document, let store else { return false }
-        let takesMarks = connection.info.continuity?.supportsExactMarks == true
+        let erasures = store.erasures, takesMarks = connection.info.continuity?.supportsExactMarks == true
         let marks = takesMarks ? state.fields.marksByID ?? [:] : [:], (texts, blocks) = (paragraphs, blocks)
         let found = await marks.isEmpty ? [:] : Task.detached { Self.shown(marks, texts, blocks) }.value
         guard !connection.ended, self.document?.rev == document.rev else { return false }
         let own = keepsWords(document, connection), listed = connection.listed(item)
+        guard store.erasures == erasures else { return false }
         var places = [UUID: Spot](), elsewhere = Set<UUID>()
         store.change(item.key, tells: false) { record in
+            if state.version < record.version ?? 0 { record.startOver() }
             for (flag, value, known) in [(ReadingFlag.read, state.fields.read, listed.read), (.starred, state.fields.starred, listed.starred),
                                          (.later, state.fields.later, listed.later)] {
                 record.join(flag, value ?? false, listed: known ?? false)
             }
             record.join(remark: state.fields.remark ?? "")
             if takesMarks {
-                // A service that was set back to an older copy did not delete anything on purpose.
-                if state.version < record.version ?? 0 { for index in record.highlights.indices { record.highlights[index].agreed = nil } }
                 record.join(marks, found, keepsWords: own)
                 for highlight in record.highlights {
                     guard let mark = marks[highlight.key] else { continue }
@@ -276,7 +285,7 @@ extension ReaderPage {
             func agree(_ id: UUID, _ name: String, _ note: String) {
                 if let index = record.highlights.firstIndex(where: { $0.id == id }) {
                     (record.highlights[index].agreed, record.highlights[index].sent) = (note, nil)
-                } else {
+                } else if record.removed?[name] != nil {
                     // Taken away while it was on its way.
                     record.removed = (record.removed ?? [:]).merging([name: [note]]) { $1 }
                 }

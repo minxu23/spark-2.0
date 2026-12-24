@@ -162,10 +162,25 @@ import SparkCore
         await refreshResumed()
     }
 
+    /// Texts that this person may no longer read leave the phone as soon as the service can be asked. Changed ones are read again.
+    func checkOffline() async {
+        let kept = offline.entries
+        guard !ended, !kept.isEmpty else { return }
+        let now: [String: Int]
+        do { now = try await client.versions(kept.map(\.id)) } catch { await session?.check(error, from: self); return }
+        guard !ended else { return }
+        for entry in kept where now[entry.id] == nil { offline.remove(entry.key) }
+        for entry in kept.filter({ now[$0.id] != nil && now[$0.id] != $0.rev }).prefix(20) {
+            guard let new = try? await client.reader(kind: .doc, id: entry.id), !ended else { return }
+            offline.keep(new)
+        }
+    }
+
     /// Whether this phone itself caused what the service lists.
     private func isOwn(_ activity: ContinuityActivity) -> Bool {
         guard let kind = ResourceKind(rawValue: activity.target.kind), let id = activity.target.id else { return false }
-        return store.record(.init(kind: kind, id: id)).own == activity.stateVersion
+        let record = store.record(.init(kind: kind, id: id))
+        return record.own == activity.stateVersion && (activity.sourceRev == nil || activity.sourceRev == record.rev)
     }
 
     /// Where another device stopped last.
@@ -600,6 +615,8 @@ public extension ShelfItem {
             store.clear()
             remembers = false
         }
+        // The next start could not open them.
+        if !remembers { new.offline.erase() }
         // This phone reads one space at a time, so it gives the earlier one back.
         let earlier = old?.client ?? replaced.map { ReadingClient(route: $0.route, token: $0.token, send: send) }
         if let earlier, old?.token != token { Task { try? await earlier.leave() } }
@@ -670,7 +687,12 @@ public extension ShelfItem {
     // MARK: Restarting, leaving and losing access
 
     public func restore() {
-        guard connection == nil, work == nil, let saved = store.load() else { return }
+        guard connection == nil, work == nil else { return }
+        guard let saved = store.load() else {
+            // Without a credential nobody can open these, and nobody would tell this phone to delete them.
+            if store.isEmpty { OfflineShelf.erase(in: notes) }
+            return
+        }
         restoring = true
         restoreProblem = nil
         remembers = true
@@ -735,6 +757,7 @@ public extension ShelfItem {
             notice = remembers ? nil : "无法把凭据存入钥匙串，退出 App 后需要重新配对。"
         } else {
             remembers = !store.clear()
+            if !remembers { connection.offline.erase() }
         }
     }
 

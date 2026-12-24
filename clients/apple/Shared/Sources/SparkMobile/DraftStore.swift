@@ -21,6 +21,8 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
     /// Sent without an answer.
     var sent: Attempt?
     var updated: Date
+    /// A report may hold words of others, so it is never copied, and its draft stays closed while the report is.
+    var isReport: Bool?
 
     public var title: String { text.title }
 }
@@ -86,7 +88,7 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
     static func erase(in folder: URL?, except current: ReadingStore.Identity? = nil) {
         for file in files(in: folder?.appending(path: "Drafts")) {
             // One that cannot be read may belong to the current person, whose phone is locked.
-            guard let contents = contents(of: file), contents.identity != current else { continue }
+            if let current { guard let contents = contents(of: file), contents.identity != current else { continue } }
             try? FileManager.default.removeItem(at: file)
         }
     }

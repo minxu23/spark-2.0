@@ -16,6 +16,8 @@ import SparkCore
     public private(set) var conflict: DocumentContent?
     /// The article is in the trash or gone, so its unsaved changes can only become an article of their own.
     public private(set) var isOrphan = false
+    /// A copy of a report would open for people who may not see what it quotes.
+    public private(set) var isReport = false
     /// The request went out, but no answer came.
     public private(set) var uncertain = false
     /// Saved. Holds the article to show, which is a new one after `saveCopy`.
@@ -48,6 +50,11 @@ import SparkCore
         defer { loading = false }
         do {
             let now = try await connection.client.content(id)
+            if connection.info.reports?.isSupported == true, !now.archived {
+                do { _ = try await connection.client.report(id); isReport = true } catch ReadingProblem.refused(404, _) { isReport = false }
+            } else {
+                isReport = connection.listed(ShelfItem(kind: .doc, id: id, title: "", rev: 0, updated: 0)).category == "报告"
+            }
             guard !connection.ended else { return }
             guard now.owner == connection.info.member, !now.archived, connection.canWrite else {
                 if now.owner == connection.info.member, rescue(now, connection) { return }
@@ -68,6 +75,11 @@ import SparkCore
     /// Shows the unsaved changes of an article that cannot be changed any more.
     private func rescue(_ now: DocumentContent?, _ connection: Connection) -> Bool {
         guard let draft = connection.drafts.draft(id) else { return false }
+        isReport = isReport || draft.isReport != false
+        if now == nil, isReport {
+            problem = "这份报告现在打不开，没保存的修改先锁着。能打开时再接着改。"
+            return true
+        }
         fill(draft.text)
         (content, base, sent, isOrphan, ready) = (now, draft.base, nil, true, true)
         return true
@@ -95,7 +107,8 @@ import SparkCore
 
     private func touched() {
         guard !filling, ready else { return }
-        keeping?.cancel()
+        // Not put off by further typing, so at most a second is ever missing.
+        guard keeping == nil else { return }
         keeping = Task { [weak self] in
             guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
             self?.keep()
@@ -105,9 +118,10 @@ import SparkCore
     /// Keeps what is not saved yet, also when the app is put away.
     public func keep() {
         keeping?.cancel()
+        keeping = nil
         guard ready, saved == nil, let connection, !connection.ended else { return }
         if isChanged || sent != nil {
-            let draft = Draft(id: id, base: base, text: text, sent: sent, updated: Date())
+            let draft = Draft(id: id, base: base, text: text, sent: sent, updated: Date(), isReport: isReport)
             if let old = connection.drafts.draft(id), (old.text, old.base, old.sent) == (draft.text, base, sent), connection.drafts.problem == nil { return }
             connection.drafts.keep(draft)
         } else {
@@ -117,6 +131,7 @@ import SparkCore
 
     public func discard() {
         keeping?.cancel()
+        keeping = nil
         connection?.drafts.remove(id)
         ready = false
     }
@@ -161,7 +176,7 @@ import SparkCore
 
     /// Leaves the article and its sharing alone, and stores these words as a private article of their own.
     public func saveCopy() async {
-        guard let connection, connection.canWrite, ready, !saving else { return }
+        guard let connection, connection.canWrite, ready, !saving, !isReport else { return }
         problem = fault
         guard problem == nil else { return }
         saving = true
@@ -208,6 +223,7 @@ import SparkCore
 
     private func finish(_ key: ShelfItem.Key, title: String, rev: Int, _ connection: Connection) async {
         keeping?.cancel()
+        keeping = nil
         guard !connection.ended else { return }
         saved = key
         connection.drafts.remove(id)
@@ -228,7 +244,7 @@ import SparkCore
                 compare(with: now)
                 // The words are there already.
                 if text == original { return await finish(.init(kind: .doc, id: id), title: title, rev: now.rev, connection) }
-                problem = now.archived ? "这篇已被移到废纸篓。请先恢复，或另存为副本。" : conflict == nil ? Self.sharingChanged : nil
+                problem = now.archived ? (isReport ? "这份报告已被移到废纸篓。请先恢复。" : "这篇已被移到废纸篓。请先恢复，或另存为副本。") : conflict == nil ? Self.sharingChanged : nil
             } catch {
                 problem = "没有保存，另一台设备刚改过这篇。" + MobileSession.message(error)
             }
@@ -244,6 +260,8 @@ import SparkCore
         default: problem = "不能确定有没有保存。" + MobileSession.message(error) + "修改已留在这台设备上。"
         }
         keep()
+        // The other message says that it was not kept.
+        if draftProblem != nil { problem = problem?.replacing("修改已留在这台设备上。", with: "") }
         await connection.session?.check(error, from: connection)
     }
 }

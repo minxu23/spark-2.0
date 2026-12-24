@@ -132,7 +132,7 @@ public actor ReadingClient {
         case personal = "personal_get"
         case earlier = "reading_earlier"
         case report = "report_get"
-        case pull
+        case pull, versions
         case resolve = "handoff_resolve"
         case status = "pair_status"
         case leave = "pair_leave"
@@ -360,6 +360,16 @@ public actor ReadingClient {
 
     /// What another device of this person handed over. The service checks the access again.
     public func resolve(_ handoff: SparkHandoffPayload) async throws -> HandoffResolution { try await call(.resolve, ["ref": handoff.ref]) }
+
+    /// The revisions of those articles that this person may still read. Archived ones are missing too.
+    public func versions(_ ids: [String]) async throws -> [String: Int] {
+        var all = [String: Int]()
+        for start in stride(from: 0, to: ids.count, by: 500) {
+            let part: [String: Int] = try await call(.versions, ["ids": Array(ids[start..<min(start + 500, ids.count)])])
+            all.merge(part) { $1 }
+        }
+        return all
+    }
 
     private struct Pulled: Decodable, Sendable {
         let items: [DocumentContent]

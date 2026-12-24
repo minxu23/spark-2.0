@@ -208,6 +208,7 @@ struct NoteEditor: View {
         }
         .presentationDetents([.medium, .large])
         .onAppear {
+            page.beginNote(id)
             text = highlight?.note ?? ""
             writing = text.isEmpty
         }
