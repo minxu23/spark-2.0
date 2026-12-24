@@ -53,6 +53,16 @@ class Account(unittest.TestCase):
                 ("../ok", me, "done", "transcript"), ("bad", me, "failed", "hidden"),
                 ("other", "owner", "done", "hidden"), ("next", me, "queued", None)])
 
+    def test_recipient_waiting_for_deletion_stays_on_the_list(self):
+        doc = self.space.call("put", self.owner, dict(id="a", title="A", body="text", base=0, request="a"))
+        self.space.call("share", self.owner, dict(id="a", rev=doc["rev"], scope="member", members=[self.me["id"]], seconds=600))
+        self.call("account_delete_request", **self.request)
+        self.assertEqual(self.space.call("sharing", self.owner, dict(id="a"))["members"],
+                         [dict(id=self.me["id"], expires=1600, suspended=True)])
+        self.call("account_delete_cancel")
+        self.assertEqual(self.space.call("sharing", self.owner, dict(id="a"))["members"], [dict(id=self.me["id"], expires=1600)])
+        self.assertEqual(self.call("read", id="a")["body"], "text")
+
     def test_export(self):
         self.seed()
         result = self.call("account_export")
