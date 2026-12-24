@@ -177,6 +177,8 @@ final class Workspace {
     var canResume: Bool { continuation != nil }
     var journal: ReadingJournal?
     var jobs: LibraryJobs?
+    /// The vault of 1.0 beside the open library, shared by its page and the privacy settings.
+    private(set) var vault: VaultSession?
     var toolTab = "收录"
     var showTools = false
     func tools(_ tab:String) { toolTab = tab; showTools = true }
@@ -216,6 +218,7 @@ final class Workspace {
             journal = ReadingJournal(local.location, defaults: defaults)
             catalog.configure(local,defaults:defaults)
             jobs = LibraryJobs(local.location,defaults:defaults)
+            vault = VaultSession(near: local.location.folder)
             restoreReading()
             research.attach(local)
             research.subscriptions = { [weak self] in self?.jobs }
@@ -276,6 +279,7 @@ final class Workspace {
         guard local?.location == refreshed.location else { return }
         let refreshed=refreshed.bound(journal?.preferences,editedPath:editedPath)
         local = refreshed
+        vault?.look(near: refreshed.location.folder)
         research.attach(refreshed)
         journal?.syncAliases()
         let current=Dictionary(uniqueKeysWithValues:refreshed.articles.map{($0.id,$0)})
