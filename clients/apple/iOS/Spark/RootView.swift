@@ -63,7 +63,7 @@ struct WelcomeView: View {
                 }
                 .accessibilityElement(children: .combine)
                 Text("在手机上接着读").font(.pageTitle).accessibilityAddTraits(.isHeader)
-                Text("连接你的 Spark Team 或 Spark Cloud，搜索并阅读里面的文章和节目。除了你确认提交的内容和任务操作，不会改动那里的资料。")
+                Text("连接你的 Spark Team 或 Spark Cloud，搜索并阅读里面的文章和节目。划线、笔记和进度可以在你的设备之间同步。")
                     .foregroundStyle(Color.tone(.muted))
                 if let notice = session.notice { Note(text: notice) }
                 if session.restoring {

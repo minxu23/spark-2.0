@@ -81,6 +81,7 @@ public struct Capabilities: Codable, Sendable, Equatable {
     public let continuity: ContinuityCapabilities?
     public let library: LibraryCapabilities?
     public let readingEarlier: Bool?
+    public let reports: ReportCapabilities?
 
     public var parsedService: ServiceMode? { ServiceMode(rawValue: service) }
     public var parsedRole: ServiceRole? { ServiceRole(rawValue: role) }
@@ -304,6 +305,53 @@ public struct EarlierNotes: Codable, Sendable, Equatable {
     public let rev, version: Int
     public let more: Bool
     public let items: [Item]
+}
+
+public struct ReportCapabilities: Codable, Sendable, Equatable {
+    public let version: Int
+    public let save: Bool
+
+    private enum CodingKeys: String, CodingKey { case version, save }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try? decoder.container(keyedBy: CodingKeys.self)
+        version = (try? fields?.decode(Int.self, forKey: .version)) ?? 0
+        save = version == 1 && (try? fields?.decode(Bool.self, forKey: .save)) == true
+    }
+
+    public var isSupported: Bool { version == 1 }
+}
+
+/// The sources of a report as this reader may see them now.
+public struct ReportOrigin: Codable, Sendable, Equatable {
+    public struct Source: Codable, Sendable, Equatable {
+        public enum State: String, Codable, Sendable { case current, moved, changed, unavailable }
+
+        public let state: State
+        public let kind: ResourceKind?
+        public let id, title: String?
+        public let rev: Int?
+        public let section: ReadingSection?
+        public let paragraph: Int?
+        public let quote: String?
+
+        /// Leads back to the passage. Nil when it was edited or is out of reach.
+        public var passage: ReviewSource? {
+            guard state == .current || state == .moved, let kind, let id, let rev, let section, let paragraph, let quote else { return nil }
+            return ReviewSource(kind: kind, id: id, rev: rev, section: section, paragraph: paragraph, quote: quote)
+        }
+    }
+
+    public let id: String
+    public let rev: Int
+    public let sources: [Source]
+    let next: Int?
+    /// The edition before this one. Only its owner learns of it.
+    public let previous: String?
+
+    func followed(by more: ReportOrigin) -> ReportOrigin {
+        ReportOrigin(id: id, rev: rev, sources: sources + more.sources, next: more.next, previous: previous)
+    }
 }
 
 public struct PersonalFields: Codable, Sendable, Equatable {

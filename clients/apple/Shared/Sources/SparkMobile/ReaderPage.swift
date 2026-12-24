@@ -40,6 +40,13 @@ import SparkCore
     @ObservationIgnored var saved: ReaderDocument?
     @ObservationIgnored var reporting: Task<Void, Never>?
     @ObservationIgnored var isReporting = false
+    /// Notes on former texts of this article that wait for a decision.
+    public internal(set) var earlier: EarlierNotes?
+    /// What this report quotes. Nil for everything else.
+    public internal(set) var origin: ReportOrigin?
+    /// Why a paragraph note was not saved.
+    public internal(set) var markProblem: String?
+    public internal(set) var savingMark = false
     /// Whether a screen shows this page.
     @ObservationIgnored public var isOpen = false
 
@@ -198,7 +205,10 @@ import SparkCore
     /// Also asks again for a page that was read before, because its owner may have changed or withdrawn it.
     public func open() async {
         await read()
-        if document != nil, problem == nil { await connection?.sync.settle(item.key, on: self) }
+        guard document != nil, problem == nil else { return }
+        await loadEarlier()
+        await loadOrigin()
+        await connection?.sync.settle(item.key, on: self)
     }
 
     func read() async {
@@ -229,7 +239,7 @@ import SparkCore
             let known = self.spots.filter { id, _ in record.highlights.contains { $0.id == id && $0.isShared } }
             (document, saved, blocks, self.outlines, paragraphs) = (new, nil, parsed, outlines, split)
             self.spots = changed || first ? spots : spots.merging(known) { $1 }
-            if changed { (moved, stuck, confirming) = ([], [], []) }
+            if changed { (moved, stuck, confirming, earlier) = ([], [], [], nil) }
             original = Self.original(of: new)
             // One that was made while the text was being read again.
             if record.highlights != highlights { self.spots.merge(Self.locate(record.highlights, in: parsed)) { old, _ in old } }
@@ -275,7 +285,7 @@ import SparkCore
             // Nothing of it may stay readable.
             (document, blocks, outlines, files, pictures, places) = (nil, [:], [:], [:], .none, [:])
             (paragraphs, spots, original, saved) = ([:], [:], nil, nil)
-            (moved, stuck, confirming) = ([], [], [])
+            (moved, stuck, confirming, earlier, origin) = ([], [], [], nil, nil)
             // Thirty days are over, but the access to the article is not.
             if error as? ReadingProblem != .expired { connection.store.dropQuotes(item.key) }
             connection.forget(item.key)

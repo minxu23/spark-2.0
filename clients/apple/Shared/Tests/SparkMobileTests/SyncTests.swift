@@ -13,6 +13,7 @@ private actor PersonalService {
     /// Replies of these operations get lost once.
     var losing = Set<String>(), away = false, refuseQuotes = Set<String>()
     var expired = false
+    var earlier = [[String: Any]](), report: [[String: Any]]?
     /// Another device writes these just before the next save arrives.
     var rival: String?
 
@@ -38,8 +39,15 @@ private actor PersonalService {
                                    "paragraph": paragraph, "marks": notes, "version": readingVersion, "owner": "owner", "shared": false])
         case "reading_save":
             guard input["version"] as? Int == readingVersion, input["rev"] as? Int == rev else { return try reply(409, ["error": "revision_conflict"]) }
+            let settled = input["settled"] as? [String] ?? []
+            earlier.removeAll { settled.contains($0["id"] as! String) }
             (readingVersion, paragraph, notes) = (readingVersion + 1, input["paragraph"] as! Int, input["marks"] as! [[String: Any]])
             return try reply(200, ["version": readingVersion])
+        case "reading_earlier": return try reply(200, ["rev": rev, "version": readingVersion, "more": false, "items": earlier])
+        case "report_get":
+            guard let report else { return try reply(404, ["error": "not_found"]) }
+            let after = input["after"] as? Int ?? 0, last = after + 1 == report.count
+            return try reply(200, ["id": "a", "title": "标题", "rev": rev, "sources": [report[after]], "next": last ? NSNull() as Any : after + 1])
         case "personal_get":
             var all = fields
             if !marks.isEmpty { all["marksByID"] = marks }
@@ -87,10 +95,11 @@ private actor PersonalService {
     deinit { try? FileManager.default.removeItem(at: folder) }
 
     /// Each phone keeps its own files.
-    private func phone(_ service: PersonalService, _ name: String = "one", store: any DeviceStore = MemoryStore(), remember: Bool = false) async throws -> Connection {
+    private func phone(_ service: PersonalService, _ name: String = "one", store: any DeviceStore = MemoryStore(), remember: Bool = false,
+                       more: [String: any Sendable] = [:]) async throws -> Connection {
         await service.base.set {
             $0.state = "allowed"
-            $0.abilities = ["continuity": ["version": 1, "recent": false, "personal": true, "exactMarks": true, "review": false, "handoff": true]]
+            $0.abilities = ["continuity": ["version": 1, "recent": false, "personal": true, "exactMarks": true, "review": false, "handoff": true]].merging(more as [String: Any]) { $1 }
         }
         let session = MobileSession(store: store, notes: folder.appending(path: name), send: service.send, pause: { _ in try await Task.sleep(for: .milliseconds(5)) })
         held.append(session)
@@ -281,5 +290,68 @@ private actor PersonalService {
         #expect(page.document == nil && session.notice?.contains("到期") == true && store.load() != nil)
         let files = try FileManager.default.contentsOfDirectory(at: folder.appending(path: "one"), includingPropertiesForKeys: nil)
         #expect(try files.contains { try String(contentsOf: $0, encoding: .utf8).contains(id.uuidString) && String(contentsOf: $0, encoding: .utf8).contains("第二段") })
+    }
+
+    private func earlierNote(_ id: String, places: [Int]) -> [String: Any] {
+        ["id": id, "section": "body", "paragraph": 7, "note": "旧批注", "quote": "第二段", "places": places]
+    }
+
+    @Test func aNoteOfAFormerTextGoesBackOnce() async throws {
+        let service = PersonalService(), former = earlierNote("one", places: [1]), other = earlierNote("two", places: [])
+        nonisolated(unsafe) let items = [former, other]
+        await service.set {
+            $0.earlier = items
+            $0.notes = [["section": "body", "paragraph": 1, "note": "网页批注"]]
+        }
+        let connection = try await phone(service, more: ["readingEarlier": true]), page = connection.page(.sample("a"))
+        await page.open()
+        let note = try #require(page.earlier?.items.first)
+        // The service acts, but its reply is lost.
+        await service.set { $0.losing = ["reading_save"] }
+        #expect(await page.putBack(note, at: 1, in: .body))
+        #expect(page.document?.marks.map(\.note) == ["网页批注\n\n旧批注"] && page.earlier?.items.map(\.id) == ["two"])
+        #expect(await service.notes.count == 1)
+        #expect(await page.discard(try #require(page.earlier?.items.first)))
+        #expect(page.earlier?.items.isEmpty == true)
+        #expect(await service.earlier.isEmpty)
+    }
+
+    @Test func aParagraphNoteChangesOnlyAsItWasSeen() async throws {
+        let service = PersonalService()
+        await service.set { $0.notes = [["section": "body", "paragraph": 1, "note": "网页批注"], ["section": "body", "paragraph": 2, "note": "另一条"]] }
+        let page = try await phone(service).page(.sample("a"))
+        await page.open()
+        let mark = try #require(page.document?.marks.first)
+        #expect(await page.change(mark, to: "手机改过"))
+        #expect(await service.notes.compactMap { $0["note"] as? String } == ["手机改过", "另一条"])
+        // The web changed it since, so these words must not replace that.
+        await service.set {
+            $0.notes[0]["note"] = "网页又改了"
+            $0.readingVersion += 1
+        }
+        let seen = try #require(page.document?.marks.first)
+        #expect(await !page.change(seen, to: "覆盖"))
+        #expect(page.markProblem != nil)
+        #expect(await service.notes[0]["note"] as? String == "网页又改了")
+        #expect(await page.change(try #require(page.document?.marks.last), to: ""))
+        #expect(await service.notes.count == 1)
+    }
+
+    @Test func aReportNamesItsSources() async throws {
+        let service = PersonalService()
+        await service.set {
+            $0.report = [["state": "current", "kind": "doc", "id": "b", "title": "来源", "rev": 3, "section": "body", "paragraph": 1, "quote": "原句"],
+                         ["state": "unavailable"], ["state": "changed", "kind": "doc", "id": "c", "title": "改过", "rev": 4, "section": "body"]]
+        }
+        let page = try await phone(service, more: ["reports": ["version": 1, "save": true] as [String: any Sendable]]).page(.sample("a"))
+        await page.open()
+        let sources = try #require(page.origin?.sources)
+        #expect(sources.map(\.state) == [.current, .unavailable, .changed])
+        #expect(sources[0].passage?.paragraph == 1 && sources[1].passage == nil && sources[2].passage == nil)
+        #expect(page.page(of: sources[0])?.item.id == "b" && page.page(of: sources[1]) == nil)
+        // An article without sources is not a lost one.
+        await service.set { $0.report = nil }
+        await page.open()
+        #expect(page.origin == nil && page.document != nil)
     }
 }

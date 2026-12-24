@@ -9,6 +9,13 @@ struct NotesPanel: View {
     let follow: () -> Void
     @Environment(Marking.self) private var marking
     @State private var reflection = ""
+    @State private var editing: Editing?
+    @State private var discarding: EarlierNotes.Item?
+
+    private struct Editing: Identifiable {
+        let mark: ReadingMark
+        var id: String { mark.section.rawValue + "\(mark.paragraph)" }
+    }
 
     var body: some View {
         let own = sorted, others = page.document?.marks ?? []
@@ -54,10 +61,26 @@ struct NotesPanel: View {
             if !others.isEmpty {
                 Section {
                     ForEach(Array(others.enumerated()), id: \.offset) { _, mark in
-                        row(quote: page.quote(of: mark), note: mark.note, remark: nil) { page.go(to: mark); follow() }
+                        if page.canEditMarks {
+                            row(quote: page.quote(of: mark), note: mark.note, remark: nil) { page.go(to: mark); follow() }
+                                .swipeActions { Button("编辑") { editing = .init(mark: mark) }.tint(Color.tone(.control)) }
+                                .contextMenu { Button("编辑或删除") { editing = .init(mark: mark) } }
+                                .accessibilityAction(named: "编辑") { editing = .init(mark: mark) }
+                        } else {
+                            row(quote: page.quote(of: mark), note: mark.note, remark: nil) { page.go(to: mark); follow() }
+                        }
                     }
                 } header: {
-                    SectionTitle("其他设备上的批注", detail: "只读")
+                    SectionTitle("段落批注", detail: page.canEditMarks ? "来自 Mac 和网页版" : "只读")
+                }
+            }
+            if let earlier = page.earlier, !earlier.items.isEmpty {
+                Section {
+                    if let problem = page.markProblem { Note(text: problem).plainRow() }
+                    ForEach(earlier.items) { note in former(note) }
+                    if earlier.more { Note(text: "还有更多，处理完这些再显示。").plainRow() }
+                } header: {
+                    SectionTitle("改稿前的批注", detail: "请核对")
                 }
             }
         }
@@ -65,6 +88,42 @@ struct NotesPanel: View {
         .scrollContentBackground(.hidden)
         .background(Color.tone(.paper))
         .onAppear { reflection = page.record.reflection }
+        .sheet(item: $editing) { MarkEditor(page: page, mark: $0.mark) }
+        .confirmationDialog("丢弃这条批注？", isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }),
+                            titleVisibility: .visible, presenting: discarding) { note in
+            Button("丢弃", role: .destructive) { Task { _ = await page.discard(note) } }
+        } message: { note in
+            Text(verbatim: note.note.isEmpty ? "所有设备上都不再显示，不能恢复。" : "「\(note.note.prefix(60))」会从所有设备上消失，不能恢复。")
+        }
+    }
+
+    /// A note whose paragraph was edited. Nothing moves by itself: the person puts it back or lets it go.
+    private func former(_ note: EarlierNotes.Item) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let quote = note.quote {
+                Text(simplified: ArticleText.plain(quote)).lineLimit(4).foregroundStyle(Color.tone(.muted))
+                    .padding(.leading, 10)
+                    .overlay(alignment: .leading) { Color.tone(.rule).frame(width: 3) }
+            }
+            if !note.note.isEmpty { Text(simplified: note.note).foregroundStyle(Color.tone(.ink)).textSelection(.enabled) }
+            HStack(spacing: 24) {
+                if note.places.count == 1, let place = note.places.first {
+                    Button("放回原段") { Task { _ = await page.putBack(note, at: place, in: note.section) } }.fontWeight(.medium)
+                } else if note.places.count > 1 {
+                    Menu("放回…") {
+                        ForEach(note.places, id: \.self) { place in
+                            Button("第 \(place + 1) 段") { Task { _ = await page.putBack(note, at: place, in: note.section) } }
+                        }
+                    }
+                } else if let here = page.paragraph {
+                    Button("放到正在读的这一段") { Task { _ = await page.putBack(note, at: here, in: page.section) } }
+                }
+                Button("丢弃", role: .destructive) { discarding = note }.foregroundStyle(Color.tone(.warm))
+            }
+            .buttonStyle(RoomyButton()).font(.callout).disabled(page.savingMark)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .plainRow()
     }
 
     /// In the order of the text. What was not found again comes last.
@@ -154,4 +213,52 @@ struct NoteEditor: View {
     }
 
     private var highlight: Highlight? { page.record.highlights.first { $0.id == id } }
+}
+
+/// A note for a whole paragraph. It lives on the service, so it is saved with a tap, and the words stay here until that worked.
+private struct MarkEditor: View {
+    let page: ReaderPage
+    let mark: ReadingMark
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var deleting = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                if let quote = page.quote(of: mark) {
+                    Text(simplified: quote).lineLimit(4).foregroundStyle(Color.tone(.muted))
+                }
+                TextEditor(text: $text)
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14))
+                    .accessibilityLabel("批注")
+                if let problem = page.markProblem { Text(simplified: problem).font(.callout).foregroundStyle(Color.tone(.warm)) }
+                Button("删除批注", role: .destructive) { deleting = true }.buttonStyle(RoomyButton()).foregroundStyle(Color.tone(.warm))
+            }
+            .foregroundStyle(Color.tone(.ink))
+            .padding(21)
+            .background(Color.tone(.paper))
+            .disabled(page.savingMark)
+            .navigationTitle("段落批注").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if page.savingMark { ProgressView() } else { Button("保存") { save(words) }.disabled(words.isEmpty || words == mark.note) }
+                }
+            }
+            .confirmationDialog("删除这条批注？", isPresented: $deleting, titleVisibility: .visible) {
+                Button("删除", role: .destructive) { save("") }
+            } message: { Text("所有设备上都不再显示，不能恢复。") }
+        }
+        .presentationDetents([.medium, .large])
+        .interactiveDismissDisabled(words != mark.note)
+        .onAppear { text = mark.note; page.forgetMarkProblem() }
+        .onChange(of: text) { if text.unicodeScalars.count > 2000 { text = String(String.UnicodeScalarView(text.unicodeScalars.prefix(2000))) } }
+    }
+
+    private var words: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func save(_ note: String) { Task { if await page.change(mark, to: note) { dismiss() } } }
 }

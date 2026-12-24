@@ -19,6 +19,9 @@ struct ReaderView: View {
     @State private var home: Place.Tab?
     @State private var styling = false
     @State private var listing = false
+    @State private var citing = false
+    /// An article that this report quotes.
+    @State private var cited: ReaderPage?
     @Environment(Place.self) private var place
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var system
@@ -78,6 +81,13 @@ struct ReaderView: View {
                 Task { await page.leave() }
             }
             .sheet(isPresented: $listing) { FilesView(page: page) }
+            .sheet(isPresented: $citing) {
+                OriginView(page: page) { chosen in
+                    citing = false
+                    cited = chosen
+                }
+            }
+            .navigationDestination(item: $cited) { ReaderView(page: $0) }
             .sheet(item: $marking.footnote) { footnote in
                 FootnoteView(label: footnote.id, text: page.footnote(footnote.id))
             }
@@ -289,12 +299,60 @@ struct ReaderView: View {
             if page.sections.count > 1 {
                 drafts.pickerStyle(.segmented).fixedSize()
             }
+            if let origin = page.origin, !origin.sources.isEmpty || origin.previous != nil {
+                Button(origin.sources.isEmpty ? "上一版" : "引用的原文 \(origin.sources.count) 处") { citing = true }.buttonStyle(RoomyButton()).font(.callout)
+            }
             if page.lostQuote { Note(text: "原文已经改动，没有找到引用的那一段。") }
             if let problem = page.problem { Note(text: problem, action: ("重试", { Task { await page.open() } })) }
             if let problem = page.notesProblem { Note(text: problem) }
         }
         .foregroundStyle(Color.tone(.ink))
         .padding(.top, 16).padding(.bottom, 24)
+    }
+}
+
+/// The passages a report quotes, by the numbers in its text.
+private struct OriginView: View {
+    let page: ReaderPage
+    let open: (ReaderPage) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(Array((page.origin?.sources ?? []).enumerated()), id: \.offset) { index, source in
+                    Button { if let page = page.page(of: source) { open(page) } } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text("\(index + 1)").monospacedDigit().foregroundStyle(Color.tone(.muted))
+                            VStack(alignment: .leading, spacing: 5) {
+                                if let title = source.title { Text(verbatim: title).font(.rowTitle).foregroundStyle(Color.tone(.ink)) }
+                                if let quote = source.quote { Text(verbatim: ArticleText.plain(quote)).lineLimit(4).foregroundStyle(Color.tone(.muted)) }
+                                if let state = words(source.state) { Text(state).font(.meta).foregroundStyle(Color.tone(.warm)) }
+                            }
+                        }
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).disabled(source.id == nil)
+                    .plainRow()
+                }
+                if let previous = page.origin?.previous, !previous.isEmpty {
+                    Button("看上一版报告") { if let page = page.previousEdition() { open(page) } }.buttonStyle(RoomyButton()).plainRow()
+                }
+            }
+            .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
+            .navigationTitle("引用的原文").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func words(_ state: ReportOrigin.Source.State) -> String? {
+        switch state {
+        case .current, .moved: nil
+        case .changed: "这一段后来改过，点开看现在的全文。"
+        case .unavailable: "你现在看不到这篇原文。"
+        }
     }
 }
 

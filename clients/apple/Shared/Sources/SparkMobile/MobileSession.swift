@@ -23,6 +23,9 @@ import SparkCore
     public let store: ReadingStore
     /// The article read last on this phone, when no other device read later.
     public private(set) var resumed: Resumed?
+    /// What was opened last, on any device.
+    public private(set) var opened = [Opened]()
+    public let openings: Remote<[ContinuityActivity]>
     /// What only this phone has on a list.
     public private(set) var local = [ShelfFilter.Collected: [ShelfItem]]()
     /// Brings the reading state of this phone and of the service together.
@@ -41,6 +44,14 @@ import SparkCore
     public struct Resumed: Sendable, Equatable {
         public let item: ShelfItem
         public let moved: Date
+    }
+
+    public struct Opened: Sendable, Equatable {
+        public let key: ShelfItem.Key
+        public let title: String
+        public let at: Date
+        /// Nil for this phone, and for a device without a name.
+        public let device: String?
     }
 
     init(client: ReadingClient, token: String, info: Capabilities, service: ServiceMode, expires: Int, notes: URL? = nil,
@@ -63,6 +74,7 @@ import SparkCore
         facets = Remote { try await $0.facets() }
         brief = Remote { try await $0.brief(today: ShelfList.midnight()) }
         reading = Remote { try await $0.recent(.reading, limit: 1) }
+        openings = Remote { try await $0.recent(.reading, limit: 100) }
         sessions = Remote { try await $0.recent(.review, limit: 200) }
         tasks = Remote { try await $0.tasks() }
         today.connection = self
@@ -71,6 +83,7 @@ import SparkCore
         facets.connection = self
         brief.connection = self
         reading.connection = self
+        openings.connection = self
         sessions.connection = self
         tasks.connection = self
         sync.connection = self
@@ -152,6 +165,35 @@ import SparkCore
         resumed = nil
     }
 
+    /// Joins what other devices opened with what only this phone knows.
+    public func loadOpened() async {
+        if hasRecent { await openings.load() }
+        var all = [ShelfItem.Key: Opened]()
+        for activity in openings.value ?? [] {
+            guard let kind = ResourceKind(rawValue: activity.target.kind), let id = activity.target.id else { continue }
+            let device = activity.deviceLabel.flatMap { $0.isEmpty ? nil : $0 }
+            all[.init(kind: kind, id: id)] = Opened(key: .init(kind: kind, id: id), title: known[.init(kind: kind, id: id)]?.title ?? activity.title,
+                                                    at: Date(timeIntervalSince1970: Double(activity.confirmedAt)), device: device)
+        }
+        let own = store.all.compactMap { key, record in record.moved.map { (key: key, moved: $0) } }.sorted { $0.moved > $1.moved }.prefix(50)
+        // Only a service with the list can name these at once. Each of the others is read once.
+        var asked = 0
+        for (key, moved) in own where all[key].map({ $0.at < moved }) ?? true {
+            guard !ended, !Task.isCancelled else { return }
+            if known[key] == nil, all[key] == nil {
+                guard asked < 10 else { continue }
+                asked += 1
+            }
+            guard let title = known[key]?.title ?? all[key]?.title else {
+                if let item = await item(key) { all[key] = Opened(key: key, title: item.title, at: moved, device: nil) }
+                continue
+            }
+            all[key] = Opened(key: key, title: title, at: moved, device: nil)
+        }
+        guard !ended, !Task.isCancelled else { return }
+        opened = all.values.sorted { ($0.at, $0.key.name) > ($1.at, $1.key.name) }
+    }
+
     /// The service names an item only on its lists, so one that no list showed is read once.
     func item(_ key: ShelfItem.Key) async -> ShelfItem? {
         if let item = known[key] { return item }
@@ -189,7 +231,7 @@ import SparkCore
         case .starred: record.starred?.value == false
         case .later: record.later?.value == false
         case .unread: record.read?.value == true
-        case .all, .notes: false
+        case .all, .notes, .recent: false
         }
     }
 
@@ -199,7 +241,7 @@ import SparkCore
             case .starred: $0.value.starred?.value == true
             case .later: $0.value.later?.value == true
             case .notes: hasLists && sync.isOn ? $0.value.hasOwnNotes : $0.value.hasNotes
-            case .all, .unread: false
+            case .all, .unread, .recent: false
             }
         }.keys.sorted { $0.name < $1.name }
     }
@@ -212,7 +254,7 @@ import SparkCore
             case .starred: known[key]?.starred
             case .later: known[key]?.later
             case .notes: known[key]?.notes.map { $0 > 0 }
-            case .all, .unread: nil
+            case .all, .unread, .recent: nil
             }
         }
         // What the service took over before it counted is in its number.
@@ -303,6 +345,7 @@ import SparkCore
         if let page = pages[key] { return page }
         let briefed = (brief.value?.items ?? []) + [brief.value?.edition].compactMap { $0 }
         if let item = known[key] ?? briefed.first(where: { $0.key == key }) { return page(item) }
+        if let entry = opened.first(where: { $0.key == key }) { return page(kind: key.kind, id: key.id, title: entry.title, updated: Int(entry.at.timeIntervalSince1970)) }
         return reading.value?.first { $0.target == .resource(kind: key.kind, id: key.id) }.map {
             page(kind: key.kind, id: key.id, title: $0.title, updated: $0.confirmedAt)
         }
@@ -317,6 +360,7 @@ import SparkCore
                        edition: $0.edition?.key == key ? nil : $0.edition)
         }
         reading.change { $0.filter { $0.target != .resource(kind: key.kind, id: key.id) } }
+        opened.removeAll { $0.key == key }
         if resumed?.item.key == key { resumed = nil }
         local = local.mapValues { $0.filter { $0.key != key } }
     }
@@ -324,7 +368,7 @@ import SparkCore
     /// Words of the person's own material stay when only the thirty days are over.
     func clear(keepsQuotes: Bool = false) {
         sync.stop()
-        (pages, known, lists, reviews, local, resumed) = ([:], [:], [:], [:], [:], nil)
+        (pages, known, lists, reviews, local, resumed, opened) = ([:], [:], [:], [:], [:], nil, [])
         if !keepsQuotes { store.dropQuotes() }
         store.flush()
     }

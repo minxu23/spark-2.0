@@ -18,8 +18,14 @@ struct ShelfView: View {
                 .paperBehindTabs()
                 .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
         } content: {
-            ShelfListing(connection: connection, list: list, title: base.title, marks: width != .compact,
-                         selection: $place.shelf)
+            Group {
+                if base.list == .recent {
+                    OpenedListing(connection: connection, marks: width != .compact, selection: $place.shelf)
+                } else {
+                    ShelfListing(connection: connection, list: list, title: base.title, marks: width != .compact,
+                                 selection: $place.shelf)
+                }
+            }
                 .id(base)
                 .paperBehindTabs()
                 .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 420)
@@ -28,7 +34,8 @@ struct ShelfView: View {
         }
         .navigationSplitViewStyle(.balanced)
         // A phone keeps the list ready behind the overview. It reads only what was opened.
-        .reads(place.base == nil && width == .compact ? nil : list, of: connection)
+        .reads(place.base == nil && width == .compact || base.list == .recent ? nil : list, of: connection)
+        .task(id: base) { if base.list == .recent { await connection.loadOpened() } }
         .task { if connection.facets.value == nil { await connection.facets.load() } }
         // The system's own choice hides the overview where all three fit, and the list as well where they do not.
         .columns($columns, fitting: fitting)
@@ -51,6 +58,7 @@ struct ShelfView: View {
                 Note(text: problem, action: ("重试", { Task { await connection.facets.load() } })).plainRow()
             }
             Section {
+                row(ShelfFilter(list: .recent), count: nil)
                 row(ShelfFilter(), count: connection.facets.value?.total)
             }
             if let facets = connection.facets.value {
@@ -109,8 +117,45 @@ extension ShelfFilter {
         case .later: "稍后再读"
         case .notes: "我的笔记"
         case .unread: "未读"
+        case .recent: "最近打开"
         case .all: category.isEmpty ? "全部资料" : category == Self.uncategorized ? "未分类" : category
         }
+    }
+}
+
+/// What was opened last on any device of this person, the latest first.
+private struct OpenedListing: View {
+    let connection: Connection
+    let marks: Bool
+    @Binding var selection: ShelfItem.Key?
+
+    var body: some View {
+        List(selection: $selection) {
+            if let problem = connection.openings.problem {
+                Note(text: problem, action: ("重试", { Task { await connection.loadOpened() } })).plainRow()
+            }
+            if connection.opened.isEmpty, !connection.openings.loading {
+                Note(text: "还没有打开过资料。").plainRow()
+            }
+            ForEach(connection.opened, id: \.key) { item in
+                let chosen = marks && selection == item.key
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(verbatim: item.title).font(.rowTitle).fontWeight(chosen ? .bold : nil).foregroundStyle(Color.tone(.ink))
+                    Text((item.device.map { "在「\($0)」上，" } ?? "") + item.at.formatted(.relative(presentation: .named)))
+                        .font(.meta).foregroundStyle(Color.tone(.muted))
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+                .itemRow(item.key, selected: chosen)
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Color.tone(.paper).ignoresSafeArea())
+        .overlay { if connection.openings.loading, connection.opened.isEmpty { ProgressView("正在读取…") } }
+        .refreshable { await connection.loadOpened() }
+        .navigationTitle("最近打开")
+        .navigationBarTitleDisplayMode(marks ? .inline : .automatic)
     }
 }
 

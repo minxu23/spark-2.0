@@ -131,6 +131,7 @@ public actor ReadingClient {
         case review = "review_get"
         case personal = "personal_get"
         case earlier = "reading_earlier"
+        case report = "report_get"
         case status = "pair_status"
         case leave = "pair_leave"
     }
@@ -333,6 +334,19 @@ public actor ReadingClient {
     /// Notes made on an earlier text of an article.
     public func earlier(id: String) async throws -> EarlierNotes {
         try await call(.earlier, ["kind": "doc", "id": id])
+    }
+
+    /// What a report quotes, in the order of its numbers. A long list comes in parts.
+    public func report(_ id: String) async throws -> ReportOrigin {
+        var all: ReportOrigin = try await call(.report, ["id": id])
+        guard all.id == id else { throw ReadingProblem.unreadable }
+        while let next = all.next {
+            let more: ReportOrigin = try await call(.report, ["id": id, "after": next])
+            guard more.id == id, more.rev == all.rev else { throw ReadingProblem.refused(status: 409, reason: "revision_conflict") }
+            guard !more.sources.isEmpty, more.next ?? .max > next else { throw ReadingProblem.unreadable }
+            all = all.followed(by: more)
+        }
+        return all
     }
 
     /// Attachments whose content matches the digest the service names. Others are left out and counted.
