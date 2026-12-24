@@ -54,7 +54,7 @@ import SparkCore
                 }
                 await connection?.changed(.init(kind: .doc, id: id), title: entry.title, rev: rev)
             }
-            if taken.missing > 0 { notes[id] = "有 \(taken.missing) 张图片没有取到，可以在浏览器里看。" }
+            notes[id] = taken.note
         } catch { notes[id] = "图片没有存下，请检查剩余空间后重试。" }
     }
 
@@ -109,7 +109,7 @@ import SparkCore
                 return true
             }
             states[id] = nil
-            if taken.missing > 0 { notes[id] = "有 \(taken.missing) 张图片没有取到，可以在浏览器里看。" }
+            notes[id] = taken.note
             await connection?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
         } catch is LocalLibrary.Problem {
             states[id] = .waiting

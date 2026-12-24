@@ -26,7 +26,10 @@ struct ReaderView: View {
     @State private var citing = false
     @State private var outlining = false
     /// The same for every article that has translations.
-    @AppStorage("reading.language") private var language = Bilingual.Language.both
+    @AppStorage("reading.language") private var chosen = Bilingual.Language.both
+    /// Until the person chooses again, because a passage was asked for that the choice hides.
+    @State private var showsBoth = false
+    private var language: Bilingual.Language { showsBoth ? .both : chosen }
     @State private var editor: DocumentEditor?
     @State private var archiving = false
     @State private var archiveProblem: String?
@@ -111,8 +114,8 @@ struct ReaderView: View {
                 }
             }
             // A note may stand on the text that is hidden.
-            .onChange(of: page.jumps) {
-                if let block = page.placeID, page.bilingual?.shows(block, in: language) == false { language = .both }
+            .onChange(of: page.passages) {
+                if let block = page.placeID, !page.shows(block, in: language) { showsBoth = true }
             }
             .sheet(isPresented: $outlining) { OutlineView(page: page, language: language).presentationDetents([.medium, .large]) }
             .confirmationDialog("用模型重新写一次？", isPresented: $rewriting, titleVisibility: .visible) {
@@ -244,10 +247,10 @@ struct ReaderView: View {
                 if page.current.isEmpty {
                     Note(text: "这份资料没有可读的文字。")
                 }
-                ForEach(page.current.filter { page.bilingual?.shows($0.id, in: language) != false }) { block in
+                ForEach(page.current.filter { page.shows($0.id, in: language) }) { block in
                     piece(block)
                         .background {
-                            if !placed, block.id == page.placeID.map({ page.bilingual?.visible($0, in: language) ?? $0 }) {
+                            if !placed, block.id == page.placeID.map({ page.visible($0, in: language) }) {
                                 Color.clear.onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).minY } action: { offset = $0 }
                                     .onDisappear { offset = nil }
                             }
@@ -299,7 +302,7 @@ struct ReaderView: View {
     }
 
     private var languages: some View {
-        Picker("语言", selection: $language) { ForEach(Bilingual.Language.allCases, id: \.self) { Text($0.title).tag($0) } }
+        Picker("语言", selection: Binding(get: { language }, set: { (chosen, showsBoth) = ($0, false) })) { ForEach(Bilingual.Language.allCases, id: \.self) { Text($0.title).tag($0) } }
     }
 
     private var drafts: some View {
@@ -363,7 +366,7 @@ struct ReaderView: View {
     private func land() async {
         position.resting?.cancel()
         (position.landing, position.rest) = (landing, page.placeID)
-        guard let place = page.placeID.map({ page.bilingual?.visible($0, in: language) ?? $0 }) else {
+        guard let place = page.placeID.map({ page.visible($0, in: language) }) else {
             move(to: nil)
             placed = true
             return
@@ -397,9 +400,9 @@ struct ReaderView: View {
                 .filter { !$0.isEmpty }.joined(separator: " · "))
                 .font(.meta).foregroundStyle(Color.tone(.muted))
             if page.sections.count > 1 {
-                drafts.pickerStyle(.segmented).fixedSize()
+                drafts.pickerStyle(.segmented).controlSize(.large).fixedSize()
             }
-            if page.bilingual != nil { languages.pickerStyle(.segmented).fixedSize() }
+            if page.bilingual != nil { languages.pickerStyle(.segmented).controlSize(.large).fixedSize() }
             if let origin = page.origin, !origin.sources.isEmpty || origin.previous != nil {
                 Button(origin.sources.isEmpty ? "上一版" : "引用的原文 \(origin.sources.count) 处") { citing = true }.buttonStyle(RoomyButton()).font(.callout)
             }
@@ -532,7 +535,7 @@ private struct OutlineView: View {
             ScrollViewReader { reader in
                 List(outline) { heading in
                     Button {
-                        page.go(to: page.section, block: page.bilingual?.visible(heading.id, in: language) ?? heading.id)
+                        page.go(to: page.section, block: page.visible(heading.id, in: language))
                         dismiss()
                     } label: {
                         Text(verbatim: heading.title).font(.rowTitle).fontWeight(heading.id == here ? .bold : nil)

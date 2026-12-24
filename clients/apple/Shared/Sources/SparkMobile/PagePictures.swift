@@ -11,6 +11,7 @@ struct PagePictures: Sendable {
         var text: String
         var files = [(name: String, data: Data)]()
         var missing = 0
+        var note: String? { missing == 0 ? nil : "有 \(missing) 张图片没有取到，可以在浏览器里看。" }
     }
 
     /// A picture in Markdown and where it stands.
@@ -18,6 +19,9 @@ struct PagePictures: Sendable {
         /// With the link around it, because a stored picture opens in Spark.
         var range: Range<String.Index>
         let alt, address: String
+        /// Nothing else stands on its line but the marks of a quote, which are these.
+        let isAlone: Bool
+        let quote: String
     }
 
     private enum Answer: Sendable {
@@ -34,39 +38,25 @@ struct PagePictures: Sendable {
     static let mostLoaded = 40 * 1024 * 1024
     /// A file up to this size stays as it came.
     static let plain = 600_000
+    static let moving = 3_000_000
 
     let load: Subscriptions.Load
     var patience = Duration.seconds(45)
 
-    /// With `isNew`, icons leave the text. In an article that is there already the notes count its paragraphs, so they stay.
+    /// In a text that `isNew`, icons leave it and a picture in the middle of a line gets a place of its own, where the reader draws it.
+    /// In an article that is there already the notes count the paragraphs, so only pictures that stand alone take part.
     func take(_ text: String, beside files: [LocalLibrary.Entry.File], isNew: Bool) async -> Taken {
-        let references = Self.references(in: text)
+        let references = Self.references(in: text).filter { isNew || $0.isAlone }
         var addresses = [String]()
         for reference in references where !addresses.contains(reference.address) { addresses.append(reference.address) }
-        var answers = [String: Answer]()
-        let end = ContinuousClock.now + patience
-        var rest = addresses.prefix(max(0, min(Self.most, InboxFolder.maxFiles - files.count)))
-        var loaded = 0
-        while !rest.isEmpty, loaded < Self.mostLoaded, ContinuousClock.now < end, !Task.isCancelled {
-            await withTaskGroup(of: (String, Answer, Int).self) { group in
-                for address in rest.prefix(4) {
-                    group.addTask {
-                        let data = await fetch(address)
-                        return (address, data.map(Self.fitting) ?? .missing, data?.count ?? 0)
-                    }
-                }
-                for await (address, answer, size) in group {
-                    answers[address] = answer
-                    loaded += size
-                }
-            }
-            rest = rest.dropFirst(4)
-        }
+        let found = await load(Array(addresses.prefix(max(0, min(Self.most, InboxFolder.maxFiles - files.count)))))
 
-        var taken = Taken(text: text), names = [String: String]()
-        var used = Set(files.map { $0.name.lowercased() }), room = min(Self.mostBytes, InboxFolder.maxBytes - files.reduce(0) { $0 + $1.size }), number = 0
+        var taken = Taken(text: text), names = [String: String?]()
+        var used = Set(files.map { $0.name.lowercased() }), number = 0
+        var room = min(Self.mostBytes, InboxFolder.maxBytes - files.reduce(0) { $0 + $1.size })
         for address in addresses {
-            switch answers[address] ?? .missing {
+            // One after the other, because an open picture is many times as large as its file.
+            switch found[address].map(Self.fitting) ?? .missing {
             case .picture(let data, let ending) where data.count <= room:
                 repeat { number += 1 } while used.contains("图片-\(number).\(ending)")
                 let name = "图片-\(number).\(ending)"
@@ -74,15 +64,61 @@ struct PagePictures: Sendable {
                 names[address] = name
                 taken.files.append((name, data))
                 room -= data.count
-            case .tiny: if isNew { names[address] = "" }
+            case .tiny: if isNew { names[address] = .some(nil) }
             default: taken.missing += 1
             }
         }
         for reference in references.reversed() {
             guard let name = names[reference.address] else { continue }
-            taken.text.replaceSubrange(reference.range, with: name.isEmpty ? "" : "![\(reference.alt)](<\(name)>)")
+            let picture = name.map { "![\(reference.alt)](<\($0)>)" }
+            if let picture, !reference.isAlone {
+                // Below the paragraph, the list or the table, and in the same quote.
+                let end = Self.end(of: reference, in: taken.text)
+                taken.text.insert(contentsOf: "\n\(reference.quote)\n\(reference.quote)\(picture)", at: end)
+                taken.text.replaceSubrange(reference.range, with: "")
+            } else { taken.text.replaceSubrange(reference.range, with: picture ?? "") }
         }
         return taken
+    }
+
+    private func load(_ addresses: [String]) async -> [String: Data] {
+        var found = [String: Data](), loaded = 0, rest = addresses[...]
+        let end = ContinuousClock.now + patience
+        while !rest.isEmpty, ContinuousClock.now < end, !Task.isCancelled {
+            // Each of them may be as large as the limit of one.
+            let count = min(4, (Self.mostLoaded - loaded) / FeedSource.limit)
+            guard count > 0 else { break }
+            await withTaskGroup(of: (String, Data?, Int)?.self) { group in
+                for address in rest.prefix(count) {
+                    group.addTask {
+                        do {
+                            let data = try await fetch(address)
+                            return (address, data, data.count)
+                        } catch { return (address, nil, (error as? URLError)?.code == .dataLengthExceedsMaximum ? FeedSource.limit : 0) }
+                    }
+                }
+                group.addTask { try? await Task.sleep(until: end); return nil }
+                for _ in rest.prefix(count) {
+                    guard let answer = await group.next(), let (address, data, size) = answer else { break }
+                    found[address] = data
+                    loaded += size
+                }
+                group.cancelAll()
+            }
+            rest = rest.dropFirst(count)
+        }
+        return found
+    }
+
+    /// Where the lines end that belong together with this one.
+    private static func end(of reference: Reference, in text: String) -> String.Index {
+        var place = reference.range.upperBound
+        while let next = text[place...].firstIndex(of: "\n") {
+            let line = text[text.index(after: next)...].prefix { $0 != "\n" }
+            if line.allSatisfy({ " >\t".contains($0) }) { return next }
+            place = line.endIndex
+        }
+        return text.endIndex
     }
 
     /// The pictures on the web that the text shows. Code only speaks of them.
@@ -97,17 +133,19 @@ struct PagePictures: Sendable {
                 if line[..<range.lowerBound].last == "[", let link = line[range.upperBound...].prefixMatch(of: /\]\((?:<[^>]*>|[^)\s]*)\)/) {
                     range = line.index(before: range.lowerBound)..<link.range.upperBound
                 }
-                found.append(.init(range: range, alt: String(match.1), address: String(match.2 ?? match.3 ?? "")))
+                let quote = line.prefix { $0 == " " || $0 == ">" }
+                let isAlone = line[quote.endIndex..<max(quote.endIndex, range.lowerBound)].allSatisfy(\.isWhitespace) && line[range.upperBound...].allSatisfy(\.isWhitespace)
+                found.append(.init(range: range, alt: String(match.1), address: String(match.2 ?? match.3 ?? ""), isAlone: isAlone, quote: quote.contains(">") ? String(quote) : ""))
             }
         }
         return found
     }
 
-    private func fetch(_ address: String) async -> Data? {
-        guard let url = URL(string: address).flatMap(FeedSource.encrypted) else { return nil }
+    private func fetch(_ address: String) async throws -> Data {
+        guard let url = URL(string: address).flatMap(FeedSource.encrypted) else { throw URLError(.badURL) }
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
-        return try? await load(request).data
+        return try await load(request).data
     }
 
     /// Large pictures get smaller. What cannot be read counts as missing.
@@ -118,9 +156,10 @@ struct PagePictures: Sendable {
               let width = facts[kCGImagePropertyPixelWidth] as? Int, let height = facts[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0 else { return .missing }
         guard width >= 40, height >= 40 else { return .tiny }
         // A small file can claim to be huge.
-        guard width <= 30_000, height <= 30_000, width * height <= 80_000_000 else { return .missing }
+        guard width <= 30_000, height <= 30_000, width * height <= 40_000_000 else { return .missing }
         let endings: [UTType: String] = [.jpeg: "jpg", .png: "png", .gif: "gif", .webP: "webp"]
-        if data.count <= plain, let ending = endings[type] { return .picture(data, ending) }
+        // Only the first picture of a moving one could be made smaller.
+        if data.count <= (CGImageSourceGetCount(source) > 1 ? moving : plain), let ending = endings[type] { return .picture(data, ending) }
         // A long picture keeps its width, or its words could not be read.
         let scale = min(1, 1600 / Double(min(width, height)), (10_000_000 / Double(width * height)).squareRoot())
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,

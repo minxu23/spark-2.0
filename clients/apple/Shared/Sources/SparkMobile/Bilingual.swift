@@ -16,15 +16,24 @@ public struct Bilingual: Sendable, Equatable {
     /// Nil for an article that merely quotes something here and there.
     public init?(_ blocks: [ArticleBlock]) {
         var pairs = [Int: Int](), originals = [Int: ArticleBlock](), paragraphs = 0, translated = 0
+        // What a model wrote stands above, and the facts on the article above that.
+        let start = blocks.lastIndex { if case .heading(2, let title) = $0.kind { ["原文", "整理稿"].contains(title) } else { false } } ?? 0
         for (index, block) in blocks.enumerated() {
-            var isPair = false
-            if index + 1 < blocks.count, let original = Self.text(block), Self.isForeign(original),
-               case .quote(let inner) = blocks[index + 1].kind, Self.hasHan(inner.compactMap(Self.text).joined()) {
-                (pairs[block.id], originals[blocks[index + 1].id], isPair) = (blocks[index + 1].id, block, true)
+            // A translation has none of its own.
+            guard originals[block.id] == nil, let words = Self.text(block) else { continue }
+            let next = index + 1 < blocks.count ? blocks[index + 1] : nil
+            if let next, Self.isForeign(words), case .quote(let inner) = next.kind, let translation = Self.text(next), Self.hasHan(translation), !Self.isForeign(translation) {
+                (pairs[block.id], originals[next.id]) = (next.id, block)
+                // Several items of a list may have their translations in one quote.
+                let items = inner.count { if case .item = $0.kind { true } else { false } }
+                for earlier in blocks[..<index].reversed().prefix(max(0, items - 1)) {
+                    guard case .item = block.kind, case .item(let text, _, _) = earlier.kind, pairs[earlier.id] == nil, Self.isForeign(text) else { break }
+                    pairs[earlier.id] = next.id
+                }
             }
-            if case .paragraph = block.kind {
+            if index >= start, case .paragraph(let text) = block.kind, !text.hasPrefix("原网页："), !text.hasPrefix("发表于："), !text.hasPrefix("时长："), !text.hasPrefix("*由 ") {
                 paragraphs += 1
-                if isPair { translated += 1 }
+                if pairs[block.id] != nil { translated += 1 }
             }
         }
         // A short piece of news has only one or two paragraphs, and then every one of them must have its translation.

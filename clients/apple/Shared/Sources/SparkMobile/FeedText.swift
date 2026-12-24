@@ -101,6 +101,16 @@ enum FeedText {
                 endBlock()
                 if !isEnd { add(name <= "h2" ? "## " : "### ") }
             case "hr": endBlock(); add("---"); endBlock()
+            case "img":
+                let alt = (attribute("alt", more) ?? "").split { "[]".contains($0) || $0.isWhitespace }.joined(separator: " ")
+                // Faces stand in the text. What is as small as a point only counts readers.
+                if attribute("class", more)?.contains(/emoji|smiley/) == true { write(alt); continue }
+                guard code == 0, !["width", "height"].contains(where: { attribute($0, more).flatMap { Int($0) }.map { $0 < 40 } == true }),
+                      let address = attribute("src", more).flatMap({ URL(string: $0, relativeTo: base)?.absoluteURL }), address.scheme?.lowercased() == "https",
+                      !address.absoluteString.contains(where: { "<>".contains($0) || $0.isWhitespace }) else { continue }
+                if lists.isEmpty { endBlock() }
+                add("![\(alt)](<\(address.absoluteString)>)")
+                if lists.isEmpty { endBlock() }
             case "pre":
                 if isEnd, code > 0 { code -= 1; add("\n```"); endBlock() } else if !isEnd { endBlock(); code += 1; add("```\n") }
             case "strong", "b":

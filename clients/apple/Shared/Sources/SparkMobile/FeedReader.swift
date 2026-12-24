@@ -118,7 +118,8 @@ final class FeedReader: NSObject, XMLParserDelegate {
         } else {
             // Atom may write its text as marks of its own instead of hiding them.
             let address = attributes["href"].map { " href=\"" + $0.replacing("\"", with: "&quot;") + "\"" } ?? ""
-            buffer += "<\(name)\(address)>"
+            let picture = name == "img" ? ["src", "alt", "width", "height", "class"].compactMap { key in attributes[key].map { " \(key)=\"" + $0.replacing("\"", with: "&quot;") + "\"" } }.joined() : ""
+            buffer += "<\(name)\(address)\(picture)>"
         }
     }
 
@@ -161,7 +162,9 @@ final class FeedReader: NSObject, XMLParserDelegate {
         item.text = long.count >= short.count ? long : short
         // A feed does not say whether it holds the whole article.
         let isCut = item.text.suffix(80).contains(/(?:\[?(?:…|\.\.\.|&#8230;)\]?|(?i:read more|continue reading)\W*|阅读全文\W*|阅读更多\W*)(?:\]\(<[^>]*>\))?$/)
-        item.isWhole = item.isEpisode || item.link.isEmpty || !isCut && (long.count >= 800 || short.count >= 2000)
+        // Addresses of pictures are long and say nothing.
+        func size(_ text: String) -> Int { text.replacing(/!\[[^\]]*\]\(<[^>]*>\)/, with: "").count }
+        item.isWhole = item.isEpisode || item.link.isEmpty || !isCut && (size(long) >= 800 || size(short) >= 2000)
         guard !item.title.isEmpty || !item.text.isEmpty, !(item.link + item.key + item.audio + item.title).isEmpty else { return }
         if item.title.isEmpty { item.title = String(LocalLibrary.excerpt(item.text).prefix(60)) }
         // Videos without a name are private, deleted or not out yet.

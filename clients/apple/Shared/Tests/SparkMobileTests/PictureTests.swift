@@ -127,8 +127,44 @@ import UniformTypeIdentifiers
         #expect(await web.asked.count == PagePictures.most)
     }
 
+    @Test func picturesInsideOtherTextGetAPlaceOfTheirOwn() async throws {
+        await web.set(["https://a.example/1.png": Self.picture(80, 60)])
+        let picture = "![图](<https://a.example/1.png>)", pictures = PagePictures(load: web.load)
+        let taken = await pictures.take("- 一 \(picture)\n- 二\n\n后面\n\n> 引用 \(picture)\n> 下一行\n\n> \(picture)", beside: [], isNew: true)
+        let own = "![图](<图片-1.png>)"
+        #expect(taken.text == "- 一 \n- 二\n\n\(own)\n\n后面\n\n> 引用 \n> 下一行\n> \n> \(own)\n\n> \(own)")
+        // There the notes count the paragraphs.
+        let later = await pictures.take("- 一 \(picture)\n\n\(picture)", beside: [], isNew: false)
+        #expect(later.text == "- 一 \(picture)\n\n\(own)")
+    }
+
+    @Test func onePageLoadsNoMoreThanItMay() async {
+        let load: Subscriptions.Load = { [web] in _ = try? await web.load($0); throw URLError(.dataLengthExceedsMaximum) }
+        let text = (0..<24).map { "![](<https://a.example/\($0).png>)" }.joined(separator: "\n\n")
+        #expect(await PagePictures(load: load).take(text, beside: [], isNew: true).missing == 24)
+        #expect(await web.asked.count == PagePictures.mostLoaded / FeedSource.limit)
+    }
+
+    @Test func aPictureInAQuoteIsLoadedToo() async throws {
+        let small = Self.picture(80, 60)
+        await web.set(["https://a.example/1.png": small])
+        text = "正文\n\n> ![图](<https://a.example/1.png>)"
+        let session = session(), inbox = Inbox(folder: InboxFolder(root.appending(path: "Inbox")))
+        let id = try #require(inbox.store(title: "a.example", address: "https://a.example/story"))
+        #expect(await session.collect(id, from: inbox))
+        let page = try #require(session.local).page(kind: .doc, id: id.uuidString.lowercased(), title: "", updated: 0)
+        for _ in 0..<200 where !page.showsPictures { await page.open(); try await Task.sleep(for: .milliseconds(20)) }
+        await page.loadPictures()
+        #expect(page.files["图片-1.png"] == small)
+    }
+
+    @Test func picturesOfAFeedKeepTheirAddress() {
+        let html = #"<p>前<img src="/a.png" alt="一[张]图"></p><img src="https://t.example/x.gif" width="1" height="1"><p>笑<img class="wp-smiley" alt="😀" src="https://s.example/f.png"></p>"#
+        #expect(FeedText.markdown(html, base: URL(string: "https://a.example/x")) == "前\n\n![一 张 图](<https://a.example/a.png>)\n\n笑😀")
+    }
+
     @Test func aPageThatNeverAnswersDoesNotHoldTheText() async {
-        let slow: Subscriptions.Load = { _ in try await Task.sleep(for: .milliseconds(80)); throw URLError(.timedOut) }
+        let slow: Subscriptions.Load = { _ in try await Task.sleep(for: .seconds(60)); throw URLError(.timedOut) }
         let text = (0..<20).map { "![](<https://a.example/\($0).png>)" }.joined(separator: "\n\n")
         let taken = await PagePictures(load: slow, patience: .milliseconds(100)).take(text, beside: [], isNew: true)
         #expect(taken.missing == 20 && taken.text == text)
@@ -160,10 +196,20 @@ import UniformTypeIdentifiers
         #expect(both?.visible(blocks[6].id, in: .chinese) == blocks[6].id)
     }
 
+    @Test func whatHasNoTranslationStays() {
+        let more = "\n\nA.\n\n> 甲。\n\nB.\n\n> 乙。\n\nC.\n\n> 丙。"
+        #expect(shown("Before.\n\n> An English quote about 关系 and more words.\n\n> 一段译文。" + more, .chinese)?.prefix(2) == ["Before.", "quote"])
+        #expect(shown("Before.\n\n> An English quote about 关系 and more words.\n\n> 一段译文。" + more, .original)?.prefix(2) == ["Before.", "quote"])
+        #expect(shown("- One\n- Two\n\n> - 一\n> - 二" + more, .chinese)?.prefix(3) == ["•一", "•二", "甲。"])
+        // Made on this phone: what stands above the text does not count.
+        #expect(shown("原网页：https://a.example/x\n\n## 小结\n\n一段小结。\n\n## 整理稿\n\n*由 模型 整理。*\n\nHello.\n\n> 你好。", .chinese)?.last == "你好。")
+    }
+
     @Test func quotesInAnOrdinaryArticleStay() {
         #expect(shown("他说过一句话。\n\n> 引用的话。\n\n又一句。\n\n> 再引用。\n\n第三句。\n\n> 三。", .chinese) == nil)
         #expect(shown("One.\n\n> 一句引文。\n\nTwo.\n\nThree.\n\nFour.", .chinese) == nil)
         #expect(shown("One.\n\n> Quoted.\n\nTwo.\n\n> Quoted.", .chinese) == nil)
+        #expect(shown("他说过一句话。\n\nOne sentence only.\n\n> 只有一句。", .chinese) == nil)
         #expect(shown("短い記事です。\n\n> 一篇短文。", .chinese) == ["一篇短文。"])
     }
 }

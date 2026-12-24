@@ -18,6 +18,9 @@ import SparkCore
     private var bilinguals = [ReadingSection: Bilingual]()
     /// Where translations stand below their paragraphs.
     public var bilingual: Bilingual? { bilinguals[section] }
+    public func shows(_ block: Int, in language: Bilingual.Language) -> Bool { bilingual?.shows(block, in: language) ?? true }
+    /// The block to go to when this one is not on the screen.
+    public func visible(_ block: Int, in language: Bilingual.Language) -> Int { bilingual?.visible(block, in: language) ?? block }
     /// Read together with the blocks. A long text has too many headings to read them again on every update of a view.
     private var outlines = [ReadingSection: [Heading]]()
     public private(set) var pictures = Pictures.none
@@ -30,6 +33,8 @@ import SparkCore
     @ObservationIgnored var paragraphs = [ReadingSection: [String]]()
     /// Counts the jumps that the screen has to follow, as opposed to its own scrolling.
     public private(set) var jumps = 0
+    /// Those of them that go to a passage somebody asked for, and not to where another device stopped.
+    public private(set) var passages = 0
     /// Where the highlights of this phone stand in the text. One that is missing here was not found again.
     public internal(set) var spots = [UUID: Spot]()
     /// Highlights whose words stand somewhere else since an edit. The person confirms the new place.
@@ -169,6 +174,7 @@ import SparkCore
     private func go(to block: Int) {
         place = block
         jumps += 1
+        passages += 1
     }
 
     /// Goes to a heading of the outline or to a note.
@@ -541,13 +547,22 @@ import SparkCore
         store?.change(item.key, shows: false) { ($0.pages[SparkTransport.fingerprint(data)], $0.moved) = (page, Date()) }
     }
 
-    public var showsPictures: Bool {
-        item.kind == .doc && blocks.values.joined().contains { if case .image(_, let source) = $0.kind { ArticleBlock.attachment(source) != nil } else { false } }
-    }
+    public var showsPictures: Bool { hasPicture { ArticleBlock.attachment($0) != nil } }
 
     /// Whether the text names pictures that lie on the web.
-    public var hasWebPictures: Bool {
-        item.kind == .doc && blocks.values.joined().contains { if case .image(_, let source) = $0.kind { ArticleBlock.webAddress(source) != nil } else { false } }
+    public var hasWebPictures: Bool { hasPicture { ArticleBlock.webAddress($0) != nil } }
+
+    private func hasPicture(_ fits: (String) -> Bool) -> Bool {
+        func has(_ blocks: [ArticleBlock]) -> Bool {
+            blocks.contains {
+                switch $0.kind {
+                case .image(_, let source): fits(source)
+                case .quote(let inner): has(inner)
+                default: false
+                }
+            }
+        }
+        return item.kind == .doc && blocks.values.contains(where: has)
     }
 
     /// Attachments come with the whole document, up to about 14 MB, so only an article with pictures asks for them.
