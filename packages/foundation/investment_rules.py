@@ -96,7 +96,7 @@ def is_zone(text):
         return False
     try:
         ZoneInfo(text)
-    except (OSError, ValueError):
+    except (OSError, ValueError, KeyError):  # An unknown name is a KeyError.
         return False
     return True
 
@@ -639,7 +639,18 @@ class Project:
 
     # Conditions
 
-    def evaluate(self, condition):
+    def actual(self):
+        """Confirmed results by metric, length and number of the period."""
+        found = defaultdict(lambda: defaultdict(list))
+        for item in self.current("observation"):
+            data = item["data"]
+            if data["kind"] == "actual" and data["confirmed"]:
+                kind, index = period_index(data["period"])
+                found[data["metric"], kind][index].append(item)
+        return found
+
+    def evaluate(self, condition, actual=None):
+        """`actual` saves reading every figure again for each of many conditions."""
         rule = condition["data"].get("rule")
         if rule is None:
             return "manual", [], []
@@ -649,12 +660,7 @@ class Project:
         metric = self.record("metric", rule["metric"])
         if not metric:
             return "empty", [], []
-        rows = defaultdict(list)
-        for item in self.current("observation"):
-            data = item["data"]
-            if (data["metric"] == rule["metric"] and data["kind"] == "actual" and data["confirmed"]
-                    and data["period"]["type"] == rule["period"]):
-                rows[period_index(data["period"])[1]].append(item)
+        rows = (self.actual() if actual is None else actual).get((rule["metric"], rule["period"]))
         if not rows:
             return "empty", [], []
         # Otherwise trying thresholds one after another would tell the figure to someone who may not see it.
@@ -725,7 +731,7 @@ class Project:
         need(type(changes) is list and 1 <= len(changes) <= MAX_CHANGES, "changes")
         for change in changes:
             need(type(change) is dict and set(change) == {"type", "id", "base", "data"}, "changes")
-            need(change["type"] in RECORD_TYPES, "type")
+            need(isinstance(change["type"], str) and change["type"] in RECORD_TYPES, "type")
             if change["type"] == "signal":
                 raise Refused(400, "system_only")
             need(is_id(change["id"]) and type(change["base"]) is int and change["base"] >= 0, "id")
@@ -836,6 +842,12 @@ class Project:
             self._refuse_twins(record, "duplicate_variance", lambda value: (value["metric"], period_index(value["period"])))
         elif kind == "promise":
             need(old is None or "reason" in data or old["status"] == data["status"], "reason")
+        elif kind == "report" and "material" in data and not lead:
+            # What a text was made from decides who may read it. Otherwise anyone could take a material from the others.
+            material = self.materials.get(data["material"])
+            same = old is not None and old.get("material") == data["material"] and set(data["materials"]) <= set(old["materials"])
+            if not same and material and material.get("owner", author) != author:
+                raise Refused(403, "not_owner")
         elif kind == "calculation":
             self._verify_units(data)
         elif kind == "investigation":
@@ -1209,13 +1221,13 @@ class Project:
 
     def refresh_signals(self, now):
         """Evaluates every condition against the current records and returns what changed."""
-        produced, known = [], defaultdict(list)
+        produced, known, actual = [], defaultdict(list), self.actual()
         for item in self.current("signal"):
             known[item["data"]["condition"]].append(item)
         for condition in self.current("condition"):
             signals = known.pop(condition["id"], [])
             opened = [item for item in signals if item["data"]["standing"] == "current"]
-            outcome, window, subjects = self.evaluate(condition)
+            outcome, window, subjects = self.evaluate(condition, actual)
             rule_rev = self.last_change("condition", condition["id"], ("kind", "rule"))
             periods = [cell["period"] for cell in window]
             if self.fulfilled(condition) or outcome not in ("unverified", "triggered", "ready"):
