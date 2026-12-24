@@ -187,6 +187,7 @@ struct ShelfListing: View {
         List(selection: $selection) {
             if list.onlyToday { ExpiryNote(); SyncQuestion(connection: connection) }
             if list.onlyToday, connection.isLocal, let subscriptions = session.subscriptions { FeedStatus(subscriptions: subscriptions).plainRow() }
+            if list.onlyToday, connection.isLocal, let episodes = session.episodes { EpisodeStatus(episodes: episodes).plainRow() }
             if list.onlyToday, connection.hasFilters {
                 header.plainRow()
                 TodaySections(connection: connection, marks: marks, selection: selection)

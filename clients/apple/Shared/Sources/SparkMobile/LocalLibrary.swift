@@ -59,6 +59,11 @@ public actor LocalLibrary {
         var video: String?
         /// What the feed itself gave of the text, for a page that cannot be read.
         var given: String?
+        var transcript: String?
+        /// The model that wrote the summary.
+        var writer: String?
+        /// Whether the words of the episode lie beside the text.
+        var hasWords: Bool?
 
         var bytes: Int { files.reduce(0) { $0 + $1.size } }
     }
@@ -211,13 +216,13 @@ public actor LocalLibrary {
         try create(entry, body: body, files: files)
     }
 
-    /// Takes in what a subscription brought. False when it is there already.
-    func take(_ item: FeedItem, of feed: Feed, at date: Date) throws -> Bool {
+    /// Takes in what a subscription brought. Nil when it is there already.
+    func take(_ item: FeedItem, of feed: Feed, at date: Date) throws -> String? {
         try load()
         let id = "feed-" + FeedItem.stamp(feed.id.uuidString + "\n" + item.stamp), link = item.link.isEmpty ? nil : item.link
         // The person may have collected the page before, or had the same subscription.
         guard entries[id] == nil, !entries.values.contains(where: { item.hasOwnLink && link != nil && $0.link == link || !item.audio.isEmpty && $0.audio == item.audio })
-        else { return false }
+        else { return nil }
         let page = item.isWhole ? nil : link
         var facts = [String]()
         if let published = item.published { facts.append("发表于：" + published.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())) }
@@ -229,9 +234,10 @@ public actor LocalLibrary {
                           source: feed.title, summary: Self.excerpt(item.text), page: page.map { .waiting($0) }, feed: feed.id, link: link,
                           published: item.published.map { Int($0.timeIntervalSince1970) }, seconds: item.seconds > 0 ? item.seconds : nil,
                           audio: item.audio.isEmpty ? nil : item.audio, video: item.video.isEmpty ? nil : item.video,
-                          given: page != nil && item.text.count > begin.count ? item.text : nil)
+                          given: page != nil && item.text.count > begin.count ? item.text : nil,
+                          transcript: item.transcript.isEmpty ? nil : item.transcript)
         try create(entry, body: body, files: [])
-        return true
+        return id
     }
 
     func rename(feed: UUID, to name: String) throws {
@@ -297,6 +303,139 @@ public actor LocalLibrary {
         entry.page = .waiting(address)
         try save(entry)
     }
+
+    // MARK: Summaries
+
+    /// What there is to work with.
+    struct Material: Sendable {
+        let title, source, category: String
+        let video, audio, transcript: String?
+        let seconds: Int
+        /// The text without the facts above it and without an earlier summary.
+        let text: String
+        let writer: String?
+        let hasWords, isSubscribed, isWaiting: Bool
+
+        var isEpisode: Bool { video != nil || audio != nil || ["播客", "会议"].contains(category) }
+        /// Notes on an episode are not what was said. People say at least this much in a second.
+        var isSpoken: Bool {
+            guard isEpisode else { return false }
+            let isChinese = EpisodePrompt.chineseShare(String(text.prefix(5000))) > 0.3
+            return text.count >= max(isChinese ? 2000 : 6000, seconds * (isChinese ? 2 : 6))
+        }
+        /// Reports and briefs are summaries already.
+        var isWorkable: Bool { isEpisode || !isWaiting && !["报告", "简报"].contains(category) && text.count >= 400 }
+    }
+
+    func material(_ id: String) throws -> Material? {
+        try load()
+        guard let entry = entries[id], !entry.archived else { return nil }
+        let isWaiting = if case .waiting = entry.page { true } else { false }
+        var text = try parts(entry).rest
+        if text.contains(Self.placeholder) { text = text.replacing(Self.placeholder, with: "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        return Material(title: entry.title, source: entry.source, category: entry.category, video: entry.video ?? entry.link.flatMap(InboxItem.video),
+                        audio: entry.audio, transcript: entry.transcript, seconds: entry.seconds ?? 0, text: text,
+                        writer: entry.writer, hasWords: entry.hasWords == true, isSubscribed: entry.feed != nil, isWaiting: isWaiting)
+    }
+
+    private static let headings = ["## 节目简介", "## 原文"]
+
+    /// The facts above the text, the summary that was made before, and the text itself.
+    /// A summary that the person changed is no longer found and stays as a part of the text.
+    private func parts(_ entry: Entry) throws -> (head: String, made: String, rest: String) {
+        let body = try text(entry)
+        var head = "", rest = body, found = ""
+        let made = (try? String(contentsOf: folder(entry.id).appending(path: "made.md"), encoding: .utf8)) ?? ""
+        if !made.isEmpty, let range = body.range(of: made) {
+            (head, found, rest) = (String(body[..<range.lowerBound]), made, String(body[range.upperBound...]))
+        } else {
+            for line in body.split(separator: "\n", omittingEmptySubsequences: false).prefix(40) {
+                if line.hasPrefix("原网页：") {
+                    (head, rest) = (String(body[..<line.endIndex]), String(body[line.endIndex...]))
+                    break
+                }
+            }
+        }
+        rest = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+        for heading in Self.headings where rest.hasPrefix(heading + "\n") { rest = String(rest.dropFirst(heading.count)).trimmingCharacters(in: .whitespacesAndNewlines) }
+        return (head.trimmingCharacters(in: .whitespacesAndNewlines), found, rest)
+    }
+
+    /// Puts a summary between the facts and the text. A translation stands below its paragraph, as in the edited text of an episode.
+    func finish(_ id: String, made: String, tldr: String, writer: String, translations: [String: String] = [:]) throws -> (title: String, rev: Int)? {
+        try load()
+        guard let entry = entries[id], !entry.archived else { return nil }
+        let old = try parts(entry), made = made.trimmingCharacters(in: .whitespacesAndNewlines)
+        var rest = old.rest
+        if !translations.isEmpty {
+            let paragraphs = SpeechScript.splitParagraphs(rest)
+            rest = paragraphs.enumerated().map { place, paragraph in
+                let block = translations[paragraph].map { SpeechScript.translationBlock(paragraph, $0) } ?? ""
+                return block.isEmpty || place + 1 < paragraphs.count && paragraphs[place + 1] == block ? paragraph : paragraph + "\n\n" + block
+            }.joined(separator: "\n\n")
+        }
+        if rest == Self.placeholder, entry.page == nil { rest = "" }
+        let heading = Self.headings[entry.video ?? entry.audio ?? entry.link.flatMap(InboxItem.video) != nil ? 0 : 1]
+        let body = [old.head, made, rest.isEmpty ? "" : heading + "\n\n" + rest].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        do { try Data(made.utf8).write(to: folder(id).appending(path: "made.md"), options: Self.options) } catch { throw Problem.disk }
+        let new = try replace(entry, title: entry.title, body: body) {
+            $0.writer = writer
+            if !tldr.isEmpty { $0.summary = String(tldr.prefix(160)) }
+            // A summary does not make an article newer.
+            $0.updated = entry.updated
+        }
+        try? FileManager.default.removeItem(at: folder(id).appending(path: "Answers"))
+        return (new.title, new.rev)
+    }
+
+    /// Work that goes on in the background writes on a locked phone.
+    static var workOptions: Data.WritingOptions {
+        #if os(iOS)
+        [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+        #else
+        .atomic
+        #endif
+    }
+
+    /// Keeps what was said in an episode, so that nothing has to be asked or heard again.
+    func keep(_ words: Transcript, of id: String) throws -> (title: String, rev: Int)? {
+        try load()
+        guard var entry = entries[id] else { return nil }
+        do { try JSONEncoder().encode(words).write(to: folder(id).appending(path: "words.json"), options: Self.workOptions) } catch { throw Problem.disk }
+        let isNamed = !words.title.isEmpty && (entry.title == entry.link || entry.title == entry.link.flatMap { URL(string: $0)?.host() } || SparkText.hasVisibleText(entry.title) == false)
+        if isNamed { entry.title = String(words.title.prefix(300)) }
+        if entry.feed == nil {
+            // A video that the person collected is an episode from now on.
+            if !words.show.isEmpty { entry.source = String(words.show.prefix(200)) }
+            if entry.category == "剪藏", entry.link.flatMap(InboxItem.video) != nil { entry.category = "播客" }
+        }
+        if entry.seconds == nil, words.seconds > 0 { entry.seconds = words.seconds }
+        entry.hasWords = true
+        try save(entry)
+        return (entry.title, entry.rev)
+    }
+
+    func words(of id: String) throws -> Transcript? {
+        try load()
+        guard entries[id]?.hasWords == true else { return nil }
+        return (try? Data(contentsOf: folder(id).appending(path: "words.json"))).flatMap { try? JSONDecoder().decode(Transcript.self, from: $0) }
+    }
+
+    /// Answers of a model, by the question. Work that was interrupted goes on without paying twice.
+    func answer(_ question: String, for id: String) -> String? {
+        try? String(contentsOf: folder(id).appending(path: "Answers").appending(path: question), encoding: .utf8)
+    }
+
+    func keep(answer: String, to question: String, for id: String) throws {
+        guard entries[id] != nil else { throw CancellationError() }
+        let place = folder(id).appending(path: "Answers")
+        do {
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            try Data(answer.utf8).write(to: place.appending(path: question), options: Self.workOptions)
+        } catch { throw Problem.disk }
+    }
+
+    func forgetAnswers(for id: String) { try? FileManager.default.removeItem(at: folder(id).appending(path: "Answers")) }
 
     /// Only for what already lies in the trash.
     func delete(_ id: String) throws {
