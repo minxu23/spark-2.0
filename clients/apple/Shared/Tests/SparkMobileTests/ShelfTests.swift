@@ -1,0 +1,325 @@
+import Foundation
+import SparkCore
+import Testing
+@testable import SparkMobile
+
+/// Sorting, days, search, folding and what is done with many rows at once.
+@MainActor @Suite final class ShelfTests {
+    private nonisolated let root = FileManager.default.temporaryDirectory.appending(path: "spark-shelf-" + UUID().uuidString)
+    private var held = [MobileSession]()
+
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    private func opened(_ library: LocalLibrary) async throws -> (session: MobileSession, connection: Connection) {
+        let session = MobileSession(store: MemoryStore(), notes: root.appending(path: "Reading"), library: library,
+                                    readPage: { _ in throw URLError(.notConnectedToInternet) }, loadFeed: { _ in throw URLError(.notConnectedToInternet) })
+        held.append(session)
+        session.showLibrary()
+        return (session, try #require(session.current))
+    }
+
+    private var library: LocalLibrary { LocalLibrary(root.appending(path: "Local")) }
+
+    private let feed = Feed(title: "合成周刊", kind: "信息", group: "", address: "https://example.org/feed", start: 5)
+
+    @discardableResult private func add(_ library: LocalLibrary, _ title: String, _ text: String = "正文。", published: Int? = nil, at: Int = 1_000_000, of feed: Feed? = nil,
+                                        author: String = "", audio: String = "") async throws -> String {
+        var item = FeedItem()
+        (item.title, item.text, item.key, item.author, item.audio) = (title, text, title, author, audio)
+        item.published = published.map { Date(timeIntervalSince1970: Double($0)) }
+        return try #require(try await library.take(item, of: feed ?? self.feed, at: Date(timeIntervalSince1970: Double(at))))
+    }
+
+    // MARK: Sorting
+
+    @Test func everyOrderGoesOnOverItsPages() async throws {
+        let library = library
+        for number in 0..<230 { try await add(library, "文章 \(number)", published: 5_000_000 - number * 10, at: 1_000_000 + number / 3) }
+        let list = try await opened(library).connection.shelf
+        func all(_ order: ShelfOrder) async -> [ShelfItem] {
+            await list.reload(order: order)
+            while list.hasMore { await list.loadMore() }
+            return list.items
+        }
+        for order in ShelfOrder.allCases {
+            let rows = await all(order)
+            #expect(Set(rows.map(\.id)).count == 230 && rows.count == 230 && list.order == order)
+            switch order {
+            case .newest: #expect(rows.map(\.updated) == rows.map(\.updated).sorted(by: >))
+            case .oldest: #expect(rows.map(\.updated) == rows.map(\.updated).sorted())
+            case .published: #expect(rows.compactMap(\.published) == rows.compactMap(\.published).sorted(by: >))
+            case .name: #expect(rows.prefix(3).map(\.title) == ["文章 0", "文章 1", "文章 2"] && rows.last?.title == "文章 229")
+            }
+        }
+    }
+
+    @Test func namesGoBySoundAndUnknownDatesByArrival() async throws {
+        let library = library
+        try await add(library, "张三", published: 50, at: 300)
+        try await add(library, "阿里", at: 200)
+        try await add(library, "北京", published: 250, at: 100)
+        let list = try await opened(library).connection.shelf
+        await list.reload(order: .name)
+        #expect(list.items.map(\.title) == ["阿里", "北京", "张三"] && !list.hasDays)
+        await list.reload(order: .published)
+        #expect(list.items.map(\.title) == ["北京", "阿里", "张三"] && list.items.map(list.moment) == [250, 200, 50])
+    }
+
+    @Test func aServiceIsNeverAskedForAnotherOrder() async throws {
+        let service = FakeService()
+        await service.set { $0.shelfPages["|"] = ["items": [], "next": NSNull()] }
+        let connection = try #require(await connect(service).connection)
+        await connection.shelf.reload(order: .name)
+        let bodies = await service.calls.filter { $0.operation == "shelf" }.map { String(decoding: $0.body, as: UTF8.self) }
+        #expect(connection.shelf.order == .newest && bodies.count == 1 && !bodies[0].contains("order"))
+    }
+
+    // MARK: Days
+
+    @Test func rowsStandUnderDaysAndThenMonths() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Asia/Shanghai"))
+        func moment(_ year: Int, _ month: Int, _ day: Int, _ hour: Int) -> Int {
+            Int(calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!.timeIntervalSince1970)
+        }
+        let now = Date(timeIntervalSince1970: Double(moment(2026, 12, 3, 9)))
+        let moments = [moment(2026, 12, 3, 8), moment(2026, 12, 3, 0), moment(2026, 12, 2, 23), moment(2026, 11, 27, 0), moment(2026, 11, 26, 23), moment(2026, 11, 1, 0), moment(2025, 11, 1, 0)]
+        let items = moments.enumerated().map { ShelfItem(kind: .doc, id: "\($0)", title: "", rev: 1, updated: $1) }
+        let days = ShelfDays.of(items, now: now, calendar: calendar, moment: \.updated)
+        #expect(days.map(\.title) == ["今天，12月3日 周四", "昨天，12月2日 周三", "11月27日 周五", "2026年11月", "2025年11月"])
+        #expect(days.map(\.items.count) == [2, 1, 1, 2, 1] && Set(days.map(\.id)).count == 5)
+        // The other way round the month comes first and the days follow.
+        #expect(ShelfDays.of(items.reversed(), now: now, calendar: calendar, moment: \.updated).map(\.items.count) == [1, 2, 1, 1, 2])
+    }
+
+    // MARK: Search
+
+    @Test func aSearchFindsTextsNotesAndTranscripts() async throws {
+        let library = library
+        let body = try await add(library, "一", "开头。\n\n这里说到**量子**计算机。\n\n再说一次量子计算机。", at: 500)
+        let noted = try await add(library, "二", "一段被划线的话。", at: 400), thought = try await add(library, "三", at: 300)
+        let heard = try await add(library, "四", at: 200, audio: "https://example.org/a.mp3"), named = try await add(library, "量子 计算机入门", at: 100)
+        try await add(library, "五", "没有关系。", at: 600)
+        _ = try await library.keep(Transcript(parts: [.init(at: 0, text: "大家好"), .init(at: 9, text: "今天聊量子计算机的进展")], language: "zh", origin: .heard, title: "", seconds: 0, show: ""), of: heard)
+        let (_, connection) = try await opened(library), list = connection.shelf
+        let page = connection.page(kind: .doc, id: noted, title: "", updated: 0)
+        await page.open()
+        let mark = try #require(page.highlight(0..<4, at: [page.current[0].id]))
+        page.setNote(mark, "想到量子计算机")
+        connection.page(kind: .doc, id: thought, title: "", updated: 0).setReflection("量子计算机还很远")
+
+        await list.reload(query: "量子计算机")
+        #expect(list.items.map(\.id) == [body, noted, thought, heard] && !list.isCut)
+        let hits = list.items.map { list.hits[$0.key] }
+        #expect(hits.map(\.?.place) == [.body, .note, .reflection, .transcript])
+        // Marks inside the words do not hide them.
+        #expect(hits[0]?.excerpt == "这里说到量子计算机。" && hits[1]?.mark == mark && hits[3]?.part == 1)
+        await list.reload(query: "量子")
+        #expect(list.items.first?.id == named && list.items.count == 5)
+
+        // It opens where the words stand, also when the page was open before.
+        page.seek("量子计算机", hits[1]!)
+        #expect(page.placeID == page.current[0].id && page.isAsked)
+        let first = connection.page(kind: .doc, id: body, title: "", updated: 0)
+        first.seek("量子计算机", hits[0]!)
+        await first.open()
+        #expect(first.current.first { $0.id == first.placeID }?.kind == .paragraph("这里说到**量子**计算机。"))
+        first.go(to: .body, block: first.current[0].id)
+        first.seek("量子计算机", hits[0]!)
+        #expect(first.placeID != first.current[0].id)
+        let other = connection.page(kind: .doc, id: heard, title: "", updated: 0)
+        other.seek("量子计算机", hits[3]!)
+        await other.open()
+        #expect(other.aside == .words(1))
+        let third = connection.page(kind: .doc, id: thought, title: "", updated: 0)
+        await third.open()
+        third.seek("量子计算机", hits[2]!)
+        #expect(third.aside == .notes)
+    }
+
+    @Test func neitherCaseNorWidthNorAccentsHideWords() async throws {
+        let library = library
+        try await add(library, "一", "用 ＧＰＴ－５ 写的 Résumé。")
+        let list = try await opened(library).connection.shelf
+        for words in ["gpt-5", "ＧＰＴ-5", "résumé", "写的"] {
+            await list.reload(query: words)
+            #expect(list.items.count == 1, "\(words)")
+        }
+        await list.reload(query: "gpt-6")
+        #expect(list.items.isEmpty && list.problem == nil)
+    }
+
+    @Test func wordsInAnAddressAreFoundWithoutAnExcerpt() async throws {
+        let library = library
+        try await add(library, "一", "见[这里](<https://example.com/hidden-name>)。")
+        let list = try await opened(library).connection.shelf
+        await list.reload(query: "hidden-name")
+        #expect(list.items.count == 1 && list.hits.isEmpty)
+    }
+
+    @Test func aCommonWordShowsTheFirstHundredFifty() async throws {
+        let library = library
+        for number in 0..<160 { try await add(library, "文章 \(number)", "常见的词。", at: 1000 - number) }
+        let list = try await opened(library).connection.shelf
+        await list.reload(query: "常见")
+        #expect(list.items.count == 150 && list.isCut && !list.hasMore && list.items.first?.title == "文章 0")
+    }
+
+    @Test func aFilterNarrowsASearch() async throws {
+        let library = library, other = Feed(title: "另一个", kind: "信息", group: "", address: "https://example.net/feed", start: 5)
+        try await add(library, "一", "相同的词")
+        try await add(library, "二", "相同的词", of: other)
+        let connection = try await opened(library).connection, list = connection.list(ShelfFilter(source: "另一个"))
+        await list.reload(query: "相同")
+        #expect(list.items.map(\.title) == ["二"])
+    }
+
+    @Test func notesOfThisPhoneAreFoundBesideAService() async throws {
+        let service = FakeService()
+        await service.set {
+            $0.shelfPages["|"] = ["items": [ReadingTests.row("a"), ReadingTests.row("b")], "next": NSNull()]
+            $0.shelfPages["心得|"] = ["items": [ReadingTests.row("b")], "next": NSNull()]
+        }
+        let connection = try #require(await connect(service).connection)
+        await connection.shelf.reload()
+        connection.page(connection.shelf.items[0]).setReflection("一点心得")
+        await connection.shelf.reload(query: "心得")
+        #expect(connection.shelf.items.map(\.id) == ["b"] && connection.shelf.noted.map(\.id) == ["a"])
+        #expect(connection.shelf.hits.values.map(\.excerpt) == ["一点心得"])
+        await connection.shelf.reload(query: "")
+        #expect(connection.shelf.noted.isEmpty && connection.shelf.hits.isEmpty)
+    }
+
+    // MARK: Facts
+
+    @Test func anArticleNamesItsAuthorAndDate() async throws {
+        let library = library, published = 1_796_100_000
+        let id = try await add(library, "一", published: published, author: "林一")
+        try await add(library, "二", author: "合成周刊")
+        let connection = try await opened(library).connection
+        await connection.shelf.reload()
+        #expect(Set(connection.shelf.items.map(\.author)) == ["林一", nil])
+        let page = connection.page(kind: .doc, id: id, title: "", updated: 0)
+        await page.open()
+        #expect(page.document?.author == "林一" && page.document?.published == published)
+        #expect(page.document?.body.contains(" · 作者：林一") == true)
+        #expect(page.facts.contains("林一") && page.facts.contains(Date(timeIntervalSince1970: Double(published)).formatted(date: .long, time: .omitted)))
+    }
+
+    @Test(arguments: [("- 来源：某报\n- 作者：林一\n- 发表时间：2026-12-01 08:30\n\n正文", "林一", true), ("发表于：2026-12-01 · 时长：1:02:03 · 作者：林一\n\n正文", "林一", true),
+                      ("---\nauthor: \"Lin Yi\"\npublished: 2026-12-01\n---\n正文", "Lin Yi", true), ("作者：https://example.org/me\n\n正文", nil, false), ("正文里说作者很多", nil, false)])
+    func factsAreReadFromTheText(_ body: String, _ author: String?, _ dated: Bool) {
+        let facts = ArticleFacts(in: body)
+        #expect(facts.author == author)
+        #expect(facts.published.map { Calendar.current.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: Double($0))) } == (dated ? DateComponents(year: 2026, month: 12, day: 1) : nil))
+        if body.contains("时长") { #expect(facts.seconds == 3723) }
+    }
+
+    @Test(arguments: [("<dc:creator>林一</dc:creator>", "林一"), ("<author>me@example.org (Lin Yi)</author>", "Lin Yi"), ("<author>me@example.org</author>", ""), ("<itunes:author>某台</itunes:author>", "某台"),
+                      ("<author><name>林一</name><uri>https://example.org</uri></author>", "林一")])
+    func aFeedNamesTheAuthor(_ mark: String, _ author: String) throws {
+        let feed = "<rss xmlns:dc='d' xmlns:itunes='i'><channel><title>站</title><item><title>一</title><link>https://example.org/1</link>\(mark)</item></channel></rss>"
+        #expect(try #require(FeedReader.read(Data(feed.utf8), from: URL(string: "https://example.org/feed")!)).items.first?.author == author)
+    }
+
+    @Test func aPageThatNamesItsAuthorTellsTheText() async throws {
+        let library = library, inbox = Inbox(folder: InboxFolder(root.appending(path: "Inbox")))
+        let id = try #require(inbox.store(title: "example.org", address: "https://example.org/a", remark: "备注"))
+        let entry = try await library.collect(try #require(inbox.items.first { $0.id == id }), files: [])
+        _ = try await library.arrived(entry, title: "原题", text: "第一段。", facts: ArticleFacts(author: "林一", published: ArticleFacts.moment("2026-12-01")))
+        #expect(try await library.whole(entry)?.body == "备注\n\n发表于：2026-12-01 · 作者：林一\n\n原网页：https://example.org/a\n\n第一段。")
+        #expect(try await library.entry(entry)?.author == "林一")
+        #expect(try await library.entry(entry)?.summary == "备注 第一段。")
+    }
+
+    // MARK: Many at once
+
+    @Test func severalArticlesGoIntoTheTrashTogether() async throws {
+        let library = library
+        for name in ["一", "二", "三"] { try await add(library, name) }
+        let connection = try await opened(library).connection
+        await connection.shelf.reload()
+        let gone = connection.shelf.items.filter { $0.title != "二" }
+        #expect(gone.allSatisfy(connection.canArchive))
+        #expect(await connection.archive(gone) == nil)
+        #expect(connection.shelf.items.map(\.title) == ["二"])
+        await connection.loadTrash()
+        #expect(Set(connection.trash.value?.map(\.title) ?? []) == ["一", "三"])
+        let missing = ["x", "y"].map { ShelfItem(kind: .doc, id: $0, title: "", rev: 1, updated: 1) }
+        #expect(await connection.archive(missing + connection.shelf.items)?.hasPrefix("有 2 篇没有移动。") == true)
+        #expect(connection.shelf.items.isEmpty)
+    }
+
+    @Test func aRowIsSharedByItsPageOrAsOwnText() async throws {
+        let library = library, connection = try await opened(library).connection
+        let plain = try await add(library, "一", "自己写的。")
+        var item = FeedItem()
+        (item.title, item.link, item.text) = ("二", "https://example.org/2", "正文")
+        _ = try await library.take(item, of: feed, at: .now)
+        await connection.shelf.reload()
+        let rows = connection.shelf.items
+        #expect(await connection.share(try #require(rows.first { $0.title == "二" })) == .page(URL(string: "https://example.org/2")!))
+        #expect(await connection.share(try #require(rows.first { $0.id == plain })) == .text("一\n\n自己写的。"))
+    }
+
+    @Test func aServiceGivesOutOnlyThePage() async throws {
+        let service = FakeService()
+        await service.set {
+            $0.shelfPages["|"] = ["items": [ReadingTests.row("a"), ReadingTests.row("b")], "next": NSNull()]
+            $0.documents["a"] = ReadingTests.document("a", body: "原网页：https://example.org/a\n\n别人写的")
+            $0.documents["b"] = ReadingTests.document("b", body: "别人写的")
+        }
+        let connection = try #require(await connect(service).connection)
+        await connection.shelf.reload()
+        #expect(await connection.share(connection.shelf.items[0]) == .page(URL(string: "https://example.org/a")!))
+        #expect(await connection.share(connection.shelf.items[1]) == .problem("这篇没有原网页，不能分享。"))
+    }
+
+    @Test func aPlanTellsWhatWouldBeSentAndWhatNot() async throws {
+        let library = library, long = String(repeating: "很长的正文。", count: 100), show = Feed(title: "合成播客", kind: "播客", group: "", address: "https://example.org/show", start: 5)
+        let fresh = try await add(library, "新的", long), done = try await add(library, "写过的", long), short = try await add(library, "短的")
+        let audio = try await add(library, "节目", "简介", of: show, audio: "https://example.org/a.mp3")
+        _ = try await library.finish(done, made: "## 小结\n\n好。", tldr: "好", writer: "合成模型")
+        let (session, _) = try await opened(library), episodes = try #require(session.episodes)
+        let plan = await episodes.plan([fresh, done, short, audio])
+        #expect(plan.articles == [.init(id: fresh, title: "新的")] && (plan.done, plan.silent, plan.unfit) == (1, 1, 1))
+        #expect(plan.skipped == "1 篇已有小结或正在排队，1 篇只有音频，要逐篇点「转写」，1 篇正文太短或还没取到")
+        // Nothing is on the list before the person agrees.
+        #expect(episodes.jobs.isEmpty)
+        episodes.start(plan.articles)
+        #expect(episodes.jobs.map(\.id) == [fresh] && episodes.job(fresh)?.isAutomatic == false)
+        #expect(await episodes.plan([fresh]).articles.isEmpty)
+    }
+
+    // MARK: Sources
+
+    @Test func subscriptionsCountWhatIsUnread() async throws {
+        let library = library, other = Feed(title: "另一个", kind: "信息", group: "", address: "https://example.net/feed", start: 5)
+        for number in 0..<3 { try await add(library, "一 \(number)", at: 100 + number) }
+        try await add(library, "二", at: 900, of: other)
+        let (session, connection) = try await opened(library), subscriptions = try #require(session.subscriptions)
+        await connection.shelf.reload()
+        connection.set(.read, true, of: try #require(connection.shelf.items.first { $0.title == "一 1" }))
+        await subscriptions.count()
+        #expect(subscriptions.tally(feed) == .init(count: 3, unread: 2, latest: 102))
+        #expect(subscriptions.sorted([feed, other], by: .newest).map(\.title) == ["另一个", "合成周刊"])
+        #expect(subscriptions.sorted([other, feed], by: .unread).map(\.title) == ["合成周刊", "另一个"])
+        #expect(await subscriptions.unread(of: [feed]).count == 2)
+        // The list that opens shows the same number.
+        let list = connection.list(ShelfFilter(source: feed.title))
+        await list.reload()
+        #expect(list.items.count == 3)
+    }
+
+    @Test func aFoldedSourceIsOneRowAndStaysSo() throws {
+        let items = [("a", "甲"), ("b", "乙"), ("c", "甲"), ("d", "")].map { ShelfItem(kind: .doc, id: $0.0, title: $0.0, rev: 1, updated: 1, source: $0.1) }
+        #expect(ShelfRow.of(items, folded: ["甲"]).map(\.id) == ["source 甲", "doc/b", "doc/d"])
+        #expect(ShelfRow.of(items, folded: []).count == 4)
+        let folded = FoldedSources(folder: root, name: "a.json")
+        folded.set("甲", true)
+        folded.set("", true)
+        #expect(FoldedSources(folder: root, name: "a.json").names == ["甲"])
+        FoldedSources.erase(in: root)
+        #expect(FoldedSources(folder: root, name: "a.json").names.isEmpty)
+    }
+}

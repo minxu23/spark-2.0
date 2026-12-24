@@ -12,8 +12,12 @@ public struct CaptureFailure: LocalizedError, Sendable {
         public let title:String
         public let markdown:String
         public let url:URL
+        /// What the page says about itself, in its own words. Empty when it says nothing.
+        public let author, published:String
 
-        public init(title:String, markdown:String, url:URL) { (self.title,self.markdown,self.url) = (title,markdown,url) }
+        public init(title:String, markdown:String, url:URL, author:String = "", published:String = "") {
+            (self.title,self.markdown,self.url,self.author,self.published) = (title,markdown,url,author,published)
+        }
     }
     private var failure:Error?
     private var finished = false
@@ -140,14 +144,14 @@ public struct CaptureFailure: LocalizedError, Sendable {
             }
             try Task.checkCancellation()
             if let failure {throw failure}
-            guard values.count == 4, fixtureMode || view.url == finalURL else {continue}
+            guard values.count >= 4, fixtureMode || view.url == finalURL else {continue}
             let snapshot = values + [finalURL.absoluteString]
             stable = last == snapshot ? stable+1 : 0
             last = snapshot
             guard stable >= 4 && i >= 10 else {continue}
             if !values[3].isEmpty {throw CaptureFailure(values[3])}
             if !values[1].isEmpty && (!requiresBody || values[2] == "body") {
-                return Page(title:values[0],markdown:values[1],url:finalURL)
+                return Page(title:values[0],markdown:values[1],url:finalURL,author:values.count > 4 ? values[4] : "",published:values.count > 5 ? values[5] : "")
             }
         }
         throw CaptureFailure("未提取到可读正文。请检查原网页，或手动粘贴。")
@@ -343,6 +347,18 @@ public struct CaptureFailure: LocalizedError, Sendable {
                 || document.querySelector('main,[role="main"]') || document.body
               const clean = s => s.replace(/\s+/g,' ').trim()
               const titleText = clean(document.title)
+              // Who wrote it and when, as the page tells search engines.
+              const facts = () => {
+                const meta = names => names.map(n => clean(document.querySelector(`meta[property="${n}" i],meta[name="${n}" i],meta[itemprop="${n}" i]`)?.content || '')).find(Boolean) || ''
+                const things = []
+                for (const script of [...document.querySelectorAll('script[type="application/ld+json"]')].slice(0,20)) {
+                  try { const value = JSON.parse(script.textContent); things.push(...[value].flat(), ...[value].flat().flatMap(v => v?.['@graph'] || [])) } catch {}
+                }
+                const article = things.find(t => t && [t['@type']].flat().some(k => /(?:Article|Posting|Report)$/.test(k)) && (t.author || t.datePublished)) || {}
+                const names = [article.author].flat().map(a => clean(String(typeof a === 'string' ? a : a?.name || ''))).filter(Boolean)
+                return [(names.slice(0,3).join('、') || meta(['author','article:author','dc.creator','parsely-author'])).slice(0,200),
+                        clean(String(article.datePublished || '') || meta(['article:published_time','datePublished','pubdate','publishdate','parsely-pub-date','dc.date'])).slice(0,40)]
+              }
               const visible = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'
               const gate = /(?:sign in|log in|login|subscribe|register)\s+(?:now\s+)?to\s+(?:continue|read|view|access)|(?:please\s+)?(?:sign in|log in)\s+to\s+your account|(?:请)?(?:登录|登陆|注册|订阅|付费)\s*后\s*(?:继续\s*)?(?:阅读|查看)|仅限(?:付费)?会员|请完成.{0,8}验证|完成验证后即可继续访问/i
               const blockedTitle = /^(?:403(?: forbidden)?|404(?: not found)?|access denied|forbidden|page not found|just a moment|verify (?:that )?you are human|sign in|log in|login|登录|请登录|访问受限|页面不存在)(?:\s*[.!…。]*\s*$|\s*[|:：–—-])/i
@@ -467,7 +483,8 @@ public struct CaptureFailure: LocalizedError, Sendable {
               // Some pages hold the same text once for each screen size.
               if (wantsArticle) markdown = markdown.split('\n\n').filter((part,i,all) => part.length < 40 || part !== all[i-1]).join('\n\n')
               if (markdown.length > 2000000) return ['', '', '', '网页正文过大，请手动选择需要的内容。']
-              return [title.slice(0,500),markdown,(text || image) && !endsInTeaser ? 'body' : 'links','']
+              const [author,published] = facts()
+              return [title.slice(0,500),markdown,(text || image) && !endsInTeaser ? 'body' : 'links','',author,published]
             }
             """#
 }

@@ -42,6 +42,9 @@ public struct ShelfFilter: Hashable, Sendable {
     }
 }
 
+/// How a list is sorted. A service sends the newest first and knows no other way.
+public enum ShelfOrder: String, Sendable, CaseIterable { case newest, oldest, published, name }
+
 public struct ShelfFacets: Codable, Sendable, Equatable {
     public struct Count: Codable, Sendable, Equatable {
         public let name: String

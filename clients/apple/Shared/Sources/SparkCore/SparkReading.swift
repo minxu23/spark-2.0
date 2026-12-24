@@ -304,8 +304,9 @@ public actor ReadingClient {
     }
 
     public func shelf(query: String = "", today: Int = 0, after: String = "",
-                      filter: ShelfFilter = ShelfFilter()) async throws -> ShelfPage {
-        try await call(.shelf, filter.payload.merging(["query": query, "today": today, "after": after]) { $1 })
+                      filter: ShelfFilter = ShelfFilter(), order: ShelfOrder = .newest) async throws -> ShelfPage {
+        let sorted = order == .newest ? [:] : ["order": order.rawValue]
+        return try await call(.shelf, filter.payload.merging(sorted) { $1 }.merging(["query": query, "today": today, "after": after]) { $1 })
     }
 
     public func facets() async throws -> ShelfFacets { try await call(.facets) }

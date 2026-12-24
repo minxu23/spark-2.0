@@ -37,6 +37,8 @@ import SparkCore
     }
     public private(set) var problem: String?
     public private(set) var damaged = 0
+    /// How many articles there are of every source, by its name.
+    public private(set) var tallies = [String: LocalLibrary.Tally]()
     /// Whether opening Spark asks the sources when an hour has passed.
     public var isAutomatic: Bool {
         didSet {
@@ -71,6 +73,35 @@ import SparkCore
     public var failed: [Feed] { feeds.filter { $0.failure != nil } }
     public var lastChecked: Date? { feeds.compactMap(\.checked).max() }
     public var groups: [String] { Set(feeds.map(\.group)).filter { !$0.isEmpty }.sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
+
+    public func tally(_ feed: Feed) -> LocalLibrary.Tally? { tallies[feed.title] }
+    public var unread: Int { Set(feeds.map(\.title)).reduce(0) { $0 + (tallies[$1]?.unread ?? 0) } }
+
+    /// Counts the articles again. The last numbers stay while the phone is locked.
+    public func count() async {
+        guard let store = session?.local?.store, let new = try? await library.tallies(store.states), new != tallies else { return }
+        tallies = new
+    }
+
+    /// The unread articles of these subscriptions, for writing summaries of them.
+    public func unread(of feeds: [Feed]) async -> [String] {
+        guard let store = session?.local?.store else { return [] }
+        return (try? await library.unread(of: Set(feeds.map(\.title)), store.states)) ?? []
+    }
+
+    public enum Order: String, CaseIterable, Sendable { case newest, name, unread }
+
+    /// Those of the same rank go by their names.
+    public func sorted(_ feeds: [Feed], by order: Order) -> [Feed] {
+        func rank(_ feed: Feed) -> Int {
+            switch order {
+            case .newest: tally(feed)?.latest ?? 0
+            case .unread: tally(feed)?.unread ?? 0
+            case .name: 0
+            }
+        }
+        return feeds.map { (rank($0), $0) }.sorted { $0.0 != $1.0 ? $0.0 > $1.0 : Self.goesBefore($0.1, $1.1) }.map(\.1)
+    }
 
     // MARK: Files
 

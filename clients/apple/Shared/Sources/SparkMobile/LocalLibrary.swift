@@ -25,7 +25,15 @@ public actor LocalLibrary {
 
     /// What the person did with an article. It lives in the reading state of this phone and not in the library.
     public struct State: Sendable, Equatable {
-        var read = false, starred = false, later = false, notes = 0
+        struct Mark: Sendable, Equatable {
+            let id: UUID
+            let quote, note: String
+        }
+        var read = false, starred = false, later = false
+        var marks = [Mark]()
+        var reflection = ""
+
+        var notes: Int { marks.count + (reflection.isEmpty ? 0 : 1) }
     }
 
     public typealias States = @MainActor @Sendable () -> [String: State]
@@ -57,6 +65,7 @@ public actor LocalLibrary {
         var feed: UUID?
         var link: String?
         var published: Int?
+        var author: String?
         var seconds: Int?
         var audio: String?
         var video: String?
@@ -89,7 +98,9 @@ public actor LocalLibrary {
 
     public nonisolated let root: URL
     private nonisolated var documents: URL { root.appending(path: "Documents") }
-    private var entries = [String: Entry]()
+    private var entries = [String: Entry]() { didSet { ordered = [:] } }
+    /// What is not in the trash, by the way it was asked for. Every page of a list needs all of it.
+    private var ordered = [ShelfOrder: [Entry]]()
     private var loaded = false
     /// Told after every change of an article.
     private var changed: (@Sendable () -> Void)?
@@ -137,7 +148,7 @@ public actor LocalLibrary {
     /// Remembers what the person deleted for good. A folder that is merely missing or broken says nothing about that.
     private func grave(_ id: String) -> URL { root.appending(path: "Deleted").appending(path: id) }
     private func folder(_ id: String) -> URL { documents.appending(path: id) }
-    private static func body(_ rev: Int) -> String { "body-\(rev).md" }
+    static func body(_ rev: Int) -> String { "body-\(rev).md" }
 
     private func load() throws {
         guard !loaded else { return }
@@ -213,7 +224,7 @@ public actor LocalLibrary {
         if lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") { lines = lines[(end + 1)...] }
         var words = ""
         for line in lines where words.count < 160 {
-            guard !line.hasPrefix("#"), !line.hasPrefix("!["), !line.hasPrefix("原网页："), !line.hasPrefix("发表于："), !line.hasPrefix("时长："), !line.hasPrefix("```"), line != placeholder else { continue }
+            guard !line.hasPrefix("#"), !line.hasPrefix("!["), !line.hasPrefix("原网页："), !line.hasPrefix("发表于："), !line.hasPrefix("时长："), !line.hasPrefix("作者："), !line.hasPrefix("```"), line != placeholder else { continue }
             let plain = ArticleText.plain(String(line.prefix(600))).trimmingCharacters(in: CharacterSet(charactersIn: ">-*| ").union(.whitespaces))
             if !plain.isEmpty { words += (words.isEmpty ? "" : " ") + plain }
         }
@@ -264,15 +275,14 @@ public actor LocalLibrary {
         })
         else { return nil }
         let page = item.isWhole ? nil : link
-        var facts = [String]()
-        if let published = item.published { facts.append("发表于：" + published.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())) }
-        if item.seconds > 0 { facts.append("时长：" + Duration.seconds(item.seconds).formatted(.time(pattern: item.seconds < 3600 ? .minuteSecond : .hourMinuteSecond))) }
+        // Many shows name themselves as the author.
+        let facts = ArticleFacts(author: item.author.isEmpty || item.author == feed.title ? nil : item.author, published: published, seconds: item.seconds > 0 ? item.seconds : nil)
         let begin = page == nil ? "" : Self.excerpt(item.text)
-        let body = [facts.joined(separator: " · "), begin.isEmpty ? "" : "> " + begin, link.map { "原网页：" + $0 } ?? "",
+        let body = [facts.line, begin.isEmpty ? "" : "> " + begin, link.map { "原网页：" + $0 } ?? "",
                     page == nil ? item.text : Self.placeholder].filter { !$0.isEmpty }.joined(separator: "\n\n")
         let entry = Entry(id: id, title: String(item.title.prefix(300)), rev: 1, created: Self.now, updated: Int(date.timeIntervalSince1970), category: feed.kind,
                           source: feed.title, summary: Self.excerpt(item.text), page: page.map { .waiting($0) }, feed: feed.id, link: link,
-                          published: item.published.map { Int($0.timeIntervalSince1970) }, seconds: item.seconds > 0 ? item.seconds : nil,
+                          published: published, author: facts.author, seconds: facts.seconds,
                           audio: item.audio.isEmpty ? nil : item.audio, video: item.video.isEmpty ? nil : item.video,
                           given: page != nil && item.text.count > begin.count ? item.text : nil,
                           transcript: item.transcript.isEmpty ? nil : item.transcript)
@@ -302,7 +312,7 @@ public actor LocalLibrary {
     }
 
     /// Puts the text of the page where it belongs. Nil when the person took that place out of the article meanwhile.
-    func arrived(_ id: String, title: String, text: String, files: [(name: String, data: Data)] = []) throws -> (title: String, rev: Int)? {
+    func arrived(_ id: String, title: String, text: String, facts: ArticleFacts = ArticleFacts(), files: [(name: String, data: Data)] = []) throws -> (title: String, rev: Int)? {
         try load()
         guard var entry = entries[id], let page = entry.page else { return nil }
         let address = switch page { case .waiting(let address): address; case .failed(let address, _): address }
@@ -316,8 +326,16 @@ public actor LocalLibrary {
         let isPlain = entry.title == address || entry.title == URL(string: address)?.host()
         let name = isPlain && SparkText.hasVisibleText(title) ? String(title.prefix(300)) : entry.title
         let more = try add(files, to: id)
-        let new = try replace(entry, title: name, body: old.replacingCharacters(in: place, with: text)) {
+        // What the subscription said about it stands there already.
+        let found = ArticleFacts(author: entry.author == nil ? facts.author : nil, published: entry.published == nil ? facts.published : nil)
+        var body = old.replacingCharacters(in: place, with: text)
+        if !found.line.isEmpty {
+            let origin = "原网页：" + address
+            if let line = body.range(of: origin), line.lowerBound < place.lowerBound { body.replaceSubrange(line, with: found.line + "\n\n" + origin) } else { body = found.line + "\n\n" + body }
+        }
+        let new = try replace(entry, title: name, body: body) {
             ($0.page, $0.given) = (nil, nil)
+            ($0.author, $0.published) = (entry.author ?? facts.author, entry.published ?? facts.published)
             $0.files += more
             // Reading its page does not make an article newer.
             if entry.feed != nil { $0.updated = entry.updated }
@@ -688,8 +706,29 @@ public actor LocalLibrary {
     nonisolated func send(_ states: @escaping States) -> SparkTransport.Send {
         { request, _, _ in
             let now = await states()
+            if let search = try await self.search(request, now) {
+                // Outside, because it may read every text. An article opens meanwhile.
+                return (try await search.answer(), Self.reply(to: request, 200))
+            }
             return try await self.answer(request, now)
         }
+    }
+
+    private nonisolated static func reply(to request: URLRequest, _ status: Int) -> HTTPURLResponse {
+        HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+    }
+
+    private static func input(_ request: URLRequest) -> [String: Any] {
+        (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+    }
+
+    /// Nil for everything but a list with words to look for.
+    private func search(_ request: URLRequest, _ states: [String: State]) throws -> LibrarySearch? {
+        guard request.url?.lastPathComponent == "shelf" else { return nil }
+        let input = Self.input(request), words = SearchWords(input["query"] as? String ?? "")
+        guard !words.text.isEmpty else { return nil }
+        try load()
+        return LibrarySearch(words: words, candidates: chosen(input, states).map { .init(entry: $0, state: states[$0.id] ?? State(), folder: folder($0.id)) })
     }
 
     private struct Refused: Error {
@@ -699,10 +738,9 @@ public actor LocalLibrary {
 
     private func answer(_ request: URLRequest, _ states: [String: State]) throws -> (Data, HTTPURLResponse) {
         try load()
-        let input = (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+        let input = Self.input(request)
         func reply(_ status: Int, _ value: Any) throws -> (Data, HTTPURLResponse) {
-            (try JSONSerialization.data(withJSONObject: value, options: .withoutEscapingSlashes),
-             HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+            (try JSONSerialization.data(withJSONObject: value, options: .withoutEscapingSlashes), Self.reply(to: request, status))
         }
         do {
             return try reply(200, value(request.url?.lastPathComponent ?? "", input, states))
@@ -719,8 +757,10 @@ public actor LocalLibrary {
         case "reader":
             let entry = try named(input["id"], present: true)
             guard input["kind"] as? String == ResourceKind.doc.rawValue else { throw Refused(status: 404, reason: "not_found") }
+            let facts: [String: Any?] = ["author": entry.author, "published": entry.published, "seconds": entry.seconds]
             return ["kind": "doc", "id": entry.id, "title": entry.title, "rev": entry.rev, "updated": entry.updated, "body": try text(entry), "summary": "",
-                    "section": "body", "paragraph": 0, "marks": [Any](), "version": 0, "owner": Self.member, "shared": false] as [String: Any]
+                    "section": "body", "paragraph": 0, "marks": [Any](), "version": 0, "owner": Self.member, "shared": false]
+                .merging(facts.compactMapValues { $0 }) { $1 }
         case "read":
             let entry = try named(input["id"])
             var files = [[String: Any]]()
@@ -784,7 +824,7 @@ public actor LocalLibrary {
 
     // MARK: Lists
 
-    private static func row(_ entry: Entry, _ state: State?) -> [String: Any] {
+    static func row(_ entry: Entry, _ state: State?) -> [String: Any] {
         let state = state ?? State()
         // Seen in the list, or an empty article would only be found days later.
         let summary = switch entry.page {
@@ -792,49 +832,116 @@ public actor LocalLibrary {
         case .waiting: "正文还没有取到"
         case nil: entry.summary
         }
+        let facts: [String: Any?] = ["author": entry.author, "published": entry.published, "link": entry.link]
         return ["kind": "doc", "id": entry.id, "title": entry.title, "rev": entry.rev, "updated": entry.updated, "owner": member, "shared": false,
                 "category": entry.category, "source": entry.source, "summary": summary, "read": state.read, "starred": state.starred,
-                "later": state.later, "notes": state.notes]
+                "later": state.later, "notes": state.notes].merging(facts.compactMapValues { $0 }) { $1 }
     }
 
-    private var present: [Entry] {
-        entries.values.filter { !$0.archived }.sorted { $0.updated != $1.updated ? $0.updated > $1.updated : $0.id < $1.id }
+    private var present: [Entry] { present(by: .newest) }
+
+    private func present(by order: ShelfOrder) -> [Entry] {
+        if let known = ordered[order] { return known }
+        let all = entries.values.filter { !$0.archived }.map { (rank: Rank($0, by: order), entry: $0) }
+        let sorted = all.sorted { $0.rank.goesBefore($1.rank, by: order) }.map(\.entry)
+        ordered[order] = sorted
+        return sorted
     }
 
-    private func shelf(_ input: [String: Any], _ states: [String: State]) -> [String: Any] {
-        let words = (input["query"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines), today = input["today"] as? Int ?? 0
+    /// What decides the place of an article in a list. It also names the last row of a page, which may be gone when the next one is asked for.
+    private struct Rank {
+        let id: String
+        var moment = 0
+        var name = ""
+
+        init(_ entry: Entry, by order: ShelfOrder) {
+            id = entry.id
+            switch order {
+            case .newest, .oldest: moment = entry.updated
+            case .published: moment = entry.published ?? entry.updated
+            case .name: name = entry.title
+            }
+        }
+
+        init?(cursor: String, by order: ShelfOrder) {
+            // A title may have spaces, an identifier has none.
+            guard let space = cursor.lastIndex(of: " ") else { return nil }
+            id = String(cursor[cursor.index(after: space)...])
+            let value = String(cursor[..<space])
+            if order == .name { name = value } else {
+                guard let number = Int(value) else { return nil }
+                moment = number
+            }
+        }
+
+        func cursor(by order: ShelfOrder) -> String { (order == .name ? name : String(moment)) + " " + id }
+
+        func goesBefore(_ other: Rank, by order: ShelfOrder) -> Bool {
+            switch order {
+            case .oldest: return moment != other.moment ? moment < other.moment : id < other.id
+            case .newest, .published: return moment != other.moment ? moment > other.moment : id < other.id
+            case .name:
+                // By the sounds of the characters, as in Spark 1.0.
+                let result = name.compare(other.name, options: [.caseInsensitive, .numeric], locale: Self.chinese)
+                return result == .orderedSame ? id < other.id : result == .orderedAscending
+            }
+        }
+
+        private static let chinese = Locale(identifier: "zh_Hans")
+    }
+
+    /// What the filters leave, in the order that was asked for.
+    private func chosen(_ input: [String: Any], _ states: [String: State]) -> [Entry] {
+        let today = input["today"] as? Int ?? 0, order = ShelfOrder(rawValue: input["order"] as? String ?? "") ?? .newest
         let category = input["category"] as? String ?? "", source = input["source"] as? String ?? "", list = input["list"] as? String ?? ""
-        guard input["owned"] as? String != "others" else { return ["items": [Any]()] }
-        var rows = present.filter { entry in
+        guard input["owned"] as? String != "others" else { return [] }
+        return present(by: order).filter { entry in
+            guard entry.updated >= today, category.isEmpty || entry.category == (category == ShelfFilter.uncategorized ? "" : category),
+                  source.isEmpty || entry.source == source else { return false }
             let state = states[entry.id] ?? State()
-            let isListed = switch list {
+            return switch list {
             case "starred": state.starred
             case "later": state.later
             case "unread": !state.read
             case "notes": state.notes > 0
             default: true
             }
-            return isListed && entry.updated >= today && (category.isEmpty || entry.category == (category == ShelfFilter.uncategorized ? "" : category))
-                && (source.isEmpty || entry.source == source)
         }
-        // "updated id" of the last row of the page before.
-        if let after = input["after"] as? String, let space = after.firstIndex(of: " "), let stamp = Int(after[..<space]) {
-            let id = String(after[after.index(after: space)...])
-            rows = rows.filter { $0.updated < stamp || $0.updated == stamp && $0.id > id }
+    }
+
+    private func shelf(_ input: [String: Any], _ states: [String: State]) -> [String: Any] {
+        let order = ShelfOrder(rawValue: input["order"] as? String ?? "") ?? .newest
+        var rows = chosen(input, states)[...]
+        if let last = (input["after"] as? String).flatMap({ Rank(cursor: $0, by: order) }) {
+            rows = rows.drop { !last.goesBefore(Rank($0, by: order), by: order) }
         }
-        var found = [Entry]()
-        for entry in rows {
-            // One more than a page tells whether there is another one.
-            guard found.count <= 100 else { break }
-            // One text that cannot be read must not hide the others.
-            if words.isEmpty || Self.contains(entry.title, words) || (try? text(entry)).map({ Self.contains($0, words) }) == true { found.append(entry) }
-        }
-        var page: [String: Any] = ["items": found.prefix(100).map { Self.row($0, states[$0.id]) }]
-        if found.count > 100 { page["next"] = "\(found[99].updated) \(found[99].id)" }
+        var page: [String: Any] = ["items": rows.prefix(100).map { Self.row($0, states[$0.id]) }]
+        if rows.count > 100 { page["next"] = Rank(rows[rows.startIndex + 99], by: order).cursor(by: order) }
         return page
     }
 
-    private static func contains(_ text: String, _ words: String) -> Bool { text.range(of: words, options: [.caseInsensitive, .widthInsensitive]) != nil }
+    /// How much there is from every source, by its name.
+    func tallies(_ states: [String: State]) throws -> [String: Tally] {
+        try load()
+        return present.reduce(into: [:]) { result, entry in
+            var tally = result[entry.source] ?? Tally(latest: entry.updated)
+            tally.count += 1
+            if states[entry.id]?.read != true { tally.unread += 1 }
+            result[entry.source] = tally
+        }
+    }
+
+    public struct Tally: Sendable, Equatable {
+        public internal(set) var count = 0, unread = 0
+        /// When the newest one came.
+        public let latest: Int
+    }
+
+    /// The articles of these sources that were not read yet, the newest first.
+    func unread(of sources: Set<String>, _ states: [String: State]) throws -> [String] {
+        try load()
+        return present.filter { sources.contains($0.source) && states[$0.id]?.read != true }.map(\.id)
+    }
 
     private func facets(_ states: [String: State]) -> [String: Any] {
         let all = present

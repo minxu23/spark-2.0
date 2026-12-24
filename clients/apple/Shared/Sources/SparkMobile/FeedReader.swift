@@ -9,6 +9,7 @@ struct FeedItem: Sendable, Equatable {
     /// False when the feed gives only the beginning, so the page itself has to be read.
     var isWhole = true
     var published: Date?
+    var author = ""
     /// The mark that the feed itself gives the item.
     var key = ""
     var audio = ""
@@ -155,6 +156,7 @@ final class FeedReader: NSObject, XMLParserDelegate {
         item.transcript = (fields["timed"] ?? fields["words"]).flatMap(address) ?? ""
         item.title = Self.line(fields["title"] ?? "")
         item.published = ["pubdate", "published", "dc:date", "issued", "updated"].lazy.compactMap { self.fields[$0].flatMap(Self.date) }.first
+        item.author = Self.author(fields["dc:creator"] ?? fields["author"] ?? fields["itunes:author"] ?? "")
         item.seconds = Self.seconds(fields["itunes:duration"] ?? "")
         let base = URL(string: item.link) ?? source
         let long = FeedText.markdown(fields["content:encoded"] ?? fields["content"] ?? "", base: base)
@@ -180,6 +182,12 @@ final class FeedReader: NSObject, XMLParserDelegate {
 
     private static func line(_ text: String) -> String {
         FeedText.entities(String(text.prefix(4000)).replacing(/<[^<>]*>/, with: "")).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// Atom writes a name among other marks, and RSS an address with the name in brackets.
+    static func author(_ text: String) -> String {
+        let name = text.firstMatch(of: /<name>(.*?)<\/name>/.dotMatchesNewlines()).map { String($0.1) } ?? text.firstMatch(of: /@\S+\s*\((.+)\)/).map { String($0.1) } ?? text
+        return ArticleFacts.name(line(name)) ?? ""
     }
 
     static func seconds(_ text: String) -> Int {

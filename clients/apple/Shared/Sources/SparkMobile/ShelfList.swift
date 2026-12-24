@@ -15,6 +15,16 @@ import SparkCore
     public private(set) var problem: String?
     /// The words of the list on screen, which may lag behind the search field.
     public private(set) var query = ""
+    /// How the list on screen is sorted. The library of this phone can do that, a service cannot.
+    public private(set) var order = ShelfOrder.newest
+    /// Where the words of the search stand, by article.
+    public private(set) var hits = [ShelfItem.Key: ShelfHit]()
+    /// The search found more than it shows.
+    public private(set) var isCut = false
+    /// Articles of a service whose notes on this phone hold the words. The service does not search these.
+    public private(set) var noted = [ShelfItem]()
+    /// The days and months that the person closed.
+    public var closed = Set<String>()
     public var hasMore: Bool { next != nil }
 
     @ObservationIgnored weak var connection: Connection?
@@ -35,18 +45,23 @@ import SparkCore
         Int(calendar.startOfDay(for: now).timeIntervalSince1970)
     }
 
+    /// 「今天」 shows a week, day by day, as in Spark 1.0.
+    static func week(_ now: Date = Date(), calendar: Calendar = .current) -> Int {
+        midnight(calendar.date(byAdding: .day, value: -6, to: now) ?? now, calendar: calendar)
+    }
+
     /// Reads the first page. The current list stays until the new one arrives.
-    public func reload(query: String? = nil, now: Date = Date()) async {
+    public func reload(query: String? = nil, order: ShelfOrder? = nil, now: Date = Date()) async {
         round += 1
-        let wanted = query ?? self.query
-        await load(query: wanted, after: "", start: onlyToday ? Self.midnight(now) : 0, round: round)
+        let wanted = query ?? self.query, sorted = connection?.isLocal == true ? order ?? self.order : .newest
+        await load(query: wanted, order: sorted, after: "", start: onlyToday ? Self.week(now) : 0, round: round)
     }
 
     /// Rows of the earlier choice leave at once, so they never stand under the new one.
     public func choose(_ filter: ShelfFilter) async {
         guard filter != self.filter else { return }
         self.filter = filter
-        (items, next, loaded) = ([], nil, false)
+        (items, noted, next, loaded) = ([], [], nil, false)
         await reload()
     }
 
@@ -59,14 +74,14 @@ import SparkCore
             if loading { try? await Task.sleep(for: .milliseconds(50)); continue }
             guard let next else { return }
             let mine = round
-            await load(query: query, after: next, start: start, round: mine)
+            await load(query: query, order: order, after: next, start: start, round: mine)
             // A reload in between threw this page away.
             if mine == round { return }
         }
     }
 
     public func isYesterday(_ now: Date = Date()) -> Bool {
-        onlyToday && loaded && start != Self.midnight(now)
+        onlyToday && loaded && start != Self.week(now)
     }
 
     /// Yesterday's list must not stay under the title of today.
@@ -77,30 +92,41 @@ import SparkCore
 
     func remove(_ key: ShelfItem.Key) {
         items.removeAll { $0.key == key }
+        noted.removeAll { $0.key == key }
     }
 
-    private func load(query: String, after: String, start: Int, round: Int) async {
+    /// Whether the rows stand under their days, as opposed to names and results of a search.
+    public var hasDays: Bool { order != .name && query.isEmpty }
+
+    /// The moment that decides the place of a row.
+    public func moment(of item: ShelfItem) -> Int { order == .published ? item.published ?? item.updated : item.updated }
+
+    private func load(query: String, order: ShelfOrder, after: String, start: Int, round: Int) async {
         guard let connection, !connection.ended else { return }
         let asked = Date()
         loading = true
         problem = nil
         do {
-            let page = try await connection.client.shelf(query: query, today: start, after: after, filter: filter)
+            let page = try await connection.client.shelf(query: query, today: start, after: after, filter: filter, order: order)
             var rows = page.items, following = page.next
             // Something arrived in the library of this phone while the person was further down. The place must not be lost.
-            let shown = after.isEmpty && connection.isLocal && loaded && query == self.query && start == self.start ? items.count : 0
+            let shown = after.isEmpty && connection.isLocal && loaded && query == self.query && start == self.start && order == self.order ? items.count : 0
             while rows.count < shown, let next = following, round == self.round {
-                let more = try await connection.client.shelf(query: query, today: start, after: next, filter: filter)
+                let more = try await connection.client.shelf(query: query, today: start, after: next, filter: filter, order: order)
                 rows += more.items
                 following = more.next == next ? nil : more.next
             }
+            // The notes of this phone are asked only about everything, because nobody knows whether an unknown article fits a filter.
+            let own = after.isEmpty && !connection.isLocal && filter == ShelfFilter() ? await connection.notes(with: SearchWords(query)) : nil
             guard round == self.round else { return }
             guard !connection.ended else { return loading = false }
             if after.isEmpty {
                 items = []
                 cursors = []
-                self.query = query
-                self.start = start
+                (self.query, self.order, self.start) = (query, order, start)
+                hits = own?.hits ?? Dictionary((page.hits ?? []).map { (.init(kind: .doc, id: $0.id), $0) }) { $1 }
+                noted = own?.items ?? []
+                isCut = page.isCut == true
             }
             connection.remember(rows, asked: asked)
             var known = Set(items.map(\.key))
@@ -113,7 +139,7 @@ import SparkCore
             guard round == self.round else { return }
             loading = false
             guard !(error is CancellationError), !Task.isCancelled else { return }
-            if (error as? ReadingProblem)?.hidesContent == true { (items, next, loaded) = ([], nil, false) }
+            if (error as? ReadingProblem)?.hidesContent == true { (items, noted, next, loaded) = ([], [], nil, false) }
             problem = MobileSession.message(error)
             await connection.session?.check(error, from: connection)
         }

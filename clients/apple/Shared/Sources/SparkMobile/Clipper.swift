@@ -6,7 +6,12 @@ import SparkCore
 /// Reads the text of collected web pages into the library of this phone, one after the other.
 /// Without a network they wait. A page that refuses says why, and the person may ask again.
 @MainActor @Observable public final class Clipper {
-    public typealias Read = @MainActor (URL) async throws -> (title: String, text: String)
+    public struct Page: Sendable {
+        let title, text: String
+        var facts = ArticleFacts()
+    }
+
+    public typealias Read = @MainActor (URL) async throws -> Page
 
     public enum State: Sendable, Equatable {
         case reading, waiting
@@ -15,7 +20,7 @@ import SparkCore
 
     public nonisolated static let page: Read = {
         let page = try await WebCapture().capture($0, requiresBody: true)
-        return (page.title, page.markdown)
+        return Page(title: page.title, text: page.markdown, facts: ArticleFacts(author: ArticleFacts.name(page.author), published: ArticleFacts.moment(page.published)))
     }
 
     /// Articles whose text is still missing.
@@ -104,7 +109,7 @@ import SparkCore
             // A subscription brings many articles that nobody may open, so their pictures wait until the person asks.
             let entry = try await library.entry(id)
             let taken = if let entry, entry.feed == nil { await pictures.take(page.text, beside: entry.files, isNew: true) } else { PagePictures.Taken(text: page.text) }
-            guard let new = try await library.arrived(id, title: page.title, text: taken.text, files: taken.files) else {
+            guard let new = try await library.arrived(id, title: page.title, text: taken.text, facts: page.facts, files: taken.files) else {
                 states[id] = nil
                 return true
             }

@@ -149,11 +149,47 @@ import SparkCore
         if document != nil { _ = find(source) }
     }
 
+    /// Something of the search that stands beside the text and not in it.
+    public enum Aside: Equatable {
+        /// The notes of the article.
+        case notes
+        /// This part of what was said in the episode.
+        case words(Int)
+    }
+    /// The screen opens it and then takes it away.
+    public var aside: Aside?
+    @ObservationIgnored private var sought: (words: SearchWords, hit: ShelfHit?)?
+
+    /// Opens where the words of a search stand, also when the page was open before.
+    public func seek(_ words: String, _ hit: ShelfHit?) {
+        sought = (SearchWords(words), hit)
+        if document != nil { followSought() }
+    }
+
+    private func followSought() {
+        guard let (words, hit) = sought, !words.text.isEmpty else { return }
+        sought = nil
+        switch hit?.place {
+        case .transcript: aside = .words(hit?.part ?? 0)
+        case .reflection: aside = .notes
+        case .note, .quote:
+            guard let id = hit?.mark, let highlight = record.highlights.first(where: { $0.id == id }), let spot = spots[id] else { return aside = .notes }
+            go(to: highlight.section, block: spot.path[0])
+        case .body, nil:
+            // Only the title may have them, and then the article opens where it was left.
+            for section in sections {
+                guard let passage = Passage.all(in: blocks[section] ?? []).first(where: { words.stand(in: ArticleText.plain($0.source)) }) else { continue }
+                return go(to: section, block: passage.path[0])
+            }
+        }
+    }
+
     @ObservationIgnored private var wanted: ReviewSource?
     /// The quoted words are no longer in the text.
     public private(set) var lostQuote = false
 
     private func followWanted() {
+        defer { followSought() }
         guard let wanted else { return lostQuote = false }
         self.wanted = nil
         lostQuote = !find(wanted)
