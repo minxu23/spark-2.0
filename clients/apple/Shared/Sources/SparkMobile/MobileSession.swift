@@ -288,6 +288,11 @@ import SparkCore
                          later: record.later?.value ?? item.later, notes: item.notes)
     }
 
+    public func set(_ flag: ReadingFlag, _ on: Bool, of item: ShelfItem) {
+        guard !ended else { return }
+        store.set(flag, on, of: listed(item))
+    }
+
     /// Whether this phone took an item off a list that the service still shows it on.
     public func isHidden(_ item: ShelfItem, on list: ShelfFilter.Collected) -> Bool {
         let record = store.record(item.key)

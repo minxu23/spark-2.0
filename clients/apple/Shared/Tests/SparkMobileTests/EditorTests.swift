@@ -274,4 +274,18 @@ private actor DocumentService {
         #expect(later.saved != nil)
         #expect(await service.articles.count == 2)
     }
+
+    @Test func earlierChangesAreNamedAndCanBeDropped() async throws {
+        let service = DocumentService(), connection = try await phone(service), editor = connection.editor("a")
+        await editor.open()
+        #expect(!editor.isResumed)
+        editor.body = "没存"
+        editor.keep()
+        let later = connection.editor("a")
+        await later.open()
+        #expect(later.isResumed && later.body == "没存")
+        later.dropDraft()
+        #expect(!later.isResumed && !later.isChanged && later.body == "第一段\r\n\r\n第二段")
+        #expect(connection.drafts.drafts.isEmpty)
+    }
 }

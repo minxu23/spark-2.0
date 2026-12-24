@@ -59,14 +59,15 @@ struct ReaderView: View {
             .sheet(isPresented: Binding(get: { panel && !roomy }, set: { if !roomy { panel = $0 } })) {
                 NavigationStack {
                     NotesPanel(page: page) { panel = false }.environment(marking)
+                        .modifier(UndoBar(page: page, marking: marking))
                         // Beside the text it would name the article's own bar.
                         .navigationTitle("笔记").navigationBarTitleDisplayMode(.inline)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { panel = false } } }
                 }
                 .presentationDetents([.medium, .large])
-                .sheet(item: Binding(get: { roomy ? nil : marking.note }, set: { marking.note = $0 })) { NoteEditor(page: page, id: $0.id) }
+                .sheet(item: Binding(get: { roomy ? nil : marking.note }, set: { marking.note = $0 })) { NoteEditor(page: page, id: $0.id, marking: marking) }
             }
-            .sheet(item: Binding(get: { panel && !roomy ? nil : marking.note }, set: { marking.note = $0 })) { NoteEditor(page: page, id: $0.id) }
+            .sheet(item: Binding(get: { panel && !roomy ? nil : marking.note }, set: { marking.note = $0 })) { NoteEditor(page: page, id: $0.id, marking: marking) }
             .sheet(isPresented: $styling) {
                 NavigationStack {
                     StyleView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { styling = false } } }
@@ -148,6 +149,7 @@ struct ReaderView: View {
     @ViewBuilder private var content: some View {
         if page.document != nil {
             article
+                .modifier(UndoBar(page: page, marking: marking))
                 // Below the text, because reading goes on in the middle of it and a bar above would move the lines.
                 .safeAreaInset(edge: .bottom, spacing: 0) { if let since = page.offlineSince { offline(since) } }
         } else if let problem = page.problem {
@@ -217,6 +219,8 @@ struct ReaderView: View {
                         .modifier(reports(block.id))
                 }
                 Color.clear.frame(height: 1).id(-2).onAppear { ending = true }.onDisappear { ending = false }.accessibilityHidden(true)
+                // The end of a summary is not the end of the article.
+                if page.section == page.sections.last { ReadingEnd(page: page) { panel = true }.id(-3) }
             }
             .scrollTargetLayout()
             .frame(maxWidth: appearance.style.width)
