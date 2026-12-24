@@ -14,7 +14,7 @@ struct VaultPanel: View {
     @State private var exported: URL?
     @State private var monitor: Any?
     @State private var picker: NSOpenPanel?
-    @FocusState private var typing: Bool
+    @State private var focus: VaultPasswordField.Focus? = .end
     @Environment(\.dismiss) private var dismiss
     @Environment(ReaderPreferences.self) private var prefs
 
@@ -54,6 +54,12 @@ struct VaultPanel: View {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
                 session.lockIfIdle()
+                // One that can be read on the screen goes sooner.
+                if !password.isEmpty, session.isQuiet(for: isShown ? .seconds(60) : VaultSession.idle) {
+                    password = ""
+                    isShown = false
+                    session.message = "一段时间没有操作，已清空输入的密码。"
+                }
             }
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in close() }
@@ -61,6 +67,8 @@ struct VaultPanel: View {
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in close() }
         .onReceive(DistributedNotificationCenter.default().publisher(for: .init("com.apple.screenIsLocked"))) { _ in close() }
         .onChange(of: session.unlocked) {
+            // Gone as soon as it was right, also when the vault is locked again while the titles still load.
+            if session.unlocked { password = ""; isShown = false }
             // A folder panel left open must not outlive the lock.
             picker?.cancel(nil)
             selection = nil
@@ -82,16 +90,11 @@ struct VaultPanel: View {
                 Text(verbatim: box.folder.path).font(.caption).foregroundStyle(Theme.muted).textSelection(.enabled)
                     .lineLimit(2).truncationMode(.middle)
                 HStack(spacing: 8) {
-                    Group {
-                        if isShown { TextField("保险箱密码", text: $password).autocorrectionDisabled() }
-                        else { SecureField("保险箱密码", text: $password) }
-                    }
-                    .textFieldStyle(.roundedBorder).frame(width: 280)
-                    .focused($typing).onSubmit(unlock).disabled(session.busy).accessibilityIdentifier("vault.password")
+                    VaultPasswordField(text: $password, focus: $focus, isShown: isShown, submit: unlock).id(isShown)
+                        .frame(width: 280).disabled(session.busy)
                     Button(isShown ? "隐藏密码" : "显示密码", systemImage: isShown ? "eye.slash" : "eye") {
                         isShown.toggle()
-                        // The other field is a new one, which has to be there before it can take the focus.
-                        Task { typing = true }
+                        focus = .end
                     }
                     .labelStyle(.iconOnly).buttonStyle(.borderless).help(isShown ? "隐藏密码" : "显示密码")
                     .accessibilityIdentifier("vault.reveal")
@@ -118,7 +121,7 @@ struct VaultPanel: View {
                 .font(.caption).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
         }
         .frame(maxWidth: 460, maxHeight: .infinity)
-        .onAppear { typing = true }
+        .onAppear { focus = .end }
     }
 
     private var reading: some View {
@@ -170,10 +173,11 @@ struct VaultPanel: View {
     }
 
     private func unlock() {
+        guard !password.isEmpty, !session.busy else { return }
         Task {
             await session.unlock(password)
-            // A wrong one stays, so that it can be shown and corrected. With the focus it is selected, and typing replaces it.
-            if session.unlocked { password = ""; isShown = false } else { typing = true }
+            // A wrong one stays, so that it can be shown and corrected. It is selected, and typing replaces it.
+            if !session.unlocked { focus = .all }
         }
     }
 
@@ -300,6 +304,77 @@ private struct VaultBlock: View {
                 Text(verbatim: label).font(.caption).foregroundStyle(Theme.accent)
                 Text(ArticleText.inline(text)).font(.callout)
             }
+        }
+    }
+}
+
+/// One field for the hidden and the shown password. macOS would put other quotes and dashes into a plain text field,
+/// and would select the whole text whenever it takes the focus.
+struct VaultPasswordField: NSViewRepresentable {
+    enum Focus { case end, all }
+
+    @Binding var text: String
+    @Binding var focus: Focus?
+    let isShown: Bool
+    let submit: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = isShown ? NSTextField() : NSSecureTextField()
+        field.placeholderString = "保险箱密码"
+        field.bezelStyle = .roundedBezel
+        field.isBezeled = true
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.isAutomaticTextCompletionEnabled = false
+        field.delegate = context.coordinator
+        field.setAccessibilityLabel("保险箱密码")
+        field.setAccessibilityIdentifier("vault.password")
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        field.isEnabled = context.environment.isEnabled
+        // While an input method is composing, the field is ahead of the text.
+        if field.stringValue != text, (field.currentEditor() as? NSTextView)?.hasMarkedText() != true { field.stringValue = text }
+        guard let place = focus, field.isEnabled else { return }
+        // The field may not be in its window yet.
+        DispatchQueue.main.async {
+            guard focus != nil, let window = field.window, field.isEnabled, window.makeFirstResponder(field) else { return }
+            focus = nil
+            guard let editor = field.currentEditor() as? NSTextView else { return }
+            Self.quiet(editor)
+            let length = (editor.string as NSString).length
+            editor.setSelectedRange(place == .all ? NSRange(location: 0, length: length) : NSRange(location: length, length: 0))
+        }
+    }
+
+    static func quiet(_ editor: NSTextView) {
+        editor.isAutomaticQuoteSubstitutionEnabled = false
+        editor.isAutomaticDashSubstitutionEnabled = false
+        editor.isAutomaticTextReplacementEnabled = false
+        editor.isAutomaticSpellingCorrectionEnabled = false
+        editor.isContinuousSpellCheckingEnabled = false
+    }
+
+    @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: VaultPasswordField
+        init(_ parent: VaultPasswordField) { self.parent = parent }
+
+        func controlTextDidBeginEditing(_ note: Notification) {
+            if let editor = note.userInfo?["NSFieldEditor"] as? NSTextView { VaultPasswordField.quiet(editor) }
+        }
+
+        func controlTextDidChange(_ note: Notification) {
+            if let field = note.object as? NSTextField { parent.text = field.stringValue }
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+            guard command == #selector(NSResponder.insertNewline(_:)) else { return false }
+            parent.submit()
+            return true
         }
     }
 }
