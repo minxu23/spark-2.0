@@ -7,9 +7,10 @@ import json
 import os
 import sys
 import tempfile
+import time
 from threading import Lock
 
-from . import captions, edition, models, notes, speech
+from . import answers, captions, edition, models, notes, speech
 from .captions import Failure
 from packages.foundation import subscription_fetch
 
@@ -139,7 +140,14 @@ def test(task):
     return {"ok": True}
 
 
-STAGES = dict(collect=collect, transcribe=transcribe, summarize=summarize, test=test)
+def answer(task):
+    # The service stops this stage after 15 minutes. Correcting the citations has to fit in as well.
+    end = time.monotonic() + 840
+    return answers.write(task, lambda prompt, limit: models.complete(
+        task["model"], prompt, limit, wait=600, once=True, end=end))
+
+
+STAGES = dict(collect=collect, transcribe=transcribe, summarize=summarize, test=test, answer=answer)
 
 
 def main():
