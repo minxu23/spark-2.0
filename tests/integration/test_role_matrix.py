@@ -1,9 +1,13 @@
 """14B service permissions on temporary Team and Cloud workspaces."""
 
+import base64
+import hashlib
 import secrets
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from packages.foundation.workspace import Problem, Workspace
 from servers.service import Session
@@ -196,6 +200,70 @@ class RoleMatrix:
             self.reject(session, "reader", 404, "not_found", **target)
             self.assertEqual(session("shelf")["items"], [])
         self.assertEqual(self.owner_device("reader", **target)["body"], BODY)
+
+    def test_guest_reads_only_what_was_shared_with_this_guest(self):
+        attachment = dict(name="a.txt", data=base64.b64encode(b"file").decode(), sha256=hashlib.sha256(b"file").hexdigest())
+        docs = {}
+        for key, session in (("granted", self.owner), ("private", self.owner), ("team", self.owner), ("other", self.member)):
+            docs[key] = session("put", id=key, title=f"Common {key}", body=BODY, base=0, request=key, attachments=[attachment])["rev"]
+        self.owner("share", id="granted", rev=docs["granted"], scope="member", members=[self.guest_info["id"]], seconds=600)
+        if self.mode == "team":
+            self.owner("share", id="team", rev=docs["team"], scope="team")
+        self.member("share", id="other", rev=docs["other"], scope="member", members=["owner"])
+        hidden = ("private", "team", "other")
+
+        self.assertEqual([item["id"] for item in self.guest("shelf")["items"]], ["granted"])
+        self.assertEqual([item["id"] for item in self.guest("shelf", query="Common")["items"]], ["granted"])
+        for op in ("search", "pull"):
+            self.assertEqual([item["id"] for item in self.guest(op, query="Common")["items"]], ["granted"])
+        self.assertEqual(list(self.guest("versions", ids=list(docs))), ["granted"])
+        text = self.guest("reader", kind="doc", id="granted")
+        self.assertEqual(self.guest("read", id="granted")["attachments"], [attachment])
+        state = dict(kind="doc", rev=text["rev"], version=0, section="body", paragraph=0,
+                     marks=[dict(section="body", paragraph=0, note="guest note")])
+        self.assertEqual(self.guest("reading_save", id="granted", **state), {"version": 1})
+        self.assertEqual(self.owner("reader", kind="doc", id="granted")["marks"], [])
+        for key in hidden:
+            self.reject(self.guest, "reader", 404, "not_found", kind="doc", id=key)
+            self.reject(self.guest, "read", 404, "not_found", id=key)
+            self.reject(self.guest, "reading_save", 404, "not_found", id=key, **state)
+        for op in ("share", "sharing", "archive"):
+            self.reject(self.guest, op, 403, "read_only", id="granted", rev=text["rev"], scope="private")
+        for op in ("members", "invitations", "invite", "guest_access"):
+            self.reject(self.guest, op, 403, "owner_only")
+
+        # The end of the share and the end of the guest take effect at the next request.
+        later = int(time.time()) + 601
+        with patch("time.time", return_value=later):
+            self.assertEqual(self.guest("shelf")["items"], [])
+            self.reject(self.guest, "reader", 404, "not_found", kind="doc", id="granted")
+        with patch("time.time", return_value=later + 7 * 86400):
+            self.reject(self.guest, "capabilities", 403, "access_denied")
+
+    def test_sharing_shows_the_owner_of_an_article_who_may_read_it(self):
+        rev = self.member("put", id="mine", title="Mine", body=BODY, base=0, request="mine")["rev"]
+        self.assertEqual(self.member("sharing", id="mine"), dict(id="mine", rev=rev, scope="private", members=[]))
+        people = sorted(["owner", self.guest_info["id"]])
+        now = int(time.time())
+        with patch("time.time", return_value=now):
+            rev = self.member("share", id="mine", rev=rev, scope="member", members=people, seconds=600)["rev"]
+            self.assertEqual(self.member("sharing", id="mine"), dict(
+                id="mine", rev=rev, scope="member", members=[dict(id=who, expires=now + 600) for who in people]))
+        # Not even the owner of the workspace or a recipient sees the list, and a phone cannot ask for it.
+        self.reject(self.owner, "sharing", 404, "not_found", id="mine")
+        self.reject(self.guest, "sharing", 403, "read_only", id="mine")
+        self.reject(self.member_device, "sharing", 403, "primary_only", id="mine")
+        self.reject(self.member, "sharing", 404, "not_found", id="absent")
+        self.owner("revoke", id=self.guest_info["id"])
+        self.assertEqual([item["id"] for item in self.member("sharing", id="mine")["members"]], ["owner"])
+        with patch("time.time", return_value=now + 600):
+            self.assertEqual(self.member("sharing", id="mine")["scope"], "private")
+        rev = self.member("sharing", id="mine")["rev"]
+        if self.mode == "team":
+            rev = self.member("share", id="mine", rev=rev, scope="team")["rev"]
+            self.assertEqual(self.member("sharing", id="mine"), dict(id="mine", rev=rev, scope="team", members=[]))
+        self.member("archive", id="mine", rev=rev)
+        self.reject(self.member, "sharing", 404, "not_found", id="mine")
 
 
 class TeamRoleMatrix(RoleMatrix, unittest.TestCase):
