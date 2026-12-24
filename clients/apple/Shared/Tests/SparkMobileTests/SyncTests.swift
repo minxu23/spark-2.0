@@ -120,9 +120,15 @@ private actor PersonalService {
         return connection
     }
 
+    /// Opens an article and waits for its round. When one was under way already, opening only asks for another one.
+    private func open(_ page: ReaderPage) async {
+        await page.open()
+        #expect(await until { page.connection?.sync.isWorking != true })
+    }
+
     @Test func highlightsReachTheOtherPhone() async throws {
         let service = PersonalService(), one = try await phone(service).page(.sample("a"))
-        await one.open()
+        await open(one)
         let id = try #require(one.highlight(7..<11, at: [0]))
         one.setNote(id, "想法")
         one.setReflection("读后感")
@@ -132,7 +138,7 @@ private actor PersonalService {
         #expect(await service.get { $0.fields["remark"] as? String } == "读后感")
 
         let two = try await phone(service, "two").page(.sample("a"))
-        await two.open()
+        await open(two)
         #expect(two.record.highlights.map(\.note) == ["想法"] && two.record.reflection == "读后感" && two.state.starred == true)
         #expect(two.spots[id] == Spot(path: [0], range: 7..<11, quote: "两项安排"))
         #expect(two.highlights(at: [0]).first?.range == 7..<11)
@@ -141,16 +147,16 @@ private actor PersonalService {
         two.set(.starred, false)
         #expect(await until { !two.record.waits })
         #expect(await service.get { $0.marks.isEmpty })
-        await one.open()
+        await open(one)
         #expect(one.record.highlights.isEmpty && one.spots.isEmpty && one.state.starred == false)
     }
 
     @Test func bothNotesStayWhenTwoPhonesChangeOne() async throws {
         let service = PersonalService(), one = try await phone(service).page(.sample("a")), two = try await phone(service, "two").page(.sample("a"))
-        await one.open()
+        await open(one)
         let id = try #require(one.highlight(0..<3, at: [1]))
         #expect(await until { !one.record.waits })
-        await two.open()
+        await open(two)
         await service.set { $0.away = true }
         two.setNote(id, "平板写的")
         two.setReflection("平板")
@@ -161,17 +167,17 @@ private actor PersonalService {
         one.setNote(id, "手机写的")
         one.setReflection("手机")
         #expect(await until { !one.record.waits })
-        await two.open()
+        await open(two)
         #expect(await until { !two.record.waits })
         #expect(Set(two.record.highlights.map(\.note)) == ["平板写的", "手机写的"] && two.record.highlights.allSatisfy { $0.doubled == true })
         #expect(two.record.reflection == "手机\n\n平板")
-        await one.open()
+        await open(one)
         #expect(Set(one.record.highlights.map(\.note)) == ["平板写的", "手机写的"] && one.record.reflection == "手机\n\n平板")
     }
 
     @Test func aRefusedSaveKeepsWhatWasWritten() async throws {
         let service = PersonalService(), page = try await phone(service).page(.sample("a"))
-        await page.open()
+        await open(page)
         let id = try #require(page.highlight(0..<3, at: [1]))
         #expect(await until { !page.record.waits })
         // Sent, but another device was faster.
@@ -188,12 +194,12 @@ private actor PersonalService {
 
     @Test func aLostReplyDoublesNothing() async throws {
         let service = PersonalService(), page = try await phone(service).page(.sample("a"))
-        await page.open()
+        await open(page)
         await service.set { $0.losing = ["personal_patch"] }
         page.set(.starred, true)
         _ = page.highlight(0..<3, at: [1])
         #expect(await until { !page.record.waits })
-        await page.open()
+        await open(page)
         #expect(page.record.highlights.count == 1 && page.state.starred == true)
         #expect(await service.get { $0.marks.count } == 1)
         // The reply never came back at all, and the note was changed meanwhile.
@@ -205,7 +211,7 @@ private actor PersonalService {
 
     @Test func whatWasWrittenWithoutANetworkFollows() async throws {
         let service = PersonalService(), connection = try await phone(service), page = connection.page(.sample("a"))
-        await page.open()
+        await open(page)
         await service.set { $0.away = true }
         page.set(.later, true)
         _ = page.highlight(0..<3, at: [1])
@@ -224,7 +230,7 @@ private actor PersonalService {
         let service = PersonalService()
         await service.set { $0.refuseQuotes = ["第二段"] }
         let page = try await phone(service).page(.sample("a"))
-        await page.open()
+        await open(page)
         let bad = try #require(page.highlight(0..<3, at: [1])), good = try #require(page.highlight(0..<3, at: [2]))
         #expect(await until { await service.get { $0.marks.count } == 1 && page.stuck == [bad] })
         #expect(await service.get { $0.marks[good.uuidString] != nil })
@@ -233,7 +239,7 @@ private actor PersonalService {
 
     @Test func aMovedHighlightWaitsForThePerson() async throws {
         let service = PersonalService(), page = try await phone(service).page(.sample("a"))
-        await page.open()
+        await open(page)
         let id = try #require(page.highlight(0..<3, at: [1])), other = try #require(page.highlight(0..<3, at: [2]))
         #expect(await until { !page.record.waits })
         await service.set {
@@ -241,7 +247,7 @@ private actor PersonalService {
             $0.marks[id.uuidString]!.merge(["state": "moved", "paragraph": 2]) { $1 }
             $0.marks[other.uuidString] = ["section": "body", "state": "changed", "note": "", "quote": "第三段", "updatedAt": 5]
         }
-        await page.open()
+        await open(page)
         #expect(page.moved == [id] && page.spots[id]?.path == [2] && page.spots[other] == nil)
         #expect(page.record.highlights.count == 2)
         page.confirmPlace(id)
@@ -253,12 +259,12 @@ private actor PersonalService {
         let service = PersonalService()
         await service.set { $0.notes = [["section": "body", "paragraph": 1, "note": "网页批注"]] }
         let page = try await phone(service).page(.sample("a"))
-        await page.open()
+        await open(page)
         page.place = 2
         #expect(await until { await service.paragraph == 2 })
         #expect(await service.get { $0.notes.count } == 1)
         let jumps = page.jumps
-        await page.open()
+        await open(page)
         #expect(page.place == 2 && page.jumps == jumps)
         // The save arrived and the reply did not: this phone must not follow itself.
         await service.set { $0.losing = ["reading_save"] }
@@ -275,7 +281,7 @@ private actor PersonalService {
         old.change(.init(kind: .doc, id: "a")) { $0.reflection = "以前写的" }
         old.flush()
         let connection = try await phone(service), page = connection.page(.sample("a"))
-        await page.open()
+        await open(page)
         #expect(connection.sync.asks && !connection.sync.isOn)
         #expect(await service.version == 0)
         connection.sync.turn(true)
@@ -290,11 +296,11 @@ private actor PersonalService {
     @Test func anExpiredDeviceKeepsItsNotes() async throws {
         let service = PersonalService(), store = MemoryStore()
         let connection = try await phone(service, store: store, remember: true), page = connection.page(.sample("a")), session = held[0]
-        await page.open()
+        await open(page)
         let id = try #require(page.highlight(0..<3, at: [1]))
         #expect(await until { !page.record.waits })
         await service.set { $0.expired = true }
-        await page.open()
+        await open(page)
         #expect(await until { session.connection == nil })
         #expect(page.document == nil && session.notice?.contains("到期") == true && store.load() != nil)
         let files = try FileManager.default.contentsOfDirectory(at: folder.appending(path: "one"), includingPropertiesForKeys: nil)
@@ -313,7 +319,7 @@ private actor PersonalService {
             $0.notes = [["section": "body", "paragraph": 1, "note": "网页批注"]]
         }
         let connection = try await phone(service, more: ["readingEarlier": true]), page = connection.page(.sample("a"))
-        await page.open()
+        await open(page)
         let note = try #require(page.earlier?.items.first)
         // The service acts, but its reply is lost.
         await service.set { $0.losing = ["reading_save"] }
@@ -329,7 +335,7 @@ private actor PersonalService {
         let service = PersonalService()
         await service.set { $0.notes = [["section": "body", "paragraph": 1, "note": "网页批注"], ["section": "body", "paragraph": 2, "note": "另一条"]] }
         let page = try await phone(service).page(.sample("a"))
-        await page.open()
+        await open(page)
         let mark = try #require(page.document?.marks.first)
         #expect(await page.change(mark, to: "手机改过"))
         #expect(await service.get { $0.notes.compactMap { $0["note"] as? String } } == ["手机改过", "另一条"])
@@ -353,22 +359,22 @@ private actor PersonalService {
                          ["state": "unavailable"], ["state": "changed", "kind": "doc", "id": "c", "title": "改过", "rev": 4, "section": "body"]]
         }
         let page = try await phone(service, more: ["reports": ["version": 1, "save": true] as [String: any Sendable]]).page(.sample("a"))
-        await page.open()
+        await open(page)
         let sources = try #require(page.origin?.sources)
         #expect(sources.map(\.state) == [.current, .unavailable, .changed])
         #expect(sources[0].passage?.paragraph == 1 && sources[1].passage == nil && sources[2].passage == nil)
         #expect(page.page(of: sources[0])?.item.id == "b" && page.page(of: sources[1]) == nil)
         // An article without sources is not a lost one.
         await service.set { $0.report = nil }
-        await page.open()
+        await open(page)
         #expect(page.origin == nil && page.document != nil)
     }
 
     @Test func theOtherPhoneGoesOnAtThisPlace() async throws {
         let service = PersonalService(), one = try await phone(service).page(.sample("a")), two = try await phone(service, "two")
-        await one.open()
+        await open(one)
         let other = two.page(.sample("a"))
-        await other.open()
+        await open(other)
         other.place = 0
         // The place goes along at once, not only after the text has rested.
         one.connection?.sync.pauses.place = 60
@@ -407,7 +413,7 @@ private actor PersonalService {
         let session = await restart(service, store), later = try #require(session.connection)
         #expect(later.unconfirmed)
         let page = try #require(later.page(.init(kind: .doc, id: "a")))
-        await page.open()
+        await open(page)
         #expect(page.document?.body.hasPrefix("第一段") == true && page.offlineSince != nil && page.problem == nil)
         _ = page.highlight(0..<3, at: [1])
         #expect(page.record.highlights.count == 1)
@@ -416,7 +422,7 @@ private actor PersonalService {
         await service.set { $0.away = false }
         await session.recheck()
         #expect(session.connection === later && !later.unconfirmed)
-        await page.open()
+        await open(page)
         #expect(page.offlineSince == nil)
         #expect(await until { await service.get { $0.marks.count } == 1 })
     }
@@ -459,8 +465,8 @@ private actor PersonalService {
     @Test func oneArticleThatIsGoneDoesNotHoldTheOthers() async throws {
         let service = PersonalService(), connection = try await phone(service)
         let first = connection.page(.sample("a")), second = connection.page(.sample("b"))
-        await first.open()
-        await second.open()
+        await open(first)
+        await open(second)
         await service.set { $0.away = true }
         _ = first.highlight(0..<3, at: [1])
         _ = second.highlight(0..<3, at: [2])
@@ -475,7 +481,7 @@ private actor PersonalService {
 
     @Test func aFullArticleStillLosesWhatWasTakenAway() async throws {
         let service = PersonalService(), page = try await phone(service).page(.sample("a"))
-        await page.open()
+        await open(page)
         let old = try #require(page.highlight(0..<3, at: [0]))
         #expect(await until { !page.record.waits })
         await service.set { $0.most = 1; $0.away = true }
@@ -483,7 +489,7 @@ private actor PersonalService {
         _ = page.highlight(0..<3, at: [1])
         _ = page.highlight(0..<3, at: [2])
         await service.set { $0.away = false }
-        await page.open()
+        await open(page)
         #expect(await until { await service.get { $0.marks.count == 1 && $0.marks[old.uuidString] == nil } })
         #expect(await until { page.stuck.count == 1 })
         #expect(page.record.highlights.count == 2)

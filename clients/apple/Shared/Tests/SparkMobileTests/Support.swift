@@ -95,7 +95,8 @@ actor FakeService {
     }
 
     var soon: Int { Int(Date().timeIntervalSince1970) + wait }
-    static var later: Int { Int(Date().timeIntervalSince1970) + 30 * 86_400 }
+    /// Set once at the pairing, as the service does it.
+    static let later = Int(Date().timeIntervalSince1970) + 30 * 86_400
 
     static func link(service: ServiceMode = .team, host: String = "synthetic.local") -> String {
         let route = try! ServiceRoute(addresses: [URL(string: "https://\(host):18763")!], certificate: certificate)
