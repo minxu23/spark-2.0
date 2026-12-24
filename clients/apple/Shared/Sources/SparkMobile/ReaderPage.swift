@@ -183,13 +183,18 @@ import SparkCore
             guard let id = hit?.mark, let highlight = record.highlights.first(where: { $0.id == id }), let spot = spots[id] else { return aside = .notes }
             go(to: highlight.section, block: spot.path[0])
         case .body, nil:
-            // Only the title may have them, and then the article opens where it was left.
-            for section in sections {
-                if let block = blocks[section]?.first(where: { $0.holds(words) }) { return go(to: section, block: block.id) }
+            // Only the title may have them, and then the article opens where it was left. To know that, all of it is read.
+            let parts = sections.map { ($0, blocks[$0] ?? []) }, rev = document?.rev, jumps = jumps
+            seeking = Task {
+                let found = await Task.detached { parts.lazy.compactMap { part in part.1.first { $0.holds(words) }.map { (part.0, $0.id) } }.first }.value
+                // The person went elsewhere meanwhile, or the text is another one.
+                guard let found, document?.rev == rev, self.jumps == jumps else { return }
+                go(to: found.0, block: found.1)
             }
         }
     }
 
+    @ObservationIgnored private(set) var seeking: Task<Void, Never>?
     @ObservationIgnored private var wanted: ReviewSource?
     /// The quoted words are no longer in the text.
     public private(set) var lostQuote = false

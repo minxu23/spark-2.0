@@ -53,12 +53,21 @@ public struct SearchWords: Sendable, Equatable {
                 } else if byte == 0xE3, place + 2 < source.count, source[place + 1] == 0x80, source[place + 2] == 0x80 {
                     // The wide space.
                     (byte, length) = (0x20, 3)
+                } else if byte == 0xC2, place + 1 < source.count, source[place + 1] == 0xA0 {
+                    // The one that keeps two words on one line.
+                    (byte, length) = (0x20, 2)
+                } else if byte == 0x3C, place + 3 < source.count, source[place + 1] | 0x20 == 0x62, source[place + 2] | 0x20 == 0x72,
+                          let end = (place + 3..<min(place + 6, source.count)).first(where: { source[$0] == 0x3E }) {
+                    // A line break of a web page.
+                    (byte, length) = (0x20, end + 1 - place)
                 } else if isJSON, byte == 0x5C, place + 1 < source.count, "nrt".utf8.contains(source[place + 1]) {
                     (byte, length) = (0x20, 2)
                 } else if skipsLinks, byte == 0x5D, place >= open, place + 1 < source.count, source[place + 1] == 0x28 {
                     // To the end of the address, which stays on its line.
+                    // Inside of angle brackets it may have round ones of its own.
+                    let isAngled = place + 2 < source.count && source[place + 2] == 0x3C
                     var end = place + 2
-                    while end < source.count, source[end] != 0x29, source[end] != 0x0A { end += 1 }
+                    while end < source.count, source[end] != 0x29 || isAngled && source[end - 1] != 0x3E, source[end] != 0x0A { end += 1 }
                     if end < source.count, source[end] == 0x29 { length = end + 1 - place } else { open = end }
                 }
                 place += length
@@ -89,7 +98,7 @@ public struct SearchWords: Sendable, Equatable {
             let isHere = stand(in: part)
             isThere = isThere || isHere
             // Marks may stand in the middle of the words.
-            guard isHere || part.contains(where: { "*_`~[\\\n".contains($0) }) else { continue }
+            guard isHere || part.contains(where: { "*_`~[<\\\n\u{a0}".contains($0) }) else { continue }
             let plain = part.split(separator: "\n").map { ArticleText.plain(String($0)).trimmingCharacters(in: CharacterSet(charactersIn: "#>-*| ")) }.joined(separator: " ")
             if let excerpt = excerpt(of: plain) { return excerpt }
         }
@@ -131,7 +140,7 @@ struct LibrarySearch: Sendable {
     var skipsMissing = false
 
     /// An article got a new text during the search, and its old one is gone.
-    struct Moved: Error {}
+    struct Moved: Error { let id: String, rev: Int }
 
     /// Articles with the words in their titles come first. The rest keeps its order.
     func run() async throws -> (found: [Found], isCut: Bool) {
@@ -168,7 +177,9 @@ struct LibrarySearch: Sendable {
         // One text that cannot be read must not hide the others.
         let text: Data?
         do { text = try Data(contentsOf: candidate.folder.appending(path: LocalLibrary.body(candidate.entry.rev))) }
-        catch CocoaError.fileReadNoSuchFile where !skipsMissing { throw Moved() }
+        catch CocoaError.fileReadNoSuchFile where !skipsMissing { throw Moved(id: candidate.entry.id, rev: candidate.entry.rev) }
+        // The phone was locked meanwhile. 「没有找到」 would be wrong.
+        catch CocoaError.fileReadNoPermission { throw LocalLibrary.Problem.closed }
         catch { text = nil }
         if let data = text, words.mayStand(in: data),
            let excerpt = words.excerpt(ofArticle: String(decoding: data, as: UTF8.self)) {

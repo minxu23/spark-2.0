@@ -20,6 +20,8 @@ private actor PersonalService {
     var slow = false, asked = 0
     /// Only this one of them waits.
     var late = 0
+    /// Counts how many questions are open at once, which takes a moment for each.
+    var counts = false, flying = 0, flew = 0
     var gone = Set<String>(), most = 500
     /// The person has no room left.
     var full = false
@@ -37,6 +39,12 @@ private actor PersonalService {
     private func answer(_ request: URLRequest, _ certificate: String?, _ limits: SparkTransport.Limits) async throws -> (Data, HTTPURLResponse) {
         let operation = request.url!.lastPathComponent
         guard !away else { throw ReadingProblem.unreachable }
+        if counts {
+            flying += 1
+            flew = max(flew, flying)
+            defer { flying -= 1 }
+            try await Task.sleep(for: .milliseconds(1))
+        }
         let input = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]) ?? [:]
         func reply(_ status: Int, _ value: [String: Any]) throws -> (Data, HTTPURLResponse) {
             if losing.remove(operation) != nil { throw ReadingProblem.lost }
@@ -166,6 +174,16 @@ private actor PersonalService {
         #expect(await service.get { $0.marks.isEmpty })
         await open(one)
         #expect(one.record.highlights.isEmpty && one.spots.isEmpty && one.state.starred == false)
+    }
+
+    @Test func manyChangesGoOutOneAfterTheOther() async throws {
+        let service = PersonalService(), connection = try await phone(service)
+        let items = (0..<30).map { ShelfItem.sample("m\($0)") }
+        await service.set { $0.counts = true }
+        connection.set(.read, true, of: items)
+        #expect(items.allSatisfy { connection.store.record($0.key).read?.value == true })
+        #expect(await until { !connection.store.all.values.contains(where: \.waits) && !connection.sync.isWorking })
+        #expect(await service.flew <= 2)
     }
 
     @Test func bothNotesStayWhenTwoPhonesChangeOne() async throws {

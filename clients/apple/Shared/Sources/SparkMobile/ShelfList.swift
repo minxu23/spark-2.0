@@ -33,7 +33,7 @@ import SparkCore
 
     @ObservationIgnored weak var connection: Connection?
     /// What was asked for last, which is on its way until the list on screen has it.
-    @ObservationIgnored private(set) var wanted = (query: "", order: ShelfOrder.newest)
+    @ObservationIgnored public private(set) var wanted = (query: "", order: ShelfOrder.newest)
     private var next: String?
     private var cursors = Set<String>()
     private var round = 0
@@ -125,6 +125,8 @@ import SparkCore
             }
             guard round == self.round else { return }
             guard !connection.ended else { return loading = false }
+            // Whoever asked for it does not want it any more.
+            if after.isEmpty { try Task.checkCancellation() }
             if after.isEmpty {
                 items = []
                 cursors = []
@@ -151,7 +153,11 @@ import SparkCore
         } catch {
             guard round == self.round else { return }
             loading = false
-            guard !(error is CancellationError), !Task.isCancelled else { return }
+            guard !(error is CancellationError), !Task.isCancelled else {
+                // Otherwise the next refresh would bring back words that nobody sees any more.
+                wanted = (self.query, self.order)
+                return
+            }
             if (error as? ReadingProblem)?.hidesContent == true { (items, noted, next, loaded) = ([], [], nil, false) }
             problem = MobileSession.message(error)
             await connection.session?.check(error, from: connection)

@@ -37,7 +37,8 @@ extension Connection {
         do {
             let document = try await client.reader(kind: item.kind, id: item.id)
             if let url = ReaderPage.original(of: document) { return .page(url) }
-            guard isLocal else { return .problem("这篇没有原网页，不能分享。") }
+            // The words of a publisher are not the person's own either.
+            guard isLocal, await session?.library?.isSubscribed(item.id) == false else { return .problem("这篇没有原网页，不能分享。") }
             let text = document.body.trimmingCharacters(in: .whitespacesAndNewlines)
             return .text(document.title + "\n\n" + (text.count > 20_000 ? text.prefix(20_000) + "…" : text))
         } catch {
@@ -46,14 +47,21 @@ extension Connection {
         }
     }
 
-    /// The articles whose notes on this phone hold the words, and where.
-    func notes(with words: SearchWords) async -> (hits: [ShelfItem.Key: ShelfHit], items: [ShelfItem], left: Int)? {
-        guard !words.text.isEmpty else { return nil }
-        var hits = [ShelfItem.Key: ShelfHit](), items = [ShelfItem]()
-        for (key, record) in store.all where record.hasNotes {
+    /// Away from the screen, because years of notes take a while.
+    private nonisolated static func look(for words: SearchWords, in records: [ShelfItem.Key: ReadingRecord]) async -> [ShelfItem.Key: ShelfHit] {
+        var hits = [ShelfItem.Key: ShelfHit]()
+        for (key, record) in records {
+            guard !Task.isCancelled else { break }
             let state = record.state
             if let hit = state.written(words, in: key.id) ?? state.quote(words, in: key.id) { hits[key] = hit }
         }
+        return hits
+    }
+
+    /// The articles whose notes on this phone hold the words, and where.
+    func notes(with words: SearchWords) async -> (hits: [ShelfItem.Key: ShelfHit], items: [ShelfItem], left: Int)? {
+        guard !words.text.isEmpty else { return nil }
+        var items = [ShelfItem](), hits = await Self.look(for: words, in: store.all.filter { $0.value.hasNotes })
         // One that no list has shown yet is read once, those that were read last first.
         let all = hits.keys.sorted { (store.record($0).moved ?? .distantPast, $0.name) > (store.record($1).moved ?? .distantPast, $1.name) }
         var asked = 0, left = 0
@@ -75,18 +83,31 @@ extension ReadingRecord {
 
 /// Sources that a list shows as one row each, as the groups of Spark 1.0. The person chooses them on this phone.
 @MainActor @Observable public final class FoldedSources {
-    public private(set) var names: Set<String>
+    public private(set) var names = Set<String>()
     @ObservationIgnored private let file: URL?
+    /// False while a locked phone keeps the file closed, so that it is never written over.
+    @ObservationIgnored private var isLoaded = false
 
     init(folder: URL?, name: String) {
         file = folder?.appending(path: "Folded").appending(path: name)
-        names = file.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(Set<String>.self, from: $0) } ?? []
+        load()
+    }
+
+    func load() {
+        guard !isLoaded, let file else { return }
+        do {
+            let data = try Data(contentsOf: file)
+            names = (try? JSONDecoder().decode(Set<String>.self, from: data)) ?? []
+        } catch CocoaError.fileReadNoSuchFile {} catch { return }
+        isLoaded = true
     }
 
     /// The names of a service that was given up.
-    static func erase(in folder: URL?) {
-        guard let folder else { return }
-        try? FileManager.default.removeItem(at: folder.appending(path: "Folded"))
+    static func erase(in folder: URL?, except identity: ReadingStore.Identity? = nil) {
+        guard let folder = folder?.appending(path: "Folded") else { return }
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name != identity?.file {
+            try? FileManager.default.removeItem(at: folder.appending(path: name))
+        }
     }
 
     /// Only the first row of every folded source, which stands for all of them.
@@ -98,7 +119,8 @@ extension ReadingRecord {
     public func holds(_ item: ShelfItem) -> Bool { item.source.map(names.contains) == true }
 
     public func set(_ name: String, _ on: Bool) {
-        guard !name.isEmpty else { return }
+        load()
+        guard !name.isEmpty, isLoaded || file == nil else { return }
         if on { names.insert(name) } else { names.remove(name) }
         guard let file, let data = try? JSONEncoder().encode(names) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

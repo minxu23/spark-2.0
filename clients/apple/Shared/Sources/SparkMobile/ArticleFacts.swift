@@ -46,7 +46,7 @@ public struct ArticleFacts: Sendable, Equatable {
     /// Nil for what is no name, such as an address or a list without end.
     static func name(_ text: String) -> String? {
         // The mark between two facts would end the name there, and what follows would pass for another fact.
-        let words = text.split(whereSeparator: \.isWhitespace).joined(separator: " ").replacing(" · ", with: " ")
+        let words = text.split(whereSeparator: \.isWhitespace).filter { $0 != "·" }.joined(separator: " ")
         return words.isEmpty || words.count > 80 || words.contains("://") || words.contains("@") || words.hasPrefix("[") ? nil : words
     }
 

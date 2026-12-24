@@ -114,11 +114,13 @@ struct SubscriptionsView: View {
                 } header: {
                     HStack(spacing: 8) {
                         FoldingTitle(group.id, detail: detail(group), isOpen: isOpen(group)) { turned.formSymmetricDifference([group.id]) }.disabled(!words.isEmpty)
-                        Menu("「\(group.id)」这一组", systemImage: "ellipsis.circle") {
+                        Menu {
                             Button("只检查这一组") { Task { await subscriptions.check(Set(group.feeds.map(\.id))) } }.disabled(subscriptions.progress != nil)
                             Button("整理没读过的…") { summarize(group.feeds) }
                         }
-                        .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).textCase(nil)
+                        // Inside the label, so that a finger may land beside the sign.
+                        label: { Label("「\(group.id)」这一组", systemImage: "ellipsis.circle").labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).contentShape(.rect) }
+                        .textCase(nil)
                     }
                     .listRowInsets(EdgeInsets(top: 0, leading: 21, bottom: 0, trailing: 10))
                 }
@@ -232,8 +234,7 @@ private struct FeedRow: View {
                 .frame(minHeight: 44).contentShape(.rect)
             }
             .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityHint("打开它的文章")
-            Button("「\(feed.title)」的设置", systemImage: "info.circle", action: change).labelStyle(.iconOnly).buttonStyle(.plain)
-                .foregroundStyle(Color.tone(.accent)).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+            Button("「\(feed.title)」的设置", systemImage: "info.circle", action: change).labelStyle(.iconOnly).buttonStyle(RoomyButton())
         }
     }
 

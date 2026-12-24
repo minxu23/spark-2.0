@@ -106,8 +106,9 @@ private struct ListReading: ViewModifier {
         content.task(id: Wish(list: list.map(ObjectIdentifier.init), search: place.search, order: order)) {
             guard let list else { return }
             let words = place.search.trimmingCharacters(in: .whitespacesAndNewlines)
-            let isSorted = !connection.isLocal || order == list.order
-            guard !list.loaded || words != list.query || list.problem != nil || !isSorted else { return }
+            // Also what is still on its way, which may be something else than the list on screen.
+            let isSorted = !connection.isLocal || order == list.order && order == list.wanted.order
+            guard !list.loaded || words != list.query || words != list.wanted.query || list.problem != nil || !isSorted else { return }
             if !words.isEmpty, (try? await Task.sleep(for: .milliseconds(300))) == nil { return }
             await list.reload(query: words, order: order)
         }
@@ -161,6 +162,8 @@ struct ShelfListing: View {
     @State private var adding = false
     /// The last page brought only rows that a folded source or a closed day hides.
     @State private var hides = false
+    /// Goes up at midnight, when the titles of the days change.
+    @State private var midnights = 0
     @State private var work = RowWork()
     @AppStorage("shelf.order") private var order = ShelfOrder.newest
 
@@ -196,6 +199,8 @@ struct ShelfListing: View {
             // A service sends the newest first and knows no other way.
             if !list.onlyToday, connection.isLocal {
                 Picker("排序", selection: $order) { ForEach(ShelfOrder.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.inline)
+                    // The best results of a search come first, whatever the list is sorted by.
+                    .disabled(!list.query.isEmpty)
             }
             Button("选择多篇") { work.picked = [] }.disabled(list.items.isEmpty && list.noted.isEmpty && connection.local[list.base.list]?.isEmpty != false)
             if !list.filter.source.isEmpty {
@@ -299,6 +304,9 @@ struct ShelfListing: View {
         // The keyboard has round corners, so the page colour reaches behind it.
         .background(Color.tone(.paper).ignoresSafeArea())
         .overlay { if list.loading, !list.loaded { ProgressView("正在读取…") } }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in midnights += 1 }
+        .onChange(of: list.query) { hides = false }
+        .onChange(of: list.filter) { hides = false }
         .onChange(of: selection) {
             // Also a page that was open before goes where the words stand.
             if let key = $1 { seek(key) }
@@ -321,7 +329,7 @@ struct ShelfListing: View {
         }
     }
 
-    private func days(of items: [ShelfItem]) -> [ShelfDays] { list.hasDays && connection.hasFilters ? ShelfDays.of(items, moment: list.moment) : [] }
+    private func days(of items: [ShelfItem]) -> [ShelfDays] { _ = midnights; return list.hasDays && connection.hasFilters ? ShelfDays.of(items, moment: list.moment) : [] }
 
     /// Without those under a closed day. Nobody chooses them, and none of them may stand for a folded source.
     private func open(_ items: [ShelfItem], _ days: [ShelfDays]) -> [ShelfItem] {
@@ -334,9 +342,9 @@ struct ShelfListing: View {
             let shown = shown, open = open(shown, days(of: shown))
             return folds ? connection.folded.fold(open).count : open.count
         }
-        let before = count()
+        let before = count(), rows = list.items.count
         await list.loadMore()
-        hides = count() == before
+        hides = list.items.count > rows && count() == before
     }
 
     /// Found only in the notes of this phone.
@@ -450,7 +458,7 @@ struct ShelfListing: View {
 
     private func retry() async {
         if list.loaded, list.hasMore, list.onlyToday || place.search == list.query {
-            await list.loadMore()
+            await loadMore()
         } else {
             await list.reload(query: list.onlyToday ? nil : place.search.trimmingCharacters(in: .whitespacesAndNewlines))
         }
@@ -605,7 +613,7 @@ struct ItemRow: View {
         let calendar = Calendar.current
         // A time that a source wrote may be of another zone, or none at all.
         if order != .published, isUnderDay, date >= calendar.startOfDay(for: calendar.date(byAdding: .day, value: -6, to: .now) ?? .now) { return date.formatted(.dateTime.hour().minute()) }
-        if calendar.isDateInToday(date) { return date.formatted(.dateTime.hour().minute()) }
+        if calendar.isDateInToday(date) { return order == .published ? "今天" : date.formatted(.dateTime.hour().minute()) }
         if calendar.isDateInYesterday(date) { return "昨天" }
         let sameYear = calendar.isDate(date, equalTo: .now, toGranularity: .year)
         return date.formatted(sameYear ? .dateTime.month().day() : .dateTime.year().month().day())

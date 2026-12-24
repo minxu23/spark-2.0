@@ -415,6 +415,9 @@ public actor LocalLibrary {
     /// False for what is deleted or lies in the trash.
     func isKept(_ id: String) -> Bool { entries[id]?.archived == false }
 
+    /// Whether a source brought it, and not the person.
+    func isSubscribed(_ id: String) -> Bool { entries[id]?.feed != nil }
+
     func feed(of id: String) throws -> UUID? {
         try load()
         return entries[id]?.feed
@@ -710,7 +713,11 @@ public actor LocalLibrary {
                 // Outside, because it may read every text. An article opens meanwhile.
                 for _ in 0..<3 {
                     do { return (try await search.answer(), Self.reply(to: request, 200)) }
-                    catch is LibrarySearch.Moved { search = try await self.search(request, now) ?? search }
+                    catch let old as LibrarySearch.Moved {
+                        search = try await self.search(request, now) ?? search
+                        // It did not move. Its text is lost, and must not hide the others.
+                        if search.candidates.contains(where: { $0.entry.id == old.id && $0.entry.rev == old.rev }) { search.skipsMissing = true }
+                    }
                 }
                 search.skipsMissing = true
                 return (try await search.answer(), Self.reply(to: request, 200))

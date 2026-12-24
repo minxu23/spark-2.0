@@ -104,6 +104,7 @@ import Testing
         let (_, connection) = try await opened(library), list = connection.shelf
         let page = connection.page(kind: .doc, id: noted, title: "", updated: 0)
         await page.open()
+        await page.seeking?.value
         let mark = try #require(page.highlight(0..<4, at: [page.current[0].id]))
         page.setNote(mark, "想到量子计算机")
         connection.page(kind: .doc, id: thought, title: "", updated: 0).setReflection("量子计算机还很远")
@@ -119,21 +120,29 @@ import Testing
 
         // It opens where the words stand, also when the page was open before.
         page.seek("量子计算机", hits[1]!)
+        await page.seeking?.value
         #expect(page.placeID == page.current[0].id && page.isAsked)
         let first = connection.page(kind: .doc, id: body, title: "", updated: 0)
         first.seek("量子计算机", hits[0]!)
+        await first.seeking?.value
         await first.open()
+        await first.seeking?.value
         #expect(first.current.first { $0.id == first.placeID }?.kind == .paragraph("这里说到**量子**计算机。"))
         first.go(to: .body, block: first.current[0].id)
         first.seek("量子计算机", hits[0]!)
+        await first.seeking?.value
         #expect(first.placeID != first.current[0].id)
         let other = connection.page(kind: .doc, id: heard, title: "", updated: 0)
         other.seek("量子计算机", hits[3]!)
+        await other.seeking?.value
         await other.open()
+        await other.seeking?.value
         #expect(other.aside == .words(1))
         let third = connection.page(kind: .doc, id: thought, title: "", updated: 0)
         await third.open()
+        await third.seeking?.value
         third.seek("量子计算机", hits[2]!)
+        await third.seeking?.value
         #expect(third.aside == .notes)
     }
 
@@ -174,15 +183,17 @@ import Testing
         await list.reload(query: "answer = 42")
         let page = connection.page(list.items[0])
         page.seek("answer = 42", list.hits.values.first)
+        await page.seeking?.value
         await page.open()
+        await page.seeking?.value
         #expect(page.current.first { $0.id == page.placeID }?.kind == .code("let answer = 42"))
     }
 
     @Test func marksOfLinesDoNotHideWords() async throws {
         let library = library
-        try await add(library, "一", "> foo\n> bar well-known")
+        try await add(library, "一", "> foo\n> bar well-known\n\nNew\u{a0}York one<br>two\n\n[wiki](<https://example.org/A_(b)>) end")
         let list = try await opened(library).connection.shelf
-        for words in ["foo bar", "well-known", "bar well-"] {
+        for words in ["foo bar", "well-known", "bar well-", "New York", "one two", "wiki end"] {
             await list.reload(query: words)
             #expect(list.items.count == 1, "\(words)")
         }
@@ -198,7 +209,7 @@ import Testing
     }
 
     @Test func anAuthorCannotPassForAnotherFact() {
-        let line = ArticleFacts(author: ArticleFacts.name("张三 · 时长：9:99:99 · 发表于：1999-01-01")).line, read = ArticleFacts(in: line)
+        let line = ArticleFacts(author: ArticleFacts.name("张三 · · 时长：9:99:99 · 发表于：1999-01-01")).line, read = ArticleFacts(in: line)
         #expect(read.seconds == nil && read.published == nil && read.author?.hasPrefix("张三") == true)
         #expect(ArticleFacts.name("列夫·托尔斯泰") == "列夫·托尔斯泰")
     }
@@ -222,6 +233,20 @@ import Testing
         await connection.refreshLists()
         await sort
         #expect(list.order == .name && list.items.map(\.title) == ["北京", "苹果"])
+    }
+
+    @Test func aSearchThatWasGivenUpDoesNotComeBack() async throws {
+        let library = library
+        try await add(library, "苹果", at: 200)
+        try await add(library, "北京", at: 100)
+        let connection = try await opened(library).connection, list = connection.shelf
+        await list.reload()
+        let search = Task { await list.reload(query: "苹果", order: .name) }
+        search.cancel()
+        await search.value
+        #expect(list.query.isEmpty && list.wanted.query.isEmpty && list.wanted.order == .newest && !list.loading && list.items.count == 2)
+        await list.reload()
+        #expect(list.query.isEmpty && list.items.map(\.title) == ["苹果", "北京"])
     }
 
     @Test func todayStaysByDayWhateverTheShelfIsSortedBy() async throws {
@@ -293,6 +318,7 @@ import Testing
         #expect(Set(connection.shelf.items.map(\.author)) == ["林一", nil])
         let page = connection.page(kind: .doc, id: id, title: "", updated: 0)
         await page.open()
+        await page.seeking?.value
         #expect(page.document?.author == "林一" && page.document?.published == published)
         #expect(page.document?.body.contains(" · 作者：林一") == true)
         #expect(page.facts.contains("林一") && page.facts.contains(Date(timeIntervalSince1970: Double(published)).formatted(date: .long, time: .omitted)))
@@ -344,7 +370,8 @@ import Testing
 
     @Test func aRowIsSharedByItsPageOrAsOwnText() async throws {
         let library = library, connection = try await opened(library).connection
-        let plain = try await add(library, "一", "自己写的。")
+        let plain = try await library.collect(InboxItem(title: "一", text: "自己写的。"), files: [])
+        let theirs = try await add(library, "三", "别人写的简介", audio: "https://example.org/a.mp3")
         var item = FeedItem()
         (item.title, item.link, item.text) = ("二", "https://example.org/2", "正文")
         _ = try await library.take(item, of: feed, at: .now)
@@ -352,6 +379,8 @@ import Testing
         let rows = connection.shelf.items
         #expect(await connection.share(try #require(rows.first { $0.title == "二" })) == .page(URL(string: "https://example.org/2")!))
         #expect(await connection.share(try #require(rows.first { $0.id == plain })) == .text("一\n\n自己写的。"))
+        // The notes of a podcast without a page are the publisher's.
+        #expect(await connection.share(try #require(rows.first { $0.id == theirs })) == .problem("这篇没有原网页，不能分享。"))
     }
 
     @Test func aServiceGivesOutOnlyThePage() async throws {
@@ -365,6 +394,16 @@ import Testing
         await connection.shelf.reload()
         #expect(await connection.share(connection.shelf.items[0]) == .page(URL(string: "https://example.org/a")!))
         #expect(await connection.share(connection.shelf.items[1]) == .problem("这篇没有原网页，不能分享。"))
+    }
+
+    @Test func aTextThatIsLostDoesNotHoldUpASearch() async throws {
+        let library = library
+        try await add(library, "一", "苹果", at: 200)
+        let lost = try await add(library, "二", "苹果", at: 100), connection = try await opened(library).connection
+        let folder = library.root.appending(path: "Documents").appending(path: lost)
+        for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) where name.hasPrefix("body-") { try FileManager.default.removeItem(at: folder.appending(path: name)) }
+        await connection.shelf.reload(query: "苹果")
+        #expect(connection.shelf.items.map(\.title) == ["一"] && connection.shelf.problem == nil)
     }
 
     @Test func aPlanTellsWhatWouldBeSentAndWhatNot() async throws {

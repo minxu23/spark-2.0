@@ -286,6 +286,7 @@ import SparkCore
         for list in [today, shelf, reports] + lists.values where list.loaded && list.wanted.query.isEmpty { await list.reload() }
         if facets.value != nil { await facets.load() }
         if brief.value != nil { await brief.load() }
+        folded.load()
         if isLocal { await session?.subscriptions?.count() }
     }
 
@@ -308,6 +309,10 @@ import SparkCore
     public func set(_ flag: ReadingFlag, _ on: Bool, of item: ShelfItem) {
         guard !ended else { return }
         store.set(flag, on, of: listed(item))
+    }
+
+    public func set(_ flag: ReadingFlag, _ on: Bool, of items: [ShelfItem]) {
+        sync.gather { for item in items { set(flag, on, of: item) } }
     }
 
     /// Whether this phone took an item off a list that the service still shows it on.
@@ -521,6 +526,8 @@ public extension ShelfItem {
     /// Where a handoff leads, until the screens have followed.
     public internal(set) var destination: Destination?
     public internal(set) var handoffProblem: String?
+    /// What did not work, told on whatever page the person is by then.
+    public var unfinished: String?
     @ObservationIgnored var waitingHandoff: SparkHandoffPayload?
     /// The days of the saved device are over, so it connects to nothing until the person pairs again.
     public private(set) var isExpired = false
@@ -704,6 +711,7 @@ public extension ShelfItem {
         if let old, old.store !== new.store { old.clear() }
         ReadingStore.dropQuotes(in: notes, except: new.store.identity)
         DraftStore.erase(in: notes, except: new.store.identity)
+        FoldedSources.erase(in: notes, except: new.store.identity)
         OfflineShelf.erase(in: notes, except: new.store.identity)
         connection = new
         isExpired = false
@@ -815,6 +823,7 @@ public extension ShelfItem {
                     ReadingStore.dropQuotes(in: notes)
                     DraftStore.erase(in: notes)
                     OfflineShelf.erase(in: notes)
+                    FoldedSources.erase(in: notes)
                     remembers = false
                     notice = "这台设备的授权已结束，可能已过期或被解除。请重新配对。"
                 } else if [.unreachable, .lost].contains(error as? ReadingProblem), let start = OfflineShelf.start(in: notes, token: saved.token) {

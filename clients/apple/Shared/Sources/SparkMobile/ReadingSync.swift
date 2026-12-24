@@ -17,6 +17,10 @@ import SparkCore
     @ObservationIgnored private var running = Set<ShelfItem.Key>()
     @ObservationIgnored private var again = Set<ShelfItem.Key>()
     @ObservationIgnored private var retry: Task<Void, Never>?
+    @ObservationIgnored private var drains = 0
+    /// Many articles change at once and go to the service one after the other.
+    @ObservationIgnored private var isGathering = false
+    @ObservationIgnored private var gathered: Task<Void, Never>?
     /// The service did not answer the last time.
     @ObservationIgnored private(set) var cutOff = false
     /// Gone, or refused for a reason that asking again does not change. They wait until the app comes back to the front.
@@ -51,7 +55,8 @@ import SparkCore
         stopped = true
         timers.values.forEach { $0.cancel() }
         retry?.cancel()
-        (timers, retry) = ([:], nil)
+        gathered?.cancel()
+        (timers, retry, gathered) = ([:], nil, nil)
     }
 
     public func turn(_ on: Bool) {
@@ -61,7 +66,7 @@ import SparkCore
     }
 
     private func touched(_ key: ShelfItem.Key) {
-        guard isOn else { return }
+        guard isOn, !isGathering else { return }
         timers[key]?.cancel()
         timers[key] = Task { [weak self, pauses] in
             guard (try? await Task.sleep(for: .seconds(pauses.change))) != nil else { return }
@@ -70,8 +75,27 @@ import SparkCore
         }
     }
 
+    /// Sends what `change` does to many articles one by one. Hundreds of timers would ask for all of them at the same moment.
+    func gather(_ change: () -> Void) {
+        isGathering = true
+        change()
+        isGathering = false
+        guard isOn else { return }
+        gathered?.cancel()
+        gathered = Task { [weak self, pauses] in
+            guard (try? await Task.sleep(for: .seconds(pauses.change))) != nil else { return }
+            // From here on nobody stops it, because the next round would only find the same articles again.
+            Task { await self?.drain() }
+        }
+    }
+
     /// Everything that waits, such as after a time without a network.
     public func drain() async {
+        drains += 1
+        defer {
+            drains -= 1
+            rest()
+        }
         for key in store.all.filter({ $0.value.waits && !skipped.contains($0.key) }).keys.sorted(by: { $0.name < $1.name }) {
             guard isOn, !Task.isCancelled else { return }
             await settle(key)
@@ -114,11 +138,7 @@ import SparkCore
         isWorking = true
         defer {
             running.remove(key)
-            isWorking = !running.isEmpty
-            if running.isEmpty, countsChanged, let connection, !connection.ended {
-                countsChanged = false
-                if connection.hasLists, connection.facets.value != nil { Task { await connection.facets.load() } }
-            }
+            rest()
         }
         var done: Bool
         repeat {
@@ -154,6 +174,14 @@ import SparkCore
             default: await failed(error, page, connection)
             }
         }
+    }
+
+    /// Counts again once nothing is under way, and not after each of many articles.
+    private func rest() {
+        isWorking = !running.isEmpty || drains > 0
+        guard !isWorking, countsChanged, let connection, !connection.ended else { return }
+        countsChanged = false
+        if connection.hasLists, connection.facets.value != nil { Task { await connection.facets.load() } }
     }
 
     private func round(_ key: ShelfItem.Key, _ shown: ReaderPage?, leaving: Bool) async -> Bool {

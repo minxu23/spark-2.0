@@ -115,7 +115,7 @@ struct RowQuestions: ViewModifier {
     }
 
     private func mark(_ flag: ReadingFlag, _ on: Bool) {
-        for item in chosen { connection.set(flag, on, of: item) }
+        connection.set(flag, on, of: chosen)
         work.picked = nil
     }
 
@@ -123,7 +123,8 @@ struct RowQuestions: ViewModifier {
         let picked = work.picked
         work.moving = true
         Task {
-            work.problem = await connection.archive(leaving)
+            // The person may be on another page by now.
+            if let problem = await connection.archive(leaving) { session.unfinished = problem }
             work.moving = false
             // The person may have begun to choose others meanwhile.
             if work.picked == picked { work.picked = nil } else { work.picked?.subtract(leaving.map(\.key)) }
