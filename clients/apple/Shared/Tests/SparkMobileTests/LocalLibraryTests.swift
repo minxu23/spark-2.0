@@ -186,6 +186,19 @@ import Testing
         #expect(try await library.title(from: "https://example.com/b") == nil)
     }
 
+    /// A text that was on its way here must not take an article out of the trash.
+    @Test func anArticleThatWentIntoTheTrashMeanwhileIsNotReplaced() async throws {
+        let library = LocalLibrary(root)
+        try await library.collect(InboxItem(title: "甲", text: "旧"), files: [])
+        let entry = try #require(try await library.all().first)
+        let new = LocalLibrary.Brought(title: "甲", body: "新", category: "", source: "", updated: nil, link: nil, files: [], origin: nil)
+        try await library.setArchived(entry.id, true)
+        let now = try #require(try await library.entry(entry.id))
+        #expect(try await library.bring(new, as: entry.id, over: now.rev, if: false) == nil)
+        #expect(try await library.whole(entry.id)?.body == "旧")
+        #expect(try await library.entry(entry.id)?.archived == true)
+    }
+
     @Test func boldLinesAreHeadings() {
         #expect(ReaderPage.subheading("**为什么要留白。**") == "为什么要留白")
         #expect(ReaderPage.subheading("**主持人：**") == nil && ReaderPage.subheading("**粗** 后面还有") == nil)
