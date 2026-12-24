@@ -13,7 +13,7 @@ const executionLocations = new Map([["team", "Team · 团队服务"], ["cloud", 
 const waitReasons = new Map([
   ["queued", "等待队列处理"], ["paused", "任务已暂停"], ["worker_disabled", "执行器未启用"],
   ["pause_requested", "等待暂停任务"], ["quota_exhausted", "任务额度已用完"], ["stage_failed", "处理失败"],
-  ["model_unavailable", "整理模型不可用"], ["cancel_requested", "等待取消任务"]
+  ["storage_limit", "存储空间已满"], ["model_unavailable", "整理模型不可用"], ["cancel_requested", "等待取消任务"]
 ]);
 const taskStates = {
   queued: "排队中", running: "处理中", done: "已完成", failed: "失败",
@@ -29,6 +29,7 @@ const option = (value, name) => `<option value="${esc(value)}">${esc(name)}</opt
 let capabilities = null;
 let research = null;
 let access = null;
+let exact = null;
 const readingViews = new Set(["today", "shelf", "review"]);
 const workbenchViews = new Map([["inbox", "待处理"], ["overview", "工作概览"], ["sources", "管理来源"],
   ["jobs", "任务中心"], ["results", "成果"], ["research", "研究项目"], ["members", "成员管理"]]);
@@ -344,7 +345,19 @@ function disconnect(message = "", error = false) {
 
 const limitedNote = source => source.limited ? "<small>文章常被网站拦截，可能只收到一部分</small>" : "";
 
+const plainReasons = {
+  storage_limit: "你的存储空间已满，没有保存。可以把文章改短或去掉图片，也可以请管理员提高上限。",
+  storage_full: "服务器的磁盘空间不足，没有保存。请联系管理员。",
+  nickname_taken: "这个昵称或样子相近的昵称已经有人用了，没有发布。请换一个。",
+  nickname_reserved: "这个昵称像是管理员或官方，不能使用。请换一个。",
+  nickname_limit: "你用过的昵称已经达到上限，没有发布。请沿用以前的昵称，或请管理员处理。",
+  nickname_invalid: "昵称里没有能看见的文字。请换一个。"
+};
+
+const sourceError = error => error === "storage_limit" ? "你的存储空间已满，新条目没有保存" : error;
+
 function errorText(error) {
+  if (error instanceof APIError && Object.hasOwn(plainReasons, error.message)) return plainReasons[error.message];
   if (error instanceof APIError && error.message === "source_unreadable") return "这个来源的内容抓不到，暂不支持订阅。";
   const detail = error instanceof APIError && error.message ? `（${error.message}）` : "";
   if (error.status === 400) return `请检查输入或所选范围${detail}。`;
@@ -498,7 +511,7 @@ function render() {
   const failures = inbox.sources.filter(source => source.error);
   $("failures").innerHTML = (isInbox || view === "sources") && failures.length ? `<section class="warning" aria-label="检查未成功的来源">
     <h2>${failures.length} 个来源检查失败</h2>
-    <ul>${failures.map(source => `<li>${esc(source.name)} · ${esc(source.error)}</li>`).join("")}</ul>
+    <ul>${failures.map(source => `<li>${esc(source.name)} · ${esc(sourceError(source.error))}</li>`).join("")}</ul>
     <div class="actions">${button("重试失败来源", "retry-check")}</div></section>` : "";
 
   $("layout").classList.toggle("full", !isInbox);
@@ -1253,6 +1266,7 @@ function clearReadingViews() {
   documentAccess = { generation: 0, unavailable: new Map() };
   readingDrafts.clear();
   personalDrafts.clear();
+  exact.forget();
   $("shelf-query").value = "";
   if (!reading) return;
   stopReading();
@@ -1406,7 +1420,8 @@ async function loadPersonal(reader, message = "") {
   reader.personal = state;
   renderPersonal(reader);
   try {
-    const { version, fields } = await post("personal_get", { target });
+    const reply = await post("personal_get", { target });
+    const { version, fields } = reply;
     if (!await checkPersonalIdentity(reader, state)) return;
     if (!Number.isSafeInteger(version) || version < 0 || !fields || typeof fields !== "object" || Array.isArray(fields) ||
         Object.keys(personalFlags).some(key => Object.hasOwn(fields, key) && typeof fields[key] !== "boolean") ||
@@ -1415,6 +1430,7 @@ async function loadPersonal(reader, message = "") {
       throw new APIError(502, "个人状态格式不匹配");
     }
     const values = Object.fromEntries(Object.keys(personalFlags).map(key => [key, fields[key] === true]));
+    exact.adopt(reader, reply);
     state.version = version;
     state.fields = { ...values, tags: fields.tags ?? [], remark: fields.remark ?? "" };
     restorePersonal(reader, state);
@@ -1433,6 +1449,9 @@ async function loadPersonal(reader, message = "") {
 async function savePersonal(reader) {
   const state = reader?.personal;
   if (!state?.draft || state.busy || reader.returning || !personalScope(reader, state)) return false;
+  // Both count on the same version.
+  await exact.idle(reader);
+  if (state.busy || reader.returning || !personalScope(reader, state)) return false;
   updatePersonalDraft(reader, state);
   const { values, set, remove, dirty } = personalChanges(state);
   if (!validTags(values.tags) || [...values.remark].length > 4000) {
@@ -1452,6 +1471,7 @@ async function savePersonal(reader) {
     const { version } = await post("personal_patch", { ...payload, request: state.pending.request });
     if (!await checkPersonalIdentity(reader, state)) return false;
     if (!Number.isSafeInteger(version) || version <= payload.baseVersion) throw new APIError(502, "个人状态保存回执格式不匹配");
+    exact.advance(reader, payload.baseVersion, version);
     state.version = version;
     state.fields = values;
     state.draft.tags = values.tags.join("\n");
@@ -1493,7 +1513,7 @@ async function loadReader(reader) {
   reader.returning = false;
   // The document may have changed. What was prepared for the last version must not stand in for the new one.
   releasePictures(reader);
-  reader.pictures = reader.outlines = reader.shown = null;
+  reader.pictures = reader.outlines = reader.shown = reader.exactMaps = reader.exactDrawn = null;
   readerMessage("正在打开资料…");
   try {
     const { kind, id } = reader;
@@ -1599,11 +1619,15 @@ const readerView = globalThis.createReaderText();
 const layout = readerView.load();
 readerView.apply(layout, document.documentElement.style);
 
+function outlineOf(reader, section) {
+  reader.outlines ??= {};
+  return reader.outlines[section] ??= { ...readerView.survey(reader.sections[section]), indented: passages(reader.data[section]) };
+}
+
 function readerHTML(reader, index) {
   const { section, sections } = reader;
-  reader.outlines ??= {};
   reader.shown ??= {};
-  const outline = reader.outlines[section] ??= { ...readerView.survey(sections[section]), indented: passages(reader.data[section]) };
+  const outline = outlineOf(reader, section);
   const shown = reader.shown[section] ??= [];
   return shown[index] ??= readerView.html(sections[section], index, outline, reader.pictures);
 }
@@ -1710,7 +1734,8 @@ function showPanels(reader) {
   const available = Boolean(reader.personal);
   if (!available && reader.panel === "personal") reader.panel = null;
   if (!access.shares(reader) && reader.panel === "share") reader.panel = null;
-  for (const [name, id] of [["layout", "reader-layout"], ["personal", "reader-personal"], ["share", "reader-share"]]) {
+  if (!exact.available(reader) && reader.panel === "marks") reader.panel = null;
+  for (const [name, id] of [["marks", "reader-marks"], ["layout", "reader-layout"], ["personal", "reader-personal"], ["share", "reader-share"]]) {
     const control = $(`${id}-toggle`);
     if (!control) return;
     $(id).hidden = reader.panel !== name;
@@ -1751,6 +1776,7 @@ async function loadReaderPictures(reader) {
         paragraph.querySelector(".reader-text").innerHTML = readerHTML(reader, Number(paragraph.dataset.paragraph));
       }
     }
+    exact.redraw(reader);
     showLanguage(reader);
   });
 }
@@ -1773,6 +1799,7 @@ function renderReader(reader, focusAction) {
     return `<div class="reader-paragraph" id="reader-p-${index}" data-paragraph="${index}">
       <div class="reader-text${mark ? " underlined" : ""}">${readerHTML(reader, index)}</div>
       ${mark?.note && !editingHere ? `<p class="reader-note">${esc(mark.note)}</p>` : ""}
+      <div data-exact-notes></div>
       <div class="public-beside" data-beside="${index}"></div>
       <details class="paragraph-menu" name="paragraph-actions"${editingHere || draft || focusAction?.[1] === index ? " open" : ""}>
       <summary aria-label="第 ${index + 1} 段操作" title="划线、批注或设为进度">···</summary>
@@ -1797,17 +1824,20 @@ function renderReader(reader, focusAction) {
         `<button type="button" data-action="reader-language" data-value="${value}">${name}</button>`).join("")}</div>
       <p id="reader-progress" class="muted"></p>
       <div class="actions reader-more">${original}
+        <button type="button" id="reader-marks-toggle" data-action="reader-panel" data-value="marks" aria-controls="reader-marks" hidden></button>
         <button type="button" id="reader-personal-toggle" data-action="reader-panel" data-value="personal" aria-controls="reader-personal" hidden></button>
         <button type="button" id="reader-share-toggle" data-action="reader-panel" data-value="share" aria-controls="reader-share" hidden>共享</button>
         <button type="button" id="reader-layout-toggle" data-action="reader-panel" data-value="layout" aria-controls="reader-layout">版式</button></div></div>
     ${layoutPanel()}
+    <section id="reader-marks" class="reader-panel" aria-label="划线与笔记" hidden></section>
     <section id="reader-personal" class="reader-panel" aria-label="个人状态" hidden></section>
     <section id="reader-share" class="reader-panel" aria-label="共享" hidden></section>
     <div id="reader-public"></div>
     ${reader.draft.copies.length ? draftCopies(reader) : ""}
     <div id="reader-scroll" tabindex="0" role="region" aria-label="${sectionName(kind, section)}">
       ${content || '<p class="empty muted">暂无可阅读内容。</p>'}
-    </div></div>`, button("返回列表", "close"));
+    </div>${exact.bar}</div>`, button("返回列表", "close"));
+  exact.render(reader);
   renderPersonal(reader);
   access.renderShare(reader);
   showLayout();
@@ -1843,6 +1873,7 @@ function updateReaderProgress(reader) {
 function trackReadingScroll(reader, pane) {
   if (reading !== reader || reader.returning || pane !== $("reader-scroll") || pane.scrollTop === reader.scrollTop) return;
   reader.scrollTop = pane.scrollTop;
+  exact.hideBar();
   const top = pane.getBoundingClientRect().top;
   const visible = [...pane.querySelectorAll("[data-paragraph]")].find(block => !outOfSight(block) && block.getBoundingClientRect().bottom > top + 1);
   if (visible) setReadingPosition(reader, Number(visible.dataset.paragraph));
@@ -2203,14 +2234,15 @@ function renderPublications() {
   const tools = `<div class="actions public-tools">${button("推荐我的剪藏", "compose-clip", "", "primary")}${button("手写一条", "compose-new")}
     ${!mine && canAdminister() ? button(page?.hidden ? "返回广场" : "查看已下架", "square-hidden") : ""}${button("刷新", "public-reload")}</div>`;
   const note = mine ? "本人发布和已迁移的旧版记录。撤回后广场不再显示，别人已保存的副本无法收回。" :
-    page?.hidden ? "被管理员下架的内容，只有管理员和作者本人可见。" : "这台 Cloud 的所有成员都能看到广场内容。";
+    page?.hidden ? "被管理员下架的内容，只有管理员和作者本人可见。" : `这台 Cloud 的所有成员都能看到广场内容。${canAdminister() ? "发布者编号只有你能看到，可以在「成员管理」里核对。" : ""}`;
   const cards = page?.items.map(item => {
     const legacy = item.seq < 0;
     const label = publicationNames[item.legacyKind] ?? (item.kind === "clip" ? "剪藏" : "批注");
     const shown = pictures.get(item.id) ?? [];
     const text = publicBody(item.text, shown, "公开图片");
     return `<article class="panel public-card"><h3>${esc(item.title)}</h3>
-      <p class="muted">${esc(label)} · ${esc(item.nickname)} · ${esc(date(item.created))}${item.withdrawn ? ` · 已撤回 ${esc(date(item.withdrawn))}` : ""}${
+      <p class="muted">${esc(label)} · ${esc(item.nickname)}${item.author ? ` · ${item.author === capabilities.member ? "由你发布" :
+        `发布者 <code>${esc(item.author)}</code>`}` : ""} · ${esc(date(item.created))}${item.withdrawn ? ` · 已撤回 ${esc(date(item.withdrawn))}` : ""}${
         item.hidden ? " · 已被管理员下架" : ""}${legacy ? " · Spark 1.0 历史快照，仅本人可见" : ""}</p>
       ${externalLink(item.url, "查看原文（新标签页）")}
       ${!pictures.has(item.id) && item.pictures > 0 ? `<div class="actions">${button(`查看 ${Number(item.pictures)} 张图片`, "square-pictures", item.id)}</div>` : ""}
@@ -2484,6 +2516,7 @@ function compose(fields) {
     ${localPaths ? '<p class="error">正文里有像本机文件路径的文字，请检查后再公开。</p>' : ""}
     <label>标题<input name="title" maxlength="256" required></label>
     <label>公开昵称<input name="nickname" maxlength="64" required></label>
+    <p class="muted">昵称归第一个使用的人，不能和别人相同或相近。</p>
     <label>原文链接（可不填）<input name="url" type="url" placeholder="https://" maxlength="2048"></label>
     <label>正文<textarea name="text" rows="10" required></textarea></label>
     ${anchor ? "<p>其他成员读到同一篇文章时，这条内容也会显示在这一段旁边。</p>" : ""}
@@ -2530,7 +2563,7 @@ function previewPublication() {
   const { kind, title, url, attempted, anchor, previews } = composer;
   const names = picked();
   modal("确认公开内容", `<div data-public><dl class="execution-facts">
-    <div><dt>受众</dt><dd>这台 Cloud 的所有成员</dd></div><div><dt>署名</dt><dd>${esc(composer.nickname)}</dd></div>
+    <div><dt>受众</dt><dd>这台 Cloud 的所有成员</dd></div><div><dt>署名</dt><dd>${esc(composer.nickname)}（管理员能看到是你发布的）</dd></div>
     <div><dt>类型</dt><dd>${kind === "clip" ? "剪藏" : "批注"}，${names.length ? `含下面 ${names.length} 张图片，不含其他附件` : "不含图片和附件"}</dd></div>
     ${anchor ? "<div><dt>位置</dt><dd>广场，以及同一篇文章的这一段旁边</dd></div>" : ""}
     ${url.trim() ? `<div><dt>原文</dt><dd>${esc(url.trim())}</dd></div>` : ""}</dl>
@@ -2555,6 +2588,11 @@ function publish() {
     } catch (error) {
       if (connectionFailure(error)) {
         draft.attempted = true;
+        previewPublication();
+      }
+      if (["storage_limit", "nickname_taken", "nickname_reserved", "nickname_limit", "nickname_invalid"].includes(error.message)) {
+        // The service looks for an earlier post first, so nothing was published and the draft can be changed again.
+        draft.attempted = false;
         previewPublication();
       }
       if (["revision_conflict", "not_found"].includes(error.message)) {
@@ -3001,7 +3039,7 @@ async function check(ids) {
 }
 
 const scheduleIntervals = { 0: "仅手动", 60: "每小时", 360: "每 6 小时", 1440: "每天" };
-const runStates = { checked: "已检查", failed: "检查失败", queued: "已排队", quota: "额度不足", disabled: "已停用" };
+const runStates = { checked: "已检查", failed: "检查失败", queued: "已排队", quota: "额度不足", disabled: "已停用", storage_limit: "存储空间已满，没有检查" };
 
 function scheduleSummary(source) {
   const next = source.interval && source.nextCheck > 0 ? ` · 下次 ${date(source.nextCheck)}` : "";
@@ -3016,7 +3054,7 @@ function scheduleForm(source) {
       <p>${esc(runStates[source.lastRun] ?? "暂无自动运行记录")}</p>
       <p>最近检查 · ${esc(date(source.checked))}</p>
       ${source.lastQueued > 0 ? `<p>最近入队 · ${esc(source.lastQueued)} 条</p>` : ""}
-      ${source.error ? `<p class="error">${esc(source.error)}</p>` : ""}</details>
+      ${source.error ? `<p class="error">${esc(sourceError(source.error))}</p>` : ""}</details>
     <form id="schedule-form">
       <label>检查频率<select name="interval">${Object.entries(scheduleIntervals).map(([value, label]) => option(value, label)).join("")}</select></label>
       <p class="muted">自动检查发现的新内容保留在待处理列表，供手动选择。</p>
@@ -3251,7 +3289,7 @@ async function startPlan() {
     staged = null;
     $("dialog").close();
     setView("results");
-    notify(failedIds.size ? `本次有 ${failedIds.size} 条收录失败，可从结果页重试。` : "处理已启动。", Boolean(failedIds.size));
+    notify(response.leftOut > 0 ? `存储空间不够，有 ${Number(response.leftOut)} 条没有收录。请腾出空间，或请管理员提高上限后重试。` : failedIds.size ? `本次有 ${failedIds.size} 条收录失败，可从结果页重试。` : "处理已启动。", Boolean(failedIds.size));
     await load();
   }, async error => {
     staged = null;
@@ -3261,7 +3299,7 @@ async function startPlan() {
 }
 
 function jobFailure(error) {
-  return ({ youtube_access: "YouTube 拒绝访问，可能需要登录验证。未改用音轨。",
+  return ({ storage_limit: "你的存储空间已满。请腾出空间，或请管理员提高上限后重试。", youtube_access: "YouTube 拒绝访问，可能需要登录验证。未改用音轨。",
     youtube_limited: "YouTube 暂时限流，请稍后重试。",
     captions_pending: "近期发布，字幕可能还在生成，请稍后重试。",
     captions_incomplete: "字幕或转写未覆盖完整节目，未作为完整稿保存。请重试采集。",
@@ -3466,7 +3504,7 @@ access = globalThis.createAccess({
   rerender: render, unsaved: () => hasUnsaved(), isToken: value => value === token,
   current: reader => reading === reader && Boolean(reader.data) && $("dialog").open,
   settled: reader => reader.editing === null && !draftEntries(reader).length && !reader.draft.pending &&
-    !reader.draft.edits.size && !personalDrafts.has(reader.key),
+    !reader.draft.edits.size && !personalDrafts.has(reader.key) && exact.resting(reader),
   reading: () => reading, lost: () => disconnect("会话已失效，请重新连接。", true),
   hold: holdReader, reopen: reopenShared, reconnect: connect,
   // Only the token stays. Everything read or written on this page is cleared.
@@ -3476,6 +3514,36 @@ access = globalThis.createAccess({
     token = held;
     $("disconnect").hidden = false;
     access.suspend(state);
+  }
+});
+
+exact = globalThis.createExactMarks({
+  $, esc, button, notify, post, fail: (status, message) => new APIError(status, message),
+  available: () => hasContinuity("exactMarks"), reading: () => reading,
+  verified: async () => {
+    const current = session, caps = await post("capabilities");
+    return current === session && adoptCapabilities(caps);
+  },
+  lost: (entry, error) => {
+    if (error.status === 401) disconnect("会话已失效，请重新连接。", true);
+    else discardUnavailableReading(entry.kind, new Set([entry.id]));
+  },
+  // The paragraph as it is shown, and as the service counts its characters.
+  paragraph: (reader, section, index) => {
+    const whole = passages(reader.data[section]), outline = outlineOf(reader, section);
+    return { whole: whole[index], source: readerView.written(reader.sections[section], index, outline),
+      show: source => readerView.text(source, index, outline, reader.pictures) };
+  },
+  plain: quote => readerView.text(quote, 0, readerView.survey([quote])).trim(),
+  advance: (entry, from, to) => { if (reading?.key === entry.key && reading.personal?.version === from) reading.personal.version = to; },
+  hidden: outOfSight, keepPlace, language: showLanguage,
+  restore: (reader, index, box) => { box.innerHTML = readerHTML(reader, index); },
+  go: (reader, section, paragraph) => {
+    reader.editing = null;
+    reader.section = section;
+    setReadingPosition(reader, paragraph);
+    renderReader(reader);
+    saveReading(reader);
   }
 });
 
@@ -3629,9 +3697,9 @@ $("issued-enter").addEventListener("click", () => {
   connect();
 });
 
-const hasUnsaved = () => composer !== null || research?.dirty() || reviewDirty() || personalDrafts.size > 0 || readingDrafts.size > 0;
+const hasUnsaved = () => composer !== null || research?.dirty() || reviewDirty() || personalDrafts.size > 0 || readingDrafts.size > 0 || exact.unsaved();
 function leaveSession() {
-  if (hasUnsaved() && !window.confirm("有未保存的批注、个人状态、复盘草稿或未发布的内容，断开后会清空。仍要断开？")) return;
+  if (hasUnsaved() && !window.confirm("有未保存的划线、批注、个人状态、复盘草稿或未发布的内容，断开后会清空。仍要断开？")) return;
   disconnect();
 }
 $("disconnect").addEventListener("click", leaveSession);
@@ -3650,6 +3718,7 @@ function discardUnavailableReading(kind, ids) {
   for (const id of ids) {
     readingDrafts.delete(readingKey(kind, id));
     personalDrafts.delete(readingKey(kind, id));
+    exact.forget(readingKey(kind, id));
   }
   if (reading?.kind === kind && ids.has(reading.id)) {
     const { id, key, opener } = reading;
@@ -3737,8 +3806,25 @@ async function verifyAccess() {
   }
 }
 setInterval(verifyAccess, 5000);
+
+// Marks and states of another device appear while the article stays open.
+async function refreshMarks() {
+  const reader = reading, state = reader?.personal;
+  if (document.hidden || busy || !state?.draft || state.busy || reader.returning || !hasContinuity("exactMarks") ||
+      !personalScope(reader, state) || !exact.resting(reader)) return;
+  try {
+    const reply = await post("personal_get", { target: { kind: reader.kind, id: reader.id } });
+    if (!personalScope(reader, state) || state.busy || !exact.resting(reader) || reply?.version === exact.version(reader)) return;
+    // The form keeps what stands in it. Saving it compares both sides.
+    if (reader.panel === "personal" || personalDrafts.has(reader.key)) exact.adopt(reader, reply);
+    else await loadPersonal(reader);
+  } catch { /* The next check of the access reports a lost connection or right. */ }
+}
+setInterval(refreshMarks, 30000);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && reviewAlive()) verifyAccess();
+  if (document.hidden || !reviewAlive()) return;
+  verifyAccess();
+  refreshMarks();
 });
 window.addEventListener("pagehide", () => disconnect());
 $("theme").addEventListener("change", event => { document.documentElement.dataset.theme = event.target.value; });
@@ -3864,6 +3950,7 @@ $("dialog").addEventListener("close", () => {
   if ($("dialog").open) return;
   const reader = reading;
   stopReading();
+  if (reader) exact.closed(reader);
   research?.closed();
   activeJob = null;
   pendingBatch = pendingSchedule = null;
@@ -3954,7 +4041,7 @@ document.addEventListener("click", event => {
   const { action, value } = control.dataset;
   const item = getItem(value);
   const source = getSource(value);
-  if (publicAction(action, value) || access.act(action, value) || research?.act(action, value)) return;
+  if (publicAction(action, value) || access.act(action, value) || exact.act(action, value) || research?.act(action, value)) return;
   switch (action) {
     case "profile-disconnect": leaveSession(); return;
     case "profile-refresh":

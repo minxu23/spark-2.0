@@ -218,7 +218,8 @@ import SparkCore
                     steps.removeFirst()
                 }
                 continue
-            } catch ReadingProblem.refused(413, _) {
+            } catch ReadingProblem.refused(413, let reason) where reason != "storage_limit" {
+                // A full account is no fault of these marks. They stay pending, and `failed` says why.
                 guard part.count == 1 else {
                     size = max(1, part.count / 2)
                     continue

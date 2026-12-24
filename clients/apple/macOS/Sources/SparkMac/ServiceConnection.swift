@@ -204,6 +204,7 @@ struct ServiceConnection: Sendable {
             case 404: "内容已移除或不再共享。"
             case 409 where reason == "source_unreadable": SourceReach.refusal
             case 409: "版本已变化，请保留草稿并重新读取。"
+            case 413 where reason == "storage_limit": "你的存储空间已满，这次没有保存。请联系管理员提高上限。"
             case 413: "资料超过服务允许的大小。"
             case 429: "已达到本账号的任务限额。"
             case 503: "此服务尚未启用处理器。"

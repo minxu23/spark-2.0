@@ -131,6 +131,10 @@ def transfer(src, dst, account, member, apply):
                         (uid(), member, kind, key, title, body, author[0], created, withdrawn))
         added += 1
     if apply:
+        from . import nicknames
+        nicknames.initialize(dst)
+        if not nicknames.keep(dst, member, author[0], now):
+            print("这个署名在新服务里已归其他成员或为保留名称，本人不能继续使用。需要时请管理员在「成员管理」里更改昵称归属。")
         emit(dst, "admin-cli", "legacy_publications_import", member, at=now)
     return added, skipped
 

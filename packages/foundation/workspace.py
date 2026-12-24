@@ -22,14 +22,14 @@ TURN_WAIT = 20
 DISK_RESERVE = 512 * 1024 * 1024
 GROWING = frozenset({
     "put", "submit", "publication_publish", "review_save", "report_save", "personal_patch", "reading_save", "public_collect",
-    "subscription_clip", "subscription_check", "subscription_plan", "subscription_start",
-    "investment_create", "investment_write", "investment_material_add",
+    "subscription_save", "subscription_clip", "subscription_check", "subscription_plan", "subscription_confirm", "subscription_start",
+    "investment_create", "investment_write", "investment_project_save", "investment_material_add",
 })
 AUDITED_MEMBERSHIP = frozenset({
     "account_export", "account_delete_request", "account_delete_cancel",
     "invite", "invitations", "withdraw", "join", "revoke", "recover_member",
     "recover_join", "pair", "redeem", "unpair", "rotate", "members", "devices", "audit", "guest_access",
-    "pair_allow", "pair_deny", "pair_leave",
+    "pair_allow", "pair_deny", "pair_leave", "storage_limit",
 })
 
 
@@ -160,7 +160,7 @@ class Workspace:
                 c.execute("INSERT INTO members VALUES('owner','owner',?,0,1)",(fingerprint(owner),))
             require(c.execute("SELECT 1 FROM space WHERE mode=?",(mode,)).fetchone(),409,"workspace_mismatch")
             if self.mode == "cloud":
-                from . import public_marks, public_sources, publications
+                from . import public_marks, public_sources, publications, storage
                 publications.initialize(c)
                 public_sources.initialize(c)
                 public_marks.initialize(c)
@@ -168,6 +168,8 @@ class Workspace:
             library.initialize(c)
             reading.initialize(c)
             investment.initialize(c)
+            if self.mode == "cloud":
+                storage.initialize(c)
             self.record_guest_expirations(c, int(time.time()))
 
     @staticmethod
@@ -255,7 +257,8 @@ class Workspace:
         return invite
 
     def managed_target(self, c, op, key):
-        if op not in ("withdraw", "revoke", "recover_member", "unpair", "guest_access", "pair_allow", "pair_deny"):
+        if op not in ("withdraw", "revoke", "recover_member", "unpair", "guest_access", "pair_allow", "pair_deny",
+                      "storage_limit"):
             return ""
         if not isinstance(key, str) or not 0 < len(key) <= 128 or re.search(r"[\ud800-\udfff]", key):
             return ""
@@ -293,7 +296,7 @@ class Workspace:
         return shutil.disk_usage(os.path.dirname(os.path.abspath(self.path))).free >= DISK_RESERVE
 
     def call(self, op, token, data):
-        from . import devices, publications, subscription_flow
+        from . import devices, publications, storage, subscription_flow
         require(op not in GROWING or self.has_room(), 507, "storage_full")
         if op in subscription_flow.OPERATIONS:
             return subscription_flow.call(self, op, token, data)
@@ -308,6 +311,7 @@ class Workspace:
             c.execute("SAVEPOINT request")
             try:
                 result = self.dispatch(c, op, token, data, now, event)
+                storage.settle(c, event.get("stored"))
             except Exception as exc:
                 c.execute("ROLLBACK TO request")
                 if event["action"]:
@@ -359,7 +363,9 @@ class Workspace:
         me, role = user["id"], user["role"]
         event["actor"] = me
         self.remember_caller(token, me)
-        from . import account
+        from . import account, storage
+        if op in GROWING:
+            event["stored"] = storage.measure(c, me, op)
         eligible = self.mode == "cloud" and role == "member" and not paired
         info = account.status(c, me, now)
         state = info["deletionState"]
@@ -406,6 +412,10 @@ class Workspace:
         if op in ("pair", "devices", "unpair", "pair_allow", "pair_deny"):
             require(role != "guest", 403, "read_only")
             return devices.manage(c, op, me, data, now)
+        if op in storage.OPERATIONS:
+            require(self.mode == "cloud", 403, "cloud_only")
+            require(role != "guest", 403, "read_only")
+            return storage.call(c, op, user, data, now)
         if op == "rotate":
             require(role == "member", 403, "member_only")
             # The caller saves the replacement before rotating and can reconcile a lost reply.
@@ -432,7 +442,7 @@ class Workspace:
             return dict(version=1, publicationHistory=can_publish, publicSources=can_publish,
                         publicMarks=can_publish, publicationPictures=can_publish,
                         publicationLayout=can_publish, attachmentBytes=assets.MAX_BYTES,
-                        publicManage=can_publish and role == "owner", accountSelfService=eligible, **info,
+                        publicManage=can_publish and role == "owner", memberStorage=can_publish, accountSelfService=eligible, **info,
                         continuity=continuity.capabilities(available, self.mode, role),
                         library=library.capabilities(available, self.mode, role),
                         reports=reports.capabilities(available, self.mode, role), readingEarlier=available,
@@ -560,21 +570,26 @@ class Workspace:
                         items.append(dict(row))
             return {"items": items, "other_count": other_count}
         if op == "members":
-            from . import account
+            from . import account, nicknames, storage
+            cloud = self.mode == "cloud"
+            names = nicknames.held(c) if cloud else {}
             items = []
             for row in c.execute("""
                 SELECT id,role,expires,coalesce(rev,1) AS rev,
                        CASE WHEN expires!=0 AND expires<=? THEN 0 ELSE active END AS active,due,frozen
                 FROM members LEFT JOIN member_versions USING(id)
                 LEFT JOIN account_deletions ON member=members.id
-            """, (now,)):
+            """, (now,)).fetchall():
                 item = dict(row)
+                if cloud:
+                    item.update(names=names.get(row["id"], []), stored=storage.used(c, row["id"]), storageLimit=storage.limit(c, row["id"]),
+                                storageOwn=storage.own(c, row["id"]))
                 due = item.pop("due")
                 frozen = item.pop("frozen")
                 if due is not None:
                     item.update(account.deadline(due, now, frozen))
                 items.append(item)
-            return {"items": items}
+            return {"items": items, **({"storageLimit": storage.common(c)} if cloud else {})}
         if op == "invitations":
             rows = c.execute("""
                 SELECT id,role,expires,recovery_member FROM invites WHERE NOT closed AND expires>? ORDER BY expires,id
@@ -652,7 +667,7 @@ class Workspace:
                   (target, target))
 
     def job(self,c,op,me,data,now,device_label=None):
-        from . import tasks
+        from . import storage, tasks
         created = False
         if op=="jobs":
             return tasks.recent(self, c, me, now)
@@ -689,6 +704,8 @@ class Workspace:
                 state = "paused"
             else:
                 require(state in ("pausing", "paused"), 409, "not_pausable")
+        if op in ("resume", "retry") and state in ("paused", "failed", "cancelled"):
+            require(not storage.full(c, me), 413, "storage_limit")
         if op == "resume":
             require(state == "paused", 409, "not_paused")
             state = "queued"
@@ -759,15 +776,19 @@ class Workspace:
                                            tasks.revision(c, item["id"]), 0, now, None)
 
     def step(self, execute):
-        from . import continuity, tasks
+        from . import continuity, storage, tasks
         # Release the database before running any external command.
         with self.transaction() as c:
             row=c.execute("SELECT * FROM jobs WHERE state='queued' ORDER BY created,id LIMIT 1").fetchone()
             if not row:
                 return False
             key, me = row["id"],row["owner"]
-            if not self.member(c,me):
-                c.execute("UPDATE jobs SET state='cancelled' WHERE id=?",(key,))
+            if not self.member(c,me) or storage.full(c, me):
+                if self.member(c, me):
+                    c.execute("UPDATE jobs SET state='failed',error='storage_limit' WHERE id=?", (key,))
+                    emit(c, me, "failed", key, "failed")
+                else:
+                    c.execute("UPDATE jobs SET state='cancelled' WHERE id=?",(key,))
                 continuity.record_activity(c, me, "task", "job", key, tasks.revision(c, key), 0, int(time.time()), None)
                 return True
             c.execute("UPDATE jobs SET state='running' WHERE id=?",(key,))
@@ -809,8 +830,9 @@ class Workspace:
             if state not in ("running", "pausing") or not self.member(c,me):
                 c.execute("UPDATE jobs SET state='cancelled' WHERE id=?",(key,))
                 emit(c,me,"cancelled",key)
-            elif error:
-                c.execute("UPDATE jobs SET state='failed',error=? WHERE id=?",(error,key))
+            elif error or storage.full(c, me):
+                # What is already there stays. The task can be retried once there is room.
+                c.execute("UPDATE jobs SET state='failed',error=? WHERE id=?",(error or "storage_limit",key))
                 emit(c,me,"failed",key,"failed")
             elif stage=="collect":
                 next_state = "paused" if state == "pausing" else "queued"

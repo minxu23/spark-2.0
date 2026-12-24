@@ -216,7 +216,7 @@ def ingest(c, target, rows, now):
               (source, source, ITEMS_KEPT))
 
 
-def record_check(c, target, rows, now):
+def record_check(c, target, rows, now, failure="check_failed"):
     error = ""
     if rows is not None:
         from . import investment
@@ -236,7 +236,7 @@ def record_check(c, target, rows, now):
             error = "invalid_feed"
         c.execute("RELEASE feed_check")
     else:
-        error = "check_failed"
+        error = failure
     checked = target["checked"] if error else now
     c.execute("""INSERT INTO feed_checks VALUES(?,?,?,1) ON CONFLICT(source) DO UPDATE SET
                  checked=excluded.checked,error=excluded.error,generation=generation+1""",

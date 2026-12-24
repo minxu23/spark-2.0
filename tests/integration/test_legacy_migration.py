@@ -119,7 +119,7 @@ class LegacyMigration(unittest.TestCase):
             records.extend(page['items'])
         self.assertEqual(len({item['id'] for item in records}),65)
         self.assertEqual([item['seq'] for item in records[1:]],list(range(-1,-65,-1)))
-        self.assertEqual(call('list')['items'], [posted])
+        self.assertEqual(call('list')['items'], [dict(posted, author='owner')])
         self.assertNotIn('source_id', str(records))
         self.assertNotIn('SECRET', str(records))
         self.assertEqual(records[1]['legacyKind'],'recommendation')

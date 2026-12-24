@@ -471,6 +471,28 @@ struct PublicDirectoryTests {
         #expect(composer.draft.preview()?.url == "")
     }
 
+    @Test(arguments: [(400, "nickname_taken", "已经有人用了"), (400, "nickname_reserved", "官方"), (400, "nickname_limit", "达到上限"),
+                      (400, "nickname_invalid", "看见的文字"), (413, "storage_limit", "存储空间已满")])
+    func refusedNicknameOrFullAccountSaysWhy(_ code: Int, _ reason: String, _ words: String) async throws {
+        let stub = PublicStub(["publication_prepare": [.json(prepared)], "publication_publish": [.status(code, reason)]])
+        let link = try link(stub)
+        let composer = try await composed(link)
+        guard case .refused(let text) = await composer.publish(on: link) else {
+            Issue.record("应说明没有发布")
+            return
+        }
+        #expect(text.contains(words) && !composer.attempted)
+        composer.edit()
+        #expect(composer.step == .editing)
+        #expect(ServiceConnection.Failure(code: 413, reason: "storage_limit").errorDescription?.contains("存储空间已满") == true)
+    }
+
+    @Test func onlyTheOwnerIsToldWhoPosted() throws {
+        let fields = #""id":"a","kind":"article","title":"t","text":"x","nickname":"n","created":1,"withdrawn":0,"seq":1"#
+        #expect(try JSONDecoder().decode(PublicationRecord.self, from: Data("{\(fields)}".utf8)).author == nil)
+        #expect(try JSONDecoder().decode(PublicationRecord.self, from: Data("{\(fields),\"author\":\"abc\"}".utf8)).author == "abc")
+    }
+
     @Test func oldServiceReceivesTheOriginalFieldsOnly() async throws {
         let stub = PublicStub(["publication_publish": [.status(400, "invalid_request"), .json(published)]])
         let link = try link(stub, capabilities(extra: ""))

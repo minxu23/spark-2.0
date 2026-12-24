@@ -200,6 +200,7 @@ class Handler(BaseHTTPRequestHandler):
                   "/subscription.css": ("subscription.css", "text/css"),
                   "/markdown.js": ("markdown.js", "text/javascript"),
                   "/reader-text.js": ("reader-text.js", "text/javascript"),
+                  "/exact-marks.js": ("exact-marks.js", "text/javascript"),
                   "/pairing.js": ("pairing.js", "text/javascript"),
                   "/access.js": ("access.js", "text/javascript"),
                   "/investment-analysis.js": ("investment-analysis.js", "text/javascript"),

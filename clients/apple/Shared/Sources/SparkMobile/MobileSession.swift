@@ -951,6 +951,7 @@ public extension ShelfItem {
         case .wrongService: "服务的类型与配对时不一致。"
         case .expired: "这台设备的授权已到期，请重新配对。"
         case .revised: "引用的原文已经改过，原来的摘录不再显示。"
+        case .refused(413, "storage_limit"): "你的存储空间已满，请联系管理员提高上限。"
         case .refused(404, _): "找不到这份资料，它可能已被移除，或不再与你共享。"
         case .refused(409, _): "资料刚刚更新过，请重新打开。"
         case .refused(429, _): "请求太频繁，请稍后再试。"
