@@ -28,10 +28,15 @@ const option = (value, name) => `<option value="${esc(value)}">${esc(name)}</opt
 
 let capabilities = null;
 let research = null;
+let access = null;
 const readingViews = new Set(["today", "shelf", "review"]);
 const workbenchViews = new Map([["inbox", "待处理"], ["overview", "工作概览"], ["sources", "管理来源"],
-  ["jobs", "任务中心"], ["results", "成果"], ["research", "研究项目"]]);
-const canOpenView = name => name === "sources" ? canManage : name === "research" ? Boolean(research?.available()) :
+  ["jobs", "任务中心"], ["results", "成果"], ["research", "研究项目"], ["members", "成员管理"]]);
+// A guest has no private space, only the articles that others shared with this account.
+const isGuest = () => capabilities?.role === "guest";
+const guestViews = new Set(["shelf", "profile"]);
+const canOpenView = name => isGuest() && !guestViews.has(name) ? false :
+  name === "sources" ? canManage : name === "research" ? Boolean(research?.available()) : name === "members" ? access.manages() :
   !readingViews.has(name) || capabilities?.reading === true;
 const mainView = name => publicViews.has(name) ? "shelf" : workbenchViews.has(name) ? "profile" : name;
 const currentTab = () => $("workbench-navigation").querySelector('[aria-current="page"]') ?? $("navigation").querySelector('[aria-current="page"]');
@@ -122,7 +127,8 @@ function renderProfile(caps) {
     ["guest", "访客"]
   ]).get(caps?.role) ?? "角色未确认";
   const member = typeof caps?.member === "string" ? Array.from(caps.member.trim()) : [];
-  const maskedMember = member.length > 6 ? `…${member.slice(-6).join("")}` : member.length ? "已识别" : "未提供";
+  const maskedMember = `…${member.slice(-6).join("")}`;
+  const guest = caps?.role === "guest";
 
   const sourceCount = formalSourceCount();
 
@@ -144,11 +150,13 @@ function renderProfile(caps) {
       <div>
         <h2>${esc(role)}</h2>
         ${member.length > 6 ? `<p class="muted">成员标识 ${esc(maskedMember)}</p>` : ""}
+        ${member.length ? `<div class="actions">${button("复制我的编号", "access-copy-id")}</div>
+        <p class="muted">别人要给你共享文章时，需要这个编号。它不是令牌，不能用来登录。</p>` : ""}
       </div>
-      <p class="profile-scope">私人订阅与任务仅自己可见</p>
+      <p class="profile-scope">${guest ? "只能阅读单独共享给你的文章" : "私人订阅与任务仅自己可见"}</p>
     </header>
     <div class="profile-columns">
-      <div class="profile-column">
+      ${guest ? "" : `<div class="profile-column">
         <section class="profile-section" aria-labelledby="profile-workbench">
           <h3 id="profile-workbench">工作台</h3>
           <ul class="profile-links">
@@ -161,9 +169,9 @@ function renderProfile(caps) {
         </section>` : ""}
         ${hasMainMemberIdentity(caps) ? renderDevicesSection() : ""}
         ${research?.renderOrphans() ?? ""}
-      </div>
+      </div>`}
       <div class="profile-column">
-        <section class="profile-section" aria-labelledby="profile-permissions">
+        ${guest ? "" : `<section class="profile-section" aria-labelledby="profile-permissions">
           <h3 id="profile-permissions">节目额度与权限</h3>
           <p class="profile-balance">
             <strong>${hasRemaining ? `剩余 ${remaining} 次` : "剩余额度待确认"}</strong>
@@ -175,10 +183,11 @@ function renderProfile(caps) {
               return `<div><dt>${label}</dt><dd>${status}</dd></div>`;
             }).join("")}
           </dl>
-        </section>
+        </section>`}
+        ${access.renderAccount()}
         <section class="profile-section" aria-labelledby="profile-session">
           <h3 id="profile-session">会话</h3>
-          <p class="muted">断开后清空本页选材和报告。</p>
+          <p class="muted">${guest ? "断开后清空本页内容。" : "断开后清空本页选材和报告。"}</p>
           <div class="actions profile-session-actions">
             ${button("刷新状态", "profile-refresh")}
             ${button("断开会话", "profile-disconnect")}
@@ -244,7 +253,7 @@ const offlineNotice = "连接中断，正在重试。页面内容已保留。";
 const unknownOperation = error => error.status === 404 && error.message === "unknown_operation";
 
 // A whole document may carry 10 MiB of attachments, which takes a while on a slow line.
-const patience = operation => operation === "read" ? 180000 : 30000;
+const patience = operation => ["read", "account_export"].includes(operation) ? 180000 : 30000;
 
 async function post(operation, data = {}) {
   const active = session;
@@ -302,7 +311,9 @@ function disconnect(message = "", error = false) {
   pendingBatch = pendingSchedule = null;
   pairedDevices = noDevices;
   pairingTicket = null;
-  joining = null;
+  if (!joining?.unsure) joining = null;
+  showChosen();
+  access.reset();
   recentReading = { items: [], loading: false, error: "" };
   jobSelection.clear();
   research?.reset();
@@ -325,7 +336,7 @@ function disconnect(message = "", error = false) {
   $("job-filters").hidden = true;
   clearImport();
   $("shelf-form").hidden = true;
-  for (const id of ["kind", "state", "job-state", "search", "token", "invitation"]) $(id).value = "";
+  for (const id of ["kind", "state", "job-state", "search", "token", "invitation", "recover-token", "recover-code"]) $(id).value = "";
   render();
   notify(message, error);
   $("token").focus();
@@ -411,7 +422,9 @@ function adopt(snapshot) {
   if (!snapshot.episode || !snapshot.items.some(item => item.video && selected.has(item.id))) allowAudio = false;
 }
 
-const load = async () => adopt(await post("subscription_inbox"));
+// A guest has no subscriptions, and the service refuses the question.
+const load = async () => adopt(isGuest() ? { service: capabilities.service, version: "", sources: [], items: [] } :
+  await post("subscription_inbox"));
 const loadJobs = async () => adoptJobs(await post("jobs"));
 function adoptJobs(response) {
   if (!Array.isArray(response.items)) throw new APIError(502, "任务清单格式不匹配");
@@ -469,7 +482,7 @@ function render() {
   }
   const isInbox = view === "inbox";
   const isJobs = view === "jobs";
-  $("workspace-title").textContent = publicViews.get(view) ?? (view === "profile" ? "我的" : view === "review" ? "复盘" : view === "today" ? "今天" : view === "shelf" ? "书架" : view === "research" ? "研究项目" : "订阅工作台");
+  $("workspace-title").textContent = publicViews.get(view) ?? (view === "profile" ? "我的" : view === "review" ? "复盘" : view === "today" ? "今天" : view === "shelf" ? "书架" : view === "research" ? "研究项目" : view === "members" ? "成员管理" : "订阅工作台");
   $("shelf-form").hidden = !isShelf();
   $("import-panel").hidden = view !== "shelf" || !canImport(capabilities);
   if ($("import-panel").hidden) clearImport();
@@ -480,7 +493,7 @@ function render() {
   const groups = new Map(inbox.sources.map(source => [groupKey(source), source.group || "未分组"]));
   fillSelect($("group"), option("", "全部分组") + [...groups].sort((a, b) => a[1].localeCompare(b[1], "zh-CN")).map(([key, name]) => option(key, name)).join(""));
   fillSelect($("source"), option("", "全部来源") + filteredSources().map(source => option(source.id, source.name)).join(""));
-  $("check-actions").innerHTML = isShelf() || publicViews.has(view) || ["profile", "review", "research"].includes(view) ? "" : isJobs ? button("刷新任务", "reload-jobs") : button(view === "overview" ? "刷新概览" : "刷新清单", "reload") +
+  $("check-actions").innerHTML = isShelf() || publicViews.has(view) || ["profile", "review", "research"].includes(view) ? "" : view === "members" ? button("刷新", "access-refresh") : isJobs ? button("刷新任务", "reload-jobs") : button(view === "overview" ? "刷新概览" : "刷新清单", "reload") +
     button("单次收录", "clip") + (inbox.sources.length ? button("检查更新", "check", "", "primary") : "");
   const failures = inbox.sources.filter(source => source.error);
   $("failures").innerHTML = (isInbox || view === "sources") && failures.length ? `<section class="warning" aria-label="检查未成功的来源">
@@ -496,6 +509,7 @@ function render() {
   else if (view === "profile") $("main-list").innerHTML = renderProfile(capabilities);
   else if (view === "review") drawReview();
   else if (view === "research") research.render();
+  else if (view === "members") $("main-list").innerHTML = access.renderMembers();
   else if (publicViews.has(view)) $("main-list").innerHTML = view === "public" ? renderDirectory() : renderPublications();
   else $("main-list").innerHTML = isInbox ? renderInbox(items) : isJobs ? renderJobs() : view === "sources" ? renderSources() : view === "overview" ? renderOverview() : renderResults();
   const previewItem = focused && getItem(focused);
@@ -644,10 +658,12 @@ function renderShelf() {
         `<div class="row"><div class="title"><h3>${esc(title || readingKind(target.kind))}</h3>
           <small>${readingKind(target.kind)}${deviceLabel ? ` · ${esc(deviceLabel)}` : ""}${confirmedAt > 0 ? ` · ${esc(date(confirmedAt))}` : ""}</small></div>${readingButton(target.kind, target.id)}</div>`).join("")}
     </section>` : "";
-  const rows = page?.items.map(({ kind, id, title, updated }) =>
+  const sharing = ({ kind, owner, shared }) => kind !== "doc" || !owner || isGuest() ? "" :
+    owner !== capabilities.member ? " · 他人共享" : shared ? " · 共享中" : "";
+  const rows = page?.items.map(({ kind, id, title, updated, owner, shared }) =>
     `<div class="row"><div class="title"><h3>${esc(title || readingKind(kind))}</h3>
-      <small>${readingKind(kind)}${updated > 0 ? ` · ${esc(date(updated))}` : ""}</small></div>${readingButton(kind, id)}</div>`).join("");
-  let content = rows || '<p class="empty muted">没有符合条件的资料。</p>';
+      <small>${readingKind(kind)}${updated > 0 ? ` · ${esc(date(updated))}` : ""}${sharing({ kind, owner, shared })}</small></div>${readingButton(kind, id)}</div>`).join("");
+  let content = rows || (isGuest() && !page?.query ? '<p class="empty muted">还没有共享给你的文章。在「我的」复制编号，发给要共享文章的人。</p>' : "") || '<p class="empty muted">没有符合条件的资料。</p>';
   if (!page || page.loading) content = '<p class="empty muted" role="status">正在读取资料…</p>';
   else if (page.error) content = `<div class="empty"><p role="status">${esc(page.error)}</p>
     <div class="actions">${button("重试", "shelf-retry")}</div></div>`;
@@ -1473,6 +1489,7 @@ async function loadReader(reader) {
   reader.marks = null;
   reader.sections = null;
   reader.editing = null;
+  reader.share = null;
   reader.returning = false;
   // The document may have changed. What was prepared for the last version must not stand in for the new one.
   releasePictures(reader);
@@ -1539,6 +1556,7 @@ async function loadReader(reader) {
     reader.savedParagraph = reader.paragraph;
     reader.marks = response.marks;
     renderReader(reader);
+    if (reader.panel === "share") access.openShare(reader);
     void loadReaderPictures(reader);
     if (reader.resume?.message) {
       notify(reader.resume.message);
@@ -1691,7 +1709,8 @@ function showLayout() {
 function showPanels(reader) {
   const available = Boolean(reader.personal);
   if (!available && reader.panel === "personal") reader.panel = null;
-  for (const [name, id] of [["layout", "reader-layout"], ["personal", "reader-personal"]]) {
+  if (!access.shares(reader) && reader.panel === "share") reader.panel = null;
+  for (const [name, id] of [["layout", "reader-layout"], ["personal", "reader-personal"], ["share", "reader-share"]]) {
     const control = $(`${id}-toggle`);
     if (!control) return;
     $(id).hidden = reader.panel !== name;
@@ -1699,6 +1718,7 @@ function showPanels(reader) {
   }
   const toggle = $("reader-personal-toggle");
   toggle.hidden = !available;
+  $("reader-share-toggle").hidden = !access.shares(reader);
   const { draft, fields, message } = reader.personal ?? {};
   const set = fields ? Object.entries(personalFlags).filter(([key]) => fields[key]).map(([, name]) => name) : [];
   toggle.textContent = ["个人状态", ...(personalDrafts.has(reader.key) ? ["未保存"] : set),
@@ -1757,7 +1777,7 @@ function renderReader(reader, focusAction) {
       <details class="paragraph-menu" name="paragraph-actions"${editingHere || draft || focusAction?.[1] === index ? " open" : ""}>
       <summary aria-label="第 ${index + 1} 段操作" title="划线、批注或设为进度">···</summary>
       <div class="actions reader-tools" role="group" aria-label="第 ${index + 1} 段">
-        <button type="button" data-action="reader-pick" data-value="${index}" aria-pressed="${pickIndex(reader,index) >= 0}">${pickIndex(reader,index) >= 0 ? "移出复盘" : "加入复盘"}</button>
+        ${isGuest() ? "" : `<button type="button" data-action="reader-pick" data-value="${index}" aria-pressed="${pickIndex(reader,index) >= 0}">${pickIndex(reader,index) >= 0 ? "移出复盘" : "加入复盘"}</button>`}
         ${research?.available() && data.owner === capabilities.member ? button("加入研究项目", "reader-project", index) : ""}
         ${button("设为进度", "reader-position", index)}
         ${button(mark?.note ? "移除标记" : mark ? "移除划线" : "划线", "reader-mark", index)}
@@ -1778,15 +1798,18 @@ function renderReader(reader, focusAction) {
       <p id="reader-progress" class="muted"></p>
       <div class="actions reader-more">${original}
         <button type="button" id="reader-personal-toggle" data-action="reader-panel" data-value="personal" aria-controls="reader-personal" hidden></button>
+        <button type="button" id="reader-share-toggle" data-action="reader-panel" data-value="share" aria-controls="reader-share" hidden>共享</button>
         <button type="button" id="reader-layout-toggle" data-action="reader-panel" data-value="layout" aria-controls="reader-layout">版式</button></div></div>
     ${layoutPanel()}
     <section id="reader-personal" class="reader-panel" aria-label="个人状态" hidden></section>
+    <section id="reader-share" class="reader-panel" aria-label="共享" hidden></section>
     <div id="reader-public"></div>
     ${reader.draft.copies.length ? draftCopies(reader) : ""}
     <div id="reader-scroll" tabindex="0" role="region" aria-label="${sectionName(kind, section)}">
       ${content || '<p class="empty muted">暂无可阅读内容。</p>'}
     </div></div>`, button("返回列表", "close"));
   renderPersonal(reader);
+  access.renderShare(reader);
   showLayout();
   showPanels(reader);
   renderPublicMarks(reader);
@@ -1866,6 +1889,28 @@ async function saveReading(reader) {
       saveReading(reader);
     }
   }
+}
+
+// Sharing changes the revision, so nothing may be saved for the old one in the meantime.
+async function holdReader(reader) {
+  await saveReading(reader);
+  if (reading !== reader || !reader.data || reader.saving) return false;
+  clearTimeout(reader.timer);
+  reader.saving = true;
+  return true;
+}
+
+// The text is the same after a change of sharing, so unsaved selections keep their place in it.
+async function reopenShared(reader, rev, shared) {
+  const row = shelfPage?.items.find(item => item.kind === reader.kind && item.id === reader.id);
+  if (row) row.shared = shared;
+  if (!savedReview && !pendingReview) {
+    for (const pick of picks) if (pick.kind === reader.kind && pick.id === reader.id && pick.rev === reader.data.rev) pick.rev = rev;
+  }
+  reader.citation = null;
+  reader.resume = { section: reader.section, paragraph: reader.paragraph };
+  await loadReader(reader);
+  reader.resume = null;
 }
 
 function retainDraft(reader) {
@@ -2900,7 +2945,7 @@ async function refreshProfile(manual) {
 }
 
 function setView(next) {
-  if ((next === "sources" && !canManage) || (next === "research" && !research?.available()) || (publicViews.has(next) && !canPublic())) return;
+  if (!canOpenView(next) || (publicViews.has(next) && !canPublic())) return;
   if (view !== next) {
     if (view === "research") notify();
     recentGeneration++;
@@ -2910,6 +2955,7 @@ function setView(next) {
     resetFilters();
     shelfPage = null;
     pairingTicket = null;
+    access.leave();
     $("shelf-query").value = "";
   }
   view = next;
@@ -3334,11 +3380,16 @@ function adoptCapabilities(caps) {
     disconnect("当前身份或空间已改变，请重新连接。", true);
     return false;
   }
-  if (caps.subscriptionSources !== true || caps.paired || caps.role === "guest") {
+  const guest = caps.role === "guest";
+  if (caps.paired || (!guest && caps.subscriptionSources !== true)) {
     disconnect("当前账号或服务不支持私人订阅管理，或订阅权限已变更。", true);
     return false;
   }
-  canManage = true;
+  if (guest && caps.reading !== true) {
+    disconnect("当前服务不支持访客阅读。", true);
+    return false;
+  }
+  canManage = !guest;
   if (capabilities?.reading === true && caps.reading !== true) {
     disconnect("阅读权限已改变，请重新连接。", true);
     return false;
@@ -3408,6 +3459,26 @@ function download(bytes, name, type = "application/zip") {
   setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 }
 
+access = globalThis.createAccess({
+  $, esc, button, option, date, modal, notify, post, run, download,
+  fail: (status, message) => new APIError(status, message), offline: connectionFailure,
+  capabilities: () => capabilities, adopt: adoptCapabilities, main: hasMainMemberIdentity,
+  rerender: render, unsaved: () => hasUnsaved(), isToken: value => value === token,
+  current: reader => reading === reader && Boolean(reader.data) && $("dialog").open,
+  settled: reader => reader.editing === null && !draftEntries(reader).length && !reader.draft.pending &&
+    !reader.draft.edits.size && !personalDrafts.has(reader.key),
+  reading: () => reading, lost: () => disconnect("会话已失效，请重新连接。", true),
+  hold: holdReader, reopen: reopenShared, reconnect: connect,
+  // Only the token stays. Everything read or written on this page is cleared.
+  suspend: state => {
+    const held = token;
+    disconnect();
+    token = held;
+    $("disconnect").hidden = false;
+    access.suspend(state);
+  }
+});
+
 // investment.js is optional: without it the page works as before.
 research = globalThis.createInvestment?.({
   $, esc, button, option, modal, notify, post, errorText, disconnect, paragraphs, download,
@@ -3433,14 +3504,22 @@ function connect() {
   if (!token) return;
   $("disconnect").hidden = false;
   run(async () => {
-    if (!adoptCapabilities(await post("capabilities"))) return;
+    const caps = await post("capabilities");
+    access.reset();
+    if (caps.service === "cloud" && ["pending", "frozen"].includes(caps.deletionState)) {
+      showIssued("");
+      access.suspend(caps);
+      return;
+    }
+    if (!adoptCapabilities(caps)) return;
     await load();
     if (!inbox) return;
     showIssued("");
-    if (!canOpenView("today")) return;
-    setView("today");
+    const home = isGuest() ? "shelf" : "today";
+    if (!canOpenView(home)) return;
+    setView(home);
     loadShelf();
-  }, () => { token = ""; canManage = canPause = canRetry = canBatch = canSchedule = canProcessEpisodes = false; });
+  }, () => { token = ""; access.reset(); canManage = canPause = canRetry = canBatch = canSchedule = canProcessEpisodes = false; });
 }
 
 // The token of a new member is shown once. It stays on screen until the person has entered with it.
@@ -3451,7 +3530,6 @@ function showIssued(value, guest = false) {
   $("credentials").hidden = Boolean(value);
   $("issued-token").textContent = value;
   $("issued-guest").hidden = !guest;
-  $("issued-enter").hidden = guest;
   if (value) $("issued-title").focus();
 }
 
@@ -3461,21 +3539,28 @@ function newCredential() {
   return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
-$("join").addEventListener("submit", async event => {
-  event.preventDefault();
-  const invitation = $("invitation").value.trim();
-  if (busy || !invitation) return;
+// Joining and recovering both exchange a one-time code for a token that this page chose.
+// A recovery ends the old token, so the person saves the new one before anything is sent.
+function showChosen() {
+  const chosen = joining?.recovery ? joining.token : "";
+  $("recover-next").hidden = !chosen;
+  $("recover-chosen").textContent = chosen;
+  $("recover-submit").textContent = chosen ? "我已保存，恢复账号" : "下一步";
+}
+
+async function redeem({ operation, bearer, code, fields, payload = {}, refused, retry }) {
+  if (busy || !bearer || !code) return;
   const active = session;
   busy = true;
   lock(true);
   notify();
-  // Trying the same invitation again reuses the token, in case the first try did get through.
-  const again = joining?.invitation === invitation;
-  if (!again) joining = { invitation, token: newCredential() };
+  // Trying the same code again reuses the token, in case the first try did get through.
+  const again = joining?.code === code;
+  if (!again) joining = { code, token: newCredential() };
   const chosen = joining.token;
   try {
-    token = invitation;
-    const receipt = await post("join", { next: chosen }).catch(async error => {
+    token = bearer;
+    const receipt = await post(operation, { ...payload, next: chosen }).catch(async error => {
       if (active !== session || !(connectionFailure(error) || (again && [403, 409].includes(error.status)))) throw error;
       // A reply was lost. If the service had already let this person in, the chosen token works.
       token = chosen;
@@ -3486,17 +3571,19 @@ $("join").addEventListener("submit", async event => {
     });
     // An older service ignores the chosen token and names its own.
     if (typeof receipt.token !== "string" || !receipt.token) throw new APIError(502, "加入回执格式不匹配");
-    $("invitation").value = "";
+    for (const id of fields) $(id).value = "";
     joining = null;
+    showChosen();
     token = receipt.token;
     showIssued(receipt.token);
-    // The invitation does not tell the role. The new token works even if this question fails.
+    // The code does not tell the role. The new token works even if this question fails.
     const caps = await post("capabilities").catch(() => null);
     if (active === session && caps?.role === "guest") showIssued(receipt.token, true);
   } catch (error) {
     if (active !== session) return;
-    notify(error.status === 403 ? "邀请码无效、已使用或已过期，请让所有者重新邀请。用于恢复原账号的恢复码请在 Mac 客户端使用。" :
-      connectionFailure(error) ? "没有收到服务的答复。请不要关闭或刷新本页，连接恢复后用同一个邀请码再点一次「加入」。" : errorText(error), true);
+    joining.unsure = connectionFailure(error);
+    notify(error.status === 403 ? refused : connectionFailure(error) ?
+      `没有收到服务的答复。请不要关闭或刷新本页，连接恢复后${retry}。` : errorText(error), true);
   } finally {
     if (active === session) {
       token = "";
@@ -3504,6 +3591,32 @@ $("join").addEventListener("submit", async event => {
       lock(false);
     }
   }
+}
+
+$("join").addEventListener("submit", event => {
+  event.preventDefault();
+  const code = $("invitation").value.trim();
+  redeem({ operation: "join", bearer: code, code, fields: ["invitation"], retry: "用同一个邀请码再点一次「加入」",
+    refused: "邀请码无效、已使用或已过期，请让所有者重新邀请。如果这是恢复码，请在下方「收到了恢复码」填写。" });
+});
+$("recover").addEventListener("submit", event => {
+  event.preventDefault();
+  const code = $("recover-code").value.trim();
+  if (busy || !code || !$("recover-token").value.trim()) return;
+  if (!joining?.recovery || joining.code !== code) {
+    joining = { code, token: newCredential(), recovery: true };
+    showChosen();
+    return notify("请先保存新令牌。");
+  }
+  redeem({ operation: "recover_join", bearer: $("recover-token").value.trim(), code, payload: { invitation: code },
+    fields: ["recover-token", "recover-code"], retry: "用同样的内容再点一次「恢复账号」，也可以直接用刚才保存的新令牌连接",
+    refused: "恢复码无效、已过期，或者与原来的访问令牌不匹配。请核对令牌，或让所有者重新签发恢复码。" });
+});
+$("recover-copy").addEventListener("click", () => {
+  const failed = () => notify("无法自动复制，请手动选择令牌。", true);
+  const clipboard = globalThis.navigator?.clipboard;
+  if (!clipboard?.writeText) return failed();
+  clipboard.writeText($("recover-chosen").textContent).then(() => notify("已复制新令牌。"), failed);
 });
 $("issued-copy").addEventListener("click", () => {
   const clipboard = globalThis.navigator?.clipboard;
@@ -3523,7 +3636,7 @@ function leaveSession() {
 }
 $("disconnect").addEventListener("click", leaveSession);
 window.addEventListener("beforeunload", event => {
-  if (!issued && (!token || !hasUnsaved())) return;
+  if (!issued && !joining?.unsure && (!token || !hasUnsaved())) return;
   event.preventDefault();
   event.returnValue = true;
 });
@@ -3617,7 +3730,7 @@ async function verifyAccess() {
     }
   } catch (error) {
     if (active !== session) return;
-    if (!connectionFailure(error)) disconnect("无法核实订阅权限，请重新连接。", true);
+    if (!connectionFailure(error)) disconnect(isGuest() ? "访问已到期或被收回，页面内容已清空。" : "无法核实订阅权限，请重新连接。", true);
     else if (!busy) notify(offlineNotice, true);
   } finally {
     if (checkingAccess === active) checkingAccess = null;
@@ -3777,6 +3890,11 @@ $("dialog").addEventListener("close", () => {
 });
 
 $("dialog").addEventListener("submit", event => {
+  if (event.target.id === "reader-share-form") {
+    event.preventDefault();
+    access.share(reading);
+    return;
+  }
   if (event.target.id === "reader-personal-form") {
     event.preventDefault();
     savePersonal(reading);
@@ -3836,7 +3954,7 @@ document.addEventListener("click", event => {
   const { action, value } = control.dataset;
   const item = getItem(value);
   const source = getSource(value);
-  if (publicAction(action, value) || research?.act(action, value)) return;
+  if (publicAction(action, value) || access.act(action, value) || research?.act(action, value)) return;
   switch (action) {
     case "profile-disconnect": leaveSession(); return;
     case "profile-refresh":
@@ -3873,6 +3991,7 @@ document.addEventListener("click", event => {
       if (value === "profile") { refreshProfile(false); return; }
       if (view === "review") { listReviews(); verifyReview(); return; }
       if (view === "research") { research.enter(); return; }
+      if (view === "members") { access.enter(); return; }
       if (isShelf()) { loadShelf(); return; }
       if (["jobs", "overview", "results"].includes(value)) { run(loadJobs); return; }
       break;
@@ -3987,6 +4106,7 @@ document.addEventListener("click", event => {
         reading.panel = reading.panel === value ? null : value;
         showPanels(reading);
       });
+      if (reading.panel === "share") access.openShare(reading);
       return;
     case "reader-language":
       if (reading?.data) changeLayout(reading, "language", value);

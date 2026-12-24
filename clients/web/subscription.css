@@ -78,9 +78,9 @@ nav button { background: transparent; border-color: transparent; font-weight: 65
 .connection p { margin-top: .6rem; }
 .join { margin-top: 1.2rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
 .join summary { cursor: pointer; color: var(--accent); }
-#issued h2 { margin-top: .9rem; }
-#issued .actions { margin-top: 1rem; }
-#issued-token {
+#issued h2, #suspended h2 { margin-top: .9rem; }
+:is(#issued, #suspended, .issued-code) .actions { margin-top: 1rem; }
+#issued-token, #access-code, #recover-chosen {
   display: block; padding: .6rem .75rem; background: var(--paper); border: 1px solid var(--rule); border-radius: 8px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; user-select: all;
 }
@@ -472,6 +472,21 @@ dialog .public-pick input { flex-shrink: 0; width: auto; }
 #reader-public summary, .public-beside summary { cursor: pointer; color: var(--muted); }
 .public-choices { max-height: 45dvh; overflow: auto; }
 #compose-form textarea { width: 100%; resize: vertical; }
+
+.profile-header .actions { margin-block: .5rem .3rem; }
+.issued-code { margin-bottom: .7rem; border-color: var(--accent); }
+.issued-code p { margin-top: .6rem; }
+.panel + .bucket { margin-top: .7rem; }
+.bucket > .panel { border: 0; border-radius: 0; }
+.member-row code { overflow-wrap: anywhere; }
+.member-grants { margin: 0 .9rem .7rem; }
+#reader-share fieldset { margin: 0; padding: 0; border: 0; display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; }
+#reader-share legend { padding: 0; margin-bottom: .3rem; color: var(--muted); }
+#reader-share .check-line { display: flex; align-items: center; gap: .5rem; min-height: 32px; overflow-wrap: anywhere; }
+#reader-share .check-line input { flex-shrink: 0; width: auto; min-height: 0; }
+#reader-share { max-height: 60dvh; }
+#reader-share-form:not(:has([name="scope"][value="member"]:checked)) .share-people { display: none; }
+#reader-share textarea { width: 100%; resize: vertical; }
 
 /* Like the phone apps, small windows keep the four entries within reach at the bottom. */
 @media (max-width: 740px) {
