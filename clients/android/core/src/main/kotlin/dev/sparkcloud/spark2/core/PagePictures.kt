@@ -96,13 +96,14 @@ fun interface WebLoader {
          * Every step of a redirect is asked for with encryption. With a [body] of JSON it is sent there, and not followed.
          * A server that knows the [mark] of the file and has nothing newer refuses with 304.
          */
-        suspend fun ask(address: String, body: String? = null, referer: String? = null, mark: String? = null): Answer {
+        suspend fun ask(address: String, body: String? = null, referer: String? = null, mark: String? = null, headers: Map<String, String> = emptyMap()): Answer {
             var next = address
             var lasting: String? = null
             val first = WebAddress.host(address)
             repeat(8) {
                 val url = WebAddress.encrypted(next) ?: throw IOException("refused address")
                 val request = Request.Builder().url(url).header("User-Agent", "Spark/1.0")
+                headers.forEach(request::header)
                 // Not to another server that the picture was moved to.
                 if (referer != null && url.toHttpUrlOrNull()?.host == first) request.header("Referer", referer)
                 mark?.split('\n')?.let { (tag, date) ->

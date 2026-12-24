@@ -59,6 +59,9 @@ internal class FeedSource(private val load: Load) {
     fun interface Load {
         /** With a [body] of JSON it is sent there. The [mark] of an earlier answer is refused with 304 when there is nothing newer. */
         suspend fun load(address: String, body: String?, mark: String?): WebLoader.Answer
+
+        /** With headers that the server wants to see. */
+        suspend fun load(address: String, body: String?, mark: String?, headers: Map<String, String>): WebLoader.Answer = load(address, body, mark)
     }
 
     /** The words are shown to the person. */

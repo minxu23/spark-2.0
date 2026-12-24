@@ -116,6 +116,10 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val from: List<String> = emptyList(),
         /** The feed itself gave more of the text than the entry shows. It lies beside the article, for a page that cannot be read. */
         val hasGiven: Boolean = false,
+        /** The model that wrote the summary above the text. */
+        val writer: String? = null,
+        /** What was said lies beside the article. */
+        val hasWords: Boolean = false,
     ) {
         @Serializable
         data class Attached(val name: String, val digest: String, val size: Int)
@@ -185,7 +189,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         loaded = true
     }
 
-    private fun givenFile(entry: Entry) = File(folder(entry.id), "given.md")
+    private fun givenFile(entry: Entry) = File(folder(entry.id), GIVEN)
     private fun given(entry: Entry): String? =
         if (!entry.hasGiven) null else try { givenFile(entry).contents()?.let { String(it) } } catch (_: IOException) { throw Problem(Problem.Kind.CLOSED) }
 
@@ -201,13 +205,13 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         return entry
     }
 
-    private fun create(entry: Entry, body: String, files: List<ByteArray>, given: String? = null): Entry {
+    private fun create(entry: Entry, body: String, files: List<ByteArray>, beside: Map<String, ByteArray> = emptyMap()): Entry {
         val making = File(documents, ".new-" + UUID.randomUUID())
         try {
             File(making, "files").makeFolder()
             entry.files.zip(files).forEach { (file, data) -> File(File(making, "files"), file.digest).replace(data) }
             File(making, "body-${entry.rev}.md").replace(body.toByteArray())
-            if (given != null) File(making, "given.md").replace(given.toByteArray())
+            beside.forEach { (name, data) -> File(making, name).replace(data) }
             File(making, "entry.json").replace(json.encodeToString(entry).toByteArray())
             if (folder(entry.id).exists()) throw FileAlreadyExistsException(entry.id)
             Files.move(making.toPath(), folder(entry.id).toPath(), StandardCopyOption.ATOMIC_MOVE)
@@ -272,8 +276,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                 if (id in entries) return@work id
             }
             create(Entry(id = id, title = title, rev = 1, created = clock(), updated = clock(),
+                         // The words of a video are not on its page.
                          category = if (clip.address == null) "随手记" else "剪藏", source = clip.address?.let(WebAddress::host).orEmpty().take(200),
-                         summary = excerpt(body), files = named.files.map(::attached), page = clip.address?.takeIf { clip.text.isEmpty() }?.let { Entry.Page(it, guess = title.takeIf { clip.isGuess }) },
+                         summary = excerpt(body), files = named.files.map(::attached), page = clip.address?.takeIf { clip.text.isEmpty() && WebAddress.video(it) == null }?.let { Entry.Page(it, guess = title.takeIf { clip.isGuess }) },
                          link = clip.address, collected = mark), body, named.files.map { it.data })
             id
         }
@@ -286,7 +291,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             try { File(File(folder(id), "files"), file.digest).contents() } catch (_: IOException) { null } ?: throw Problem(Problem.Kind.MISSING)
         }
         create(old.copy(id = UUID.randomUUID().toString(), title = title.trim().firstPoints(TITLE_LIMIT), rev = 1, created = clock(), updated = clock(), summary = excerpt(body),
-                        archived = false, page = null, collected = null, hasGiven = false), body, files).id
+                        archived = false, page = null, collected = null, hasGiven = false), body, files,
+               // The summary is known by these words, and the copy speaks of the same episode.
+               (listOf(WORDS) + MADE).mapNotNull { name -> try { File(folder(id), name).contents() } catch (_: IOException) { null }?.let { name to it } }.toMap()).id
     }
 
     /** Takes in what a subscription brought. Null when it is there already. */
@@ -295,11 +302,11 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val link = item.link.ifEmpty { null }
         val title = item.title.firstPoints(TITLE_LIMIT)
         // A feed may name any address. It must not keep the article of that site out with words of its own.
-        fun isFrom(old: Entry, site: String?) = old.feed == null || old.feed == of.id || old.from.isEmpty() || old.from.any { WebAddress.site(it) == site }
-        fun isTrue(old: Entry) = WebAddress.site(link!!).let { WebAddress.site(of.address) != it || isFrom(old, it) }
+        fun isFrom(old: Entry, site: String?) = old.feed == null || old.feed == of.id || old.from.isEmpty() || old.from.any { WebAddress.owner(it) == site }
+        fun isTrue(old: Entry) = WebAddress.owner(link!!).let { WebAddress.owner(of.address) != it || isFrom(old, it) }
         // The person may have collected the page before, or had the same subscription. One that cannot be read is there too.
         val isKnown = id in entries || folder(id).exists() || entries.values.any {
-            item.hasOwnLink && link != null && it.link == link && isTrue(it) || item.audio.isNotEmpty() && it.audio == item.audio && isFrom(it, WebAddress.site(of.address)) ||
+            item.hasOwnLink && link != null && it.link == link && isTrue(it) || item.audio.isNotEmpty() && it.audio == item.audio && isFrom(it, WebAddress.owner(of.address)) ||
                 // A show that moves gives its episodes new marks and new addresses.
                 item.isEpisode && item.published != null && it.feed == of.id && it.published == item.published && it.title == title
         }
@@ -314,7 +321,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         create(Entry(id = id, title = title, rev = 1, created = clock(), updated = at, category = of.kind, source = of.title, summary = excerpt(item.text),
                      page = page?.let { Entry.Page(it) }, link = link, author = facts.author, published = item.published, feed = of.id, seconds = facts.seconds,
                      audio = item.audio.ifEmpty { null }, video = item.video.ifEmpty { null }, transcript = item.transcript.ifEmpty { null },
-                     from = of.places, hasGiven = given != null), body, emptyList(), given).id
+                     from = of.places, hasGiven = given != null), body, emptyList(), listOfNotNull(given?.let { GIVEN to it.toByteArray() }).toMap()).id
     }
 
     /**
@@ -476,6 +483,131 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     suspend fun size(): Size = work { Size(entries.values.count { !it.archived }, documents.walkBottomUp().filter { it.isFile }.sumOf { it.length() }, damaged) }
 
+    // Summaries
+
+    /** What there is to work with. */
+    internal class Material(
+        val title: String, val source: String, val category: String, val video: String?, val audio: String?, val transcript: String?, val seconds: Int,
+        /** The text without the facts above it and without an earlier summary. */
+        val text: String,
+        val writer: String?, val hasWords: Boolean, val isSubscribed: Boolean, val isWaiting: Boolean,
+    ) {
+        val isEpisode get() = video != null || audio != null || category in listOf("播客", "会议")
+
+        /** Notes on an episode are not what was said. People say at least this much in a second. */
+        val isSpoken: Boolean get() {
+            val isChinese = isEpisode && SpeechScript.chineseShare(text.take(5000)) > 0.3
+            return isEpisode && text.length >= if (isChinese) maxOf(2000, seconds * 2) else maxOf(6000, seconds * 6)
+        }
+
+        /** Reports and briefs are summaries already. */
+        val isWorkable get() = isEpisode || !isWaiting && category !in listOf("报告", "简报") && text.length >= 400
+    }
+
+    /** False for what is deleted or lies in the trash. */
+    internal suspend fun isKept(id: String): Boolean = work { entries[id]?.archived == false }
+
+    internal suspend fun material(id: String): Material? = work {
+        val entry = entries[id]?.takeIf { !it.archived } ?: return@work null
+        val video = video(entry)
+        Material(entry.title, entry.source, entry.category, video, entry.audio, entry.transcript, entry.seconds ?: 0, parts(entry).rest.replace(PLACEHOLDER, "").trim(),
+                 entry.writer, entry.hasWords, entry.feed != null, video == null && entry.page != null && entry.page.reason == null)
+    }
+
+    private fun video(entry: Entry) = entry.video ?: entry.link?.let(WebAddress::video)
+
+    private class Parts(val head: String, val rest: String)
+
+    /**
+     * The facts above the text, and the text without the summary that was made before.
+     * A summary that the person changed is no longer found and stays as a part of the text.
+     */
+    private fun parts(entry: Entry): Parts {
+        val body = text(entry)
+        val made = MADE.firstNotNullOfOrNull { name -> writing { File(folder(entry.id), name).contents() }?.let { String(it) }?.takeIf { it.isNotEmpty() && it in body } }
+        val head: String
+        var rest: String
+        if (made != null) {
+            head = body.substringBefore(made)
+            rest = body.substringAfter(made)
+        } else {
+            val origin = body.lineSequence().take(40).firstOrNull { it.startsWith("原网页：") }
+            head = if (origin == null) "" else body.substringBefore(origin) + origin
+            rest = body.substring(head.length)
+        }
+        rest = rest.trim()
+        HEADINGS.forEach { if (rest.startsWith(it + "\n")) rest = rest.removePrefix(it).trim() }
+        return Parts(head.trim(), rest)
+    }
+
+    /** Puts a summary between the facts and the text. A translation stands below its paragraph, as in the edited text of an episode. */
+    internal suspend fun finish(id: String, made: String, tldr: String, writer: String, translations: Map<String, String> = emptyMap()): Entry? = work {
+        val entry = entries[id]?.takeIf { !it.archived } ?: return@work null
+        val old = parts(entry)
+        val new = made.trim()
+        var rest = old.rest
+        if (translations.isNotEmpty()) {
+            val paragraphs = SpeechScript.paragraphs(rest)
+            rest = paragraphs.flatMapIndexed { place, paragraph ->
+                val block = translations[paragraph]?.let { SpeechScript.translationBlock(paragraph, it) }.orEmpty()
+                if (block.isEmpty() || paragraphs.getOrNull(place + 1) == block) listOf(paragraph) else listOf(paragraph, block)
+            }.joinToString("\n\n")
+        }
+        if (rest == PLACEHOLDER && entry.page == null) rest = ""
+        val heading = HEADINGS[if (video(entry) != null || entry.audio != null) 0 else 1]
+        val body = listOf(old.head, new, if (rest.isEmpty()) "" else heading + "\n\n" + rest).filter { it.isNotEmpty() }.joinToString("\n\n")
+        val (last, next) = MADE.map { File(folder(id), it) }
+        writing { next.replace(new.toByteArray()) }
+        replace(entry, entry.title, body) {
+            // A summary does not make an article newer.
+            it.copy(writer = writer, summary = tldr.firstPoints(160).ifEmpty { it.summary }, updated = entry.updated)
+        }.also { try { Files.move(next.toPath(), last.toPath(), StandardCopyOption.ATOMIC_MOVE) } catch (_: IOException) {} }
+    }
+
+    /** Keeps what was said in an episode, so that nothing has to be asked or heard again. */
+    internal suspend fun keep(words: Transcript, id: String): Entry? = work {
+        val entry = entries[id] ?: return@work null
+        writing { File(folder(id), WORDS).replace(json.encodeToString(words).toByteArray()) }
+        note(words, entry)
+    }
+
+    private fun note(words: Transcript, entry: Entry): Entry {
+        val isNamed = entry.title.isEmpty() || entry.title == entry.link || entry.title == entry.link?.let(WebAddress::host)
+        return save(entry.copy(
+            title = if (isNamed && SparkText.hasVisibleText(words.title)) words.title.firstPoints(TITLE_LIMIT) else entry.title,
+            // A video that the person collected is an episode from now on.
+            source = if (entry.feed == null && words.show.isNotEmpty()) words.show.firstPoints(200) else entry.source,
+            category = if (entry.feed == null && entry.category == "剪藏" && video(entry) != null) "播客" else entry.category,
+            seconds = entry.seconds ?: words.seconds.takeIf { it > 0 }, hasWords = true))
+    }
+
+    internal suspend fun words(id: String): Transcript? = work {
+        val entry = entries[id] ?: return@work null
+        val words = writing { File(folder(id), WORDS).contents() }?.let { decodeOrNull<Transcript>(String(it)) } ?: return@work null
+        // Spark was ended after it stored them and before the article knew.
+        if (!entry.hasWords) note(words, entry)
+        words
+    }
+
+    /** Answers of a model, by the question. Work that was interrupted goes on without paying twice. */
+    private fun answers(id: String) = File(folder(id), "Answers")
+
+    internal suspend fun answer(question: String, id: String): String? = work {
+        try { File(answers(id), question).contents()?.let { String(it) } } catch (_: IOException) { null }
+    }
+
+    /** The work stops when there is no room, because every step costs money. */
+    internal suspend fun keepAnswer(answer: String, question: String, id: String) = work {
+        if (id !in entries) throw Episodes.Gone()
+        try {
+            answers(id).makeFolder()
+            File(answers(id), question).replace(answer.toByteArray())
+        } catch (_: IOException) { throw ModelClient.Interrupted("没有存下进度，请检查剩余空间", isStorage = true) }
+    }
+
+    internal suspend fun forgetAnswer(question: String, id: String) = work { File(answers(id), question).delete(); Unit }
+    internal suspend fun forgetAnswers(id: String) = work { answers(id).deleteRecursively(); Unit }
+
     // Answering like a service
 
     internal class Refused(val status: Int, val reason: String) : Exception(reason)
@@ -592,7 +724,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val found = mutableListOf<Pair<Entry, ShelfHit?>>()
         fun look(entry: Entry, body: String?): ShelfHit? {
             val state = states[entry.id]
-            return state?.written(words, entry.id) ?: body?.let(words::excerptOfArticle)?.let { ShelfHit(entry.id, ShelfHit.Place.BODY, it) } ?: state?.quote(words, entry.id)
+            return state?.written(words, entry.id) ?: body?.let(words::excerptOfArticle)?.let { ShelfHit(entry.id, ShelfHit.Place.BODY, it) } ?: state?.quote(words, entry.id) ?: said(entry, words)
         }
         // One text that cannot be read must not hide the others. It may have got a new one meanwhile, and the old one is gone.
         suspend fun body(entry: Entry): String? = try { file(entry).contents()?.let { String(it) } } catch (_: IOException) { null }
@@ -610,6 +742,14 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             }
         }
         return ShelfPage(found.take(MOST_FOUND).map { (entry, _) -> row(entry, states[entry.id]) }, null, found.mapNotNull { it.second?.takeIf { hit -> hit.excerpt.isNotEmpty() } }, named.size > MOST_FOUND || found.size > MOST_FOUND)
+    }
+
+    private fun said(entry: Entry, words: SearchWords): ShelfHit? {
+        if (!entry.hasWords) return null
+        val data = try { File(folder(entry.id), WORDS).contents()?.let { String(it) } } catch (_: IOException) { null }
+        if (data == null || !words.mayStandInFile(data)) return null
+        decodeOrNull<Transcript>(data)?.parts?.forEachIndexed { place, part -> words.excerpt(part.text)?.let { return ShelfHit(entry.id, ShelfHit.Place.TRANSCRIPT, it, part = place) } }
+        return null
     }
 
     private fun facets(states: Map<String, State>): ShelfFacets {
@@ -642,6 +782,11 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         /** The limits of the service for one document. */
         const val MOST_BYTES = 10 * 1024 * 1024
         const val MOST_FILES = 32
+        private const val GIVEN = "given.md"
+        private const val WORDS = "words.json"
+        /** The second one is there when Spark was ended while it wrote. */
+        private val MADE = listOf("made.md", "made-next.md")
+        private val HEADINGS = listOf("## 节目简介", "## 原文")
         internal const val TITLE_LIMIT = 300
         private const val PAGE = 100
         /** Nobody reads on after that many, and looking on would take long for a common word. */
