@@ -514,27 +514,36 @@ globalThis.createInvestmentAnalysis = page => {
   // Subjects side by side
 
   const plain = name => name.normalize("NFKC").trim().toLowerCase();
-  const traits = { period: "期间", scope: "口径", span: "期间口径", unit: "单位", currency: "币种" };
+  const traits = { period: "期间", end: "截止日", scope: "口径", span: "期间口径", unit: "单位", currency: "币种" };
 
-  /** The latest confirmed result of a metric, on the basis it says it has. */
-  function latest(metric) {
+  /** Confirmed results of a metric on the basis it says it has, latest first. */
+  function confirmed(metric) {
     const found = page.current("observation").filter(({ data }) => data.metric === metric.id && data.kind === "actual" && data.confirmed
       && (data.scope ?? metric.data.scope) === metric.data.scope && (data.span ?? metric.data.span) === metric.data.span);
-    return found.sort((a, b) => b.data.period.end.localeCompare(a.data.period.end) || b.seq - a.seq)[0];
+    return found.sort((a, b) => b.data.period.end.localeCompare(a.data.period.end) || b.seq - a.seq);
   }
 
-  /** Metrics of the same name in one row. Tells what differs between their figures and never ranks them. */
+  /** Metrics of the same name in one row, in the latest period that all of them have, or else each in its own latest.
+   *  Tells what differs between their figures and never ranks them. */
   function comparison(people = subjects()) {
     const rows = new Map();
     for (const metric of page.current("metric").filter(item => people.some(({ id }) => id === item.data.subject))) {
-      const name = plain(metric.data.name), row = rows.get(name) ?? { name: metric.data.name, cells: [] }, observation = latest(metric);
-      row.cells.push({ metric, observation, traits: { period: observation && page.periodName(observation.data.period), scope: word("scope", metric.data.scope), span: word("span", metric.data.span),
+      const name = plain(metric.data.name), row = rows.get(name) ?? { name: metric.data.name, cells: [] };
+      row.cells.push({ metric, found: confirmed(metric), traits: { scope: word("scope", metric.data.scope), span: word("span", metric.data.span),
         unit: metric.data.unit, currency: metric.data.currency ?? "" } });
       rows.set(name, row);
     }
+    const named = ({ data }) => page.periodName(data.period);
     return [...rows.values()].map(row => {
+      const filled = row.cells.filter(cell => cell.found.length), shared = filled[0]?.found.find(item => filled.every(cell => cell.found.some(other => named(other) === named(item))));
+      for (const cell of filled) {
+        cell.observation = shared ? cell.found.find(item => named(item) === named(shared)) : cell.found[0];
+        Object.assign(cell.traits, { period: named(cell.observation), end: cell.observation.data.period.end });
+        if (cell.found[0] !== cell.observation) cell.newer = named(cell.found[0]);
+      }
       const known = row.cells.filter(cell => cell.observation);
-      return { ...row, differ: Object.keys(traits).filter(name => new Set(known.map(cell => cell.traits[name])).size > 1) };
+      const differ = Object.keys(traits).filter(name => new Set(known.map(cell => cell.traits[name])).size > 1);
+      return { ...row, differ: differ.includes("period") ? differ.filter(name => name !== "end") : differ };
     });
   }
 
@@ -549,10 +558,10 @@ globalThis.createInvestmentAnalysis = page => {
       const found = own(id), more = found.length > 1 ? `<br><small>取自最近改动的一份，共 ${found.length} 份</small>` : "";
       return `<td class="inv-note">${found[0]?.data[name] ? esc(found[0].data[name]) + more : '<span class="muted">没有写</span>'}</td>`;
     }).join("")}</tr>` : "";
-    const cell = ({ metric, observation, traits: own }, differ) => {
+    const cell = ({ observation, newer, traits: own }, differ) => {
       if (!observation) return '<span class="muted">没有已确认的数值</span>';
       const value = page.locked(observation) ? `<span class="muted">${page.withheld}</span>` : esc(page.figure(observation));
-      return `${value}<br><small>${esc([own.period, ...["scope", "span", "currency"].filter(name => differ.includes(name)).map(name => own[name] || "未写币种")].join(" · "))}</small>`;
+      return `${value}<br><small>${esc([own.period, ...["end", "scope", "span", "currency"].filter(name => differ.includes(name)).map(name => name === "end" ? "截至 " + own.end : own[name] || "未写币种"), newer && "已有更新的 " + newer].filter(Boolean).join(" · "))}</small>`;
     };
     const rows = comparison(people);
     return `${head}<div class="inv-scroll"><table><thead><tr><th>对比项</th>${people.map(item => `<th>${esc(item.name)}</th>`).join("")}</tr></thead><tbody>
@@ -560,7 +569,7 @@ globalThis.createInvestmentAnalysis = page => {
       ${words("最突出的强项", "strength")}${words("做成了会怎样", "upside")}${words("最坏会怎样", "downside")}
       ${rows.map(row => `<tr><th scope="row">${esc(row.name)}${row.differ.length ? `<br><small class="inv-alert">${esc(row.differ.map(name => traits[name]).join("、"))}不同，不能直接比较</small>` : ""}</th>${people.map(({ id }) =>
         `<td class="inv-number">${row.cells.filter(item => item.metric.data.subject === id).map(item => cell(item, row.differ)).join("<br>") || '<span class="muted">—</span>'}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
-      ${nothing(rows.length ? "只列已确认的最近一期实际数值，不排名。名称相同的指标排在一行。" : "还没有属于这些对象的指标。新增指标时选择对象，或把已有的指标指定给对象。")}`;
+      ${nothing(rows.length ? "只列已确认的实际数值，优先取各方都有的最近一期，不排名。名称相同的指标排在一行。" : "还没有属于这些对象的指标。新增指标时选择对象，或把已有的指标指定给对象。")}`;
   }
 
   const limit = 20;
@@ -603,8 +612,9 @@ globalThis.createInvestmentAnalysis = page => {
   }
 
   function assignForm() {
-    const loose = page.current("metric").filter(item => !item.data.subject), choices = [["", "不指定"], ...subjects().map(item => [item.id, item.name])];
-    page.dialog("指定指标的对象", loose.map((item, index) => `<label>${esc(`${item.data.name}（${item.data.unit}）`)}${select("assign" + index, choices, "")}</label>`).join(""), "保存", () => {
+    // One write takes 20 changes.
+    const all = page.current("metric").filter(item => !item.data.subject), loose = all.slice(0, 20), choices = [["", "不指定"], ...subjects().map(item => [item.id, item.name])];
+    page.dialog("指定指标的对象", (all.length > loose.length ? `<p>先列出 ${loose.length} 个，保存后可以继续指定其余 ${all.length - loose.length} 个。</p>` : "") + loose.map((item, index) => `<label>${esc(`${item.data.name}（${item.data.unit}）`)}${select("assign" + index, choices, "")}</label>`).join(""), "保存", () => {
       const changes = loose.flatMap((item, index) => input("assign" + index) ? [{ type: "metric", id: item.id, base: item.rev, data: { ...item.data, subject: input("assign" + index) } }] : []);
       if (!changes.length) return page.done();
       page.perform(async () => { await page.send("write", { id: page.project().id, changes }); page.done(`已指定 ${changes.length} 个指标。`); await page.refresh(); });

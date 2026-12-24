@@ -604,7 +604,9 @@ globalThis.createInvestment = host => {
   function renderMetrics() {
     const metrics = current("metric"), all = current("observation");
     const cik = (project.info.data.subjects ?? []).find(item => item.cik)?.cik;
-    return heading("指标", (editable() ? button("常用指标", "inv-starters") : "") + add("metric", "新增指标") + (metrics.length ? add("observation", "录入数值") : "")) + (metrics.map(metric => {
+    // With several subjects their metrics make a long list, so the comparison comes first.
+    const sided = analysis.subjects().length > 1;
+    return (sided ? analysis.renderComparison() : "") + heading("指标", (editable() ? button("常用指标", "inv-starters") : "") + add("metric", "新增指标") + (metrics.length ? add("observation", "录入数值") : "")) + (metrics.map(metric => {
       const rows = all.filter(item => item.data.metric === metric.id).sort((a, b) => b.data.period.end.localeCompare(a.data.period.end));
       return `<article class="inv-item"><div class="inv-line"><strong>${esc(label(key(metric)))}</strong>
         <span class="muted">${esc([metric.data.unit, metric.data.currency, word("scope", metric.data.scope), word("span", metric.data.span)].filter(Boolean).join(" · "))}</span>${menu(metric)}</div>
@@ -614,7 +616,7 @@ globalThis.createInvestment = host => {
             <td>${esc([word("observation", item.data.kind), item.data.scenario, item.data.confirmed ? "" : "未确认", item.data.scope && word("scope", item.data.scope), item.data.span && word("span", item.data.span), item.data.correction ? "已更正" : ""].filter(Boolean).join(" · "))}</td>
             <td>${item.data.feed ? analysis.feedText(item.data.feed, cik) : ""}${sources.map(({ evidence }) => quoteLink(evidence)).join("") || item.data.feed ? sources.map(({ evidence }) => quoteLink(evidence)).join("") : '<span class="muted">没有出处</span>'}${editable() ? button("添加出处", "inv-evidence", key(item), "inv-small") : ""}</td><td>${menu(item)}</td></tr>`;
         }).join("")}</tbody></table></div>` : nothing("还没有数值。")}</article>`;
-    }).join("") || nothing("还没有指标。先写明名称、单位和口径，再录入每一期的数值。")) + analysis.renderComparison() + analysis.renderMetrics();
+    }).join("") || nothing("还没有指标。先写明名称、单位和口径，再录入每一期的数值。")) + (sided ? "" : analysis.renderComparison()) + analysis.renderMetrics();
   }
 
   function renderCalendar() {
@@ -1036,7 +1038,7 @@ globalThis.createInvestment = host => {
       <fieldset><legend>研究对象</legend><div class="inv-inline">
         <label>公司或对象<input name="subject" value="${esc(subject.name)}" autocomplete="off"></label><label>市场<input name="market" value="${esc(subject.market)}" autocomplete="off"></label>
         <label>代码<input name="code" value="${esc(subject.code)}" autocomplete="off"></label><label>类别<input name="class" value="${esc(subject.class)}" autocomplete="off"></label>
-        <label>币种<input name="currency" value="${esc(subject.currency)}" maxlength="3" autocomplete="off"></label></div></fieldset>
+        <label>币种<input name="currency" value="${esc(subject.currency)}" maxlength="3" autocomplete="off"></label></div>${subject.id ? "<small>改名后，属于这个对象的指标和设想跟着新名称。要换成另一家公司，请在「指标」页的「管理对象」里新增。</small>" : ""}</fieldset>
       <label>复核周期${select("cycle", [["", "不设定"], ...Object.entries(words.cycle)], data.cycle)}</label>
       <label>时区<input name="timezone" value="${esc(data.timezone)}" required autocomplete="off"></label>
       ${settings ? `<label class="inv-flag"><input type="checkbox" name="external"${data.external ? " checked" : ""}><span>允许调查查询外部公开数据<small>目前只有 SEC。调查在 Mac 上运行，每次查询都会在计划里列出，由你批准。</small></span></label>
