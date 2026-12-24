@@ -1,6 +1,7 @@
 package dev.sparkcloud.spark2.core
 
 import java.io.ByteArrayOutputStream
+import java.text.Normalizer
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** The paragraph rules of `packages/foundation/reading.py`, which every client shares for places and notes. */
@@ -14,6 +15,9 @@ object SparkText {
     fun hasVisibleText(text: String) = !text.all(::isEdge)
 
     fun normalizeLineEndings(text: String) = text.replace("\r\n", "\n").replace('\r', '\n')
+
+    /** Composed, as every client counts and compares characters. */
+    fun nfc(text: String): String = Normalizer.normalize(normalizeLineEndings(text), Normalizer.Form.NFC)
 
     /** Splits on blank lines and leaves out pieces without visible text. */
     fun paragraphs(text: String): List<String> =
@@ -34,6 +38,10 @@ data class ArticleBlock(val paragraph: Int, val kind: Kind) {
         data class Table(val header: List<String>, val rows: List<List<String>>) : Kind
         data class Image(val alt: String, val source: String) : Kind
         data object Rule : Kind
+        /** TeX without its delimiters. */
+        data class Formula(val text: String) : Kind
+        /** What a mark such as `[^1]` in the text refers to. */
+        data class Footnote(val label: String, val text: String) : Kind
     }
 
     companion object {
@@ -83,6 +91,7 @@ data class ArticleBlock(val paragraph: Int, val kind: Kind) {
     }
 
     private class Parser(private val depth: Int) {
+        /** `mark` is what ends it. */
         private class Open(val mark: String, val lines: MutableList<String>, val at: Int)
 
         private val blocks = mutableListOf<ArticleBlock>()
@@ -92,6 +101,7 @@ data class ArticleBlock(val paragraph: Int, val kind: Kind) {
         private val quote = mutableListOf<String>()
         private val table = mutableListOf<String>()
         private var item: Kind.Item? = null
+        private var note: Kind.Footnote? = null
         private val indents = mutableListOf<Int>()
         private var comment = false
 
@@ -100,6 +110,8 @@ data class ArticleBlock(val paragraph: Int, val kind: Kind) {
         private fun flush() {
             item?.let { add(it, start) }
             item = null
+            note?.let { add(it, start) }
+            note = null
             if (paragraph.isNotEmpty()) {
                 add(Kind.Paragraph(paragraph.joinToString("\n")), start)
                 paragraph.clear()
@@ -150,23 +162,29 @@ data class ArticleBlock(val paragraph: Int, val kind: Kind) {
                 val open = formula
                 if (open != null) {
                     open.lines += raw
-                    if ("$$" in raw) {
-                        add(Kind.Code(open.lines.joinToString("\n")), open.at)
+                    if (open.mark in raw) {
+                        val whole = open.lines.joinToString("\n")
+                        add(ArticleText.wholeFormula(whole)?.let(Kind::Formula) ?: Kind.Code(whole), open.at)
                         formula = null
                     }
                     continue
                 }
                 val shown = uncommented(raw)
                 val line = shown.trimSpaces()
+                val tex = ArticleText.wholeFormula(line)
                 when {
                     !SparkText.hasVisibleText(line) -> flush()
                     line.startsWith("```") || line.startsWith("~~~") -> {
                         flush()
                         fence = Open(line.take(3), mutableListOf(), number)
                     }
-                    line.startsWith("$$") && "$$" !in line.drop(2) -> {
+                    line.startsWith("$$") && "$$" !in line.drop(2) || line == "\\[" -> {
                         flush()
-                        formula = Open("$$", mutableListOf(line), number)
+                        formula = Open(if (line == "\\[") "\\]" else "$$", mutableListOf(line), number)
+                    }
+                    tex != null -> {
+                        flush()
+                        add(Kind.Formula(tex), number)
                     }
                     else -> read(line, shown.takeWhile { it == ' ' || it == '\t' }.sumOf { (if (it == '\t') 4 else 1) as Int })
                 }
@@ -207,6 +225,12 @@ data class ArticleBlock(val paragraph: Int, val kind: Kind) {
                 flush()
                 return add(it, number)
             }
+            FOOTNOTE.matchEntire(line)?.let {
+                flush()
+                start = number
+                note = Kind.Footnote(it.groupValues[1], it.groupValues[2])
+                return
+            }
             val bullet = BULLET.matchEntire(line)
             val ordered = ORDERED.matchEntire(line)
             if (bullet != null || ordered != null) {
@@ -226,6 +250,10 @@ data class ArticleBlock(val paragraph: Int, val kind: Kind) {
             val open = item
             if (open != null && indent >= 2) {
                 item = open.copy(text = open.text + "\n" + line)
+                return
+            }
+            note?.let {
+                note = it.copy(text = if (it.text.isEmpty()) line else it.text + "\n" + line)
                 return
             }
             if (open != null) flush()
@@ -295,6 +323,7 @@ data class ArticleBlock(val paragraph: Int, val kind: Kind) {
             val BULLET = Regex("""[-*+] +(.*)""")
             val ORDERED = Regex("""([0-9]{1,4}[.)]) +(.*)""")
             val CHECKBOX = Regex("""\[([ xX])\] +(.*)""")
+            val FOOTNOTE = Regex("""\[\^([^\]\s]+)\]:\s*(.*)""")
             val WIKI_IMAGE = Regex("""!\[\[([^\]|]+)(?:\|([^\]]*))?\]\]""")
             val IMAGE = Regex("""!\[([^\]]*)\]\((?:<([^>]+)>|([^)\s]+))(?:\s+"[^"]*")?\)""")
         }
@@ -302,4 +331,4 @@ data class ArticleBlock(val paragraph: Int, val kind: Kind) {
 }
 
 /** Spaces and tabs, as in the Swift parser. Other invisible signs count as text at this point. */
-private fun String.trimSpaces() = trim { it == '\t' || Character.getType(it) == Character.SPACE_SEPARATOR.toInt() }
+internal fun String.trimSpaces() = trim { it == '\t' || Character.getType(it) == Character.SPACE_SEPARATOR.toInt() }

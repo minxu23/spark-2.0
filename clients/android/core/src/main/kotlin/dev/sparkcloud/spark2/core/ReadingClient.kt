@@ -12,7 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
  */
 class ReadingClient(val route: ServiceRoute, private val token: String, private val transport: Transport) {
     internal enum class Operation(val key: String) {
-        CAPABILITIES("capabilities"), SHELF("shelf"), READER("reader"), READ("read"), STATUS("pair_status"), LEAVE("pair_leave")
+        CAPABILITIES("capabilities"), SHELF("shelf"), FACETS("shelf_facets"), BRIEF("brief"), READER("reader"), READ("read"), STATUS("pair_status"), LEAVE("pair_leave")
     }
 
     // Used from the main thread only, like the session that owns it.
@@ -66,8 +66,13 @@ class ReadingClient(val route: ServiceRoute, private val token: String, private 
         return info
     }
 
-    suspend fun shelf(query: String = "", today: Long = 0, after: String = ""): ShelfPage =
-        call(Operation.SHELF, "query" to JsonPrimitive(query), "today" to JsonPrimitive(today), "after" to JsonPrimitive(after))
+    suspend fun shelf(query: String = "", today: Long = 0, after: String = "", filter: ShelfFilter = ShelfFilter()): ShelfPage =
+        call(Operation.SHELF, "query" to JsonPrimitive(query), "today" to JsonPrimitive(today), "after" to JsonPrimitive(after),
+             *filter.payload.map { it.key to JsonPrimitive(it.value) }.toTypedArray())
+
+    suspend fun facets(): ShelfFacets = call(Operation.FACETS)
+
+    suspend fun brief(today: Long): DailyBrief = call(Operation.BRIEF, "today" to JsonPrimitive(today))
 
     suspend fun reader(item: ShelfItem.Key): ReaderDocument {
         val document = call<ReaderDocument>(Operation.READER, "kind" to JsonPrimitive(item.kind.key), "id" to JsonPrimitive(item.id))

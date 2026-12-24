@@ -1,0 +1,39 @@
+package dev.sparkcloud.spark2.core
+
+import kotlinx.serialization.Serializable
+
+/** What a list keeps to. The names are those of `contracts/api/书架列表与简报.md`. */
+data class ShelfFilter(val category: String = "", val source: String = "", val list: Collected = Collected.ALL) {
+    enum class Collected(val key: String) { ALL(""), STARRED("starred"), LATER("later"), UNREAD("unread"), NOTES("notes") }
+
+    /** Only what is chosen, because an older service would ignore a filter and send everything. */
+    internal val payload: Map<String, String>
+        get() = mapOf("category" to category, "source" to source, "list" to list.key).filterValues { it.isNotEmpty() }
+
+    val title: String
+        get() = when (list) {
+            Collected.STARRED -> "星标"
+            Collected.LATER -> "稍后再读"
+            Collected.UNREAD -> "未读"
+            Collected.NOTES -> "我的笔记"
+            Collected.ALL -> source.ifEmpty { if (category == UNCATEGORIZED) "未分类" else category.ifEmpty { "全部资料" } }
+        }
+
+    companion object {
+        /** The name that the service uses for materials without a category. */
+        const val UNCATEGORIZED = "none"
+    }
+}
+
+@Serializable
+data class ShelfFacets(val total: Int, val mine: Int = total, val categories: List<Count> = emptyList(), val sources: List<Count> = emptyList(),
+                       val lists: Lists? = null) {
+    @Serializable
+    data class Count(val name: String, val count: Int)
+
+    @Serializable
+    data class Lists(val starred: Int, val later: Int, val unread: Int, val notes: Int)
+}
+
+@Serializable
+data class DailyBrief(val today: Long, val total: Int, val unread: Int, val items: List<ShelfItem>, val edition: ShelfItem? = null)

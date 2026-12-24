@@ -136,7 +136,7 @@ class ReadingTest {
         assertEquals(2, open.place(ReadingSection.BODY))
         // Coming back finds the same page.
         assertSame(open, connection.page(item("e", ResourceKind.JOB)))
-        assertFalse(open.showsPictures)
+        assertFalse(open.hasWebPictures)
     }
 
     @Test fun picturesAreCheckedAndFetchedOnlyWhenShown() = runTest {
@@ -181,7 +181,7 @@ class ReadingTest {
         connection.page(item("p")).open()
         session.disconnect().join()
         assertEquals(setOf("redeem", "pair_status", "capabilities", "shelf", "reader", "pair_leave"), service.operations.toSet())
-        assertEquals(setOf("capabilities", "shelf", "reader", "read", "pair_status", "pair_leave"),
+        assertEquals(setOf("capabilities", "shelf", "shelf_facets", "brief", "reader", "read", "pair_status", "pair_leave"),
                      ReadingClient.Operation.entries.map { it.key }.toSet())
     }
 

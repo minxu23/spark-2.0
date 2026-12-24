@@ -31,6 +31,8 @@ class ArticleTest {
             is Kind.Table -> mapOf("kind" to "table", "header" to kind.header, "rows" to kind.rows)
             is Kind.Image -> mapOf("kind" to "image", "alt" to kind.alt, "source" to kind.source)
             Kind.Rule -> mapOf("kind" to "rule")
+            is Kind.Formula -> mapOf("kind" to "formula", "text" to kind.text)
+            is Kind.Footnote -> mapOf("kind" to "footnote", "label" to kind.label, "text" to kind.text)
         }
         return jsonOf(fields + ("paragraph" to block.paragraph))
     }
@@ -65,7 +67,7 @@ class ArticleTest {
         fun sorted(spans: Iterable<JsonElement>) = spans.map(JsonElement::toString).sorted()
         val spans = found.spans.map { span ->
             jsonOf(mapOf("style" to span.style.name.lowercase(), "text" to found.text.substring(span.start, span.end)) +
-                (span.address?.let { address -> mapOf("address" to address) } ?: emptyMap()))
+                (span.address?.takeIf { span.style == ArticleText.Style.LINK }?.let { address -> mapOf("address" to address) } ?: emptyMap()))
         }
         assertEquals(sorted(it.getValue("spans").jsonArray), sorted(spans))
     }

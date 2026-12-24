@@ -1,0 +1,288 @@
+package dev.sparkcloud.spark2.core
+
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+/** The library of this phone, through the same pages and lists that the screens use. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class LocalLibraryTest {
+    private val root: File = Files.createTempDirectory("spark-library").toFile()
+    private var time = NOW
+    private var read: suspend (String) -> PageReader.Page = { throw PageReader.Offline() }
+    private val web = mutableMapOf<String, ByteArray>()
+    private val asked = mutableListOf<String>()
+
+    @After fun clean() { root.deleteRecursively() }
+
+    private fun TestScope.library() = LocalLibrary(root, StandardTestDispatcher(testScheduler)) { time }
+
+    private fun TestScope.session(library: LocalLibrary = library(), service: FakeService = FakeService()) = MobileSession(
+        MemoryStore(), service, backgroundScope, StandardTestDispatcher(testScheduler), File(root, "Service"),
+        Standalone(library, { read(it) }, { asked += it; web[it] ?: throw IOException("gone") }, {
+            if (it.size < 3) PictureFitter.Answer.Tiny else PictureFitter.Answer.Picture(it, "png")
+        })) { time }
+
+    private fun TestScope.connection(library: LocalLibrary = library()): Connection = session(library).also { it.showLibrary() }.current.value!!
+
+    private fun key(id: String) = ShelfItem.Key(ResourceKind.DOC, id)
+    private suspend fun Connection.ids(filter: ShelfFilter = ShelfFilter(), query: String = "") =
+        list(filter).run { reload(query); assertNull(state.value.problem); state.value.items.map { it.id } }
+
+    private suspend fun refused(kind: LocalLibrary.Problem.Kind, run: suspend () -> Unit) {
+        try { run() } catch (problem: LocalLibrary.Problem) { return assertEquals(kind, problem.kind) }
+        fail("not refused: $kind")
+    }
+
+    @Test fun aNoteIsStoredReadAndFoundAgain() = runTest {
+        val first = connection()
+        val id = first.collect(Clip("想法", text = "第一段\n\n第二段 Hello"), later = true)
+        first.store.flush()
+        // As after a new start.
+        val again = connection()
+        assertEquals(listOf(id), again.ids())
+        assertEquals(listOf(id), again.ids(query = "ｈｅｌｌｏ"))
+        assertEquals(emptyList<String>(), again.ids(query = "没有"))
+        assertEquals(listOf(id), again.ids(ShelfFilter(list = ShelfFilter.Collected.LATER)))
+        val page = again.page(key(id))!!
+        page.open()
+        assertEquals("第一段\n\n第二段 Hello", page.state.value.document?.body)
+        again.ids()
+        assertEquals("随手记", again.list(ShelfFilter()).state.value.items.single().category)
+        assertFalse(File(root, "Documents").listFiles()!!.any { it.name.startsWith(".") })
+    }
+
+    @Test fun theSameItemIsStoredOnceAndAChangedOneBesideIt() = runTest {
+        val library = library()
+        val id = library.collect(Clip("甲", text = "一", id = "item"))
+        assertEquals(id, library.collect(Clip("甲", text = "一", id = "item")))
+        val other = library.collect(Clip("甲", text = "二", id = "item"))
+        assertNotEquals(id, other)
+        assertEquals(other, library.collect(Clip("甲", text = "二", id = "item")))
+        assertEquals(2, library.size().count)
+    }
+
+    @Test fun limitsAndNames() = runTest {
+        val library = library()
+        refused(LocalLibrary.Problem.Kind.EMPTY) { library.collect(Clip("空", text = " \n")) }
+        refused(LocalLibrary.Problem.Kind.TOO_LARGE) { library.collect(Clip("大", files = listOf(NamedFile("a", ByteArray(LocalLibrary.MOST_BYTES + 1))))) }
+        refused(LocalLibrary.Problem.Kind.TOO_MANY) { library.collect(Clip("多", files = List(33) { NamedFile("a", ByteArray(1)) })) }
+        assertEquals(listOf("etcpasswd", "图.png", "图 2.png", "文件"), LocalLibrary.safeNames(listOf("../etc/passwd", "图.png", "图.png", "..")))
+        val connection = connection(library)
+        val id = connection.collect(Clip("图", files = listOf(NamedFile("../图.png", byteArrayOf(1, 2, 3)))))
+        val page = connection.page(key(id))!!
+        page.open()
+        page.loadPictures()
+        assertArrayEquals(byteArrayOf(1, 2, 3), page.state.value.files["图.png"])
+    }
+
+    @Test fun aPageIsReadWithItsPictures() = runTest {
+        web["https://a.example/1.png"] = byteArrayOf(1, 2, 3)
+        web["https://a.example/dot.png"] = byteArrayOf(1)
+        read = { PageReader.Page("真正的标题", "开头\n\n- ![甲](<https://a.example/1.png>)\n\n![](<https://a.example/dot.png>)\n\n![家](<https://192.168.1.1/x.png>)\n\n中间 ![甲](<https://a.example/1.png>) 图") }
+        val connection = connection()
+        val id = connection.collect(Clip("a.example", "https://a.example/story", remark = "为什么存"))
+        val page = connection.page(key(id))!!
+        page.open()
+        until("text") { connection.clipper!!.states.value[id]?.step == Clipper.State.Step.READY && page.state.value.document?.rev == 2 }
+        val body = page.state.value.document!!.body
+        assertEquals("真正的标题", page.state.value.document!!.title)
+        assertEquals("为什么存\n\n原网页：https://a.example/story\n\n开头\n\n![甲](<图片-1.png>)\n\n\n\n![家](<https://192.168.1.1/x.png>)\n\n中间  图\n\n![甲](<图片-1.png>)", body)
+        assertEquals("https://a.example/story", page.state.value.original)
+        // One picture lies at home, and nobody is asked for it by the loader of the app.
+        assertNull(WebAddress.encrypted("https://192.168.1.1/x.png"))
+        assertEquals("有 1 张图片没有取到，可以在浏览器里看。", connection.clipper!!.states.value[id]!!.pictures)
+        connection.ids()
+        assertEquals("为什么存 开头 中间  图", connection.list(ShelfFilter()).state.value.items.single().summary)
+
+        web["https://192.168.1.1/x.png"] = byteArrayOf(4, 5, 6)
+        connection.clipper!!.fetchPictures(id)
+        assertTrue("![家](<图片-2.png>)" in page.state.value.document!!.body)
+    }
+
+    @Test fun withoutANetworkPagesWaitAndARefusalIsShown() = runTest {
+        val connection = connection()
+        val one = connection.collect(Clip("甲", "https://a.example/1"))
+        val two = connection.collect(Clip("乙", "https://a.example/2"))
+        until("offline") { connection.clipper!!.states.value.values.any { it.step == Clipper.State.Step.WAITING } }
+        read = { if (it.endsWith("1")) throw PageReader.Refused("需要登录。") else PageReader.Page("乙页", "正文") }
+        connection.clipper!!.run()
+        until("both") { connection.clipper!!.states.value[one]?.step == Clipper.State.Step.FAILED && connection.clipper!!.states.value[two]?.step == Clipper.State.Step.READY }
+        connection.ids()
+        val rows = connection.list(ShelfFilter()).state.value.items.associateBy { it.id }
+        assertEquals("没有取到正文：需要登录。", rows.getValue(one).summary)
+        // The person named it, so the title of the page does not take its place.
+        assertEquals("乙", rows.getValue(two).title)
+
+        read = { PageReader.Page("甲页", "终于") }
+        connection.clipper!!.retry(one)
+        until("again") { connection.clipper!!.states.value[one]?.step == Clipper.State.Step.READY }
+        assertTrue(library().content(one).body.endsWith("终于"))
+    }
+
+    @Test fun aPageThatArrivesDuringEditingIsNotOverwritten() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        read = { gate.await(); PageReader.Page("页", "网页正文") }
+        val connection = connection()
+        val id = connection.collect(Clip("甲", "https://a.example/1"))
+        val editor = connection.editor(id)!!
+        editor.open()
+        editor.change(body = "我改的")
+        gate.complete(Unit)
+        until("arrived") { connection.clipper!!.states.value[id]?.step == Clipper.State.Step.READY }
+        editor.save()
+        assertTrue(editor.state.value.conflict)
+        editor.saveCopy()
+        val copy = editor.state.value.saved!!
+        assertNotEquals(id, copy)
+        assertEquals("我改的", library().content(copy).body)
+        assertTrue(library().content(id).body.endsWith("网页正文"))
+    }
+
+    @Test fun unsavedWordsSurviveANewStart() = runTest {
+        val connection = connection()
+        val id = connection.collect(Clip("甲", text = "原文"))
+        connection.editor(id)!!.run { open(); change(body = "改到一半"); assertTrue(keep()) }
+        val again = connection().editor(id)!!
+        again.open()
+        assertTrue(again.state.value.resumed)
+        assertEquals("改到一半", again.state.value.body)
+        again.save()
+        assertEquals(id, again.state.value.saved)
+        val last = connection().editor(id)!!.apply { open() }
+        assertFalse(last.state.value.resumed)
+        assertEquals("改到一半", last.state.value.body)
+        last.change(title = " ")
+        last.save()
+        assertEquals("请先写标题。", last.state.value.problem)
+    }
+
+    @Test fun theTrashKeepsNotesUntilAnArticleIsDeletedForGood() = runTest {
+        val connection = connection()
+        val id = connection.collect(Clip("甲", text = "一二三四"))
+        connection.ids()
+        val page = connection.page(key(id))!!
+        page.open()
+        val mark = page.highlight(listOf(0), 1, 3)!!
+        page.setNote(mark, "记下")
+        assertFalse(library().delete(id))
+        assertNull(connection.setArchived(id, true))
+        assertEquals(emptyList<String>(), connection.ids())
+        assertEquals(listOf(id), connection.trash().map { it.id })
+        assertNull(connection.setArchived(id, false))
+        assertEquals(listOf(id), connection.ids())
+        assertEquals("记下", connection.store.record(key(id)).highlights.single().note)
+        connection.setArchived(id, true)
+        assertNull(connection.deleteForever(id))
+        assertFalse(connection.store.record(key(id)).hasNotes)
+        assertEquals(0, connection.trash().size)
+        assertTrue(File(root, "Documents").listFiles()!!.isEmpty())
+    }
+
+    @Test fun listsFacetsAndTheBriefFollowTheReadingState() = runTest {
+        val connection = connection()
+        val one = connection.collect(Clip("甲", text = "一"))
+        time += 1
+        val two = connection.collect(Clip("乙", "https://b.example/2", text = "摘下的话"))
+        connection.facets.load()
+        connection.set(ReadingFlag.STARRED, true, key(one))
+        connection.set(ReadingFlag.READ, true, key(two))
+        connection.facets.load()
+        val facets = connection.facets.state.value.value!!
+        assertEquals(listOf(ShelfFacets.Count("剪藏", 1), ShelfFacets.Count("随手记", 1)), facets.categories)
+        assertEquals(listOf(ShelfFacets.Count("b.example", 1)), facets.sources)
+        assertEquals(ShelfFacets.Lists(1, 0, 1, 0), facets.lists)
+        assertEquals(listOf(one), connection.ids(ShelfFilter(list = ShelfFilter.Collected.STARRED)))
+        assertEquals(listOf(one), connection.ids(ShelfFilter(list = ShelfFilter.Collected.UNREAD)))
+        assertEquals(listOf(two), connection.ids(ShelfFilter(category = "剪藏")))
+        assertEquals(listOf(two), connection.ids(ShelfFilter(source = "b.example")))
+        val brief = connection.client.brief(0)
+        assertEquals(listOf(one) to 2, brief.items.map { it.id } to brief.total)
+    }
+
+    @Test fun longListsComeInPagesAndSearchLooksIntoNotes() = runTest {
+        val library = library()
+        repeat(205) { library.collect(Clip("第 $it 篇", text = "正文 $it", id = "n%03d".format(it))) }
+        val connection = connection(library)
+        val list = connection.list(ShelfFilter())
+        list.reload()
+        assertEquals(100, list.state.value.items.size)
+        list.loadMore(); list.loadMore()
+        assertEquals(205, list.state.value.items.map { it.id }.toSet().size)
+        assertFalse(list.state.value.hasMore)
+        // A new article does not send the person back to the first page.
+        time += 5
+        connection.collect(Clip("新", text = "新"))
+        assertTrue(list.state.value.items.size >= 205)
+        val page = connection.page(key("n007"))!!
+        page.open()
+        page.setReflection("独特的想法")
+        assertEquals(listOf("n007"), connection.ids(query = "独特"))
+        assertEquals("笔记：独特的想法", list.state.value.items.single().summary)
+    }
+
+    @Test fun oneDamagedArticleHidesNoOther() = runTest {
+        val library = library()
+        val good = library.collect(Clip("好", text = "一"))
+        val bad = library.collect(Clip("坏", text = "二"))
+        val lost = library.collect(Clip("缺", text = "三"))
+        File(root, "Documents/$bad/entry.json").writeText("{")
+        File(root, "Documents/$lost/body-1.md").delete()
+        File(root, "Documents/.new-x").mkdirs()
+        val fresh = library()
+        val connection = connection(fresh)
+        assertEquals(setOf(good, lost), connection.ids().toSet())
+        assertEquals(listOf(good), connection.ids(query = "一"))
+        assertEquals(1, fresh.damaged)
+        val page = connection.page(key(lost))!!
+        page.open()
+        assertEquals("这一篇在这台设备上的文件不完整。", page.state.value.problem)
+        // It stays as it is, for a Spark that can read it.
+        assertTrue(File(root, "Documents/$bad/entry.json").exists())
+    }
+
+    @Test fun aServiceAndTheLibraryStandBesideEachOther() = runTest {
+        val service = FakeService()
+        val session = session(service = service)
+        session.showLibrary()
+        val id = session.current.value!!.collect(Clip("自己的", text = "一"))
+        service.state = "allowed"
+        session.pair()
+        until("connected") { session.current.value?.isLocal == false }
+        assertFalse(session.library!!.wasOpen)
+        assertFalse(session.current.value!!.page(item("a")).canNote)
+        session.disconnect().join()
+        assertNull(session.current.value)
+        session.showLibrary()
+        assertEquals(listOf(id), session.current.value!!.ids())
+        // Nothing of the library was asked from the service.
+        assertTrue(service.operations.none { it == "shelf" })
+        // The next start opens the library again.
+        val next = session()
+        next.resume()
+        assertTrue(next.current.value!!.isLocal)
+    }
+
+    @Test fun aPageThatIsThereAlreadyIsNamed() = runTest {
+        val connection = connection()
+        connection.collect(Clip("甲", "https://example.com/a", text = "摘录"))
+        assertEquals("甲", connection.known("http://example.com/a?utm_medium=y")?.title)
+        assertNull(connection.known("https://example.com/b"))
+        assertNotNull(connection.size())
+    }
+}

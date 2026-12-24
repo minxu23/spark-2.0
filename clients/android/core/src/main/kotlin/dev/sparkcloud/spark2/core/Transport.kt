@@ -42,6 +42,8 @@ class ReadingProblem(val kind: Kind, val status: Int = 0, val reason: String? = 
         UNREADABLE,
         /** The answering service is not the kind the QR code named. */
         WRONG_SERVICE,
+        /** The library of this phone could not be read. [reason] says why, in words for the person. */
+        LIBRARY,
     }
 
     /** What was read before must leave the screen, whether the device or only the item lost its access. */

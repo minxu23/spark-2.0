@@ -1,0 +1,537 @@
+package dev.sparkcloud.spark2.core
+
+import java.io.File
+import java.io.IOException
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.text.Normalizer
+import java.util.Base64
+import java.util.UUID
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+
+/** Something the person collected: a web page, words of their own, or files. */
+class Clip(
+    val title: String,
+    val address: String? = null,
+    /** The words that were shared, or a note written in Spark. */
+    val text: String = "",
+    val remark: String = "",
+    val files: List<NamedFile> = emptyList(),
+    /** The same one again is stored once. */
+    val id: String = UUID.randomUUID().toString(),
+) {
+    /** The text of the document. A page that was not read says so, so its link is never taken for the whole article. */
+    internal val body: String
+        get() {
+            val parts = mutableListOf<String>()
+            if (remark.isNotEmpty()) parts += remark
+            if (text.isNotEmpty()) parts += if (address == null) text else text.split("\n").joinToString("\n") { "> $it" }
+            if (address != null) {
+                parts += "原网页：$address"
+                if (text.isEmpty()) parts += LocalLibrary.PLACEHOLDER
+            }
+            parts += files.map { "![[${it.name}]]" }
+            return parts.joinToString("\n\n")
+        }
+}
+
+class NamedFile(val name: String, val data: ByteArray)
+
+/**
+ * 「本机资料库」: the person's own materials on this phone, for which no service is needed.
+ *
+ * It answers the same requests as a service, so every screen that reads a service also reads this library.
+ * Each document has a folder of its own. A change writes the new text beside the old one and then replaces
+ * the entry, so a document is there in its old or in its new form and never in between.
+ * The folders and the rules follow `LocalLibrary.swift`.
+ */
+class LocalLibrary(val root: File, private val context: CoroutineContext = Dispatchers.IO, private val clock: () -> Long = { System.currentTimeMillis() / 1000 }) {
+    class Problem(val kind: Kind) : Exception(kind.words) {
+        enum class Kind(val words: String) {
+            CLOSED("本机资料库暂时读不出来，内容仍在这台设备上。请稍后再试。"),
+            DISK("没有存进本机资料库。请检查剩余空间后重试。"),
+            MISSING("这一篇在这台设备上的文件不完整。"),
+            CHANGED("这篇刚刚改过。请看过最新内容再试。"),
+            GONE("这篇已经不在资料库里。"),
+            TOO_LARGE("文件合计超过 10 MB，没有存下。"),
+            TOO_MANY("一次最多收录 32 个文件。"),
+            EMPTY("没有可以收录的内容。"),
+        }
+
+        val words get() = kind.words
+    }
+
+    /** What the person did with an article. It lives in the reading state of this phone and not in the library. */
+    class State(val read: Boolean = false, val starred: Boolean = false, val later: Boolean = false, val words: List<String> = emptyList(), val notes: Int = 0)
+
+    @Serializable
+    internal data class Entry(
+        val version: Int = 1,
+        val id: String,
+        val title: String,
+        val rev: Int,
+        val created: Long,
+        val updated: Long,
+        val category: String = "",
+        val source: String = "",
+        val summary: String = "",
+        val archived: Boolean = false,
+        val files: List<Attached> = emptyList(),
+        val page: Page? = null,
+        val link: String? = null,
+        /** The digest of the collected item that it was made of. */
+        val collected: String? = null,
+    ) {
+        @Serializable
+        data class Attached(val name: String, val digest: String, val size: Int)
+
+        /** The text of the web page is still to be read, or could not be read for this reason. */
+        @Serializable
+        data class Page(val address: String, val reason: String? = null)
+    }
+
+    class Trashed(val id: String, val title: String, val rev: Int, val updated: Long)
+    class Content(val title: String, val body: String, val rev: Int)
+
+    private val documents = File(root, "Documents")
+    private val lock = Mutex()
+    private var entries = mutableMapOf<String, Entry>()
+    private var loaded = false
+    /** Entries that a newer Spark wrote or that are broken. They stay as they are. */
+    var damaged = 0
+        private set
+
+    /** Where the reading state of this library lies. Apart from that of the services, so nothing that clears theirs comes here. */
+    internal val notes = File(root, "Reading")
+
+    /** Whether the person was in the library when the app was left. */
+    internal var wasOpen: Boolean
+        get() = File(root, "open").exists()
+        set(on) {
+            val mark = File(root, "open")
+            try { if (on) { root.makeFolder(); mark.createNewFile() } else mark.delete() } catch (_: IOException) {}
+        }
+
+    private suspend fun <T> work(run: () -> T): T = withContext(context) {
+        lock.withLock {
+            load()
+            run()
+        }
+    }
+
+    // Files
+
+    /** Remembers what the person deleted for good. A folder that is merely missing or broken says nothing about that. */
+    private fun grave(id: String) = File(File(root, "Deleted"), id)
+    private fun folder(id: String) = File(documents, id)
+    private fun file(entry: Entry, rev: Int = entry.rev) = File(folder(entry.id), "body-$rev.md")
+
+    private fun load() {
+        if (loaded) return
+        if (!documents.exists()) { loaded = true; return }
+        val folders = documents.listFiles() ?: throw Problem(Problem.Kind.CLOSED)
+        val found = mutableMapOf<String, Entry>()
+        var broken = 0
+        for (folder in folders) {
+            // Left behind when the app was ended while it wrote a new one.
+            if (folder.name.startsWith(".new-")) { folder.deleteRecursively(); continue }
+            if (!NAME.matches(folder.name)) continue
+            val data = try { File(folder, "entry.json").contents() } catch (_: IOException) { throw Problem(Problem.Kind.CLOSED) }
+            val entry = data?.let { decodeOrNull<Entry>(String(it)) }
+            if (entry == null || entry.version != 1 || entry.id != folder.name) broken += 1 else found[entry.id] = entry
+        }
+        entries = found
+        damaged = broken
+        loaded = true
+    }
+
+    private fun text(entry: Entry): String =
+        try { file(entry).contents()?.let { String(it) } } catch (_: IOException) { throw Problem(Problem.Kind.CLOSED) } ?: throw Problem(Problem.Kind.MISSING)
+
+    private inline fun <T> writing(run: () -> T): T = try { run() } catch (_: IOException) { throw Problem(Problem.Kind.DISK) }
+
+    private fun save(entry: Entry): Entry {
+        writing { File(folder(entry.id), "entry.json").replace(json.encodeToString(entry).toByteArray()) }
+        entries[entry.id] = entry
+        return entry
+    }
+
+    private fun create(entry: Entry, body: String, files: List<ByteArray>): Entry {
+        val making = File(documents, ".new-" + UUID.randomUUID())
+        try {
+            File(making, "files").makeFolder()
+            entry.files.zip(files).forEach { (file, data) -> File(File(making, "files"), file.digest).replace(data) }
+            File(making, "body-${entry.rev}.md").replace(body.toByteArray())
+            File(making, "entry.json").replace(json.encodeToString(entry).toByteArray())
+            if (folder(entry.id).exists()) throw FileAlreadyExistsException(entry.id)
+            Files.move(making.toPath(), folder(entry.id).toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: IOException) {
+            making.deleteRecursively()
+            throw Problem(Problem.Kind.DISK)
+        }
+        entries[entry.id] = entry
+        return entry
+    }
+
+    private fun replace(old: Entry, title: String, body: String, change: (Entry) -> Entry = { it }): Entry {
+        val new = change(old.copy(title = title, rev = old.rev + 1, updated = clock(), summary = excerpt(body)))
+        writing { file(new).replace(body.toByteArray()) }
+        try { save(new) } catch (problem: Problem) {
+            file(new).delete()
+            throw problem
+        }
+        file(old).delete()
+        return new
+    }
+
+    /** Lie beside the others before the entry names them. */
+    private fun add(files: List<NamedFile>, id: String): List<Entry.Attached> = writing {
+        val place = File(folder(id), "files")
+        if (files.isNotEmpty()) place.makeFolder()
+        files.map { file -> attached(file).also { File(place, it.digest).replace(file.data) } }
+    }
+
+    private fun attached(file: NamedFile) = Entry.Attached(file.name, fingerprint(file.data), file.data.size)
+
+    private fun named(id: String, present: Boolean = false): Entry =
+        entries[id]?.takeIf { !present || !it.archived } ?: throw Problem(Problem.Kind.GONE)
+
+    // Collecting
+
+    /** The article that came from the same page, unless it lies in the trash. */
+    suspend fun known(address: String): ShelfItem? = work {
+        val page = WebAddress.identity(address)
+        entries.values.firstOrNull { !it.archived && it.link != null && WebAddress.identity(it.link) == page }?.let { row(it, null) }
+    }
+
+    internal suspend fun item(id: String): ShelfItem? = work { entries[id]?.takeIf { !it.archived }?.let { row(it, null) } }
+
+    /** Takes in something that was collected on this phone. The same item again is there already. */
+    suspend fun collect(clip: Clip): String {
+        if (clip.files.size > MOST_FILES) throw Problem(Problem.Kind.TOO_MANY)
+        if (clip.files.sumOf { it.data.size.toLong() } > MOST_BYTES) throw Problem(Problem.Kind.TOO_LARGE)
+        if (clip.address == null && clip.files.isEmpty() && !SparkText.hasVisibleText(clip.text)) throw Problem(Problem.Kind.EMPTY)
+        val names = safeNames(clip.files.map { it.name })
+        val named = Clip(clip.title, clip.address, clip.text, clip.remark, clip.files.zip(names) { file, name -> NamedFile(name, file.data) }, clip.id)
+        return work {
+            val body = named.body
+            val title = clip.title.trim().firstPoints(TITLE_LIMIT)
+            val mark = digest(title, body)
+            var id = clip.id
+            entries[id]?.let { known ->
+                if (known.collected == mark) return@work id
+                // The same name every time, because the item may come again.
+                id = name(id + mark)
+                if (id in entries) return@work id
+            }
+            create(Entry(id = id, title = title, rev = 1, created = clock(), updated = clock(),
+                         category = if (clip.address == null) "随手记" else "剪藏", source = clip.address?.let(WebAddress::host).orEmpty().take(200),
+                         summary = excerpt(body), files = named.files.map(::attached), page = clip.address?.takeIf { clip.text.isEmpty() }?.let { Entry.Page(it) },
+                         link = clip.address, collected = mark), body, named.files.map { it.data })
+            id
+        }
+    }
+
+    internal class Waiting(val id: String, val address: String)
+
+    /** The pages that are still to be read, the latest first. */
+    internal suspend fun waiting(): List<Waiting> = work {
+        entries.values.filter { !it.archived && it.page != null && it.page.reason == null }
+            .sortedWith(compareByDescending<Entry> { it.created }.thenBy { it.id }).map { Waiting(it.id, it.page!!.address) }
+    }
+
+    internal suspend fun page(id: String): Entry.Page? = work { entries[id]?.page }
+    internal suspend fun entry(id: String): Entry? = work { entries[id] }
+
+    /** Puts the text of the page where it belongs. Null when the person took that place out of the article meanwhile. */
+    internal suspend fun arrived(id: String, title: String, text: String, files: List<NamedFile> = emptyList()): Entry? = work {
+        val entry = entries[id] ?: return@work null
+        val page = entry.page ?: return@work null
+        val old = text(entry)
+        val place = old.lastIndexOf(PLACEHOLDER)
+        if (place < 0) {
+            save(entry.copy(page = null))
+            return@work null
+        }
+        // A title that the person wrote stays.
+        val isPlain = entry.title.isEmpty() || entry.title == page.address || entry.title == WebAddress.host(page.address)
+        val name = if (isPlain && SparkText.hasVisibleText(title)) title.trim().firstPoints(TITLE_LIMIT) else entry.title
+        val more = add(files, id)
+        replace(entry, name, old.replaceRange(place, place + PLACEHOLDER.length, text)) { it.copy(page = null, files = it.files + more) }
+    }
+
+    internal suspend fun missed(id: String, reason: String) = work {
+        entries[id]?.let { entry -> if (entry.page != null) save(entry.copy(page = entry.page.copy(reason = reason))) }
+        Unit
+    }
+
+    internal suspend fun tryAgain(id: String) = work {
+        entries[id]?.let { entry -> if (entry.page?.reason != null) save(entry.copy(page = entry.page.copy(reason = null))) }
+        Unit
+    }
+
+    /** Puts pictures into an article that named them on the web. Null when it was changed meanwhile. */
+    internal suspend fun illustrate(id: String, over: Int, text: String, files: List<NamedFile>): Entry? = work {
+        val entry = entries[id]?.takeIf { it.rev == over && !it.archived } ?: return@work null
+        val more = add(files, id)
+        // Neither the summary nor the date speaks of pictures.
+        replace(entry, entry.title, text) { it.copy(files = it.files + more, summary = entry.summary, updated = entry.updated) }
+    }
+
+    // Changing
+
+    suspend fun content(id: String): Content = work { named(id, present = true).let { Content(it.title, text(it), it.rev) } }
+
+    /** Refuses when the article is no longer the one that was opened. */
+    suspend fun save(id: String, base: Int, title: String, body: String): Int = work {
+        val entry = named(id, present = true)
+        val clean = title.trim().firstPoints(TITLE_LIMIT)
+        when {
+            // The same again, after the app was ended before it heard of the first time.
+            entry.title == clean && text(entry) == body -> entry.rev
+            entry.rev != base -> throw Problem(Problem.Kind.CHANGED)
+            else -> replace(entry, clean, body).rev
+        }
+    }
+
+    suspend fun setArchived(id: String, archived: Boolean) = work {
+        val entry = named(id)
+        if (entry.archived != archived) save(entry.copy(archived = archived))
+        Unit
+    }
+
+    /** What lies in the trash, the latest first. */
+    suspend fun trash(): List<Trashed> = work {
+        entries.values.filter { it.archived }.sortedByDescending { it.updated }.map { Trashed(it.id, it.title, it.rev, it.updated) }
+    }
+
+    /** Only for what already lies in the trash. False when it does not. */
+    suspend fun delete(id: String): Boolean = work {
+        val entry = entries[id] ?: return@work true
+        if (!entry.archived) return@work false
+        writing {
+            grave(id).parentFile.makeFolder()
+            grave(id).replace(entry.title.toByteArray())
+        }
+        // First out of sight in one step, because taking away many files can stop in the middle.
+        val gone = File(documents, ".new-" + UUID.randomUUID())
+        writing { Files.move(folder(id).toPath(), gone.toPath(), StandardCopyOption.ATOMIC_MOVE) }
+        gone.deleteRecursively()
+        entries.remove(id)
+        true
+    }
+
+    class Size(val count: Int, val bytes: Long)
+
+    suspend fun size(): Size = work { Size(entries.values.count { !it.archived }, documents.walkBottomUp().filter { it.isFile }.sumOf { it.length() }) }
+
+    // Answering like a service
+
+    internal class Refused(val status: Int, val reason: String) : Exception(reason)
+
+    /** Requests to [ROUTE] never leave the app. */
+    internal fun transport(states: () -> Map<String, State>) = Transport { message ->
+        // Asked on the thread of the caller, to which the reading state belongs.
+        val now = states()
+        val input = json.parseToJsonElement(message.body).jsonObject
+        withContext(context) {
+            try {
+                val active = { ensureActive() }
+                Transport.Reply(200, lock.withLock {
+                    load()
+                    answer(message.url.substringAfterLast('/'), input, now, active)
+                })
+            } catch (refused: Refused) {
+                Transport.Reply(refused.status, json.encodeToString(mapOf("error" to refused.reason)))
+            } catch (problem: Problem) {
+                throw ReadingProblem(ReadingProblem.Kind.LIBRARY, reason = problem.words)
+            }
+        }
+    }
+
+    private fun answer(operation: String, input: JsonObject, states: Map<String, State>, active: () -> Unit): String {
+        fun word(name: String) = input[name]?.jsonPrimitive?.content.orEmpty()
+        fun number(name: String) = input[name]?.jsonPrimitive?.longOrNull ?: 0
+        fun present(id: String) = entries[id]?.takeIf { !it.archived && word("kind").let { kind -> kind.isEmpty() || kind == ResourceKind.DOC.key } }
+            ?: throw Refused(404, "not_found")
+        return when (operation) {
+            "shelf" -> json.encodeToString(shelf(word("query").trim(), number("today"), word("after"), word("category"), word("source"), word("list"), states, active))
+            "shelf_facets" -> json.encodeToString(facets(states))
+            "brief" -> json.encodeToString(brief(number("today"), states))
+            "reader" -> present(word("id")).let {
+                json.encodeToString(ReaderDocument(ResourceKind.DOC, it.id, it.title, it.rev, it.updated, text(it), "", ReadingSection.BODY, 0))
+            }
+            "read" -> present(word("id")).let { entry ->
+                json.encodeToString(DocumentContent(entry.id, entry.rev, entry.archived, entry.files.map { file ->
+                    // A file that is missing is reported by its digest, not hidden.
+                    val data = try { File(File(folder(entry.id), "files"), file.digest).contents() } catch (_: IOException) { null }
+                    DocumentContent.Attachment(file.name, Base64.getEncoder().encodeToString(data ?: ByteArray(0)), file.digest)
+                }))
+            }
+            "pair_status" -> json.encodeToString(PairingStatus(MEMBER, PairingStatus.State.ALLOWED, null, Long.MAX_VALUE, "team"))
+            else -> throw Refused(404, "not_found")
+        }
+    }
+
+    // Lists
+
+    private fun row(entry: Entry, state: State?, found: String? = null) = ShelfItem(
+        ResourceKind.DOC, entry.id, entry.title, entry.rev, entry.updated, entry.category, entry.source,
+        // Seen in the list, or an empty article would only be found days later.
+        summary = found ?: entry.page?.let { page -> page.reason?.let { "没有取到正文：$it" } ?: "正文还没有取到" } ?: entry.summary,
+        read = state?.read == true, starred = state?.starred == true, later = state?.later == true, notes = state?.notes ?: 0)
+
+    private val present get() = entries.values.filter { !it.archived }.sortedWith(compareByDescending<Entry> { it.updated }.thenBy { it.id })
+
+    private fun shelf(query: String, today: Long, after: String, category: String, source: String, list: String, states: Map<String, State>, active: () -> Unit): ShelfPage {
+        var rows = present.filter { entry ->
+            val state = states[entry.id]
+            val isListed = when (list) {
+                "starred" -> state?.starred == true
+                "later" -> state?.later == true
+                "unread" -> state?.read != true
+                "notes" -> (state?.notes ?: 0) > 0
+                else -> true
+            }
+            isListed && entry.updated >= today && (category.isEmpty() || entry.category == if (category == ShelfFilter.UNCATEGORIZED) "" else category) &&
+                (source.isEmpty() || entry.source == source)
+        }
+        // "updated id" of the last row of the page before.
+        val stamp = after.substringBefore(' ', "").toLongOrNull()
+        if (stamp != null) {
+            val id = after.substringAfter(' ')
+            rows = rows.filter { it.updated < stamp || it.updated == stamp && it.id > id }
+        }
+        val words = folded(query)
+        val found = mutableListOf<ShelfItem>()
+        for (entry in rows) {
+            active()
+            val state = states[entry.id]
+            if (words.isEmpty()) found += row(entry, state) else {
+                val note = state?.words?.firstOrNull { words in folded(it) }
+                // One text that cannot be read must not hide the others.
+                val body = try { text(entry) } catch (_: Problem) { "" }
+                val inBody = words in folded(body)
+                if (note != null) found += row(entry, state, "笔记：" + around(note, query))
+                else if (inBody) found += row(entry, state, around(body, query))
+                else if (words in folded(entry.title)) found += row(entry, state)
+            }
+            // One more than a page tells whether there is another one.
+            if (found.size > PAGE) break
+        }
+        val last = found.getOrNull(PAGE - 1)
+        return ShelfPage(found.take(PAGE), if (found.size > PAGE) "${last!!.updated} ${last.id}" else null)
+    }
+
+    private fun facets(states: Map<String, State>): ShelfFacets {
+        val all = present
+        val categories = all.groupingBy { it.category }.eachCount()
+        val sources = all.filter { it.source.isNotEmpty() }.groupingBy { it.source }.eachCount()
+        fun count(matches: (State?) -> Boolean) = all.count { matches(states[it.id]) }
+        return ShelfFacets(
+            all.size, all.size,
+            (CATEGORIES + "").mapNotNull { name -> categories[name]?.let { ShelfFacets.Count(name, it) } },
+            sources.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).take(200).map { ShelfFacets.Count(it.key, it.value) },
+            ShelfFacets.Lists(count { it?.starred == true }, count { it?.later == true }, count { it?.read != true }, count { (it?.notes ?: 0) > 0 }))
+    }
+
+    /** Three that were not read yet. The sources take turns, as on the service. */
+    private fun brief(today: Long, states: Map<String, State>): DailyBrief {
+        val new = present.filter { it.updated >= today }
+        val rest = new.filter { it.category !in listOf("简报", "报告") }
+        val unread = rest.filter { states[it.id]?.read != true }
+        val groups = unread.groupBy { it.category to it.source }.values
+        val chosen = (0 until 3).flatMap { turn -> groups.mapNotNull { it.getOrNull(turn) } }.take(3)
+        return DailyBrief(today, rest.size, unread.size, chosen.map { row(it, states[it.id]) },
+                          new.firstOrNull { it.category == "简报" }?.let { row(it, states[it.id]) })
+    }
+
+    companion object {
+        const val MEMBER = "me"
+        /** Stands where the text of a page belongs until it has been read. */
+        const val PLACEHOLDER = "这里只存了链接，没有抓取正文。"
+        /** The limits of the service for one document. */
+        const val MOST_BYTES = 10 * 1024 * 1024
+        const val MOST_FILES = 32
+        internal const val TITLE_LIMIT = 300
+        private const val PAGE = 100
+        private val CATEGORIES = listOf("播客", "会议", "信息", "论文", "剪藏", "简报", "随手记", "报告")
+        private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+        internal val ROUTE = ServiceRoute(listOf("https://library.invalid"))
+        internal val INFO = Capabilities(1, "local", "team", MEMBER, "owner", true, Capabilities.Lists(1, labels = true, filters = true, lists = true, brief = true))
+
+        /** The same name for the same text, also usable as the name of a folder. */
+        private fun name(text: String): String {
+            val mark = fingerprint(text.toByteArray())
+            return listOf(0..7, 8..11, 12..15, 16..19, 20..31).joinToString("-") { mark.substring(it) }
+        }
+
+        internal fun digest(title: String, body: String) = fingerprint((title + "\n" + body).toByteArray())
+
+        /** Letters of any width and case count as the same. */
+        private fun folded(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFKC).lowercase()
+
+        /** The words around the place that was found, as the screen shows them. */
+        private fun around(text: String, query: String): String {
+            val line = text.lineSequence().firstOrNull { folded(query) in folded(it) } ?: return excerpt(text)
+            // A line without an end would take long to read.
+            val at = maxOf(0, line.indexOf(query, ignoreCase = true))
+            val part = line.substring(maxOf(0, at - 1000), minOf(line.length, at + 1000))
+            val plain = ArticleText.plain(part).trim { it in ">-*|# " }.replace('\n', ' ')
+            val place = plain.indexOf(query, ignoreCase = true).coerceAtLeast(0)
+            val start = if (place > 30) place - 20 else 0
+            val end = minOf(plain.length, start + 120)
+            return (if (start > 0) "…" else "") + plain.substring(start, end) + if (end < plain.length) "…" else ""
+        }
+
+        private val SKIPPED = listOf("#", "![", "原网页：", "作者：", "发表于：", "时长：", "```")
+
+        /** The beginning of the text without headings, pictures and addresses. */
+        internal fun excerpt(body: String): String {
+            var lines = body.lineSequence().filter { it.isNotEmpty() }.take(200).toList()
+            if (lines.firstOrNull() == "---") {
+                val end = lines.drop(1).indexOf("---")
+                if (end >= 0) lines = lines.drop(end + 2)
+            }
+            val words = StringBuilder()
+            for (line in lines) {
+                if (words.length >= 160) break
+                if (line == PLACEHOLDER || SKIPPED.any(line::startsWith)) continue
+                val plain = ArticleText.plain(line.take(600)).trim { it in ">-*| \t" }.trim()
+                if (plain.isNotEmpty()) words.append(if (words.isEmpty()) "" else " ").append(plain)
+            }
+            return words.toString().firstPoints(160)
+        }
+
+        /** Names that differ and hold no path, because the service refuses paths and repeated names. */
+        internal fun safeNames(wanted: List<String>): List<String> {
+            val used = mutableSetOf<String>()
+            return wanted.map { name ->
+                val clean = Normalizer.normalize(name, Normalizer.Form.NFC)
+                    .filter { it !in "/\\:[]|%" && Character.getType(it).toByte() !in listOf(Character.CONTROL, Character.FORMAT) }.trimStart('.', ' ')
+                val dot = clean.lastIndexOf('.').let { if (it < 0) clean.length else it }
+                val stem = clean.substring(0, dot).firstPoints(120).ifEmpty { "文件" }
+                val end = clean.substring(dot).firstPoints(20)
+                var result = stem + end
+                var number = 2
+                while (!used.add(result.lowercase())) {
+                    result = "$stem $number$end"
+                    number += 1
+                }
+                result
+            }
+        }
+    }
+}

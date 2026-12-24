@@ -9,7 +9,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /** A list the service sends page by page, newest first. */
-class ShelfList internal constructor(val onlyToday: Boolean, private val connection: Connection) {
+class ShelfList internal constructor(
+    val onlyToday: Boolean, private val connection: Connection,
+    /** What this list always keeps to, such as one category. */
+    val base: ShelfFilter = ShelfFilter(),
+) {
     data class State(
         val items: List<ShelfItem> = emptyList(),
         val loading: Boolean = false,
@@ -18,12 +22,13 @@ class ShelfList internal constructor(val onlyToday: Boolean, private val connect
         val problem: String? = null,
         /** The words of the list on screen, which may lag behind the search field. */
         val query: String = "",
+        val filter: ShelfFilter = ShelfFilter(),
         internal val next: String? = null,
     ) {
         val hasMore get() = next != null
     }
 
-    private val _state = MutableStateFlow(State())
+    private val _state = MutableStateFlow(State(filter = base))
     val state: StateFlow<State> = _state.asStateFlow()
     private val cursors = mutableSetOf<String>()
     private var round = 0
@@ -33,6 +38,13 @@ class ShelfList internal constructor(val onlyToday: Boolean, private val connect
     suspend fun reload(query: String = state.value.query, now: Instant = Instant.now()) {
         round += 1
         load(query, "", if (onlyToday) midnight(now) else 0, round)
+    }
+
+    /** Rows of the earlier choice leave at once, so they never stand under the new one. */
+    suspend fun choose(filter: ShelfFilter) {
+        if (filter == state.value.filter) return
+        _state.update { State(query = it.query, filter = filter) }
+        reload()
     }
 
     suspend fun loadMore() {
@@ -51,17 +63,27 @@ class ShelfList internal constructor(val onlyToday: Boolean, private val connect
     private suspend fun load(query: String, after: String, start: Long, round: Int) {
         if (connection.ended) return
         _state.update { it.copy(loading = true, problem = null) }
+        val before = state.value
         try {
-            val page = connection.client.shelf(query, start, after)
+            val page = connection.client.shelf(query, start, after, before.filter)
+            var rows = page.items
+            var next = page.next
+            // Something arrived in the library of this phone while the person was further down. The place must not be lost.
+            val shown = if (after.isEmpty() && connection.isLocal && before.loaded && query == before.query && start == this.start) before.items.size else 0
+            while (rows.size < shown && next != null && round == this.round) {
+                val more = connection.client.shelf(query, start, next, before.filter)
+                rows = rows + more.items
+                next = more.next?.takeIf { it != next }
+            }
             if (round != this.round || connection.ended) return
             if (after.isEmpty()) {
                 cursors.clear()
                 this.start = start
             }
             _state.update { old ->
-                val items = (if (after.isEmpty()) emptyList() else old.items) + page.items
+                val items = (if (after.isEmpty()) emptyList() else old.items) + rows
                 // A repeated cursor would go round for ever.
-                State(items.distinctBy { it.key }, loaded = true, query = query, next = page.next?.takeIf(cursors::add))
+                State(items.distinctBy { it.key }, loaded = true, query = query, filter = old.filter, next = next?.takeIf(cursors::add))
             }
         } catch (stopped: CancellationException) {
             if (round == this.round) _state.update { it.copy(loading = false) }
@@ -69,7 +91,7 @@ class ShelfList internal constructor(val onlyToday: Boolean, private val connect
         } catch (problem: ReadingProblem) {
             if (round != this.round) return
             val words = MobileSession.message(problem)
-            _state.update { if (problem.hidesContent) State(problem = words, query = it.query) else it.copy(loading = false, problem = words) }
+            _state.update { if (problem.hidesContent) State(problem = words, query = it.query, filter = it.filter) else it.copy(loading = false, problem = words) }
             connection.session.check(problem, connection)
         }
     }

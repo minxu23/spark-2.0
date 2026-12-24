@@ -1,6 +1,7 @@
 package dev.sparkcloud.spark2.core
 
 import dev.sparkcloud.spark2.core.ReadingProblem.Kind
+import java.io.File
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,7 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-/** One authorized service. Everything read through it lives here and disappears with it. */
+/** One authorized service, or the library of this phone. Everything read through it lives here and disappears with it. */
 class Connection internal constructor(
     internal val client: ReadingClient,
     internal val token: String,
@@ -20,37 +21,138 @@ class Connection internal constructor(
     /** Unix seconds. */
     val expires: Long,
     internal val session: MobileSession,
+    val store: ReadingStore,
+    /** The library itself, when this is not a service. */
+    internal val library: LocalLibrary? = null,
 ) {
     val route get() = client.route
+    val isLocal get() = library != null
+    val title get() = if (isLocal) "本机资料库" else service.title
     val today = ShelfList(onlyToday = true, this)
-    val shelf = ShelfList(onlyToday = false, this)
+    val shelf get() = list(ShelfFilter())
+    private val lists = mutableMapOf<ShelfFilter, ShelfList>()
+    val facets = Remote(this) { it.facets() }
+    val brief = Remote(this) { it.brief(ShelfList.midnight(java.time.Instant.now())) }
     internal val pages = mutableMapOf<ShelfItem.Key, ReaderPage>()
     internal var ended = false
+    var clipper: Clipper? = null
+        internal set
+
+    /** Whether the service knows the parts of the shelf. */
+    val hasFacets get() = info.library?.filters == true
+    val hasLists get() = info.library?.lists == true
+    val hasBrief get() = info.library?.brief == true
+
+    fun list(filter: ShelfFilter): ShelfList = lists.getOrPut(filter) { ShelfList(onlyToday = false, this, filter) }
 
     /** The reading page of one item, with the place kept while this connection lasts. */
     fun page(item: ShelfItem): ReaderPage = pages.getOrPut(item.key) { ReaderPage(item, this) }
 
     /** The page of an item that a list showed or that is already open. */
     fun page(key: ShelfItem.Key): ReaderPage? =
-        pages[key] ?: (today.state.value.items + shelf.state.value.items).firstOrNull { it.key == key }?.let(::page)
+        pages[key] ?: (known(key) ?: if (isLocal) ShelfItem(key.kind, key.id, "", 0, 0) else null)?.let(::page)
+
+    private fun known(key: ShelfItem.Key): ShelfItem? = (lists.values.map { it.state.value.items } + listOf(today.state.value.items, brief.state.value.value?.let { it.items + listOfNotNull(it.edition) }.orEmpty()))
+        .firstNotNullOfOrNull { rows -> rows.firstOrNull { it.key == key } }
 
     /** An item that was removed or is no longer shared leaves the lists too. */
     internal fun forget(key: ShelfItem.Key) {
         today.remove(key)
-        shelf.remove(key)
+        lists.values.forEach { it.remove(key) }
     }
 
-    fun expiresSoon(now: Long = System.currentTimeMillis() / 1000) = expires - now < 7 * 86_400
+    /** What was read before, read again after an article came or went. */
+    suspend fun refreshLists() {
+        for (list in listOf(today) + lists.values) if (list.state.value.loaded) list.reload()
+        if (facets.state.value.value != null) facets.load()
+        if (brief.state.value.value != null) brief.load()
+    }
+
+    /** The article that this phone read last and did not finish. */
+    suspend fun resumed(): ShelfItem? {
+        val latest = store.all.entries.filter { it.value.moved != null && it.value.read != true }.sortedByDescending { it.value.moved }.map { it.key }
+        // Some of them may lie in the trash.
+        for (key in latest.take(20)) (try { if (library == null) known(key) else library.item(key.id) } catch (_: LocalLibrary.Problem) { null })?.let { return it }
+        return null
+    }
+
+    // Changing the library of this phone
+
+    /** An item with the choices made on this phone since the list was read. */
+    fun merged(item: ShelfItem): ShelfItem {
+        if (!isLocal) return item
+        val record = store.record(item.key)
+        return item.copy(read = record.read == true, starred = record.starred == true, later = record.later == true)
+    }
+
+    fun set(flag: ReadingFlag, on: Boolean, key: ShelfItem.Key) {
+        if (!isLocal || ended) return
+        store.change(key) { it.with(flag, on) }
+        pages[key]?.refresh()
+    }
+
+    /** Stores something and starts to read its page. Returns the new article. */
+    suspend fun collect(clip: Clip, later: Boolean = false): String {
+        val library = library ?: throw LocalLibrary.Problem(LocalLibrary.Problem.Kind.CLOSED)
+        val id = library.collect(clip)
+        if (later) set(ReadingFlag.LATER, true, ShelfItem.Key(ResourceKind.DOC, id))
+        refreshLists()
+        clipper?.run()
+        return id
+    }
+
+    suspend fun known(address: String): ShelfItem? = try { library?.known(address) } catch (_: LocalLibrary.Problem) { null }
+
+    fun editor(id: String): DocumentEditor? = library?.let { DocumentEditor(id, this, it) }
+
+    /** Returns what went wrong. */
+    suspend fun setArchived(id: String, archived: Boolean): String? {
+        try { library?.setArchived(id, archived) } catch (problem: LocalLibrary.Problem) { return problem.words }
+        val key = ShelfItem.Key(ResourceKind.DOC, id)
+        if (archived) {
+            forget(key)
+            pages.remove(key)
+        }
+        refreshLists()
+        return null
+    }
+
+    suspend fun trash(): List<LocalLibrary.Trashed> = library?.trash().orEmpty()
+
+    /** Takes an article out of the trash for good, with its notes. */
+    suspend fun deleteForever(id: String): String? {
+        val library = library ?: return "这里不能彻底删除。"
+        try { if (!library.delete(id)) return "这篇已经不在废纸篓里，没有删除。" } catch (problem: LocalLibrary.Problem) { return problem.words }
+        store.change(ShelfItem.Key(ResourceKind.DOC, id)) { ReadingRecord() }
+        store.flush()
+        return null
+    }
+
+    suspend fun size(): LocalLibrary.Size? = try { library?.size() } catch (_: LocalLibrary.Problem) { null }
+
+    /** An article got new words here. */
+    internal suspend fun changed(id: String) {
+        pages[ShelfItem.Key(ResourceKind.DOC, id)]?.open()
+        refreshLists()
+    }
+
+    fun expiresSoon(now: Long = System.currentTimeMillis() / 1000) = !isLocal && expires - now < 7 * 86_400
 }
+
+/** What the phone needs to be useful without any service. */
+class Standalone(val library: LocalLibrary, val reader: PageReader, val loader: WebLoader = WebLoader.network, val fitter: PictureFitter)
 
 /** Pairing and the connection that comes out of it. Use it from the main thread only; [scope] has to run there. */
 class MobileSession(
     private val store: DeviceStore,
     private val transport: Transport,
     /** Lives as long as the app, so that a withdrawal still reaches the service after its page has closed. */
-    private val scope: CoroutineScope,
+    internal val scope: CoroutineScope,
     internal val background: CoroutineContext = Dispatchers.Default,
-    private val now: () -> Long = { System.currentTimeMillis() / 1000 },
+    /** Where the reading state of paired services lies. */
+    private val notes: File? = null,
+    private val standalone: Standalone? = null,
+    internal val now: () -> Long = { System.currentTimeMillis() / 1000 },
 ) {
     sealed interface Pairing {
         /** The person still has to agree. Nothing was sent. */
@@ -66,12 +168,15 @@ class MobileSession(
 
     private val _connection = MutableStateFlow<Connection?>(null)
     private val _pairing = MutableStateFlow<Pairing?>(null)
+    private val _current = MutableStateFlow<Connection?>(null)
     private val _restoring = MutableStateFlow(false)
     private val _restoreProblem = MutableStateFlow<String?>(null)
     private val _notice = MutableStateFlow<String?>(null)
     private val _remembers = MutableStateFlow(false)
 
     val connection: StateFlow<Connection?> = _connection.asStateFlow()
+    /** What the screens show: the library of this phone, the connected service, or neither. */
+    val current: StateFlow<Connection?> = _current.asStateFlow()
     val pairing: StateFlow<Pairing?> = _pairing.asStateFlow()
     /** True until a saved credential has been checked. */
     val restoring: StateFlow<Boolean> = _restoring.asStateFlow()
@@ -89,6 +194,54 @@ class MobileSession(
     private var replaced: SavedDevice? = null
 
     private val busy get() = _pairing.value?.isBusy == true
+
+    // The library of this phone
+
+    val library: LocalLibrary? get() = standalone?.library
+    private var local: Connection? = null
+    private var showsLocal = false
+
+    private fun choose() { _current.value = if (showsLocal) local else _connection.value }
+
+    /** The library of this phone, also while a service is on the screen. */
+    fun openLibrary(): Connection? {
+        val parts = standalone ?: return null
+        local?.let { return it }
+        val info = LocalLibrary.INFO
+        val store = ReadingStore(parts.library.notes, ReadingStore.Identity("local", info.workspace, info.member), scope)
+        val new = Connection(ReadingClient(LocalLibrary.ROUTE, "local", parts.library.transport(store::states)), "local", info, ServiceMode.TEAM, Long.MAX_VALUE,
+                             this, store, parts.library)
+        new.clipper = Clipper(parts.library, parts.reader, parts.loader, parts.fitter, scope) { new.changed(it.id) }
+        local = new
+        return new
+    }
+
+    fun showLibrary() {
+        val local = openLibrary() ?: return
+        showsLocal = true
+        library?.wasOpen = true
+        choose()
+        local.clipper?.run()
+    }
+
+    /** Or the welcome page, where a service can be connected. */
+    fun showService() {
+        local?.store?.flush()
+        showsLocal = false
+        library?.wasOpen = false
+        choose()
+    }
+
+    /** The app comes to the front again. */
+    fun resume() {
+        if (local == null && library?.wasOpen == true) showLibrary() else if (showsLocal) local?.clipper?.run()
+    }
+
+    /** The app is put away, and may be ended without another word. */
+    fun flush() {
+        local?.store?.flush()
+        _connection.value?.store?.flush()
+    }
 
     // Opening a link
 
@@ -127,6 +280,8 @@ class MobileSession(
             try {
                 val paired = ReadingClient.pair(link, name.ifEmpty { "手机" }, chosen, transport)
                 wait(paired.client, paired.token, link.service, paired.status, remember)
+                // The person has just asked for this service.
+                if (_connection.value?.token == paired.token) showService()
             } catch (problem: ReadingProblem) {
                 if (problem.kind == Kind.LOST) _pairing.value = Pairing.Uncertain(link) else endPairing(pairingMessage(problem, link))
             }
@@ -181,7 +336,9 @@ class MobileSession(
         // This phone reads one space at a time, so it gives the earlier one back.
         withdraw(old?.client ?: replaced?.let { ReadingClient(it.route, it.token, transport) })
         old?.end()
-        _connection.value = Connection(client, token, info, service, status.expires, this)
+        _connection.value = Connection(client, token, info, service, status.expires, this,
+                                       ReadingStore(notes, ReadingStore.Identity(service.key, info.workspace, info.member), scope))
+        choose()
         waiting = null
         replaced = null
         // A link opened while a saved connection was being checked still waits for its answer.
@@ -193,6 +350,7 @@ class MobileSession(
     }
 
     private fun Connection.end() {
+        store.flush()
         ended = true
         pages.clear()
     }
@@ -320,6 +478,7 @@ class MobileSession(
         }
         _connection.value?.end()
         _connection.value = null
+        choose()
         _restoring.value = false
         _restoreProblem.value = null
         if (replaced?.token == token) replaced = null
@@ -369,6 +528,7 @@ class MobileSession(
         }
 
         fun message(problem: ReadingProblem): String = when (problem.kind) {
+            Kind.LIBRARY -> problem.reason.orEmpty()
             Kind.UNREACHABLE -> "连不上服务，请检查网络后重试。"
             Kind.LOST -> "没有收到完整答复，请重试。"
             Kind.CERTIFICATE -> "服务的证书与配对时不一致，已停止连接。如果电脑更换过证书，请重新配对。"

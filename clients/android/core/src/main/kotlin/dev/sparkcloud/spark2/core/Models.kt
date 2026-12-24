@@ -29,7 +29,12 @@ data class PairingStatus(val id: String, val state: State, val digits: String? =
 }
 
 @Serializable
-data class Capabilities(val version: Int, val workspace: String, val service: String, val member: String, val role: String, val paired: Boolean) {
+data class Capabilities(val version: Int, val workspace: String, val service: String, val member: String, val role: String, val paired: Boolean,
+                        val library: Lists? = null) {
+    /** What the lists of this service can do beyond showing everything. */
+    @Serializable
+    data class Lists(val version: Int = 1, val labels: Boolean = false, val filters: Boolean = false, val lists: Boolean = false, val brief: Boolean = false)
+
     val roleTitle
         get() = when (role) {
             "owner" -> "所有者"
@@ -40,9 +45,25 @@ data class Capabilities(val version: Int, val workspace: String, val service: St
 }
 
 @Serializable
-data class ShelfItem(val kind: ResourceKind, val id: String, val title: String, val rev: Int, val updated: Long) {
+data class ShelfItem(
+    val kind: ResourceKind, val id: String, val title: String, val rev: Int, val updated: Long,
+    // An older service sends none of these.
+    val category: String? = null, val source: String? = null, val summary: String? = null,
+    val read: Boolean? = null, val starred: Boolean? = null, val later: Boolean? = null, val notes: Int? = null,
+) {
     /** An article and an episode may carry the same id. */
-    data class Key(val kind: ResourceKind, val id: String)
+    data class Key(val kind: ResourceKind, val id: String) {
+        internal val name get() = kind.key + "/" + id
+
+        internal companion object {
+            fun of(name: String): Key? {
+                val kind = ResourceKind.entries.firstOrNull { it.key == name.substringBefore('/', "") } ?: return null
+                return Key(kind, name.substringAfter('/'))
+            }
+        }
+    }
+
+    val categoryTitle get() = category.orEmpty().ifEmpty { "未分类" }
 
     val key get() = Key(kind, id)
 }
