@@ -258,6 +258,7 @@ struct ReaderView: View {
     private final class Position {
         /// The last place the page went to. What is seen before it goes to the next one says nothing.
         var landing: Landing?
+        /// Only set while the page goes somewhere.
         var top: Int?
         /// The block the page last rested on. A new width moves the text before anyone hears of it, and the page with it.
         var rest: Int?
@@ -267,7 +268,9 @@ struct ReaderView: View {
     private var followed: Binding<Int?> {
         _ = moves
         let section = page.section
-        return Binding { position.landing?.section == section ? position.top : nil } set: { if position.landing?.section == section { position.top = $0 } }
+        // What the system writes here is not kept. It names the next block while the end of this one is still in view,
+        // and the next update of the page would move the text there.
+        return Binding { position.landing?.section == section ? position.top : nil } set: { _ in }
     }
 
     private func reports(_ block: Int) -> FirstVisible {
@@ -308,6 +311,8 @@ struct ReaderView: View {
             if let offset, let last, abs(offset - last) < 1 { break }
             last = offset
         }
+        // The text is there. Nothing holds it from now on.
+        move(to: nil)
         placed = true
     }
 

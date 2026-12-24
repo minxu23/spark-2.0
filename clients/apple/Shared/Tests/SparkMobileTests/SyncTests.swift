@@ -316,10 +316,10 @@ private actor PersonalService {
         await service.set { $0.losing = ["reading_save"] }
         #expect(await page.putBack(note, at: 1, in: .body))
         #expect(page.document?.marks.map(\.note) == ["网页批注\n\n旧批注"] && page.earlier?.items.map(\.id) == ["two"])
-        #expect(await service.notes.count == 1)
+        #expect(await service.get { $0.notes.count } == 1)
         #expect(await page.discard(try #require(page.earlier?.items.first)))
         #expect(page.earlier?.items.isEmpty == true)
-        #expect(await service.earlier.isEmpty)
+        #expect(await service.get { $0.earlier.isEmpty })
     }
 
     @Test func aParagraphNoteChangesOnlyAsItWasSeen() async throws {
@@ -329,7 +329,7 @@ private actor PersonalService {
         await page.open()
         let mark = try #require(page.document?.marks.first)
         #expect(await page.change(mark, to: "手机改过"))
-        #expect(await service.notes.compactMap { $0["note"] as? String } == ["手机改过", "另一条"])
+        #expect(await service.get { $0.notes.compactMap { $0["note"] as? String } } == ["手机改过", "另一条"])
         // The web changed it since, so these words must not replace that.
         await service.set {
             $0.notes[0]["note"] = "网页又改了"
@@ -338,9 +338,9 @@ private actor PersonalService {
         let seen = try #require(page.document?.marks.first)
         #expect(await !page.change(seen, to: "覆盖"))
         #expect(page.markProblem != nil)
-        #expect(await service.notes[0]["note"] as? String == "网页又改了")
+        #expect(await service.get { $0.notes[0]["note"] as? String } == "网页又改了")
         #expect(await page.change(try #require(page.document?.marks.last), to: ""))
-        #expect(await service.notes.count == 1)
+        #expect(await service.get { $0.notes.count } == 1)
     }
 
     @Test func aReportNamesItsSources() async throws {

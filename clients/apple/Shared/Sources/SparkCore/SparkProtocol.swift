@@ -305,6 +305,10 @@ public struct EarlierNotes: Codable, Sendable, Equatable {
     public let rev, version: Int
     public let more: Bool
     public let items: [Item]
+
+    public init(rev: Int, version: Int, more: Bool, items: [Item]) {
+        (self.rev, self.version, self.more, self.items) = (rev, version, more, items)
+    }
 }
 
 public struct ReportCapabilities: Codable, Sendable, Equatable {
