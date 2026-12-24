@@ -155,7 +155,7 @@ struct InvestmentSubjects: View {
                 Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 12) {
                     GridRow {
                         Text("对比项").foregroundStyle(Theme.muted)
-                        ForEach(people) { Text($0.name).fontWeight(.semibold).frame(width: Self.width, alignment: .leading) }
+                        ForEach(people) { Text($0.name).fontWeight(.semibold).fixedSize(horizontal: false, vertical: true).frame(width: Self.width, alignment: .leading) }
                     }
                     if people.contains(where: { $0.data["standing"] != nil }) {
                         GridRow {
@@ -180,8 +180,8 @@ struct InvestmentSubjects: View {
                     ForEach(rows) { row in
                         GridRow {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(row.name)
-                                if !row.warning.isEmpty { Text(row.warning).font(.caption).foregroundStyle(Theme.gold) }
+                                Text(row.name).fixedSize(horizontal: false, vertical: true)
+                                if !row.warning.isEmpty { Text(row.warning).font(.caption).foregroundStyle(Theme.gold).fixedSize(horizontal: false, vertical: true) }
                             }.frame(width: 150, alignment: .leading)
                             ForEach(people) { subject in
                                 let own = row.cells.filter { $0.metric.text("subject") == subject.id }
@@ -216,7 +216,7 @@ struct InvestmentSubjects: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(locked ? project.withheld(item) : InvestmentLabel.figure(item, metric: cell.metric)).monospacedDigit()
                     .foregroundStyle(locked ? Theme.muted : Theme.ink).textSelection(.enabled)
-                Text(notes.joined(separator: " · ")).font(.caption).foregroundStyle(Theme.muted)
+                Text(notes.joined(separator: " · ")).font(.caption).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             }
         } else { Text("没有已确认的数值").foregroundStyle(Theme.muted) }
     }

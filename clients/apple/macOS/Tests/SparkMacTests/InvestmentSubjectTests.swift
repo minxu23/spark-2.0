@@ -193,6 +193,11 @@ struct InvestmentSubjectTests {
         #expect(try f.project.outlookLines(item).prefix(1) == ["独立发展（已移除的对象）"] && f.project.outlookLines(item).contains("要同时成立：已删除的记录"))
     }
 
+    @Test func anOlderServiceDoesNotSayItKnowsOutlooks() throws {
+        let old = #"{"version":1,"projects":true,"participants":true,"tracking":true,"analysis":true}"#
+        #expect(try JSONDecoder().decode(InvestmentCapability.self, from: Data(old.utf8)).outlook == nil)
+    }
+
     // MARK: Pictures
 
     @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["SPARK_SUBJECT_SNAPSHOT"] != nil)) func capturesTheBatch() async throws {
