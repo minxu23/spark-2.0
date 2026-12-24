@@ -67,7 +67,7 @@ struct MeetingCollectionTests {
         let location = try LibraryLocation(WorkflowTests().root())
         let library = try await LocalLibrary.load(LocalLibrary.scan(location))
         let defaults = try #require(UserDefaults(suiteName: testSuite("Meeting-\(UUID())")))
-        let workspace = Workspace(quietDay: false, defaults: defaults, local: library)
+        let workspace = Workspace(quietDay: false, local: library, defaults: defaults)
         return (workspace, try #require(workspace.jobs), location)
     }
 

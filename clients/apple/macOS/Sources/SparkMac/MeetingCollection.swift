@@ -1,4 +1,5 @@
 import Foundation
+import SparkIngestion
 
 extension Subscription {
     /// Not a subscription a person has. It only says where the sessions of a meeting belong.
@@ -284,17 +285,17 @@ extension LibraryJobs {
             }
             do {
                 let material = summary.material(room.text)
-                func answers(_ ask: (String, String) async throws -> String) async throws -> (MeetingSummary.Overview, MeetingSummary.Views) {
-                    importProgress = "正在写大会概览与趋势"
+                @Sendable func answers(_ ask: (String, String) async throws -> String) async throws -> (MeetingSummary.Overview, MeetingSummary.Views) {
+                    await MainActor.run { importProgress = "正在写大会概览与趋势" }
                     let overview = try MeetingSummary.decode(MeetingSummary.Overview.self, await ask(MeetingSummary.first, material))
                     try Task.checkCancellation()
-                    importProgress = "正在挑选演讲并分主题"
+                    await MainActor.run { importProgress = "正在挑选演讲并分主题" }
                     return (overview, try MeetingSummary.decode(MeetingSummary.Views.self, await ask(MeetingSummary.second, material)))
                 }
                 let result: (MeetingSummary.Overview, MeetingSummary.Views)
                 if let ask { result = try await answers(ask) }
                 else if target.provider == .local {
-                    result = try await EpisodeNotes(material).processLocal(model: target.model, limit: 3000, json: true) { try await answers($0) }
+                    result = try await EpisodeNotes(material).processLocal(model: target.model, limit: 3000, json: true, operation: answers)
                 } else { result = try await answers(target.generateJSON) }
                 try Task.checkCancellation()
                 guard workspace.jobs === self, service.permits(library.location), meetingTarget == target else { throw LibraryIssue.changed }

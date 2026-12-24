@@ -154,7 +154,7 @@ struct MeetingSheet: View {
         reading = Task {
             defer { reading = nil; progress = "" }
             do {
-                var found = try await MeetingSource.read(links) { progress = $0 }
+                var found = try await MeetingSource.read(links, progress: { progress = $0 })
                 if let page {
                     progress = "正在读取议程"
                     do { try await found.arrange(page) } catch {
@@ -244,7 +244,7 @@ struct MeetingSummarySheet: View {
                 else {
                     Button(target.provider == .local ? "生成" : "发送并生成") {
                         jobs.summarizeMeeting(.init(name: name, topics: topics.filter { chosen.contains($0.id) }), workspace: workspace,
-                                              approval: target.provider == .local ? nil : target) { saved in if saved { dismiss() } }
+                                              approval: target.provider == .local ? nil : target, done: { saved in if saved { dismiss() } })
                     }
                     .buttonStyle(.borderedProminent).disabled(chosen.count < 2 || chosen.count > room.topics)
                     .accessibilityIdentifier("meeting.summary.start")

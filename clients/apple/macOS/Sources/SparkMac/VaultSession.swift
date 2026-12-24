@@ -17,7 +17,8 @@ struct VaultThrottle {
 
     func wait(at now: ContinuousClock.Instant) -> Int {
         guard let until, until > now else { return 0 }
-        return Int((until - now).components.seconds) + 1
+        let left = (until - now).components
+        return Int(left.seconds) + (left.attoseconds > 0 ? 1 : 0)
     }
 }
 

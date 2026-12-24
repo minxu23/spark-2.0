@@ -299,7 +299,7 @@ struct MeetingSource: Sendable {
     /// Playlists and videos in the order of the text.
     static func links(_ text: String) -> [URL] {
         var seen = Set<String>()
-        return text.matches(of: /https:\/\/[^\s<>"'）)】」]+/).compactMap { match in
+        return text.matches(of: /https:\/\/[^\s<>"'（）)【】「」，。、；]+/).compactMap { match in
             guard let url = URL(string: String(match.0)), LocalTasks.valid(url), YouTubeGate.handles(url),
                   let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
             // A video opened from a playlist means the video.
@@ -332,7 +332,7 @@ struct MeetingSource: Sendable {
             try Task.checkCancellation()
             await progress("正在读取链接 \(index + 1) / \(links.count)")
             do {
-                try result.add(list(url), from: url)
+                try result.add(await list(url), from: url)
             } catch {
                 try Task.checkCancellation()
                 if (error as? LibraryWriter.Failure)?.pauseYouTube == true || links.count == 1 { throw error }
