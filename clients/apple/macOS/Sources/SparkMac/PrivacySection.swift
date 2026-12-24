@@ -88,7 +88,10 @@ struct PrivacySection: View {
         .background(Theme.paper)
         .foregroundStyle(Theme.ink).tint(prefs.control)
         .sheet(isPresented: $services) { ServicePanel(workspace: workspace) }
-        .sheet(isPresented: $vault) { VaultPanel(library: currentLibrary.location.folder) }
+        .sheet(isPresented: $vault) {
+            VaultPanel(library: currentLibrary.location.folder,
+                       session: workspace.local?.location == currentLibrary.location ? workspace.vault : nil)
+        }
         .sheet(isPresented: $models) {
             if let jobs = workspace.jobs { PrivacyModelSettings(jobs: jobs) }
         }

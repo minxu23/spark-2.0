@@ -134,6 +134,23 @@ struct VaultTests {
         again.lock()
     }
 
+    @Test func theWindowSharesOneVaultOfItsLibrary() async throws {
+        let root = try WorkflowTests().root()
+        let without = Workspace(local: try await LocalLibrary.load(LocalLibrary.scan(LibraryLocation(root))), defaults: UserDefaults(suiteName: testSuite("vault-none")))
+        #expect(without.vault != nil && without.vault?.box == nil)
+        _ = try VaultFixture.make(root)
+        without.reload(try await LocalLibrary.load(LocalLibrary.scan(LibraryLocation(root))))
+        #expect(without.vault?.box != nil)
+        let workspace = Workspace(local: try await LocalLibrary.load(LocalLibrary.scan(LibraryLocation(root))), defaults: UserDefaults(suiteName: testSuite("vault-page")))
+        #expect(workspace.vault?.box != nil && workspace.vault?.unlocked == false)
+        // Nothing of the vault may reach the shelf.
+        #expect(workspace.local?.articles.isEmpty == true)
+        #expect(workspace.showsEmptyLibrary)
+        workspace.open(project: VaultPanel.route, fresh: true)
+        #expect(!workspace.showsEmptyLibrary)
+        #expect(workspace.route.space == .library && workspace.route.project == VaultPanel.route)
+    }
+
     @Test func aHiddenPasswordIsDescribedWithoutShowingIt() {
         #expect(VaultSession.describe("sample-Pass 1") == "已输入 13 个字符")
         #expect(VaultSession.describe("pass ").hasSuffix("开头或结尾有空格"))

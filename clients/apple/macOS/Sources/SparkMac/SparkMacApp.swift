@@ -172,6 +172,7 @@ struct MacLibraryWindow: View {
         paused = location
         reconnectingOriginal = false
         session.workspace.jobs?.stopService()
+        session.workspace.vault?.lock()
         recoveryMessage = message
     }
 

@@ -8,14 +8,14 @@ const { parseHTML } = require("linkedom");
 
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 const code = fs.readFileSync(path.join(__dirname, "subscription.js"), "utf8");
-const research = ["markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
+const research = ["markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "shelf.js", "investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
 
 const execution = actions => ({ location: "team", waitReason: "", actions: ["status", ...actions] });
 const freeTerms = { result: "private", paidModel: false, modelCost: 0, audioUploadBytes: 0 };
 
 const ANY_CREDENTIAL = Symbol("any credential");
 
-function page(snapshot, respond, narrow = false, credential = () => "fixture-only", clock = Date, address = "http://127.0.0.1:18761") {
+function page(snapshot, respond, narrow = false, credential = () => "fixture-only", clock = Date, address = "http://127.0.0.1:18761", kept = undefined) {
   const intervals = [];
   const { window, document } = parseHTML(html);
   const $ = id => document.getElementById(id);
@@ -31,7 +31,7 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
   });
   const dialog = $("dialog");
   Object.defineProperty(dialog, "open", { get: () => dialog.hasAttribute("open") });
-  dialog.showModal = () => dialog.setAttribute("open", "");
+  dialog.showModal = dialog.show = () => dialog.setAttribute("open", "");
   dialog.close = () => {
     dialog.removeAttribute("open");
     dialog.dispatchEvent(new window.Event("close"));
@@ -69,7 +69,7 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
     return { ok: status === 200, status, json: async () => structuredClone(reply.status ? reply.body : reply) };
   };
   vm.runInNewContext(research + ";\n" + code, {
-    window, navigator: { clipboard: { writeText: async text => { copied.push(text); } } }, Date:clock, crypto: require("node:crypto").webcrypto, setInterval: (callback, every) => intervals.push({ callback, every }), location: new URL(address), btoa, setTimeout: callback => { timers.set(++timerId, callback); return timerId; },
+    ...(kept ? { sessionStorage: kept.session, localStorage: kept.local, history: kept.history } : {}), window, navigator: { clipboard: { writeText: async text => { copied.push(text); } } }, Date:clock, crypto: require("node:crypto").webcrypto, setInterval: (callback, every) => intervals.push({ callback, every }), location: new URL(address), btoa, setTimeout: callback => { timers.set(++timerId, callback); return timerId; },
     clearTimeout: id => timers.delete(id), document, fetch, TextEncoder, TextDecoder, AbortSignal, AbortController, FormData,
     matchMedia: () => ({ matches: narrow }), atob, Blob,
     URL: Object.assign(function (value) { return new URL(value); }, {
@@ -84,7 +84,7 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
     await settle();
   };
   return {
-    $, document, calls, copied, blobs, saved, fire, settle,
+    $, window, document, calls, copied, blobs, saved, fire, settle,
     confirmWith: callback => { confirm = callback; },
     flushTimers: async () => {
       for (const [id, callback] of [...timers]) if (timers.delete(id)) callback();
@@ -5078,4 +5078,294 @@ test("添加代取字幕的电脑时密钥只显示一次，离开或撤销后�
   await app.click("relay-remove", "r1");
   assert.deepEqual(callsFor(app, "relay_remove"), [{ id: "r1" }]);
   assert.match(app.$("main-list").textContent, /还没有添加/);
+});
+
+const shelfCaps = { version: 1, service: "team", workspace: "w", member: "me", role: "member", paired: false, subscriptionSources: true, reading: true,
+  continuity: { version: 1, personal: true, recent: true }, library: { version: 1, labels: true, filters: true, lists: true, brief: true } };
+const labelled = (id, extra = {}) => ({ kind: "doc", id, title: `标题 ${id}`, rev: 3, updated: 1760000000, owner: "me", shared: false,
+  category: "论文", source: "arXiv", summary: `摘要 ${id}`, read: false, starred: false, later: false, notes: 0, ...extra });
+const shelfFacets = { total: 5, mine: 4, categories: [{ name: "论文", count: 3 }, { name: "", count: 2 }], sources: [{ name: "arXiv", count: 3 }],
+  lists: { starred: 1, later: 0, unread: 4, notes: 1 } };
+function storage() {
+  const values = new Map();
+  return { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)), removeItem: key => values.delete(key), values };
+}
+
+test("书架显示摘要、分类和来源，侧栏的收藏按服务的筛选打开", async () => {
+  const app = page(fixture(), op => ({ capabilities: shelfCaps, shelf_facets: shelfFacets,
+    shelf: { items: [labelled("a", { notes: 2, read: true }), labelled("b", { title: "<b>乙</b>" })], next: null },
+    brief: { today: 1, total: 0, unread: 0, items: [], edition: null }, continuity_list: { items: [] } })[op]);
+  await app.connect({ stay: true });
+  await app.click("view", "shelf");
+  assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "", after: "", today: 0 });
+  assert.match(app.$("main-list").textContent, /摘要 a[\s\S]*arXiv[\s\S]*2 条笔记[\s\S]*读过/);
+  assert.equal(app.$("main-list").querySelector("h3 b"), null);
+  await app.click("shelf-category", "论文");
+  await app.fire(app.$("main-list").querySelector('[data-action="shelf-unread"]'), "click");
+  assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "", after: "", today: 0, category: "论文", list: "unread" });
+  await app.click("shelf-list", "starred");
+  assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "", after: "", today: 0, list: "starred" });
+  assert.equal(app.$("workspace-title").textContent, "星标");
+  assert.equal(app.$("navigation").querySelector('[aria-current="page"]'), null);
+  await app.click("shelf-source", "arXiv");
+  assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "", after: "", today: 0, source: "arXiv" });
+  await app.click("view", "shelf");
+  assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "", after: "", today: 0 });
+  assert.equal(app.$("workspace-title").textContent, "书架");
+});
+
+test("列表里点星标立即保存，别的设备先改过时重试一次，失败不改显示", async () => {
+  let version = 4, conflicts = 1, refuse = false;
+  const app = page(fixture(), (op, body) => {
+    if (op === "personal_get") return { version, fields: {} };
+    if (op === "personal_patch") {
+      if (refuse) return { status: 503, body: { error: "busy" } };
+      if (conflicts-- > 0) { version = 5; return { status: 409, body: { error: "revision_conflict" } }; }
+      return { version: body.baseVersion + 1 };
+    }
+    return { capabilities: shelfCaps, shelf_facets: shelfFacets, shelf: { items: [labelled("a")], next: null },
+      brief: { today: 1, total: 0, unread: 0, items: [], edition: null }, continuity_list: { items: [] } }[op];
+  });
+  await app.connect({ stay: true });
+  await app.click("view", "shelf");
+  const flag = name => [...app.$("main-list").querySelectorAll('[data-action="shelf-flag"]')].find(el => JSON.parse(el.dataset.value)[2] === name);
+  await app.fire(flag("starred"), "click");
+  await app.settle();
+  const sent = callsFor(app, "personal_patch");
+  assert.deepEqual(sent.map(({ request, ...body }) => body), [4, 5].map(baseVersion =>
+    ({ target: { kind: "doc", id: "a" }, sourceRev: 3, baseVersion, set: { starred: true }, remove: [] })));
+  assert.equal(flag("starred").getAttribute("aria-pressed"), "true");
+  refuse = true;
+  await app.fire(flag("later"), "click");
+  await app.settle();
+  assert.equal(flag("later").getAttribute("aria-pressed"), "false");
+  assert.match(app.$("feedback").textContent, /服务暂不可用/);
+});
+
+test("今天先列简报，下方列表不重复，搜索转到书架", async () => {
+  const lead = labelled("lead");
+  const app = page(fixture(), op => ({ capabilities: shelfCaps, shelf_facets: shelfFacets,
+    shelf: { items: [lead, labelled("old")], next: null }, continuity_list: { items: [] },
+    brief: { today: 1, total: 3, unread: 2, items: [lead], edition: null } })[op]);
+  await app.connect({ stay: true });
+  await app.settle();
+  assert.deepEqual(Object.keys(callsFor(app, "brief")[0]), ["today"]);
+  assert.match(app.$("main-list").querySelector(".brief").textContent, /今天更新了 3 篇[\s\S]*2 篇没读[\s\S]*标题 lead/);
+  assert.doesNotMatch(app.$("main-list").querySelector(".shelf-main").textContent, /标题 lead/);
+  await searchShelf(app, "电力");
+  assert.equal(app.$("workspace-title").textContent, "书架");
+  assert.deepEqual(callsFor(app, "shelf").at(-1), { query: "电力", after: "", today: 0 });
+});
+
+test("旧服务没有筛选能力时，不请求也不显示分类、收藏和简报", async () => {
+  const { library, ...caps } = shelfCaps;
+  const app = page(fixture(), op => ({ capabilities: caps, shelf: { items: [shelfItem("doc", "a")], next: null }, continuity_list: { items: [] } })[op]);
+  await app.connect({ stay: true });
+  await app.click("view", "shelf");
+  assert.equal(app.calls.some(call => ["shelf_facets", "brief"].includes(call.operation)), false);
+  assert.equal(app.document.querySelector('[data-action="shelf-category"], [data-action="shelf-list"], [data-action="shelf-flag"]'), null);
+});
+
+test("刷新后保持登录和所在页面，断开或失去权限后清除令牌，主题一直记住", async () => {
+  const kept = { session: storage(), local: storage() };
+  let denied = false, offline = false;
+  const respond = op => {
+    if (offline) return { status: 503, body: { error: "busy" } };
+    if (denied) return { status: 403, body: { error: "access_denied" } };
+    return ({ capabilities: shelfCaps, shelf_facets: shelfFacets, shelf: { items: [], next: null }, continuity_list: { items: [] },
+      brief: { today: 1, total: 0, unread: 0, items: [], edition: null } })[op];
+  };
+  const open = () => page(fixture(), respond, false, undefined, Date, "http://127.0.0.1:18761", kept);
+  const first = open();
+  await first.connect({ stay: true });
+  await first.click("view", "shelf");
+  await first.change("theme", "pine");
+  await first.fire(first.window, "pagehide");
+  assert.equal(first.$("workspace").hidden, true);
+  offline = true;
+  const broken = open();
+  await broken.fire(broken.window, "pageshow");
+  assert.equal(broken.$("connection").hidden, false);
+  offline = false;
+  const second = open();
+  await second.fire(second.window, "pageshow");
+  assert.equal(second.$("workspace").hidden, false);
+  assert.equal(second.$("workspace-title").textContent, "书架");
+  assert.equal(second.document.documentElement.dataset.theme, "pine");
+  await second.fire(second.$("disconnect"), "click");
+  assert.equal(kept.session.values.size, 0);
+  const third = open();
+  await third.fire(third.window, "pageshow");
+  assert.equal(third.$("connection").hidden, false);
+  await third.connect({ stay: true });
+  denied = true;
+  await third.tick(5000);
+  assert.equal(kept.session.values.size, 0);
+});
+
+// The browser goes back later and then reports it, as real ones do.
+function browserHistory() {
+  const history = {
+    entries: [null], at: 0, app: null,
+    get state() { return this.entries[this.at]; },
+    pushState(state) { this.entries.splice(++this.at, Infinity, state); },
+    replaceState(state) { this.entries[this.at] = state; },
+    back() {
+      setImmediate(() => {
+        if (!this.at) return;
+        this.at--;
+        this.app.window.dispatchEvent(Object.assign(new this.app.window.Event("popstate"), { state: this.state }));
+      });
+    }
+  };
+  return history;
+}
+function pageReader() {
+  const item = readingItem("doc", "a", { rev: 3, version: 1, body: "# 开头\n\n第一段\n\n## 第二节\n\n第二段\n\n## 第三节\n\n第三段" });
+  const state = { fields: {}, version: 0, refuse: false };
+  const kept = { session: storage(), local: storage(), history: browserHistory() };
+  const app = page(fixture(), (op, body) => {
+    if (op === "reader") return item;
+    if (op === "reading_save") return { version: ++item.version };
+    if (op === "personal_get") return { version: state.version, fields: state.fields };
+    if (op === "personal_patch") {
+      if (state.refuse) return { status: 503, body: { error: "busy" } };
+      state.fields = { ...state.fields, ...body.set };
+      for (const key of body.remove) delete state.fields[key];
+      return { version: ++state.version, confirmedAt: 100 };
+    }
+    return { capabilities: shelfCaps, shelf_facets: shelfFacets, versions: { a: 3 }, shelf: { items: [labelled("a")], next: null },
+      brief: { today: 1, total: 0, unread: 0, items: [], edition: null }, continuity_list: { items: [] } }[op];
+  }, false, undefined, Date, "http://127.0.0.1:18761", kept);
+  kept.history.app = app;
+  const open = async () => {
+    await app.connect({ stay: true });
+    await app.click("view", "shelf");
+    await app.click("document", "a");
+    await app.settle();
+  };
+  const escape = async () => {
+    app.document.dispatchEvent(Object.assign(new app.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" }));
+    await app.settle();
+    await app.settle();
+  };
+  return { app, state, kept, open, escape };
+}
+
+test("文章整页打开，目录列出标题，Esc 依次退出专注、面板和文章", async () => {
+  const { app, open, escape } = pageReader();
+  await open();
+  const dialog = app.$("dialog");
+  assert.equal(dialog.classList.contains("as-page"), true);
+  assert.equal(app.$("workspace").inert, true);
+  await app.fire(app.$("reader-outline-toggle"), "click");
+  assert.match(app.$("reader-outline").textContent, /目录\s*开头\s*第二节\s*第三节/);
+  await app.fire(app.$("reader-focus"), "click");
+  assert.equal(app.document.body.classList.contains("focused"), true);
+  await escape();
+  assert.equal(app.document.body.classList.contains("focused"), false);
+  assert.equal(app.$("reader-outline").hidden, false);
+  await escape();
+  assert.equal(app.$("reader-outline").hidden, true);
+  assert.equal(dialog.open, true);
+  await escape();
+  assert.equal(dialog.open, false);
+  assert.equal(app.$("workspace").inert, false);
+});
+
+test("阅读时点一下就保存星标，失败时打开个人状态并保留修改", async () => {
+  const { app, state, open } = pageReader();
+  await open();
+  const flag = name => app.$("dialog").querySelector(`[data-action="reader-flag"][data-value="${name}"]`);
+  await app.fire(flag("starred"), "click");
+  await app.settle();
+  assert.deepEqual(state.fields, { starred: true });
+  assert.equal(flag("starred").getAttribute("aria-pressed"), "true");
+  state.refuse = true;
+  await app.fire(flag("read"), "click");
+  await app.settle();
+  assert.deepEqual(state.fields, { starred: true });
+  assert.equal(app.$("reader-personal").hidden, false);
+  assert.equal(app.$("reader-personal-read").checked, true);
+  assert.equal(warnsOnLeave(app), true);
+});
+
+test("浏览器后退先离开文章，再回到上一页；阅读时点侧栏直接到那一页", async () => {
+  const { app, kept, open } = pageReader();
+  await open();
+  const back = async () => { kept.history.back(); for (let i = 0; i < 4; i++) await app.settle(); };
+  await back();
+  assert.equal(app.$("dialog").open, false);
+  assert.equal(app.$("workspace-title").textContent, "书架");
+  await back();
+  assert.equal(app.$("workspace-title").textContent, "今天");
+  await app.click("view", "shelf");
+  await app.click("document", "a");
+  await app.settle();
+  await app.fire(app.$("collections").querySelector('[data-value="starred"]'), "click");
+  for (let i = 0; i < 4; i++) await app.settle();
+  assert.equal(app.$("dialog").open, false);
+  assert.equal(app.$("workspace-title").textContent, "星标");
+  assert.equal(kept.history.state.article, undefined);
+});
+
+test("取消输入法候选的 Esc 不离开文章，刚点星标就离开也会存好再走", async () => {
+  const { app, state, open } = pageReader();
+  await open();
+  app.document.dispatchEvent(Object.assign(new app.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape", isComposing: true }));
+  await app.settle();
+  assert.equal(app.$("dialog").open, true);
+  app.$("dialog").querySelector('[data-action="reader-flag"][data-value="later"]').click();
+  await Promise.resolve();
+  app.$("collections").querySelector('[data-value="starred"]').click();
+  for (let i = 0; i < 6; i++) await app.settle();
+  assert.equal(app.$("dialog").open, false);
+  assert.equal(app.$("workspace-title").textContent, "星标");
+  assert.deepEqual(state.fields, { later: true });
+  assert.equal(callsFor(app, "personal_patch").length, 1);
+});
+
+test("在文章里刷新后，浏览器后退仍能回到原来的页面；操作进行中后退会等它结束", async () => {
+  let release;
+  const history = browserHistory();
+  history.replaceState({ view: "today", article: true });
+  const app = page(fixture(), op => {
+    if (op === "jobs") return new Promise(resolve => { release = () => resolve({ items: [], next: null }); });
+    return { capabilities: shelfCaps, shelf_facets: shelfFacets, shelf: { items: [labelled("a")], next: null },
+      brief: { today: 1, total: 0, unread: 0, items: [], edition: null }, continuity_list: { items: [] } }[op];
+  }, false, undefined, Date, "http://127.0.0.1:18761", { session: storage(), local: storage(), history });
+  history.app = app;
+  await app.connect({ stay: true });
+  await app.click("view", "shelf");
+  history.back();
+  for (let i = 0; i < 4; i++) await app.settle();
+  assert.equal(app.$("workspace-title").textContent, "今天");
+  await app.click("view", "jobs");
+  history.back();
+  for (let i = 0; i < 4; i++) await app.settle();
+  release();
+  for (let i = 0; i < 4; i++) await app.settle();
+  assert.equal(app.$("workspace-title").textContent, "今天");
+});
+
+test("今天选了分类时列出这一类的全部资料，查看全部沿用分类，访客筛选为空不说没有共享", async () => {
+  const edition = labelled("e", { category: "简报", title: "今日的简报" });
+  let role = "member";
+  const app = page(fixture(), (op, body) => ({ capabilities: { ...shelfCaps, role }, shelf_facets: shelfFacets,
+    shelf: { items: body.category === "论文" ? [] : [edition], next: body.category === "简报" ? "n" : null }, continuity_list: { items: [] },
+    brief: { today: 1, total: 1, unread: 1, items: [edition], edition } })[op]);
+  await app.connect({ stay: true });
+  await app.settle();
+  assert.doesNotMatch(app.$("main-list").querySelector(".shelf-main").textContent, /今日的简报/);
+  await app.click("shelf-category", "简报");
+  assert.match(app.$("main-list").querySelector(".shelf-main").textContent, /今日的简报/);
+  await app.click("shelf-all");
+  assert.equal(app.$("workspace-title").textContent, "书架");
+  assert.equal(callsFor(app, "shelf").at(-1).category, "简报");
+  await app.fire(app.$("disconnect"), "click");
+  role = "guest";
+  await app.connect({ stay: true });
+  await app.click("shelf-category", "论文");
+  assert.match(app.$("main-list").textContent, /没有符合条件的资料/);
+  assert.doesNotMatch(app.$("main-list").textContent, /还没有共享给你/);
 });

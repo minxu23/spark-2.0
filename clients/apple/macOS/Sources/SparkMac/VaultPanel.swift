@@ -5,7 +5,11 @@ import SwiftUI
 
 /// Reads the vault of Spark 1.0 after the password is entered. It never changes the vault.
 struct VaultPanel: View {
+    /// The page behind the entry in the sidebar. Can't be the id of a project.
+    static let route = "#vault"
     let library: URL?
+    /// A page in the window can be left and found again while the vault stays open. A sheet locks it when it closes.
+    let isPage: Bool
     @State private var session: VaultSession
     @State private var password = ""
     @State private var isShown = false
@@ -13,14 +17,18 @@ struct VaultPanel: View {
     @State private var showsPDF = false
     @State private var exported: URL?
     @State private var monitor: Any?
+    @State private var host = HostWindow()
     @State private var picker: NSOpenPanel?
     @State private var focus: VaultPasswordField.Focus? = .end
     @Environment(\.dismiss) private var dismiss
     @Environment(ReaderPreferences.self) private var prefs
 
-    init(library: URL?, session: VaultSession? = nil) {
+    init(library: URL?, session: VaultSession? = nil, isPage: Bool = false) {
         self.library = library
-        _session = State(initialValue: session ?? VaultSession(near: library))
+        self.isPage = isPage
+        let session = session ?? VaultSession(near: library)
+        _session = State(initialValue: session)
+        _selection = State(initialValue: session.item?.id)
     }
 
     var body: some View {
@@ -32,23 +40,29 @@ struct VaultPanel: View {
                 if session.unlocked {
                     Button("锁定", systemImage: "lock") { session.lock() }.accessibilityIdentifier("vault.lock")
                 }
-                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction).accessibilityIdentifier("vault.close")
+                if !isPage {
+                    Button("完成") { dismiss() }.keyboardShortcut(.cancelAction).accessibilityIdentifier("vault.close")
+                }
             }.padding(18)
             Divider()
             if session.unlocked { reading } else { door }
         }
-        .frame(width: 860, height: 600)
+        .frame(width: isPage ? nil : 860, height: isPage ? nil : 600)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.paper).foregroundStyle(Theme.ink).tint(prefs.control)
+        .background(host)
         .onAppear {
+            session.look(near: library)
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) { event in
-                MainActor.assumeIsolated { session.touch() }
+                // Work in another window is no use of the vault.
+                MainActor.assumeIsolated { if let window = host.window, event.window === window { session.touch() } }
                 return event
             }
         }
         .onDisappear {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
-            close()
+            if isPage { password = "" } else { close() }
         }
         .task {
             while !Task.isCancelled {
@@ -90,7 +104,10 @@ struct VaultPanel: View {
                 Text(verbatim: box.folder.path).font(.caption).foregroundStyle(Theme.muted).textSelection(.enabled)
                     .lineLimit(2).truncationMode(.middle)
                 HStack(spacing: 8) {
-                    VaultPasswordField(text: $password, focus: $focus, isShown: isShown, submit: unlock).id(isShown)
+                    VaultPasswordField(text: $password, focus: $focus, isShown: isShown, submit: unlock) {
+                        session.message = "刚才的字符不是英文键盘能打出的，没有收进去。密码里确实有的话，点眼睛图标后粘贴进来。"
+                    }
+                    .id(isShown)
                         .frame(width: 280).disabled(session.busy)
                     Button(isShown ? "隐藏密码" : "显示密码", systemImage: isShown ? "eye.slash" : "eye") {
                         isShown.toggle()
@@ -308,8 +325,17 @@ private struct VaultBlock: View {
     }
 }
 
+/// Knows the window it is in.
+private struct HostWindow: NSViewRepresentable {
+    private let view = NSView()
+    var window: NSWindow? { view.window }
+    func makeNSView(context: Context) -> NSView { view }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
 /// One field for the hidden and the shown password. macOS would put other quotes and dashes into a plain text field,
-/// and would select the whole text whenever it takes the focus.
+/// and would select the whole text whenever it takes the focus. A Chinese input method can also slip a character into a
+/// hidden field that nobody sees, which 1.0 found out with SwiftUI's field. So, as there, only Roman keyboards may type.
 struct VaultPasswordField: NSViewRepresentable {
     enum Focus { case end, all }
 
@@ -317,11 +343,12 @@ struct VaultPasswordField: NSViewRepresentable {
     @Binding var focus: Focus?
     let isShown: Bool
     let submit: () -> Void
+    var refused: () -> Void = {}
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSTextField {
-        let field = isShown ? NSTextField() : NSSecureTextField()
+        let field = isShown ? RomanTextField() : RomanSecureField()
         field.placeholderString = "保险箱密码"
         field.bezelStyle = .roundedBezel
         field.isBezeled = true
@@ -357,6 +384,40 @@ struct VaultPasswordField: NSViewRepresentable {
         editor.isAutomaticTextReplacementEnabled = false
         editor.isAutomaticSpellingCorrectionEnabled = false
         editor.isContinuousSpellCheckingEnabled = false
+        editor.inputContext?.allowedInputSourceLocales = [NSAllRomanInputSourcesLocaleIdentifier]
+    }
+
+    /// The system resets the limit whenever the field takes the focus, also by a click.
+    private final class RomanSecureField: NSSecureTextField {
+        override func becomeFirstResponder() -> Bool {
+            let accepted = super.becomeFirstResponder()
+            if accepted, let editor = currentEditor() as? NSTextView { VaultPasswordField.quiet(editor) }
+            return accepted
+        }
+    }
+
+    private final class RomanTextField: NSTextField {
+        override class var cellClass: AnyClass? {
+            get { OwnEditorCell.self }
+            set {}
+        }
+
+        override func becomeFirstResponder() -> Bool {
+            let accepted = super.becomeFirstResponder()
+            if accepted, let editor = currentEditor() as? NSTextView { VaultPasswordField.quiet(editor) }
+            return accepted
+        }
+    }
+
+    /// All plain fields of a window share one editor. With the limits left on it, the search field would refuse Chinese.
+    private final class OwnEditorCell: NSTextFieldCell {
+        private lazy var editor: NSTextView = {
+            let view = NSTextView()
+            view.isFieldEditor = true
+            return view
+        }()
+
+        override func fieldEditor(for controlView: NSView) -> NSTextView? { editor }
     }
 
     @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
@@ -368,7 +429,19 @@ struct VaultPasswordField: NSViewRepresentable {
         }
 
         func controlTextDidChange(_ note: Notification) {
-            if let field = note.object as? NSTextField { parent.text = field.stringValue }
+            guard let field = note.object as? NSTextField else { return }
+            // An older password with other characters can be pasted while it is shown, and corrected when hidden again.
+            guard parent.isShown || VaultSession.foreign(field.stringValue) <= VaultSession.foreign(parent.text) else {
+                // What stands behind the insertion point was there before.
+                let editor = field.currentEditor()
+                let behind = (field.stringValue as NSString).length - (editor?.selectedRange.location ?? 0)
+                field.stringValue = parent.text
+                editor?.selectedRange = NSRange(location: max(0, (parent.text as NSString).length - behind), length: 0)
+                NSSound.beep()
+                parent.refused()
+                return
+            }
+            parent.text = field.stringValue
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
