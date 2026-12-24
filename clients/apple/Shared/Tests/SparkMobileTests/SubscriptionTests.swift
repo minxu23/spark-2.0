@@ -263,6 +263,11 @@ import Testing
             #expect(await feeds.add(offer, title: title, kind: "播客", group: "", start: 5))
         }
         #expect(Set(try await titles(session)) == ["假的", "真的"])
+        // The host of the show names the same episode, whose page lies elsewhere.
+        web["https://host.example/feed"] = .success(show("example.com", "真的"))
+        let host = try await feeds.look("https://host.example/feed")
+        #expect(await feeds.add(host, title: "主机", kind: "播客", group: "", start: 5))
+        #expect(try await titles(session).count == 2)
         // Left and added again, it brings nothing twice.
         feeds.remove(try #require(feeds.feeds.first { $0.title == "真的" }).id)
         let offer = try await feeds.look("https://example.com/feed")

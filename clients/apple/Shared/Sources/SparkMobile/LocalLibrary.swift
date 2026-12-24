@@ -278,10 +278,12 @@ public actor LocalLibrary {
         let published = item.published.map { Int($0.timeIntervalSince1970) }, title = item.title.short(300)
         guard entries[id] == nil, !entries.values.contains(where: {
             // Another subscription may name the pages and the episodes of this one, and must not keep the real ones away.
-            // With the same title it is the same, such as from the earlier address of a source that was left.
             let isOther = $0.feed.map(others.contains) ?? false
+            // The same words under the same title are one episode, whichever subscription brought them.
+            if !item.audio.isEmpty, $0.audio == item.audio, !isOther || $0.title == title { return true }
+            // With the same title it is the same, such as from the earlier address of a source that was left.
             if isOwn, $0.isGuest == true, $0.feed != feed.id, isOther || $0.title != title { return false }
-            return item.hasOwnLink && link != nil && $0.link == link || !item.audio.isEmpty && $0.audio == item.audio && (!isOther || $0.title == title)
+            return item.hasOwnLink && link != nil && $0.link == link
                 // A show that moves gives its episodes new marks and new addresses.
                 || item.isEpisode && published != nil && $0.feed == feed.id && $0.published == published && $0.title == title
         })
