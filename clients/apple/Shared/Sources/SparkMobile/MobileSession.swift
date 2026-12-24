@@ -391,17 +391,21 @@ import SparkCore
     /// What the service allows for a task right now.
     public func actions(on task: TaskItem) -> [WritingClient.TaskAction] {
         guard canWrite, let actions = task.execution?.actions else { return [] }
-        return WritingClient.TaskAction.allCases.filter { actions.contains($0.rawValue) }
+        return WritingClient.TaskAction.allCases.filter { actions.contains($0.rawValue) || $0 == .retry && task.canSummarize == true }
     }
 
+    /// The person's own model right now, which a retry would use and which its provider charges for.
+    public func ownModel() async throws -> String? { try await client.capabilities().episodeTerms?.ownModel }
+
     /// Returns what went wrong. The list is read again either way, because it knows what really happened.
-    public func act(_ action: WritingClient.TaskAction, on task: TaskItem) async -> String? {
+    public func act(_ action: WritingClient.TaskAction, on task: TaskItem, model: String? = nil) async -> String? {
         var problem: String?
         do {
-            try await writer.act(action, on: task.id)
+            try await writer.act(action, on: task.id, model: model)
         } catch {
             problem = switch error as? ReadingProblem {
             case .lost: "没有收到答复。请看列表里的最新状态，再决定要不要重试。"
+            case .refused(409, "terms_changed"): "你选的模型刚刚变了，请重新确认。"
             case .refused(409, _): "任务的状态刚刚变了，请看最新状态。"
             case .refused(429, _): "今天的提交次数已用完。"
             case .refused(503, _): "服务没有开启节目处理。"

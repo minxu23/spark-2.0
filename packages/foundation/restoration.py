@@ -10,6 +10,7 @@ import sqlite3
 _GONE = {
     "devices": ("id", "secret"),
     "investment_members": ("project", "member"),
+    "relays": ("id", "secret"),
     "public_counting": ("member", "item", "kind", "resource"),
     "public_highlights": ("item", "digest", "member"),
 }

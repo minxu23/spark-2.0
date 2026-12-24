@@ -74,7 +74,7 @@ def article(c, me, material):
     if not comparable(material):
         return ""
     if material["kind"] == "job":
-        key = "yt:" + material["video"] if material.get("video") else ""
+        key = "yt:" + material["video"] if material.get("video") else material.get("episode", "")
     else:
         row = c.execute("SELECT id FROM feed_history WHERE owner=? AND document=?", (me, material["id"])).fetchone()
         key = row["id"] if row else history.header_item(material["body"][:4096])

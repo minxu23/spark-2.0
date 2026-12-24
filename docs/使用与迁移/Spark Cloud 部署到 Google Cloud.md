@@ -18,6 +18,8 @@
 | Ubuntu 22.04 LTS | 3.10，太旧 | 装上 Python 3.11 后测过 | 同上，另装 `python3.11` |
 | Rocky Linux 10 | 3.12 | 安装、升级、备份、恢复，未测 nginx 和 SELinux | 见[Rocky Linux 和 RHEL](#rocky-linux-和-rhel) |
 
+整理节目的工具在 Ubuntu 24.04 上装过完整版，在 Ubuntu 26.04 上装过只取字幕的版本，其他系统没有装过。
+
 已经有服务器时，用下面的命令查看系统和 Python 版本：
 
 ```bash
@@ -108,9 +110,17 @@ sudo ./install.sh
 sudo spark-cloud https --domain spark.example.com --email you@example.com
 ```
 
+最后安装整理节目的工具。它要下载约 1.5 GB，测试时用了约 6 分钟，完成后服务会重启：
+
+```bash
+sudo spark-cloud episodes
+```
+
+服务器只有 2 GB 内存时，改用 `sudo spark-cloud episodes --captions-only`，只取字幕，不转写。
+
 ### Rocky Linux 和 RHEL
 
-按 [EPEL 官方说明](https://docs.fedoraproject.org/en-US/epel/)启用 EPEL 后安装 certbot。9 系列自带的 Python 是 3.9，需要另装 `python3.11`，安装程序会自动找到它。
+按 [EPEL 官方说明](https://docs.fedoraproject.org/en-US/epel/)启用 EPEL 后安装 certbot。整理节目还需要 ffmpeg，它不在系统自带的软件源里，要从 RPM Fusion 等来源安装。9 系列自带的 Python 是 3.9，需要另装 `python3.11`，安装程序会自动找到它。
 
 ```bash
 sudo dnf install git python3 nginx certbot
@@ -122,7 +132,7 @@ sudo setsebool -P httpd_can_network_connect 1
 
 ## 检查
 
-1. 运行 `sudo spark-cloud status`，「服务」和「Web」应为正常。
+1. 运行 `sudo spark-cloud status`，「服务」和「Web」应为正常，「节目整理」应为可用。
 2. 从另一台设备打开域名，应显示登录页，没有证书警告。
 3. 运行 `sudo certbot renew --dry-run`，确认证书能自动续期。
 4. 从另一台设备运行 `curl -m 5 http://SERVER_IP:18762/`，应当连接失败。
@@ -142,7 +152,7 @@ gcloud compute disks add-resource-policies spark-cloud \
     --zone=ZONE --resource-policies=spark-cloud-daily
 ```
 
-快照含全部成员的资料和管理员令牌，请限制项目中能读取快照和磁盘的人。
+快照含全部成员的资料、模型密钥和管理员令牌，请限制项目中能读取快照和磁盘的人。
 
 **监控。** 程序不会主动告警。可以用 Google Cloud 的可用性检查从外部访问网页，再在 Cloud Monitoring 中为它设置通知：
 
@@ -171,8 +181,8 @@ sudo ./install.sh
 
 ## 在 Google Cloud 上的限制
 
-**YouTube 频道可能更新失败。** YouTube 会限制来自云服务器的访问，有开发者报告[部署到 Google Cloud 后读取字幕被拦](https://dev.to/evanlin/avoiding-youtube-blocking-on-gcp-using-a-proxy-30f1)，1.0 的服务器也遇到过，它的做法是由获得授权的成员代取字幕，2.0 正在做类似的功能。频道更新和取字幕能否正常，要装好后用实际频道试。被拦时程序会延长等待时间再试。其他来源不受影响。
+**YouTube 频道可能更新失败。** YouTube 会限制来自云服务器的访问，有开发者报告[部署到 Google Cloud 后读取字幕被拦](https://dev.to/evanlin/avoiding-youtube-blocking-on-gcp-using-a-proxy-30f1)，1.0 的服务器也遇到过，它的做法是由获得授权的成员代取字幕。2.0 可以由一台常开的 Mac 代取，见[Mac 代取字幕程序](Mac%20代取字幕程序.md)。频道更新和取字幕能否正常，要装好后用实际频道试。被拦时程序会延长等待时间再试。其他来源不受影响。
 
-**整理节目要另装工具。** 安装 Spark Cloud 后运行 `sudo spark-cloud episodes`，见[整理节目](Spark%20Cloud%20服务器安装说明.md#整理节目)。YouTube 拦截这台服务器时，字幕和音频都取不到，换更大的机器不能解决。
+**转写较慢，一次只处理一期。** 核少时更慢，用法和限制见[整理节目](Spark%20Cloud%20服务器安装说明.md#整理节目)。YouTube 拦截这台服务器时，由 Mac 代取，换更大的机器不能解决。
 
 其余限制见[已知限制](Spark%20Cloud%20服务器安装说明.md#已知限制)。

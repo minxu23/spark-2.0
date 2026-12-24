@@ -203,8 +203,8 @@ private struct SubmitView: View {
                     if asEpisode { Toggle("没有字幕时，用音轨转写", isOn: $allowAudio).tint(Color.tone(.control)) }
                 } footer: {
                     if asEpisode {
-                        if let offer, offer.isFreeAndPrivate {
-                            FormWords("在 \(service) 上整理成小结和文稿，结果只有你能看，不产生模型费用。标题和备注只留在这台设备上。24 小时内还能提交 \(offer.remaining) 次。")
+                        if let offer, offer.isAcceptable {
+                            FormWords("在 \(service) 上整理成小结和文稿，结果只有你能看，" + (offer.ownModel.map { "翻译和小结用你选的 \($0)，费用由模型服务商向你收取。" } ?? "不产生模型费用。") + "标题和备注只留在这台设备上。24 小时内还能提交 \(offer.remaining) 次。")
                         } else if offer == nil, problem == nil {
                             FormWords("正在向 \(service) 核对处理条件…")
                         }
@@ -213,7 +213,7 @@ private struct SubmitView: View {
             }
             Section {
                 Button("提交到 \(service)") { send() }.fontWeight(.semibold)
-                    .disabled(busy || blank || !connection.canWrite || episode && (offer.map { !$0.isFreeAndPrivate || $0.remaining < 1 } ?? true))
+                    .disabled(busy || blank || !connection.canWrite || episode && (offer.map { !$0.isAcceptable || $0.remaining < 1 } ?? true))
                 if item.staysHere {
                     Button("移到「等你核对」") { inbox.edit(id) { $0.staysHere = false } }
                 } else {
@@ -236,7 +236,7 @@ private struct SubmitView: View {
             let new = try await connection.offer(video, allowAudio: allowAudio)
             guard !Task.isCancelled else { return }
             offer = new
-            if !new.isFreeAndPrivate { problem = "这个服务处理节目会产生费用、上传音频或让别人看到结果。手机上不能提交，请在电脑上操作。" }
+            if !new.isAcceptable { problem = "这个服务处理节目会收取费用、上传音频或让别人看到结果。手机上不能提交，请在电脑上操作。" }
         } catch {
             if !Task.isCancelled { problem = "没有问到处理条件，请检查网络后重新打开。" }
         }
@@ -245,7 +245,7 @@ private struct SubmitView: View {
     private func send() {
         guard let connection else { return }
         keep()
-        Task { if await inbox.submit(id, to: connection, asEpisode: episode, allowAudio: allowAudio) { dismiss() } else { await ask() } }
+        Task { if await inbox.submit(id, to: connection, asEpisode: episode, allowAudio: allowAudio, model: offer?.ownModel) { dismiss() } else { await ask() } }
     }
 }
 

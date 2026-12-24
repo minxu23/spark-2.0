@@ -149,11 +149,27 @@ import Testing
                                      "audioUploadBytes": 0, "remaining": 3, "policy": "captions_only", "service": "team"]
             $0.answers["submit"] = ["id": "job1", "state": "queued"]
         }
-        #expect(try await connection.offer("abcdefghijk", allowAudio: false).isFreeAndPrivate)
+        #expect(try await connection.offer("abcdefghijk", allowAudio: false).isAcceptable)
         #expect(await inbox.submit(id, to: connection, asEpisode: true))
         #expect(inbox.items[0].submission?.task == "job1")
         #expect(await sent(service, "submit").map { $0["video"] as? String } == ["abcdefghijk"])
         #expect(await sent(service, "put").isEmpty)
+        // The person's own model is named, and a price of the service itself is not accepted.
+        inbox.add(title: "另一期", address: "https://youtu.be/bbcdefghijk")
+        let other = inbox.items[0].id
+        await service.set {
+            $0.answers["preview"] = ["video": "bbcdefghijk", "allowAudio": false, "result": "private", "paidModel": true, "modelCost": 0,
+                                     "audioUploadBytes": 0, "remaining": 3, "payer": "member", "model": "some/model"]
+        }
+        let offer = try await connection.offer("bbcdefghijk", allowAudio: false)
+        #expect(offer.isAcceptable && offer.ownModel == "some/model")
+        #expect(await inbox.submit(other, to: connection, asEpisode: true, model: offer.ownModel))
+        #expect(await sent(service, "submit").last?["model"] as? String == "some/model")
+        await service.set {
+            $0.answers["preview"] = ["video": "bbcdefghijk", "allowAudio": false, "result": "private", "paidModel": true, "modelCost": 0,
+                                     "audioUploadBytes": 0, "remaining": 3]
+        }
+        #expect(try await !connection.offer("bbcdefghijk", allowAudio: false).isAcceptable)
         // The same kind of address sent as a link is a page from then on.
         inbox.add(title: "链接", address: "https://youtu.be/abcdefghijk")
         let link = inbox.items[0].id

@@ -49,6 +49,7 @@ globalThis.createAccess = host => {
 
   function leave() {
     issued = granted = null;
+    relayKey = "";
   }
 
   function change(operation, data, done) {
@@ -374,6 +375,64 @@ globalThis.createAccess = host => {
     });
   }
 
+  // ---- Computers at home that fetch captions for the server
+
+  let relays = null; // { items, waiting, everybody }
+  let relayKey = ""; // shown once
+
+  function renderRelays() {
+    if (!picksModel()) return "";
+    const row = item => `<li><div class="title"><strong>${esc(item.label)}</strong>
+      <small class="muted">${item.seen ? `最近联系 ${esc(date(item.seen))}` : "还没有连上"}</small></div>${button("撤销", "relay-remove", item.id)}</li>`;
+    return `<section class="profile-section" aria-labelledby="profile-relays">
+      <h3 id="profile-relays">代取字幕的电脑</h3>
+      <p class="muted">YouTube 常常拦截云服务器。可以让一台常开的 Mac 代取字幕，取到后推送到这里。</p>
+      ${relayKey ? `<div class="pairing-ticket" role="status"><p>在那台 Mac 上运行安装程序，填写这把密钥：</p>
+        <p><code id="relay-key">${esc(relayKey)}</code></p><p class="muted">只显示这一次。它只能用来代取，不能读你的资料。</p>
+        <div class="actions">${button("复制密钥", "relay-copy", "", "primary")}${button("隐藏", "relay-hide")}</div></div>` : ""}
+      ${relays ? `${relays.items.length ? `<ul class="device-list">${relays.items.map(row).join("")}</ul>` : "<p>还没有添加。</p>"}
+        ${relays.waiting ? `<p>有 ${Number(relays.waiting)} 期节目在等代取。</p>` : ""}
+        ${relays.everybody ? '<p class="muted">你添加的电脑会为所有成员代取。它只看到视频编号，看不到是谁提交的。</p>' : ""}` : ""}
+      <div class="actions">${button("添加电脑", "relay-add")}${button(relays ? "刷新" : "查看", "relay-list")}</div>
+    </section>`;
+  }
+
+  async function readRelays() {
+    const found = await post("relays");
+    listed(found, item => typeof item?.id === "string" && typeof item.label === "string" && Number.isInteger(item.seen));
+    relays = found;
+  }
+
+  function addRelay() {
+    host.modal("添加代取字幕的电脑", `<form id="relay-form"><label>名称，方便以后辨认 <input name="label" maxlength="100" required placeholder="例如：家里的 Mac mini"></label></form>`,
+      button("取消", "close") + '<button type="submit" class="primary" form="relay-form">生成密钥</button>');
+  }
+
+  $("dialog").addEventListener("submit", event => {
+    if (event.target.id !== "relay-form") return;
+    event.preventDefault();
+    const label = event.target.querySelector('[name="label"]').value.trim();
+    if (!label) return notify("请填写名称。", true);
+    run(async () => {
+      const added = await post("relay_add", { label });
+      if (typeof added.key !== "string") throw host.fail(502, "回执格式不匹配");
+      relayKey = added.key;
+      $("dialog").close();
+      await readRelays();
+    });
+  });
+
+  function removeRelay(id) {
+    const relay = relays?.items.find(item => item.id === id);
+    if (!relay || !window.confirm(`撤销「${relay.label}」？它立即不能再领任务。那台 Mac 上的程序会自己停下。`)) return;
+    run(async () => {
+      await post("relay_remove", { id });
+      relayKey = "";
+      await readRelays();
+      notify("已撤销。");
+    });
+  }
+
   // ---- The member's own Cloud account
 
   const ownsAccount = () => host.capabilities()?.accountSelfService === true;
@@ -532,6 +591,11 @@ globalThis.createAccess = host => {
       case "access-share-reload": if (host.reading()) openShare(host.reading()); return true;
       case "access-limit": if (people && (person || !value)) askLimit(person); return true;
       case "access-name": if (person) askName(person); return true;
+      case "relay-list": if (picksModel()) run(readRelays); return true;
+      case "relay-add": if (picksModel()) addRelay(); return true;
+      case "relay-remove": removeRelay(value); return true;
+      case "relay-copy": copy(relayKey, "已复制密钥。", "无法自动复制，请手动选择上面的密钥。"); return true;
+      case "relay-hide": relayKey = ""; host.rerender(); return true;
       case "model-edit": if (picksModel()) editModel(); return true;
       case "model-test": if (picksModel()) testModel(); return true;
       case "model-remove": if (picksModel()) removeModel(); return true;
@@ -543,12 +607,12 @@ globalThis.createAccess = host => {
   }
 
   function reset() {
-    people = null;
+    people = relays = null;
     leave();
     if ($("suspended").hidden) return;
     $("suspended").hidden = true;
     $("credentials").hidden = false;
   }
 
-  return { manages, enter, leave, renderMembers, shares, openShare, renderShare, share, renderModel, renderAccount, suspend, act, reset };
+  return { manages, enter, leave, renderMembers, shares, openShare, renderShare, share, renderModel, renderRelays, renderAccount, suspend, act, reset };
 };

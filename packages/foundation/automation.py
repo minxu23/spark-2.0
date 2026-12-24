@@ -66,8 +66,10 @@ def enqueue(space, db, rule, now, before):
     if not space.enabled:
         return "disabled", 0
     picked = []
+    # What arrives by itself is only read. Listening takes this server hours, so a member asks for it.
+    automatic = dict(allowAudio=False, podcasts=True)
     for item in history.inbox(db,owner,space)["items"]:
-        if item["source"] != source or not item["video"] or item["state"] != "new":
+        if item["source"] != source or not history.is_episode(item, automatic) or item["state"] != "new":
             continue
         published = history.timestamp(item["published"])
         if item["id"] in before or not published or not rule["enabled_at"] < published <= now:
@@ -75,7 +77,7 @@ def enqueue(space, db, rule, now, before):
         picked.append(item)
     remaining = space.remaining(db,owner,now)
     for item in picked[:remaining]:
-        job = space.job(db,"submit",owner,dict(video=item["video"],request="auto-"+uid(),
+        job = space.job(db,"submit",owner,dict(history.request(item),request="auto-"+uid(),
                                                allowAudio=False,model=automatic_model(space,db,owner)),now)
         db.execute("INSERT INTO job_titles(job,title) VALUES(?,?)",(job["id"],item["title"]))
         label_feed(db,"job",job["id"],source)
