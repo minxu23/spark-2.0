@@ -2,13 +2,14 @@ package dev.sparkcloud.spark2
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.text.LineBreaker
 import android.os.Build
 import android.text.Spannable
 import android.text.SpannableString
 import android.text.Spanned
-import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StrikethroughSpan
@@ -31,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.withTranslation
 import dev.sparkcloud.spark2.core.ArticleText
 import dev.sparkcloud.spark2.core.ReaderPage
 import java.util.Locale
@@ -55,6 +57,9 @@ fun SelectableText(source: String, look: Look, marks: List<ReaderPage.Marked>, c
     AndroidView({ context -> MarkableView(context) { current.value } }, modifier.fillMaxWidth()) { it.show(text.text, shown, look, canMark, if (look.muted) colors.muted else colors.ink) }
 }
 
+/** A colour behind the words. The span of the system would also fill the room between two lines. */
+class Shade(val color: Int)
+
 /** A place that answers to a tap. */
 private class Tap(val run: (TextTouch) -> Unit)
 
@@ -67,8 +72,8 @@ private fun styled(found: ArticleText, marks: List<ReaderPage.Marked>, colors: S
             ArticleText.Style.BOLD -> add(span.start, span.end, StyleSpan(Typeface.BOLD))
             ArticleText.Style.ITALIC -> add(span.start, span.end, StyleSpan(Typeface.ITALIC))
             ArticleText.Style.STRIKE -> add(span.start, span.end, StrikethroughSpan())
-            ArticleText.Style.CODE -> add(span.start, span.end, TypefaceSpan("monospace"), BackgroundColorSpan(colors.side.toArgb()))
-            ArticleText.Style.HIGHLIGHT -> add(span.start, span.end, BackgroundColorSpan(colors.mark.toArgb()))
+            ArticleText.Style.CODE -> add(span.start, span.end, TypefaceSpan("monospace"), Shade(colors.side.toArgb()))
+            ArticleText.Style.HIGHLIGHT -> add(span.start, span.end, Shade(colors.mark.toArgb()))
             ArticleText.Style.LINK -> if (address != null) add(span.start, span.end, ForegroundColorSpan(colors.accent.toArgb()), Tap { it.openLink(address) })
             ArticleText.Style.FORMULA -> add(span.start, span.end, TypefaceSpan("serif"), StyleSpan(Typeface.ITALIC))
             ArticleText.Style.FOOTNOTE -> if (address != null) add(span.start, span.end, SuperscriptSpan(), RelativeSizeSpan(0.7f), ForegroundColorSpan(colors.accent.toArgb()), Tap { it.openNote(address) })
@@ -77,7 +82,7 @@ private fun styled(found: ArticleText, marks: List<ReaderPage.Marked>, colors: S
     for (mark in marks) {
         val start = found.text.offsetByCodePoints(0, mark.spot.start)
         val end = found.text.offsetByCodePoints(start, mark.spot.end - mark.spot.start)
-        add(start, end, BackgroundColorSpan(colors.mark.toArgb()), Tap { it.openMark(mark.highlight.id) })
+        add(start, end, Shade(colors.mark.toArgb()), Tap { it.openMark(mark.highlight.id) })
         // Words with a note look different from words that are only marked.
         if (mark.highlight.note.isNotEmpty()) add(start, end, UnderlineSpan())
     }
@@ -150,6 +155,31 @@ private class MarkableView(context: Context, private val touch: () -> TextTouch)
             this.plain = plain
             setText(shown, BufferType.SPANNABLE)
         }
+    }
+
+    private val paper = Paint()
+
+    override fun onDraw(canvas: Canvas) {
+        val layout = layout
+        val shades = spans?.getSpans(0, plain.length, Shade::class.java).orEmpty()
+        if (layout != null) canvas.withTranslation(totalPaddingLeft.toFloat(), totalPaddingTop.toFloat()) {
+            val font = layout.paint.fontMetrics
+            for (shade in shades) {
+                val start = spans!!.getSpanStart(shade)
+                val end = spans!!.getSpanEnd(shade)
+                paper.color = shade.color
+                for (line in layout.getLineForOffset(start)..layout.getLineForOffset(end)) {
+                    val from = maxOf(start, layout.getLineStart(line))
+                    val to = minOf(end, layout.getLineVisibleEnd(line))
+                    if (from >= to) continue
+                    val left = layout.getPrimaryHorizontal(from)
+                    val right = if (to >= layout.getLineVisibleEnd(line)) layout.getLineRight(line) else layout.getPrimaryHorizontal(to)
+                    val base = layout.getLineBaseline(line)
+                    drawRect(minOf(left, right), base + font.ascent, maxOf(left, right), base + font.descent, paper)
+                }
+            }
+        }
+        super.onDraw(canvas)
     }
 
     // A view of its own needs both to answer to a tap and to the selection of the system.

@@ -64,5 +64,5 @@ class MainActivity : ComponentActivity() {
         forgetLink()
     }
 
-    private fun forgetLink() { intent = Intent(this, MainActivity::class.java) }
+    private fun forgetLink() { if (intent.data != null) intent = Intent(this, MainActivity::class.java) }
 }

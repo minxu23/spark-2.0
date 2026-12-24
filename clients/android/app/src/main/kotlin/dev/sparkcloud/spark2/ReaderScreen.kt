@@ -96,7 +96,7 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
         }
         val problem = state.problem
         when {
-            state.document != null -> key(state.section) { Article(connection, page, state, open) }
+            state.document != null -> key(state.section) { Article(connection, page, state, { place.over = Place.Over.Mark(page, it) }, open) }
             problem != null -> Page { Note(problem, "重试", open) }
             else -> Box(Modifier.fillMaxSize(), Alignment.Center) { Working("正在读取…") }
         }
@@ -157,12 +157,11 @@ private fun Drafts(state: ReaderPage.State, page: ReaderPage) =
     }
 
 @Composable
-private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.State, open: () -> Unit) {
+private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.State, mark: (String) -> Unit, open: () -> Unit) {
     val section = state.section
     val context = LocalContext.current
     // The title is the first row, so every block sits one further down.
     val rows = rememberLazyListState((page.place(section) ?: -1) + 1)
-    var mark by remember { mutableStateOf<String?>(null) }
     var footnote by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(rows) { snapshotFlow { rows.firstVisibleItemIndex }.collect { page.keepPlace(section, it - 1) } }
     // Only once the person has moved, because a short article shows its end at once.
@@ -178,8 +177,8 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
         BlockTouch({ path ->
             TextTouch({ start, end, writes ->
                 val id = page.highlight(path, start, end)
-                if (id == null) tell(context, "没有存下这处划线，请重新选择。") else if (writes) mark = id
-            }, { mark = it }, links, { footnote = it })
+                if (id == null) tell(context, "没有存下这处划线，请重新选择。") else if (writes) mark(id)
+            }, mark, links, { footnote = it })
         }, links) { name, data -> context.lend(name, data) }
     }
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -199,7 +198,6 @@ private fun Article(connection: Connection, page: ReaderPage, state: ReaderPage.
             Box(Modifier.widthIn(max = 666.dp).fillMaxWidth()) { BlockView(block, listOf(index), page, state, touch) }
         }
     }
-    mark?.let { id -> MarkDialog(page, state, id) { mark = null } }
     footnote?.let { label ->
         AlertDialog({ footnote = null }, { PlainButton("关闭") { footnote = null } }, containerColor = Spark.colors.paper, title = { Text("注释 $label") },
                     text = { SelectionContainer(Modifier.verticalScroll(rememberScrollState())) { Text(state.footnote(label)?.let(ArticleText::plain) ?: "文中没有这条注释。") } })
@@ -225,21 +223,19 @@ private fun Clipping(connection: Connection, page: ReaderPage) {
     }
 }
 
+/** The note of one highlight. Leaving in any way keeps what was written. */
 @Composable
-private fun MarkDialog(page: ReaderPage, state: ReaderPage.State, id: String, close: () -> Unit) {
-    val highlight = state.record.highlights.firstOrNull { it.id == id } ?: return
-    var words by remember(id) { mutableStateOf(highlight.note) }
-    // Closing in any way keeps what was written.
-    val keep = { if (words.trim() != highlight.note) page.setNote(id, words.trim()); close() }
-    AlertDialog(keep, { PlainButton("完成", run = keep) }, containerColor = Spark.colors.paper,
-                dismissButton = { PlainButton("删除划线", Spark.colors.warm) { page.removeHighlight(id); close() } },
-                title = { Text("笔记") },
-                text = {
-                    Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
-                        (state.spots[id]?.quote ?: highlight.quote)?.let { Text(it.take(300), color = Spark.colors.muted) }
-                        Field(words, { words = it }, "笔记", hint = "写下想法", lines = 8)
-                    }
-                })
+fun MarkScreen(page: ReaderPage, id: String, close: () -> Unit) {
+    val state by page.state.collectAsStateWithLifecycle()
+    val highlight = state.record.highlights.firstOrNull { it.id == id }
+    var words by remember(id) { mutableStateOf(highlight?.note.orEmpty()) }
+    BackHandler(onBack = close)
+    Sheet("划线", "完成", close) {
+        if (highlight == null) return@Sheet
+        (state.spots[id]?.quote ?: highlight.quote)?.let { Text(it.take(600), Modifier.background(Spark.colors.mark)) }
+        Field(words, { words = it; page.setNote(id, it) }, "笔记", hint = "写下想法", lines = 12)
+        PlainButton("删除划线", Spark.colors.warm) { page.removeHighlight(id); close() }
+    }
 }
 
 /** All highlights of one article with a thought about the whole. */
@@ -249,6 +245,7 @@ fun NotesScreen(page: ReaderPage, close: () -> Unit) {
     val context = LocalContext.current
     var reflection by remember(page) { mutableStateOf(state.record.reflection) }
     var editing by remember(page) { mutableStateOf<String?>(null) }
+    editing?.let { return MarkScreen(page, it) { editing = null } }
     BackHandler(onBack = close)
     Sheet("笔记", "关闭", close) {
         Field(reflection, { reflection = it; page.setReflection(it) }, "读后想法", hint = "读后想法", lines = 12)
@@ -267,7 +264,6 @@ fun NotesScreen(page: ReaderPage, close: () -> Unit) {
         }
         if (state.notesText.isNotEmpty()) PlainButton("分享全部笔记") { context.share(state.document?.title.orEmpty(), state.notesText) }
     }
-    editing?.let { id -> MarkDialog(page, state, id) { editing = null } }
 }
 
 private fun Context.start(intent: Intent, problem: String) = try { startActivity(intent) } catch (_: ActivityNotFoundException) { tell(this, problem) }

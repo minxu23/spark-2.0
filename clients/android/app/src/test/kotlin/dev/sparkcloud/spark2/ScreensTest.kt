@@ -1,0 +1,182 @@
+package dev.sparkcloud.spark2
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.net.Uri
+import android.os.Looper
+import android.text.Spanned
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.sparkcloud.spark2.core.Clip
+import dev.sparkcloud.spark2.core.NamedFile
+import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** The real screens over a real library, in a window of the size of a phone. With `SPARK_SHOTS` every step leaves a picture there. */
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "zh-rCN-w390dp-h844dp-xhdpi")
+class ScreensTest {
+    @get:Rule val screen = createAndroidComposeRule<MainActivity>(StandardTestDispatcher())
+    private val app get() = ApplicationProvider.getApplicationContext<SparkApp>()
+
+    private fun shot(name: String) {
+        val folder = System.getenv("SPARK_SHOTS") ?: return
+        screen.waitForIdle()
+        val view = screen.activity.window.decorView
+        val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        screen.runOnUiThread { view.draw(Canvas(picture)) }
+        File(folder).mkdirs()
+        File(folder, "$name.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** The main thread of these tests stands still while a test waits. */
+    private fun wait(fits: () -> Boolean) = screen.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); fits() }
+
+    private fun waitFor(text: String, gone: Boolean = false) = wait { screen.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isEmpty() == gone }
+
+    private fun texts(view: View = screen.activity.window.decorView): List<TextView> =
+        if (view is TextView) listOf(view) else if (view is ViewGroup) (0 until view.childCount).flatMap { texts(view.getChildAt(it)) } else emptyList()
+
+    private fun start() {
+        screen.onNodeWithText("直接使用").performClick()
+        waitFor("本机资料库")
+    }
+
+    private fun collect(title: String, text: String, files: List<NamedFile> = emptyList()): String {
+        var id = ""
+        var done = false
+        screen.runOnUiThread { app.session.work { id = app.session.openLibrary()!!.collect(Clip(title, text = text, files = files)); done = true } }
+        wait { done }
+        return id
+    }
+
+    @Test fun writesANoteAndReadsItAgain() {
+        shot("01-welcome")
+        start()
+        waitFor("今天还没有收录")
+        shot("02-today-empty")
+        screen.onNodeWithContentDescription("收录").performClick()
+        screen.onNode(hasSetTextAction() and hasText("想到什么写什么", substring = true)).performTextInput("第一条随手记\n\n这里是正文。")
+        shot("03-add")
+        screen.onNodeWithText("存下").performScrollTo().performClick()
+        waitFor("选择文件", gone = true)
+        waitFor("第一条随手记")
+        shot("04-today")
+        screen.onNodeWithText("第一条随手记").performClick()
+        wait { texts().any { "这里是正文" in it.text } }
+        shot("05-reader")
+    }
+
+    @Test fun marksWordsAndFindsThemAgain() {
+        start()
+        val square = Bitmap.createBitmap(600, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff4477aa.toInt()) }
+        val picture = ByteArrayOutputStream().also { square.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        collect("阅读样式", """开头一段，有**重点**、[链接](https://example.com)和脚注[^1]。这一段写长一些，看看折行以后的行距是不是和设计稿一样，中英文 mixed text 也要好看。
+
+## 小标题
+
+- 第一项
+- 第二项写得长一些，这样它会折到第二行，可以看出缩进对不对齐
+  - 里面一层
+
+> 引用的一段话，也可以划线。
+
+| 名称 | 数量 |
+|---|---|
+| 苹果 | 三个 |
+
+${'$'}${'$'}E = mc^2${'$'}${'$'}
+
+![](attachments/a.png)
+
+```
+let x = 1
+```
+
+[^1]: 脚注的内容。
+""", listOf(NamedFile("a.png", picture)))
+        waitFor("阅读样式")
+        screen.onAllNodesWithText("阅读样式")[0].performClick()
+        wait { texts().any { it.text.startsWith("开头一段") } }
+        shot("10-article")
+        val words = texts().first { it.text.startsWith("开头一段") }
+        screen.runOnUiThread {
+            words.requestFocus()
+            android.text.Selection.setSelection(words.text as android.text.Spannable, 6, 8)
+            val menu = org.robolectric.fakes.RoboMenu(app)
+            val mode = words.startActionMode(words.customSelectionActionModeCallback, android.view.ActionMode.TYPE_FLOATING)!!
+            words.customSelectionActionModeCallback.onCreateActionMode(mode, menu)
+            assertEquals(listOf("划线", "写笔记"), (0 until menu.size()).map { menu.getItem(it).title })
+            words.customSelectionActionModeCallback.onActionItemClicked(mode, menu.getItem(1))
+        }
+        waitFor("删除划线")
+        shot("11-note")
+        screen.onNode(hasSetTextAction() and hasText("写下想法")).performTextInput("值得再看")
+        screen.onNodeWithText("完成").performClick()
+        screen.waitForIdle()
+        val text = texts().first { it.text.startsWith("开头一段") }.text as Spanned
+        assertTrue(text.getSpans(6, 8, Shade::class.java).isNotEmpty())
+        shot("12-marked")
+        screen.onNodeWithContentDescription("笔记").performClick()
+        waitFor("值得再看")
+        shot("13-notes")
+        screen.onNodeWithText("关闭").performClick()
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        waitFor("移到废纸篓")
+        shot("14-menu")
+        screen.onNodeWithText("移到废纸篓").performClick()
+        waitFor("今天还没有收录")
+        screen.onNodeWithText("书架").performClick()
+        waitFor("废纸篓")
+        shot("15-shelf")
+        screen.onNodeWithText("废纸篓").performClick()
+        waitFor("恢复")
+        screen.onNodeWithText("恢复").performClick()
+        waitFor("废纸篓是空的")
+        screen.onNodeWithText("关闭").performClick()
+        screen.onNodeWithText("全部资料").performClick()
+        waitFor("阅读样式")
+        shot("16-list")
+        screen.onNodeWithText("我的").performClick()
+        waitFor("占用")
+        shot("17-mine")
+    }
+
+    @Test fun takesWhatAnotherAppShares() = runBlocking {
+        val shared = Incoming.from(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "一篇好文章 https://example.com/a?utm_source=x"), app)
+        assertEquals("一篇好文章", shared.title)
+        assertTrue(shared.address!!.startsWith("https://example.com/a"))
+        val uri = Uri.parse("content://other/one.md")
+        shadowOf(app.contentResolver).registerInputStream(uri, "# 标题\n\n正文".byteInputStream())
+        val file = Incoming.from(Intent(Intent.ACTION_SEND).setType("text/markdown").putExtra(Intent.EXTRA_STREAM, uri), app)
+        assertEquals("# 标题\n\n正文", file.text)
+        // Another app must not make Spark read its own files.
+        val own = Incoming.from(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, Uri.parse("file:///data/data/x")), app)
+        assertEquals(1, own.missed)
+        assertTrue(own.isEmpty)
+    }
+}

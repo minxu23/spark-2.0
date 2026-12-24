@@ -39,6 +39,14 @@ object WebAddress {
 
     fun host(address: String): String? = address.toHttpUrlOrNull()?.host
 
+    /** Whether a page may load this script or style: only from its own site and never from the network at home. */
+    fun isOwnPart(page: String, part: String): Boolean {
+        fun site(url: okhttp3.HttpUrl) = url.topPrivateDomain() ?: url.host
+        val from = page.toHttpUrlOrNull() ?: return false
+        val url = part.toHttpUrlOrNull() ?: return false
+        return url.isHttps && !isPrivate(url.host) && site(url) == site(from)
+    }
+
     /** The page that opened may belong to the same site under another name, and to no other. */
     fun isSameSite(one: String, other: String): Boolean {
         val first = one.toHttpUrlOrNull() ?: return false

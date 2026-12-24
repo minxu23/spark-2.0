@@ -5,6 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -55,7 +57,7 @@ fun AddScreen(connection: Connection, place: Place, note: NoteDraft) {
             return@Sheet
         }
         problem?.let { Note(it) }
-        Panel {
+        Part {
             Text("网页", fontWeight = FontWeight.SemiBold)
             Field(link, { link = it; problem = null }, "网页地址", hint = "https://…", keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri))
             PlainButton("收录网页", if (link.isBlank()) Spark.colors.muted else Spark.colors.accent) {
@@ -65,7 +67,7 @@ fun AddScreen(connection: Connection, place: Place, note: NoteDraft) {
                 else scope.launch { incoming = Incoming.of(address, "", emptyList(), context) }
             }
         }
-        Panel {
+        Part {
             Text("随手记", fontWeight = FontWeight.SemiBold)
             Field(words, { words = it; note.set(it); problem = null }, "随手记", hint = "想到什么写什么，第一行会作为标题", lines = 14)
             PlainButton(if (saving) "正在存…" else "存下", if (!SparkText.hasVisibleText(words) || saving) Spark.colors.muted else Spark.colors.accent) {
@@ -84,7 +86,7 @@ fun AddScreen(connection: Connection, place: Place, note: NoteDraft) {
                 }
             }
         }
-        Panel {
+        Part {
             Text("文件", fontWeight = FontWeight.SemiBold)
             Meta("图片和 PDF 作为附件，文本和 Markdown 成为正文。一次最多 32 个，合计不超过 10 MB。")
             PlainButton("选择文件") { pick.launch("*/*") }
@@ -92,6 +94,9 @@ fun AddScreen(connection: Connection, place: Place, note: NoteDraft) {
         Meta("在浏览器或其他应用里点「分享」，再选「收录到 Spark」，也能存进来。")
     }
 }
+
+@Composable
+private fun Part(content: @Composable ColumnScope.() -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
 
 /** Changes the title and the text. */
 @Composable

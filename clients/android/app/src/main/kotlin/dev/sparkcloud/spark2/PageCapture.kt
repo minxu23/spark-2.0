@@ -25,7 +25,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -118,7 +117,6 @@ class PageCapture(private val context: Context) : PageReader {
     }
 
     private inner class Visit(val origin: String) : WebViewClient() {
-        private val site = origin.toHttpUrlOrNull()?.let { it.topPrivateDomain() ?: it.host }
         @Volatile private var failure: Exception? = null
         private var hops = 0
         var finished = false
@@ -136,10 +134,8 @@ class PageCapture(private val context: Context) : PageReader {
         }
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-            val url = request.url.toString().toHttpUrlOrNull()
-            val isOwn = url != null && url.isHttps && !WebAddress.isPrivate(url.host) &&
-                if (request.isForMainFrame) WebAddress.isSameSite(origin, url.toString()) else (url.topPrivateDomain() ?: url.host) == site
-            if (isOwn) return null
+            val url = request.url.toString()
+            if (if (request.isForMainFrame) WebAddress.isSameSite(origin, url) else WebAddress.isOwnPart(origin, url)) return null
             if (request.isForMainFrame) refuse("网页跳转到了其他网站，可能需要登录或验证。请打开原网页，或手动粘贴。")
             return WebResourceResponse("text/plain", "utf-8", 403, "Refused", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         }

@@ -123,7 +123,7 @@ fun PrimaryButton(text: String, enabled: Boolean = true, run: () -> Unit) = Butt
 
 @Composable
 fun PlainButton(text: String, color: Color = Spark.colors.accent, run: () -> Unit) =
-    TextButton(run, Modifier.widthIn(min = 1.dp).heightIn(min = 48.dp), contentPadding = PaddingValues(vertical = 8.dp), shape = RoundedCornerShape(8.dp)) { Text(text, color = color, style = Spark.body, fontWeight = FontWeight.Medium) }
+    TextButton(run, Modifier.widthIn(min = 1.dp).heightIn(min = 48.dp), contentPadding = PaddingValues(vertical = 8.dp), shape = RoundedCornerShape(8.dp)) { Text(text, Modifier.widthIn(min = 48.dp), color, style = Spark.body, fontWeight = FontWeight.Medium) }
 
 /** A short message with what to do next. */
 @Composable

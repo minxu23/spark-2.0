@@ -57,7 +57,7 @@ data class ArticleText(val text: String, val spans: List<Span>) {
         private fun looksLikeTeX(text: String) = text.any { it in "\\^_={}" }
 
         /** The TeX of a block that is one formula and nothing else. */
-        internal fun wholeFormula(source: String): String? {
+        fun wholeFormula(source: String): String? {
             val text = source.trim()
             val dollars = text.startsWith("$$") && text.endsWith("$$")
             val brackets = text.startsWith("\\[") && text.endsWith("\\]")

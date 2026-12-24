@@ -75,7 +75,8 @@ fun BlockView(block: ArticleBlock, path: List<Int>, page: ReaderPage, state: Rea
             if (formula != null) FormulaView(formula, Modifier.padding(bottom = below)) else words(kind.text, path, Modifier.padding(bottom = below))
         }
         is Kind.Item -> Row(Modifier.padding(start = 23.dp * kind.depth, bottom = below * 0.6f), Arrangement.spacedBy(8.dp)) {
-            Text(kind.marker, color = Spark.colors.muted, style = reading)
+            // Latin letters alone stand a little higher than a line with Chinese ones.
+            Text(kind.marker, Modifier.padding(top = 4.dp), color = Spark.colors.muted, style = reading)
             words(kind.text, path)
         }
         is Kind.Quote -> {

@@ -51,6 +51,7 @@ class Place {
         data object Add : Over
         data object Trash : Over
         class Edit(val id: String) : Over
+        class Mark(val page: ReaderPage, val id: String) : Over
         class Notes(val page: ReaderPage) : Over
     }
 
@@ -110,6 +111,7 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
             Place.Over.Add -> AddScreen(connection, place, note)
             Place.Over.Trash -> TrashScreen(connection, place)
             is Place.Over.Edit -> EditorScreen(connection, over.id) { place.over = null }
+            is Place.Over.Mark -> MarkScreen(over.page, over.id) { place.over = null }
             is Place.Over.Notes -> NotesScreen(over.page) { place.over = null }
             null -> Unit
         }

@@ -112,7 +112,7 @@ class DocumentEditor internal constructor(private val id: String, private val co
 }
 
 /** The note that is being written before it becomes an article. It survives when Spark is ended. */
-class NoteDraft internal constructor(root: File) {
+class NoteDraft(root: File) {
     private val file = File(root, "note.txt")
     var text: String = try { file.contents()?.let { String(it) }.orEmpty() } catch (_: IOException) { "" }
         private set
