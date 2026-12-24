@@ -497,6 +497,8 @@ public extension ShelfItem {
     public internal(set) var local: Connection?
     /// Whether the screens show it instead of the service, which goes on in the background.
     public internal(set) var showsLocal = false
+    /// Keeps the library and the connected service alike, once the person agreed.
+    public private(set) var librarySync: LibrarySync?
     public private(set) var pairing: Pairing?
     /// True until a saved credential has been checked.
     public private(set) var restoring = false
@@ -692,6 +694,7 @@ public extension ShelfItem {
         restoreProblem = nil
         notice = remember && !remembers ? "无法把凭据存入钥匙串，退出 App 后需要重新配对。" : nil
         new.sync.start()
+        startLibrarySync(new)
         Task { await followHandoff() }
     }
 
@@ -805,6 +808,23 @@ public extension ShelfItem {
         new.unconfirmed = true
         connection = new
         new.sync.start()
+        startLibrarySync(new)
+    }
+
+    private func startLibrarySync(_ connection: Connection) {
+        librarySync?.stop()
+        guard let library else { return }
+        let sync = LibrarySync(library: library, connection: connection)
+        librarySync = sync
+        guard sync.isPossible else { return }
+        openLibrary()
+        connection.store.erased = { [weak sync] in sync?.forgetStates() }
+        local?.store.erased = { [weak sync] in sync?.forgetStates() }
+        local?.store.changed = { [weak sync] _ in sync?.soon() }
+        Task { [weak sync] in
+            await library.tell { [weak sync] in Task { @MainActor [weak sync] in sync?.soon() } }
+            await sync?.resume()
+        }
     }
 
     public func setRemember(_ on: Bool) {
@@ -839,6 +859,8 @@ public extension ShelfItem {
             work = nil
         }
         connection?.ended = true
+        librarySync?.stop()
+        librarySync = nil
         connection?.clear(keepsQuotes: expired)
         if !expired { ReadingStore.dropQuotes(in: notes); DraftStore.erase(in: notes); OfflineShelf.erase(in: notes) }
         connection = nil
@@ -877,6 +899,7 @@ public extension ShelfItem {
             if info.allowsTheSame(as: connection.info), status.expires == connection.expires {
                 connection.unconfirmed = false
                 await connection.sync.resume()
+                Task { await librarySync?.resume() }
                 await followHandoff()
                 // These were asked for without a network. A list that is asking right now came here by itself.
                 for list in [connection.today, connection.shelf] where list.problem != nil && !list.loading { await list.reload() }

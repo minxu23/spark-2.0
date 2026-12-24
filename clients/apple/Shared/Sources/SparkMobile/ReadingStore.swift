@@ -130,6 +130,9 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     /// Told about every change that a person made on purpose.
     @ObservationIgnored var changed: ((ShelfItem.Key) -> Void)?
 
+    /// Told after the person erased everything here.
+    @ObservationIgnored var erased: (() -> Void)?
+
     @ObservationIgnored private var records = [ShelfItem.Key: ReadingRecord]()
     /// Counts erasures. An answer that was asked for before one must not bring anything back or take anything away.
     @ObservationIgnored private(set) var erasures = 0
@@ -286,6 +289,7 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
         (records, loaded, dirty, problem) = ([:], true, false, nil)
         erasures += 1
         stamp += 1
+        erased?()
         // The choice about syncing was not a note.
         if syncs != nil { dirty = true; saveSoon() }
     }
