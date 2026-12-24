@@ -195,7 +195,7 @@ struct ShelfListing: View {
             if !list.onlyToday, connection.isLocal {
                 Picker("排序", selection: $order) { ForEach(ShelfOrder.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.inline)
             }
-            Button("选择多篇") { work.picked = [] }.disabled(list.items.isEmpty)
+            Button("选择多篇") { work.picked = [] }.disabled((onScreen + noted + local).isEmpty)
             if !list.filter.source.isEmpty {
                 Toggle("在「今天」和「全部资料」里折成一行", isOn: Binding(get: { connection.folded.names.contains(list.filter.source) }, set: { connection.folded.set(list.filter.source, $0) }))
                 if connection.isLocal {
@@ -283,7 +283,7 @@ struct ShelfListing: View {
                 }
             }
         }
-        .modifier(RowQuestions(connection: connection, work: work, items: shown + noted + local))
+        .modifier(RowQuestions(connection: connection, work: work, items: onScreen + noted + local))
         .task(id: Counted(stamp: connection.store.stamp, rows: list.items.count, folded: connection.folded.names)) {
             if connection.isLocal, !connection.folded.names.isEmpty { await session.subscriptions?.count() }
         }
@@ -313,6 +313,12 @@ struct ShelfListing: View {
             // Goes on by itself when the person leaves the page.
             if connection.isLocal, let subscriptions = session.subscriptions { Task { await subscriptions.check() } }
         }
+    }
+
+    /// Nobody chooses what stands under a closed day.
+    private var onScreen: [ShelfItem] {
+        guard !list.closed.isEmpty, list.hasDays, connection.hasFilters else { return shown }
+        return ShelfDays.of(shown, moment: list.moment).filter { !list.closed.contains($0.id) }.flatMap(\.items)
     }
 
     /// Found only in the notes of this phone.

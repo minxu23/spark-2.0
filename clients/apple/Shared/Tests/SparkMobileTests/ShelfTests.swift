@@ -178,6 +178,15 @@ import Testing
         #expect(page.current.first { $0.id == page.placeID }?.kind == .code("let answer = 42"))
     }
 
+    @Test func todayStaysByDayWhateverTheShelfIsSortedBy() async throws {
+        let library = library
+        try await add(library, "乙", at: Int(Date.now.timeIntervalSince1970))
+        let connection = try await opened(library).connection
+        await connection.shelf.reload(order: .name)
+        await connection.today.reload(order: .name)
+        #expect(connection.shelf.order == .name && connection.today.order == .newest && connection.today.hasDays && connection.today.items.count == 1)
+    }
+
     @Test func aSearchDoesNotFollowTheOrderOfTheList() async throws {
         let library = library
         for number in 0..<160 { try await add(library, "文章 \(number)", "常见的词。", at: 1000 - number) }

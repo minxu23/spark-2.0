@@ -5,6 +5,18 @@ import Testing
 
 @MainActor struct AcquisitionTests {
     private let url=URL(string:"https://example.org/feed")!
+    @Test(arguments: [
+        ("<script type='application/ld+json'>{\"@graph\":[{\"@type\":\"WebSite\",\"name\":\"站\"},{\"@type\":[\"NewsArticle\"],\"datePublished\":\"2026-12-01T08:30:00+08:00\",\"author\":[{\"name\":\"林一\"},{\"name\":\"周文\"}]}]}</script><meta name='author' content='网站'>", "林一、周文", "2026-12-01T08:30:00+08:00"),
+        ("<meta name='author' content=' Lin  Yi '><meta property='article:published_time' content='2026-12-01'>", "Lin Yi", "2026-12-01"),
+        ("<script type='application/ld+json'>{broken</script><meta property='article:author' content='林一'>", "林一", ""),
+        ("", "", "")])
+    @MainActor func aPageTellsItsAuthorAndDate(_ head:String,_ author:String,_ published:String) async throws {
+        let text = String(repeating:"这是一段足够长的合成正文，用来检查网页自己写明的作者和日期。",count:12)
+        let page = try await WebCapture().capture(try #require(URL(string:"https://example.org/story")),requiresBody:true,
+            fixture:"<html><head><title>合成网页</title>\(head)</head><body><article><h1>合成网页</h1><p>\(text)</p><p>\(text)</p></article></body></html>")
+        #expect(page.author == author && page.published == published && page.markdown.contains("合成正文"))
+    }
+
     @Test func delayedAndRedirected() async throws {
         _ = NSApplication.shared
         #expect(WebCapture.allows(URL(string:"https://www.example.org/next")!,from:url))

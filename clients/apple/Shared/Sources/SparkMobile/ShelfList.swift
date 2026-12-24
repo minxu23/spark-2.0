@@ -55,7 +55,7 @@ import SparkCore
     /// Reads the first page. The current list stays until the new one arrives.
     public func reload(query: String? = nil, order: ShelfOrder? = nil, now: Date = Date()) async {
         round += 1
-        let wanted = query ?? self.query, sorted = connection?.isLocal == true ? order ?? self.order : .newest
+        let wanted = query ?? self.query, sorted = connection?.isLocal == true && !onlyToday ? order ?? self.order : .newest
         await load(query: wanted, order: sorted, after: "", start: onlyToday ? Self.week(now) : 0, round: round)
     }
 
