@@ -147,7 +147,7 @@ private struct PictureView: View {
             if let address = ArticleBlock.webAddress(source) {
                 // Loading it here would tell another site what is being read.
                 Link(destination: address) {
-                    Text("图片：\(alt.isEmpty ? address.host() ?? "外部图片" : alt)（在浏览器打开）").multilineTextAlignment(.leading)
+                    Text("图片没有存下：\(alt.isEmpty ? address.host() ?? "外部图片" : alt)（在浏览器打开）").multilineTextAlignment(.leading)
                         .frame(minHeight: 44).contentShape(.rect)
                 }
                 .font(.callout)
@@ -173,7 +173,7 @@ private struct PictureView: View {
         .task(id: page.pictures) {
             guard page.pictures == .ready, picture == nil, let data else { return }
             let decoded = await Task.detached { decodePicture(data, pixels: 2400) }.value
-            picture = decoded.map { UIImage(cgImage: $0, scale: 3, orientation: .up) }
+            picture = decoded.map { UIImage(cgImage: $0) }
             damaged = decoded == nil
         }
     }

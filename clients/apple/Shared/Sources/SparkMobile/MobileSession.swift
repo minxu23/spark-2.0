@@ -538,6 +538,7 @@ public extension ShelfItem {
     /// The summaries that this phone writes, and the model that the person chose for them.
     public let episodes: Episodes?
     let readPage: Clipper.Read
+    let loadFeed: Subscriptions.Load
     private let send: SparkTransport.Send
     private let pause: @Sendable (Duration) async throws -> Void
     private var work: Task<Void, Never>?
@@ -553,7 +554,7 @@ public extension ShelfItem {
                 pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.store = store
         self.notes = notes
-        (self.library, self.readPage) = (library, readPage)
+        (self.library, self.readPage, self.loadFeed) = (library, readPage, loadFeed)
         self.send = send
         self.pause = pause
         subscriptions = library.map { Subscriptions(library: $0, load: loadFeed) }

@@ -429,7 +429,7 @@ public struct CaptureFailure: LocalizedError, Sendable {
                 if(t==='PRE')return '\n\n```\n'+n.textContent+'\n```\n\n'
                 if(t==='CODE')return '`'+body()+'`'
                 if(t==='BR')return '\n'
-                if(t==='IMG'){let src=link(source(n));return src?'\n\n!['+(n.alt||'')+'](<'+src+'>)\n\n':''}
+                if(t==='IMG'){let src=link(source(n));return src?'\n\n!['+(n.alt||'').replace(/[\[\]\s]+/g,' ').trim()+'](<'+src+'>)\n\n':''}
                 if(t==='A'&&n.hasAttribute('href')&&link(n.getAttribute('href'),wantsArticle)) {
                   const text = body(), end = '](<'+link(n.getAttribute('href'),wantsArticle)+'>)'
                   if (!wantsArticle) return '['+text+end

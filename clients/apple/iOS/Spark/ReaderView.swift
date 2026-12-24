@@ -25,6 +25,11 @@ struct ReaderView: View {
     @State private var listening = false
     @State private var citing = false
     @State private var outlining = false
+    /// The same for every article that has translations.
+    @AppStorage("reading.language") private var chosen = Bilingual.Language.both
+    /// Until the person chooses again, because a passage was asked for that the choice hides.
+    @State private var showsBoth = false
+    private var language: Bilingual.Language { showsBoth ? .both : chosen }
     @State private var editor: DocumentEditor?
     @State private var archiving = false
     @State private var archiveProblem: String?
@@ -108,7 +113,11 @@ struct ReaderView: View {
                     if key != page.item.key { cited = page.sibling(key) }
                 }
             }
-            .sheet(isPresented: $outlining) { OutlineView(page: page).presentationDetents([.medium, .large]) }
+            // A note may stand on the text that is hidden.
+            .onChange(of: page.passages) {
+                if let block = page.placeID, !page.shows(block, in: language) { showsBoth = true }
+            }
+            .sheet(isPresented: $outlining) { OutlineView(page: page, language: language).presentationDetents([.medium, .large]) }
             .confirmationDialog("用模型重新写一次？", isPresented: $rewriting, titleVisibility: .visible) {
                 Button("重新写") { page.episodes?.start(page.item.id, title: page.document?.title ?? page.item.title) }
             } message: {
@@ -123,6 +132,7 @@ struct ReaderView: View {
                 Text(page.clipper != nil ? (session.librarySync?.isOn == true ? "同步过的文章，在服务上也会移到废纸篓。" : "") + "可以在书架底部的废纸篓里恢复。" : page.isShared ? "所有设备上都不再显示，共享也会停止。以后恢复，要在 Mac 或网页版重新共享。" : "所有设备上都不再显示。可以在书架底部的废纸篓里恢复。")
                     + Text(page.hasDraft ? "没保存的修改会留在「我的」里。" : "")
             }
+            .alert("没有划线", isPresented: Binding(get: { marking.failure != nil }, set: { if !$0 { marking.failure = nil } })) {} message: { Text(simplified: marking.failure ?? "") }
             .sheet(item: $marking.footnote) { footnote in
                 FootnoteView(label: footnote.id, text: page.footnote(footnote.id))
             }
@@ -206,12 +216,14 @@ struct ReaderView: View {
                 Menu("更多", systemImage: "ellipsis.circle") {
                     // The one under the title is out of reach in the middle of a text.
                     if page.sections.count > 1 { drafts.pickerStyle(.inline) }
+                    if page.bilingual != nil { languages.pickerStyle(.inline) }
                     if outline.count > 1 {
                         Button("目录") { outlining = true }
                     }
                     Toggle("稍后再读", isOn: Binding(get: { state.later == true }, set: { page.set(.later, $0) }))
                     Toggle("已读", isOn: Binding(get: { state.read == true }, set: { page.set(.read, $0) }))
                     if page.item.kind == .doc { Button("附件") { listing = true } }
+                    if let clipper = page.clipper, page.hasWebPictures { Button("存下网页里的图片") { Task { await clipper.fetchPictures(page.item.id) } } }
                     if page.canEdit {
                         Button("编辑标题和正文") { editor = page.editor() }
                         Button("移到废纸篓", role: .destructive) { archiving = true }
@@ -235,10 +247,10 @@ struct ReaderView: View {
                 if page.current.isEmpty {
                     Note(text: "这份资料没有可读的文字。")
                 }
-                ForEach(page.current) { block in
-                    BlockView(block: block, page: page)
+                ForEach(page.current.filter { page.shows($0.id, in: language) }) { block in
+                    piece(block)
                         .background {
-                            if !placed, block.id == page.placeID {
+                            if !placed, block.id == page.placeID.map({ page.visible($0, in: language) }) {
                                 Color.clear.onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).minY } action: { offset = $0 }
                                     .onDisappear { offset = nil }
                             }
@@ -271,6 +283,13 @@ struct ReaderView: View {
         .task(id: page.document?.rev) { await page.loadPictures() }
     }
 
+    @ViewBuilder private func piece(_ block: ArticleBlock) -> some View {
+        if language == .chinese, let body = page.bilingual?.body(of: block) {
+            // The translation alone is the text and no quote. Its highlights know it by the same path.
+            VStack(alignment: .leading, spacing: 0) { ForEach(body) { BlockView(block: $0, page: page, path: [block.id]) } }
+        } else { BlockView(block: block, page: page) }
+    }
+
     private func offline(_ since: Date) -> some View {
         HStack(spacing: 12) {
             Text("连不上服务。这是\(since.formatted(.relative(presentation: .named)))存在这台设备上的版本。")
@@ -282,6 +301,10 @@ struct ReaderView: View {
         .background(Color.tone(.soft))
     }
 
+    private var languages: some View {
+        Picker("语言", selection: Binding(get: { language }, set: { (chosen, showsBoth) = ($0, false) })) { ForEach(Bilingual.Language.allCases, id: \.self) { Text($0.title).tag($0) } }
+    }
+
     private var drafts: some View {
         Picker("稿件", selection: Binding(get: { page.section }, set: page.show)) {
             ForEach(page.sections, id: \.self) { Text($0.title(page.item.kind)).tag($0) }
@@ -289,13 +312,15 @@ struct ReaderView: View {
     }
 
     /// What makes the page go somewhere, as opposed to its own scrolling.
-    private var landing: Landing { Landing(section: page.section, jumps: page.jumps, rev: page.document?.rev, turns: turns) }
+    private var landing: Landing { Landing(section: page.section, jumps: page.jumps, rev: page.document?.rev, turns: turns,
+                                             language: page.bilingual == nil ? .both : language) }
 
     private struct Landing: Equatable {
         let section: ReadingSection
         let jumps: Int
         let rev: Int?
         let turns: Int
+        let language: Bilingual.Language
     }
 
     /// Where the text stands. Nothing observes it: an update of the page for every paragraph that passes would hold
@@ -341,7 +366,7 @@ struct ReaderView: View {
     private func land() async {
         position.resting?.cancel()
         (position.landing, position.rest) = (landing, page.placeID)
-        guard let place = page.placeID else {
+        guard let place = page.placeID.map({ page.visible($0, in: language) }) else {
             move(to: nil)
             placed = true
             return
@@ -375,8 +400,9 @@ struct ReaderView: View {
                 .filter { !$0.isEmpty }.joined(separator: " · "))
                 .font(.meta).foregroundStyle(Color.tone(.muted))
             if page.sections.count > 1 {
-                drafts.pickerStyle(.segmented).fixedSize()
+                drafts.pickerStyle(.segmented).controlSize(.large).fixedSize()
             }
+            if page.bilingual != nil { languages.pickerStyle(.segmented).controlSize(.large).fixedSize() }
             if let origin = page.origin, !origin.sources.isEmpty || origin.previous != nil {
                 Button(origin.sources.isEmpty ? "上一版" : "引用的原文 \(origin.sources.count) 处") { citing = true }.buttonStyle(RoomyButton()).font(.callout)
             }
@@ -390,6 +416,11 @@ struct ReaderView: View {
                 case .waiting: Note(text: "连上网络后会读取网页正文。", action: ("现在读取", { Task { await clipper.run() } }))
                 case .failed(let reason): Note(text: reason, action: ("重新读取", { Task { await clipper.retry(page.item.id) } }))
                 }
+            }
+            if let clipper = page.clipper {
+                if clipper.fetching.contains(page.item.id) {
+                    HStack(spacing: 10) { ProgressView(); Text("正在取图片…") }.font(.callout).foregroundStyle(Color.tone(.muted))
+                } else if let note = clipper.notes[page.item.id] { Note(text: note, action: page.hasWebPictures ? ("再取一次", { Task { await clipper.fetchPictures(page.item.id) } }) : nil) }
             }
             if let episodes = page.episodes, page.document != nil { EpisodeBar(page: page, episodes: episodes) }
             if let problem = page.notesProblem { Note(text: problem) }
@@ -495,6 +526,7 @@ private extension ReadingSection {
 /// The headings of the text, with the one the person reads.
 private struct OutlineView: View {
     let page: ReaderPage
+    let language: Bilingual.Language
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -503,7 +535,7 @@ private struct OutlineView: View {
             ScrollViewReader { reader in
                 List(outline) { heading in
                     Button {
-                        page.go(to: page.section, block: heading.id)
+                        page.go(to: page.section, block: page.visible(heading.id, in: language))
                         dismiss()
                     } label: {
                         Text(verbatim: heading.title).font(.rowTitle).fontWeight(heading.id == here ? .bold : nil)

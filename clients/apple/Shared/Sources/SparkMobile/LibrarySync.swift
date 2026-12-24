@@ -731,8 +731,10 @@ import SparkCore
                 guard !isFull else { return true }
                 try check()
                 try sending(id, pair.remote, whole, entry.rev)
-                rev = try await connection.writer.save(id: pair.remote, base: rev, request: UUID().uuidString, title: whole.title, body: whole.body)
-                note(id) { ($0.rev, $0.local, $0.digest, $0.title, $0.shared) = (rev, entry.rev, whole.digest, whole.title, false) }
+                rev = try await connection.writer.save(id: pair.remote, base: rev, request: UUID().uuidString, title: whole.title, body: whole.body,
+                                                             // Pictures of a page may have come after the article went there.
+                                                             attachments: whole.fileDigest == pair.fileDigest ? nil : whole.files.map { .init(name: $0.name, data: $0.data) })
+                note(id) { ($0.rev, $0.local, $0.digest, $0.fileDigest, $0.title, $0.shared) = (rev, entry.rev, whole.digest, whole.fileDigest, whole.title, false) }
                 outgoing[id]?.isKnown = true
             }
             allowed[id] = nil

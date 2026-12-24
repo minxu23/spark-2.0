@@ -14,7 +14,13 @@ import SparkCore
     public private(set) var loading = false
     public private(set) var problem: String?
     public private(set) var section = ReadingSection.body
-    public private(set) var blocks = [ReadingSection: [ArticleBlock]]()
+    public private(set) var blocks = [ReadingSection: [ArticleBlock]]() { didSet { bilinguals = blocks.compactMapValues { Bilingual($0) } } }
+    private var bilinguals = [ReadingSection: Bilingual]()
+    /// Where translations stand below their paragraphs.
+    public var bilingual: Bilingual? { bilinguals[section] }
+    public func shows(_ block: Int, in language: Bilingual.Language) -> Bool { bilingual?.shows(block, in: language) ?? true }
+    /// The block to go to when this one is not on the screen.
+    public func visible(_ block: Int, in language: Bilingual.Language) -> Int { bilingual?.visible(block, in: language) ?? block }
     /// Read together with the blocks. A long text has too many headings to read them again on every update of a view.
     private var outlines = [ReadingSection: [Heading]]()
     public private(set) var pictures = Pictures.none
@@ -27,6 +33,8 @@ import SparkCore
     @ObservationIgnored var paragraphs = [ReadingSection: [String]]()
     /// Counts the jumps that the screen has to follow, as opposed to its own scrolling.
     public private(set) var jumps = 0
+    /// Those of them that go to a passage somebody asked for, and not to where another device stopped.
+    public private(set) var passages = 0
     /// Where the highlights of this phone stand in the text. One that is missing here was not found again.
     public internal(set) var spots = [UUID: Spot]()
     /// Highlights whose words stand somewhere else since an edit. The person confirms the new place.
@@ -166,6 +174,7 @@ import SparkCore
     private func go(to block: Int) {
         place = block
         jumps += 1
+        passages += 1
     }
 
     /// Goes to a heading of the outline or to a note.
@@ -414,6 +423,29 @@ import SparkCore
         }
     }
 
+    /// In the order of the text. What was not found again comes last.
+    public var highlightsInOrder: [Highlight] {
+        func order(_ highlight: Highlight) -> [Int] {
+            guard let spot = spots[highlight.id] else { return [2] }
+            return [highlight.section == .summary ? 0 : 1] + spot.path + [spot.range.lowerBound]
+        }
+        return record.highlights.sorted { order($0).lexicographicallyPrecedes(order($1)) }
+    }
+
+    /// All notes of this article as Markdown, to copy or to give to another app. Empty when there are none.
+    public var notesText: String {
+        var parts = [String]()
+        func add(_ quote: String?, _ note: String) {
+            if let quote { parts.append("> " + quote.replacing("\n", with: "\n> ")) }
+            if !note.isEmpty { parts.append(note) }
+        }
+        if !record.reflection.isEmpty { parts.append(record.reflection) }
+        for highlight in highlightsInOrder { add(spots[highlight.id]?.quote ?? highlight.quote, highlight.note) }
+        for mark in document?.marks ?? [] { add(quote(of: mark), mark.note) }
+        guard !parts.isEmpty else { return "" }
+        return (["# " + (document?.title ?? item.title)] + parts + (original.map { ["原网页：\($0.absoluteString)"] } ?? [])).joined(separator: "\n\n") + "\n"
+    }
+
     /// Marks a range of the characters on the screen. The same range again gives the highlight that is there.
     @discardableResult public func highlight(_ range: Range<Int>, at path: [Int]) -> UUID? {
         if let same = highlights(at: path).first(where: { $0.range == range }) { return same.highlight.id }
@@ -515,8 +547,22 @@ import SparkCore
         store?.change(item.key, shows: false) { ($0.pages[SparkTransport.fingerprint(data)], $0.moved) = (page, Date()) }
     }
 
-    public var showsPictures: Bool {
-        item.kind == .doc && blocks.values.joined().contains { if case .image(_, let source) = $0.kind { ArticleBlock.attachment(source) != nil } else { false } }
+    public var showsPictures: Bool { hasPicture { ArticleBlock.attachment($0) != nil } }
+
+    /// Whether the text names pictures that lie on the web.
+    public var hasWebPictures: Bool { hasPicture { ArticleBlock.webAddress($0) != nil } }
+
+    private func hasPicture(_ fits: (String) -> Bool) -> Bool {
+        func has(_ blocks: [ArticleBlock]) -> Bool {
+            blocks.contains {
+                switch $0.kind {
+                case .image(_, let source): fits(source)
+                case .quote(let inner): has(inner)
+                default: false
+                }
+            }
+        }
+        return item.kind == .doc && blocks.values.contains(where: has)
     }
 
     /// Attachments come with the whole document, up to about 14 MB, so only an article with pictures asks for them.

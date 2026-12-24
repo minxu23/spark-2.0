@@ -9,6 +9,7 @@ struct NotesPanel: View {
     let follow: () -> Void
     @Environment(Marking.self) private var marking
     @State private var reflection = ""
+    @State private var copied = false
     @State private var editing: Editing?
     @State private var discarding: EarlierNotes.Item?
 
@@ -18,9 +19,20 @@ struct NotesPanel: View {
     }
 
     var body: some View {
-        let own = sorted, others = page.document?.marks ?? []
+        let own = page.highlightsInOrder, others = page.document?.marks ?? []
         List {
             if let problem = page.notesProblem { Note(text: problem).plainRow() }
+            if !page.notesText.isEmpty {
+                HStack(spacing: 24) {
+                    Button(copied ? "已复制" : "复制全部笔记") {
+                        UIPasteboard.general.string = page.notesText
+                        copied = true
+                    }
+                    ShareLink("分享", item: page.notesText)
+                }
+                .buttonStyle(RoomyButton()).font(.callout).labelStyle(.titleOnly).plainRow()
+                .onChange(of: page.notesText) { copied = false }
+            }
             Section {
                 TextField("读完有什么想法？", text: $reflection, axis: .vertical).lineLimit(2...12)
                     .foregroundStyle(Color.tone(.ink)).frame(minHeight: 44)
@@ -128,15 +140,6 @@ struct NotesPanel: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .plainRow()
-    }
-
-    /// In the order of the text. What was not found again comes last.
-    private var sorted: [Highlight] {
-        func order(_ highlight: Highlight) -> [Int] {
-            guard let spot = page.spots[highlight.id] else { return [2] }
-            return [highlight.section == .summary ? 0 : 1] + spot.path + [spot.range.lowerBound]
-        }
-        return page.record.highlights.sorted { order($0).lexicographicallyPrecedes(order($1)) }
     }
 
     private func remark(_ highlight: Highlight, _ spot: Spot?) -> String? {

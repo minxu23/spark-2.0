@@ -73,19 +73,21 @@ public actor WritingClient {
         // Only the library of a phone asks where a copy came from.
         if let original { payload["of"] = original }
         if let label { (payload["category"], payload["source"]) = (label.category, label.source) }
-        if !attachments.isEmpty {
-            payload["attachments"] = attachments.map {
-                ["name": $0.name, "data": $0.data.base64EncodedString(), "sha256": SparkTransport.fingerprint($0.data)]
-            }
-        }
+        if !attachments.isEmpty { payload["attachments"] = Self.fields(attachments) }
         let written: Written = try await call(.put, payload)
         guard written.id == id, written.rev == 1 else { throw ReadingProblem.unreadable }
     }
 
+    private static func fields(_ attachments: [Attachment]) -> [[String: String]] {
+        attachments.map { ["name": $0.name, "data": $0.data.base64EncodedString(), "sha256": SparkTransport.fingerprint($0.data)] }
+    }
+
     /// Replaces the text of the person's own article and returns the new revision. The service stops sharing it.
-    /// Attachments and labels stay, because they are not named here.
-    public func save(id: String, base: Int, request: String, title: String, body: String) async throws -> Int {
-        let written: Written = try await call(.put, ["id": id, "base": base, "request": request, "title": title, "body": body])
+    /// Attachments stay unless new ones are given, which take the place of all of them. Labels stay, because they are not named here.
+    public func save(id: String, base: Int, request: String, title: String, body: String, attachments: [Attachment]? = nil) async throws -> Int {
+        var payload: [String: Any] = ["id": id, "base": base, "request": request, "title": title, "body": body]
+        if let attachments { payload["attachments"] = Self.fields(attachments) }
+        let written: Written = try await call(.put, payload)
         guard written.id == id, written.rev > base else { throw ReadingProblem.unreadable }
         return written.rev
     }

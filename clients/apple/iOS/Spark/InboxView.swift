@@ -157,6 +157,8 @@ private struct SubmitView: View {
             ForEach(item.files, id: \.name) { file in
                 LabeledContent(file.name) { Text(Int64(file.size), format: .byteCount(style: .file)).foregroundStyle(Color.tone(.muted)) }
             }
+            // An episode becomes a task and no article.
+            if !fixed, !episode { Toggle("稍后再读", isOn: Binding(get: { item.later == true }, set: { on in inbox.edit(id) { $0.later = on ? true : nil } })).tint(Color.tone(.control)) }
             if !fixed || !remark.isEmpty { TextField("备注（可选）", text: $remark, axis: .vertical).lineLimit(1...8).disabled(fixed) }
         }
         Section {
@@ -252,6 +254,9 @@ private struct SubmitView: View {
 /// ＋: a link, a note or files. They go to the same list as things shared from other apps.
 struct AddView: View {
     let connection: Connection
+    /// Opened to write, so the keyboard comes at once.
+    var writes = false
+    @FocusState private var writing: Bool
     @Environment(Inbox.self) private var inbox
     @Environment(\.dismiss) private var dismiss
     @State private var picking = false
@@ -267,7 +272,7 @@ struct AddView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("写一条随手记，或贴一个链接", text: $inbox.draft, axis: .vertical).lineLimit(5...16)
+                    TextField("写一条随手记，或贴一个链接", text: $inbox.draft, axis: .vertical).lineLimit(5...16).focused($writing)
                     // Its own button of the system, so nothing is read from the clipboard before the tap.
                     if trimmed.isEmpty { PasteButton(payloadType: String.self) { texts in Task { @MainActor in inbox.draft = texts.first ?? "" } }.labelStyle(.titleAndIcon).tint(Color.tone(.accent)) }
                 } footer: {
@@ -292,7 +297,7 @@ struct AddView: View {
             .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
                 if case .success(let urls) = result { files += urls.filter { !files.contains($0) } }
             }
-            .onAppear { inbox.forgetProblem() }
+            .onAppear { inbox.forgetProblem(); writing = writes }
             .task(id: address) { known = connection.isLocal ? await session.collected(address) : nil }
             .onChange(of: files) { problem = nil }
         }
@@ -321,7 +326,7 @@ struct AddView: View {
             guard let data = try? Data(contentsOf: url) else { return problem = "「\(url.lastPathComponent)」读不出来，没有存下。" }
             read.append((url.lastPathComponent, data))
         }
-        let title = address.flatMap { URL(string: $0)?.host() } ?? trimmed.split(separator: "\n").first.map { String($0.prefix(60)) }
+        let title = address.flatMap { URL(string: $0)?.host() } ?? trimmed.split(separator: "\n").lazy.map({ $0.drop { "#> ".contains($0) } }).first { !$0.isEmpty }.map { String($0.prefix(60)) }
             ?? read.first?.name ?? "未命名"
         if let id = inbox.store(title: title, address: address, text: address == nil ? trimmed : "", remark: address == nil ? "" : remark, files: read) {
             (inbox.draft, saved) = ("", true)

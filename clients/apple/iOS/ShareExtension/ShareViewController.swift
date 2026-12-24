@@ -44,6 +44,7 @@ private struct ShareView: View {
     @State private var title = ""
     @State private var remark = ""
     @State private var staysHere = false
+    @State private var later = false
     @State private var problem: String?
     @State private var saving = false
     /// No service is connected, so there is nothing to choose.
@@ -75,6 +76,7 @@ private struct ShareView: View {
                     }
                     Section {
                         TextField("备注（可选）", text: $remark, axis: .vertical).lineLimit(1...6)
+                        Toggle("稍后再读", isOn: $later)
                     } footer: {
                         Text(goesToLibrary ? "只存在这台设备上，不上传。下次打开 Spark 时放进本机资料库。" : "现在只存在这台设备上，不上传。下次打开 Spark 时，核对内容和目标后再提交。")
                     }
@@ -108,7 +110,7 @@ private struct ShareView: View {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             _ = try inbox.add(title: title.isEmpty ? shared.title : title, address: shared.address, text: shared.text,
-                              remark: remark.trimmingCharacters(in: .whitespacesAndNewlines), files: shared.files, staysHere: staysHere)
+                              remark: remark.trimmingCharacters(in: .whitespacesAndNewlines), files: shared.files, staysHere: staysHere, later: later)
             // Stays set while the sheet closes, so a second tap cannot store it twice.
             saving = true
             done(true)

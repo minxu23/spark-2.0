@@ -278,6 +278,9 @@ import Testing
         connection.page(.sample("a")).setReflection("读后感")
         let text = await connection.exportNotes()
         #expect(text == "# 标题 a\n\n读后感\n\n> 甲乙\n\n想法 a\n\n# 标题 b\n\n想法 b\n")
+        let page = connection.page(.sample("a"))
+        await page.open()
+        #expect(page.notesText == "# 标题 a\n\n读后感\n\n> 甲乙\n\n想法 a\n")
     }
 
     @Test func anUnreadableFileIsNeverReplaced() async throws {

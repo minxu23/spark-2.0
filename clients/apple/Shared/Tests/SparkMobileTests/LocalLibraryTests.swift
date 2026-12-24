@@ -199,6 +199,19 @@ import Testing
         #expect(try await library.entry(entry.id)?.archived == true)
     }
 
+    @Test func whatIsSharedForLaterIsOnThatList() async throws {
+        let session = MobileSession(store: MemoryStore(), notes: root.appending(path: "Reading"), library: LocalLibrary(root.appending(path: "Local")),
+                                    readPage: { _ in throw URLError(.notConnectedToInternet) })
+        let folder = InboxFolder(root.appending(path: "Inbox"))
+        session.showLibrary()
+        let first = try folder.add(title: "甲", text: "一", later: true), second = try folder.add(title: "乙", text: "二"), inbox = Inbox(folder: folder)
+        #expect(await session.collect(first.id, from: inbox))
+        #expect(await session.collect(second.id, from: inbox))
+        let store = try #require(session.local).store
+        #expect(store.record(.init(kind: .doc, id: first.id.uuidString.lowercased())).later?.value == true)
+        #expect(store.record(.init(kind: .doc, id: second.id.uuidString.lowercased())).later == nil)
+    }
+
     @Test func boldLinesAreHeadings() {
         #expect(ReaderPage.subheading("**为什么要留白。**") == "为什么要留白")
         #expect(ReaderPage.subheading("**主持人：**") == nil && ReaderPage.subheading("**粗** 后面还有") == nil)
