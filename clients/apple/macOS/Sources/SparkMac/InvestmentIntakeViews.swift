@@ -6,7 +6,6 @@ import UniformTypeIdentifiers
 struct InvestmentIntakeSheet: View {
     @State private var intake: InvestmentIntake
     @State private var marked = Set<String>()
-    @State private var opened = Set<String>()
     @State private var error = ""
     @State private var targeted = false
     @Environment(\.dismiss) private var dismiss
@@ -18,8 +17,9 @@ struct InvestmentIntakeSheet: View {
     private var fixed: InvestmentStore.Entry? { intake.project.flatMap { intake.store.entry($0) } }
 
     var body: some View {
-        let plan = intake.plan()
-        InvestmentFrame("从文件夹导入", width: 760, error: error, cancels: intake.phase != .finished) {
+        // Only the preview needs it. While storing, every step would work it out again.
+        let plan = intake.phase == .ready ? intake.plan() : .init()
+        InvestmentFrame("从文件夹导入", width: 760, error: error, cancels: intake.phase != .finished && intake.phase != .storing) {
             switch intake.phase {
             case .choosing: choosing
             case .reading:
@@ -92,7 +92,7 @@ struct InvestmentIntakeSheet: View {
     }
 
     private func read(_ urls: [URL]) {
-        (marked, opened, error) = ([], [], "")
+        (marked, error) = ([], "")
         intake.read(urls)
     }
 
@@ -135,7 +135,7 @@ struct InvestmentIntakeSheet: View {
 
     private func line(_ path: String, _ reason: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(path).lineLimit(1).truncationMode(.middle).help(path)
+            Text(path)
             Text(reason).font(.caption).foregroundStyle(Theme.muted)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5)
     }
@@ -164,7 +164,7 @@ struct InvestmentIntakeSheet: View {
                 Button {
                     if marked.remove(item.id) == nil { marked.insert(item.id) }
                 } label: {
-                    Text(item.file.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    Text(item.file.name).fontWeight(marked.contains(item.id) ? .semibold : .regular).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain).help(item.file.path).accessibilityAddTraits(marked.contains(item.id) ? .isSelected : [])
                 if intake.project == nil {
                     Picker("项目", selection: Binding(get: { item.project }, set: { intake.move([item.id], to: $0) })) {
@@ -182,7 +182,7 @@ struct InvestmentIntakeSheet: View {
             if let table = item.table { figures(item, table) }
         }
         .padding(.vertical, 6).padding(.horizontal, 6)
-        .background(marked.contains(item.id) ? Theme.soft : .clear, in: .rect(cornerRadius: 6))
+        .background(marked.contains(item.id) ? Theme.selection : .clear, in: .rect(cornerRadius: 6))
     }
 
     private func details(_ item: InvestmentIntake.Item) -> String {
@@ -195,10 +195,7 @@ struct InvestmentIntakeSheet: View {
     @ViewBuilder private func figures(_ item: InvestmentIntake.Item, _ table: InvestmentTable) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text("读到 \(table.rows.count) 个数值" + (table.problems.isEmpty ? "" : "，\(table.problems.count) 行看不懂") + (table.unused.isEmpty ? "" : "。没有使用这些列：" + table.unused.joined(separator: "、"))).font(.callout)
-            ForEach(table.problems.prefix(opened.contains(item.id) ? 200 : 3), id: \.self) { Text($0).font(.caption).foregroundStyle(Theme.gold) }
-            if table.problems.count > 3, !opened.contains(item.id) {
-                Button("显示全部") { opened.insert(item.id) }.buttonStyle(.link).font(.caption).foregroundStyle(Theme.accent)
-            }
+            InvestmentIntakeProblems(texts: table.problems)
         }.padding(.leading, 26)
     }
 
@@ -207,8 +204,7 @@ struct InvestmentIntakeSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text((intake.store.entry(id)?.project.info.name ?? "") + "：将新增 \(merge.added) 个数值" + (merge.same > 0 ? "，\(merge.same) 个已有相同数值" : "") + "。").fontWeight(.medium)
                 if !merge.metrics.isEmpty { Text("新建指标：" + merge.metrics.joined(separator: "、") + "。没有写明口径的按合并、单期记录。").font(.callout).foregroundStyle(Theme.muted) }
-                ForEach(Array(merge.problems.prefix(20).enumerated()), id: \.offset) { Text($1).font(.caption).foregroundStyle(Theme.gold) }
-                if merge.problems.count > 20 { Text("另有 \(merge.problems.count - 20) 处类似问题。").font(.caption).foregroundStyle(Theme.gold) }
+                InvestmentIntakeProblems(texts: merge.problems)
             }
         }
         if !plan.figures.isEmpty {
@@ -242,18 +238,20 @@ struct InvestmentIntakeSheet: View {
 
     @ViewBuilder private var outcomes: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            let failed = intake.items.filter { if case .failed = $0.outcome { true } else { false } }, others = intake.items.filter { if case .failed = $0.outcome { false } else { $0.outcome != nil } }
-            ForEach(failed + others) { item in
+            // What was never tried is said too, once nothing more will happen.
+            let done = intake.phase == .finished, shown = intake.items.filter { $0.outcome != nil || done && $0.refusal == nil }
+            ForEach(shown.filter { $0.outcome?.isFailed == true } + shown.filter { $0.outcome?.isFailed != true }) { item in
                 switch item.outcome {
                 case .stored(let text): line(item.file.path, text)
                 case .skipped(let text): line(item.file.path, "跳过：" + text)
                 case .failed(let text):
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(item.file.path).lineLimit(1).truncationMode(.middle)
+                        Text(item.file.path)
                         Text("没有放入：" + text).font(.caption).foregroundStyle(Theme.gold)
                     }.padding(.vertical, 5)
-                case nil: EmptyView()
+                case nil: line(item.file.path, item.chosen ? "没有导入：导入中断了" : "没有导入：没有勾选")
                 }
+                if !item.left.isEmpty { InvestmentIntakeProblems(texts: item.left).padding(.bottom, 6) }
             }
         }
     }
@@ -265,5 +263,20 @@ struct InvestmentIntakeSheet: View {
             DisclosureGroup("不能导入　\(refused.count)") { LazyVStack(alignment: .leading, spacing: 0) { ForEach(refused) { line($0.file.path, $0.refusal ?? "") } } }
         }
         outcomes
+    }
+}
+
+/// Lines that were left out, a few at first.
+private struct InvestmentIntakeProblems: View {
+    let texts: [String]
+    @State private var shown = 3
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(texts.prefix(shown).enumerated()), id: \.offset) { Text($1).font(.caption).foregroundStyle(Theme.gold) }
+            if texts.count > shown {
+                Button("还有 \(texts.count - shown) 处，继续显示") { shown += 200 }.buttonStyle(.link).font(.caption).foregroundStyle(Theme.accent)
+            }
+        }
     }
 }

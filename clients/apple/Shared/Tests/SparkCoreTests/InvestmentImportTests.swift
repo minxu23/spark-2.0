@@ -4,7 +4,7 @@ import Testing
 
 struct InvestmentImportTests {
     private func category(_ folders: [String] = [], _ file: String = "文件", _ text: String = "") -> String {
-        InvestmentSorting.category(folders: folders, file: file, text: text).category
+        InvestmentSorting.category(folders: ["所选"] + folders, file: file, text: text).category
     }
 
     @Test func namesOfFoldersAndFilesDecideTheCategory() {
@@ -22,6 +22,9 @@ struct InvestmentImportTests {
         #expect(category([], "产业政策研究报告") == "research")
         let guess = InvestmentSorting.category(folders: ["资料", "研报"], file: "甲", text: "")
         #expect(guess.basis == "文件夹名：研报")
+        // The chosen folder says less than the file.
+        #expect(InvestmentSorting.category(folders: ["Research"], file: "2025年度报告", text: "").category == "disclosure")
+        #expect(InvestmentSorting.category(folders: ["Research"], file: "甲", text: "") == .init(category: "research", basis: "所选文件夹名：Research"))
     }
 
     @Test func wordsWithOtherMeaningsAreNotTakenForACategory() {
@@ -57,12 +60,19 @@ struct InvestmentImportTests {
         #expect(find([], "云川半导体与示例科技对比") == nil)
         #expect(find([], "年报", "云川半导体公布业绩") == "a")
         #expect(find([], "年报") == nil)
+        #expect(find(["云川半导体"], "示例科技2025年报") == nil && find(["示例"], "示例科技2025年报") == "b")
+        // A code can be an ordinary word or an amount.
+        let codes = [target("s", "丙公司", "丙", "COST"), target("t", "戊公司", "戊", "1810")]
+        func code(_ file: String, _ text: String = "") -> String? { InvestmentSorting.project(among: codes, folders: [], file: file, text: text)?.id }
+        #expect(code("COST 10-K") == "s" && code("Cost of revenue") == nil && code("a", "COST OF REVENUE") == nil && code("a", "（NASDAQ：COST）") == "s")
+        #expect(code("1810 年报") == "t" && code("规模1810亿元") == nil && code("a", "收入 1810 万") == nil && code("a", "股票代码：1810") == "t")
     }
 
     @Test func onlyWrittenDatesAreUsed() {
         for name in ["公告 2026-10-28", "20261028公告", "2026年10月28日 公告", "2026.10.28"] { #expect(InvestmentSorting.date(in: name) == "2026-10-28", "\(name)") }
         for name in ["2026年报", "2026-13-40", "1202610281", "2026-10-28 至 2026-11-01", "2026-10"] { #expect(InvestmentSorting.date(in: name) == nil, "\(name)") }
         #expect(InvestmentSorting.published(in: "# 标题\n发布日期：2026年10月8日\n正文") == "2026-10-08")
+        #expect(InvestmentSorting.published(in: "发布日期：（更正后，北京时间） 2026-12-15") == "2026-12-15")
         #expect(InvestmentSorting.published(in: "截至 2026-09-30 的三个月") == nil)
     }
 
@@ -101,6 +111,52 @@ struct InvestmentImportTests {
         #expect(read.rows.count == 1)
         #expect(read.problems.map { String($0.prefix { $0 != "：" }) } == (2...10).map { "第 \($0) 行" })
         #expect(read.problems[1].contains("三季度") && read.problems[5].contains("还没有结束"))
+    }
+
+    @Test func nothingThatLooksLikeANumberIsMisread() throws {
+        let read = try #require(table("指标,单位,期间,数值,备注\n毛利率,%,2025,38.2²,\n毛利率,%,2025,38.2①,\n收入,万元,2025,1,234\n收入,万元,２０２５,１２,\n收入,万元,2024,1,見第 234 页\n"))
+        #expect(read.rows.map(\.value) == ["12", "1"] && read.problems.count == 3 && read.problems[2].contains("「1,234」"))
+        let european = try #require(table("指标;单位;期间;数值\n毛利率;%;2025;1,234\n毛利率;%;2024;12.5\n"))
+        #expect(european.rows.map(\.value) == ["12.5"] && european.problems.count == 1)
+    }
+
+    @Test func aQuoteThatIsNotClosedIsNamed() throws {
+        let head = "指标,单位,期间,数值,备注\n甲,个,2025,1,\n"
+        let open = try #require(table(head + "乙,个,2025,2,\"重点\n丙,个,2025,3,\n"))
+        #expect(open.rows.map(\.metric) == ["甲"] && open.problems.count == 1 && open.problems[0].contains("第 3 行") && open.problems[0].contains("引号"))
+        let later = try #require(table(head + "乙,个,2025,2,\"重点\n丙,个,2025,3,\"好\"\n丁,个,2025,4,\n"))
+        #expect(later.rows.map(\.metric) == ["甲", "丁"] && later.problems.count == 1 && later.problems[0].contains("到第 4 行"))
+    }
+
+    @Test func whatWasChangedAfterwardsStays() throws {
+        let file = try #require(table("指标,单位,期间,数值\n收入,亿元,2025,10\n")), next = try #require(table("指标,单位,期间,数值\n收入,亿元,2025,10\n收入,亿元,2024,9\n"))
+        var project = try project()
+        try store(InvestmentTable.merge([("甲.csv", file)], into: project, confirmed: false).changes, &project)
+        let metric = try #require(project.current("metric").first), figure = try #require(project.current("observation").first)
+        try store([.init("metric", metric.id, base: 1, metric.data?.setting("name", "营业收入"))], &project)
+        let renamed = InvestmentTable.merge([("甲.csv", next)], into: project, confirmed: false)
+        #expect(renamed.same == 1 && renamed.changes.map(\.type) == ["observation"])
+        try store([.init("observation", figure.id, base: 1, figure.data?.setting("kind", "forecast"))], &project)
+        let changed = InvestmentTable.merge([("甲.csv", next)], into: project, confirmed: false)
+        #expect(changed.added == 1 && changed.problems.count == 1 && changed.left[0].file == 0)
+    }
+
+    @Test func aLongTableIsComparedQuickly() throws {
+        let file = try #require(table("指标,单位,期间,数值\n" + (0..<2400).map { "指标\($0 / 12),个,2025-\(String(format: "%02d", $0 % 12 + 1)),\($0)" }.joined(separator: "\n")))
+        var project = try project()
+        for change in InvestmentTable.merge([("甲.csv", file)], into: project, confirmed: false).changes {
+            project.apply(InvestmentCommit(at: 1, items: [.init(record: InvestmentRecord(type: change.type, id: change.id, rev: 1, at: 1, author: "local", seq: project.info.seq + 1, data: change.data))]))
+        }
+        let clock = ContinuousClock(), start = clock.now
+        #expect(InvestmentTable.merge([("甲.csv", file)], into: project, confirmed: false).same == 2400)
+        #expect(clock.now - start < .seconds(2))
+    }
+
+    @Test func pagesWrittenByHandKeepTheirText() {
+        func text(_ html: String) -> String { InvestmentFilings.text(html: Data(html.utf8)) }
+        #expect(text("<p>毛利率 < 30%，收入 5 亿元。</p>") == "毛利率 < 30%，收入 5 亿元。")
+        #expect(text("<html><head><title>x</title><script>if (a<p) {}</script><body><p>正文</p>") == "正文")
+        #expect(text("<head><meta charset=utf-8><p>正文</p>") == "正文" && text("<head><title>x</title></head><p>正文</p>") == "正文")
     }
 
     @Test func periodsEndOnTheirLastDay() {

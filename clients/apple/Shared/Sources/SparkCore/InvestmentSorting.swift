@@ -57,9 +57,9 @@ public enum InvestmentSorting {
         public let basis: String
     }
 
-    /// The names of the folders, the outermost first, then the file, then the text. The nearest folder counts first.
+    /// `folders` starts with the chosen one. The nearest folder below it counts first, then the file, then the chosen folder, then the text.
     public static func category(folders: [String], file: String, text: String) -> Guess {
-        for (label, name) in folders.reversed().map({ ("文件夹名", $0) }) + [("文件名", file)] {
+        for (label, name) in folders.dropFirst().reversed().map({ ("文件夹名", $0) }) + [("文件名", file)] + folders.prefix(1).map({ ("所选文件夹名", $0) }) {
             let plain = fold(name), whole = plain.trimmingCharacters(in: .decimalDigits.union(.punctuationCharacters).union(.whitespaces))
             let found = categories.compactMap { category in
                 (category.names.filter { contains(plain, $0) } + category.whole.filter { $0 == whole }).max { $0.count < $1.count }.map { (category.id, $0) }
@@ -88,34 +88,49 @@ public enum InvestmentSorting {
                 name.count >= (name.allSatisfy(\.isASCII) ? 3 : 2)
             }.sorted()
             // Short codes are ordinary words, and four digits may be a year.
-            codes = Set(subjects.map { InvestmentSorting.fold($0.text("code")) }.flatMap { [$0, String($0.prefix { $0 != "." })] }).filter { code in
+            codes = Set(subjects.map { InvestmentSorting.wide($0.text("code")).uppercased() }.flatMap { [$0, String($0.prefix { $0 != "." })] }).filter { code in
                 code.count >= 4 && code.wholeMatch(of: /(?:19|20)[0-9]{2}/) == nil
             }.sorted()
         }
 
-        fileprivate func hit(_ text: String) -> [String] { (names + codes).filter { InvestmentSorting.contains(text, $0) } }
+        /// Codes such as COST are also words, so capitals count. Within a text a code has to be marked as one, as in 「(NASDAQ: COST)」.
+        fileprivate func hit(_ text: String, body: Bool) -> [String] {
+            let plain = InvestmentSorting.fold(text), wide = InvestmentSorting.wide(text)
+            return names.filter { InvestmentSorting.contains(plain, $0) } + codes.filter { code in
+                InvestmentSorting.contains(wide, code) { before, after in
+                    if let next = after.first, "亿万元年月%".contains(next) { return false }
+                    return !body || before.last { !$0.isWhitespace }.map { ":(".contains($0) } == true
+                }
+            }.map { $0.lowercased() }
+        }
     }
 
-    /// The one project whose name, subject or code appears. Nil when there is none, or more than one.
+    /// The one project whose name, subject or code appears in the names, or else in the text. Nil when there is none, or more than one.
     public static func project(among targets: [Target], folders: [String], file: String, text: String) -> (id: String, basis: String)? {
-        for (label, name) in folders.reversed().map({ ("文件夹名：" + $0, $0) }) + [("文件名：" + file, file), ("正文开头", String(text.prefix(head)))] {
-            let plain = fold(name)
-            let hits = targets.map { ($0.id, $0.hit(plain)) }.filter { !$0.1.isEmpty }
+        let names = folders.reversed().map { ("文件夹名：" + $0, $0) } + [("文件名：" + file, file)]
+        for body in [false, true] {
+            let places = body ? [("正文开头", String(text.prefix(head)))] : names
+            let hits = targets.map { target in (target.id, places.flatMap { target.hit($0.1, body: body) }) }.filter { !$0.1.isEmpty }
             let all = hits.flatMap(\.1)
             // 「示例」 is also found inside 「示例科技」, which is the better answer.
             let best = hits.filter { hit in hit.1.contains { word in !all.contains { $0 != word && $0.contains(word) } } }
-            if best.count == 1 { return (best[0].0, label.hasPrefix("正文") ? "正文开头有「" + best[0].1[0] + "」" : label) }
+            if best.count == 1, let target = targets.first(where: { $0.id == best[0].0 }) {
+                return (target.id, body ? "正文开头有「" + best[0].1[0] + "」" : places.first { !target.hit($0.1, body: false).isEmpty }?.0 ?? "")
+            }
             if best.count > 1 { return nil }
         }
         return nil
     }
 
     static func fold(_ text: String) -> String {
-        text.precomposedStringWithCompatibilityMapping.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        wide(text).lowercased()
     }
 
+    /// One form for full-width and half-width characters, with capitals kept.
+    private static func wide(_ text: String) -> String { text.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     /// Letters and digits have to stand alone, so that 「news」 isn't found in 「newsletter」.
-    static func contains(_ text: String, _ word: String) -> Bool {
+    static func contains(_ text: String, _ word: String, where fits: (Substring, Substring) -> Bool = { _, _ in true }) -> Bool {
         var from = text.startIndex
         while let range = text.range(of: word, range: from..<text.endIndex) {
             func joined(_ a: Character?, _ b: Character?) -> Bool {
@@ -124,7 +139,7 @@ public enum InvestmentSorting {
             }
             let before = range.lowerBound > text.startIndex ? text[text.index(before: range.lowerBound)] : nil
             let after = range.upperBound < text.endIndex ? text[range.upperBound] : nil
-            if !joined(before, word.first), !joined(word.last, after) { return true }
+            if !joined(before, word.first), !joined(word.last, after), fits(text[..<range.lowerBound], text[range.upperBound...]) { return true }
             from = text.index(after: range.lowerBound)
         }
         return false
@@ -151,7 +166,7 @@ public enum InvestmentSorting {
         for line in text.prefix(head).split(whereSeparator: \.isNewline).prefix(30) {
             let line = fold(String(line))
             guard let label = line.prefixMatch(of: /[#>*\- ]*(?:发布日期|发布时间|公告日期|发表日期|发表时间|published|publication date|date published)\**\s*:\s*/) else { continue }
-            return date(in: String(line[label.range.upperBound...].prefix(20)))
+            return date(in: String(line[label.range.upperBound...]))
         }
         return nil
     }

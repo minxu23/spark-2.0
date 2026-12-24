@@ -20,7 +20,8 @@ struct InvestmentIntakeFile: Identifiable, Sendable {
     var origin = ""
     /// The date the text calls its date of publication.
     var published = ""
-    var id: String { path }
+    /// Two chosen folders can have the same name, so the path doesn't tell files apart.
+    let id = UUID().uuidString
 
     /// Decomposed names, as some disks store them, would not match typed words.
     var name: String { String(path.split(separator: "/").last ?? "").precomposedStringWithCanonicalMapping }
@@ -106,7 +107,7 @@ enum InvestmentIntakeReader {
             case "pdf", "md", "markdown", "txt", "html", "htm", "docx", "rtf", "csv": break
             case "xlsx", "xls", "numbers", "ods": throw Refusal(text: "暂时不能读取这种表格。请在表格软件里另存为 CSV。")
             case "doc", "pages", "odt", "wps": throw Refusal(text: "不能读取这种文稿。请另存为 DOCX 或 PDF。")
-            default: throw Refusal(text: "不支持这种格式。")
+            default: throw Refusal(text: "不支持这种格式。可以另存为 PDF、DOCX 或 TXT。")
             }
             let state = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
             if state?.isUbiquitousItem == true, state?.ubiquitousItemDownloadingStatus == .notDownloaded { throw Refusal(text: "文件还在 iCloud 里。请先在访达里下载到这台 Mac。") }
@@ -143,7 +144,7 @@ enum InvestmentIntakeReader {
             guard let document = PDFDocument(data: data) else { throw Refusal(text: "无法读取这份 PDF，文件可能已损坏。") }
             guard !document.isLocked else { throw Refusal(text: "这份 PDF 有密码。请先另存一份没有密码的。") }
             return (InvestmentSource.pages(document), SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
-        case "html", "htm": return (InvestmentFilings.text(html: Data(try decode(data).utf8)), nil)
+        case "html", "htm": return (InvestmentFilings.text(html: Data(try decode(data, html: true).utf8)), nil)
         case "docx", "rtf":
             let format: NSAttributedString.DocumentType = type == "docx" ? .officeOpenXML : .rtf
             guard let rich = try? NSAttributedString(data: data, options: [.documentType: format], documentAttributes: nil) else {
@@ -155,6 +156,9 @@ enum InvestmentIntakeReader {
         case "md", "markdown":
             let text = SparkText.normalizeLineEndings(try decode(data))
             guard text.hasPrefix("---\n"), let end = text.range(of: "\n---\n", range: text.index(text.startIndex, offsetBy: 3)..<text.endIndex) else { return (text, nil) }
+            // A line of dashes can also stand above ordinary text.
+            let fields = text[..<end.lowerBound].dropFirst(4).split(separator: "\n")
+            guard fields.first?.prefixMatch(of: /[^\s:]+:(?:\s|$)/) != nil, fields.allSatisfy({ $0.prefixMatch(of: /\s|-|#|[^\s:]+:(?:\s|$)/) != nil }) else { return (text, nil) }
             // What stands above the text may be private. Only the date and the link are taken from it.
             for line in text[..<end.lowerBound].split(separator: "\n") {
                 guard let field = line.wholeMatch(of: /([A-Za-z_]+):\s*["']?(.*?)["']?\s*/) else { continue }
@@ -167,10 +171,15 @@ enum InvestmentIntakeReader {
     }
 
     /// UTF-8, UTF-16 with its mark, or the Chinese encoding older spreadsheets write.
-    static func decode(_ data: Data) throws -> String {
+    static func decode(_ data: Data, html: Bool = false) throws -> String {
         let chinese = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
         let wide = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
-        for encoding in wide ? [.utf16] : [.utf8, chinese] {
+        var named: [String.Encoding] = []
+        if html, let match = String(decoding: data.prefix(2048), as: UTF8.self).firstMatch(of: /(?i)charset\s*=\s*["']?([a-z0-9_\-]+)/) {
+            let code = CFStringConvertIANACharSetNameToEncoding(String(match.output.1) as CFString)
+            if code != kCFStringEncodingInvalidId { named = [.init(rawValue: CFStringConvertEncodingToNSStringEncoding(code))] }
+        }
+        for encoding in wide ? [.utf16] : [.utf8] + named + [chinese] {
             guard var text = String(data: data, encoding: encoding), !text.contains("\0") else { continue }
             if text.first == "\u{FEFF}" { text.removeFirst() }
             return text

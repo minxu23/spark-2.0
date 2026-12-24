@@ -102,6 +102,30 @@ struct InvestmentIntakeTests {
         #expect(scan.notes.contains { $0.contains("2 个链接") } && scan.notes.contains { $0.contains("1 个应用或文件包") })
     }
 
+    @Test func foldersWithTheSameNameAreNotMixedUp() async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        try f.put("甲/2025/年报.txt", "第一份")
+        try f.put("乙/2025/年报.txt", "第二份")
+        try f.put("乙/2025/不要.txt", "第三份")
+        let id = try await f.project(), intake = InvestmentIntake(store: f.store, project: id)
+        await intake.load([f.chosen.appendingPathComponent("甲/2025"), f.chosen.appendingPathComponent("乙/2025")])
+        #expect(Set(intake.items.map(\.id)).count == 3)
+        intake.choose([try item(intake, "不要.txt").id], false)
+        await intake.run()
+        #expect(f.store.entry(id)?.project.availableMaterials.count == 2 && intake.items.count { $0.outcome?.isStored == true } == 2)
+    }
+
+    @Test func textAboveARuleAndOldEncodingsAreKept() async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        try f.put("a.md", "---\n公司概况：第一段\n---\n第二段")
+        let big5 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.big5.rawValue)))
+        try f.put("b.html", try #require("<html><head><meta charset=\"big5\"></head><body><p>營業收入</p></body></html>".data(using: big5)))
+        let files = try await InvestmentIntakeReader.scan([f.chosen], today: "2026-12-24").files
+        #expect(files.map(\.head) == ["---\n公司概况：第一段\n---\n第二段", "營業收入"])
+    }
+
     @Test func aDownloadFromAClosedSiteNeverGoesToAModel() async throws {
         let f = try await Fixture()
         defer { f.close() }
@@ -140,7 +164,8 @@ struct InvestmentIntakeTests {
         #expect(notice.category == "disclosure" && notice.published == "2026-10-28" && notice.model == .external && !notice.export)
         #expect(await f.store.original(of: notice, project: id, in: f.workspace) == .file)
         #expect(entry.project.current("observation").map { $0.data?["confirmed"]?.flag } == [false])
-        #expect(try item(intake, "数值.csv").outcome == .stored("新增 1 个数值，1 处没有导入"))
+        let table = try item(intake, "数值.csv")
+        #expect(table.outcome == .stored("新增 1 个数值，1 处没有导入") && table.left.count == 1 && table.left[0].contains("2026Q9"))
 
         // The category can be changed later, and it survives reading the library again.
         try await f.store.sort(id, notice, as: "news")

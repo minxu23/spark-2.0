@@ -7,7 +7,13 @@ import SparkCore
 final class InvestmentIntake {
     enum Phase { case choosing, reading, ready, storing, finished }
     /// What became of one file.
-    enum Outcome: Equatable { case stored(String), skipped(String), failed(String) }
+    enum Outcome: Equatable {
+        case stored(String), skipped(String), failed(String)
+        var isStored: Bool { if case .stored = self { true } else { false } }
+        var isFailed: Bool { if case .failed = self { true } else { false } }
+    }
+    /// Some figures of a table arrived before one part was refused.
+    private struct Partial: Error { let stored: Int, cause: Error }
 
     struct Item: Identifiable {
         let file: InvestmentIntakeFile
@@ -19,6 +25,8 @@ final class InvestmentIntake {
         var project: String
         var projectBasis: String
         var outcome: Outcome?
+        /// Lines of a table that were left out, each with its reason.
+        var left: [String] = []
         var id: String { file.id }
         var isMaterial: Bool { if case .material = file.content { true } else { false } }
         var table: InvestmentTable? { if case .figures(let table) = file.content { table } else { nil } }
@@ -195,9 +203,10 @@ final class InvestmentIntake {
                 items[index].outcome = if case .material(let text, let kind, let digest) = item.file.content {
                     try await store(item, text, kind, digest, entry)
                 } else { try await store(item, entry) }
-            } catch {
-                let offline = InvestmentStore.isOffline(error)
-                items[index].outcome = .failed(offline ? "没有收到服务的答复。" : InvestmentMessage.text(error, store.entry(item.project)?.project))
+            } catch let failure {
+                let partial = failure as? Partial, error = partial?.cause ?? failure, offline = InvestmentStore.isOffline(error)
+                items[index].outcome = .failed((partial.map { "先放入了 \($0.stored) 个数值，后面的没有放入。" } ?? "")
+                    + (offline ? "没有收到服务的答复。" : InvestmentMessage.text(error, store.entry(item.project)?.project)))
                 if offline { interruption = "连不上服务，后面的没有再试。恢复后可以再导入一次，已经放入的不会重复。"; break }
                 if (error as? InvestmentProblem)?.reason == "storage_full" { interruption = "服务器的存储空间不足，后面的没有再试。请联系管理员。之后可以再导入一次，已经放入的不会重复。"; break }
             }
@@ -226,22 +235,22 @@ final class InvestmentIntake {
         let allowed = Set(all.changes.map(\.id)), figures = own.changes.filter { $0.type == "observation" && allowed.contains($0.id) }
         let needed = Set(figures.compactMap { $0.data?.text("metric") })
         let changes = own.changes.filter { $0.type == "metric" && needed.contains($0.id) } + figures
-        let left = table.problems.count + own.problems.count + own.added - figures.count
+        let place = items.filter { $0.chosen && $0.project == entry.id && $0.table != nil }.firstIndex { $0.id == item.id }
+        let left = table.problems + all.left.filter { $0.file == place }.map(\.text)
+        if let index = items.firstIndex(where: { $0.id == item.id }) { items[index].left = left }
         var rest = changes[...], stored = 0
         while !rest.isEmpty {
             let part = Array(rest.prefix(InvestmentLimits.changes))
-            do { try await store.deliver(entry.id, part) } catch where stored > 0 && !InvestmentStore.isOffline(error) && (error as? InvestmentProblem)?.reason != "storage_full" {
-                return .failed("放入 \(stored) 个数值后出错：" + InvestmentMessage.text(error, store.entry(entry.id)?.project))
-            }
+            do { try await store.deliver(entry.id, part) } catch where stored > 0 { throw Partial(stored: stored, cause: error) }
             stored += part.count { $0.type == "observation" }
             rest = rest.dropFirst(part.count)
         }
-        let more = [own.same > 0 ? "\(own.same) 个已有" : nil, left > 0 ? "\(left) 处没有导入" : nil].compactMap { $0 }.map { "，" + $0 }.joined()
+        let more = [own.same > 0 ? "\(own.same) 个已有" : nil, left.isEmpty ? nil : "\(left.count) 处没有导入"].compactMap { $0 }.map { "，" + $0 }.joined()
         return stored > 0 ? .stored("新增 \(stored) 个数值" + more) : .skipped("没有新的数值" + more)
     }
 
     var summary: String {
-        let stored = items.count { if case .stored = $0.outcome { true } else { false } }, failed = items.count { if case .failed = $0.outcome { true } else { false } }
+        let stored = items.count { $0.outcome?.isStored == true }, failed = items.count { $0.outcome?.isFailed == true }
         return "放入 \(stored) 个文件" + (failed > 0 ? "，\(failed) 个失败" : "") + "。" + interruption
     }
 }
