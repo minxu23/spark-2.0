@@ -115,7 +115,8 @@ struct ModelClient: Sendable {
             // Models differ in how they are told not to think. Some cannot be told at all.
             var thinking: String? = "disabled"
             while true {
-                var body: [String: Any] = ["model": choice.model, "max_tokens": limit, "messages": [["role": "user", "content": prompt]]]
+                // What it thinks counts too. A small limit would cut the answer off, and the next one is paid again.
+                var body: [String: Any] = ["model": choice.model, "max_tokens": thinking == nil ? max(limit, 20_000) : limit, "messages": [["role": "user", "content": prompt]]]
                 if let thinking { body["thinking"] = ["type": thinking] }
                 do {
                     let data = try await post(URL(string: "https://api.anthropic.com/v1/messages")!, ["x-api-key": key, "anthropic-version": "2023-06-01"],

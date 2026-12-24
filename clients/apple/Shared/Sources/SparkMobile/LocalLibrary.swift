@@ -345,8 +345,9 @@ public actor LocalLibrary {
     private func parts(_ entry: Entry) throws -> (head: String, made: String, rest: String) {
         let body = try text(entry)
         var head = "", rest = body, found = ""
-        let made = (try? String(contentsOf: folder(entry.id).appending(path: "made.md"), encoding: .utf8)) ?? ""
-        if !made.isEmpty, let range = body.range(of: made) {
+        // The second one is there when Spark was ended while it wrote.
+        let made = ["made.md", "made-next.md"].lazy.compactMap { try? String(contentsOf: self.folder(entry.id).appending(path: $0), encoding: .utf8) }.first { !$0.isEmpty && body.contains($0) }
+        if let made, let range = body.range(of: made) {
             (head, found, rest) = (String(body[..<range.lowerBound]), made, String(body[range.upperBound...]))
         } else {
             for line in body.split(separator: "\n", omittingEmptySubsequences: false).prefix(40) {
@@ -377,14 +378,15 @@ public actor LocalLibrary {
         if rest == Self.placeholder, entry.page == nil { rest = "" }
         let heading = Self.headings[entry.video ?? entry.audio ?? entry.link.flatMap(InboxItem.video) != nil ? 0 : 1]
         let body = [old.head, made, rest.isEmpty ? "" : heading + "\n\n" + rest].filter { !$0.isEmpty }.joined(separator: "\n\n")
-        do { try Data(made.utf8).write(to: folder(id).appending(path: "made.md"), options: Self.options) } catch { throw Problem.disk }
+        let next = folder(id).appending(path: "made-next.md")
+        do { try Data(made.utf8).write(to: next, options: Self.options) } catch { throw Problem.disk }
         let new = try replace(entry, title: entry.title, body: body) {
             $0.writer = writer
             if !tldr.isEmpty { $0.summary = String(tldr.prefix(160)) }
             // A summary does not make an article newer.
             $0.updated = entry.updated
         }
-        try? FileManager.default.removeItem(at: folder(id).appending(path: "Answers"))
+        if (try? Data(made.utf8).write(to: folder(id).appending(path: "made.md"), options: Self.options)) != nil { try? FileManager.default.removeItem(at: next) }
         return (new.title, new.rev)
     }
 
@@ -400,8 +402,13 @@ public actor LocalLibrary {
     /// Keeps what was said in an episode, so that nothing has to be asked or heard again.
     func keep(_ words: Transcript, of id: String) throws -> (title: String, rev: Int)? {
         try load()
-        guard var entry = entries[id] else { return nil }
+        guard let entry = entries[id] else { return nil }
         do { try JSONEncoder().encode(words).write(to: folder(id).appending(path: "words.json"), options: Self.workOptions) } catch { throw Problem.disk }
+        return try note(words, for: entry)
+    }
+
+    private func note(_ words: Transcript, for old: Entry) throws -> (title: String, rev: Int) {
+        var entry = old
         let isNamed = !words.title.isEmpty && (entry.title == entry.link || entry.title == entry.link.flatMap { URL(string: $0)?.host() } || SparkText.hasVisibleText(entry.title) == false)
         if isNamed { entry.title = String(words.title.prefix(300)) }
         if entry.feed == nil {
@@ -417,8 +424,11 @@ public actor LocalLibrary {
 
     func words(of id: String) throws -> Transcript? {
         try load()
-        guard entries[id]?.hasWords == true else { return nil }
-        return (try? Data(contentsOf: folder(id).appending(path: "words.json"))).flatMap { try? JSONDecoder().decode(Transcript.self, from: $0) }
+        guard let entry = entries[id], let data = try? Data(contentsOf: folder(id).appending(path: "words.json")),
+              let words = try? JSONDecoder().decode(Transcript.self, from: data) else { return nil }
+        // A locked phone kept the words, but could not note it.
+        if entry.hasWords != true { _ = try note(words, for: entry) }
+        return words
     }
 
     /// Answers of a model, by the question. Work that was interrupted goes on without paying twice.
@@ -427,7 +437,7 @@ public actor LocalLibrary {
     }
 
     func keep(answer: String, to question: String, for id: String) throws {
-        guard entries[id] != nil else { throw CancellationError() }
+        guard entries[id] != nil else { throw Episodes.Gone() }
         let place = folder(id).appending(path: "Answers")
         do {
             try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)

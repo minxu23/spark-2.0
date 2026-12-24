@@ -211,6 +211,110 @@ import Testing
         #expect(episodes.jobs.map(\.state) == [.failed, .failed, .failed, .waiting] && episodes.halt != nil)
     }
 
+    @Test func aSecondTryThatFailsKeepsTheOldText() async throws {
+        offerCaptions()
+        world.answers(Self.good)
+        let session = session(), episodes = try #require(session.episodes)
+        try choose(session)
+        let id = try await collected(session)
+        episodes.start(id, title: "链接")
+        await episodes.finished()
+        let first = try await body(session, id).body
+        world.answers { prompt in
+            guard prompt.contains("单集标题：") || prompt.contains("你是转写编辑") else { throw URLError(.timedOut) }
+            return try Self.good(prompt)
+        }
+        episodes.start(id, title: "一期节目")
+        await episodes.finished()
+        #expect(episodes.job(id)?.state == .failed)
+        #expect(try await body(session, id).body == first)
+    }
+
+    @Test func aFirstTryKeepsItsSummaryAndPaysOnlyForTheRest() async throws {
+        offerCaptions()
+        world.answers { prompt in
+            guard prompt.contains("单集标题：") || prompt.contains("你是转写编辑") else { throw URLError(.timedOut) }
+            return try Self.good(prompt)
+        }
+        let session = session(), episodes = try #require(session.episodes)
+        try choose(session)
+        let id = try await collected(session)
+        episodes.start(id, title: "链接")
+        await episodes.finished()
+        #expect(episodes.job(id)?.state == .failed)
+        #expect(try await body(session, id).body.contains("## 小结"))
+        world.answers(Self.good)
+        episodes.retry(id)
+        await episodes.finished()
+        #expect(episodes.job(id)?.state == .done && world.asked.filter { $0.contains("单集标题：") }.count == 1)
+        #expect(try await body(session, id).body.contains("## 整理稿"))
+    }
+
+    @Test func stoppingAndStartingAtOnceGoesOn() async throws {
+        offerCaptions()
+        world.answers(Self.good)
+        let session = session(), episodes = try #require(session.episodes)
+        try choose(session)
+        let id = try await collected(session)
+        episodes.start(id, title: "链接")
+        while !episodes.isWorking { await Task.yield() }
+        episodes.remove(id)
+        episodes.start(id, title: "链接")
+        await episodes.finished()
+        #expect(episodes.job(id)?.state == .done, "\(episodes.job(id)?.words ?? "")")
+    }
+
+    @Test func anArticleInTheTrashDoesNotStopTheOthers() async throws {
+        world.answers(Self.good)
+        let session = session(), episodes = try #require(session.episodes)
+        try choose(session)
+        for name in ["a", "b"] {
+            let item = FeedItem(title: name, link: "https://example.com/" + name, text: String(repeating: "这是一句正文。", count: 100), key: name)
+            let id = try #require(try await session.library!.take(item, of: Feed(title: "报", kind: "信息", address: "https://example.com/feed", start: 1), at: .now))
+            if name == "a" {
+                let page = try #require(session.local).page(kind: .doc, id: id, title: name, updated: 0)
+                await page.open()
+                #expect(await page.archive() == nil)
+            }
+            episodes.start(id, title: name)
+        }
+        await episodes.finished()
+        #expect(episodes.jobs.map(\.state) == [.done, .done] && world.asked.count == 1, "\(episodes.jobs.map(\.words)) \(world.asked.count)")
+    }
+
+    @Test func aBlockedVideoWaitsAndTheHaltOutlivesARestart() async throws {
+        world.page("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", #"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you’re not a bot"}}"#)
+        world.answers { _ in throw URLError(.badServerResponse) }
+        var session = session()
+        try choose(session)
+        let id = try await collected(session)
+        session.episodes!.start(id, title: "视频")
+        for name in ["a", "b", "c", "d"] {
+            let item = FeedItem(title: name, link: "https://example.com/" + name, text: String(repeating: "这是一句正文。", count: 100), key: name)
+            session.episodes!.start(try #require(try await session.library!.take(item, of: Feed(title: "报", kind: "信息", address: "https://example.com/feed", start: 1), at: .now)), title: name)
+        }
+        await session.episodes!.finished()
+        #expect(session.episodes!.jobs.map(\.state) == [.waiting, .failed, .failed, .failed, .waiting] && session.episodes!.halt != nil)
+        let asked = world.asked.count
+        session = self.session()
+        session.episodes!.resume()
+        await session.episodes!.finished()
+        #expect(session.episodes!.halt != nil && world.asked.count == asked)
+    }
+
+    @Test func impossibleTimesAndHostileTextDoNoHarm() throws {
+        let text = String(repeating: "word ", count: 60)
+        let json = #"[{"startTime":1e20,"body":"\#(text)"},{"startTime":-5,"body":"\#(text)"}]"#
+        let words = try #require(Transcript.published(Data(json.utf8), language: "en"))
+        #expect(words.parts.allSatisfy { (0...359_999).contains($0.at) })
+        #expect(!EpisodePrompt.episode(title: "t", seconds: 0, paragraphs: words.paragraphs).isEmpty)
+        let lines = Transcript.cues("99999999999999999999:00:00.000 --> 1\na\n\n1e999 --> 2\nb\n")
+        #expect(lines.allSatisfy { $0.at.isFinite } && (try? JSONEncoder().encode(Transcript.parts(lines))) != nil)
+        let start = Date.now
+        _ = Transcript.cues("00:01 --> 00:02\n" + String(repeating: "<v ", count: 200_000))
+        #expect(Date.now.timeIntervalSince(start) < 10)
+    }
+
     @Test func rollingCaptionsAreReadOnce() {
         let lines = Transcript.cues("WEBVTT\n\n00:01.000 --> 00:02.000\nhello there\n\n00:02.000 --> 00:03.000\nhello there\nhow <c>are</c> you\n\n00:20,000 --> 00:21,000\n&gt;&gt; fine\n")
         #expect(lines.map(\.text) == ["hello there", "how are you", "fine"] && lines.last?.isTurn == true && lines.last?.at == 20)

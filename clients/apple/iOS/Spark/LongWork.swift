@@ -5,7 +5,7 @@ import UIKit
 /// Lets summaries go on for a while after Spark was left. The system shows their progress and may end them at any time;
 /// what was done until then is kept, and the rest goes on when Spark is opened again.
 @MainActor enum LongWork {
-    private static let name = (Bundle.main.bundleIdentifier ?? "") + ".episodes"
+    private static let name = (Bundle.main.bundleIdentifier ?? "") + ".episodes.work"
     private static var isRegistered = false
     private static var isAsked = false
 
@@ -41,7 +41,7 @@ import UIKit
             await episodes.finished()
             clock.cancel()
             task.progress.completedUnitCount = 1000
-            task.setTaskCompleted(success: true)
+            task.setTaskCompleted(success: episodes.open.isEmpty)
             isAsked = false
         }
     }

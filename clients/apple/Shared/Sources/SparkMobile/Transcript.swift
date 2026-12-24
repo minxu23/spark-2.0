@@ -48,7 +48,18 @@ public struct Transcript: Codable, Sendable, Equatable {
 
     // MARK: Reading captions
 
-    struct Line { let at: Double; let text: String; var speaker: String?; var isTurn = false }
+    struct Line {
+        let at: Double
+        let text: String
+        var speaker: String?
+        var isTurn = false
+
+        /// A time that no episode has would not fit into a whole number later.
+        init(at: Double, text: String, speaker: String? = nil, isTurn: Bool = false) {
+            self.at = at.isFinite ? min(max(0, at), 359_999) : 0
+            (self.text, self.speaker, self.isTurn) = (text, speaker, isTurn)
+        }
+    }
 
     private static func isChinese(_ character: Character?) -> Bool {
         guard let value = character?.unicodeScalars.first?.value else { return false }
@@ -87,8 +98,8 @@ public struct Transcript: Codable, Sendable, Equatable {
             if let arrow = row.range(of: "-->") { at = time(row[..<arrow.lowerBound]); continue }
             guard let start = at else { continue }
             if row.isEmpty { at = nil; continue }
-            let voice = row.firstMatch(of: /<v(?:\.[^\s>]*)?\s+([^>]+)>/).map { String($0.1).trimmingCharacters(in: .whitespaces) }
-            var words = FeedText.entities(String(row).replacing(/<[^>]*>/, with: "")).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let voice = row.firstMatch(of: /<v(?:\.[^\s<>]*)?\s+([^<>]+)>/).map { String($0.1).trimmingCharacters(in: .whitespaces) }
+            var words = FeedText.entities(String(row).replacing(/<[^<>]*>/, with: "")).split(whereSeparator: \.isWhitespace).joined(separator: " ")
             let isTurn = words.hasPrefix(">>")
             if isTurn { words = String(words.drop { $0 == ">" || $0 == " " }) }
             guard !words.isEmpty, words != last else { continue }
@@ -146,11 +157,15 @@ public enum Listener {
             return try await write(audio, language, tell)
         }
         #endif
-        throw ModelClient.Failure("这台设备不能在本机转写，需要 iOS 26 或更新的系统。")
+        throw ModelClient.Failure("这台设备不能在本机转写：需要 iOS 26 或更新的系统，而且部分机型不支持。")
     }
 
     private static func load(_ address: URL, _ tell: @escaping @Sendable (String) -> Void) async throws -> URL {
         tell("正在下载音频")
+        // Left behind when Spark was ended in the middle. Only one is loaded at a time.
+        for old in (try? FileManager.default.contentsOfDirectory(at: .temporaryDirectory, includingPropertiesForKeys: nil)) ?? [] where old.lastPathComponent.hasPrefix("episode-") {
+            try? FileManager.default.removeItem(at: old)
+        }
         let settings = URLSessionConfiguration.ephemeral
         settings.httpCookieStorage = nil
         settings.urlCredentialStorage = nil

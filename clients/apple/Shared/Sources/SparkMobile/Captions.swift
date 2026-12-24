@@ -4,7 +4,7 @@ import Foundation
 struct Captions: Sendable {
     /// YouTube asks for a sign-in, which this phone does not have. The video itself is fine, so it can be tried again later.
     struct Blocked: LocalizedError {
-        var errorDescription: String? { "YouTube 暂时要求登录验证，没有打开这个视频。过一会儿再试。" }
+        var errorDescription: String? { "YouTube 暂时要求登录验证，没有打开这个视频。下次打开 Spark 时再试。" }
     }
 
     /// The programs that YouTube answers with captions, as yt-dlp names them.
@@ -29,8 +29,8 @@ struct Captions: Sendable {
 
     let load: Subscriptions.Load
 
-    /// Nil when the video has no captions.
-    func read(_ video: String) async throws -> (video: Transcript, hasCaptions: Bool) {
+    /// What YouTube says about the video, with its captions if it has some.
+    func read(_ video: String) async throws -> (words: Transcript, hasCaptions: Bool) {
         var isBlocked = false
         for (place, client) in Self.clients.enumerated() {
             let answer: [String: Any]

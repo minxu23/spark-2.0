@@ -25,7 +25,7 @@
 	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>$(PRODUCT_BUNDLE_IDENTIFIER).episodes</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).episodes.*</string>
 	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>

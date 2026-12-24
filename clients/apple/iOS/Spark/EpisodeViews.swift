@@ -15,7 +15,8 @@ struct EpisodeBar: View {
     private var title: String { page.document?.title ?? page.item.title }
 
     var body: some View {
-        Group {
+        // Not a group: an empty one would not run its task, which finds out what to show.
+        VStack(alignment: .leading, spacing: 0) {
             if let job = episodes.job(id), job.isOpen {
                 HStack(spacing: 10) {
                     if job.state == .running { ProgressView() }
@@ -26,11 +27,11 @@ struct EpisodeBar: View {
                 .font(.callout).foregroundStyle(Color.tone(.muted))
             } else if let offer = episodes.offers[id] {
                 if let job = episodes.job(id), job.state == .failed {
-                    Note(text: job.words, action: offer.hasAudio && !offer.hasWords && Listener.isPossible ? ("转写", { listening = true }) : ("重试", { begin(offer) }))
+                    Note(text: job.words, action: job.isWordless && offer.hasAudio && Listener.isPossible ? ("转写", { listening = true }) : ("重试", { begin(offer) }))
                 } else if offer.writer == nil {
                     if offer.kind == .audio {
                         if Listener.isPossible { Button("转写并整理") { listening = true }.buttonStyle(RoomyButton()).font(.callout) } else {
-                            Note(text: "这一期只有音频。这台设备的系统不能在本机转写，需要 iOS 26 或更新的系统。")
+                            Note(text: "这一期只有音频。这台设备不能在本机转写：需要 iOS 26 或更新的系统，而且部分机型不支持。")
                         }
                     } else {
                         Button(offer.kind == .article ? "写小结" : "整理") { begin(offer) }.buttonStyle(RoomyButton()).font(.callout)
@@ -136,7 +137,7 @@ struct WordsOfEpisode: View {
     @ViewBuilder private func time(_ seconds: Double) -> some View {
         let label = Duration.seconds(seconds).formatted(.time(pattern: seconds < 3600 ? .minuteSecond : .hourMinuteSecond))
         if let original, original.host()?.hasSuffix("youtube.com") == true, original.query()?.contains("v=") == true {
-            Link(label, destination: original.appending(queryItems: [URLQueryItem(name: "t", value: "\(Int(seconds))s")])).font(.meta).frame(minHeight: 44)
+            Link(label, destination: original.appending(queryItems: [URLQueryItem(name: "t", value: "\(Int(seconds))s")])).font(.meta).foregroundStyle(Color.tone(.accent)).frame(minHeight: 44)
         } else {
             Text(label).font(.meta).foregroundStyle(Color.tone(.muted))
         }

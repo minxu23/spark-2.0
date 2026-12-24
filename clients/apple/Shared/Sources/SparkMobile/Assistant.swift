@@ -115,6 +115,11 @@ public struct KeychainKeys: KeyStore {
 
     public func hasKey(_ provider: ModelChoice.Provider) -> Bool { keys.key(provider.rawValue)?.isEmpty == false }
 
+    private static func server(_ base: String) -> [String] {
+        let address = ModelClient.address(base)
+        return [address?.host()?.lowercased() ?? "", String(address?.port ?? 443)]
+    }
+
     /// What is wrong with an entry, before anything is saved or sent.
     public func objection(_ new: ModelChoice, key: String) -> String? {
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -123,7 +128,7 @@ public struct KeychainKeys: KeyStore {
         if key.isEmpty, !hasKey(new.provider) { return "请填密钥。" }
         if key.contains(where: \.isWhitespace) || !key.allSatisfy(\.isASCII) { return "密钥里夹着空格或别的字符，请检查一下。" }
         // The old key belongs to the old address.
-        if key.isEmpty, new.provider == .compatible, ModelClient.address(new.base)?.host() != ModelClient.address(saved.base)?.host() {
+        if key.isEmpty, new.provider == .compatible, Self.server(new.base) != Self.server(saved.base) {
             return "换了接口地址，请重新填这个地址的密钥。"
         }
         return nil
@@ -133,11 +138,17 @@ public struct KeychainKeys: KeyStore {
     public func save(_ new: ModelChoice, key: String) -> String? {
         if let objection = objection(new, key: key) { return objection }
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let old = (saved, keys.key(new.provider.rawValue))
         if !key.isEmpty, !keys.set(key, for: new.provider.rawValue) { return "密钥存不进这台设备的钥匙串。" }
         saved.provider = new.provider
         saved.models[new.provider.rawValue] = new.model
         if new.provider == .compatible { saved.base = new.base }
         let isKept = write()
+        if !isKept {
+            // Otherwise the new key would go to the old address after a restart.
+            saved = old.0
+            if !key.isEmpty { keys.set(old.1 ?? "", for: new.provider.rawValue) }
+        }
         refresh()
         return isKept ? nil : problem
     }
