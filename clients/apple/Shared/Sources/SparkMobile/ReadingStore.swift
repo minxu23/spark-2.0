@@ -52,12 +52,17 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     var removed: [String: [String]]?
     /// The number of the service's personal state when it was last read.
     var version: Int?
-    /// The text that `seen`, `own` and `reported` belong to. The service counts anew for every text.
-    var rev: Int?
+    /// The restore of the service that `version` belongs to, if there ever was one.
+    var restored: String?
+    /// The digest of the text that `seen`, `own` and `reported` belong to. The service counts anew for every text,
+    /// but not when an article is only shared.
+    var text: String?
     /// The place has not reached the service.
     var unsent: Bool?
     /// The number of the reading state that this phone wrote last.
     var own: Int?
+    /// The revision that the article had at that moment.
+    var ownRev: Int?
     /// The place this phone reported last.
     var reported: SentPlace?
     /// The places of the drafts and the pages of the files that the service has from this phone.
@@ -76,9 +81,9 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     var isPending: Bool { waits || unsent == true }
 
     /// Numbers of another text say nothing about this one.
-    mutating func belongs(to rev: Int) {
-        guard rev != self.rev else { return }
-        (self.rev, seen, own, reported) = (rev, 0, nil, nil)
+    mutating func belongs(to text: String) {
+        guard text != self.text else { return }
+        (self.text, seen, own, ownRev, reported) = (text, 0, nil, nil, nil)
     }
 
     /// The service was set back to an older copy, so what it had taken over may be missing there.
@@ -91,6 +96,9 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
 
     /// Notes that no other device can show yet.
     var hasOwnNotes: Bool { remarkWaits || highlights.contains { !$0.isShared } }
+
+    /// Whether the service has some of these notes, also while syncing is off.
+    public var isShared: Bool { remark?.agreed.isEmpty == false || highlights.contains(where: \.isShared) }
 
     public var hasNotes: Bool { !highlights.isEmpty || !reflection.isEmpty }
 }

@@ -28,16 +28,19 @@ extension ReaderPage {
                 return
             }
             connection.store.change(item.key, shows: false) {
-                $0.belongs(to: base.rev)
+                $0.belongs(to: digest)
                 $0.reported = place
             }
             do {
                 let new = try await connection.writer.reading(base, section: place.section, paragraph: place.paragraph, marks: base.marks)
                 guard !connection.ended, document?.rev == base.rev else { return }
                 saved = new
+                let isStill = places[self.section].flatMap { current.indices.contains($0) ? current[$0].paragraph : nil } == place.paragraph && self.section == place.section
                 connection.store.change(item.key, shows: false) {
-                    $0.belongs(to: new.rev)
-                    ($0.seen, $0.own, $0.unsent) = (new.version, new.version, nil)
+                    $0.belongs(to: digest)
+                    ($0.seen, $0.own, $0.ownRev) = (new.version, new.version, new.rev)
+                    // The person may have read on while this was on its way.
+                    if isStill { $0.unsent = nil }
                 }
                 return
             } catch ReadingProblem.refused(409, _), ReadingProblem.lost {
@@ -110,7 +113,9 @@ extension ReaderPage {
         guard store.erasures == erasures else { return false }
         var places = [UUID: Spot](), elsewhere = Set<UUID>()
         store.change(item.key, tells: false) { record in
-            if state.version < record.version ?? 0 { record.startOver() }
+            // The service was set back. Its numbers go on from the backup, so a lower one shows that only for a while.
+            if let known = record.version, state.version < known || state.restored != record.restored { record.startOver() }
+            record.restored = state.restored
             for (flag, value, known) in [(ReadingFlag.read, state.fields.read, listed.read), (.starred, state.fields.starred, listed.starred),
                                          (.later, state.fields.later, listed.later)] {
                 record.join(flag, value ?? false, listed: known ?? false)

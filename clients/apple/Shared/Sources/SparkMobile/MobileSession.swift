@@ -172,15 +172,24 @@ import SparkCore
         for entry in kept where now[entry.id] == nil { offline.remove(entry.key) }
         for entry in kept.filter({ now[$0.id] != nil && now[$0.id] != $0.rev }).prefix(20) {
             guard let new = try? await client.reader(kind: .doc, id: entry.id), !ended else { return }
+            // It may quote others since.
+            guard await !isReport(entry.id), !ended else { offline.remove(entry.key); continue }
             offline.keep(new)
         }
+    }
+
+    /// Also true when the service did not say.
+    private func isReport(_ id: String) async -> Bool {
+        guard info.reports?.isSupported == true else { return false }
+        do { _ = try await client.report(id) } catch ReadingProblem.refused(404, _) { return false } catch {}
+        return true
     }
 
     /// Whether this phone itself caused what the service lists.
     private func isOwn(_ activity: ContinuityActivity) -> Bool {
         guard let kind = ResourceKind(rawValue: activity.target.kind), let id = activity.target.id else { return false }
         let record = store.record(.init(kind: kind, id: id))
-        return record.own == activity.stateVersion && (activity.sourceRev == nil || activity.sourceRev == record.rev)
+        return record.own == activity.stateVersion && (activity.sourceRev == nil || activity.sourceRev == record.ownRev)
     }
 
     /// Where another device stopped last.
@@ -477,6 +486,10 @@ public extension ShelfItem {
     public internal(set) var destination: Destination?
     public internal(set) var handoffProblem: String?
     @ObservationIgnored var waitingHandoff: SparkHandoffPayload?
+    /// Whether this phone kept a credential, perhaps one that expired.
+    public var hasSavedDevice: Bool { store.load() != nil }
+    /// Changes of articles that would be deleted if somebody else paired now.
+    public var unsaved: Int { DraftStore.count(in: notes) }
     /// A saved device may still connect, or a pairing is on its way.
     var isConnecting: Bool { store.load() != nil || pairing?.isBusy == true }
 

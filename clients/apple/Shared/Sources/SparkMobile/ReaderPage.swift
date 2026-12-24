@@ -47,6 +47,10 @@ import SparkCore
     /// Why a paragraph note was not saved.
     public internal(set) var markProblem: String?
     public internal(set) var savingMark = false
+    /// The digest of the text, without its title.
+    @ObservationIgnored private(set) var digest = ""
+    /// Nil until the service said it. What others wrote stands in a report too.
+    @ObservationIgnored var isReport: Bool?
     /// Counts how often the text had to leave the screen.
     @ObservationIgnored private var hidings = 0
     /// Highlights as they were when the person began to write.
@@ -87,7 +91,7 @@ import SparkCore
         guard let kept = reading(current[index].paragraph, in: section) else { return }
         store.change(item.key, shows: false) {
             $0.places[section.rawValue] = kept
-            $0.belongs(to: document.rev)
+            $0.belongs(to: digest)
             ($0.section, $0.seen, $0.moved) = (section, (saved ?? document).version, Date())
             if canSync { $0.unsent = true }
         }
@@ -256,16 +260,17 @@ import SparkCore
             guard following || new != saved ?? document else { return followWanted() }
             let texts = [ReadingSection.summary: new.summary, .body: new.body]
             let highlights = connection.store.record(item.key).highlights
-            let (parsed, outlines, split, spots) = await Task.detached {
+            let (parsed, outlines, split, spots, digest) = await Task.detached {
                 let parsed = texts.mapValues { ArticleBlock.parse($0, title: new.title) }
-                return (parsed, parsed.mapValues(Self.headings), texts.mapValues(SparkText.paragraphs), Self.locate(highlights, in: parsed))
+                return (parsed, parsed.mapValues(Self.headings), texts.mapValues(SparkText.paragraphs), Self.locate(highlights, in: parsed),
+                        SparkTransport.fingerprint(Data((new.summary + "\u{0}" + new.body).utf8)))
             }.value
             guard !connection.ended, round == hidings else { return }
             let first = document == nil
             defer { following = false }
             let changed = document.map { $0.rev != new.rev } ?? false
             let record = connection.store.record(item.key)
-            let later = await otherDeviceMovedLater(new, record, connection), follows = following || later
+            let later = await otherDeviceMovedLater(new, digest, record, connection), follows = following || later
             guard !connection.ended, round == hidings else { return }
             // The same words, wherever an edit moved them.
             let kept: [String: ReadingPlace] = first ? record.places : Dictionary(uniqueKeysWithValues: places.compactMap { section, index in
@@ -273,7 +278,9 @@ import SparkCore
             })
             // What the service said about a place holds as long as the text does.
             let known = self.spots.filter { id, _ in record.highlights.contains { $0.id == id && $0.isShared } }
-            (document, saved, blocks, self.outlines, paragraphs) = (new, nil, parsed, outlines, split)
+            (document, saved, blocks, self.outlines, paragraphs, self.digest) = (new, nil, parsed, outlines, split, digest)
+            // Only articles are kept on this phone.
+            if offlineSince != nil { isReport = false }
             self.spots = changed || first ? spots : spots.merging(known) { $1 }
             if changed { (moved, stuck, confirming, earlier) = ([], [], [], nil) }
             original = Self.original(of: new)
@@ -307,15 +314,15 @@ import SparkCore
     }
 
     /// The number of the service tells that another device moved, but not whether this phone went on after that.
-    private func otherDeviceMovedLater(_ new: ReaderDocument, _ record: ReadingRecord, _ connection: Connection) async -> Bool {
+    private func otherDeviceMovedLater(_ new: ReaderDocument, _ digest: String, _ record: ReadingRecord, _ connection: Connection) async -> Bool {
         // Every text has its own count.
-        let isSame = record.rev == nil || record.rev == new.rev, shown = (saved ?? document).flatMap { $0.rev == new.rev ? $0.version : nil }
+        let isSame = record.text == nil || record.text == digest, shown = self.digest == digest ? (saved ?? document)?.version : nil
         guard new.version > max(isSame ? record.seen : 0, shown ?? 0) else { return false }
         // The place that this phone reported itself, although the reply was lost.
         if isSame, record.reported == SentPlace(section: new.section, paragraph: new.paragraph) {
             connection.store.change(item.key, shows: false) {
-                $0.belongs(to: new.rev)
-                $0.own = new.version
+                $0.belongs(to: digest)
+                ($0.own, $0.ownRev) = (new.version, new.rev)
             }
             return false
         }
@@ -328,6 +335,7 @@ import SparkCore
         if (error as? ReadingProblem)?.hidesContent == true {
             reporting?.cancel()
             hidings += 1
+            isReport = nil
             // Nothing of it may stay readable.
             (document, blocks, outlines, files, pictures, places) = (nil, [:], [:], [:], .none, [:])
             (paragraphs, spots, original, saved, offlineSince) = ([:], [:], nil, nil, nil)
@@ -388,9 +396,10 @@ import SparkCore
         return new.id
     }
 
-    /// The words of other people never reach the disk.
+    /// The words of other people never reach the disk. A report of this person may quote them.
     func keepsWords(_ document: ReaderDocument, _ connection: Connection) -> Bool {
-        OfflineCachePolicy.permitsPersistentCache(owner: document.owner, member: connection.info.member, role: connection.info.parsedRole ?? .guest)
+        (connection.info.reports?.isSupported != true || item.kind != .doc || isReport == false)
+            && OfflineCachePolicy.permitsPersistentCache(owner: document.owner, member: connection.info.member, role: connection.info.parsedRole ?? .guest)
     }
 
     public func beginNote(_ id: UUID) { writing[id] = record.highlights.first { $0.id == id } }

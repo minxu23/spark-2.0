@@ -6,6 +6,8 @@ import SparkCore
 public struct Draft: Codable, Sendable, Equatable, Identifiable {
     struct Text: Codable, Sendable, Equatable {
         var title, body: String
+
+        var digest: String { SparkTransport.fingerprint(Data((title + "\u{0}" + body).utf8)) }
     }
 
     struct Attempt: Codable, Sendable, Equatable {
@@ -23,6 +25,15 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
     var updated: Date
     /// A report may hold words of others, so it is never copied, and its draft stays closed while the report is.
     var isReport: Bool?
+    /// The digest of the text that was changed. After a restore of the service another text may have the same revision.
+    var origin: String?
+    /// The article that a copy without an answer may have become.
+    var copy: Copy?
+
+    struct Copy: Codable, Sendable, Equatable {
+        let id: String
+        let text: String
+    }
 
     public var title: String { text.title }
 }
@@ -84,6 +95,8 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
 
     /// The access was taken away, and with it the article.
     func erase() { drafts.map(\.id).forEach(remove) }
+
+    static func count(in folder: URL?) -> Int { files(in: folder?.appending(path: "Drafts")).count }
 
     static func erase(in folder: URL?, except current: ReadingStore.Identity? = nil) {
         for file in files(in: folder?.appending(path: "Drafts")) {

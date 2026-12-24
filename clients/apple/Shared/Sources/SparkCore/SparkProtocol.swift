@@ -400,6 +400,10 @@ public struct PersonalState: Codable, Sendable, Equatable {
     public let version: Int
     public let sourceRev: Int?
     public let fields: PersonalFields
+    /// The revision of the text that the places of the marks belong to. Older services leave it out.
+    public let rev: Int?
+    /// Another value after every restore of the service from a backup.
+    public let restored: String?
 
     public var personalVersion: PersonalStateVersion { PersonalStateVersion(rawValue: version) }
     public var sourceRevision: SourceRevision? { sourceRev.map(SourceRevision.init(rawValue:)) }

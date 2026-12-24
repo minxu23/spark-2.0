@@ -12,12 +12,24 @@ struct EditorView: View {
     @State private var warning = false
     @State private var discarding = false
     @State private var comparing = false
+    @State private var deleting = false
 
     var body: some View {
         NavigationStack {
             Group {
                 if editor.ready { form } else if let problem = editor.problem {
-                    ScrollView { Note(text: problem, action: ("重试", { Task { await editor.open() } })).padding(21) }
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Note(text: problem, action: ("重试", { Task { await editor.open() } }))
+                            if editor.isLocked {
+                                Button("删除这份修改", role: .destructive) { deleting = true }.buttonStyle(RoomyButton()).foregroundStyle(Color.tone(.warm))
+                            }
+                        }
+                        .padding(21)
+                    }
+                    .confirmationDialog("删除这份没保存的修改？", isPresented: $deleting, titleVisibility: .visible) {
+                        Button("删除", role: .destructive) { editor.discard(); dismiss() }
+                    } message: { Text("不能恢复。服务上的报告不受影响。") }
                 } else {
                     ProgressView("正在读取…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 }

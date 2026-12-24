@@ -13,6 +13,7 @@ private actor PersonalService {
     /// Replies of these operations get lost once.
     var losing = Set<String>(), away = false, refuseQuotes = Set<String>()
     var expired = false
+    var restored: String?
     /// Saves arrive, but their replies wait.
     var holding = false
     var gone = Set<String>(), most = 500
@@ -62,7 +63,9 @@ private actor PersonalService {
         case "personal_get":
             var all = fields
             if !marks.isEmpty { all["marksByID"] = marks }
-            return try reply(200, ["version": version, "sourceRev": rev, "fields": all])
+            var state: [String: Any] = ["version": version, "sourceRev": 1, "rev": rev, "fields": all]
+            if let restored { state["restored"] = restored }
+            return try reply(200, state)
         case "personal_patch":
             let request = input["request"] as! String
             if let receipt = receipts[request] { return try reply(200, receipt) }
@@ -578,9 +581,15 @@ private actor PersonalService {
         }
         #expect(await service.readingVersion == 3)
         // The text was edited, which starts the count again, and another device read on.
-        await service.set { $0.rev = 2; $0.readingVersion = 1; $0.paragraph = 2 }
+        await service.set { $0.rev = 2; $0.body += "\n\n第四段"; $0.readingVersion = 1; $0.paragraph = 2 }
         await open(page)
         #expect(page.place == 2)
+        // Sharing gives another revision to the same text, whose count goes on.
+        page.place = 0
+        await page.leave()
+        await service.set { $0.rev = 3 }
+        await open(page)
+        #expect(page.place == 0 && page.record.own == 2)
     }
 
     @Test func reportsAreNotKeptOffline() async throws {
@@ -590,5 +599,63 @@ private actor PersonalService {
         await service.set { $0.report = [["state": "unavailable"]] }
         await connection.page(.sample("a")).open()
         #expect(connection.offline.entries.isEmpty)
+    }
+
+    @Test func aRestoreIsNoticedAlthoughTheNumbersCaughtUp() async throws {
+        let service = PersonalService(), page = try await phone(service).page(.sample("a"))
+        await open(page)
+        page.setReflection("读后感")
+        _ = page.highlight(0..<3, at: [1])
+        #expect(await until { !page.record.waits })
+        // Another device wrote until the service counted as far as before.
+        await service.set { $0.restored = "r1"; $0.version += 5; $0.fields = ["starred": true]; $0.marks = [:] }
+        await open(page)
+        #expect(await until { !page.record.waits })
+        #expect(page.record.reflection == "读后感" && page.record.highlights.count == 1)
+        #expect(await service.get { $0.marks.count } == 1)
+        #expect(await service.get { $0.fields["remark"] as? String } == "读后感")
+    }
+
+    @Test func marksOfANewerTextWaitForThatText() async throws {
+        let service = PersonalService(), page = try await phone(service).page(.sample("a"))
+        await open(page)
+        let id = try #require(page.highlight(0..<3, at: [1]))
+        #expect(await until { !page.record.waits })
+        await service.set {
+            $0.rev = 2
+            $0.body = "新的一段\n\n" + $0.body
+            $0.marks[id.uuidString]!["paragraph"] = 2
+            $0.marks[id.uuidString]!["state"] = "moved"
+        }
+        await page.leave()
+        #expect(page.document?.rev == 2)
+        #expect(page.record.highlights.first?.quote == "第二段" && page.spots[id]?.path == [2])
+    }
+
+    @Test func aHighlightTakenAwayBeforeItWasSentStaysAway() async throws {
+        let service = PersonalService(), page = try await phone(service).page(.sample("a"))
+        await open(page)
+        await service.set { $0.holding = true }
+        page.setReflection("先发出的")
+        #expect(await until { await service.get { $0.version } == 1 })
+        let id = try #require(page.highlight(0..<3, at: [1]))
+        page.removeHighlight(id)
+        await service.set { $0.holding = false }
+        await open(page)
+        #expect(await until { !page.record.waits })
+        #expect(await service.get { $0.marks.isEmpty })
+    }
+
+    @Test func aReportKeepsNoWordsOnThisPhone() async throws {
+        let service = PersonalService(), connection = try await phone(service, more: ["reports": ["version": 1, "save": true] as [String: any Sendable]])
+        let page = connection.page(.sample("a"))
+        await open(page)
+        _ = page.highlight(0..<3, at: [1])
+        #expect(page.record.highlights.first?.quote == "第二段")
+        await service.set { $0.report = [["state": "unavailable"]] }
+        await open(page)
+        #expect(await until { !page.record.waits })
+        #expect(page.record.highlights.count == 1 && page.record.highlights.first?.quote == nil)
+        #expect(page.spots.first?.value.quote == "第二段")
     }
 }

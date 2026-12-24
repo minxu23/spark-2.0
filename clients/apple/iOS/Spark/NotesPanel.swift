@@ -32,7 +32,7 @@ struct NotesPanel: View {
                     Note(text: "超过 \(ReaderPage.reflectionLimit) 字的读后感只留在这台设备上。").plainRow()
                 }
             } header: {
-                SectionTitle("读后感", detail: page.canSync ? "在 Mac 和网页版显示为备注" : "仅本机")
+                SectionTitle("读后感", detail: page.canSync ? "在 Mac 和网页版显示为备注" : page.record.isShared ? "同步已关闭" : "仅本机")
             }
             Section {
                 if own.isEmpty { Note(text: "在正文里选中文字，就能划线或写笔记。").plainRow() }
@@ -56,7 +56,7 @@ struct NotesPanel: View {
                     }
                 }
             } header: {
-                SectionTitle("划线与笔记", detail: page.canSync ? page.record.waits ? "等待同步" : "" : "仅本机")
+                SectionTitle("划线与笔记", detail: page.canSync ? page.record.waits ? "等待同步" : "" : page.record.isShared ? "同步已关闭" : "仅本机")
             }
             if !others.isEmpty {
                 Section {

@@ -20,15 +20,16 @@ extension ReaderPage {
     @discardableResult func loadOrigin() async -> Bool? {
         guard let connection, item.kind == .doc, document != nil else { return nil }
         guard connection.info.reports?.isSupported == true else { return false }
-        // Another category moves a report on the shelf, but it stays one.
-        guard connection.offline.isOn || ["报告", nil, ""].contains(connection.listed(item).category) else { return false }
         do {
             let new = try await connection.client.report(item.id)
             if !connection.ended, document != nil, origin != new { origin = new }
+            isReport = true
+            // Some of its words may belong to others, who can take them back.
+            connection.store.dropQuotes(item.key)
             return true
         } catch ReadingProblem.refused(404, _) {
             // An article that is no report.
-            origin = nil
+            (origin, isReport) = (nil, false)
             return false
         } catch {}
         return nil
@@ -137,8 +138,8 @@ extension ReaderPage {
                 guard !connection.ended, document?.rev == rev else { return false }
                 (document, saved) = (new, nil)
                 connection.store.change(item.key, shows: false) {
-                    $0.belongs(to: new.rev)
-                    ($0.seen, $0.own) = (max($0.seen, new.version), new.version)
+                    $0.belongs(to: digest)
+                    ($0.seen, $0.own, $0.ownRev) = (max($0.seen, new.version), new.version, new.rev)
                 }
                 return true
             } catch ReadingProblem.refused(409, _), ReadingProblem.lost {

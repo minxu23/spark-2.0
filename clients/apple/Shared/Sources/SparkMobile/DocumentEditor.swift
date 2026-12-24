@@ -18,6 +18,8 @@ import SparkCore
     public private(set) var isOrphan = false
     /// A copy of a report would open for people who may not see what it quotes.
     public private(set) var isReport = false
+    /// Its text must not be shown, but the person may delete it.
+    public private(set) var isLocked = false
     /// The request went out, but no answer came.
     public private(set) var uncertain = false
     /// Saved. Holds the article to show, which is a new one after `saveCopy`.
@@ -27,7 +29,9 @@ import SparkCore
     @ObservationIgnored private var content: DocumentContent?
     @ObservationIgnored private var base = 0
     @ObservationIgnored private var sent: Draft.Attempt?
-    @ObservationIgnored private var copy: (id: String, text: Draft.Text)?
+    @ObservationIgnored private var copy: Draft.Copy?
+    /// The digest of the text that has the revision `base`.
+    @ObservationIgnored private var origin: String?
     @ObservationIgnored private var keeping: Task<Void, Never>?
     @ObservationIgnored private var filling = false
 
@@ -46,7 +50,7 @@ import SparkCore
 
     public func open() async {
         guard let connection, !connection.ended, !ready, !loading else { return }
-        (loading, problem) = (true, nil)
+        (loading, problem, isLocked) = (true, nil, false)
         defer { loading = false }
         do {
             let now = try await connection.client.content(id)
@@ -62,7 +66,7 @@ import SparkCore
             }
             let draft = connection.drafts.draft(id)
             fill(draft?.text ?? .init(title: now.title, body: now.body ?? ""))
-            (base, sent) = (draft?.base ?? now.rev, draft?.sent)
+            (base, sent, origin, copy) = (draft?.base ?? now.rev, draft?.sent, draft?.origin, draft?.copy)
             compare(with: now)
             ready = true
         } catch {
@@ -77,11 +81,13 @@ import SparkCore
         guard let draft = connection.drafts.draft(id) else { return false }
         isReport = isReport || draft.isReport != false
         if now == nil, isReport {
-            problem = "这份报告现在打不开，没保存的修改先锁着。能打开时再接着改。"
+            problem = "这份报告现在打不开，没保存的修改先锁着。能打开时再接着改，也可以现在删掉。"
+            isLocked = true
             return true
         }
         fill(draft.text)
         (content, base, sent, isOrphan, ready) = (now, draft.base, nil, true, true)
+        (origin, copy) = (draft.origin, draft.copy)
         return true
     }
 
@@ -96,13 +102,14 @@ import SparkCore
         let stored = Draft.Text(title: now.title, body: now.body ?? ""), before = original
         content = now
         // The article may only have been shared since. Its words are what counts.
-        if sent?.text == stored || before == stored { base = now.rev }
+        if sent?.text == stored || before == stored { (base, origin) = (now.rev, stored.digest) }
         if stored == text {
-            base = now.rev
+            (base, origin) = (now.rev, stored.digest)
             connection?.drafts.remove(id)
         }
         (sent, uncertain) = (nil, false)
-        conflict = base == now.rev ? nil : now
+        conflict = base == now.rev && origin ?? stored.digest == stored.digest ? nil : now
+        if conflict == nil { origin = stored.digest }
     }
 
     private func touched() {
@@ -121,8 +128,8 @@ import SparkCore
         keeping = nil
         guard ready, saved == nil, let connection, !connection.ended else { return }
         if isChanged || sent != nil {
-            let draft = Draft(id: id, base: base, text: text, sent: sent, updated: Date(), isReport: isReport)
-            if let old = connection.drafts.draft(id), (old.text, old.base, old.sent) == (draft.text, base, sent), connection.drafts.problem == nil { return }
+            let draft = Draft(id: id, base: base, text: text, sent: sent, updated: Date(), isReport: isReport, origin: origin, copy: copy)
+            if let old = connection.drafts.draft(id), (old.text, old.base, old.sent, old.copy) == (draft.text, base, sent, copy), old.origin == origin, connection.drafts.problem == nil { return }
             connection.drafts.keep(draft)
         } else {
             connection.drafts.remove(id)
@@ -133,7 +140,7 @@ import SparkCore
         keeping?.cancel()
         keeping = nil
         connection?.drafts.remove(id)
-        ready = false
+        (ready, isLocked) = (false, false)
     }
 
     private static let sharingChanged = "这篇的共享范围刚刚变过，还没有保存。请再点一次「保存」。"
@@ -181,11 +188,12 @@ import SparkCore
         guard problem == nil else { return }
         saving = true
         defer { saving = false }
-        keep()
         let text = Draft.Text(title: String(String.UnicodeScalarView(title.unicodeScalars.prefix(490))) + "（副本）", body: body)
         // The same words again are the same article, also after a lost reply.
-        let new = copy.flatMap { $0.text == text ? $0.id : nil } ?? UUID().uuidString.lowercased()
-        copy = (new, text)
+        let digest = text.digest, new = copy.flatMap { $0.text == digest ? $0.id : nil } ?? UUID().uuidString.lowercased()
+        copy = Draft.Copy(id: new, text: digest)
+        // Written down first, as in `save`.
+        keep()
         let item = connection.listed(ShelfItem(kind: .doc, id: id, title: title, rev: 0, updated: 0))
         do {
             var files = [WritingClient.Attachment]()
@@ -211,6 +219,7 @@ import SparkCore
     public func keepMine() {
         guard let conflict else { return }
         (base, self.conflict, sent) = (conflict.rev, nil, nil)
+        origin = Draft.Text(title: conflict.title, body: conflict.body ?? "").digest
         keep()
     }
 
@@ -218,6 +227,7 @@ import SparkCore
         guard let conflict else { return }
         fill(.init(title: conflict.title, body: conflict.body ?? ""))
         (base, self.conflict, sent) = (conflict.rev, nil, nil)
+        origin = Draft.Text(title: conflict.title, body: conflict.body ?? "").digest
         connection?.drafts.remove(id)
     }
 

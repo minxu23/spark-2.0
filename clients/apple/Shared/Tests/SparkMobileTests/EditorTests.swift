@@ -245,4 +245,33 @@ private actor DocumentService {
         #expect(connection.drafts.drafts.count == 1)
         #expect(await service.writes == 0)
     }
+
+    @Test func anotherTextWithTheSameNumberIsAConflict() async throws {
+        let service = DocumentService(), connection = try await phone(service), editor = connection.editor("a")
+        await editor.open()
+        editor.body = "手机"
+        editor.keep()
+        // The service was set back and counted up again.
+        await service.set { $0.articles["a"]!.body = "别的正文" }
+        let later = connection.editor("a")
+        await later.open()
+        #expect(later.conflict?.body == "别的正文" && later.body == "手机")
+        later.keepMine()
+        await later.save()
+        #expect(await service.articles["a"]?.body == "手机")
+    }
+
+    @Test func aCopyIsNotMadeTwiceAfterARestart() async throws {
+        let service = DocumentService(), connection = try await phone(service), editor = connection.editor("a")
+        await editor.open()
+        editor.body = "手机"
+        await service.set { $0.losing = ["put"] }
+        await editor.saveCopy()
+        #expect(editor.saved == nil)
+        let later = connection.editor("a")
+        await later.open()
+        await later.saveCopy()
+        #expect(later.saved != nil)
+        #expect(await service.articles.count == 2)
+    }
 }

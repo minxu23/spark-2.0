@@ -76,7 +76,7 @@ struct MineView: View {
                 } footer: {
                     FormWords(connection.sync.isOn
                         ? "划线、笔记、读后感、星标、已读和读到的位置会存到 \(connection.service.title)，只有你自己能看到。没有网络时先存在这台设备上，连上后再同步。"
-                        : "划线、笔记、星标、已读和读到的位置只存在这台设备上。断开连接后仍会保留，重新连接同一个账号就能看到。")
+                        : "新的划线、笔记、星标、已读和读到的位置只存在这台设备上，以前同步过的仍在服务上。断开连接后仍会保留，重新连接同一个账号就能看到。")
                 }
                 .listRowBackground(Color.tone(.soft))
                 if let expiry = Installation.expiry {

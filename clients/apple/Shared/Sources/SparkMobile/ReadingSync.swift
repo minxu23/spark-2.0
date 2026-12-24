@@ -43,6 +43,7 @@ import SparkCore
         Task {
             await connection?.checkOffline()
             await drain()
+            if connection?.unconfirmed == true { later(after: nil) }
         }
     }
 
@@ -144,12 +145,13 @@ import SparkCore
             do {
                 let state = try await connection.client.personal(kind: key.kind, id: key.id)
                 guard isOn else { return false }
-                guard page.document?.rev == document.rev, await page.join(state) else { continue }
+                // The places of the marks belong to the present text, not to the one that is open here.
+                guard page.document?.rev == document.rev, state.rev ?? document.rev == document.rev, await page.join(state) else { continue }
                 if skipped.subtracting([key]).isEmpty { problem = nil }
                 try await send(page, document, version: state.version, leaving: leaving)
                 cutOff = false
                 skipped.remove(key)
-                if !store.all.contains(where: { $0.value.isPending && $0.key != key }) {
+                if !connection.unconfirmed, !store.all.contains(where: { $0.value.isPending && $0.key != key }) {
                     retry?.cancel()
                     retry = nil
                 }
@@ -197,6 +199,10 @@ import SparkCore
         guard store.erasures == erasures else { return }
         while !steps.isEmpty {
             guard isOn, page.document?.rev == document.rev else { return }
+            // Taken away since these were prepared, and never sent.
+            let left = Set(page.record.highlights.map(\.id))
+            steps.removeAll { if case .mark(let id, _, _) = $0 { !left.contains(id) } else { false } }
+            guard !steps.isEmpty else { break }
             // What was taken away goes first and by itself, because it makes room for the rest.
             let isRemoval = steps[0].isRemoval
             let part = Array(steps.prefix(size).prefix { $0.isRemoval == isRemoval }), patch = ReaderPage.patch(part)
@@ -253,11 +259,17 @@ import SparkCore
     private func later(after problem: String?) {
         guard !stopped else { return }
         if let problem { self.problem = problem }
-        guard retry == nil, store.all.contains(where: { $0.value.isPending && !skipped.contains($0.key) }) else { return }
+        guard retry == nil, connection?.unconfirmed == true || store.all.contains(where: { $0.value.isPending && !skipped.contains($0.key) }) else { return }
         retry = Task { [weak self, pauses] in
             guard (try? await Task.sleep(for: .seconds(pauses.retry))) != nil else { return }
             self?.retry = nil
             self?.cutOff = false
+            if let connection = self?.connection, connection.unconfirmed {
+                await connection.session?.recheck()
+                // A confirmed connection has gone on with the rest already.
+                if connection.unconfirmed { self?.later(after: nil) }
+                return
+            }
             await self?.connection?.checkOffline()
             await self?.drain()
         }
