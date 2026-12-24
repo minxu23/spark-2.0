@@ -149,6 +149,82 @@ import Testing
         #expect(library.store.record(.init(kind: .doc, id: name)) == ReadingRecord())
     }
 
+    /// Spark was ended after the article was stored and before the item left the inbox. Then the person wrote on.
+    @Test func whatWasWrittenAfterwardsIsNotDropped() async throws {
+        let session = session(), inbox = inbox, library = try await opened(session)
+        let id = try #require(inbox.store(title: "一", text: "旧文"))
+        try await session.library?.collect(try #require(inbox.items.first), files: [])
+        #expect(await session.collect(id, from: inbox) && inbox.items.isEmpty)
+        #expect(try await session.librarySize()?.count == 1)
+
+        let next = try #require(inbox.store(title: "二", text: "旧文"))
+        try await session.library?.collect(try #require(inbox.items.first), files: [])
+        inbox.edit(next) { $0.text = "旧文，又写了一段" }
+        #expect(await session.collect(next, from: inbox))
+        await library.shelf.reload()
+        #expect(library.shelf.items.count == 3)
+        let texts = try await library.shelf.items.asyncBodies(library)
+        #expect(texts.contains("旧文，又写了一段"))
+    }
+
+    @Test func theAddressInASharedTextIsFound() {
+        #expect(LinkText.only(in: "一篇好文 https://example.com/a?b=1，复制后打开看看")! == ("https://example.com/a?b=1", "一篇好文 ，复制后打开看看"))
+        #expect(LinkText.only(in: "（见 https://example.com/a_(b)）")?.address == "https://example.com/a_(b)")
+        #expect(LinkText.only(in: "https://example.com/a")?.rest == "")
+        #expect(LinkText.only(in: "两个 https://example.com/a 和 https://example.com/b") == nil)
+        #expect(LinkText.only(in: "说到 example.com 这个网站") == nil)
+        #expect(LinkText.only(in: String(repeating: "自己写的一段话，", count: 40) + "https://example.com/a") == nil)
+        #expect(LinkText.identity("http://Example.com/a?utm_source=x&id=2#top") == LinkText.identity("https://example.com/a?id=2"))
+        #expect(LinkText.identity("https://example.com/#/a") != LinkText.identity("https://example.com/#/b"))
+        #expect(LinkText.identity("https://youtu.be/abcdefghijk?si=x") == LinkText.identity("https://www.youtube.com/watch?v=abcdefghijk"))
+    }
+
+    @Test func aPageThatIsThereAlreadyIsNamed() async throws {
+        let library = LocalLibrary(root)
+        try await library.collect(InboxItem(title: "甲", address: "https://example.com/a"), files: [])
+        #expect(try await library.title(from: "http://example.com/a?utm_medium=y") == "甲")
+        #expect(try await library.title(from: "https://example.com/b") == nil)
+    }
+
+    /// A text that was on its way here must not take an article out of the trash.
+    @Test func anArticleThatWentIntoTheTrashMeanwhileIsNotReplaced() async throws {
+        let library = LocalLibrary(root)
+        try await library.collect(InboxItem(title: "甲", text: "旧"), files: [])
+        let entry = try #require(try await library.all().first)
+        let new = LocalLibrary.Brought(title: "甲", body: "新", category: "", source: "", updated: nil, link: nil, files: [], origin: nil)
+        try await library.setArchived(entry.id, true)
+        let now = try #require(try await library.entry(entry.id))
+        #expect(try await library.bring(new, as: entry.id, over: now.rev, if: false) == nil)
+        #expect(try await library.whole(entry.id)?.body == "旧")
+        #expect(try await library.entry(entry.id)?.archived == true)
+    }
+
+    @Test func boldLinesAreHeadings() {
+        #expect(ReaderPage.subheading("**为什么要留白。**") == "为什么要留白")
+        #expect(ReaderPage.subheading("**主持人：**") == nil && ReaderPage.subheading("**粗** 后面还有") == nil)
+    }
+
+    @Test func aChangedItemThatComesAgainStaysOneArticle() async throws {
+        let library = LocalLibrary(root)
+        var item = InboxItem(title: "一", text: "一")
+        try await library.collect(item, files: [])
+        item.text = "二"
+        try await library.collect(item, files: [])
+        try await library.collect(item, files: [])
+        #expect(try await library.all().count == 2)
+    }
+
+    @Test func twoRoundsTakeAnItemOnce() async throws {
+        let session = session(), inbox = inbox, library = try await opened(session)
+        let id = try #require(inbox.store(title: "一", text: "一"))
+        async let one = session.collect(id, from: inbox)
+        async let two = session.collect(id, from: inbox)
+        let done = await [one, two]
+        #expect(done.contains(true) && inbox.problem == nil && inbox.items.isEmpty)
+        await library.shelf.reload()
+        #expect(library.shelf.items.count == 1)
+    }
+
     @Test func aLongShelfComesInPages() async throws {
         let library = LocalLibrary(root.appending(path: "Local"))
         for index in 0..<105 { try await library.collect(InboxItem(title: "\(index)", text: "正文"), files: []) }
@@ -156,6 +232,13 @@ import Testing
         #expect(shelf.items.count == 100 && shelf.hasMore)
         await shelf.loadMore()
         #expect(Set(shelf.items.map(\.id)).count == 105 && !shelf.hasMore)
+        // Something new arrives while the person is further down.
+        await shelf.reload()
+        #expect(shelf.items.count == 105)
+        async let more: Void = shelf.loadMore()
+        async let again: Void = shelf.reload()
+        _ = await (more, again)
+        #expect(Set(shelf.items.map(\.id)).count == 105)
     }
 
     /// Only what lies on the service leaves with the access to it.
@@ -220,5 +303,13 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: file.path))
         // The same request must not write over it either.
         await #expect(throws: LocalLibrary.Problem.disk) { try await LocalLibrary(self.root.appending(path: "Local")).collect(bad, files: []) }
+    }
+}
+
+private extension [ShelfItem] {
+    @MainActor func asyncBodies(_ connection: Connection) async throws -> [String] {
+        var all = [String]()
+        for item in self { all.append(try await connection.client.content(item.id).body ?? "") }
+        return all
     }
 }

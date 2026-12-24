@@ -88,12 +88,16 @@ struct EpisodeActions: View {
     let page: ReaderPage
     let episodes: Episodes
     let showWords: () -> Void
+    let listen: () -> Void
+    let again: () -> Void
 
     var body: some View {
         if let offer = episodes.offers[page.item.id] {
             if offer.hasWords { Button("文字记录", action: showWords) }
+            // The words may be in the wrong language, or not those of the episode.
+            if offer.hasWords, offer.hasAudio, Listener.isPossible, episodes.job(page.item.id)?.isOpen != true { Button("重新转写…", action: listen) }
             if offer.writer != nil, episodes.assistant.choice != nil, episodes.job(page.item.id)?.isOpen != true {
-                Button(offer.kind == .article ? "重新写小结" : "重新整理") { episodes.start(page.item.id, title: page.document?.title ?? page.item.title) }
+                Button(offer.kind == .article ? "重新写小结" : "重新整理", action: again)
             }
         }
     }
@@ -150,7 +154,14 @@ struct EpisodeStatus: View {
     @State private var showing = false
 
     var body: some View {
-        if let words {
+        // Around it, because the last job may end while the page is open.
+        VStack(spacing: 0) { if let words { line(words) } }
+            .sheet(isPresented: $showing) {
+                NavigationStack { JobsView(episodes: episodes).toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { showing = false } } } }
+            }
+    }
+
+    private func line(_ words: String) -> some View {
             Button { showing = true } label: {
                 HStack(spacing: 8) {
                     if episodes.isWorking { ProgressView().controlSize(.small) }
@@ -161,10 +172,6 @@ struct EpisodeStatus: View {
                 .font(.meta).foregroundStyle(Color.tone(episodes.halt == nil ? .muted : .warm)).frame(minHeight: 44).contentShape(.rect)
             }
             .buttonStyle(.plain).accessibilityHint("打开整理任务")
-            .sheet(isPresented: $showing) {
-                NavigationStack { JobsView(episodes: episodes).toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { showing = false } } } }
-            }
-        }
     }
 
     private var words: String? {
@@ -177,6 +184,8 @@ struct EpisodeStatus: View {
 /// 「整理任务」: what is being worked on, what waits and what came of the rest.
 struct JobsView: View {
     let episodes: Episodes
+    @State private var listening: Episodes.Job?
+    @State private var opened: ReaderPage?
 
     var body: some View {
         List {
@@ -184,13 +193,19 @@ struct JobsView: View {
             if episodes.jobs.isEmpty { Note(text: "还没有整理任务。打开一篇节目或文章，点「整理」或「写小结」。").plainRow() }
             ForEach(episodes.jobs.filter(\.isOpen) + episodes.jobs.filter { !$0.isOpen }.reversed()) { job in
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(verbatim: job.title).font(.rowTitle).foregroundStyle(Color.tone(.ink))
+                    Button { opened = episodes.page(of: job) } label: {
+                        Text(verbatim: job.title).font(.rowTitle).foregroundStyle(Color.tone(.ink)).multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityHint("打开这一篇")
                     HStack(spacing: 8) {
                         if job.state == .running { ProgressView().controlSize(.small) }
                         Text(simplified: job.words + (job.isOpen ? "" : "，" + job.changed.formatted(.relative(presentation: .named))))
                             .font(.meta).foregroundStyle(Color.tone(job.state == .failed ? .warm : .muted))
                     }
-                    if job.state == .failed { Button("重试") { episodes.retry(job.id) }.buttonStyle(RoomyButton()).font(.callout) }
+                    if job.state == .failed, job.isWordless, Listener.isPossible, episodes.offers[job.id]?.hasAudio == true {
+                        Button("转写") { listening = job }.buttonStyle(RoomyButton()).font(.callout)
+                    } else if job.state == .failed { Button("重试") { episodes.retry(job.id) }.buttonStyle(RoomyButton()).font(.callout) }
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).plainRow()
                 .swipeActions { Button(job.isOpen ? "停止" : "移除", role: .destructive) { episodes.remove(job.id) } }
@@ -198,10 +213,17 @@ struct JobsView: View {
             }
         }
         .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
+        .navigationDestination(item: $opened) { ReaderView(page: $0) }
         .navigationTitle("整理任务").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if episodes.jobs.contains(where: { !$0.isOpen }) { ToolbarItem(placement: .topBarTrailing) { Button("清除已结束的", action: episodes.clearDone) } }
         }
-        .task { episodes.resume() }
+        .task {
+            episodes.resume()
+            for job in episodes.jobs where job.isWordless && episodes.offers[job.id] == nil { await episodes.look(job.id) }
+        }
+        .modifier(ListenQuestion(shown: Binding(get: { listening != nil }, set: { if !$0 { listening = nil } }), offer: listening.flatMap { episodes.offers[$0.id] }) { [listening] language in
+            if let listening { episodes.start(listening.id, title: listening.title, listens: language) }
+        })
     }
 }

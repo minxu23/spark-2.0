@@ -72,12 +72,10 @@ import SparkCore
 
     /// False when there is no network, so the others would only wait as well.
     private func clip(_ id: String, _ address: String) async -> Bool {
-        guard var parts = URLComponents(string: address) else { return true }
-        // Nearly every page that is named without encryption also has it.
-        if parts.scheme?.lowercased() == "http" { parts.scheme = "https" }
         states[id] = .reading
         do {
-            guard let url = parts.url else { throw URLError(.badURL) }
+            // Nor does a feed send Spark into the network at home.
+            guard let url = URL(string: address).flatMap(FeedSource.encrypted) else { throw URLError(.badURL) }
             let page = try await read(url)
             guard let new = try await library.arrived(id, title: page.title, text: page.text) else {
                 states[id] = nil

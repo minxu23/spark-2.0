@@ -415,8 +415,12 @@ struct ItemRow: View {
         layout {
             if style == .today { CategoryTag(name: item.categoryTitle) }
             VStack(alignment: .leading, spacing: 5) {
-                Text(verbatim: item.title).font(.rowTitle).fontWeight(selected ? .bold : nil)
-                    .foregroundStyle(Color.tone(item.read == true ? .muted : .ink))
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    // Grey titles alone are easily missed.
+                    if item.read == false { Circle().fill(Color.tone(.accent)).frame(width: 6, height: 6).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 3 } }
+                    Text(verbatim: item.title).font(.rowTitle).fontWeight(selected ? .bold : nil)
+                        .foregroundStyle(Color.tone(item.read == true ? .muted : .ink))
+                }
                 if !detail.isEmpty {
                     Text(verbatim: detail).font(.meta).foregroundStyle(Color.tone(.muted)).lineLimit(style == .plain ? nil : 2)
                 }

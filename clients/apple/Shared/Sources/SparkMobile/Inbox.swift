@@ -23,6 +23,8 @@ public struct InboxItem: Codable, Sendable, Equatable, Identifiable {
         }
 
         let identity: ReadingStore.Identity
+        /// The service itself. Nil in the files of earlier versions.
+        var place: String?
         let request: String
         public let content: Content
         /// The model that the person was shown, so that no other one is ever paid for.
@@ -136,6 +138,19 @@ public struct InboxFolder: Sendable {
         #endif
     }
 
+    /// Nil while the phone is locked.
+    var draft: String? {
+        get {
+            do { return try String(contentsOf: root.appending(path: ".draft.txt"), encoding: .utf8) } catch CocoaError.fileReadNoSuchFile { return "" } catch { return nil }
+        }
+        nonmutating set {
+            let file = root.appending(path: ".draft.txt")
+            guard let newValue, !newValue.isEmpty else { try? FileManager.default.removeItem(at: file); return }
+            try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try? Data(newValue.utf8).write(to: file, options: Self.options)
+        }
+    }
+
     private func folder(_ id: UUID) -> URL { root.appending(path: id.uuidString) }
 
     /// Safe names that differ, because the service refuses paths and repeated names.
@@ -234,12 +249,22 @@ public struct InboxFolder: Sendable {
     public private(set) var problem: String?
     /// Items that are on their way right now.
     public private(set) var sending = Set<UUID>()
+    /// Items that are being put into the library of this phone.
+    @ObservationIgnored var collecting = Set<UUID>()
 
     @ObservationIgnored public let folder: InboxFolder?
+    /// The note that is being written. It survives when Spark is ended, in a file that is closed while the phone is locked.
+    public var draft = "" { didSet { if draft != oldValue, isDraftRead { folder?.draft = draft } } }
+    @ObservationIgnored private var isDraftRead = false
 
-    public init(folder: InboxFolder?) {
+    public init(folder: InboxFolder?, defaults: UserDefaults = .standard) {
         self.folder = folder
         reload()
+        // Where earlier versions kept it, outside that protection.
+        if let old = defaults.string(forKey: "inbox.draft"), isDraftRead {
+            if draft.isEmpty { draft = old; folder?.draft = old }
+            if draft != old || folder?.draft == old { defaults.removeObject(forKey: "inbox.draft") }
+        }
     }
 
     public var waiting: Int { items.filter { $0.place == .waiting }.count }
@@ -248,6 +273,10 @@ public struct InboxFolder: Sendable {
     public func reload() {
         guard let folder else { return problem = "这个安装包不能与系统分享共用存储，收录暂时不可用。" }
         (items, damaged) = folder.load()
+        if !isDraftRead, let words = folder.draft {
+            if draft.isEmpty { draft = words }
+            isDraftRead = true
+        }
     }
 
     /// A message belongs to the step that caused it, not to the next item that is opened.
@@ -312,7 +341,7 @@ public struct InboxFolder: Sendable {
 
     /// Whether this connection may finish what was asked before. Another person must never receive it.
     public func belongs(_ item: InboxItem, to connection: Connection) -> Bool {
-        item.submission.map { $0.identity == connection.identity } ?? true
+        item.submission.map { $0.identity == connection.identity && ($0.place ?? connection.route.place) == connection.route.place } ?? true
     }
 
     /// Sends one item that the person has just confirmed, or asks again about one without an answer.
@@ -333,7 +362,7 @@ public struct InboxFolder: Sendable {
                                     category: labels ? (item.address == nil ? "随手记" : "剪藏") : nil, source: labels ? String(source.prefix(200)) : nil)
             }
             item.staysHere = false
-            item.submission = .init(identity: connection.identity, request: "phone-" + item.id.uuidString.lowercased(), content: content, model: asEpisode ? model : nil, state: .asked, at: Date())
+            item.submission = .init(identity: connection.identity, place: connection.route.place, request: "phone-" + item.id.uuidString.lowercased(), content: content, model: asEpisode ? model : nil, state: .asked, at: Date())
         }
         guard let submission = item.submission else { return false }
         if case .document = submission.content {
@@ -359,6 +388,11 @@ public struct InboxFolder: Sendable {
             }
             item.submission?.state = .sent
             item.submission?.at = Date()
+            // The service has the words now. The receipt only says what it was, whoever uses this phone next.
+            (item.text, item.remark) = ("", "")
+            if case .document(let id, let title, _, let category, let source) = submission.content {
+                item.submission = .init(identity: submission.identity, place: submission.place, request: submission.request, content: .document(id: id, title: title, body: "", category: category, source: source), state: .sent, at: Date())
+            }
             // Without this note the item would be asked again, which changes nothing on the service.
             if save(item) { folder.dropFiles(of: item) }
             return true

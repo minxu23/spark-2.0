@@ -67,6 +67,10 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     var reported: SentPlace?
     /// The places of the drafts and the pages of the files that the service has from this phone.
     var filed: [String: Int]?
+    /// The account whose words the thoughts have, in the library of this phone.
+    var reflectionOrigin: String?
+    /// Notes of paragraphs that are being written and are not on the service yet, by their places.
+    var typed: [String: TypedNote]?
 
     subscript(flag: ReadingFlag) -> LocalFlag? {
         get { switch flag { case .read: read; case .starred: starred; case .later: later } }
@@ -118,6 +122,10 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
         var records: [String: ReadingRecord]
         /// Nil until the person was asked, or had nothing to be asked about.
         var syncs: Bool?
+        /// The service that all this was agreed with. The names above are only what a service says about itself.
+        var place: String?
+        /// Another one after every time the person erased everything here.
+        var erasure: String?
     }
 
     /// Set while the file cannot be read or written. What was changed stays in memory and is tried again.
@@ -141,6 +149,30 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     @ObservationIgnored private var loaded = false
     @ObservationIgnored private var dirty = false
     @ObservationIgnored private var saving: Task<Void, Never>?
+
+    @ObservationIgnored private var place: String?
+    /// Whoever compared the notes with others learns from this that they were erased, also when that was long ago.
+    @ObservationIgnored private(set) var erasure: String?
+    /// The service that is connected now, and whether this phone was connected with it before this version of Spark.
+    @ObservationIgnored private var present: (place: String, isKnown: Bool)?
+
+    /// Another service that calls itself the same gets nothing without a new question, and cannot take anything away.
+    func meet(_ place: String, isKnown: Bool) {
+        present = (place, isKnown)
+        if loaded { compare() }
+    }
+
+    private func compare() {
+        guard let present, place != present.place else { return }
+        if place != nil || !present.isKnown, !records.isEmpty || syncs == true {
+            for key in records.keys { records[key]?.startOver() }
+            if syncs == true { syncs = nil }
+        }
+        place = present.place
+        dirty = true
+        // A start in between must not take the new service for the old one.
+        flush()
+    }
 
     init(folder: URL?, identity: Identity) {
         self.identity = identity
@@ -166,11 +198,12 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
             problem = "这台手机上的笔记和进度读不出来，文件已原样保留。请更新 Spark 后再试。"
             return false
         }
-        syncs = contents.syncs
+        (syncs, place, erasure) = (contents.syncs, contents.place, contents.erasure)
         for (name, record) in contents.records { if let key = ShelfItem.Key(name: name) { records[key] = record } }
         loaded = true
         problem = nil
         stamp += 1
+        compare()
         return true
     }
 
@@ -245,11 +278,7 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             let named = Dictionary(uniqueKeysWithValues: records.map { ($0.key.name, $0.value) })
-            var options: Data.WritingOptions = .atomic
-            #if os(iOS)
-            options.insert(.completeFileProtection)
-            #endif
-            try JSONEncoder().encode(Contents(identity: identity, records: named, syncs: syncs)).write(to: file, options: options)
+            try JSONEncoder().encode(Contents(identity: identity, records: named, syncs: syncs, place: place, erasure: erasure)).write(to: file, options: Self.options)
             dirty = false
             problem = nil
         } catch {
@@ -276,22 +305,34 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
         }
     }
 
+    private static var options: Data.WritingOptions {
+        #if os(iOS)
+        [.atomic, .completeFileProtection]
+        #else
+        .atomic
+        #endif
+    }
+
     /// Everything this phone knows about this person's reading here.
     public func erase() {
         saving?.cancel()
         saving = nil
+        let mark = UUID().uuidString
         if let file, FileManager.default.fileExists(atPath: file.path) {
-            do { try FileManager.default.removeItem(at: file) } catch {
+            // In one step, so that nobody can take the empty list for notes that were taken away one by one.
+            do {
+                try JSONEncoder().encode(Contents(identity: identity, records: [:], syncs: syncs, place: place, erasure: mark)).write(to: file, options: Self.options)
+            } catch {
                 problem = "没有删掉这台手机上的笔记和进度，请重试。"
                 return
             }
         }
-        (records, loaded, dirty, problem) = ([:], true, false, nil)
+        (records, loaded, dirty, problem, erasure) = ([:], true, false, nil, mark)
         erasures += 1
         stamp += 1
+        dirty = true
+        saveSoon()
         erased?()
-        // The choice about syncing was not a note.
-        if syncs != nil { dirty = true; saveSoon() }
     }
 }
 

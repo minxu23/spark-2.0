@@ -184,6 +184,7 @@ import SparkCore
             return
         }
         feeds.removeAll { $0.id == id }
+        if let episodes = session?.episodes { Task { await episodes.dropAutomatic(of: id) } }
     }
 
     public func forgetProblem() { problem = nil }
@@ -257,16 +258,21 @@ import SparkCore
     private func take(_ found: FeedSource.Found, for id: UUID) async -> (count: Int, left: Int) {
         guard var feed = feeds.first(where: { $0.id == id }) else { return (0, 0) }
         let isFirst = feed.checked == nil, old = Set(feed.seen)
-        var marks = [String](), new = [FeedItem]()
-        for item in found.items where old.isDisjoint(with: item.stamps) && Set(marks).isDisjoint(with: item.stamps) {
+        var marks = [String](), known = Set<String>(), new = [FeedItem]()
+        // A list without dates may reach further back than the feed did. What stands below something known is old.
+        let edge = isFirst || !found.isNewestFirst ? nil : found.items.firstIndex { !old.isDisjoint(with: $0.stamps) }
+        for (place, item) in found.items.enumerated() where old.isDisjoint(with: item.stamps) && known.isDisjoint(with: item.stamps) {
+            known.formUnion(item.stamps)
             // A source that changes its marks or shows more of its past brings nothing new. A day is left for time zones.
             let isOld = !isFirst && item.published.map { published in feed.since.map { published < $0.addingTimeInterval(-86_400) } ?? false } ?? false
-            if isOld || feed.skipsShorts && item.isShort { marks += item.stamps } else { new.append(item) }
+            if isOld || edge.map({ place > $0 }) == true || feed.skipsShorts && item.isShort { marks += item.stamps } else { new.append(item) }
         }
         // Items without a date stand where the source put them.
         if new.allSatisfy({ $0.published != nil }) { new.sort { $0.published! > $1.published! } }
         let wanted = Array(new.prefix(isFirst ? feed.start : Self.most)), rest = new.dropFirst(wanted.count)
         var count = 0
+        // Without a date and without anything known beside it, nobody can tell whether an episode is new enough to pay for.
+        let isAnchored = found.items.contains { !old.isDisjoint(with: $0.stamps) }
         for (place, item) in wanted.enumerated() {
             // Left meanwhile.
             guard feeds.contains(where: { $0.id == id }) else { return (count, 0) }
@@ -276,7 +282,7 @@ import SparkCore
                 if let new = try await library.take(item, of: feed, at: isFirst ? min(item.published ?? at, at) : at) {
                     count += 1
                     // What comes with a new subscription is old, and a whole list of them would cost a lot.
-                    if !isFirst, item.isEpisode { session?.episodes?.arrived(new, title: item.title) }
+                    if !isFirst, item.isEpisode, item.published.map({ $0 > feed.latest ?? .distantPast }) ?? isAnchored { session?.episodes?.arrived(new, title: item.title) }
                 }
             } catch {
                 problem = MobileSession.message(error)
@@ -293,6 +299,7 @@ import SparkCore
             // A date that is still to come must not make everything before it old.
             feed.since = (wanted.compactMap(\.published).min() ?? found.items.compactMap(\.published).max()).map { min($0, .now) }
         }
+        feed.latest = (found.items.compactMap(\.published).filter { $0 <= .now } + [feed.latest].compactMap { $0 }).max()
         // What the source still shows, and as much again of what it showed before.
         let shown = Set(found.items.flatMap(\.stamps)), all = marks + feed.seen
         feed.seen = all.filter(shown.contains) + all.filter { !shown.contains($0) }.prefix(400)

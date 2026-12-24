@@ -46,6 +46,27 @@ public struct Transcript: Codable, Sendable, Equatable {
         return SpeakerLabels.Result(mode: "multi", speakers: parts.map { $0.speaker ?? SpeakerLabels.unknown })
     }
 
+    /// The same words, without a part that is longer than a few pages. Cut after a sentence where there is one.
+    func inPieces(of most: Int = 3000) -> Transcript {
+        guard parts.contains(where: { $0.text.count > 2 * most }) else { return self }
+        var result = self
+        result.parts = parts.flatMap { part -> [Part] in
+            guard part.text.count > 2 * most else { return [part] }
+            var pieces = [Part](), rest = Substring(part.text)
+            while !rest.isEmpty {
+                let limit = rest.index(rest.startIndex, offsetBy: most, limitedBy: rest.endIndex) ?? rest.endIndex
+                var end = limit
+                if limit < rest.endIndex, let stop = rest[..<limit].lastIndex(where: { "。！？.!?；;\n".contains($0) }),
+                   rest.distance(from: rest.startIndex, to: stop) > most / 2 { end = rest.index(after: stop) }
+                let text = rest[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { pieces.append(Part(at: part.at, text: text, speaker: part.speaker)) }
+                rest = rest[end...]
+            }
+            return pieces
+        }
+        return result
+    }
+
     // MARK: Reading captions
 
     struct Line {
@@ -98,7 +119,7 @@ public struct Transcript: Codable, Sendable, Equatable {
             if let arrow = row.range(of: "-->") { at = time(row[..<arrow.lowerBound]); continue }
             guard let start = at else { continue }
             if row.isEmpty { at = nil; continue }
-            let voice = row.firstMatch(of: /<v(?:\.[^\s<>]*)?\s+([^<>]+)>/).map { String($0.1).trimmingCharacters(in: .whitespaces) }
+            let voice = row.utf8.count > 4000 ? nil : row.firstMatch(of: /<v(?:\.[^\s<>]*)?[ \t]+([^<>\s][^<>]*)>/).map { String($0.1).trimmingCharacters(in: .whitespaces) }
             var words = FeedText.entities(String(row).replacing(/<[^<>]*>/, with: "")).split(whereSeparator: \.isWhitespace).joined(separator: " ")
             let isTurn = words.hasPrefix(">>")
             if isTurn { words = String(words.drop { $0 == ">" || $0 == " " }) }
@@ -109,9 +130,24 @@ public struct Transcript: Codable, Sendable, Equatable {
         return lines
     }
 
+    /// Files of captions often say nothing about their encoding. Nil for what is no text.
+    static func decoded(_ data: Data) -> String? {
+        if let text = String(data: data, encoding: .utf8) { return text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text }
+        let gb = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))
+        let big = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.big5.rawValue))
+        var found: NSString?
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) { found = NSString(data: data, encoding: String.Encoding.utf16.rawValue) } else {
+            NSString.stringEncoding(for: data, encodingOptions: [.suggestedEncodingsKey: [gb, big, String.Encoding.shiftJIS.rawValue, String.Encoding.windowsCP1252.rawValue],
+                                                                .useOnlySuggestedEncodingsKey: true, .allowLossyKey: false], convertedString: &found, usedLossyConversion: nil)
+        }
+        // A few broken letters do no harm.
+        let text = found.map { $0 as String } ?? String(decoding: data, as: UTF8.self)
+        return text.unicodeScalars.reduce(0) { $0 + ($1 == "\u{FFFD}" || $1 == "\0" ? 1 : 0) } * 100 > text.unicodeScalars.count ? nil : text
+    }
+
     /// The text that a podcast offers with its episode. Nil when it holds none.
-    static func published(_ data: Data, language: String?) -> Transcript? {
-        let text = String(decoding: data, as: UTF8.self)
+    static func published(_ data: Data, language: String?, seconds: Int = 0) -> Transcript? {
+        guard let text = decoded(data) else { return nil }
         let parts: [Part]
         if let value = try? JSONSerialization.jsonObject(with: data) {
             let rows = value as? [[String: Any]] ?? (value as? [String: Any])?["segments"] as? [[String: Any]] ?? []
@@ -125,7 +161,8 @@ public struct Transcript: Codable, Sendable, Equatable {
         } else {
             parts = SpeechScript.splitParagraphs(FeedText.markdown(text, base: nil)).map { Part(at: 0, text: ArticleText.plain($0)) }.filter { !$0.text.isEmpty }
         }
-        guard parts.reduce(0, { $0 + $1.text.count }) >= 200 else { return nil }
+        // A page that asks for a login is no transcript. Even a slow talk has more than one word in two seconds.
+        guard parts.reduce(0, { $0 + $1.text.count }) >= max(200, seconds) else { return nil }
         return Transcript(parts: parts, language: language ?? Self.language(of: parts.prefix(40).map(\.text).joined(separator: "\n")), origin: .published)
     }
 
@@ -172,8 +209,10 @@ public enum Listener {
         settings.urlCache = nil
         settings.timeoutIntervalForRequest = 60
         settings.timeoutIntervalForResource = 3600
-        let session = URLSession(configuration: settings)
+        let session = URLSession(configuration: settings, delegate: FeedSource.Redirects(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
+        // A feed must not send Spark into the network at home.
+        guard let address = FeedSource.encrypted(address) else { throw ModelClient.Failure("音频地址不对，没有下载。") }
         var request = URLRequest(url: address)
         request.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
         let (file, response) = try await session.download(for: request)

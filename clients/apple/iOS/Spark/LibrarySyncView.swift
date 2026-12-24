@@ -55,6 +55,14 @@ struct LibrarySyncSection: View {
                                 } message: {
                                     Text("其他人将看不到这篇。需要时可以在 Mac 或网页版重新共享。")
                                 }
+                        case .sharedAndDeleted:
+                            Text("你在这里删除了这篇，但它在 \(service) 上还共享给别人。").font(.footnote).foregroundStyle(Color.tone(.muted))
+                            Button("在 \(service) 上也删除") { sharing = held.id }.font(.footnote).buttonStyle(RoomyButton())
+                                .confirmationDialog("在 \(service) 上也删除「\(held.title)」？", isPresented: Binding(get: { sharing == held.id }, set: { if !$0 { sharing = nil } }), titleVisibility: .visible) {
+                                    Button("停止共享并移到废纸篓", role: .destructive) { Task { await sync.allow(held) } }
+                                } message: {
+                                    Text("它会移到 \(service) 的废纸篓，其他人也看不到了。")
+                                }
                         case .refused(let reason): Text(simplified: reason).font(.footnote).foregroundStyle(Color.tone(.muted))
                         case .notes: Text("两边都改过同一条笔记，合起来超过了长度上限。请先删短其中一条。").font(.footnote).foregroundStyle(Color.tone(.muted))
                         }

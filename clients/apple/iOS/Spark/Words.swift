@@ -43,9 +43,11 @@ extension EnvironmentValues {
     }
 
     var undo: Undo?
-    var note: Note?
-    var footnote: Footnote?
-    var file: File?
+    /// The sheet for the look of the text is open, and no other one could appear.
+    var isStyling = false
+    var note: Note? { didSet { if isStyling, note != nil { note = nil } } }
+    var footnote: Footnote? { didSet { if isStyling, footnote != nil { footnote = nil } } }
+    var file: File? { didSet { if isStyling, file != nil { file = nil } } }
 }
 
 /// One text of an article that can be selected, marked and tapped.
@@ -136,11 +138,24 @@ struct Drawing: Equatable {
     /// The Mac counts whole lines. A system line is about 1.28 times the type size high.
     var spacing: Double { isHeading ? font.pointSize * 0.25 : max(0, font.pointSize * (look.style.line - 1.28)) }
 
+    private static func isLatin(_ text: AttributedString.CharacterView) -> Bool {
+        var latin = 0, chinese = 0
+        for character in text.prefix(600) {
+            guard let value = character.unicodeScalars.first?.value else { continue }
+            if (0x41...0x5a).contains(value) || (0x61...0x7a).contains(value) { latin += 1 } else if (0x2e80...0x9fff).contains(value) { chinese += 1 }
+        }
+        return latin >= 20 && chinese * 10 < latin
+    }
+
     func draw() -> (text: NSAttributedString, map: TextMap) {
         let result = NSMutableAttributedString(), base = font
         var map = TextMap()
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = spacing
+        // Latin letters are lower than Chinese ones and need less room between the lines.
+        let isLatin = Self.isLatin(text.characters)
+        let latin = max(0, font.pointSize * (look.style.line * 0.86 - 1.28))
+        paragraph.lineSpacing = isLatin && !isHeading ? latin : spacing
+        if isLatin, look.style.justified { paragraph.hyphenationFactor = 1 }
         paragraph.alignment = look.style.justified && !isHeading ? .justified : .natural
         paragraph.lineBreakStrategy = isHeading ? .pushOut : .standard
         let color = look.color(isHeading && look.style.tinted ? .accent : tone)
@@ -151,7 +166,7 @@ struct Drawing: Equatable {
             let words = String(text[run.range].characters), intent = run.inlinePresentationIntent ?? []
             var style: [NSAttributedString.Key: Any] = [.font: base, .foregroundColor: color, .paragraphStyle: paragraph,
                                                       // The text view does not take the language from SwiftUI.
-                                                      .languageIdentifier: "zh-Hans"]
+                                                      .languageIdentifier: isLatin ? "en" : "zh-Hans"]
             if thin { style[.strokeWidth] = -2 }
             if run[FormulaAttribute.self] != nil, let formula = formulas.first(where: { $0.tex == words }) {
                 let picture = NSTextAttachment(image: formula.image)

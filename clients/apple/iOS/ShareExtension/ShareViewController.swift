@@ -27,6 +27,8 @@ private struct Shared {
     var title = ""
     var address: String?
     var text = ""
+    /// What stood beside the address and is not the title.
+    var remark = ""
     var files = [(name: String, data: Data)]()
     var missed = 0
     /// Files left out because of the limits of the service.
@@ -92,6 +94,7 @@ private struct ShareView: View {
             guard shared == nil else { return }
             let new = await Self.read(items)
             title = new.title
+            if remark.isEmpty { remark = new.remark }
             shared = new
         }
     }
@@ -136,6 +139,11 @@ private struct ShareView: View {
                 let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if result.address == nil, let url = URL(string: words), ["http", "https"].contains(url.scheme?.lowercased()), url.host() != nil {
                     result.address = words
+                } else if result.address == nil, let link = LinkText.only(in: words) {
+                    // Many apps share a title, the address and an invitation as one text.
+                    result.address = link.address
+                    if result.title.isEmpty || result.title == words { result.title = String(link.rest.prefix(120)) }
+                    if !link.rest.isEmpty, link.rest != result.title { result.remark = link.rest }
                 } else if words != result.title {
                     result.text += (result.text.isEmpty ? "" : "\n\n") + words
                 }

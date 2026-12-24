@@ -72,6 +72,21 @@ struct RootView: View {
     }
 }
 
+/// Forgets a service that cannot be reached right now, and with it what was not saved there.
+struct GiveUpButton: View {
+    @Environment(MobileSession.self) private var session
+    @State private var asking = false
+
+    var body: some View {
+        Button("放弃这个连接", role: .destructive) { asking = true }
+            .confirmationDialog("放弃这个连接？", isPresented: $asking, titleVisibility: .visible) {
+                Button("放弃连接", role: .destructive) { Task { await session.disconnect() } }
+            } message: {
+                Text("以后要重新配对，服务上的资料不受影响。" + (session.unsaved > 0 ? "这台设备上有 \(session.unsaved) 篇没保存的修改，会一起删掉。" : ""))
+            }
+    }
+}
+
 struct WelcomeView: View {
     @Environment(MobileSession.self) private var session
     @Environment(Inbox.self) private var inbox
@@ -89,12 +104,14 @@ struct WelcomeView: View {
                 Text("收集、阅读和做笔记").font(.pageTitle).accessibilityAddTraits(.isHeader)
                 Text("可以直接用，网页、文件和笔记都存在这台设备上，不需要电脑和账号。也可以连接你的 Spark Team 或 Spark Cloud，阅读里面的文章和节目，在你的设备之间同步划线和进度。")
                     .foregroundStyle(Color.tone(.muted))
-                if let notice = session.notice { Note(text: notice) }
+                if let notice = session.notice { Note(text: notice, action: ("知道了", session.clearNotice)) }
                 if session.restoring {
                     HStack(spacing: 10) { ProgressView(); Text("正在连接上次的服务…") }.foregroundStyle(Color.tone(.muted))
                 } else if let problem = session.restoreProblem {
                     Note(text: problem, action: ("重新连接", session.restore))
-                    Button("放弃这个连接", role: .destructive) { Task { await session.disconnect() } }.buttonStyle(RoomyButton())
+                    GiveUpButton().buttonStyle(RoomyButton())
+                } else if session.isExpired {
+                    GiveUpButton().buttonStyle(RoomyButton())
                 }
                 if session.hasLibrary { Button("直接使用", action: session.showLibrary).buttonStyle(PrimaryButton()) }
                 Button("扫码连接 Team 或 Cloud") { adding = true }.buttonStyle(RoomyButton())

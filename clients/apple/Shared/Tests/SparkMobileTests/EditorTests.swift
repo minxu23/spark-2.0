@@ -137,6 +137,68 @@ private actor DocumentService {
         #expect(await service.writes == 1)
     }
 
+    @Test func anotherWindowDoesNotDropTheDraft() async throws {
+        let service = DocumentService(), connection = try await phone(service), one = connection.editor("a"), two = connection.editor("a")
+        await one.open()
+        await two.open()
+        one.body = "没存完"
+        one.keep()
+        two.keep()
+        #expect(connection.drafts.drafts.map(\.text.body) == ["没存完"])
+        // Its own words may go when they are taken back.
+        one.body = "第一段\r\n\r\n第二段"
+        one.keep()
+        #expect(connection.drafts.drafts.isEmpty)
+    }
+
+    @Test func aDraftOfTheFirstPairingDoesNotComeBack() throws {
+        let identity = ReadingStore.Identity(service: "team", workspace: "w", member: "m")
+        func store(_ isKnown: Bool) -> DraftStore { DraftStore(folder: folder, identity: identity, place: "one", isKnown: isKnown) }
+        store(false).keep(Draft(id: "a", base: 1, text: .init(title: "甲", body: "旧"), updated: Date(timeIntervalSince1970: 1)))
+        let later = store(true)
+        later.keep(Draft(id: "a", base: 1, text: .init(title: "甲", body: "新"), updated: Date()))
+        #expect(store(true).drafts.map(\.text.body) == ["新"])
+        later.remove("a")
+        later.load()
+        #expect(later.drafts.isEmpty && store(true).drafts.isEmpty)
+    }
+
+    @Test func draftsStayAwayFromAServiceThatOnlyHasTheSameNames() throws {
+        let identity = ReadingStore.Identity(service: "team", workspace: "w", member: "m")
+        let first = DraftStore(folder: folder, identity: identity, place: "one", isKnown: false)
+        first.keep(Draft(id: "a", base: 1, text: .init(title: "甲", body: "自己的"), updated: Date()))
+        #expect(DraftStore(folder: folder, identity: identity, place: "two", isKnown: true).drafts.isEmpty)
+        #expect(DraftStore(folder: folder, identity: identity, place: "one", isKnown: true).drafts.count == 1)
+    }
+
+    @Test func aDraftWithoutRoomIsWrittenLater() async throws {
+        let service = DocumentService(), connection = try await phone(service), editor = connection.editor("a")
+        await editor.open()
+        // Something stands where the drafts belong.
+        let place = folder.appending(path: "Drafts")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: place)
+        try Data().write(to: place)
+        editor.body = "没存完"
+        #expect(!editor.keep() && editor.draftProblem != nil)
+        try FileManager.default.removeItem(at: place)
+        connection.drafts.load()
+        #expect(connection.drafts.problem == nil)
+        #expect(DraftStore(folder: folder, identity: connection.identity, place: connection.route.place).drafts.map(\.text.body) == ["没存完"])
+    }
+
+    @Test func theLastWordsAreKeptWhenTheDaysAreOver() async throws {
+        let service = DocumentService(), connection = try await phone(service), editor = connection.editor("a")
+        await editor.open()
+        editor.body = "刚写的"
+        await service.base.set { $0.closed = "device_expired" }
+        await held[0].recheck()
+        #expect(held[0].connection == nil)
+        #expect(DraftStore(folder: folder, identity: connection.identity, place: connection.route.place).drafts.map(\.text.body) == ["刚写的"])
+        // Nothing can be handed over to a phone that connects to nothing.
+        #expect(!held[0].isConnecting)
+    }
+
     @Test func aVersionInBetweenIsNeverReplacedSilently() async throws {
         let service = DocumentService(), connection = try await phone(service), editor = connection.editor("a")
         await editor.open()

@@ -30,6 +30,8 @@ import SparkCore
         var expires: Int
         /// The digest of the credential, so that only the device that wrote this opens it.
         var device: String
+        /// The service itself. The names above are only what it says about itself. Nil in the files of earlier versions.
+        var place: String?
         var entries = [Entry]()
     }
 
@@ -43,10 +45,10 @@ import SparkCore
     @ObservationIgnored private let folder: URL?
     @ObservationIgnored private var index: Index
 
-    init(folder: URL?, identity: ReadingStore.Identity, service: ServiceMode, info: Capabilities, expires: Int, token: String) {
+    init(folder: URL?, identity: ReadingStore.Identity, service: ServiceMode, info: Capabilities, expires: Int, token: String, place: String = "", isKnown: Bool = true) {
         self.folder = folder?.appending(path: "Offline").appending(path: identity.file.replacingOccurrences(of: ".json", with: ""))
-        index = Index(identity: identity, service: service, info: info, expires: expires, device: Self.digest(token))
-        if let old = self.folder.flatMap(Self.index(in:)), old.identity == identity {
+        index = Index(identity: identity, service: service, info: info, expires: expires, device: Self.digest(token), place: place)
+        if let old = self.folder.flatMap(Self.index(in:)), old.identity == identity, old.place.map({ $0 == place }) ?? isKnown {
             (index.entries, entries, isOn) = (old.entries, old.entries, true)
             saveIndex()
         }

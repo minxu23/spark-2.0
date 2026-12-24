@@ -78,6 +78,9 @@ public struct Highlight: Codable, Sendable, Equatable, Identifiable {
     /// Two devices changed the note, so both were kept.
     public internal(set) var doubled: Bool?
 
+    /// The account whose words the note has, in the library of this phone. They do not go on to another one.
+    var origin: String?
+
     var key: String { name ?? id.uuidString }
     public var waits: Bool { agreed != note }
     /// Whether the service has it, perhaps with older words.

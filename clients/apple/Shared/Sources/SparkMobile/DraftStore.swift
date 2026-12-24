@@ -44,6 +44,8 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
         var version = 1
         let identity: ReadingStore.Identity
         let draft: Draft
+        /// The service itself, because the names are only what it says about itself. Nil in the files of earlier versions.
+        var place: String?
     }
 
     public private(set) var drafts = [Draft]()
@@ -51,18 +53,34 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
     @ObservationIgnored let identity: ReadingStore.Identity
     @ObservationIgnored private let folder: URL?
 
-    init(folder: URL?, identity: ReadingStore.Identity) {
-        (self.folder, self.identity) = (folder?.appending(path: "Drafts"), identity)
+    @ObservationIgnored private let place: String
+    @ObservationIgnored private let isKnown: Bool
+
+    init(folder: URL?, identity: ReadingStore.Identity, place: String = "", isKnown: Bool = true) {
+        (self.folder, self.identity, self.place, self.isKnown) = (folder?.appending(path: "Drafts"), identity, place, isKnown)
         load()
     }
 
-    /// Also tries again what could not be read while the phone was locked.
+    /// Those that are only in memory, because the phone was locked or full.
+    @ObservationIgnored private var unwritten = Set<String>()
+
+    /// Where each draft was found. The first pairing names its files another way than later starts do.
+    @ObservationIgnored private var found = [String: Set<URL>]()
+
+    private func removeFiles(_ id: String, except kept: URL? = nil) {
+        for file in found.removeValue(forKey: id) ?? [] where file.lastPathComponent != kept?.lastPathComponent { try? FileManager.default.removeItem(at: file) }
+    }
+
+    /// Also tries again what could not be read or written while the phone was locked or full.
     public func load() {
+        for draft in drafts where unwritten.contains(draft.id) { write(draft) }
         let read = Self.files(in: folder).compactMap { file -> Draft? in
-            Self.contents(of: file).flatMap { $0.identity == identity ? $0.draft : nil }
+            guard let contents = Self.contents(of: file), contents.identity == identity, contents.place.map({ $0 == place }) ?? isKnown else { return nil }
+            found[contents.draft.id, default: []].insert(file)
+            return contents.draft
         }
-        let known = Set(drafts.map(\.id))
-        let all = (drafts + read.filter { !known.contains($0.id) }).sorted { $0.updated > $1.updated }
+        var known = Set(drafts.map(\.id))
+        let all = (drafts + read.sorted { $0.updated > $1.updated }.filter { known.insert($0.id).inserted }).sorted { $0.updated > $1.updated }
         if all != drafts { drafts = all }
     }
 
@@ -72,15 +90,23 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
     @discardableResult func keep(_ draft: Draft) -> Bool {
         drafts.removeAll { $0.id == draft.id }
         drafts.insert(draft, at: 0)
+        return write(draft)
+    }
+
+    @discardableResult private func write(_ draft: Draft) -> Bool {
         guard let folder else { return true }
+        unwritten.insert(draft.id)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var options: Data.WritingOptions = .atomic
             #if os(iOS)
             options.insert(.completeFileProtection)
             #endif
-            try JSONEncoder().encode(Contents(identity: identity, draft: draft)).write(to: folder.appending(path: name(draft.id)), options: options)
-            problem = nil
+            let file = folder.appending(path: name(draft.id))
+            try JSONEncoder().encode(Contents(identity: identity, draft: draft, place: place)).write(to: file, options: options)
+            removeFiles(draft.id, except: file)
+            unwritten.remove(draft.id)
+            if unwritten.isEmpty { problem = nil }
             return true
         } catch {
             problem = "修改没有存进这台设备。请检查剩余空间，先不要关闭 Spark。"
@@ -90,6 +116,9 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
 
     public func remove(_ id: String) {
         drafts.removeAll { $0.id == id }
+        unwritten.remove(id)
+        if unwritten.isEmpty { problem = nil }
+        removeFiles(id)
         if let folder { try? FileManager.default.removeItem(at: folder.appending(path: name(id))) }
     }
 
@@ -107,7 +136,7 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
     }
 
     private func name(_ id: String) -> String {
-        SparkTransport.fingerprint(Data([identity.service, identity.workspace, identity.member, id].joined(separator: "\n").utf8)) + ".json"
+        SparkTransport.fingerprint(Data(([identity.service, identity.workspace, identity.member, id] + (isKnown ? [] : [place])).joined(separator: "\n").utf8)) + ".json"
     }
 
     private static func files(in folder: URL?) -> [URL] {

@@ -25,7 +25,8 @@ public struct CaptureFailure: LocalizedError, Sendable {
     private static let resourceRules = #"""
     [
       {"trigger":{"url-filter":".*","resource-type":["image"]},"action":{"type":"block"}},
-      {"trigger":{"url-filter":"^https?://","load-type":["third-party"]},"action":{"type":"block"}}
+      {"trigger":{"url-filter":"^https?://","load-type":["third-party"]},"action":{"type":"block"}},
+      {"trigger":{"url-filter":"^wss?://","load-type":["third-party"]},"action":{"type":"block"}}
     ]
     """#
     private static let resourcePolicy = Task { @MainActor in
@@ -117,8 +118,14 @@ public struct CaptureFailure: LocalizedError, Sendable {
             view.loadHTMLString(offline+fixture,baseURL:nil)
         } else { view.load(URLRequest(url:url,timeoutInterval:22)) }
         var last:[String] = [], stable = 0
-        for i in 0..<100 {
+        // A page whose scripts are always busy would otherwise hold up all the others for half an hour.
+        var end = ContinuousClock.now + .seconds(75)
+        for i in 0..<100 where ContinuousClock.now < end {
+            let before = ContinuousClock.now
             try await Task.sleep(for:.milliseconds(300))
+            // The phone put the app to sleep, and the page with it.
+            let slept = ContinuousClock.now-before
+            if slept > .seconds(3) {end += slept}
             if let failure { throw failure }
             guard finished || i > 30 else { continue }
             guard let finalURL = fixtureMode ? url : view.url, Self.allows(finalURL,from:url) else {continue}

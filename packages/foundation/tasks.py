@@ -147,7 +147,10 @@ def listens(db, key):
 
 def agree(space, db, member, key, model):
     """Remember the model that the member was shown. A client that names none knows nothing of the price."""
-    if model is not None and space.own_models:
+    if model is None:
+        # Repeating a task is no new agreement to pay.
+        db.execute("DELETE FROM job_models WHERE job=?", (key,))
+    elif space.own_models:
         choice = chosen(space, db, member)
         require(choice and choice["model"] == model, 409, "terms_changed")
         db.execute("INSERT OR REPLACE INTO job_models VALUES(?,?)", (key, name(choice)))
