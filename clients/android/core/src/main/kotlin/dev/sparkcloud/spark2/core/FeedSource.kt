@@ -49,6 +49,8 @@ data class Feed internal constructor(
     /** The marks of what was taken or left out. */
     internal val seen: List<String> = emptyList(),
 ) {
+    internal val places get() = listOfNotNull(address, feed).distinct()
+
     companion object { val KINDS = listOf("信息", "播客", "会议") }
 }
 
@@ -218,7 +220,7 @@ internal class FeedSource(private val load: Load) {
                     val address = address(word("url"))
                     if (address == null || word("source_type") in listOf("article", "file")) { left += 1; continue }
                     val kind = when (word("kind")) { "track" -> "信息"; "conference" -> "会议"; else -> "播客" }
-                    rows += Listed(word("name").ifEmpty { WebAddress.host(address).orEmpty() }, address, kind, word("category"))
+                    rows += Listed(word("name").ifBlank { WebAddress.host(address).orEmpty() }, address, kind, word("category"))
                 }
             } else {
                 var isOutline = false
@@ -227,7 +229,7 @@ internal class FeedSource(private val load: Load) {
                     override fun start(name: String, attributes: Map<String, String>) {
                         if (name.equals("opml", ignoreCase = true)) isOutline = true
                         if (!name.equals("outline", ignoreCase = true)) return
-                        val title = attributes["title"] ?: attributes["text"] ?: ""
+                        val title = listOfNotNull(attributes["title"], attributes["text"]).firstOrNull { it.isNotBlank() }.orEmpty()
                         val feed = attributes.entries.firstOrNull { it.key.equals("xmlurl", ignoreCase = true) }?.value
                         val address = feed?.let(::address)
                         if (address != null) {
@@ -258,7 +260,7 @@ internal class FeedSource(private val load: Load) {
             is WebLoader.TooLarge -> "内容太大，没有读取。"
             is InterruptedIOException -> "网站没有及时回应。"
             is IOException -> "来源没有打开，请检查网络和地址。"
-            else -> throw problem
+            else -> "来源的内容读不出来。"
         }
     }
 }

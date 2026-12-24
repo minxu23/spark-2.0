@@ -334,6 +334,7 @@ class MobileSession(
     fun flush() {
         local?.store?.flush()
         _connection.value?.store?.flush()
+        subscriptions?.leave()
     }
 
     // Opening a link

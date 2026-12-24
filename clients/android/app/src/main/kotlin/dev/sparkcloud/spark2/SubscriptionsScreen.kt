@@ -89,8 +89,9 @@ fun FeedStatus(subscriptions: Subscriptions, open: () -> Unit) {
 private val Subscriptions.State.status: String
     get() {
         progress?.let { return "正在检查订阅，${it.done}/${it.total}" }
-        val last = lastChecked ?: return result ?: feeds.count { it.checked == null }.let { if (it == feeds.size) "订阅还没有检查过" else "有 $it 个订阅还没有检查过" }
-        return agoText(last) + "检查过订阅" + (result?.let { "，$it" } ?: "")
+        result?.let { words -> return (told?.let { agoText(it) + "检查，" } ?: "") + words }
+        val last = lastChecked ?: return feeds.count { it.checked == null }.let { if (it == feeds.size) "订阅还没有检查过" else "有 $it 个订阅还没有检查过" }
+        return agoText(last) + "检查过订阅"
     }
 
 /** The subscriptions of this phone by the groups that the person gave them, as in Spark 1.0. */

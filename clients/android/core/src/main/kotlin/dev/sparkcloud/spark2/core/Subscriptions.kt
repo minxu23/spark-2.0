@@ -37,6 +37,8 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         val progress: Progress? = null,
         /** What the last round brought. */
         val result: String? = null,
+        /** When that was. */
+        val told: Long? = null,
         val problem: String? = null,
         val damaged: Int = 0,
         /** How many articles there are of every source, by its name. */
@@ -79,6 +81,8 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
     private val source = FeedSource(load)
     private val folder = File(library.root, "Feeds")
     private val files = Mutex()
+    /** As the files have them. */
+    private val stored = mutableMapOf<String, Feed>()
     private class Round { lateinit var job: Job; /** The sources that it asked so far. */ val done = mutableSetOf<String>() }
     private var round: Round? = null
     /** When the person stopped a round, and how often. */
@@ -116,9 +120,11 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
                     val feed = decodeOrNull<Feed>(String(file.contents() ?: continue))
                     if (feed != null && file.name == feed.id + ".json") found += feed else broken += 1
                 }
-                State(found.sortedWith(byName()), true, damaged = broken, result = File(folder, "result").contents()?.let { String(it) }, isAutomatic = !File(folder, "manual").exists())
+                val words = File(folder, "result").contents()?.let { String(it) }
+                State(found.sortedWith(byName()), true, damaged = broken, result = words?.substringAfter('\n'), told = words?.substringBefore('\n')?.toLongOrNull(), isAutomatic = !File(folder, "manual").exists())
             }
-            _state.update { new.copy(result = it.result ?: new.result, tallies = it.tallies) }
+            new.feeds.forEach { stored[it.id] = it }
+            _state.update { if (it.result == null) new.copy(tallies = it.tallies) else new.copy(result = it.result, told = it.told, tallies = it.tallies) }
             true
         } catch (_: IOException) {
             _state.update { it.copy(problem = "订阅暂时读不出来，内容仍在这台设备上。请稍后再试。") }
@@ -130,31 +136,34 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
 
     /** The screen has it at once. The file follows in the order of the changes. */
     private suspend fun save(feed: Feed): Boolean {
-        val old = feed(feed.id)
         _state.update { now -> now.copy(feeds = (now.feeds.filter { it.id != feed.id } + feed).sortedWith(byName())) }
         return files.withLock {
-            val now = feed(feed.id) ?: return true
+            // Left meanwhile.
+            if (feed(feed.id) == null) return true
             try {
                 disk {
                     folder.makeFolder()
-                    file(now.id).replace(json.encodeToString(now).toByteArray())
+                    file(feed.id).replace(json.encodeToString(feed).toByteArray())
                 }
+                stored[feed.id] = feed
                 true
             } catch (_: IOException) {
                 _state.update { it.copy(problem = UNSAVED,
                     // What the screen shows is what the file says.
-                    feeds = if (it.feeds.none { one -> one === now }) it.feeds else (it.feeds.filter { one -> one !== now } + listOfNotNull(old)).sortedWith(byName())) }
+                    // A later change is still to be written.
+                    feeds = if (it.feeds.none { one -> one === feed }) it.feeds else (it.feeds.filter { one -> one !== feed } + listOfNotNull(stored[feed.id])).sortedWith(byName())) }
                 false
             }
         }
     }
 
     private suspend fun tell(result: String) {
-        _state.update { it.copy(result = result) }
+        val now = session.now()
+        _state.update { it.copy(result = result, told = now) }
         try {
             disk {
                 folder.makeFolder()
-                File(folder, "result").replace(result.toByteArray())
+                File(folder, "result").replace("$now\n$result".toByteArray())
             }
         } catch (_: IOException) {}
     }
@@ -196,7 +205,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
     }
 
     private fun new(title: String, kind: String, group: String, address: String, start: Int) =
-        Feed(UUID.randomUUID().toString().uppercase(), title.trim().firstPoints(TITLE), kind, group.trim(), address = address, added = session.now(), start = start)
+        Feed(UUID.randomUUID().toString().uppercase(), title.trim().ifEmpty { WebAddress.host(address).orEmpty() }.firstPoints(TITLE), kind, group.trim(), address = address, added = session.now(), start = start)
 
     /** Subscribes to what was found and takes the latest articles. */
     suspend fun add(offer: Offer, title: String, kind: String, group: String, start: Int): Boolean = withContext(NonCancellable) {
@@ -250,6 +259,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         files.withLock {
             try {
                 disk { java.nio.file.Files.deleteIfExists(file(id).toPath()) }
+                stored -= id
                 _state.update { now -> now.copy(feeds = now.feeds.filter { it.id != id }) }
             } catch (_: IOException) { _state.update { it.copy(problem = "没有退订成功，请再试一次。") } }
         }
@@ -273,6 +283,9 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
         }
         ask(due)
     }
+
+    /** The app leaves the screen. When it ends from now on, no source is to blame. */
+    internal fun leave() { File(folder, "begun").delete() }
 
     /** How many rounds in a row began and never ended, and when the last one began. */
     private fun begun(): Pair<Int, Long> = try {

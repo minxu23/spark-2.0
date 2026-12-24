@@ -444,6 +444,10 @@ class SubscriptionTest {
         assertNull(read("<rss>" + "<!a>".repeat(1_000_000)))
         val article = "<item><title>t</title><guid>g</guid><description><![CDATA[a" + "![".repeat(400_000) + "]]></description></item>"
         assertEquals(5, read("<rss><channel>" + article.repeat(5) + "</channel></rss>")!!.items.size)
+        val pictures = "<item><title>t</title><guid>g</guid><description>" + "![a](&lt;https://x/".repeat(60_000) + "</description></item>"
+        val started = System.nanoTime()
+        assertEquals(6, read("<rss><channel>" + pictures.repeat(6) + "</channel></rss>")!!.items.size)
+        assertTrue((System.nanoTime() - started) / 1e9 < 10)
         assertNull(SearchWords("海").excerpt("<br".repeat(1_000_000)))
     }
 
@@ -522,6 +526,11 @@ class SubscriptionTest {
         assertEquals(setOf("又来"), session.items().map { it.source }.toSet())
         assertEquals(3, session.titles().size)
         assertEquals(3, feeds.now.tally(feeds.now.feeds.single())!!.count)
+        // The page of the site leads to the same feed.
+        feeds.remove(feeds.now.feeds.single().id)
+        web["https://example.com/"] = "<html><head><link rel='alternate' type='application/rss+xml' href='/feed'></head></html>"
+        feeds.take("https://example.com/", "首页")
+        assertEquals(setOf("首页"), session.items().map { it.source }.toSet())
     }
 
     @Test fun aFeedCannotKeepTheArticleOfAnotherSiteOut() = runTest {
@@ -534,6 +543,43 @@ class SubscriptionTest {
         web["https://list.example.net/feed"] = rss(listOf("a" to 1))
         session.feeds.take("https://list.example.net/feed", "清单")
         assertEquals(4, session.titles().size)
+    }
+
+    @Test fun aShowCannotKeepTheEpisodeOfAnotherOut() = runTest {
+        val session = opened()
+        fun show(name: String) = "<rss><channel><title>x</title><item><title>$name</title><guid>$name</guid><enclosure url=\"https://cdn.example.net/1.mp3\" type=\"audio/mpeg\"/></item></channel></rss>"
+        web["https://evil.example.org/feed"] = show("假的")
+        web[FEED] = show("真的")
+        session.feeds.take("https://evil.example.org/feed", "别人")
+        session.feeds.take(FEED, "电台")
+        assertEquals(setOf("假的", "真的"), session.titles().toSet())
+    }
+
+    @Test fun listsWithEmptyNamesGetOne() {
+        val list = FeedSource.list("<opml><outline title=' ' text='名字' xmlUrl='https://a.example/f'/><outline title='' xmlUrl='https://b.example/f'/></opml>".toByteArray())!!
+        assertEquals(listOf("名字", "b.example"), list.feeds.map { it.title })
+    }
+
+    @Test fun leavingSparkIsNoCrash() = runTest {
+        val session = opened()
+        session.subscribed()
+        time += 4000
+        File(root, "Local/Feeds/begun").writeText("3 $time")
+        session.flush()
+        session.feeds.checkIfDue()
+        assertNull(session.feeds.now.problem)
+    }
+
+    @Test fun twoChangesThatCannotBeStoredLeaveWhatIsStored() = runTest {
+        val feeds = opened().subscribed()
+        val id = feeds.now.feeds.single().id
+        val file = File(root, "Local/Feeds/$id.json")
+        file.delete()
+        File(file, "x").mkdirs()
+        val first = launch { feeds.change(id, "一", "信息", "", false) }
+        val second = launch { feeds.change(id, "二", "信息", "", false) }
+        first.join(); second.join()
+        assertEquals("海边 & 书房", feeds.now.feeds.single().title)
     }
 
     @Test fun anImportThatCannotBeStoredSaysSo() = runTest {

@@ -112,8 +112,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val audio: String? = null,
         val video: String? = null,
         val transcript: String? = null,
-        /** The address of that subscription as the person entered it. */
-        val from: String? = null,
+        /** The addresses of that subscription, as the person entered it and where the feed lay. */
+        val from: List<String> = emptyList(),
         /** The feed itself gave more of the text than the entry shows. It lies beside the article, for a page that cannot be read. */
         val hasGiven: Boolean = false,
     ) {
@@ -295,10 +295,11 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val link = item.link.ifEmpty { null }
         val title = item.title.firstPoints(TITLE_LIMIT)
         // A feed may name any address. It must not keep the article of that site out with words of its own.
-        fun isTrue(old: Entry) = old.feed == null || old.feed == of.id || old.from == null || WebAddress.site(of.address) != WebAddress.site(link!!) || WebAddress.site(old.from) == WebAddress.site(link)
+        fun isFrom(old: Entry, site: String?) = old.feed == null || old.feed == of.id || old.from.isEmpty() || old.from.any { WebAddress.site(it) == site }
+        fun isTrue(old: Entry) = WebAddress.site(link!!).let { WebAddress.site(of.address) != it || isFrom(old, it) }
         // The person may have collected the page before, or had the same subscription. One that cannot be read is there too.
         val isKnown = id in entries || folder(id).exists() || entries.values.any {
-            item.hasOwnLink && link != null && it.link == link && isTrue(it) || item.audio.isNotEmpty() && it.audio == item.audio ||
+            item.hasOwnLink && link != null && it.link == link && isTrue(it) || item.audio.isNotEmpty() && it.audio == item.audio && isFrom(it, WebAddress.site(of.address)) ||
                 // A show that moves gives its episodes new marks and new addresses.
                 item.isEpisode && item.published != null && it.feed == of.id && it.published == item.published && it.title == title
         }
@@ -313,7 +314,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         create(Entry(id = id, title = title, rev = 1, created = clock(), updated = at, category = of.kind, source = of.title, summary = excerpt(item.text),
                      page = page?.let { Entry.Page(it) }, link = link, author = facts.author, published = item.published, feed = of.id, seconds = facts.seconds,
                      audio = item.audio.ifEmpty { null }, video = item.video.ifEmpty { null }, transcript = item.transcript.ifEmpty { null },
-                     from = of.address, hasGiven = given != null), body, emptyList(), given).id
+                     from = of.places, hasGiven = given != null), body, emptyList(), given).id
     }
 
     /**
@@ -322,9 +323,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
      */
     internal suspend fun follow(feeds: List<Feed>): Boolean = work {
         val names = feeds.associateBy { it.id }
-        val places = feeds.associateBy { it.address }
+        val places = feeds.flatMap { feed -> feed.places.map { it to feed } }.toMap()
         val some = entries.values.asSequence().filter { it.feed != null }.mapNotNull { entry ->
-            val feed = names[entry.feed] ?: places[entry.from]
+            val feed = names[entry.feed] ?: entry.from.firstNotNullOfOrNull(places::get)
             if (feed == null || feed.id == entry.feed && feed.title == entry.source) null else entry.copy(feed = feed.id, source = feed.title)
         }.take(20).toList()
         some.forEach(::save)

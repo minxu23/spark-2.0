@@ -125,7 +125,7 @@ fun interface WebLoader {
                                 }
                                 else if (it.code != 200) throw Refused(it.code)
                                 else {
-                                    fun header(name: String) = it.header(name)?.takeIf { value -> value.length <= 300 }.orEmpty()
+                                    fun header(name: String) = it.header(name)?.takeIf { value -> value.length <= 300 && value.all { char -> char in ' '..'~' } }.orEmpty()
                                     val new = header("ETag") + "\n" + header("Last-Modified")
                                     Answer(contents(it), it.request.url.toString(), lasting ?: it.request.url.toString(), new.takeIf { it.length > 1 }) to false
                                 }
@@ -270,11 +270,14 @@ internal class PagePictures(private val loader: WebLoader, private val fitter: P
         /** What one page may load in all, because the network may be a paid one. */
         const val MOST_LOADED = 40L * 1024 * 1024
 
-        /** What follows the words of a picture. Its parts are bounded, because a page may open thousands that it never closes. */
-        private val TARGET = Regex("""\]\((?:<(https?:[^>]{1,4000})>|(https?:[^)\s]{1,4000}))(?:\s{1,20}"[^"]{0,1000}")?\)""")
+        /**
+         * What follows the words of a picture. Its parts are bounded, because a page may open thousands that it never closes.
+         * None reaches into the next one, so that each letter is looked at once.
+         */
+        private val TARGET = Regex("""\]\((?:<(https?:[^<>]{1,4000}+)>|(https?:[^)\s\[]{1,4000}+))(?:\s{1,20}"[^"]{0,1000}")?\)""")
         /** No article shows so many. */
         private const val MOST_REFERENCES = 2000
-        private val LINK_END = Regex("""\]\((?:<[^>]{0,4000}>|[^)\s]{0,4000})\)""")
+        private val LINK_END = Regex("""\]\((?:<[^<>]{0,4000}+>|[^)\s\[]{0,4000}+)\)""")
         private val NUMBER = Regex("""^[\s>]*\d+[.)]\s""")
 
         private fun isBlank(line: CharSequence) = line.all { it in " >\t" }
