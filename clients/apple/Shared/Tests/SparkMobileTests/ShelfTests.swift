@@ -161,6 +161,31 @@ import Testing
         }
     }
 
+    @Test func linksLinesAndCodeDoNotHideWords() async throws {
+        let library = library
+        try await add(library, "一", "先说别的。\n\n[苹果](https://example.com/a_b)公司的 long\nline 在这里。\n\n```\nlet answer = 42\n```")
+        let heard = try await add(library, "二", audio: "https://example.org/a.mp3")
+        _ = try await library.keep(Transcript(parts: [.init(at: 0, text: "spoken\nwords")], language: "en", origin: .heard, title: "", seconds: 0, show: ""), of: heard)
+        let connection = try await opened(library).connection, list = connection.shelf
+        for words in ["苹果公司", "long line", "long  line", "answer = 42", "spoken words"] {
+            await list.reload(query: words)
+            #expect(list.items.count == 1 && list.hits.count == 1, "\(words)")
+        }
+        await list.reload(query: "answer = 42")
+        let page = connection.page(list.items[0])
+        page.seek("answer = 42", list.hits.values.first)
+        await page.open()
+        #expect(page.current.first { $0.id == page.placeID }?.kind == .code("let answer = 42"))
+    }
+
+    @Test func aSearchDoesNotFollowTheOrderOfTheList() async throws {
+        let library = library
+        for number in 0..<160 { try await add(library, "文章 \(number)", "常见的词。", at: 1000 - number) }
+        let list = try await opened(library).connection.shelf
+        await list.reload(query: "常见", order: .oldest)
+        #expect(list.items.count == 150 && list.items.first?.title == "文章 0")
+    }
+
     @Test func wordsInAnAddressAreFoundWithoutAnExcerpt() async throws {
         let library = library
         try await add(library, "一", "见[这里](<https://example.com/hidden-name>)。")
@@ -196,7 +221,7 @@ import Testing
         await connection.shelf.reload()
         connection.page(connection.shelf.items[0]).setReflection("一点心得")
         await connection.shelf.reload(query: "心得")
-        #expect(connection.shelf.items.map(\.id) == ["b"] && connection.shelf.noted.map(\.id) == ["a"])
+        #expect(connection.shelf.unlisted == 0 && connection.shelf.items.map(\.id) == ["b"] && connection.shelf.noted.map(\.id) == ["a"])
         #expect(connection.shelf.hits.values.map(\.excerpt) == ["一点心得"])
         await connection.shelf.reload(query: "")
         #expect(connection.shelf.noted.isEmpty && connection.shelf.hits.isEmpty)

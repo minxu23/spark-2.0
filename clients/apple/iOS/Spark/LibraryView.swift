@@ -215,7 +215,7 @@ struct ShelfListing: View {
         let shown = shown, lines = folds ? connection.folded.fold(shown) : shown
         let days = list.hasDays && connection.hasFilters ? ShelfDays.of(shown, moment: list.moment) : []
         // A folded source stands under one day, and still counts under the others.
-        let kept = Set(lines.map(\.key))
+        let kept = Set(lines.map(\.key)), noted = noted
         return List(selection: $selection) {
             if list.onlyToday { ExpiryNote(); SyncQuestion(connection: connection); LibrarySyncQuestion() }
             if list.onlyToday, connection.isLocal, let subscriptions = session.subscriptions { FeedStatus(subscriptions: subscriptions).plainRow() }
@@ -235,7 +235,7 @@ struct ShelfListing: View {
                 } else if list.onlyToday, let problem = connection.facets.problem ?? connection.reading.problem {
                     Note(text: "分类或继续阅读没有读到。\(problem)", action: ("重试", { Task { await connection.refreshToday() } })).plainRow()
                 }
-                if list.loaded, shown.isEmpty, local.isEmpty, !list.loading, !list.hasMore { empty.plainRow() }
+                if list.loaded, shown.isEmpty, local.isEmpty, list.noted.isEmpty, !list.loading, !list.hasMore { empty.plainRow() }
                 if list.isCut { Text("只列前 \(list.items.count) 条，多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
                 if days.isEmpty {
                     ForEach(lines, id: \.key) { line($0, isUnderDay: false) }
@@ -246,16 +246,19 @@ struct ShelfListing: View {
             }
             ForEach(days) { day in
                 let isClosed = list.closed.contains(day.id), isLast = day.id == days.last?.id
-                Section {
-                    if !isClosed { ForEach(day.items.filter { kept.contains($0.key) }, id: \.key) { line($0, isUnderDay: true) } }
+                let rows = day.items.filter { kept.contains($0.key) }
+                if !rows.isEmpty || isLast { Section {
+                    if !isClosed { ForEach(rows, id: \.key) { line($0, isUnderDay: true) } }
                     if isLast { following(isClosed: isClosed) }
                 } header: {
                     FoldingTitle(day.title, detail: isLast && list.hasMore ? "" : "\(day.items.count) 篇", isOpen: !isClosed) { list.closed.formSymmetricDifference([day.id]) }
-                }
+                } }
             }
-            if !list.noted.isEmpty {
-                let listed = Set(shown.map(\.key)), noted = list.noted.filter { !listed.contains($0.key) }
-                if !noted.isEmpty { Section { ForEach(noted, id: \.key) { line(connection.merged($0), isUnderDay: false) } } header: { SectionTitle("这台设备上的笔记里") } }
+            if !noted.isEmpty {
+                Section {
+                    ForEach(noted, id: \.key) { line($0, isUnderDay: false) }
+                    if list.unlisted > 0 { Text("还有 \(list.unlisted) 篇的笔记里有这个词，没有列出。多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
+                } header: { SectionTitle("这台设备上的笔记里") }
             }
             if list.problem != nil, !connection.offline.entries.isEmpty {
                 Section {
@@ -280,7 +283,7 @@ struct ShelfListing: View {
                 }
             }
         }
-        .modifier(RowQuestions(connection: connection, work: work, items: shown + local))
+        .modifier(RowQuestions(connection: connection, work: work, items: shown + noted + local))
         .task(id: Counted(stamp: connection.store.stamp, rows: list.items.count, folded: connection.folded.names)) {
             if connection.isLocal, !connection.folded.names.isEmpty { await session.subscriptions?.count() }
         }
@@ -292,7 +295,7 @@ struct ShelfListing: View {
         .overlay { if list.loading, !list.loaded { ProgressView("正在读取…") } }
         .onChange(of: selection) {
             // Also a page that was open before goes where the words stand.
-            if let key = $1, !list.query.isEmpty { connection.page(key)?.seek(list.query, list.hits[key]) }
+            if let key = $1 { seek(key) }
             // Beside the article the search keeps the keyboard, which would cover the text.
             if $1 != nil, marks { leaveSearch() }
         }
@@ -310,6 +313,13 @@ struct ShelfListing: View {
             // Goes on by itself when the person leaves the page.
             if connection.isLocal, let subscriptions = session.subscriptions { Task { await subscriptions.check() } }
         }
+    }
+
+    /// Found only in the notes of this phone.
+    private var noted: [ShelfItem] {
+        guard !list.noted.isEmpty else { return [] }
+        let listed = Set(list.items.map(\.key))
+        return list.noted.filter { !listed.contains($0.key) }.map(connection.merged)
     }
 
     private struct Counted: Equatable {
@@ -332,12 +342,19 @@ struct ShelfListing: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(isPicked ? .isSelected : [])
-                .listRowBackground(Color.tone(.paper)).listRowSeparatorTint(Color.tone(.rule))
-                .listRowInsets(EdgeInsets(top: 12, leading: 21, bottom: 12, trailing: 21))
+                .linedRow()
+            } else if chosen(item), !list.query.isEmpty {
+                // It is open already, so choosing it again changes nothing but the place in it.
+                Button { seek(item.key) } label: { row.contentShape(.rect) }.buttonStyle(.plain)
+                    .itemRow(item.key, selected: true).modifier(ItemActions(connection: connection, item: item, work: work))
             } else {
                 row.itemRow(item.key, selected: chosen(item)).modifier(ItemActions(connection: connection, item: item, work: work))
             }
         }
+    }
+
+    private func seek(_ key: ShelfItem.Key) {
+        if !list.query.isEmpty { connection.page(key)?.seek(list.query, list.hits[key]) }
     }
 
     /// Asks for the next page once it comes on the screen. Under a closed day that would go on to the end by itself.
@@ -463,6 +480,12 @@ extension View {
             .listRowInsets(EdgeInsets(top: 8, leading: 21, bottom: 8, trailing: 21))
     }
 
+    /// Like `itemRow`, for a row that is a button of its own.
+    func linedRow(margin: CGFloat = 12) -> some View {
+        listRowBackground(Color.tone(.paper)).listRowSeparatorTint(Color.tone(.rule))
+            .listRowInsets(EdgeInsets(top: margin, leading: 21, bottom: margin, trailing: 21))
+    }
+
     func itemRow(_ key: some Hashable, selected: Bool) -> some View {
         tag(key)
             .listRowBackground(RowBackground(selected: selected))
@@ -557,7 +580,7 @@ struct ItemRow: View {
     private func day(_ date: Date) -> String {
         let calendar = Calendar.current
         // A time that a source wrote may be of another zone, or none at all.
-        if order != .published, isUnderDay, date > .now.addingTimeInterval(-6 * 86_400) { return date.formatted(.dateTime.hour().minute()) }
+        if order != .published, isUnderDay, date >= calendar.startOfDay(for: calendar.date(byAdding: .day, value: -6, to: .now) ?? .now) { return date.formatted(.dateTime.hour().minute()) }
         if calendar.isDateInToday(date) { return date.formatted(.dateTime.hour().minute()) }
         if calendar.isDateInYesterday(date) { return "昨天" }
         let sameYear = calendar.isDate(date, equalTo: .now, toGranularity: .year)

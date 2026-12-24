@@ -180,8 +180,7 @@ import SparkCore
         case .body, nil:
             // Only the title may have them, and then the article opens where it was left.
             for section in sections {
-                guard let passage = Passage.all(in: blocks[section] ?? []).first(where: { words.stand(in: ArticleText.plain($0.source)) }) else { continue }
-                return go(to: section, block: passage.path[0])
+                if let block = blocks[section]?.first(where: { $0.holds(words) }) { return go(to: section, block: block.id) }
             }
         }
     }

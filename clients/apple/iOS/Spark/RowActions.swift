@@ -7,7 +7,7 @@ import SwiftUI
     /// Set while several rows are being chosen.
     var picked: Set<ShelfItem.Key>?
     /// Waits for the answer whether they go into the trash.
-    var leaving = [ShelfItem]()
+    var discarding = [ShelfItem]()
     var shared: Shared?
     /// What did not work.
     var problem: String?
@@ -16,18 +16,15 @@ import SwiftUI
 
     struct Shared: Identifiable {
         let id = UUID()
-        let item: Any
+        let item: Connection.Shared
     }
 
     func toggle(_ key: ShelfItem.Key) { picked?.formSymmetricDifference([key]) }
 
     func share(_ item: ShelfItem, of connection: Connection) {
         Task {
-            switch await connection.share(item) {
-            case .page(let url): shared = Shared(item: url)
-            case .text(let text): shared = Shared(item: text)
-            case .problem(let words): problem = words
-            }
+            let found = await connection.share(item)
+            if case .problem(let words) = found { problem = words } else { shared = Shared(item: found) }
         }
     }
 }
@@ -45,9 +42,9 @@ struct ItemActions: ViewModifier {
                 Button(starred ? "取消星标" : "星标", image: .star) { connection.set(.starred, !starred, of: item) }.tint(Color.tone(.control))
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                if let work, connection.canArchive(item) { Button("废纸篓", systemImage: "trash") { work.leaving = [item] }.tint(.red) }
+                if let work, connection.canArchive(item) { Button("废纸篓", systemImage: "trash") { work.discarding = [item] }.tint(.red) }
                 Button(later ? "移出稍后再读" : "稍后再读", image: .later) { connection.set(.later, !later, of: item) }.tint(Color.tone(.control))
-                if let work { Button("分享", systemImage: "square.and.arrow.up") { work.share(item, of: connection) }.tint(.gray) }
+                if let work { Button("分享", systemImage: "square.and.arrow.up") { work.share(item, of: connection) }.tint(Color.tone(.muted)) }
             }
             .contextMenu {
                 Button(starred ? "取消星标" : "加星标") { connection.set(.starred, !starred, of: item) }
@@ -56,7 +53,7 @@ struct ItemActions: ViewModifier {
                 if let work {
                     Button("分享…") { work.share(item, of: connection) }
                     Button("选择多篇") { work.picked = [item.key] }
-                    if connection.canArchive(item) { Button("移到废纸篓", role: .destructive) { work.leaving = [item] } }
+                    if connection.canArchive(item) { Button("移到废纸篓", role: .destructive) { work.discarding = [item] } }
                 }
                 if let source = item.source, !source.isEmpty { Button("把「\(source)」折成一行") { connection.folded.set(source, true) } }
             }
@@ -75,8 +72,8 @@ struct RowQuestions: ViewModifier {
     func body(content: Content) -> some View {
         content
             .safeAreaInset(edge: .bottom, spacing: 0) { if work.picked != nil { bar } }
-            .confirmationDialog(work.leaving.count == 1 ? "移到废纸篓？" : "把 \(work.leaving.count) 篇移到废纸篓？",
-                                isPresented: Binding(get: { !work.leaving.isEmpty }, set: { if !$0 { work.leaving = [] } }), titleVisibility: .visible, presenting: work.leaving) { leaving in
+            .confirmationDialog(work.discarding.count == 1 ? "移到废纸篓？" : "把 \(work.discarding.count) 篇移到废纸篓？",
+                                isPresented: Binding(get: { !work.discarding.isEmpty }, set: { if !$0 { work.discarding = [] } }), titleVisibility: .visible, presenting: work.discarding) { leaving in
                 Button("移到废纸篓", role: .destructive) { archive(leaving) }
             } message: { leaving in
                 Text((leaving.count == 1 ? "「\(leaving[0].title)」" : "") + connection.trashWords(shared: leaving.contains { $0.shared != false }, syncs: session.librarySync?.isOn == true))
@@ -101,7 +98,7 @@ struct RowQuestions: ViewModifier {
                 Button("标为未读") { mark(.read, false) }
                 if connection.isLocal { Button("整理或写小结…") { work.wanted = chosen.map(\.id) } }
                 let own = chosen.filter(connection.canArchive)
-                if !own.isEmpty { Button(own.count == chosen.count ? "移到废纸篓" : "把自己的 \(own.count) 篇移到废纸篓", role: .destructive) { work.leaving = own } }
+                if !own.isEmpty { Button(own.count == chosen.count ? "移到废纸篓" : "把自己的 \(own.count) 篇移到废纸篓", role: .destructive) { work.discarding = own } }
             }
             .disabled(chosen.isEmpty)
             Button("取消") { work.picked = nil }
@@ -192,9 +189,16 @@ struct SummaryQuestion: ViewModifier {
 }
 
 private struct ShareSheet: UIViewControllerRepresentable {
-    let item: Any
+    let item: Connection.Shared
 
-    func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: [item], applicationActivities: nil) }
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let items: [Any] = switch item {
+        case .page(let url): [url]
+        case .text(let text): [text]
+        case .problem: []
+        }
+        return UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
@@ -211,7 +215,7 @@ struct FoldedRow: View {
     var body: some View {
         let tally = connection.isLocal ? session.subscriptions?.tallies[source] : nil
         let count = tally?.count ?? connection.facets.value?.sources.first { $0.name == source }?.count
-        Button { (place.tab, place.shelf, place.base) = (.shelf, nil, ShelfFilter(source: source)) } label: {
+        Button { place.open(source: source) } label: {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Image(systemName: "square.stack.3d.up").font(.footnote).foregroundStyle(Color.tone(.accent)).accessibilityHidden(true)
@@ -225,8 +229,7 @@ struct FoldedRow: View {
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityHint("打开这个来源的全部文章")
-        .listRowBackground(Color.tone(.paper)).listRowSeparatorTint(Color.tone(.rule))
-        .listRowInsets(EdgeInsets(top: 12, leading: 21, bottom: 12, trailing: 21))
+        .linedRow()
         .contextMenu { Button("不再折成一行") { connection.folded.set(source, false) } }
         .swipeActions { Button("展开") { connection.folded.set(source, false) }.tint(Color.tone(.control)) }
     }

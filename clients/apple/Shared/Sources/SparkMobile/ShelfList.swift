@@ -23,6 +23,8 @@ import SparkCore
     public private(set) var isCut = false
     /// Articles of a service whose notes on this phone hold the words. The service does not search these.
     public private(set) var noted = [ShelfItem]()
+    /// So many more have the words in their notes, but nobody asked the service for them.
+    public private(set) var unlisted = 0
     /// The days and months that the person closed.
     public var closed = Set<String>()
     public var hasMore: Bool { next != nil }
@@ -116,16 +118,14 @@ import SparkCore
                 rows += more.items
                 following = more.next == next ? nil : more.next
             }
-            // The notes of this phone are asked only about everything, because nobody knows whether an unknown article fits a filter.
-            let own = after.isEmpty && !connection.isLocal && filter == ShelfFilter() ? await connection.notes(with: SearchWords(query)) : nil
             guard round == self.round else { return }
             guard !connection.ended else { return loading = false }
             if after.isEmpty {
                 items = []
                 cursors = []
                 (self.query, self.order, self.start) = (query, order, start)
-                hits = own?.hits ?? Dictionary((page.hits ?? []).map { (.init(kind: .doc, id: $0.id), $0) }) { $1 }
-                noted = own?.items ?? []
+                hits = Dictionary((page.hits ?? []).map { (.init(kind: .doc, id: $0.id), $0) }) { $1 }
+                (noted, unlisted) = ([], 0)
                 isCut = page.isCut == true
             }
             connection.remember(rows, asked: asked)
@@ -135,6 +135,9 @@ import SparkCore
             next = following.flatMap { cursors.insert($0).inserted ? $0 : nil }
             loaded = true
             loading = false
+            // The notes of this phone are asked only about everything, because nobody knows whether an unknown article fits a filter.
+            guard after.isEmpty, !connection.isLocal, filter == ShelfFilter(), let own = await connection.notes(with: SearchWords(query)), round == self.round else { return }
+            (hits, noted, unlisted) = (own.hits, own.items, own.left)
         } catch {
             guard round == self.round else { return }
             loading = false

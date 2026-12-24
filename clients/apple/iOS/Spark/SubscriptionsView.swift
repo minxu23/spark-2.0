@@ -173,14 +173,14 @@ struct SubscriptionsView: View {
     }
 
     private func detail(_ group: Group) -> String {
-        let unread = Set(group.feeds.map(\.title)).reduce(0) { $0 + (subscriptions.tallies[$1]?.unread ?? 0) }
+        let unread = subscriptions.unread(in: group.feeds)
         return unread > 0 ? "\(unread) 篇没读" : "\(group.feeds.count) 个"
     }
 
     /// Its articles, on the shelf.
     private func open(_ feed: Feed) {
         leave()
-        (place.tab, place.shelf, place.base) = (.shelf, nil, .init(source: feed.title))
+        place.open(source: feed.title)
     }
 
     private func summarize(_ feeds: [Feed]) { Task { wanted = await subscriptions.unread(of: feeds.map(\.title)) } }

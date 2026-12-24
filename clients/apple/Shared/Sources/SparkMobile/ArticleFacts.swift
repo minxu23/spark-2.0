@@ -19,6 +19,9 @@ public struct ArticleFacts: Sendable, Equatable {
          seconds.map { "时长：" + Self.duration($0) }, author.map { "作者：" + $0 }].compactMap { $0 }.joined(separator: " · ")
     }
 
+    /// Whether this phone wrote the line about the article, and not the author in it.
+    static func isFact(_ line: String) -> Bool { ["原网页：", "发表于：", "时长：", "作者："].contains(where: line.hasPrefix) }
+
     static func duration(_ seconds: Int) -> String {
         Duration.seconds(seconds).formatted(.time(pattern: seconds < 3600 ? .minuteSecond : .hourMinuteSecond))
     }

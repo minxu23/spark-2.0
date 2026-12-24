@@ -31,7 +31,7 @@ public struct Bilingual: Sendable, Equatable {
                     pairs[earlier.id] = next.id
                 }
             }
-            if index >= start, case .paragraph(let text) = block.kind, !text.hasPrefix("原网页："), !text.hasPrefix("发表于："), !text.hasPrefix("时长："), !text.hasPrefix("作者："), !text.hasPrefix("*由 ") {
+            if index >= start, case .paragraph(let text) = block.kind, !ArticleFacts.isFact(text), !text.hasPrefix("*由 ") {
                 paragraphs += 1
                 if pairs[block.id] != nil { translated += 1 }
             }

@@ -75,7 +75,9 @@ import SparkCore
     public var groups: [String] { Set(feeds.map(\.group)).filter { !$0.isEmpty }.sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
 
     public func tally(_ feed: Feed) -> LocalLibrary.Tally? { tallies[feed.title] }
-    public var unread: Int { Set(feeds.map(\.title)).reduce(0) { $0 + (tallies[$1]?.unread ?? 0) } }
+    public var unread: Int { unread(in: feeds) }
+    /// Two of the same name share their articles, which count once.
+    public func unread(in feeds: [Feed]) -> Int { Set(feeds.map(\.title)).reduce(0) { $0 + (tallies[$1]?.unread ?? 0) } }
 
     /// Counts the articles again. The last numbers stay while the phone is locked.
     public func count() async {

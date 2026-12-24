@@ -17,8 +17,9 @@ extension Connection {
             if let problem = await move(true, id: item.id, rev: listed(item).rev) { (left, row, reason) = (left + 1, row + 1, reason ?? problem) } else { row = 0 }
         }
         await refreshLists()
-        guard let reason else { return nil }
-        return items.count == 1 ? reason : "有 \(left) 篇没有移动。" + reason
+        guard left > 0 else { return nil }
+        let why = reason ?? "连接已经断开。"
+        return items.count == 1 ? why : "有 \(left) 篇没有移动。" + why
     }
 
     /// Whether it left the lists of this phone.
@@ -46,19 +47,22 @@ extension Connection {
     }
 
     /// The articles whose notes on this phone hold the words, and where.
-    func notes(with words: SearchWords) async -> (hits: [ShelfItem.Key: ShelfHit], items: [ShelfItem])? {
+    func notes(with words: SearchWords) async -> (hits: [ShelfItem.Key: ShelfHit], items: [ShelfItem], left: Int)? {
         guard !words.text.isEmpty else { return nil }
         var hits = [ShelfItem.Key: ShelfHit](), items = [ShelfItem]()
         for (key, record) in store.all where record.hasNotes {
             let state = record.state
-            if let hit = state.hit(words, in: key.id) ?? state.quote(words, in: key.id) { hits[key] = hit }
+            if let hit = state.written(words, in: key.id) ?? state.quote(words, in: key.id) { hits[key] = hit }
         }
-        // One that no list has shown yet is read once.
-        for key in hits.keys.sorted(by: { $0.name < $1.name }).prefix(20) {
+        // One that no list has shown yet is read once, those that were read last first.
+        let all = hits.keys.sorted { (store.record($0).moved ?? .distantPast, $0.name) > (store.record($1).moved ?? .distantPast, $1.name) }
+        var asked = 0, left = 0
+        for key in all {
             guard !Task.isCancelled, !ended else { return nil }
-            if let item = await item(key) { items.append(item) } else { hits[key] = nil }
+            if !knows(key) { asked += 1 }
+            if asked > 20, !knows(key) { left += 1 } else if let item = await item(key) { items.append(item) } else { hits[key] = nil }
         }
-        return (hits, items.sorted { ($0.updated, $0.id) > ($1.updated, $1.id) })
+        return (hits, items.sorted { ($0.updated, $0.id) > ($1.updated, $1.id) }, left)
     }
 }
 

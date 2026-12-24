@@ -118,11 +118,10 @@ struct ShelfView: View {
                 Spacer()
                 if subscriptions.unread > 0 { Text("\(subscriptions.unread) 篇没读").font(.meta).foregroundStyle(Color.tone(.muted)).monospacedDigit() }
             }
-            .frame(minHeight: 28).contentShape(.rect)
+            .frame(minHeight: 44).contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .listRowBackground(Color.tone(.paper)).listRowSeparatorTint(Color.tone(.rule))
-        .listRowInsets(EdgeInsets(top: 12, leading: 21, bottom: 12, trailing: 21))
+        .linedRow(margin: 4)
         .task(id: connection.store.stamp) {
             subscriptions.open()
             await subscriptions.count()

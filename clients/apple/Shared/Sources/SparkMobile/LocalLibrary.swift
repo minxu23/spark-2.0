@@ -224,7 +224,7 @@ public actor LocalLibrary {
         if lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") { lines = lines[(end + 1)...] }
         var words = ""
         for line in lines where words.count < 160 {
-            guard !line.hasPrefix("#"), !line.hasPrefix("!["), !line.hasPrefix("原网页："), !line.hasPrefix("发表于："), !line.hasPrefix("时长："), !line.hasPrefix("作者："), !line.hasPrefix("```"), line != placeholder else { continue }
+            guard !line.hasPrefix("#"), !line.hasPrefix("!["), !ArticleFacts.isFact(String(line)), !line.hasPrefix("```"), line != placeholder else { continue }
             let plain = ArticleText.plain(String(line.prefix(600))).trimmingCharacters(in: CharacterSet(charactersIn: ">-*| ").union(.whitespaces))
             if !plain.isEmpty { words += (words.isEmpty ? "" : " ") + plain }
         }
@@ -725,8 +725,11 @@ public actor LocalLibrary {
     /// Nil for everything but a list with words to look for.
     private func search(_ request: URLRequest, _ states: [String: State]) throws -> LibrarySearch? {
         guard request.url?.lastPathComponent == "shelf" else { return nil }
-        let input = Self.input(request), words = SearchWords(input["query"] as? String ?? "")
+        var input = Self.input(request)
+        let words = SearchWords(input["query"] as? String ?? "")
         guard !words.text.isEmpty else { return nil }
+        // The best results come first, whatever the list was sorted by. Otherwise the newest could be cut off.
+        input["order"] = nil
         try load()
         return LibrarySearch(words: words, candidates: chosen(input, states).map { .init(entry: $0, state: states[$0.id] ?? State(), folder: folder($0.id)) })
     }

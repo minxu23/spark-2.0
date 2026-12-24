@@ -8,11 +8,11 @@ public struct SearchWords: Sendable, Equatable {
     private let bytes: [UInt8]?
 
     public init(_ text: String) {
-        self.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.text = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         // Chinese characters have no case. Neither they nor ASCII can be written with other bytes than those that `folded` knows. Accents can.
         let plain = self.text.precomposedStringWithCanonicalMapping.unicodeScalars
             .split { !($0.isASCII || (0x3400...0x9FFF).contains($0.value) || (0xFF01...0xFF5E).contains($0.value)) }.max { $0.count < $1.count }
-        bytes = plain.map { Array(String(String.UnicodeScalarView($0)).utf8).withUnsafeBytes(Self.folded) }
+        bytes = plain.map { Array(String(String.UnicodeScalarView($0)).utf8).withUnsafeBytes { Self.folded($0) } }
     }
 
     public func ranges(in text: String) -> [Range<String.Index>] {
@@ -28,14 +28,20 @@ public struct SearchWords: Sendable, Equatable {
     func stand(in text: String) -> Bool { !self.text.isEmpty && text.range(of: self.text, options: [.caseInsensitive, .widthInsensitive]) != nil }
 
     /// False when the words cannot be in this file, which is quick to tell for most of them.
-    func mayStand(in file: Data) -> Bool {
+    func mayStand(in file: Data, isJSON: Bool = false) -> Bool {
         guard let bytes, !bytes.isEmpty else { return true }
-        return file.withUnsafeBytes { Self.folded($0) }.withUnsafeBytes { memmem($0.baseAddress, $0.count, bytes, bytes.count) != nil }
+        return file.withUnsafeBytes { file in
+            func holds(_ text: [UInt8]) -> Bool { text.withUnsafeBytes { memmem($0.baseAddress, $0.count, bytes, bytes.count) != nil } }
+            // A link may begin or end inside the words, and then its address stands between them.
+            return holds(Self.folded(file, isJSON: isJSON)) || !isJSON && memmem(file.baseAddress, file.count, "](", 2) != nil && holds(Self.folded(file, skipsLinks: true))
+        }
     }
 
-    /// Small letters, and the narrow forms of the wide ones. Marks of a text and of JSON are left out, because they may stand inside the words.
-    private static func folded(_ source: UnsafeRawBufferPointer) -> [UInt8] {
-        [UInt8](unsafeUninitializedCapacity: source.count) { target, count in
+    /// Small letters, and the narrow forms of the wide ones. Every space is one space. Marks are left out, because they may stand inside the words.
+    private static func folded(_ source: UnsafeRawBufferPointer, isJSON: Bool = false, skipsLinks: Bool = false) -> [UInt8] {
+        var isMark = [Bool](repeating: false, count: 256)
+        for mark in (skipsLinks ? "*_`~\\[]" : "*_`~\\").utf8 { isMark[Int(mark)] = true }
+        return [UInt8](unsafeUninitializedCapacity: source.count) { target, count in
             var place = 0
             count = 0
             while place < source.count {
@@ -46,9 +52,20 @@ public struct SearchWords: Sendable, Equatable {
                 } else if byte == 0xE3, place + 2 < source.count, source[place + 1] == 0x80, source[place + 2] == 0x80 {
                     // The wide space.
                     (byte, length) = (0x20, 3)
+                } else if isJSON, byte == 0x5C, place + 1 < source.count, "nrt".utf8.contains(source[place + 1]) {
+                    (byte, length) = (0x20, 2)
+                } else if skipsLinks, byte == 0x5D, place + 1 < source.count, source[place + 1] == 0x28 {
+                    // To the end of the address, which stays on its line.
+                    var end = place + 2
+                    while end < source.count, source[end] != 0x29, source[end] != 0x0A { end += 1 }
+                    if end < source.count, source[end] == 0x29 { length = end + 1 - place }
                 }
                 place += length
-                if "*_`~\\".utf8.contains(byte) { continue }
+                if isMark[Int(byte)] { continue }
+                if byte == 0x20 || (0x09...0x0D).contains(byte) {
+                    if count > 0, target[count - 1] == 0x20 { continue }
+                    byte = 0x20
+                }
                 target[count] = (0x41...0x5A).contains(byte) ? byte + 0x20 : byte
                 count += 1
             }
@@ -71,7 +88,7 @@ public struct SearchWords: Sendable, Equatable {
             let isHere = stand(in: part)
             isThere = isThere || isHere
             // Marks may stand in the middle of the words.
-            guard isHere || part.contains(where: { "*_`~[\\".contains($0) }) else { continue }
+            guard isHere || part.contains(where: { "*_`~[\\\n".contains($0) }) else { continue }
             let plain = part.split(separator: "\n").map { ArticleText.plain(String($0)).trimmingCharacters(in: CharacterSet(charactersIn: "#>-*| ")) }.joined(separator: " ")
             if let excerpt = excerpt(of: plain) { return excerpt }
         }
@@ -81,7 +98,7 @@ public struct SearchWords: Sendable, Equatable {
 
 extension LocalLibrary.State {
     /// What the person wrote. The marked words themselves come after the text, where they stand as well.
-    func hit(_ words: SearchWords, in id: String) -> ShelfHit? {
+    func written(_ words: SearchWords, in id: String) -> ShelfHit? {
         if let excerpt = words.excerpt(of: reflection) { return ShelfHit(id: id, place: .reflection, excerpt: excerpt) }
         return marks.lazy.compactMap { mark in words.excerpt(of: mark.note).map { ShelfHit(id: id, place: .note, excerpt: $0, mark: mark.id) } }.first
     }
@@ -141,7 +158,7 @@ struct LibrarySearch: Sendable {
 
     private func look(in candidate: Candidate) -> Found? {
         let id = candidate.entry.id
-        if let hit = candidate.state.hit(words, in: id) { return Found(candidate: candidate, hit: hit) }
+        if let hit = candidate.state.written(words, in: id) { return Found(candidate: candidate, hit: hit) }
         // One text that cannot be read must not hide the others.
         if let data = try? Data(contentsOf: candidate.folder.appending(path: LocalLibrary.body(candidate.entry.rev))), words.mayStand(in: data),
            let excerpt = words.excerpt(ofArticle: String(decoding: data, as: UTF8.self)) {
@@ -149,7 +166,7 @@ struct LibrarySearch: Sendable {
         }
         if let hit = candidate.state.quote(words, in: id) { return Found(candidate: candidate, hit: hit) }
         guard candidate.entry.hasWords == true, let data = try? Data(contentsOf: candidate.folder.appending(path: "words.json")),
-              words.mayStand(in: data),
+              words.mayStand(in: data, isJSON: true),
               let parts = try? JSONDecoder().decode(Transcript.self, from: data).parts else { return nil }
         return parts.enumerated().lazy.compactMap { place, part in
             words.excerpt(of: part.text).map { Found(candidate: candidate, hit: ShelfHit(id: id, place: .transcript, excerpt: $0, part: place)) }
@@ -162,5 +179,17 @@ struct LibrarySearch: Sendable {
         let hits = try JSONSerialization.jsonObject(with: JSONEncoder().encode(found.compactMap(\.hit)))
         return try JSONSerialization.data(withJSONObject: ["items": found.map { LocalLibrary.row($0.candidate.entry, $0.candidate.state) }, "hits": hits, "isCut": isCut],
                                           options: .withoutEscapingSlashes)
+    }
+}
+
+extension ArticleBlock {
+    /// Highlights cannot stand in code, but words of a search can.
+    func holds(_ words: SearchWords) -> Bool {
+        switch kind {
+        case .code(let text), .formula(let text): words.excerpt(of: text) != nil
+        case .image(let alt, _): words.excerpt(of: alt) != nil
+        case .table(let header, _) where header.contains(where: { words.excerpt(of: ArticleText.plain($0)) != nil }): true
+        default: Passage.all(in: [self]).contains { words.excerpt(of: ArticleText.plain($0.source)) != nil }
+        }
     }
 }
