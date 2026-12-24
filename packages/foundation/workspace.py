@@ -334,6 +334,9 @@ class Workspace:
             c.execute("RELEASE request")
         if failure is not None:
             raise failure
+        if op == "related":
+            from .library import related
+            return related(*result)
         return result
 
     def dispatch(self, c, op, token, data, now, event):

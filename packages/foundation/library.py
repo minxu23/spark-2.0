@@ -261,88 +261,101 @@ def _brief(db, data, args):
 
 # Words that say nothing about a subject.
 _COMMON = frozenset("""the and for with from that this are was were not you your our how why what when who will can has have had but its
- into over about more than they their there then them his her she him all one two new out now get use using via per
- podcast episode part http https www com""".split())
+ into over about more than they their there then them his her she him all one two new out now get use using via per any may
+ podcast episode part""".split())
+_EMPTY = re.compile("|".join("""我们 你们 他们 它们 自己 大家 可以 一个 一些 一种 一样 一直 这个 这些 这种 这样 这里 那个 那些 那样 什么 怎么 如何 为何
+ 为什么 因为 所以 但是 不过 而且 或者 以及 如果 虽然 然后 还是 只是 就是 不是 没有 已经 正在 开始 通过 进行 需要 可能 应该 非常 比较 更多 很多
+ 其他 其中 之后 之前 时候 今天 昨天 今年 去年 目前 现在 最近 关于 对于 由于 问题 认为 表示 使用 提到 内容 文章 第一 第二 第三""".split())
+    + "|[的了是在也都就着吗呢吧这那]")
+_ADDRESS = re.compile(r"(?:https?://|www\.)[^\s<>()\u3000-\u9fff]+")
 _WORDS = re.compile(r"[a-z][a-z0-9.+#-]{2,}|[\u3400-\u9fff]{2,}")
 
 
+def _latin(text):
+    return {word for word in (found.rstrip(".-+") for found in _WORDS.findall(text) if found[0] < "\u3400")
+            if len(word) > 2 and word not in _COMMON}
+
+
+def _pieces(text):
+    """The runs of Chinese characters. They are split into pairs, because Chinese has no spaces to split at."""
+    return [found for found in _WORDS.findall(text) if found[0] >= "\u3400"]
+
+
 def _terms(text):
-    """Latin words, and pairs of neighbouring Chinese characters, because Chinese has no spaces to split at."""
-    found = {}
-    for word in _WORDS.findall(text):
-        word = word.rstrip(".-+") if word[0] < "\u3400" else word
-        if word[0] >= "\u3400":
-            for index in range(len(word) - 1):
-                found.setdefault(word[index:index + 2])
-        elif len(word) > 2 and word not in _COMMON:
-            found.setdefault(word)
-    return found
+    return dict.fromkeys([*sorted(_latin(text)), *(run[i:i + 2] for run in _pieces(text) for i in range(len(run) - 1))])
 
 
-def _shared_words(text, other):
+def _shared_words(text, other, latin):
     """The longest pieces of this text that the other one has too."""
-    pieces = []
-    for word in _WORDS.findall(text):
-        if word[0] < "\u3400":
-            word = word.rstrip(".-+")
-            pieces += [word] if word not in _COMMON and len(word) > 2 and word in other else []
-            continue
+    words = sorted(_latin(text) & latin)
+    for run in _pieces(text):
         start = 0
-        while start < len(word) - 1:
+        while start < len(run) - 1:
             end = start + 2
-            while end <= len(word) and word[start:end] in other:
+            while end <= len(run) and run[start:end] in other:
                 end += 1
             if end - 1 - start > 1:
-                pieces.append(word[start:end - 1])
+                words.append(run[start:end - 1])
             start = max(end - 1, start + 1)
-    return sorted(dict.fromkeys(pieces), key=len, reverse=True)
+    return sorted(dict.fromkeys(words), key=len, reverse=True)
 
 
-def _related(db, data, args):
-    """Materials about the same things, by the words they share. No model reads them."""
+def _openings(db, data, args):
+    """This material and the newest others that the reader can see, each with its first words."""
     require(set(data) == {"kind", "id"} and data["kind"] in ("doc", "job") and isinstance(data["id"], str))
     _prepare(db, args)
-    rows = db.execute(f"SELECT * FROM ({_ROWS}) x ORDER BY updated DESC,kind,id", args).fetchall()
-    focus = next((row for row in rows if (row["kind"], row["id"]) == (data["kind"], data["id"])), None)
-    require(focus, 404, "not_found")
+    args.update(focus_kind=data["kind"], focus_id=data["id"])
 
-    def opening(row):
-        text = db.execute("SELECT substr(body,1,2000) FROM docs WHERE id=?" if row["kind"] == "doc" else
-                          "SELECT substr(CASE WHEN has_text(summary) THEN summary ELSE transcript END,1,2000) FROM jobs WHERE id=?",
-                          (row["id"],)).fetchone()[0]
-        return " ".join(row["title"].split()).casefold(), text
-    heading, text = opening(focus)
+    def read(rows):
+        return [dict(row) for row in db.execute(f"""SELECT y.*,CASE y.kind WHEN 'doc' THEN (SELECT substr(body,1,2000) FROM docs WHERE id=y.id)
+            ELSE (SELECT substr(CASE WHEN has_text(summary) THEN summary ELSE transcript END,1,2000) FROM jobs WHERE id=y.id) END text
+            FROM (SELECT * FROM ({_ROWS}) x WHERE {rows}) y""", args)]
+    focus = read("kind=:focus_kind AND id=:focus_id")
+    require(focus, 404, "not_found")
+    return focus[0], read(f"""NOT (kind=:focus_kind AND id=:focus_id) AND category NOT IN ('简报','报告')
+                              ORDER BY updated DESC,kind,id LIMIT {COMPARED}""")
+
+
+def related(focus, others):
+    """Materials about the same things, by the words they share. No model reads them.
+
+    Comparing takes a while on a full shelf, so it happens after the transaction."""
+    def subject(text):
+        return _EMPTY.sub(" ", _ADDRESS.sub(" ", text.casefold()))
+    heading = subject(focus["title"])
+    own = heading + "\n" + subject(_excerpt(focus["text"], 500))
     title = _terms(heading)
-    own = heading + "\n" + _excerpt(text, 500).casefold()
-    terms = list(_terms(own))[:160]   # those of the title come first
-    others, known = [], dict.fromkeys(terms, 0)
-    for row in rows[:COMPARED]:
-        if row is focus or row["category"] in ("简报", "报告"):
-            continue
-        text = "\n".join(opening(row)).casefold()
-        hits = [term for term in terms if term in text]
+    terms = list(dict.fromkeys([*title, *_terms(own)]))[:160]
+    chinese = [term for term in terms if term[0] >= "\u3400"]
+    known, compared = dict.fromkeys(terms, 0), []
+    for row in others:
+        text = re.sub(r"\A\ufeff?---\n.*?\n---\n", "", reading.normalized(row["text"]), flags=re.S)
+        text = _ADDRESS.sub(" ", (row["title"] + "\n" + text).casefold())
+        latin = _latin(text)
+        hits = [term for term in chinese if term in text] + [term for term in latin if term in known]
         for term in hits:
             known[term] += 1
-        others.append((row, text, hits))
+        compared.append((row, text, latin, hits))
     # What a tenth of the shelf says is no sign of a common subject.
     rare = {term: (2 if term in title else 1) * math.log(1 + len(others) / count) for term, count in known.items()
             if 0 < count <= max(3, len(others) // 10)}
-    ranked = sorted(((sum(rare.get(term, 0) for term in hits), row, text) for row, text, hits in others), key=lambda entry: -entry[0])
-    chosen = []
-    for score, row, text in ranked[:100]:
-        if not score or len(chosen) == RELATED:
+    compared.sort(key=lambda entry: -sum(rare.get(term, 0) for term in entry[3]))
+    items = []
+    for row, text, latin, hits in compared[:100]:
+        if len(items) == RELATED or not any(term in rare for term in hits):
             break
-        words = [word for word in _shared_words(own, text) if any(term in word for term in rare)]
+        words = [word for word in _shared_words(own, text, latin) if any(term in word for term in rare)]
         # One pair of characters is often chance. One longer word, or two different ones, is not.
         if words and (len(words) > 1 or len(words[0]) > 2):
-            chosen.append((score, row, words[:2]))
-    items = _finish(db, args, [row for _, row, _ in chosen])
-    return dict(items=[dict(item, words=words) for item, (_, _, words) in zip(items, chosen)])
+            item = dict(row, summary=_excerpt(row["text"]), words=words[:2])
+            del item["text"]
+            items.append(dict(item, **{name: bool(item[name]) for name in ("shared", "read", "starred", "later")}))
+    return dict(items=items)
 
 
 def call(db, op, data, args):
     if op == "related":
-        return _related(db, data, args)
+        return _openings(db, data, args)
     if op == "label":
         return relabel(db, data, args)
     return _facets(db, data, args) if op == "shelf_facets" else _brief(db, data, args)

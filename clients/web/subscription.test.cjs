@@ -6218,7 +6218,9 @@ test("播客和会议先列节目，点开只看这一档，再回到全部", as
   assert.match(app.document.querySelector(".series-head").textContent, /节目甲 共 12 期/);
   await app.click("shelf-series", "");
   assert.equal(callsFor(app, "shelf").at(-1).source, undefined);
+  await app.click("shelf-series", "节目甲");
   await app.click("shelf-category", "会议");
+  assert.equal(callsFor(app, "shelf").at(-1).source, undefined);
   const cover = app.document.querySelector(".cover");
   assert.deepEqual([cover.querySelector("b").textContent, cover.querySelector("i").textContent], ["示例大会", "2026"]);
 });
@@ -6286,4 +6288,14 @@ test("外观跟随系统，自己选的保存在浏览器", async () => {
   assert.equal(comfortable(undefined, kept).app.document.documentElement.dataset.look, "dark");
   await app.change("look", "");
   assert.equal(app.document.documentElement.dataset.look, undefined);
+});
+
+test("阅读时按 ⌘K 去搜索，不留下多余的后退", async () => {
+  const { app, kept, open } = pageReader();
+  await open();
+  assert.equal(kept.history.state.open, true);
+  app.document.dispatchEvent(Object.assign(new app.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "k", metaKey: true }));
+  await app.settle();
+  await app.settle();
+  assert.deepEqual([app.$("dialog").open, app.focus().id, Boolean(kept.history.state.open)], [false, "shelf-query", false]);
 });

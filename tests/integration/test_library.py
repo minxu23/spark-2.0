@@ -236,11 +236,21 @@ class LibraryCases:
         self.assertEqual([item["id"] for item in found], ["power", "latin"])
         self.assertIn("数据中心", found[0]["words"][0])
         self.assertEqual(found[1]["words"], ["transformer"])
+        self.assertNotIn("text", found[0])
+        self.assertTrue(found[0]["summary"].startswith("接入周期"))
         self.job("episode", self.me, summary="这一期谈数据中心的电力瓶颈。")
         self.assertIn(("job", "episode"), [(item["kind"], item["id"]) for item in self.device("related", kind="doc", id="focus")["items"]])
         self.reject(404, "not_found", self.member, "related", kind="doc", id="foreign")
         for bad in ({}, dict(kind="x", id="focus"), dict(kind="doc", id=1), dict(kind="doc", id="focus", x=1)):
             self.reject(400, "invalid_request", self.device, "related", **bad)
+
+    def test_chance_is_no_relation(self):
+        for key, title, body in (("focus", "RAG 检索增强", "我们可以看到一个例子。https://mp.example.invalid/s/abc"),
+                                 ("inside", "Storage", "Storage prices"), ("words", "散步", "今天我们去了一个地方，可以散步。"),
+                                 ("address", "另一篇", "https://mp.example.invalid/s/def"), ("header", "再一篇", "---\ntags: rag\n---\n正文")):
+            self.put(key, body=body)
+            self.member("put", id=key, title=title, body=body, base=1, request="t" + key)
+        self.assertEqual(self.device("related", kind="doc", id="focus")["items"], [])
 
     def test_invalid_filters(self):
         for bad in (dict(category="投资"), dict(owned="all"), dict(list="tags"), dict(source=1), dict(list=["a"])):

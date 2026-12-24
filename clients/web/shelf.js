@@ -285,7 +285,10 @@ globalThis.createShelf = host => {
       case "shelf-all": open({ category: chosen.category }); return true;
       case "shelf-reports": open({ category: "报告" }); return true;
       case "shelf-source": open({ source: value }); return true;
-      case "shelf-category": change({ category: value }); return true;
+      case "shelf-category":
+        // A show belongs to its category. Under another one the shelf would be empty.
+        change({ category: value, ...(seriesOf(chosen.category).some(entry => entry.name === chosen.source) ? { source: "" } : {}) });
+        return true;
       case "shelf-series": change({ source: value }); return true;
       case "shelf-all-series": allSeries = true; redraw(); return true;
       case "shelf-unread": change({ list: chosen.list === "unread" ? "" : "unread" }); return true;

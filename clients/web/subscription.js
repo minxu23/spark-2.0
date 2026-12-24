@@ -4184,6 +4184,8 @@ comfort = globalThis.createComfort({
     const go = () => {
       if (!isShelf()) $("navigation").querySelector('[data-value="shelf"]').click();
       if (!isShelf()) return;
+      // The step of a closed article is taken back when the page stays the same.
+      stepView();
       $("shelf-query").focus();
       $("shelf-query").select?.();
     };
