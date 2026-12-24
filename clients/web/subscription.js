@@ -4154,6 +4154,7 @@ shelf = globalThis.createShelf({
   lost: () => disconnect("会话已失效，请重新连接。", true),
   find: (kind, id) => shelfPage?.items.find(item => item.kind === kind && item.id === id),
   items: () => shelfPage?.items ?? [],
+  idle: () => view === "shelf" && !busy && !$("dialog").open,
   canWrite: () => canImport(capabilities), openDoc: id => openReader("doc", linkTo(id)), nameFor: contentName,
   readable: item => item.kind !== "doc" || !documentAccess.unavailable.has(item.id),
   waiting: () => inbox.items.filter(item => item.state === "new" && selectable(item)).length,

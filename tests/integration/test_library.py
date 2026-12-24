@@ -306,16 +306,33 @@ class LibraryCases:
         for bad in ("a", [""], ["a", "a"], [1], ["x" * 201], [str(n) for n in range(51)]):
             self.reject(400, "invalid_request", self.member, "personal_patch", **me, baseVersion=2, request="bad", set=dict(pins=bad), remove=[])
 
+    def test_a_day_is_marked_as_read_at_once(self):
+        for key in "abc":
+            self.put(key)
+        self.owner("put", id="foreign", title="别人的", body="正文", base=0, request="f")
+        target = dict(kind="doc", id="a")
+        rev = self.member("personal_get", target=target)["rev"]
+        self.member("personal_patch", target=target, sourceRev=rev, baseVersion=0, request="star", set=dict(starred=True, tags=["标签"]), remove=[])
+        items = [dict(kind="doc", id=key) for key in ("a", "b", "foreign", "gone")]
+        self.assertEqual(self.device("mark_read", items=items), dict(marked=2))
+        self.assertEqual(self.member("mark_read", items=items), dict(marked=0))
+        state = self.member("personal_get", target=target)
+        self.assertEqual((state["version"], state["fields"]), (2, dict(starred=True, tags=["标签"], read=True)))
+        self.assertEqual({item["id"]: item["read"] for item in self.member("shelf")["items"]}, dict(a=True, b=True, c=False))
+        for bad in ([], items * 26, ["a"], [dict(kind="x", id="a")], [dict(kind="doc", id=1)], None):
+            self.reject(400, "invalid_request", self.member, "mark_read", items=bad)
+        self.reject(403, "read_only", self.join("guest"), "mark_read", items=items)
+
     def test_invalid_filters(self):
         for bad in (dict(category="投资"), dict(owned="all"), dict(list="tags"), dict(source=1), dict(list=["a"])):
             self.reject(400, "invalid_request", self.device, "shelf", **bad)
         self.reject(400, "invalid_request", self.device, "shelf_facets", x=1)
 
     def test_capabilities_and_revoked_device(self):
-        everything = dict(version=1, labels=True, filters=True, lists=True, brief=True, related=True, series=True, pins=True)
+        everything = dict(version=1, labels=True, filters=True, lists=True, brief=True, related=True, series=True, pins=True, markRead=True)
         for session in (self.owner, self.member, self.device):
             self.assertEqual(session("capabilities")["library"], everything)
-        self.assertEqual(self.join("guest")("capabilities")["library"], dict(everything, labels=False, lists=False, pins=False))
+        self.assertEqual(self.join("guest")("capabilities")["library"], dict(everything, labels=False, lists=False, pins=False, markRead=False))
         self.member("unpair", id=self.member("devices")["items"][0]["id"])
         for op, data in (("shelf", {}), ("shelf_facets", {}), ("brief", dict(today=1))):
             self.reject(403, "access_denied", self.device, op, **data)

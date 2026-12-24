@@ -57,7 +57,7 @@ globalThis.createShelf = host => {
   const filters = () => can("filters") ? Object.fromEntries(Object.entries(chosen).filter(([, value]) => value)) : {};
 
   // Only the latest answer counts, whatever order they arrive in.
-  let asked = 0, askedBrief = 0;
+  let asked = 0, askedBrief = 0, askedPins = 0;
   async function loadFacets() {
     if (!can("filters")) return;
     const active = ticket, turn = ++asked;
@@ -75,10 +75,10 @@ globalThis.createShelf = host => {
   const namesIn = fields => Array.isArray(fields?.pins) ? fields.pins.filter(name => typeof name === "string" && name) : [];
   async function loadPins() {
     if (!can("pins")) return;
-    const active = ticket;
+    const active = ticket, turn = ++askedPins;
     try {
       const { fields } = await post("personal_get", { target: { kind: "preferences" } });
-      if (active !== ticket || pinning) return;
+      if (active !== ticket || turn !== askedPins) return;
       pins = namesIn(fields);
       redraw();
     } catch (error) {
@@ -90,6 +90,7 @@ globalThis.createShelf = host => {
     if (!can("pins") || !name || pinning) return;
     const active = ticket, add = !pins.includes(name);
     pinning = true;
+    askedPins++;
     try {
       for (let again = false; ; again = true) {
         // Another device may have changed the names, so only this one is added or taken out.
@@ -102,6 +103,7 @@ globalThis.createShelf = host => {
           await post("personal_patch", { target: { kind: "preferences" }, baseVersion: version, set: { pins: next }, remove: [], request: crypto.randomUUID() });
           if (active !== ticket) return;
           pins = next;
+          askedPins++;
           notify(add ? `已固定「${name}」。` : `已取消固定「${name}」。`);
           break;
         } catch (error) {
@@ -212,8 +214,8 @@ globalThis.createShelf = host => {
       const label = date.toLocaleDateString("zh-CN", { ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }), month: "long", day: "numeric" });
       const busy = marking?.day === day;
       return `<section class="shelf-day" aria-label="${esc(label)}"><div class="day-head"><h2>${near ? `${near} ` : ""}<small class="muted">${esc(label)}</small></h2>
-        ${busy ? `<span class="muted" role="status">正在标记 ${marking.done}/${marking.total}</span>` :
-          can("lists") && host.marks() && unread ? `<button type="button" class="link" data-action="shelf-read" data-value="${day}" ${marking ? "disabled" : ""}>标为已读 · ${unread}</button>` : ""}</div>
+        ${busy ? `<span class="muted" role="status">正在标记…</span>` :
+          can("markRead") && host.marks() && unread ? `<button type="button" class="link" data-action="shelf-read" data-value="${day}" ${marking ? "disabled" : ""}>标为已读 · ${unread}</button>` : ""}</div>
         ${entries.map(line).join("")}</section>`;
     }).join("");
   }
@@ -317,37 +319,29 @@ globalThis.createShelf = host => {
 
   // Marks what the person sees of one day. What arrived since then stays unread.
   async function readDay(day) {
-    const items = host.items().filter(item => !item.read && new Date(item.updated * 1000).setHours(0, 0, 0, 0) / 1000 === day);
-    if (!items.length || marking || !can("lists") || !host.marks()) return;
-    const active = ticket, waiting = [...items];
-    let failed = 0, lost = false;
-    marking = { day, done: 0, total: items.length };
+    const items = host.items().filter(item => !item.read && new Date(item.updated * 1000).setHours(0, 0, 0, 0) / 1000 === day).slice(0, 100);
+    if (!items.length || marking || !can("markRead") || !host.marks()) return;
+    const active = ticket;
+    marking = { day };
     redraw();
-    const work = async () => {
-      while (waiting.length && active === ticket && !lost) {
-        const item = waiting.shift();
-        try {
-          await save(item, active, { read: true });
-          if (active !== ticket) return;
-          for (const row of [item, host.find(item.kind, item.id)]) if (row) row.read = true;
-        } catch (error) {
-          if (active !== ticket) return;
-          if (error.status === 401) lost = true;
-          failed++;
-        }
-        marking.done++;
+    try {
+      await post("mark_read", { items: items.map(({ kind, id }) => ({ kind, id })) });
+      if (active !== ticket) return;
+      // The list may have been read again since the click.
+      for (const item of items) Object.assign(host.find(item.kind, item.id) ?? {}, { read: true });
+      notify(`已把 ${items.length} 篇标为已读。`);
+      loadFacets();
+      if (brief) loadBrief();
+    } catch (error) {
+      if (active !== ticket) return;
+      if (error.status === 401) return host.lost();
+      notify(host.errorText(error), true);
+    } finally {
+      if (active === ticket) {
+        marking = null;
         redraw();
       }
-    };
-    await Promise.all([work(), work(), work()]);
-    if (active !== ticket) return;
-    marking = null;
-    if (lost) return host.lost();
-    redraw();
-    if (failed) notify(`${failed} 篇没有标记成功，请刷新后再试。`, true);
-    else notify(`已把 ${items.length} 篇标为已读。`);
-    loadFacets();
-    if (brief) loadBrief();
+    }
   }
 
   // ---- The week, put together from the summaries that are already there
@@ -371,8 +365,14 @@ globalThis.createShelf = host => {
     const order = [...categories, "未分类"];
     return `生成时间：${new Date().toLocaleString("zh-CN", { dateStyle: "long", timeStyle: "short" })}。本周共收录 ${items.length} 篇，每类列出最近 ${weekRows} 篇。\n\n` +
       [...groups].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b)).map(([name, entries]) => `## ${name} · ${entries.length} 篇\n\n` + entries.slice(0, weekRows).map(item =>
-        [`### ${plain([...item.title].slice(0, 160).join("")) || "未命名"}`, plain([...(item.summary ?? "")].slice(0, 300).join("")), plain([item.source, when(item.updated)].filter(Boolean).join(" · "))]
+        [`### ${plain([...item.title].slice(0, 160).join("")) || "未命名"}`, plain([...(item.summary ?? "")].slice(0, 300).join("")), plain([item.source, new Date(item.updated * 1000).toLocaleDateString("zh-CN", { month: "long", day: "numeric" })].filter(Boolean).join(" · "))]
           .filter(Boolean).join("\n\n")).join("\n\n")).join("\n\n") + "\n";
+  }
+
+  // The person may have gone on to something else in the meantime, such as a note that is not saved yet.
+  function shown(id, message) {
+    notify(message);
+    if (host.idle()) host.openDoc(id);
   }
 
   async function week() {
@@ -387,8 +387,7 @@ globalThis.createShelf = host => {
       if (active !== ticket) return;
       const written = known.find(item => item.kind === "doc" && item.title === title);
       if (written) {
-        notify("本周复盘已经有了，已打开。要重新生成，请先把它移到废纸篓。");
-        return host.openDoc(written.id);
+        return shown(written.id, "本周复盘已经有了。要重新生成，请先把它移到废纸篓。");
       }
       const items = [];
       for (let after = "", more = 0; more < 10; more++) {
@@ -399,7 +398,7 @@ globalThis.createShelf = host => {
         after = reply.next;
       }
       if (!items.length) return notify("本周还没有收录资料。");
-      // The same name on two devices makes one report. An earlier one in the trash still has it, so then a new name is due.
+      // The same name on two devices makes one report. One in the trash still has it, and then a new name is due.
       let id = await host.nameFor("week", title), rev;
       if (active !== ticket) return;
       const report = { base: 0, title, body: weekText(items), category: "报告", source: "本周摘录" };
@@ -407,6 +406,12 @@ globalThis.createShelf = host => {
         ({ rev } = await post("put", { ...report, id, request: id }));
       } catch (error) {
         if (active !== ticket || error.status !== 409) throw error;
+        const versions = await post("versions", { ids: [id] });
+        if (active !== ticket) return;
+        if (versions[id]) {
+          host.load();
+          return shown(id, "本周复盘刚在别处生成好。");
+        }
         id += "-" + crypto.randomUUID();
         ({ rev } = await post("put", { ...report, id, request: id }));
       }
@@ -414,8 +419,7 @@ globalThis.createShelf = host => {
       if (!Number.isInteger(rev)) throw new Error("invalid receipt");
       host.load();
       loadFacets();
-      notify("本周复盘已存到「报告」。");
-      host.openDoc(id);
+      shown(id, "本周复盘已存到「报告」。");
     } catch (error) {
       if (active !== ticket) return;
       if (error.status === 401) return host.lost();

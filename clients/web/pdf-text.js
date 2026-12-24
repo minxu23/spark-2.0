@@ -1,7 +1,10 @@
 // Takes the text out of a PDF in this browser. The file itself is never sent anywhere.
-globalThis.createPdfText = ({ load = () => import("/pdf.mjs"), maps = () => fetch("/pdf-maps.json").then(reply => reply.json()) } = {}) => {
-  const mostPages = 500, mostText = 4_000_000;
-  let library = null, tables = null;
+globalThis.createPdfText = ({ load = () => import("/pdf.mjs"), maps = () => fetch("/pdf-maps.json").then(reply => { if (!reply.ok) throw new Error("no tables"); return reply.json(); }) } = {}) => {
+  const mostPages = 500;
+  // As for other texts, so that the article can still be edited and exported.
+  const mostText = 2 * 1024 * 1024 - 4096;
+  let library = null, tables = null, missed = false;
+  const size = text => new TextEncoder().encode(text).length;
 
   // Loaded only when somebody picks a PDF. A failed try must not stand in the way of the next one.
   async function reader() {
@@ -12,7 +15,8 @@ globalThis.createPdfText = ({ load = () => import("/pdf.mjs"), maps = () => fetc
   }
   class Tables {
     async fetch({ filename }) {
-      tables ??= maps().catch(error => { tables = null; throw error; });
+      // Without its table a font silently gives no text, so a failure is remembered.
+      tables ??= maps().catch(error => { tables = null; missed = true; throw error; });
       const found = (await tables).maps[filename.replace(/\.bcmap$/, "")];
       if (!found) throw new Error("unknown table");
       return Uint8Array.from(atob(found), letter => letter.charCodeAt(0));
@@ -48,7 +52,8 @@ globalThis.createPdfText = ({ load = () => import("/pdf.mjs"), maps = () => fetc
     const found = [];
     let last = null;
     for (const line of lines) {
-      const text = line.text.replace(/\s+/g, " ").trim();
+      // Faulty files have control characters and halves of letters in the text, which no article may contain.
+      const text = line.text.replace(/[\p{Cc}\p{Cs}\p{Co}\s]+/gu, " ").trim();
       if (!text) continue;
       const gap = last ? last.bottom - line.bottom : 0;
       const same = last && Math.abs(last.height - line.height) < .15 * last.height && last.right - last.left >= full &&
@@ -59,7 +64,8 @@ globalThis.createPdfText = ({ load = () => import("/pdf.mjs"), maps = () => fetc
       last = line;
     }
     // Nothing in the text is meant as Markdown. An escaped bracket would start a formula, so brackets stay.
-    return found.map(text => text.replace(/[\\<|`*_]/g, "\\$&").replace(/^(#{1,6}\s|>|~~~|[-+]\s|={3,}$|-{3,}$)/, "\\$1"));
+    // An address is a link by itself and must stay as it is.
+    return found.map(text => text.replace(/(https?:\/\/[^\s<>"'\u3000-\u9fff\uff00-\uffef]+)|[\\<|`*_]/gi, (sign, address) => address ?? `\\${sign}`).replace(/^(#{1,6}\s|>|~~~|[-+]\s|={3,}$|-{3,}$)/, "\\$1"));
   }
 
   const nameless = /^(?:untitled|无标题|microsoft word|powerpoint|幻灯片|slide \d|.*\.(?:docx?|pptx?|xlsx?|pdf|dvi|tex|indd|qxd|wps))/i;
@@ -68,6 +74,7 @@ globalThis.createPdfText = ({ load = () => import("/pdf.mjs"), maps = () => fetc
   return async function read(bytes, progress = () => {}, stopped = () => false) {
     const refuse = reason => Object.assign(new Error(reason), { reason });
     let pdf;
+    missed = false;
     try { pdf = await reader(); }
     catch { throw refuse("没能载入读取 PDF 的部分，请检查网络后重试。"); }
     const task = pdf.getDocument({ data: bytes, BinaryDataFactory: Tables, cMapUrl: "maps/", cMapPacked: true, useWorkerFetch: false,
@@ -76,15 +83,20 @@ globalThis.createPdfText = ({ load = () => import("/pdf.mjs"), maps = () => fetc
     try {
       const file = await task.promise;
       const parts = [];
-      let size = 0, page = 0, empty = 0;
+      let filled = 0, page = 0, empty = 0;
       while (page < Math.min(file.numPages, mostPages)) {
         if (stopped()) return null;
         const place = await file.getPage(++page);
         const text = paragraphs((await place.getTextContent()).items).join("\n\n");
         place.cleanup();
+        if (missed) throw refuse("没能载入这份 PDF 要用的字符表，请检查网络后重试。");
         if (!text) empty++;
-        else if (size + text.length > mostText) { page--; break; }
-        else { parts.push(`## 第 ${page} 页\n\n${text}`); size += text.length; }
+        else {
+          const part = `## 第 ${page} 页\n\n${text}`;
+          filled += size(part) + 2;
+          if (filled > mostText) { page--; break; }
+          parts.push(part);
+        }
         progress(page, file.numPages);
       }
       if (!parts.length) throw refuse("这份 PDF 没有文字层，可能是扫描件，没有可以导入的文字。");
