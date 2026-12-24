@@ -252,6 +252,38 @@ class LibraryCases:
             self.member("put", id=key, title=title, body=body, base=1, request="t" + key)
         self.assertEqual(self.device("related", kind="doc", id="focus")["items"], [])
 
+    def related_to(self, title, body, *others):
+        self.member("put", id="focus", title=title, body=body, base=0, request="focus")
+        for number, (name, text) in enumerate(others):
+            self.member("put", id=str(number), title=name, body=text, base=0, request=str(number))
+        return {item["title"]: item["words"] for item in self.device("related", kind="doc", id="focus")["items"]}
+
+    def test_filler_words_are_no_relation(self):
+        self.assertEqual(self.related_to(
+            "Nuclear plants", "Some would say it's before the grid, which couldn't wait. The module has multiple parts.",
+            ("Sourdough", "Which flour would you use before baking? It couldn't be easier. A module with multiple parts."),
+            ("马拉松", "公司公布了市场数据，增长超过预期。")), {})
+        self.member("put", id="focus", title="台积电", body="公司公布了市场数据，增长超过预期。", base=1, request="again")
+        self.assertEqual(self.device("related", kind="doc", id="focus")["items"], [])
+
+    def test_a_subject_of_many_materials_is_still_one(self):
+        others = [(f"数据中心观察 {number}", "短文") for number in range(6)] + [(f"散文 {number}", "天气") for number in range(12)]
+        self.assertEqual(len(self.related_to("数据中心选址", "正文", *others)), 5)
+
+    def test_words_with_function_characters_stay_whole(self):
+        self.assertEqual(self.related_to("成都的城市规划", "正文", ("首次到成都", "游记"), ("成衣", "都好")), {"首次到成都": ["成都"]})
+
+    def test_a_greeting_is_no_subject(self):
+        greeting = "本节目由某某科技赞助播出，欢迎在各大平台订阅并留下您的评论。"
+        self.assertEqual(self.related_to("咖啡烘焙入门", greeting + "聊聊咖啡烘焙。", ("围棋", greeting), ("咖啡烘焙机", "选购")),
+                         {"咖啡烘焙机": ["咖啡烘焙"]})
+
+    def test_other_alphabets_and_long_headers(self):
+        header = "---\nnotes: " + "x" * 3000 + "\n---\n"
+        self.assertEqual(self.related_to("Квантовая физика", "正文", ("Физика: квантовая", header + "Schrödinger")),
+                         {"Физика: квантовая": ["квантовая", "физика"]})
+        self.assertEqual(self.device("related", kind="doc", id="focus")["items"][0]["summary"], "Schrödinger")
+
     def test_invalid_filters(self):
         for bad in (dict(category="投资"), dict(owned="all"), dict(list="tags"), dict(source=1), dict(list=["a"])):
             self.reject(400, "invalid_request", self.device, "shelf", **bad)

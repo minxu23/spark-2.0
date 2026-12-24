@@ -18,6 +18,7 @@ DEFAULT_QUOTA = 100
 REJECTIONS_KEPT = 200
 # Clients give up after 30 seconds.
 TURN_WAIT = 20
+COMPARING = Turns()
 # A full disk would also stop sign-in, withdrawals and backups. Stop adding content before that.
 DISK_RESERVE = 512 * 1024 * 1024
 GROWING = frozenset({
@@ -336,7 +337,10 @@ class Workspace:
             raise failure
         if op == "related":
             from .library import related
-            return related(*result)
+            caller, focus, others = result
+            # Comparing keeps the processor busy, so members take turns.
+            with COMPARING.turn(caller, TURN_WAIT, Problem(500, "busy")):
+                return related(focus, others)
         return result
 
     def dispatch(self, c, op, token, data, now, event):

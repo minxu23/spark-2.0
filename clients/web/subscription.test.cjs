@@ -6187,9 +6187,9 @@ test("主动断开时先停止正在回答的问题", async () => {
   assert.deepEqual(callsFor(app, "review_stop"), [{ id }]);
 });
 
-function comfortable(reply = () => undefined, kept) {
+function comfortable(reply = () => undefined, kept, data = fixture()) {
   const items = [labelled("a"), labelled("b")];
-  const app = page(fixture(), (op, body) => reply(op, body) ?? ({
+  const app = page(data, (op, body) => reply(op, body) ?? ({
     capabilities: { ...shelfCaps, library: { ...shelfCaps.library, related: true, series: true } },
     shelf_facets: { ...shelfFacets, series: [
       { category: "播客", name: "节目甲", count: 12, updated: 5 }, { category: "会议", name: "示例大会 2026", count: 3, updated: 4 }] },
@@ -6298,4 +6298,43 @@ test("阅读时按 ⌘K 去搜索，不留下多余的后退", async () => {
   await app.settle();
   await app.settle();
   assert.deepEqual([app.$("dialog").open, app.focus().id, Boolean(kept.history.state.open)], [false, "shelf-query", false]);
+});
+
+test("文章还在保存时打的字归搜索，不会变成快捷键", async () => {
+  let finish;
+  const { app, key } = comfortable(op => op === "personal_patch" ? new Promise(resolve => { finish = () => resolve({ version: 1, confirmedAt: 100 }); }) : undefined);
+  await app.connect({ stay: true });
+  await app.click("view", "shelf");
+  await app.click("document", "a");
+  await key("s");
+  assert.equal(await key("/"), true);
+  assert.equal(app.$("dialog").open, true);
+  for (const letter of ["4", " ", "L", "x", "Backspace", "m"]) assert.equal(await key(letter), true);
+  finish();
+  await app.settle();
+  await app.settle();
+  assert.deepEqual([app.$("dialog").open, app.focus().id, app.$("shelf-query").value], [false, "shelf-query", "4 Lm"]);
+  assert.deepEqual(callsFor(app, "personal_patch").map(call => Object.keys(call.set)), [["starred"]]);
+  assert.equal(app.$("workspace-title").textContent, "书架");
+});
+
+test("只显示一次的密钥不会因为误按一个键就丢", async () => {
+  const { app, key } = comfortable(op => ({
+    capabilities: { ...cloudMember, library: shelfCaps.library, memberModels: true }, devices: { items: [], requests: [] },
+    relays: { items: [], waiting: 0, everybody: false }, relay_add: { id: "r1", key: "relay-secret" } })[op], undefined, { ...fixture(), service: "cloud" });
+  await app.connect();
+  await key("4");
+  await app.click("relay-add");
+  app.$("relay-form").querySelector('[name="label"]').value = "书房";
+  await app.fire(app.$("relay-form"), "submit");
+  const asked = [];
+  app.confirmWith(message => { asked.push(message); return false; });
+  await key("1");
+  await key("/");
+  await key("k", { metaKey: true });
+  assert.equal(asked.length, 3);
+  assert.equal(app.$("relay-key").textContent, "relay-secret");
+  app.confirmWith(() => true);
+  await key("1");
+  assert.equal(app.$("workspace-title").textContent, "今天");
 });

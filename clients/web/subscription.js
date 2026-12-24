@@ -1794,6 +1794,7 @@ async function loadReader(reader) {
   reader.share = null;
   reader.related = null;
   reader.returning = false;
+  reader.next = null;
   // The document may have changed. What was prepared for the last version must not stand in for the new one.
   releasePictures(reader);
   reader.pictures = reader.outlines = reader.shown = reader.exactMaps = reader.exactDrawn = null;
@@ -1885,6 +1886,7 @@ function failReader(reader, error) {
   reader.sections = null;
   reader.editing = null;
   reader.returning = false;
+  reader.next = null;
   readerMessage(errorText(error), button("重新打开", "reader-reload"));
 }
 
@@ -2101,7 +2103,7 @@ function showFlags(reader) {
 // One click saves. It takes along what stands unsaved in the form, which belongs to the same record.
 async function toggleFlag(reader, flag) {
   const state = reader?.personal;
-  if (!state?.draft || state.busy || !Object.hasOwn(personalFlags, flag)) return;
+  if (!state?.draft || state.busy || reader.returning || !Object.hasOwn(personalFlags, flag)) return;
   $(`reader-personal-${flag}`).checked = !state.draft[flag];
   updatePersonalDraft(reader, state);
   if (await savePersonal(reader)) return;
@@ -2384,6 +2386,7 @@ function preserveFailedSave(reader) {
   reader.draft.pending = { payload, changes };
   reader.data = reader.sections = reader.marks = reader.editing = null;
   reader.returning = false;
+  reader.next = null;
 }
 
 function handlePendingError(reader, error) {
@@ -3310,6 +3313,9 @@ function dropStep() {
     if (inbox && !$("dialog").open) steps.replaceState(place(), "");
   }, 1000);
 }
+// A code or key on the page is shown once. Nobody should lose it by one key or by going back.
+const leavesSecret = () => !access.secret() || window.confirm("页面上的码或密钥只显示这一次。离开后就看不到了，确定已经存好？");
+
 function stepView(replace = false) {
   if (!steps || stepping || backing) return;
   const { state } = steps;
@@ -4179,15 +4185,18 @@ function linkTo(id) {
 
 comfort = globalThis.createComfort({
   $, esc, button, option, modal, connected: () => Boolean(inbox),
-  search: () => {
+  busy: () => busy, leaving: () => Boolean(reading?.next || reading?.returning), mayLeave: leavesSecret,
+  search: typed => {
     if (!canOpenView("shelf") || busy) return false;
     const go = () => {
       if (!isShelf()) $("navigation").querySelector('[data-value="shelf"]').click();
       if (!isShelf()) return;
       // The step of a closed article is taken back when the page stays the same.
       stepView();
+      const words = typed();
+      if (words) $("shelf-query").value = words;
       $("shelf-query").focus();
-      $("shelf-query").select?.();
+      if (!words) $("shelf-query").select?.();
     };
     if ($("dialog").open) returnFromReader(go);
     else go();
@@ -4827,7 +4836,7 @@ window.addEventListener("popstate", event => {
 function stepTo(next) {
   if (busy) { laterStep = next; return; }
   if (!next?.view || samePlace(next, place()) || $("dialog").open) return;
-  if (access.secret() && !window.confirm("页面上的码或密钥只显示这一次。离开后就看不到了，确定已经存好？")) {
+  if (!leavesSecret()) {
     steps.pushState(place(), "");
     return;
   }

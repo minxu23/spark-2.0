@@ -14,21 +14,23 @@
   --paper: #fcfdfd; --sidebar: #eff3f3; --ink: #18292c; --muted: #576e6a;
   --rule: #dce6e3; --soft: #fff; --selection: #edf0ef; --selected-border: #87968f; --accent: #155b4e; --control: #087950;
 }
-/* The same colours twice: chosen by hand, and following the system. */
-:root[data-look="dark"] {
-  color-scheme: dark;
-  --paper: #202227; --sidebar: #191b20; --ink: #ebebee; --muted: #b6bac2;
-  --rule: #40444b; --soft: #2b2e34; --selection: #42454b; --selected-border: #8a909b; --mark: #63512d;
-  --danger: #ff9f86; --warning: #41342a; --warning-line: #d9a94e;
-  --on-control: #202227; --tint: #f3b48c; --tint-back: #4a372d;
-  --accent: #8daef0; --control: #86b6ff;
+/* The same colours twice: chosen by hand, and following the system. Paper stays light. */
+@media screen {
+  :root[data-look="dark"] {
+    color-scheme: dark;
+    --paper: #202227; --sidebar: #191b20; --ink: #ebebee; --muted: #b6bac2;
+    --rule: #40444b; --soft: #2b2e34; --selection: #3a3d43; --selected-border: #8a909b; --mark: #4d3f22;
+    --danger: #ff9f86; --warning: #41342a; --warning-line: #d9a94e;
+    --on-control: #202227; --tint: #f3b48c; --tint-back: #4a372d;
+    --accent: #8daef0; --control: #86b6ff;
+  }
+  :root[data-look="dark"]:is([data-theme="pine"], [data-theme="forest"]) { --accent: #74deb1; --control: #74deb1; }
 }
-:root[data-look="dark"]:is([data-theme="pine"], [data-theme="forest"]) { --accent: #74deb1; --control: #74deb1; }
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root:not([data-look]) {
     color-scheme: dark;
     --paper: #202227; --sidebar: #191b20; --ink: #ebebee; --muted: #b6bac2;
-    --rule: #40444b; --soft: #2b2e34; --selection: #42454b; --selected-border: #8a909b; --mark: #63512d;
+    --rule: #40444b; --soft: #2b2e34; --selection: #3a3d43; --selected-border: #8a909b; --mark: #4d3f22;
     --danger: #ff9f86; --warning: #41342a; --warning-line: #d9a94e;
     --on-control: #202227; --tint: #f3b48c; --tint-back: #4a372d;
     --accent: #8daef0; --control: #86b6ff;
@@ -47,6 +49,7 @@ button, input:not([type="checkbox"]), select, textarea {
   border: 1px solid var(--rule); background: var(--soft); border-radius: 7px;
   padding: .48rem .75rem; min-width: 0; min-height: 40px;
 }
+::placeholder { color: var(--muted); opacity: 1; }
 button { cursor: pointer; }
 button:hover:not(:disabled), button[aria-current="page"], .filters select:has(option:checked:not([value=""])) {
   background: var(--selection); border-color: var(--selected-border); color: var(--ink);

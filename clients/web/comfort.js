@@ -7,6 +7,10 @@ globalThis.createComfort = host => {
   const read = key => { try { return localStorage.getItem(key) ?? ""; } catch { return ""; } };
   const keep = (key, value) => { try { localStorage.setItem(key, value); } catch { /* See above. */ } };
 
+  // Letters typed while an article is still being saved belong to the search that comes next.
+  let early = null;
+  const mac = /mac|iphone|ipad/i.test(globalThis.navigator?.platform ?? "");
+
   let look = "", single = read(keysKey) !== "off";
   function show(value) {
     look = Object.hasOwn(looks, value) ? value : "";
@@ -27,7 +31,8 @@ globalThis.createComfort = host => {
     ["书架和今天", [["J K", "下一篇、上一篇"], ["回车", "打开选中的一篇"], ["S", "加或取消星标"], ["L", "加入或移出稍后再读"], ["N", "收录"], ["?", "打开这张表"]]],
     ["阅读时", [["S", "加或取消星标"], ["L", "加入或移出稍后再读"], ["M", "标为已读或未读"], ["O", "目录"], ["F", "专注"], ["Esc", "退出专注，再按返回列表"]]]
   ];
-  const help = () => modal("键盘快捷键", `${lists.map(([name, rows]) => `<h3>${name}</h3><dl class="keys">${rows.map(([key, what]) =>
+  // A window that opens while something is running could not be closed again.
+  const help = () => host.busy() || modal("键盘快捷键", `${lists.map(([name, rows]) => `<h3>${name}</h3><dl class="keys">${rows.map(([key, what]) =>
     `<div><dt><kbd>${esc(key)}</kbd></dt><dd>${esc(what)}</dd></div>`).join("")}</dl>`).join("")}
     <label class="keys-single"><input id="keys-single" type="checkbox"${single ? " checked" : ""}> 使用单个字母和数字的快捷键</label>
     <p class="muted">在输入框里打字时不起作用。读屏或语音输入容易误触时可以关掉，⌘K、Ctrl K 和 Esc 仍然可用。</p>`);
@@ -73,19 +78,44 @@ globalThis.createComfort = host => {
     return false;
   }
 
+  function search() {
+    early = "";
+    const started = host.search(() => {
+      const words = early;
+      early = null;
+      return words;
+    });
+    if (!started) early = null;
+    return started;
+  }
+
+  function collect(event) {
+    if (event.key.length === 1) early += event.key;
+    else if (event.key === "Backspace") early = [...early].slice(0, -1).join("");
+    else return;
+    event.preventDefault();
+  }
+
   document.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || !host.connected()) return;
     const page = $("dialog").classList.contains("as-page");
     // A window that asks something has the keyboard for itself.
     if ($("dialog").open && !page) return;
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    if (host.leaving()) {
+      if (early !== null && !event.metaKey && !event.ctrlKey && !event.altKey) collect(event);
+      return;
+    }
+    // On a Mac, Ctrl K deletes to the end of the line.
+    if (key === "k" && event.ctrlKey && mac && typing(event.target)) return;
     if (key === "k" && (event.metaKey !== event.ctrlKey) && !event.altKey && !event.shiftKey) {
-      if (host.search()) event.preventDefault();
+      if (host.mayLeave() && search()) event.preventDefault();
       return;
     }
     if (!single || event.metaKey || event.ctrlKey || event.altKey || event.repeat && !["j", "k"].includes(key) || typing(event.target)) return;
     const views = { 1: "today", 2: "shelf", 3: "review", 4: "profile" };
-    const done = key === "/" ? host.search() : Object.hasOwn(views, key) ? press($("navigation"), `[data-value="${views[key]}"]`) :
+    if ((key === "/" || Object.hasOwn(views, key)) && !host.mayLeave()) return event.preventDefault();
+    const done = key === "/" ? search() : Object.hasOwn(views, key) ? press($("navigation"), `[data-value="${views[key]}"]`) :
       $("dialog").open ? inReader(key) : onList(key);
     if (done) event.preventDefault();
   });

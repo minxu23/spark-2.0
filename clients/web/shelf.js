@@ -289,8 +289,13 @@ globalThis.createShelf = host => {
         // A show belongs to its category. Under another one the shelf would be empty.
         change({ category: value, ...(seriesOf(chosen.category).some(entry => entry.name === chosen.source) ? { source: "" } : {}) });
         return true;
-      case "shelf-series": change({ source: value }); return true;
-      case "shelf-all-series": allSeries = true; redraw(); return true;
+      case "shelf-series": open({ ...chosen, source: value }); return true;
+      case "shelf-all-series":
+        allSeries = true;
+        redraw();
+        // The pressed button is gone. Going on from the first new cover keeps the place.
+        $("main-list").querySelectorAll(".series li button")[firstSeries]?.focus();
+        return true;
       case "shelf-unread": change({ list: chosen.list === "unread" ? "" : "unread" }); return true;
       case "shelf-clear": change({ category: "", source: "", owned: "", list: Object.hasOwn(lists, chosen.list) ? chosen.list : "" }); return true;
       case "shelf-flag": { const [kind, id, flag] = JSON.parse(value); toggle(kind, id, flag); return true; }
