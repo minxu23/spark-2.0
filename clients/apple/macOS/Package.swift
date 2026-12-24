@@ -14,7 +14,8 @@ let package = Package(
             name: "SparkMac",
             dependencies: [
                 .product(name: "SparkIngestion", package: "ingestion"),
-                .product(name: "SparkCore", package: "Shared")
+                .product(name: "SparkCore", package: "Shared"),
+                .product(name: "SparkMobile", package: "Shared")
             ],
             resources: [.copy("海边书房.png"), .copy("Fonts"), .copy("SparkGlyphs.json"), .copy("ReaderAssets"), .copy("ThemeArt"), .copy("AppIcons")]
         ),

@@ -169,6 +169,7 @@ globalThis.createExactMarks = host => {
       if (op === entry.sending) {
         ops.push(op);
         if (op.type === "add") for (const [id, mark] of op.marks) coming.set(id, mark);
+        if (op.type === "note") coming.set(op.id, { ...(entry.marks.get(op.id) ?? op.mark), note: op.note });
         continue;
       }
       if (op.type === "add") {
@@ -183,7 +184,7 @@ globalThis.createExactMarks = host => {
         }
         continue;
       }
-      const mark = entry.marks.get(op.id) ?? coming.get(op.id);
+      const mark = coming.get(op.id) ?? entry.marks.get(op.id);
       if (op.type === "remove") {
         if (!mark) continue;
         if (mark.note === op.base) ops.push(op);
@@ -327,17 +328,19 @@ globalThis.createExactMarks = host => {
   function push(entry, op) {
     entry.ops.push({ rev: entry.rev, ...op });
     entry.problem = "";
+    // The marks may have been read again since the person began to write.
+    if (op.type === "note") join(entry);
     draw(entry);
     flush(entry);
   }
 
-  function setNote(entry, id, note) {
+  function setNote(entry, id, note, base) {
     const mark = current(entry).get(id);
-    if (!mark || mark.note === note) return;
+    if (!mark || mark.note === note || note === base) return;
     const waiting = entry.ops.find(op => op !== entry.sending && !op.tried && (op.type === "add" ? op.marks.has(id) : op.type === "note" && op.id === id));
     if (waiting?.type === "add") waiting.marks.get(id).note = note;
     else if (waiting) waiting.note = note;
-    else return push(entry, { type: "note", id, note, base: mark.note, mark });
+    else return push(entry, { type: "note", id, note, base, mark });
     draw(entry);
     flush(entry);
   }
@@ -367,7 +370,7 @@ globalThis.createExactMarks = host => {
       return false;
     }
     entry.editing = null;
-    setNote(entry, editing.id, note);
+    setNote(entry, editing.id, note, editing.base);
     return true;
   }
 
