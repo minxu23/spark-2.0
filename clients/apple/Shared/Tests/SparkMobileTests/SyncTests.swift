@@ -17,6 +17,8 @@ private actor PersonalService {
     /// Saves arrive, but their replies wait.
     var holding = false
     var gone = Set<String>(), most = 500
+    /// The person has no room left.
+    var full = false
     var earlier = [[String: Any]](), report: [[String: Any]]?
     /// Another device writes these just before the next save arrives.
     var rival: String?
@@ -93,6 +95,7 @@ private actor PersonalService {
             for path in input["remove"] as? [String] ?? [] {
                 if path.hasPrefix("marksByID.") { new[String(path.dropFirst(10))] = nil } else { fields[path] = nil }
             }
+            if full { return try reply(413, ["error": "storage_limit"]) }
             if new.count > most { return try reply(413, ["error": "too_large"]) }
             marks = new
             version += 1
@@ -506,6 +509,19 @@ private actor PersonalService {
         #expect(await until { await service.get { $0.marks.count == 1 && $0.marks[old.uuidString] == nil } })
         #expect(await until { page.stuck.count == 1 })
         #expect(page.record.highlights.count == 2)
+    }
+
+    @Test func marksWaitWhileTheAccountIsFull() async throws {
+        let service = PersonalService(), connection = try await phone(service), page = connection.page(.sample("a"))
+        await open(page)
+        await service.set { $0.full = true }
+        _ = page.highlight(0..<3, at: [0])
+        #expect(await until { connection.sync.problem?.contains("存储空间已满") == true })
+        #expect(page.stuck.isEmpty && page.record.waits)
+        await service.set { $0.full = false }
+        await open(page)
+        #expect(await until { await service.get { $0.marks.count } == 1 })
+        #expect(await until { !page.record.waits })
     }
 
     @Test func erasingThisPhoneNeverDeletesOnTheService() async throws {

@@ -274,6 +274,9 @@ import SparkCore
         case .unreachable where !uncertain:
             sent = nil
             problem = "连不上服务，没有保存。修改已留在这台设备上。"
+        case .refused(413, "storage_limit"):
+            sent = nil
+            problem = "你的存储空间已满，没有保存。请联系管理员提高上限。修改已留在这台设备上。"
         case .refused(413, _):
             sent = nil
             problem = "超过服务允许的大小，没有保存。修改已留在这台设备上。"
