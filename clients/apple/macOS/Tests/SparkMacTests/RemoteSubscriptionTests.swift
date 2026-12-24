@@ -180,6 +180,20 @@ struct RemoteSubscriptionTests {
     #expect(collected.first?.other.count == 23)
   }
 
+  @Test func sourcesStandUnderTheirGroup() {
+    let sources = [("1", "乙组"), ("2", ""), ("3", "甲组"), ("4", "乙组")].map { id, group in
+      Box.Source(
+        id: id, name: id, kind: "info", url: "", group: group, error: "", revision: 1, checked: 0)
+    }
+    let ready = Box.Item(
+      id: "a", source: "3", title: "a", url: "", published: "", video: "", state: "new", job: "", document: "")
+    let box = Box(sources: sources, items: [ready], version: "v", service: "cloud", episode: false)
+    let shelves = Box.shelves(box.sections(sources, visible: [ready], filtered: false))
+    // A group with something to choose comes first. Nothing is lost or listed twice.
+    #expect(shelves.map(\.name) == ["甲组", "乙组", ""])
+    #expect(shelves.map { $0.sections.map(\.id) } == [["3"], ["1", "4"], ["2"]])
+  }
+
   @Test func partialRetryAndDraft() async throws {
     let m = RemoteSubscriptionModel()
     let l = try link(partial: true)
