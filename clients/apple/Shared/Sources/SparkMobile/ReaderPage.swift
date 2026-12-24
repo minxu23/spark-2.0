@@ -14,7 +14,10 @@ import SparkCore
     public private(set) var loading = false
     public private(set) var problem: String?
     public private(set) var section = ReadingSection.body
-    public private(set) var blocks = [ReadingSection: [ArticleBlock]]()
+    public private(set) var blocks = [ReadingSection: [ArticleBlock]]() { didSet { bilinguals = blocks.compactMapValues { Bilingual($0) } } }
+    private var bilinguals = [ReadingSection: Bilingual]()
+    /// Where translations stand below their paragraphs.
+    public var bilingual: Bilingual? { bilinguals[section] }
     /// Read together with the blocks. A long text has too many headings to read them again on every update of a view.
     private var outlines = [ReadingSection: [Heading]]()
     public private(set) var pictures = Pictures.none
@@ -540,6 +543,11 @@ import SparkCore
 
     public var showsPictures: Bool {
         item.kind == .doc && blocks.values.joined().contains { if case .image(_, let source) = $0.kind { ArticleBlock.attachment(source) != nil } else { false } }
+    }
+
+    /// Whether the text names pictures that lie on the web.
+    public var hasWebPictures: Bool {
+        item.kind == .doc && blocks.values.joined().contains { if case .image(_, let source) = $0.kind { ArticleBlock.webAddress(source) != nil } else { false } }
     }
 
     /// Attachments come with the whole document, up to about 14 MB, so only an article with pictures asks for them.

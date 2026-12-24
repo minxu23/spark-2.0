@@ -29,10 +29,34 @@ import SparkCore
     @ObservationIgnored private var tries = [String: Int]()
     /// Articles in a row that could not be opened. All of them are closed while the phone is locked.
     @ObservationIgnored private var closed = 0
+    /// Articles whose pictures are on their way, and what came of it where some are missing.
+    public private(set) var fetching = Set<String>()
+    public private(set) var notes = [String: String]()
+    @ObservationIgnored private let pictures: PagePictures
     /// The article that is open, which goes before the others.
     @ObservationIgnored private var wanted: String?
 
-    init(library: LocalLibrary, read: @escaping Read) { (self.library, self.read) = (library, read) }
+    init(library: LocalLibrary, read: @escaping Read, load: @escaping Subscriptions.Load) { (self.library, self.read, pictures) = (library, read, PagePictures(load: load)) }
+
+    /// Stores the pictures that an article still names on the web. Only the person asks for this,
+    /// such as for an article of a subscription, whose pictures are not fetched on their own.
+    public func fetchPictures(_ id: String) async {
+        guard states[id] == nil, fetching.insert(id).inserted else { return }
+        defer { fetching.remove(id) }
+        notes[id] = nil
+        do {
+            guard let entry = try await library.entry(id), let whole = try await library.whole(id) else { return }
+            let taken = await pictures.take(whole.body, beside: entry.files, isNew: false)
+            if taken.text != whole.body {
+                guard let rev = try await library.illustrate(id, over: entry.rev, text: taken.text, files: taken.files) else {
+                    notes[id] = "这篇刚刚有改动，图片没有存下。请再试一次。"
+                    return
+                }
+                await connection?.changed(.init(kind: .doc, id: id), title: entry.title, rev: rev)
+            }
+            if taken.missing > 0 { notes[id] = "有 \(taken.missing) 张图片没有取到，可以在浏览器里看。" }
+        } catch { notes[id] = "图片没有存下，请检查剩余空间后重试。" }
+    }
 
     /// Tells the screen why the text of this article is missing.
     public func look(_ id: String) async {
@@ -77,11 +101,15 @@ import SparkCore
             // Nor does a feed send Spark into the network at home.
             guard let url = URL(string: address).flatMap(FeedSource.encrypted) else { throw URLError(.badURL) }
             let page = try await read(url)
-            guard let new = try await library.arrived(id, title: page.title, text: page.text) else {
+            // A subscription brings many articles that nobody may open, so their pictures wait until the person asks.
+            let entry = try await library.entry(id)
+            let taken = if let entry, entry.feed == nil { await pictures.take(page.text, beside: entry.files, isNew: true) } else { PagePictures.Taken(text: page.text) }
+            guard let new = try await library.arrived(id, title: page.title, text: taken.text, files: taken.files) else {
                 states[id] = nil
                 return true
             }
             states[id] = nil
+            if taken.missing > 0 { notes[id] = "有 \(taken.missing) 张图片没有取到，可以在浏览器里看。" }
             await connection?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
         } catch is LocalLibrary.Problem {
             states[id] = .waiting

@@ -507,6 +507,24 @@ private actor ArticleService {
         #expect(try await session.library?.all().count == 1)
     }
 
+    @Test func picturesThatCameLaterGoThere() async throws {
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        let id = try await collect(session, "网页", "![图](<https://a.example/1.png>)", files: [("附件.txt", Data("一".utf8))])
+        await start(sync)
+        let entry = try #require(try await library.entry(id)), picture = Data("图".utf8)
+        #expect(try await library.illustrate(id, over: entry.rev, text: "![图](<图片-1.png>)", files: [("图片-1.png", picture)]) != nil)
+        await sync.run(whole: true)
+        let there = try #require(await service.articles[id])
+        #expect(there.body == "![图](<图片-1.png>)" && Set(there.files.compactMap { $0["name"] }) == ["附件.txt", "图片-1.png"])
+        // Both sides agree, so nothing more goes there and no copy appears.
+        await service.forgetOperations()
+        await sync.run(whole: true)
+        #expect(await !service.operations.contains("put"))
+        #expect(try await library.all().count == 1)
+        // A new text alone leaves the files there as they are.
+        #expect(try await library.whole(id)?.files.count == 2)
+    }
+
     /// The numbers go on from the backup, so the same one may stand for another text.
     @Test func afterABackupBothTextsAreKept() async throws {
         await service.set { $0.articles["a"] = .init(title: "甲", body: "新的", rev: 5, remark: "新的感想") }

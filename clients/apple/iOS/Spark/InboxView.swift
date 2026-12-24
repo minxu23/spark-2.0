@@ -326,7 +326,7 @@ struct AddView: View {
             guard let data = try? Data(contentsOf: url) else { return problem = "「\(url.lastPathComponent)」读不出来，没有存下。" }
             read.append((url.lastPathComponent, data))
         }
-        let title = address.flatMap { URL(string: $0)?.host() } ?? trimmed.split(separator: "\n").first.map { String($0.prefix(60)) }
+        let title = address.flatMap { URL(string: $0)?.host() } ?? trimmed.split(separator: "\n").lazy.map({ $0.drop { "#> ".contains($0) } }).first { !$0.isEmpty }.map { String($0.prefix(60)) }
             ?? read.first?.name ?? "未命名"
         if let id = inbox.store(title: title, address: address, text: address == nil ? trimmed : "", remark: address == nil ? "" : remark, files: read) {
             (inbox.draft, saved) = ("", true)

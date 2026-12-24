@@ -17,7 +17,7 @@ extension MobileSession {
             let identity = ReadingStore.Identity(service: "local", workspace: LocalLibrary.info.workspace, member: LocalLibrary.info.member)
             let store = ReadingStore(folder: library.notes, identity: identity)
             let send = library.send { [weak store] in store?.states ?? [:] }
-            let clipper = Clipper(library: library, read: readPage)
+            let clipper = Clipper(library: library, read: readPage, load: loadFeed)
             let new = Connection(client: ReadingClient(route: LocalLibrary.route, token: "local", send: send), token: "local", info: LocalLibrary.info,
                                  service: .team, expires: .max, notes: library.notes, earlier: store, clipper: clipper, send: send)
             new.session = self

@@ -302,7 +302,7 @@ public actor LocalLibrary {
     }
 
     /// Puts the text of the page where it belongs. Nil when the person took that place out of the article meanwhile.
-    func arrived(_ id: String, title: String, text: String) throws -> (title: String, rev: Int)? {
+    func arrived(_ id: String, title: String, text: String, files: [(name: String, data: Data)] = []) throws -> (title: String, rev: Int)? {
         try load()
         guard var entry = entries[id], let page = entry.page else { return nil }
         let address = switch page { case .waiting(let address): address; case .failed(let address, _): address }
@@ -315,12 +315,39 @@ public actor LocalLibrary {
         // A title that the person wrote stays.
         let isPlain = entry.title == address || entry.title == URL(string: address)?.host()
         let name = isPlain && SparkText.hasVisibleText(title) ? String(title.prefix(300)) : entry.title
+        let more = try add(files, to: id)
         let new = try replace(entry, title: name, body: old.replacingCharacters(in: place, with: text)) {
             ($0.page, $0.given) = (nil, nil)
+            $0.files += more
             // Reading its page does not make an article newer.
             if entry.feed != nil { $0.updated = entry.updated }
         }
         return (new.title, new.rev)
+    }
+
+    /// Puts pictures into an article that named them on the web. Nil when it was changed meanwhile.
+    func illustrate(_ id: String, over rev: Int, text: String, files: [(name: String, data: Data)]) throws -> Int? {
+        try load()
+        guard let entry = entries[id], entry.rev == rev, !entry.archived else { return nil }
+        let more = try add(files, to: id)
+        return try replace(entry, title: entry.title, body: text) {
+            $0.files += more
+            // Neither the summary nor the date speaks of pictures.
+            ($0.summary, $0.updated) = (entry.summary, entry.updated)
+        }.rev
+    }
+
+    /// Lies beside the others before the entry names it.
+    private func add(_ files: [(name: String, data: Data)], to id: String) throws -> [Entry.File] {
+        let place = folder(id).appending(path: "files")
+        do {
+            if !files.isEmpty { try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true) }
+            return try files.map { file in
+                let digest = SparkTransport.fingerprint(file.data)
+                try file.data.write(to: place.appending(path: digest), options: Self.options)
+                return .init(name: file.name, digest: digest, size: file.data.count)
+            }
+        } catch { throw Problem.disk }
     }
 
     /// The text that the feed gave takes the place of the page. The new title and revision when that changed the article.

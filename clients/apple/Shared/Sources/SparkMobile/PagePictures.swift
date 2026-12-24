@@ -1,0 +1,144 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// Fetches the pictures that a page shows, so that the article keeps them without the network.
+/// They are asked for once, without cookies and without saying where they were seen.
+struct PagePictures: Sendable {
+    /// The text names the stored pictures. One that is missing keeps its address there.
+    struct Taken: Sendable {
+        var text: String
+        var files = [(name: String, data: Data)]()
+        var missing = 0
+    }
+
+    /// A picture in Markdown and where it stands.
+    struct Reference {
+        /// With the link around it, because a stored picture opens in Spark.
+        var range: Range<String.Index>
+        let alt, address: String
+    }
+
+    private enum Answer: Sendable {
+        case picture(Data, String)
+        /// Marks that count visitors, and icons.
+        case tiny
+        case missing
+    }
+
+    static let most = 24
+    /// Below the limit of the service for one article, because the text and its pictures travel in one request.
+    static let mostBytes = 8 * 1024 * 1024
+    /// What one page may load in all, because the network may be a paid one.
+    static let mostLoaded = 40 * 1024 * 1024
+    /// A file up to this size stays as it came.
+    static let plain = 600_000
+
+    let load: Subscriptions.Load
+    var patience = Duration.seconds(45)
+
+    /// With `isNew`, icons leave the text. In an article that is there already the notes count its paragraphs, so they stay.
+    func take(_ text: String, beside files: [LocalLibrary.Entry.File], isNew: Bool) async -> Taken {
+        let references = Self.references(in: text)
+        var addresses = [String]()
+        for reference in references where !addresses.contains(reference.address) { addresses.append(reference.address) }
+        var answers = [String: Answer]()
+        let end = ContinuousClock.now + patience
+        var rest = addresses.prefix(max(0, min(Self.most, InboxFolder.maxFiles - files.count)))
+        var loaded = 0
+        while !rest.isEmpty, loaded < Self.mostLoaded, ContinuousClock.now < end, !Task.isCancelled {
+            await withTaskGroup(of: (String, Answer, Int).self) { group in
+                for address in rest.prefix(4) {
+                    group.addTask {
+                        let data = await fetch(address)
+                        return (address, data.map(Self.fitting) ?? .missing, data?.count ?? 0)
+                    }
+                }
+                for await (address, answer, size) in group {
+                    answers[address] = answer
+                    loaded += size
+                }
+            }
+            rest = rest.dropFirst(4)
+        }
+
+        var taken = Taken(text: text), names = [String: String]()
+        var used = Set(files.map { $0.name.lowercased() }), room = min(Self.mostBytes, InboxFolder.maxBytes - files.reduce(0) { $0 + $1.size }), number = 0
+        for address in addresses {
+            switch answers[address] ?? .missing {
+            case .picture(let data, let ending) where data.count <= room:
+                repeat { number += 1 } while used.contains("图片-\(number).\(ending)")
+                let name = "图片-\(number).\(ending)"
+                used.insert(name)
+                names[address] = name
+                taken.files.append((name, data))
+                room -= data.count
+            case .tiny: if isNew { names[address] = "" }
+            default: taken.missing += 1
+            }
+        }
+        for reference in references.reversed() {
+            guard let name = names[reference.address] else { continue }
+            taken.text.replaceSubrange(reference.range, with: name.isEmpty ? "" : "![\(reference.alt)](<\(name)>)")
+        }
+        return taken
+    }
+
+    /// The pictures on the web that the text shows. Code only speaks of them.
+    static func references(in text: String) -> [Reference] {
+        var found = [Reference](), isCode = false
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.drop(while: { $0 == " " || $0 == ">" }).hasPrefix("```") { isCode.toggle(); continue }
+            guard !isCode, line.contains("![") else { continue }
+            for match in line.matches(of: /!\[([^\]]*)\]\((?:<(https?:[^>]+)>|(https?:[^)\s]+))(?:\s+"[^"]*")?\)/) {
+                guard line[..<match.range.lowerBound].count(where: { $0 == "`" }).isMultiple(of: 2) else { continue }
+                var range = match.range
+                if line[..<range.lowerBound].last == "[", let link = line[range.upperBound...].prefixMatch(of: /\]\((?:<[^>]*>|[^)\s]*)\)/) {
+                    range = line.index(before: range.lowerBound)..<link.range.upperBound
+                }
+                found.append(.init(range: range, alt: String(match.1), address: String(match.2 ?? match.3 ?? "")))
+            }
+        }
+        return found
+    }
+
+    private func fetch(_ address: String) async -> Data? {
+        guard let url = URL(string: address).flatMap(FeedSource.encrypted) else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("Spark/1.0", forHTTPHeaderField: "User-Agent")
+        return try? await load(request).data
+    }
+
+    /// Large pictures get smaller. What cannot be read counts as missing.
+    private static func fitting(_ data: Data) -> Answer {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete, let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) }),
+              let facts = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = facts[kCGImagePropertyPixelWidth] as? Int, let height = facts[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0 else { return .missing }
+        guard width >= 40, height >= 40 else { return .tiny }
+        // A small file can claim to be huge.
+        guard width <= 30_000, height <= 30_000, width * height <= 80_000_000 else { return .missing }
+        let endings: [UTType: String] = [.jpeg: "jpg", .png: "png", .gif: "gif", .webP: "webp"]
+        if data.count <= plain, let ending = endings[type] { return .picture(data, ending) }
+        // A long picture keeps its width, or its words could not be read.
+        let scale = min(1, 1600 / Double(min(width, height)), (10_000_000 / Double(width * height)).squareRoot())
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: max(1, Int(Double(max(width, height)) * scale))]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary), let smaller = jpeg(image) else { return .missing }
+        return .picture(smaller, "jpg")
+    }
+
+    private static func jpeg(_ image: CGImage) -> Data? {
+        let whole = CGRect(x: 0, y: 0, width: image.width, height: image.height), result = NSMutableData()
+        guard let page = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        // JPEG knows no clear places, which would turn black.
+        page.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        page.fill(whole)
+        page.draw(image, in: whole)
+        guard let flat = page.makeImage(), let target = CGImageDestinationCreateWithData(result, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(target, flat, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        return CGImageDestinationFinalize(target) ? result as Data : nil
+    }
+}
