@@ -497,6 +497,7 @@ class LocalLibraryTest {
         assertEquals("原题" to "我的标题", library.item(said)!!.title to library.item(own)!!.title)
         assertTrue(library.content(said).body.startsWith("看看这篇\n\n发表于：2024-12-20 · 作者：林一\n\n原网页："))
         assertEquals("林一", library.item(said)!!.author)
+        assertNull(ArticleFacts.ofPage("报名截止日期：2025-01-10\n\n日期：2099-01-01").published)
         assertNull(ArticleFacts.ofPage("正文里说：作者很多。\n\n第二段").author)
     }
 

@@ -6,7 +6,9 @@ import java.time.Instant
 import java.util.UUID
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
@@ -113,7 +115,7 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
 
     /** The screen has it at once. The file follows in the order of the changes. */
     private suspend fun save(feed: Feed): Boolean {
-        val isKnown = feed(feed.id) != null
+        val old = feed(feed.id)
         _state.update { now -> now.copy(feeds = (now.feeds.filter { it.id != feed.id } + feed).sortedWith(byName())) }
         return files.withLock {
             val now = feed(feed.id) ?: return true
@@ -124,7 +126,9 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
                 }
                 true
             } catch (_: IOException) {
-                _state.update { it.copy(problem = "订阅没有存下，请检查剩余空间。", feeds = if (isKnown) it.feeds else it.feeds.filter { one -> one.id != feed.id }) }
+                _state.update { it.copy(problem = "订阅没有存下，请检查剩余空间。", 
+                    // What the screen shows is what the file says.
+                    feeds = if (it.feeds.none { one -> one === now }) it.feeds else (it.feeds.filter { one -> one !== now } + listOfNotNull(old)).sortedWith(byName())) }
                 false
             }
         }
@@ -208,7 +212,8 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
     suspend fun change(id: String, title: String, kind: String, group: String, skipsShorts: Boolean) = withContext(NonCancellable) {
         val old = feed(id) ?: return@withContext
         val name = title.trim().firstPoints(TITLE).ifEmpty { old.title }
-        if (!save(old.copy(title = name, kind = if (kind in Feed.KINDS) kind else old.kind, group = group.trim(), skipsShorts = skipsShorts)) || name == old.title) return@withContext
+        if (!save(old.copy(title = name, kind = if (kind in Feed.KINDS) kind else old.kind, group = group.trim(), skipsShorts = skipsShorts))) return@withContext
+        // Also with the same name, because an earlier time may have ended half way.
         try { library.rename(id, name) } catch (problem: LocalLibrary.Problem) { _state.update { it.copy(problem = problem.words) } }
         val folded = session.openLibrary()?.folded
         if (folded != null && old.title in folded.names.value) {
@@ -243,19 +248,21 @@ class Subscriptions internal constructor(private val library: LocalLibrary, load
     suspend fun check(ids: Set<String>? = null) {
         while (true) {
             val going = round ?: break
+            if (going.isCompleted) { round = null; break }
             val isEnough = ids == null && asksAll
             going.join()
             if (isEnough) return
         }
         asksAll = ids == null
-        val new = session.scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+        // It begins also when it is stopped at once, or the round would never be taken away.
+        @OptIn(ExperimentalCoroutinesApi::class)
+        val new = session.scope.launch(start = CoroutineStart.ATOMIC) {
             try { run(ids) } finally {
                 round = null
                 _state.update { it.copy(progress = null) }
             }
         }
         round = new
-        new.start()
         new.join()
     }
 

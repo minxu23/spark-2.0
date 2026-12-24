@@ -9,6 +9,9 @@ import java.text.Normalizer
 import java.util.Base64
 import java.util.UUID
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -574,10 +577,13 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             active()
             found += entry to look(entry, body(entry))
         }
-        for (entry in rest) {
+        for (block in rest.chunked(256)) {
             if (found.size > MOST_FOUND) break
             active()
-            look(entry, body(entry))?.let { found += entry to it }
+            // Several at a time, because a large library takes long otherwise. They keep their order.
+            found += coroutineScope {
+                block.chunked(64).map { part -> async(context) { part.mapNotNull { entry -> active(); look(entry, body(entry))?.let { entry to it } } } }.awaitAll().flatten()
+            }
         }
         return ShelfPage(found.take(MOST_FOUND).map { (entry, _) -> row(entry, states[entry.id]) }, null, found.mapNotNull { it.second?.takeIf { hit -> hit.excerpt.isNotEmpty() } }, named.size > MOST_FOUND || found.size > MOST_FOUND)
     }

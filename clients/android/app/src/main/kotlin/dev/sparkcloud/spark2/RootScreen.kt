@@ -163,6 +163,14 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
         val entry = registry?.registerProvider("place") { if (connection?.isLocal == true) place.saved() else left[0] }
         onDispose { entry?.unregister() }
     }
+    // An article may go to the trash while it is still open on the other tab.
+    if (connection != null) {
+        val changes by connection.changes.collectAsStateWithLifecycle()
+        LaunchedEffect(connection, changes) {
+            place.today?.let { if (connection.isGone(it) && place.today == it) place.today = null }
+            place.shelf?.let { if (connection.isGone(it) && place.shelf == it) place.shelf = null }
+        }
+    }
     val covered = pairing != null || adding || place.over != null
     val focus = LocalFocusManager.current
     // The keyboard and the selected words belong to the page below.

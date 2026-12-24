@@ -38,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -88,7 +89,8 @@ fun FeedStatus(subscriptions: Subscriptions, open: () -> Unit) {
 private val Subscriptions.State.status: String
     get() {
         progress?.let { return "正在检查订阅，${it.done}/${it.total}" }
-        return (lastChecked?.let { agoText(it) + "检查过订阅" } ?: "订阅还没有检查过") + (result?.let { "，$it" } ?: "")
+        val last = lastChecked ?: return result ?: "订阅还没有检查过"
+        return agoText(last) + "检查过订阅" + (result?.let { "，$it" } ?: "")
     }
 
 /** The subscriptions of this phone by the groups that the person gave them, as in Spark 1.0. */
@@ -132,7 +134,8 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
     val wanted = words.trim()
     val groups = remember(state.feeds, state.tallies, kind, wanted, look.feedOrder) {
         state.feeds.filter { (kind.isEmpty() || it.kind == kind) && (wanted.isEmpty() || it.title.contains(wanted, true) || it.group.contains(wanted, true)) }
-            .groupBy { it.group.ifEmpty { it.kind } }.mapValues { state.sorted(it.value, look.feedOrder) }.toSortedMap(java.text.Collator.getInstance(java.util.Locale.CHINA)).toList()
+            .groupBy { it.group.ifEmpty { it.kind } }.mapValues { state.sorted(it.value, look.feedOrder) }
+            .toList().sortedWith(compareBy<Pair<String, List<Feed>>, Any>(java.text.Collator.getInstance(java.util.Locale.CHINA)) { it.first }.thenBy { it.first })
     }
     Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.paper).safeDrawingPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.widthIn(max = 708.dp).fillMaxWidth().padding(start = 21.dp, end = 9.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -161,7 +164,7 @@ fun SubscriptionsScreen(session: MobileSession, subscriptions: Subscriptions, pl
                         if (!state.loaded) Working("正在读取…")
                         else if (state.feeds.isEmpty()) Note("还没有订阅。可以加网站、博客、播客、YouTube 频道或播放列表，新内容会直接收到这台手机上。", "添加订阅") { adding = true }
                         else Field(words, { words = it }, "搜索名称或分组", hint = "搜索名称或分组", keyboard = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search))
-                        if (state.feeds.map { it.kind }.distinct().size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
+                        if (kind.isNotEmpty() || state.feeds.map { it.kind }.distinct().size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
                             Choice("全部", kind.isEmpty()) { kind = "" }
                             Feed.KINDS.forEach { name -> Choice(name, kind == name) { kind = name } }
                         }
@@ -230,7 +233,7 @@ private fun FeedScreen(session: MobileSession, subscriptions: Subscriptions, sta
     })) {
         Meta(feed.failure ?: feed.checked?.let { agoText(it) + "检查过。" } ?: "还没有检查。")
         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            PlainButton("看它的文章") { open(feed) }
+            PlainButton("看它的文章", if (isSame) Spark.colors.accent else Spark.colors.muted) { if (isSame) open(feed) }
             PlainButton("现在检查", if (state.progress == null) Spark.colors.accent else Spark.colors.muted) { if (state.progress == null) session.work { subscriptions.check(setOf(feed.id)) } }
         }
         Field(title, { title = it }, "名称", hint = "名称")
@@ -282,6 +285,10 @@ private fun AddFeedScreen(subscriptions: Subscriptions, state: Subscriptions.Sta
     var problem by remember { mutableStateOf<String?>(null) }
     var search by remember { mutableStateOf<Job?>(null) }
     var saving by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    /** The person may be on another form by the time this one is done. */
+    val shown = remember { mutableStateOf(true) }
+    DisposableEffect(Unit) { onDispose { shown.value = false } }
     BackHandler(onBack = close)
     fun look() {
         if (search != null || offer != null || address.isBlank()) return
@@ -305,7 +312,10 @@ private fun AddFeedScreen(subscriptions: Subscriptions, state: Subscriptions.Sta
             session.work {
                 val isDone = subscriptions.add(found, title, kind, group, start)
                 saving = false
-                if (isDone) close() else problem = subscriptions.state.value.problem ?: "没有添加成功，请再试一次。"
+                if (isDone) { if (shown.value) close() } else {
+                    problem = subscriptions.state.value.problem ?: "没有添加成功，请再试一次。"
+                    if (!shown.value) tell(context, "「$title」$problem")
+                }
             }
         }
     })) {

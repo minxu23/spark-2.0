@@ -44,12 +44,14 @@ data class ArticleFacts(val author: String? = null, /** Unix seconds. */ val pub
         }
 
         private val WRITER = Regex("(?:^|\\s)(?:作者|撰文|文)\\s?[:：]\\s*([^\\s:：|·，,。/]{1,30}?)(?=\\s*(?:$|[|·，,/]|日期|时间|发布|发表))")
-        private val WHEN = Regex("(?:日期|发布时间|发表时间|发布于|发表于)\\s?[:：]?\\s*(\\d{4}[-/年]\\d{1,2}[-/月]\\d{1,2})")
+        private val WHEN = Regex("(?:^|[\\s|·，,])(?:日期|发布时间|发表时间|发布于|发表于)\\s?[:：]?\\s*(\\d{4}[-/年]\\d{1,2}[-/月]\\d{1,2})")
 
         /** What a page writes above its text, for one that says it nowhere else. */
         internal fun ofPage(text: String): ArticleFacts {
             val lines = text.lineSequence().filter { it.isNotBlank() }.take(8).filter { it.length <= 1000 }.map { ArticleText.plain(it).trim() }.filter { it.length <= 120 }.toList()
-            return ArticleFacts(lines.firstNotNullOfOrNull { WRITER.find(it) }?.let { name(it.groupValues[1]) }, lines.firstNotNullOfOrNull { WHEN.find(it) }?.let { moment(it.groupValues[1]) })
+            return ArticleFacts(lines.firstNotNullOfOrNull { WRITER.find(it) }?.let { name(it.groupValues[1]) }, lines.firstNotNullOfOrNull { WHEN.find(it) }?.let { moment(it.groupValues[1]) }
+                // A day that is still to come is not when the article came out.
+                ?.takeIf { it <= Instant.now().epochSecond })
         }
 
         /** Null for what is no name, such as an address or a list without end. */

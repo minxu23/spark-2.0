@@ -50,6 +50,8 @@ class ShelfList internal constructor(
     /** The person marked or read something since, which can bring articles into this list or take them out. */
     val isStale get() = state.value.loaded && state.value.filter.list != ShelfFilter.Collected.ALL && stamp != connection.store.stamp.value
 
+    internal val isSearch get() = wanted.isNotEmpty()
+
     /** Whether the list is the answer to this search, and no other one is on its way. */
     fun answers(query: String, order: ShelfOrder = state.value.order) =
         state.value.let { it.loaded && it.problem == null && it.query == query && it.order == order } && wanted == query && wantedOrder == order

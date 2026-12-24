@@ -14,7 +14,8 @@ enum class ShelfOrder(val title: String) {
 
 /** Names go by the sounds of their characters and by the numbers in them, as in Spark 1.0. */
 internal class NameOrder : Comparator<String> {
-    private val collator = Collator.getInstance(Locale.CHINA)
+    // Without regard to case, which would otherwise decide before a number that follows.
+    private val collator = Collator.getInstance(Locale.CHINA).apply { strength = Collator.SECONDARY }
 
     override fun compare(one: String, other: String): Int {
         var first = 0
@@ -22,7 +23,9 @@ internal class NameOrder : Comparator<String> {
         while (first < one.length && second < other.length) {
             val (part, end) = part(one, first)
             val (match, stop) = part(other, second)
-            val result = if (part[0] in '0'..'9' && match[0] in '0'..'9') {
+            val isNumber = part[0] in '0'..'9'
+            // Numbers go before everything else, or digits of another width would stand on both sides of them, and sorting would fail.
+            val result = if (isNumber != match[0] in '0'..'9') { if (isNumber) -1 else 1 } else if (isNumber) {
                 val (a, b) = part.trimStart('0') to match.trimStart('0')
                 if (a.length != b.length) a.length.compareTo(b.length) else a.compareTo(b)
             } else collator.compare(part, match)

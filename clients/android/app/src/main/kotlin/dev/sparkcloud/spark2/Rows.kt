@@ -61,7 +61,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.Connection
-import dev.sparkcloud.spark2.core.LocalLibrary
 import dev.sparkcloud.spark2.core.ReadingFlag
 import dev.sparkcloud.spark2.core.ResourceKind
 import dev.sparkcloud.spark2.core.SearchWords
@@ -153,9 +152,28 @@ fun Rows(connection: Connection, list: ShelfList, place: Place, rows: LazyListSt
     val open = remember(state.items, days, closed) { if (days.isEmpty() || closed.isEmpty()) state.items else days.filter { it.id !in closed }.flatMap { it.items } }
     val lines = remember(open, folds, names) { if (folds && folded != null) folded.fold(open) else open }
     // The last page brought only rows that a folded source or a closed day hides, so nobody sees that it came.
-    var seen by remember(list, state.query, state.filter) { mutableStateOf(-1) }
-    val hides = seen == lines.size
-    val more: suspend () -> Unit = { seen = lines.size; list.loadMore() }
+    var hides by remember(list, state.query, state.filter, state.order, closed, names) { mutableStateOf(false) }
+    val hasDays = today || connection.hasFacets
+    val more: suspend () -> Unit = {
+        fun visible(): Int {
+            val now = list.state.value
+            val shown = if (closed.isEmpty() || !now.hasDays || !hasDays) now.items else ShelfDays.of(now.items, moment = now::moment).filter { it.id !in closed }.flatMap { it.items }
+            return if (folds && folded != null) folded.fold(shown).size else shown.size
+        }
+        val rest = list.state.value.items.size
+        val before = visible()
+        list.loadMore()
+        hides = list.state.value.items.size > rest && visible() == before
+    }
+    if (folds) {
+        val stamp by connection.store.stamp.collectAsStateWithLifecycle()
+        LaunchedEffect(connection, stamp) {
+            val feeds = session.subscriptions ?: return@LaunchedEffect
+            // Every letter of a note counts as a change.
+            if (feeds.state.value.tallies.isNotEmpty()) delay(500)
+            feeds.count()
+        }
+    }
     val words = remember(state.query) { if (state.query.isEmpty()) null else SearchWords(state.query) }
     BackHandler(!covered && picked != null) { work.picked = null }
 
@@ -312,14 +330,7 @@ private val ShelfHit.Place.label get() = when (this) {
 private fun FoldedRow(connection: Connection, item: ShelfItem, open: () -> Unit) {
     val subscriptions = (LocalContext.current.applicationContext as SparkApp).session.subscriptions
     val source = item.source.orEmpty()
-    val stamp by connection.store.stamp.collectAsStateWithLifecycle()
-    var tally by remember { mutableStateOf<LocalLibrary.Tally?>(null) }
-    LaunchedEffect(source, item, stamp) {
-        // Every letter of a note counts as a change.
-        if (tally != null) delay(500)
-        subscriptions?.count()
-        tally = subscriptions?.state?.value?.tallies?.get(source)
-    }
+    val tally = subscriptions?.state?.collectAsStateWithLifecycle()?.value?.tallies?.get(source)
     var menu by remember { mutableStateOf(false) }
     Box(Modifier.widthIn(max = 708.dp).fillMaxWidth()) {
         Column(Modifier.combinedClickable(role = Role.Button, onClickLabel = "打开这个来源的全部文章", onLongClickLabel = "更多操作", onLongClick = { menu = true }, onClick = open).padding(horizontal = 21.dp)) {

@@ -75,6 +75,17 @@ class ShelfTest {
         assertEquals(listOf(250L, 200L, 50L), list.items.map(list.now::moment))
     }
 
+    @Test fun namesOfAnyDigitsCanBeSorted() {
+        val parts = listOf("1", "2", "10", "２", "１０", "²", "①", "a", "A", "阿", " ", "-")
+        val order = NameOrder()
+        val names = parts.flatMap { a -> parts.map { a + it } } + parts
+        for (one in names) for (two in names) {
+            assertEquals(Integer.signum(order.compare(one, two)), -Integer.signum(order.compare(two, one)))
+            if (one[0] in '0'..'9' && two[0] !in '0'..'9') assertTrue(order.compare(one, two) < 0)
+        }
+        assertTrue(order.compare("Apple 1", "apple 2") < 0 && order.compare("第 2 期", "第 10 期") < 0)
+    }
+
     @Test fun aServiceIsNeverAskedForAnotherOrder() = runTest {
         val service = FakeService()
         service.shelfPages["|"] = page()

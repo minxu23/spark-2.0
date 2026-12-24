@@ -76,6 +76,7 @@ class SubscriptionTest {
         val session = opened()
         val feeds = session.subscribed()
         assertEquals(listOf("c", "b"), session.titles())
+        assertEquals(2, feeds.now.unread())
         feeds.check()
         assertEquals(listOf("c", "b"), session.titles())
         assertEquals("没有新内容。", feeds.now.result)
@@ -230,6 +231,35 @@ class SubscriptionTest {
         assertTrue(feeds.now.result == "已停止。" && feeds.now.progress == null)
         feeds.check()
         assertEquals(3, session.titles().size)
+    }
+
+    @Test fun aRoundThatIsStoppedBeforeItBeginsLeavesNothingBehind() = runTest {
+        val feeds = opened().subscribed()
+        visits.clear()
+        val round = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { feeds.check() }
+        feeds.stop()
+        round.join()
+        feeds.check(setOf(feeds.now.feeds.single().id))
+        assertEquals(1, visits.size)
+    }
+
+    @Test fun aNameThatCouldNotBeStoredIsNotShown() = runTest {
+        val session = opened()
+        val feeds = session.subscribed()
+        val id = feeds.now.feeds.single().id
+        val folder = File(root, "Local/Feeds")
+        val file = File(folder, "$id.json")
+        val old = file.readText()
+        file.delete()
+        // A folder of that name cannot be written over.
+        File(file, "x").mkdirs()
+        feeds.change(id, "新名", "信息", "", false)
+        assertEquals("海边 & 书房", feeds.now.feeds.single().title)
+        assertNotNull(feeds.now.problem)
+        file.deleteRecursively()
+        file.writeText(old)
+        feeds.change(id, "新名", "信息", "", false)
+        assertTrue(session.items().all { it.source == "新名" })
     }
 
     @Test fun openingSparkDoesNotAskANewSourceTwice() = runTest {

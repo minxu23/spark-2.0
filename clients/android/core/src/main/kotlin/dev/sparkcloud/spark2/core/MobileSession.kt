@@ -72,10 +72,32 @@ class Connection internal constructor(
     /** What was read before, read again after an article came or went. */
     suspend fun refreshLists() {
         _changes.value += 1
-        for (list in listOf(today) + lists.values) if (list.state.value.loaded) list.reload()
+        // A search reads every text, so it is not repeated for each article that comes.
+        for (list in listOf(today) + lists.values) if (list.state.value.loaded && !list.isSearch) list.reload()
         if (facets.state.value.value != null) facets.load()
         if (brief.state.value.value != null) brief.load()
+        if (isLocal) session.subscriptions?.count()
     }
+
+    private var refreshing: Job? = null
+    private var again = false
+
+    /** Many pages may arrive one after the other. The lists follow at once, and then every few seconds. */
+    private fun refreshSoon() {
+        again = true
+        if (refreshing?.isActive == true) return
+        refreshing = session.scope.launch {
+            while (again) {
+                again = false
+                refreshLists()
+                delay(3000)
+            }
+        }
+    }
+
+    /** Whether an article of this phone was moved to the trash or deleted. */
+    suspend fun isGone(key: ShelfItem.Key): Boolean = library != null && key.kind == ResourceKind.DOC &&
+        try { library.item(key.id) == null } catch (_: LocalLibrary.Problem) { false }
 
     /** The article that this phone read last and did not finish. */
     suspend fun resumed(): ShelfItem? {
@@ -184,7 +206,7 @@ class Connection internal constructor(
     /** An article got new words here. */
     internal suspend fun changed(id: String) {
         pages[ShelfItem.Key(ResourceKind.DOC, id)]?.open()
-        refreshLists()
+        refreshSoon()
     }
 
     fun expiresSoon(now: Long = System.currentTimeMillis() / 1000) = !isLocal && expires - now < 7 * 86_400

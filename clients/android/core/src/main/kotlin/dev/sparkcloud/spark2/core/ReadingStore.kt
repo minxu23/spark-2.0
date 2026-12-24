@@ -131,7 +131,16 @@ class ReadingStore internal constructor(folder: File?, private val identity: Ide
     }
 
     /** The choices and notes of the person, by article, for the lists of the library. */
-    internal fun states(): Map<String, LocalLibrary.State> = records.entries.filter { it.key.kind == ResourceKind.DOC }.associate { (key, record) ->
+    internal fun states(): Map<String, LocalLibrary.State> {
+        // Asked for with every page of a list. Places alone change nothing here.
+        val now = stamp.value
+        stated?.let { (at, states) -> if (at == now) return states }
+        return records.states().also { stated = now to it }
+    }
+
+    private var stated: Pair<Int, Map<String, LocalLibrary.State>>? = null
+
+    private fun Map<ShelfItem.Key, ReadingRecord>.states() = entries.filter { it.key.kind == ResourceKind.DOC }.associate { (key, record) ->
         key.id to LocalLibrary.State(record.read == true, record.starred == true, record.later == true,
                                      record.highlights.map { LocalLibrary.State.Mark(it.id, it.quote.orEmpty(), it.note) }, record.reflection)
     }

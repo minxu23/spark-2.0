@@ -93,10 +93,12 @@ fun interface WebLoader {
         /** Every step of a redirect is asked for with encryption. With a [body] of JSON it is sent there, and not followed. */
         suspend fun ask(address: String, body: String? = null, referer: String? = null): Answer {
             var next = address
+            val first = WebAddress.host(address)
             repeat(8) {
                 val url = WebAddress.encrypted(next) ?: throw IOException("refused address")
                 val request = Request.Builder().url(url).header("User-Agent", "Spark/1.0")
-                if (referer != null) request.header("Referer", referer)
+                // Not to another server that the picture was moved to.
+                if (referer != null && url.toHttpUrlOrNull()?.host == first) request.header("Referer", referer)
                 if (body != null) request.post(body.toRequestBody("application/json".toMediaType()))
                 val call = steps.newCall(request.build())
                 val answer = suspendCancellableCoroutine { done ->
