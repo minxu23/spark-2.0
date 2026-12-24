@@ -354,7 +354,7 @@ def _claim(space, lane):
             podcast = c.execute("SELECT audio,captions,form,duration FROM job_podcast WHERE job=?", (key,)).fetchone()
             if podcast:
                 task["podcast"] = dict(podcast)
-            elif relays.hand_over(c, row, now):
+            elif relays.hand_over(space, c, row, now):
                 return row, None
             task.update(relays.given(space, c, key))
         c.execute("UPDATE jobs SET state='running' WHERE id=?", (key,))
