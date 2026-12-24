@@ -29,9 +29,7 @@ enum TranscriptEvidence {
             do {
                 let (file, size) = try asset.openVerified(limit: 8 * 1024 * 1024)
                 defer { try? file.close() }
-                var info = stat()
-                guard fstat(file.fileDescriptor, &info) == 0, info.st_nlink == 1,
-                      let bytes = try file.read(upToCount: Int(size) + 1), bytes.count == size,
+                guard let bytes = try file.read(upToCount: Int(size) + 1), bytes.count == size,
                       OfflineCapture.Asset(data: bytes, ext: (path as NSString).pathExtension, episodeTranscript: true).name == (path as NSString).lastPathComponent
                 else { return nil }
                 return String(validating: bytes, as: UTF8.self)

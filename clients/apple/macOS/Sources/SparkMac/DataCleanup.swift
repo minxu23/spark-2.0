@@ -264,7 +264,7 @@ enum DataCleanup {
                         if !opaque.contains(real) { result.unreadable.append(path) }
                         continue
                     }
-                    if pictures, parts.last == "attachments", endings.contains(ending), !name.hasPrefix("."), info.st_nlink == 1 {
+                    if pictures, parts.last == "attachments", endings.contains(ending), !name.hasPrefix(".") {
                         let time = info.st_mtimespec, change = info.st_ctimespec
                         let seconds = max(Double(time.tv_sec) + Double(time.tv_nsec) / 1e9, Double(change.tv_sec))
                         result.pictures.append(.init(path: path, size: info.st_size, inode: UInt64(info.st_ino),

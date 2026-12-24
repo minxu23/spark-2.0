@@ -181,7 +181,7 @@ enum LibraryBackup {
       guard fd >= 0 else { throw LibraryIssue.changed }
       defer { close(fd) }
       var info = stat()
-      guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else {
+      guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
         throw LibraryIssue.changed
       }
       files[path] = info.st_ino
@@ -205,7 +205,7 @@ enum LibraryBackup {
     let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     var info = stat()
     guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_ino == inode,
-          info.st_nlink == 1, (0...8_589_934_592).contains(info.st_size) else { throw failure }
+          (0...8_589_934_592).contains(info.st_size) else { throw failure }
     return (input, info)
   }
 

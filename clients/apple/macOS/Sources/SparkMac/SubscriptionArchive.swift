@@ -117,7 +117,7 @@ extension Subscription {
         func owns(_ dir:Int32,_ file:String)->Bool {
             var info=stat()
             guard fstatat(dir,file,&info,AT_SYMLINK_NOFOLLOW)==0,
-                  info.st_mode & S_IFMT == S_IFREG,info.st_nlink==1,
+                  info.st_mode & S_IFMT == S_IFREG,
                   let data=try? LibraryWriter.read(dir,file),
                   let text=String(data:data,encoding:.utf8) else {return false}
             return Self.ownsArchive(text,keys:keys,video:video)
@@ -208,7 +208,7 @@ extension Subscription {
         defer {try? dir.close()}
         var info=stat()
         return fstatat(dir.fileDescriptor,file,&info,AT_SYMLINK_NOFOLLOW)==0
-            && info.st_mode & S_IFMT == S_IFREG && info.st_nlink==1
+            && info.st_mode & S_IFMT == S_IFREG
     }
 
     func subscriptionKey(_ identity:String,source:URL,kind:String?=nil)->String {

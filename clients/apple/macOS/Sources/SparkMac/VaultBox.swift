@@ -78,7 +78,8 @@ struct VaultBox: Equatable, Sendable {
         let normal = password.precomposedStringWithCanonicalMapping
         guard !password.isEmpty, password.unicodeScalars.count <= Self.passwordLimit,
               normal.unicodeScalars.count <= Self.passwordLimit else { throw Issue.wrongPassword }
-        guard let header = try? JSONDecoder().decode(Header.self, from: read(Self.header, limit: 64 * 1024)),
+        let bytes = try read(Self.header, limit: 64 * 1024)
+        guard let header = try? JSONDecoder().decode(Header.self, from: bytes),
               header.version == 1, header.kdf.algorithm == "pbkdf2-sha256",
               (weakest...10_000_000).contains(header.kdf.iterations), header.kdf.salt.count == 16,
               header.wrapped_key.nonce.count == Self.nonceLength, header.wrapped_key.tag.count == Self.tagLength,

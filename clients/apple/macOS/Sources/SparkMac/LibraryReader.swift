@@ -699,8 +699,28 @@ struct RichArticle: NSViewRepresentable {
                     }
                     replyHandler(["action":"open"],nil); return
                 }
-                guard let path = LibraryAsset.resolve(href, from:source), let asset = parent.library.asset(path),
-                      !inline || asset.mime.hasPrefix("image/") else { replyHandler(nil,"附件不可用"); return }
+                guard let path = LibraryAsset.resolve(href, from:source) else { replyHandler(nil,"附件不可用"); return }
+                let generation = parent.library.generation
+                guard let asset = parent.library.asset(path) else {
+                    guard inline else { replyHandler(nil,"附件不可用"); return }
+                    let library = parent.library, fill = event["fill"] as? Bool == true
+                    Task {
+                        do {
+                            guard let picture = await Task.detached(operation: { MissingPicture(path, library: library) }).value else {
+                                throw LibraryIssue.unavailable
+                            }
+                            // The page shows the text first and then asks again.
+                            guard fill else { replyHandler(["action":"fill"],nil); return }
+                            let bytes = try await picture.bytes { [weak ws] in
+                                ws?.jobs?.service.permits(library.location) == true && ws?.local?.location == library.location
+                            }
+                            guard ws.selected?.id == article.id, let mime = LibraryAsset.pictureKind(bytes) else { throw LibraryIssue.changed }
+                            replyHandler(["bytes":bytes.base64EncodedString(),"mime":mime],nil)
+                        } catch { replyHandler(nil,"附件不可用") }
+                    }
+                    return
+                }
+                guard !inline || asset.mime.hasPrefix("image/") else { replyHandler(nil,"附件不可用"); return }
                 if asset.mime.hasPrefix("audio/") || asset.mime.hasPrefix("video/") {
                     do {
                         parent.media.wrappedValue = try LibraryMedia(asset)
@@ -708,7 +728,6 @@ struct RichArticle: NSViewRepresentable {
                     } catch { replyHandler(nil,"媒体不可用") }
                     return
                 }
-                let generation = parent.library.generation
                 Task {
                     do {
                         let bytes = try await asset.read()
@@ -718,7 +737,7 @@ struct RichArticle: NSViewRepresentable {
                             guard let document = PDFDocument(data:bytes), document.pageCount > 0 else { throw LibraryIssue.unavailable }
                             parent.pdf = PDFItem(asset:asset, document:document)
                             replyHandler(["action":"open"],nil)
-                        } else { replyHandler(["bytes":bytes.base64EncodedString(),"mime":asset.mime],nil) }
+                        } else { replyHandler(["bytes":bytes.base64EncodedString(),"mime":LibraryAsset.pictureKind(bytes) ?? asset.mime],nil) }
                     } catch { replyHandler(nil,"附件不可用") }
                 }
                 return

@@ -170,7 +170,7 @@ enum Transcription {
         for name in names {
             var entry = stat()
             if fstatat(directory.fileDescriptor,name,&entry,AT_SYMLINK_NOFOLLOW) == 0 {
-                guard entry.st_mode & S_IFMT == S_IFREG, entry.st_nlink == 1 else { throw LibraryWriter.Conflict() }
+                guard entry.st_mode & S_IFMT == S_IFREG else { throw LibraryWriter.Conflict() }
                 try LibraryWriter.requireCurrentParent(root,path:path,matching:directory.fileDescriptor)
                 // Legacy filenames only prove a metadata match. A later audio change invalidates it
                 // even when mtime was restored. Compare against the note's creation time so

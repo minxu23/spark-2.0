@@ -87,7 +87,7 @@ enum LibraryExport {
       guard fd >= 0 else { throw changed }
       defer { close(fd) }
       let info = try status(fd)
-      guard info.st_mode & S_IFMT == S_IFREG, info.st_ino == inode, info.st_nlink == 1 else { throw changed }
+      guard info.st_mode & S_IFMT == S_IFREG, info.st_ino == inode else { throw changed }
       if info.st_flags & UInt32(UF_HIDDEN) == 0 {
         entries.append(Entry(path: path, markdown: markdown, info: info))
       }

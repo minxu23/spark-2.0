@@ -282,7 +282,7 @@ struct InvestmentFiles: Sendable {
         let bytes = Data(torn ? "\n".utf8 : "".utf8) + (try encoder.encode(commit)) + Data("\n".utf8)
         let fd = file.fileDescriptor
         var before = stat()
-        guard fstat(fd, &before) == 0, before.st_mode & S_IFMT == S_IFREG, before.st_nlink == 1 else { throw LibraryIssue.changed }
+        guard fstat(fd, &before) == 0, before.st_mode & S_IFMT == S_IFREG else { throw LibraryIssue.changed }
         guard Int(before.st_size) + bytes.count <= Self.logBytes else { throw InvestmentProblem(413, "project_limit") }
         do { try write(bytes, to: fd) } catch {
             _ = ftruncate(fd, before.st_size)

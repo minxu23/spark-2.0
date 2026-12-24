@@ -120,7 +120,7 @@ struct ServiceAttachments: Sendable {
         let input = FileHandle(fileDescriptor:fd, closeOnDealloc:true)
         defer { try? input.close() }
         var before = stat()
-        guard fstat(fd,&before) == 0, before.st_mode & S_IFMT == S_IFREG, before.st_nlink == 1,
+        guard fstat(fd,&before) == 0, before.st_mode & S_IFMT == S_IFREG,
               !isFinderAlias(fd) else {
             throw Rejection.unsafeFile
         }
