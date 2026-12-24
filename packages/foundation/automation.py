@@ -2,7 +2,7 @@
 import threading
 import time
 
-from . import public_sources
+from . import public_sources, storage
 from . import subscription_history as history
 from .library import label_feed
 from .subscription_flow import _fetch, fetch
@@ -89,6 +89,11 @@ def tick(space, clock=time.time, stop=None, served=None, youtube=None):
     started = int(clock())
     with space.transaction() as db:
         rule = due(db,started,served,youtube=youtube)
+        if rule and storage.full(db, rule["owner"]):
+            # Ask again at the usual time. Without a new date this rule would come up forever.
+            db.execute("UPDATE feed_rules SET due=?,outcome='storage_limit',queued=0 WHERE source=?",
+                       (started+rule["minutes"]*60,rule["source"]))
+            return True
     if not rule:
         return False
     rows = _fetch((fetch.discover,rule["url"]))

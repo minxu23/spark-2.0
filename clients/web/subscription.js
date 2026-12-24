@@ -13,7 +13,7 @@ const executionLocations = new Map([["team", "Team · 团队服务"], ["cloud", 
 const waitReasons = new Map([
   ["queued", "等待队列处理"], ["paused", "任务已暂停"], ["worker_disabled", "执行器未启用"],
   ["pause_requested", "等待暂停任务"], ["quota_exhausted", "任务额度已用完"], ["stage_failed", "处理失败"],
-  ["model_unavailable", "整理模型不可用"], ["cancel_requested", "等待取消任务"]
+  ["storage_limit", "存储空间已满"], ["model_unavailable", "整理模型不可用"], ["cancel_requested", "等待取消任务"]
 ]);
 const taskStates = {
   queued: "排队中", running: "处理中", done: "已完成", failed: "失败",
@@ -345,7 +345,19 @@ function disconnect(message = "", error = false) {
 
 const limitedNote = source => source.limited ? "<small>文章常被网站拦截，可能只收到一部分</small>" : "";
 
+const plainReasons = {
+  storage_limit: "你的存储空间已满，没有保存。可以把文章改短或去掉图片，也可以请管理员提高上限。",
+  storage_full: "服务器的磁盘空间不足，没有保存。请联系管理员。",
+  nickname_taken: "这个昵称或样子相近的昵称已经有人用了，没有发布。请换一个。",
+  nickname_reserved: "这个昵称像是管理员或官方，不能使用。请换一个。",
+  nickname_limit: "你用过的昵称已经达到上限，没有发布。请沿用以前的昵称，或请管理员处理。",
+  nickname_invalid: "昵称里没有能看见的文字。请换一个。"
+};
+
+const sourceError = error => error === "storage_limit" ? "你的存储空间已满，新条目没有保存" : error;
+
 function errorText(error) {
+  if (error instanceof APIError && Object.hasOwn(plainReasons, error.message)) return plainReasons[error.message];
   if (error instanceof APIError && error.message === "source_unreadable") return "这个来源的内容抓不到，暂不支持订阅。";
   const detail = error instanceof APIError && error.message ? `（${error.message}）` : "";
   if (error.status === 400) return `请检查输入或所选范围${detail}。`;
@@ -499,7 +511,7 @@ function render() {
   const failures = inbox.sources.filter(source => source.error);
   $("failures").innerHTML = (isInbox || view === "sources") && failures.length ? `<section class="warning" aria-label="检查未成功的来源">
     <h2>${failures.length} 个来源检查失败</h2>
-    <ul>${failures.map(source => `<li>${esc(source.name)} · ${esc(source.error)}</li>`).join("")}</ul>
+    <ul>${failures.map(source => `<li>${esc(source.name)} · ${esc(sourceError(source.error))}</li>`).join("")}</ul>
     <div class="actions">${button("重试失败来源", "retry-check")}</div></section>` : "";
 
   $("layout").classList.toggle("full", !isInbox);
@@ -2222,14 +2234,15 @@ function renderPublications() {
   const tools = `<div class="actions public-tools">${button("推荐我的剪藏", "compose-clip", "", "primary")}${button("手写一条", "compose-new")}
     ${!mine && canAdminister() ? button(page?.hidden ? "返回广场" : "查看已下架", "square-hidden") : ""}${button("刷新", "public-reload")}</div>`;
   const note = mine ? "本人发布和已迁移的旧版记录。撤回后广场不再显示，别人已保存的副本无法收回。" :
-    page?.hidden ? "被管理员下架的内容，只有管理员和作者本人可见。" : "这台 Cloud 的所有成员都能看到广场内容。";
+    page?.hidden ? "被管理员下架的内容，只有管理员和作者本人可见。" : `这台 Cloud 的所有成员都能看到广场内容。${canAdminister() ? "发布者编号只有你能看到，可以在「成员管理」里核对。" : ""}`;
   const cards = page?.items.map(item => {
     const legacy = item.seq < 0;
     const label = publicationNames[item.legacyKind] ?? (item.kind === "clip" ? "剪藏" : "批注");
     const shown = pictures.get(item.id) ?? [];
     const text = publicBody(item.text, shown, "公开图片");
     return `<article class="panel public-card"><h3>${esc(item.title)}</h3>
-      <p class="muted">${esc(label)} · ${esc(item.nickname)} · ${esc(date(item.created))}${item.withdrawn ? ` · 已撤回 ${esc(date(item.withdrawn))}` : ""}${
+      <p class="muted">${esc(label)} · ${esc(item.nickname)}${item.author ? ` · ${item.author === capabilities.member ? "由你发布" :
+        `发布者 <code>${esc(item.author)}</code>`}` : ""} · ${esc(date(item.created))}${item.withdrawn ? ` · 已撤回 ${esc(date(item.withdrawn))}` : ""}${
         item.hidden ? " · 已被管理员下架" : ""}${legacy ? " · Spark 1.0 历史快照，仅本人可见" : ""}</p>
       ${externalLink(item.url, "查看原文（新标签页）")}
       ${!pictures.has(item.id) && item.pictures > 0 ? `<div class="actions">${button(`查看 ${Number(item.pictures)} 张图片`, "square-pictures", item.id)}</div>` : ""}
@@ -2503,6 +2516,7 @@ function compose(fields) {
     ${localPaths ? '<p class="error">正文里有像本机文件路径的文字，请检查后再公开。</p>' : ""}
     <label>标题<input name="title" maxlength="256" required></label>
     <label>公开昵称<input name="nickname" maxlength="64" required></label>
+    <p class="muted">昵称归第一个使用的人，不能和别人相同或相近。</p>
     <label>原文链接（可不填）<input name="url" type="url" placeholder="https://" maxlength="2048"></label>
     <label>正文<textarea name="text" rows="10" required></textarea></label>
     ${anchor ? "<p>其他成员读到同一篇文章时，这条内容也会显示在这一段旁边。</p>" : ""}
@@ -2549,7 +2563,7 @@ function previewPublication() {
   const { kind, title, url, attempted, anchor, previews } = composer;
   const names = picked();
   modal("确认公开内容", `<div data-public><dl class="execution-facts">
-    <div><dt>受众</dt><dd>这台 Cloud 的所有成员</dd></div><div><dt>署名</dt><dd>${esc(composer.nickname)}</dd></div>
+    <div><dt>受众</dt><dd>这台 Cloud 的所有成员</dd></div><div><dt>署名</dt><dd>${esc(composer.nickname)}（管理员能看到是你发布的）</dd></div>
     <div><dt>类型</dt><dd>${kind === "clip" ? "剪藏" : "批注"}，${names.length ? `含下面 ${names.length} 张图片，不含其他附件` : "不含图片和附件"}</dd></div>
     ${anchor ? "<div><dt>位置</dt><dd>广场，以及同一篇文章的这一段旁边</dd></div>" : ""}
     ${url.trim() ? `<div><dt>原文</dt><dd>${esc(url.trim())}</dd></div>` : ""}</dl>
@@ -2574,6 +2588,11 @@ function publish() {
     } catch (error) {
       if (connectionFailure(error)) {
         draft.attempted = true;
+        previewPublication();
+      }
+      if (["storage_limit", "nickname_taken", "nickname_reserved", "nickname_limit", "nickname_invalid"].includes(error.message)) {
+        // The service looks for an earlier post first, so nothing was published and the draft can be changed again.
+        draft.attempted = false;
         previewPublication();
       }
       if (["revision_conflict", "not_found"].includes(error.message)) {
@@ -3020,7 +3039,7 @@ async function check(ids) {
 }
 
 const scheduleIntervals = { 0: "仅手动", 60: "每小时", 360: "每 6 小时", 1440: "每天" };
-const runStates = { checked: "已检查", failed: "检查失败", queued: "已排队", quota: "额度不足", disabled: "已停用" };
+const runStates = { checked: "已检查", failed: "检查失败", queued: "已排队", quota: "额度不足", disabled: "已停用", storage_limit: "存储空间已满，没有检查" };
 
 function scheduleSummary(source) {
   const next = source.interval && source.nextCheck > 0 ? ` · 下次 ${date(source.nextCheck)}` : "";
@@ -3035,7 +3054,7 @@ function scheduleForm(source) {
       <p>${esc(runStates[source.lastRun] ?? "暂无自动运行记录")}</p>
       <p>最近检查 · ${esc(date(source.checked))}</p>
       ${source.lastQueued > 0 ? `<p>最近入队 · ${esc(source.lastQueued)} 条</p>` : ""}
-      ${source.error ? `<p class="error">${esc(source.error)}</p>` : ""}</details>
+      ${source.error ? `<p class="error">${esc(sourceError(source.error))}</p>` : ""}</details>
     <form id="schedule-form">
       <label>检查频率<select name="interval">${Object.entries(scheduleIntervals).map(([value, label]) => option(value, label)).join("")}</select></label>
       <p class="muted">自动检查发现的新内容保留在待处理列表，供手动选择。</p>
@@ -3270,7 +3289,7 @@ async function startPlan() {
     staged = null;
     $("dialog").close();
     setView("results");
-    notify(failedIds.size ? `本次有 ${failedIds.size} 条收录失败，可从结果页重试。` : "处理已启动。", Boolean(failedIds.size));
+    notify(response.leftOut > 0 ? `存储空间不够，有 ${Number(response.leftOut)} 条没有收录。请腾出空间，或请管理员提高上限后重试。` : failedIds.size ? `本次有 ${failedIds.size} 条收录失败，可从结果页重试。` : "处理已启动。", Boolean(failedIds.size));
     await load();
   }, async error => {
     staged = null;
@@ -3280,7 +3299,7 @@ async function startPlan() {
 }
 
 function jobFailure(error) {
-  return ({ youtube_access: "YouTube 拒绝访问，可能需要登录验证。未改用音轨。",
+  return ({ storage_limit: "你的存储空间已满。请腾出空间，或请管理员提高上限后重试。", youtube_access: "YouTube 拒绝访问，可能需要登录验证。未改用音轨。",
     youtube_limited: "YouTube 暂时限流，请稍后重试。",
     captions_pending: "近期发布，字幕可能还在生成，请稍后重试。",
     captions_incomplete: "字幕或转写未覆盖完整节目，未作为完整稿保存。请重试采集。",

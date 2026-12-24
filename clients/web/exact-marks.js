@@ -327,7 +327,7 @@ globalThis.createExactMarks = host => {
           entry.ops = entry.ops.filter(each => each !== op);
           if (op.type === "add") for (const mark of op.marks.values()) keep(entry, mark);
           if (op.type === "note") keep(entry, entry.marks.get(op.id), op.note);
-          entry.problem = error.status === 413 ? `每篇最多 ${most} 条划线，这一条没有保存。` : "服务没有接受这处改动，文字留在下面，可以复制。";
+          entry.problem = error.message === "storage_limit" ? "你的存储空间已满，没有保存。文字留在下面，可以复制。" : error.status === 413 ? `每篇最多 ${most} 条划线，这一条没有保存。` : "服务没有接受这处改动，文字留在下面，可以复制。";
           continue;
         }
         entry.problem = "有划线或笔记还没有保存，内容留在这个页面。";

@@ -139,6 +139,10 @@ struct ExactMarksTests {
         try await model.perform(try #require(model.written()), through: try door(PublicStub(["personal_patch": [.status(413, "too_many_marks")]])))
         #expect(model.kept == ["写了很多"] && model.unsavedText == "写了很多" && model.pending == nil)
         model.edit("m1")
+        model.editing?.text = "空间满了"
+        try await model.perform(try #require(model.written()), through: try door(PublicStub(["personal_patch": [.status(413, "storage_limit")]])))
+        #expect(model.kept.last == "空间满了" && model.notice.contains("存储空间已满"))
+        model.edit("m1")
         model.editing?.text = "还想写"
         await #expect(throws: ServiceConnection.Failure.self) {
             try await model.perform(try #require(model.written()), through: try door(PublicStub(["personal_patch": [.status(404, "not_found")]])))
