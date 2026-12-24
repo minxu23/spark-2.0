@@ -3427,6 +3427,34 @@ test("研究项目：材料撤回后数值保留并注明出处，无权查看�
   assert.equal(app.document.querySelector('#inv-form [name="value"]').value, "");
 });
 
+test("研究项目：材料按分类筛选，可以修改分类，旧服务不显示", async () => {
+  const base = { owner: "m1", kind: "manual", withdrawn: 0, readable: true, added: 1797926400, model: "none", export: false, published: "", origin: "" };
+  for (const categories of [true, false]) {
+    const app = page(fixture(), (op, body) => op === "capabilities" ? { ...researcher, investment: { ...researcher.investment, categories } }
+      : op === "investment_material_save" ? { id: "p1", rev: 3 }
+        : op === "investment_get" ? { ...sampleProject([]), materials: [{ ...base, id: "m1", title: "三季报", category: "disclosure" }, { ...base, id: "m2", title: "随手记" }] }
+          : op === "investment_list" ? { items: body.state === "archived" ? [] : [sampleProject().project], next: null } : null);
+    await app.connect();
+    await app.click("view", "research");
+    await app.click("inv-open", "p1");
+    await app.click("inv-tab", "judgement");
+    const shown = () => app.$("main-list").textContent;
+    assert.match(shown(), /公告与财报 1[^]*未分类 1/);
+    await app.click("inv-category", "disclosure");
+    assert.match(shown(), /三季报/);
+    assert.doesNotMatch(shown(), /随手记/);
+    await app.click("inv-category", "");
+    assert.match(shown(), /随手记/);
+    assert.doesNotMatch(shown(), /三季报/);
+    await app.click("inv-permission", "m2");
+    const control = app.document.querySelector('#inv-form [name="category"]');
+    assert.equal(Boolean(control), categories);
+    if (control) control.value = "news";
+    await app.fire(app.$("inv-form"), "submit");
+    assert.equal(app.calls.filter(call => call.operation === "investment_material_save").at(-1).body.category, categories ? "news" : undefined);
+  }
+});
+
 test("研究项目：撤回前列出保留的段落，可以选择不保留", async () => {
   const app = researchPage((op, body) => op === "investment_material_withdraw"
     ? body.confirm ? { confirmed: true } : { confirmed: false, evidence: 2, observations: 1, reports: 0, excerpts: { e1: "假设降价持续。" } }

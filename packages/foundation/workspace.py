@@ -23,6 +23,7 @@ DISK_RESERVE = 512 * 1024 * 1024
 GROWING = frozenset({
     "put", "submit", "publication_publish", "review_save", "report_save", "personal_patch", "reading_save", "public_collect",
     "subscription_clip", "subscription_check", "subscription_plan", "subscription_start",
+    "investment_create", "investment_write", "investment_material_add",
 })
 AUDITED_MEMBERSHIP = frozenset({
     "account_export", "account_delete_request", "account_delete_cancel",

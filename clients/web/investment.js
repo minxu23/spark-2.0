@@ -8,6 +8,9 @@ globalThis.createInvestment = host => {
     task: "待办", event: "事件", decision: "决策", signal: "提醒", suggestion: "模型建议", report: "报告"
   };
   // Keyed by field, then by stored value. The Mac client uses the same words.
+  // What a material is. The service stores the names on the left.
+  const categories = { disclosure: "公告与财报", research: "研究报告", news: "新闻与文章", interview: "访谈与会议纪要", policy: "政策与标准",
+    technical: "技术与产品资料", data: "数据与表格", other: "其他" };
   const words = {
     status: { pending: "待验证", partial: "部分支持", supported: "获得支持", challenged: "受到挑战", refuted: "已证伪", retired: "不再适用" },
     eventStatus: { expected: "预计", confirmed: "已确认", postponed: "已推迟", cancelled: "已取消", occurred: "已发生" },
@@ -60,6 +63,7 @@ globalThis.createInvestment = host => {
     not_responsible: "只有负责人或这一项的责任人能做这个修改。",
     not_recorder: "只有指定的决议记录人能录入或更正决议。",
     project_limit: "已达到项目的容量上限，这次没有保存。已有内容不受影响。",
+    storage_full: "服务器的存储空间不足，这次没有保存。请联系管理员。",
     project_readonly: "项目的负责人已离开团队，指定新的负责人之前只能查看。",
     read_only: "你在这个项目里没有这项权限。",
     not_owner: "只有放入这份资料的人能做这个修改。",
@@ -115,7 +119,7 @@ globalThis.createInvestment = host => {
   const usual = { "尽职调查": "enterprise", "竞争分析": "competition", "产业研究": "competition" };
   const forced = { task: { blocking: false }, observation: { confirmed: false } };
 
-  let list = null, project = null, tab = "overview", past = null, error = "", loading = false, sending = false, stored = false;
+  let list = null, project = null, tab = "overview", past = null, error = "", loading = false, sending = false, stored = false, category = null;
   let agenda = [], orphans = [], candidates = null;
   let ticket = 0, form = null, lastRequest = null, tick = 0;
 
@@ -197,6 +201,7 @@ globalThis.createInvestment = host => {
     agenda = [];
     orphans = [];
     tab = "overview";
+    category = null;
     error = "";
     loading = sending = false;
     close();
@@ -574,15 +579,21 @@ globalThis.createInvestment = host => {
 
   function renderMaterials() {
     const items = source().materials, state = { same: "", changed: "原文已更新", missing: "原文已移动或删除" };
+    const count = name => items.filter(item => (item.category ?? "") === name).length;
+    const groups = Object.entries({ ...categories, "": "未分类" }).filter(([name]) => count(name));
+    // The last material of the chosen kind may have been given another one.
+    const chosen = groups.some(([name]) => name === category) ? category : null;
+    const filter = (name, title, total) => `<button type="button" data-action="inv-category" data-value="${name ?? "all"}" aria-pressed="${name === chosen}">${title} ${total}</button>`;
     return `${heading("材料", editable() ? button("手工录入", "inv-manual") : "")}
       ${nothing("在资料的段落菜单里选择「加入研究项目」，会冻结当时的版本。")}
-      ${items.map(item => {
+      ${groups.some(([name]) => name) ? `<div class="inv-filter" role="group" aria-label="按分类筛选材料">${filter(null, "全部", items.length)}${groups.map(([name, title]) => filter(name, title, count(name))).join("")}</div>` : ""}
+      ${items.filter(item => chosen === null || (item.category ?? "") === chosen).map(item => {
         const mine = item.owner === me(), usable = !item.withdrawn && item.readable !== false;
-        return `<div class="inv-item inv-line"><span><strong>${esc(item.title)}</strong><br><small>${esc([item.kind === "manual" ? "手工摘录，尚未核对原文" : "", item.published && "发布于 " + item.published,
+        return `<div class="inv-item inv-line"><span><strong>${esc(item.title)}</strong><br><small>${esc([categories[item.category], item.kind === "manual" ? "手工摘录，尚未核对原文" : "", item.published && "发布于 " + item.published,
           "放入于 " + day(item.added, zone()), person(item.owner), "模型：" + word("model", item.model), item.export ? "可导出" : "不可导出", reviews.audienceText(item), state[item.original] ?? ""].filter(Boolean).join(" · "))}</small></span>
           ${usable ? "" : chip(item.withdrawn ? "材料已撤回" : "引用的材料已撤回")}
           ${past || item.withdrawn ? "" : `<div class="actions">${usable ? button("查看", "inv-material", item.id) : ""}
-            ${mine && editable() ? button("授权", "inv-permission", item.id) : ""}${mine || isLead() ? button("撤回", "inv-withdraw", item.id) : ""}</div>`}</div>`;
+            ${mine && editable() ? button(canCategorize() ? "分类与授权" : "授权", "inv-permission", item.id) : ""}${mine || isLead() ? button("撤回", "inv-withdraw", item.id) : ""}</div>`}</div>`;
       }).join("")}`;
   }
 
@@ -844,6 +855,9 @@ globalThis.createInvestment = host => {
   const permissions = (model, exported, viewers) => `<fieldset><legend>授权</legend>
     <label>模型处理${select("model", Object.entries(words.model), model)}</label>
     <label class="inv-flag"><input type="checkbox" name="export"${exported ? " checked" : ""}><span>允许导出正文</span></label></fieldset>${reviews.audience(viewers)}`;
+  const canCategorize = () => Boolean(host.capabilities().investment.categories);
+  const categoryControl = value => canCategorize() ? `<label>分类${select("category", [["", "未分类"], ...Object.entries(categories)], value)}</label>` : "";
+  const chosenCategory = () => canCategorize() ? { category: input("category") } : {};
   const defaultModel = info => host.capabilities().service === "team" && info.kind !== "security" ? "none" : "external";
   const consent = info => info.kind !== "security" && host.capabilities().service === "team"
     ? (reviews.capable() ? "不限定时，" : "") + "项目的全部参与人都能看到这一版，以后加入的人也能看到。你离开团队后，材料仍会保留，由项目负责人撤回。私人批注不会带入。"
@@ -1198,18 +1212,18 @@ globalThis.createInvestment = host => {
   function manual() {
     dialog("手工录入材料", `<label>标题<input name="title" required maxlength="300" autocomplete="off"></label>
       <label>摘录<textarea name="text" rows="6" required></textarea></label><label>出处链接<input name="origin" type="url" autocomplete="off"></label>
-      <label>发布日期<input type="date" name="published"></label><p>会标明「手工摘录，尚未核对原文」。${esc(consent(project.info))}</p>${permissions(defaultModel(project.info), false)}`, "加入", () => {
+      <label>发布日期<input type="date" name="published"></label>${categoryControl("")}<p>会标明「手工摘录，尚未核对原文」。${esc(consent(project.info))}</p>${permissions(defaultModel(project.info), false)}`, "加入", () => {
       form.id ??= newID("m");
       const material = { id: form.id, kind: "manual", title: input("title"), text: field("text").value, origin: input("origin"), published: input("published"),
-        model: input("model"), export: Boolean(field("export").checked), ...reviews.viewers() };
+        model: input("model"), export: Boolean(field("export").checked), ...chosenCategory(), ...reviews.viewers() };
       perform(async () => { await send("material_add", { id: project.id, material }); done("已加入。"); await refresh(); });
     });
   }
 
   function permission(id) {
     const item = project.materials.find(entry => entry.id === id);
-    dialog("材料授权", `<p>${esc(item.title)}</p>${permissions(item.model, item.export, item.viewers)}<small>一次用到多份材料时，按最严的一档执行。</small>`, "保存", () => perform(async () => {
-      await send("material_save", { id: project.id, material: id, model: input("model"), export: field("export").checked, ...reviews.viewers() });
+    dialog(canCategorize() ? "材料分类与授权" : "材料授权", `<p>${esc(item.title)}</p>${categoryControl(item.category)}${permissions(item.model, item.export, item.viewers)}<small>一次用到多份材料时，按最严的一档执行。</small>`, "保存", () => perform(async () => {
+      await send("material_save", { id: project.id, material: id, model: input("model"), export: field("export").checked, ...chosenCategory(), ...reviews.viewers() });
       done("已保存。");
       await refresh();
     }));
@@ -1432,6 +1446,11 @@ globalThis.createInvestment = host => {
       "inv-open": () => { host.show(); open(value); },
       "inv-create": () => projectForm(null),
       "inv-info": () => projectForm(project.info),
+      "inv-category": () => {
+        category = value === "all" ? null : value;
+        rerender();
+        [...$("main-list").querySelectorAll('[data-action="inv-category"]')].find(item => item.dataset.value === value)?.focus();
+      },
       "inv-tab": () => { tab = value; rerender(); [...$("main-list").querySelectorAll('[data-action="inv-tab"]')].find(item => item.dataset.value === value)?.focus(); },
       "inv-new": () => {
         const [kind, about] = tail.split(":");
