@@ -429,10 +429,11 @@ private actor PersonalService {
         #expect(later.today.problem != nil)
 
         // Back on the network the page stays, and the note follows.
+        await service.base.set { $0.shelfPages["|"] = ["items": [["kind": "doc", "id": "a", "title": "a", "rev": 1, "updated": 9]], "next": NSNull()] }
         await service.set { $0.away = false }
         await session.recheck()
         #expect(session.connection === later && !later.unconfirmed)
-        #expect(later.today.problem == nil)
+        #expect(later.today.problem == nil && later.today.items.map(\.id) == ["a"])
         await open(page)
         #expect(page.offlineSince == nil)
         #expect(await until { await service.get { $0.marks.count } == 1 })
