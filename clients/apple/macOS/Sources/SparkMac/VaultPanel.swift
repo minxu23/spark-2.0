@@ -5,7 +5,11 @@ import SwiftUI
 
 /// Reads the vault of Spark 1.0 after the password is entered. It never changes the vault.
 struct VaultPanel: View {
+    /// The page behind the entry in the sidebar. Can't be the id of a project.
+    static let route = "#vault"
     let library: URL?
+    /// A page in the window can be left and found again while the vault stays open. A sheet locks it when it closes.
+    let isPage: Bool
     @State private var session: VaultSession
     @State private var password = ""
     @State private var isShown = false
@@ -18,9 +22,12 @@ struct VaultPanel: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(ReaderPreferences.self) private var prefs
 
-    init(library: URL?, session: VaultSession? = nil) {
+    init(library: URL?, session: VaultSession? = nil, isPage: Bool = false) {
         self.library = library
-        _session = State(initialValue: session ?? VaultSession(near: library))
+        self.isPage = isPage
+        let session = session ?? VaultSession(near: library)
+        _session = State(initialValue: session)
+        _selection = State(initialValue: session.item?.id)
     }
 
     var body: some View {
@@ -32,12 +39,15 @@ struct VaultPanel: View {
                 if session.unlocked {
                     Button("锁定", systemImage: "lock") { session.lock() }.accessibilityIdentifier("vault.lock")
                 }
-                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction).accessibilityIdentifier("vault.close")
+                if !isPage {
+                    Button("完成") { dismiss() }.keyboardShortcut(.cancelAction).accessibilityIdentifier("vault.close")
+                }
             }.padding(18)
             Divider()
             if session.unlocked { reading } else { door }
         }
-        .frame(width: 860, height: 600)
+        .frame(width: isPage ? nil : 860, height: isPage ? nil : 600)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.paper).foregroundStyle(Theme.ink).tint(prefs.control)
         .onAppear {
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) { event in
@@ -48,7 +58,7 @@ struct VaultPanel: View {
         .onDisappear {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
-            close()
+            if isPage { password = "" } else { close() }
         }
         .task {
             while !Task.isCancelled {
@@ -91,7 +101,7 @@ struct VaultPanel: View {
                     .lineLimit(2).truncationMode(.middle)
                 HStack(spacing: 8) {
                     VaultPasswordField(text: $password, focus: $focus, isShown: isShown, submit: unlock) {
-                        session.message = "刚才的字符不是英文键盘能打出的，没有收进去。密码里确实有的话，点眼睛图标后再输。"
+                        session.message = "刚才的字符不是英文键盘能打出的，没有收进去。密码里确实有的话，点眼睛图标后粘贴进来。"
                     }
                     .id(isShown)
                         .frame(width: 280).disabled(session.busy)
@@ -326,7 +336,7 @@ struct VaultPasswordField: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSTextField {
-        let field = isShown ? NSTextField() : RomanSecureField()
+        let field = isShown ? RomanTextField() : RomanSecureField()
         field.placeholderString = "保险箱密码"
         field.bezelStyle = .roundedBezel
         field.isBezeled = true
@@ -374,6 +384,30 @@ struct VaultPasswordField: NSViewRepresentable {
         }
     }
 
+    private final class RomanTextField: NSTextField {
+        override class var cellClass: AnyClass? {
+            get { OwnEditorCell.self }
+            set {}
+        }
+
+        override func becomeFirstResponder() -> Bool {
+            let accepted = super.becomeFirstResponder()
+            if accepted, let editor = currentEditor() as? NSTextView { VaultPasswordField.quiet(editor) }
+            return accepted
+        }
+    }
+
+    /// All plain fields of a window share one editor. With the limits left on it, the search field would refuse Chinese.
+    private final class OwnEditorCell: NSTextFieldCell {
+        private lazy var editor: NSTextView = {
+            let view = NSTextView()
+            view.isFieldEditor = true
+            return view
+        }()
+
+        override func fieldEditor(for controlView: NSView) -> NSTextView? { editor }
+    }
+
     @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: VaultPasswordField
         init(_ parent: VaultPasswordField) { self.parent = parent }
@@ -384,7 +418,7 @@ struct VaultPasswordField: NSViewRepresentable {
 
         func controlTextDidChange(_ note: Notification) {
             guard let field = note.object as? NSTextField else { return }
-            // An older password with other characters can be entered while it is shown.
+            // An older password with other characters can be pasted while it is shown.
             guard parent.isShown || VaultSession.isRoman(field.stringValue) else {
                 field.stringValue = parent.text
                 NSSound.beep()
