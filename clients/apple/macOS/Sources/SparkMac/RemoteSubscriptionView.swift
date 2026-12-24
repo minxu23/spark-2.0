@@ -75,12 +75,7 @@ struct RemoteSubscriptionView: View {
       while !Task.isCancelled {
         do { try await Task.sleep(for: .seconds(5)) } catch { return }
         guard model.inbox != nil else { continue }
-        do { try await model.verify(link) } catch {
-          // A running request checks the permission itself. Its answer must not be lost.
-          if !Task.isCancelled && !model.busy {
-            model.suspend(error)
-          }
-        }
+        await model.recheck(link)
         turn += 1
         if turn.isMultiple(of: 2) { await model.followChecks(link) }
       }
@@ -136,6 +131,9 @@ struct RemoteSubscriptionView: View {
         Button("远端任务") { openTasks(nil) }
           .accessibilityIdentifier("subscription.remote.jobs")
         Button("刷新清单") { refresh() }
+      }
+      if !model.outcome.isEmpty {
+        Text(model.outcome).font(.callout).foregroundStyle(Theme.gold)
       }
       if !model.notice.isEmpty {
         Text(model.notice).font(.callout).foregroundStyle(Theme.muted)
