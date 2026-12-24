@@ -58,7 +58,8 @@ def _run(arguments, timeout):
     with subprocess.Popen([*TOOL, *PACING, *arguments], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, start_new_session=apart) as done:
         try:
-            output, errors = done.communicate(timeout=timeout)
+            # On a busy Mac the program alone took 16 seconds to start, and a question to YouTube half a minute.
+            output, errors = done.communicate(timeout=max(timeout, 270) if apart else timeout)
         except subprocess.TimeoutExpired:
             raise Failure("unavailable") from None
         finally:
