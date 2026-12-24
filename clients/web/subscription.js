@@ -32,6 +32,7 @@ let capabilities = null;
 let research = null;
 let access = null;
 let exact = null;
+let shelf = null;
 const readingViews = new Set(["today", "shelf", "review"]);
 const workbenchViews = new Map([["inbox", "待处理"], ["overview", "工作概览"], ["sources", "管理来源"],
   ["jobs", "任务中心"], ["results", "成果"], ["research", "研究项目"], ["members", "成员管理"]]);
@@ -321,6 +322,8 @@ function disconnect(message = "", error = false) {
   if (!joining?.unsure) joining = null;
   showChosen();
   access.reset();
+  shelf.reset();
+  remember("");
   recentReading = { items: [], loading: false, error: "" };
   jobSelection.clear();
   research?.reset();
@@ -337,7 +340,7 @@ function disconnect(message = "", error = false) {
   clearDraft();
   if ($("dialog").open) $("dialog").close();
   $("dialog").replaceChildren();
-  for (const id of ["main-list", "detail", "failures", "selection", "check-actions", "service", "group", "source"]) {
+  for (const id of ["main-list", "detail", "failures", "selection", "check-actions", "service", "group", "source", "collections"]) {
     $(id).replaceChildren();
   }
   $("job-filters").hidden = true;
@@ -408,7 +411,7 @@ async function run(work, onError) {
 
 function lock(value) {
   $("workspace").setAttribute("aria-busy", String(value));
-  for (const el of document.querySelectorAll("#workspace button, #workspace input, #workspace select, #connection button, #connection input, #dialog button, #dialog input, #dialog select, #dialog textarea")) {
+  for (const el of document.querySelectorAll("#sidebar button, #capture, #workspace button, #workspace input, #workspace select, #connection button, #connection input, #dialog button, #dialog input, #dialog select, #dialog textarea")) {
     if (value && !el.disabled) {
       el.dataset.locked = "";
       el.disabled = true;
@@ -498,6 +501,9 @@ function render() {
   $("connection").hidden = Boolean(inbox);
   $("workspace").hidden = !inbox;
   $("disconnect").hidden = !token;
+  $("sidebar").hidden = !inbox;
+  $("capture").hidden = !inbox || !canManage;
+  document.body.classList.toggle("connected", Boolean(inbox));
   if (!inbox) return;
 
   $("service").textContent = serviceName(inbox.service);
@@ -508,9 +514,14 @@ function render() {
       link.hidden = !canOpenView(link.dataset.value);
     }
   }
+  // A collection has its own entry beside the shelf.
+  const collected = view === "shelf" && shelf.collected();
+  if (collected) $("navigation").querySelector('[data-value="shelf"]').setAttribute("aria-current", "false");
+  $("collections").innerHTML = shelf.side(view);
+  document.body.classList.toggle("on-shelf", isShelf());
   const isInbox = view === "inbox";
   const isJobs = view === "jobs";
-  $("workspace-title").textContent = publicViews.get(view) ?? (view === "profile" ? "我的" : view === "review" ? "复盘" : view === "today" ? "今天" : view === "shelf" ? "书架" : view === "research" ? "研究项目" : view === "members" ? "成员管理" : "订阅工作台");
+  $("workspace-title").textContent = publicViews.get(view) ?? (view === "profile" ? "我的" : view === "review" ? "复盘" : view === "today" ? "今天" : view === "shelf" ? shelf.title() : view === "research" ? "研究项目" : view === "members" ? "成员管理" : "订阅工作台");
   $("shelf-form").hidden = !isShelf();
   $("import-panel").hidden = view !== "shelf" || !canImport(capabilities);
   if ($("import-panel").hidden) clearImport();
@@ -521,7 +532,7 @@ function render() {
   const groups = new Map(inbox.sources.map(source => [groupKey(source), source.group || "未分组"]));
   fillSelect($("group"), option("", "全部分组") + [...groups].sort((a, b) => a[1].localeCompare(b[1], "zh-CN")).map(([key, name]) => option(key, name)).join(""));
   fillSelect($("source"), option("", "全部来源") + filteredSources().map(source => option(source.id, source.name)).join(""));
-  $("check-actions").innerHTML = isShelf() || publicViews.has(view) || ["profile", "review", "research"].includes(view) ? "" : view === "members" ? button("刷新", "access-refresh") : isJobs ? button("刷新任务", "reload-jobs") : button(view === "overview" ? "刷新概览" : "刷新清单", "reload") +
+  $("check-actions").innerHTML = view === "today" ? `<p class="muted">${esc(shelf.today())}</p>` : isShelf() || publicViews.has(view) || ["profile", "review", "research"].includes(view) ? "" : view === "members" ? button("刷新", "access-refresh") : isJobs ? button("刷新任务", "reload-jobs") : button(view === "overview" ? "刷新概览" : "刷新清单", "reload") +
     button("单次收录", "clip") + (inbox.sources.length ? button("检查更新", "check", "", "primary") : "");
   const failures = inbox.sources.filter(source => source.error);
   $("failures").innerHTML = (isInbox || view === "sources") && failures.length ? `<section class="warning" aria-label="检查未成功的来源">
@@ -687,14 +698,12 @@ function renderShelf() {
           <small>${readingKind(target.kind)}${deviceLabel ? ` · ${esc(deviceLabel)}` : ""}${confirmedAt > 0 ? ` · ${esc(date(confirmedAt))}` : ""}</small></div>${readingButton(target.kind, target.id)}</div>`).join("")}
     </section>` : "";
   const sharing = ({ kind, owner, shared }) => kind !== "doc" || !owner || isGuest() ? "" :
-    owner !== capabilities.member ? " · 他人共享" : shared ? " · 共享中" : "";
-  const rows = page?.items.map(({ kind, id, title, updated, owner, shared }) =>
-    `<div class="row"><div class="title"><h3>${esc(title || readingKind(kind))}</h3>
-      <small>${readingKind(kind)}${updated > 0 ? ` · ${esc(date(updated))}` : ""}${sharing({ kind, owner, shared })}</small></div>${readingButton(kind, id)}</div>`).join("");
-  let content = rows || (isGuest() && !page?.query ? '<p class="empty muted">还没有共享给你的文章。在「我的」复制编号，发给要共享文章的人。</p>' : "") || '<p class="empty muted">没有符合条件的资料。</p>';
-  if (!page || page.loading) content = '<p class="empty muted" role="status">正在读取资料…</p>';
-  else if (page.error) content = `<div class="empty"><p role="status">${esc(page.error)}</p>
-    <div class="actions">${button("重试", "shelf-retry")}</div></div>`;
+    owner !== capabilities.member ? "他人共享" : shared ? "共享中" : "";
+  const waiting = isGuest() && !page?.query && !page?.items.length ?
+    '<p class="empty muted">还没有共享给你的文章。在「我的」复制编号，发给要共享文章的人。</p>' : null;
+  const content = !page || page.loading ? '<p class="empty muted" role="status">正在读取资料…</p>' :
+    page.error ? `<div class="empty"><p role="status">${esc(page.error)}</p>
+    <div class="actions">${button("重试", "shelf-retry")}</div></div>` : waiting;
   const pagination = page && !page.loading && (page.cursors.length > 1 || page.next) ?
     `<nav class="shelf-pages" aria-label="资料分页">
       ${button("上一页", "shelf-prev", "", "", page.cursors.length === 1)}
@@ -703,7 +712,18 @@ function renderShelf() {
   const publicHTML = view === "shelf" && canPublic() ? `<div class="actions public-entry" role="group" aria-label="公共内容">
     ${button("公共订阅", "view", "public")}${button("广场", "view", "square")}</div>` : "";
   const researchHTML = view === "today" && !page?.query ? research?.renderToday() ?? "" : "";
-  $("main-list").innerHTML = `${researchHTML}${recentHTML}${publicHTML}<section class="bucket reading-list" aria-labelledby="workspace-title">${content}${pagination}</section>`;
+  if (shelf.available()) {
+    $("main-list").innerHTML = shelf.render({ view, page, content, pagination, sharing, recent: recentHTML, agenda: researchHTML,
+      reviews: view === "shelf" && picks.length ? `<section><h2>本次复盘</h2><p>已选 ${picks.length} 段。</p>${button("去复盘", "view", "review", "link")}</section>` : "",
+      discover: publicHTML && `<section><h2>发现</h2>${publicHTML}</section>` });
+    return;
+  }
+  const rows = page?.items.map(({ kind, id, title, updated, ...item }) => {
+    const note = sharing({ kind, ...item });
+    return `<div class="row"><div class="title"><h3>${esc(title || readingKind(kind))}</h3>
+      <small>${readingKind(kind)}${updated > 0 ? ` · ${esc(date(updated))}` : ""}${note && ` · ${note}`}</small></div>${readingButton(kind, id)}</div>`;
+  }).join("");
+  $("main-list").innerHTML = `${researchHTML}${recentHTML}${publicHTML}<section class="bucket reading-list" aria-labelledby="workspace-title">${content ?? (rows || '<p class="empty muted">没有符合条件的资料。</p>')}${pagination}</section>`;
 }
 
 async function loadRecentReading() {
@@ -741,21 +761,27 @@ async function loadShelf(cursors = [""], query = $("shelf-query").value.trim(), 
   if (today === undefined) {
     const midnight = new Date();
     midnight.setHours(0, 0, 0, 0);
-    today = view === "today" ? midnight.getTime() / 1000 : 0;
+    // With a brief above it, the list goes on with everything collected before today.
+    today = view === "today" && !shelf.available() ? midnight.getTime() / 1000 : 0;
   }
   const page = { cursors, query, today, items: [], next: null, loading: true, error: "" };
   const { generation } = documentAccess;
   shelfPage = page;
   render();
-  $("workspace-title").focus();
+  $("workspace-title").focus({ preventScroll: true });
+  window.scrollTo?.(0, 0);
   if (view === "today" && !query && cursors.length === 1 && canUseRecentContinuity()) {
     loadRecentReading();
   } else if (view === "today") {
     recentReading = { items: [], loading: false, error: "" };
   }
-  if (view === "today" && !query) research?.loadToday();
+  if (view === "today" && !query) {
+    research?.loadToday();
+    if (cursors.length === 1) shelf.loadBrief();
+  }
+  if (cursors.length === 1) shelf.loadFacets();
   try {
-    const response = await post("shelf", { query, after: cursors.at(-1), today });
+    const response = await post("shelf", { query, after: cursors.at(-1), today, ...shelf.filters() });
     if (shelfPage !== page) return;
     if (!Array.isArray(response.items) || (response.next !== null && typeof response.next !== "string")) {
       throw new APIError(502, "资料清单格式不匹配");
@@ -1318,9 +1344,14 @@ function fillDraftCopies(reader) {
   for (const field of $("dialog").querySelectorAll("[data-draft-copy]")) field.value = entries[field.dataset.draftCopy].note;
 }
 
+// The reader takes the place of the page beside the side bar. Every other dialog lies above the page.
+function readerPage(html) {
+  showDialog(true, `${html}<div class="feedback" role="status" data-dialog-feedback hidden></div>`);
+}
+
 function readerMessage(message, actions = "", reader = null) {
-  modal("阅读器", `<p class="empty" role="status">${esc(message)}</p>${reader ? draftCopies(reader) : ""}`,
-    button("返回列表", "close") + actions);
+  readerPage(`<div class="reader-message"><h2 id="dialog-title">阅读器</h2><p role="status">${esc(message)}</p>${reader ? draftCopies(reader) : ""}
+    <div class="actions">${button("返回列表", "close")}${actions}</div></div>`);
   if (reader) fillDraftCopies(reader);
   $("dialog-title").setAttribute("tabindex", "-1");
   $("dialog-title").focus();
@@ -1493,6 +1524,7 @@ async function savePersonal(reader) {
     state.pending = null;
     state.conflicts = [];
     personalDrafts.delete(reader.key);
+    shelf.note(reader.kind, reader.id, values);
     state.message = "个人状态已保存。";
     return true;
   } catch (error) {
@@ -1750,12 +1782,15 @@ function showPanels(reader) {
   if (!available && reader.panel === "personal") reader.panel = null;
   if (!access.shares(reader) && reader.panel === "share") reader.panel = null;
   if (!exact.available(reader) && reader.panel === "marks") reader.panel = null;
-  for (const [name, id] of [["marks", "reader-marks"], ["layout", "reader-layout"], ["personal", "reader-personal"], ["share", "reader-share"]]) {
+  for (const [name, id] of [["outline", "reader-outline"], ["marks", "reader-marks"], ["layout", "reader-layout"], ["personal", "reader-personal"], ["share", "reader-share"]]) {
     const control = $(`${id}-toggle`);
     if (!control) return;
     $(id).hidden = reader.panel !== name;
+    if (name === "outline" && reader.panel === name) $(id).innerHTML = outlineList(reader);
     control.setAttribute("aria-expanded", String(reader.panel === name));
   }
+  $("reader-outline-toggle").hidden = headingsOf(reader).length < 2;
+  showFlags(reader);
   const toggle = $("reader-personal-toggle");
   toggle.hidden = !available;
   $("reader-share-toggle").hidden = !access.shares(reader);
@@ -1763,6 +1798,46 @@ function showPanels(reader) {
   const set = fields ? Object.entries(personalFlags).filter(([key]) => fields[key]).map(([, name]) => name) : [];
   toggle.textContent = ["个人状态", ...(personalDrafts.has(reader.key) ? ["未保存"] : set),
     ...(!draft && message && !reader.personal.busy ? ["读取失败"] : [])].join(" · ");
+}
+
+// Headings that can be seen. In a bilingual text only those of the chosen language.
+function headingsOf(reader) {
+  const pane = $("reader-scroll");
+  if (!pane || !reader.data) return [];
+  return [...pane.querySelectorAll(".reader-text h1, .reader-text h2, .reader-text h3, .reader-text h4")]
+    .filter(element => !element.closest(".reader-other, .reader-away") && element.textContent.trim())
+    .map(element => ({ element, level: Number(element.tagName[1]), name: element.textContent.trim() }));
+}
+function outlineList(reader) {
+  const headings = headingsOf(reader), top = Math.min(...headings.map(({ level }) => level));
+  return `<h3>目录</h3><ol class="outline">${headings.map(({ level, name }, index) =>
+    `<li data-level="${level - top}">${button(name, "reader-heading", index, "link")}</li>`).join("")}</ol>`;
+}
+
+const flagWords = { starred: ["加星标", "取消星标"], later: ["稍后再读", "移出稍后再读"], read: ["标为读过", "标为没读"] };
+function showFlags(reader) {
+  const { draft, busy: saving, conflicts } = reader.personal ?? {};
+  for (const control of $("dialog").querySelectorAll('[data-action="reader-flag"]')) {
+    const flag = control.dataset.value, on = draft?.[flag] === true;
+    control.hidden = !draft;
+    control.disabled = Boolean(saving || conflicts?.length);
+    control.setAttribute("aria-pressed", String(on));
+    const word = flagWords[flag][Number(on)];
+    if (flag === "read") control.textContent = word;
+    else { control.title = word; control.setAttribute("aria-label", word); }
+  }
+}
+// One click saves. It takes along what stands unsaved in the form, which belongs to the same record.
+async function toggleFlag(reader, flag) {
+  const state = reader?.personal;
+  if (!state?.draft || state.busy || !Object.hasOwn(personalFlags, flag)) return;
+  $(`reader-personal-${flag}`).checked = !state.draft[flag];
+  updatePersonalDraft(reader, state);
+  if (await savePersonal(reader)) return;
+  if (reading === reader && reader.data && reader.personal === state) {
+    reader.panel = "personal";
+    showPanels(reader);
+  }
 }
 
 const pictureTypes = [[/\.jpe?g$/i, "image/jpeg"], [/\.png$/i, "image/png"], [/\.webp$/i, "image/webp"], [/\.gif$/i, "image/gif"]];
@@ -1835,25 +1910,38 @@ function renderReader(reader, focusAction) {
       </form>` : ""}
     </div>`;
   }).join("");
-  modal(data.title || readingKind(kind), `<div class="reader-shell">
-    <div class="reader-bar">${tabs}
+  const listed = shelf.find(kind, reader.id);
+  const facts = [listed?.category, listed?.source, data.updated > 0 ? date(data.updated) : ""].filter(Boolean);
+  const flag = name => `<button type="button" class="flag" data-action="reader-flag" data-value="${name}" hidden><svg class="icon" aria-hidden="true"><use href="#i-${name}"></use></svg></button>`;
+  const panel = (name, id, label) => `<button type="button" id="${id}-toggle" data-action="reader-panel" data-value="${name}" aria-controls="${id}" hidden>${label}</button>`;
+  readerPage(`<div class="reader-shell">
+    <div class="reader-bar">
+      <button type="button" class="reader-back" data-action="close"><svg class="icon" aria-hidden="true"><use href="#i-back"></use></svg>返回列表</button>
+      ${tabs}
       <div id="reader-language" class="actions reader-tabs" role="group" aria-label="语言" hidden>${readerView.languages.map(([value, name]) =>
         `<button type="button" data-action="reader-language" data-value="${value}">${name}</button>`).join("")}</div>
       <p id="reader-progress" class="muted"></p>
-      <div class="actions reader-more">${original}
-        <button type="button" id="reader-marks-toggle" data-action="reader-panel" data-value="marks" aria-controls="reader-marks" hidden></button>
-        <button type="button" id="reader-personal-toggle" data-action="reader-panel" data-value="personal" aria-controls="reader-personal" hidden></button>
-        <button type="button" id="reader-share-toggle" data-action="reader-panel" data-value="share" aria-controls="reader-share" hidden>共享</button>
-        <button type="button" id="reader-layout-toggle" data-action="reader-panel" data-value="layout" aria-controls="reader-layout">版式</button></div></div>
+      <div class="actions reader-more">
+        ${panel("outline", "reader-outline", "目录")}
+        ${flag("starred")}${flag("later")}
+        ${panel("marks", "reader-marks", "")}
+        ${panel("personal", "reader-personal", "")}
+        ${panel("share", "reader-share", "共享")}
+        <button type="button" id="reader-layout-toggle" data-action="reader-panel" data-value="layout" aria-controls="reader-layout">版式</button>
+        <button type="button" id="reader-focus" data-action="reader-focus" aria-pressed="${document.body.classList.contains("focused")}" aria-label="专注" title="专注"><svg class="icon" aria-hidden="true"><use href="#i-focus"></use></svg></button></div></div>
+    <section id="reader-outline" class="reader-panel" aria-label="目录" hidden></section>
     ${layoutPanel()}
     <section id="reader-marks" class="reader-panel" aria-label="划线与笔记" hidden></section>
     <section id="reader-personal" class="reader-panel" aria-label="个人状态" hidden></section>
     <section id="reader-share" class="reader-panel" aria-label="共享" hidden></section>
-    <div id="reader-public"></div>
-    ${reader.draft.copies.length ? draftCopies(reader) : ""}
     <div id="reader-scroll" tabindex="0" role="region" aria-label="${sectionName(kind, section)}">
+      <header class="reader-head"><h2 id="dialog-title">${esc(data.title || readingKind(kind))}</h2>
+        <p class="muted">${facts.map(esc).join(" · ")}</p>${original}</header>
+      <div id="reader-public"></div>
+      ${reader.draft.copies.length ? draftCopies(reader) : ""}
       ${content || '<p class="empty muted">暂无可阅读内容。</p>'}
-    </div>${exact.bar}</div>`, button("返回列表", "close"));
+      <footer class="reader-end"><button type="button" data-action="reader-flag" data-value="read" hidden></button></footer>
+    </div>${exact.bar}</div>`);
   exact.render(reader);
   renderPersonal(reader);
   access.renderShare(reader);
@@ -1872,7 +1960,8 @@ function renderReader(reader, focusAction) {
     anchor.classList.add("review-focus");
     anchor.tabIndex = -1;
   }
-  if (anchor) pane.scrollTop += anchor.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+  // The first paragraph opens with the title above it.
+  if (anchor && (paragraph > 0 || reader.citation)) pane.scrollTop += anchor.getBoundingClientRect().top - pane.getBoundingClientRect().top;
   reader.scrollTop = pane.scrollTop;
   pane.addEventListener("scroll", () => trackReadingScroll(reader, pane));
   const [action, value] = focusAction ?? [];
@@ -2058,8 +2147,10 @@ function changeMark(reader, paragraph, note, remove = false, fromEditor = false)
   return true;
 }
 
-async function returnFromReader() {
+// `next` is a sidebar entry to open afterwards.
+async function returnFromReader(next = null) {
   const reader = reading;
+  if (reader) reader.next = next;
   if (!reader?.data) return $("dialog").close();
   const state = reader.personal;
   if (personalDrafts.has(reader.key) && state?.draft && !state.leave && !reader.returning) {
@@ -2069,6 +2160,7 @@ async function returnFromReader() {
     if (reading !== reader || !$("dialog").open || !reader.data) return;
     if (!saved) {
       // Never trap the person here. The edits stay in this page and return with the document.
+      reader.next = null;
       if (reader.personal) reader.personal.leave = true;
       reader.panel = "personal";
       showPanels(reader);
@@ -2859,11 +2951,38 @@ function changeBatch(payload) {
 }
 
 function modal(title, body, actions = button("关闭", "close")) {
+  showDialog(false, `<h2 id="dialog-title">${esc(title)}</h2>${body}
+    <div class="feedback" role="status" data-dialog-feedback hidden></div><div class="actions">${actions}</div>`);
+}
+
+let turning = false;
+function showDialog(asPage, html) {
   const dialog = $("dialog");
-  dialog.innerHTML = `<h2 id="dialog-title">${esc(title)}</h2>${body}
-    <div class="feedback" role="status" data-dialog-feedback hidden></div><div class="actions">${actions}</div>`;
-  if (!dialog.open) dialog.showModal();
-  else dialog.querySelector("button, input, select")?.focus();
+  const wasPage = dialog.classList.contains("as-page");
+  if (dialog.open && wasPage !== asPage) {
+    // The same element changes its place. Nobody has closed anything.
+    turning = true;
+    dialog.close();
+    turning = false;
+  }
+  dialog.classList.toggle("as-page", asPage);
+  $("workspace").inert = asPage;
+  dialog.innerHTML = html;
+  if (dialog.open) dialog.querySelector("button, input, select")?.focus();
+  else if (asPage) {
+    dialog.show();
+    keepStep();
+  } else dialog.showModal();
+}
+
+// The browser's own back button leaves an article first, then goes back through the pages.
+const steps = globalThis.history?.pushState ? globalThis.history : null;
+let stepping = false;
+function keepStep() {
+  if (steps && !steps.state?.article) steps.pushState({ view, article: true }, "");
+}
+function stepView() {
+  if (steps && !stepping && steps.state?.view !== view) steps[steps.state?.view ? "pushState" : "replaceState"]({ view }, "");
 }
 
 function deviceList(response) {
@@ -3020,9 +3139,25 @@ function setView(next) {
     shelfPage = null;
     pairingTicket = null;
     access.leave();
+    shelf.clear();
     $("shelf-query").value = "";
   }
   view = next;
+  stepView();
+}
+
+// Loads what the page needs. Pages that only show the subscription list need nothing more.
+function enter(name) {
+  if (view !== name || !inbox) return true;
+  if (publicViews.has(name)) loadPublicView();
+  else if (name === "profile") refreshProfile(false);
+  else if (name === "review") { listReviews(); verifyReview(); }
+  else if (name === "research") research.enter();
+  else if (name === "members") access.enter();
+  else if (isShelf()) loadShelf();
+  else if (["jobs", "overview", "results"].includes(name)) run(loadJobs);
+  else return false;
+  return true;
 }
 
 function clearJobSelection() {
@@ -3588,6 +3723,22 @@ exact = globalThis.createExactMarks({
   }
 });
 
+shelf = globalThis.createShelf({
+  $, esc, button, option, post, notify, errorText, rerender: render,
+  capabilities: () => capabilities, marks: canSyncPersonal,
+  lost: () => disconnect("会话已失效，请重新连接。", true),
+  find: (kind, id) => shelfPage?.items.find(item => item.kind === kind && item.id === id),
+  readable: item => item.kind !== "doc" || !documentAccess.unavailable.has(item.id),
+  waiting: () => inbox.items.filter(item => item.state === "new" && selectable(item)).length,
+  canCheck: () => canManage && inbox.sources.length > 0,
+  desk: () => isGuest() ? [] : [
+    { name: "订阅与待处理", view: "inbox", sign: "add", count: inbox.items.filter(item => item.state === "new").length },
+    { name: "任务中心", view: "jobs", sign: "tasks" },
+    ...(research?.available() ? [{ name: "研究项目", view: "research", sign: "research" }] : [])],
+  show: () => { if (view !== "shelf") setView("shelf"); $("shelf-query").value = ""; },
+  load: () => { if (isShelf()) loadShelf(); }
+});
+
 // investment.js is optional: without it the page works as before.
 research = globalThis.createInvestment?.({
   $, esc, button, option, modal, notify, post, errorText, disconnect, paragraphs, download,
@@ -3609,7 +3760,22 @@ $("connect").addEventListener("submit", event => {
   connect();
 });
 
-function connect() {
+// A reload keeps the session. The token stays in this tab only and goes when the tab closes or the session ends.
+const sessionKey = "spark.session";
+function remember(value = token) {
+  try {
+    if (value) sessionStorage.setItem(sessionKey, JSON.stringify({ token: value, view }));
+    else sessionStorage.removeItem(sessionKey);
+  } catch { /* No storage: a reload asks for the token, as before. */ }
+}
+function remembered() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(sessionKey));
+    return typeof saved?.token === "string" && saved.token ? saved : null;
+  } catch { return null; }
+}
+
+function connect(last = "") {
   if (!token) return;
   $("disconnect").hidden = false;
   run(async () => {
@@ -3625,9 +3791,15 @@ function connect() {
     if (!inbox) return;
     showIssued("");
     const home = isGuest() ? "shelf" : "today";
-    if (!canOpenView(home)) return;
-    setView(home);
-    loadShelf();
+    const start = (last === "shelf" || workbenchViews.has(last) || last === "profile") && canOpenView(last) ? last : home;
+    if (canOpenView(start)) setView(start);
+    remember();
+    if (isShelf()) loadShelf();
+    else {
+      shelf.loadFacets();
+      // The page behind an entry loads the way a click on it does, once this connection is settled.
+      if (view !== "inbox") setTimeout(() => enter(view));
+    }
   }, () => { token = ""; access.reset(); canManage = canPause = canRetry = canBatch = canSchedule = canProcessEpisodes = false; });
 }
 
@@ -3867,8 +4039,29 @@ document.addEventListener("visibilitychange", () => {
   verifyAccess();
   refreshMarks();
 });
-window.addEventListener("pagehide", () => disconnect());
-$("theme").addEventListener("change", event => { document.documentElement.dataset.theme = event.target.value; });
+window.addEventListener("pagehide", () => {
+  const saved = remembered();
+  disconnect();
+  if (saved) try { sessionStorage.setItem(sessionKey, JSON.stringify(saved)); } catch { /* See remember. */ }
+});
+// Also when the browser brings the whole page back from its memory.
+window.addEventListener("pageshow", () => {
+  const saved = !token && remembered();
+  if (!saved) return;
+  token = saved.token;
+  connect(saved.view);
+});
+const themeKey = "spark.theme";
+function showTheme(value) {
+  if (![...$("theme").options].some(entry => entry.getAttribute("value") === value)) return;
+  $("theme").value = value;
+  document.documentElement.dataset.theme = value;
+}
+try { showTheme(localStorage.getItem(themeKey)); } catch { /* No storage: the theme lasts as long as the page. */ }
+$("theme").addEventListener("change", event => {
+  showTheme(event.target.value);
+  try { localStorage.setItem(themeKey, event.target.value); } catch { /* See above. */ }
+});
 for (const [id, labels] of [["state", { attention: "需处理", ...states }], ["job-state", taskStates]]) {
   $(id).innerHTML = option("", "全部状态") + Object.entries(labels).map(([value, name]) => option(value, name)).join("");
   $(id).value = "";
@@ -3955,7 +4148,13 @@ $("import-form").addEventListener("submit", event => {
 
 $("shelf-form").addEventListener("submit", event => {
   event.preventDefault();
-  if (inbox && isShelf() && !busy) loadShelf();
+  if (!inbox || !isShelf() || busy) return;
+  if (view === "today" && shelf.available() && $("shelf-query").value.trim()) {
+    const query = $("shelf-query").value;
+    setView("shelf");
+    $("shelf-query").value = query;
+  }
+  loadShelf();
 });
 
 $("main-list").addEventListener("toggle", event => {
@@ -3977,19 +4176,26 @@ $("dialog").addEventListener("cancel", event => {
     event.preventDefault();
     research.act("inv-cancel", "");
   }
-  if (reading && !busy) {
-    // Escape closes the open panel first.
-    if (reading.data && reading.panel) {
-      const { panel } = reading;
-      reading.panel = null;
-      showPanels(reading);
-      $(`reader-${panel}-toggle`)?.focus();
-    } else returnFromReader();
-  }
+  if (reading && !busy) escapeReader();
 });
+// Escape closes the open panel first.
+function escapeReader() {
+  if (reading.data && reading.panel) {
+    const { panel } = reading;
+    reading.panel = null;
+    showPanels(reading);
+    $(`reader-${panel}-toggle`)?.focus();
+  } else returnFromReader();
+}
 $("dialog").addEventListener("close", () => {
-  if ($("dialog").open) return;
+  if (turning || $("dialog").open) return;
   const reader = reading;
+  $("workspace").inert = false;
+  $("dialog").classList.remove("as-page");
+  document.body.classList.remove("focused");
+  // Going back arrives later and would undo a page opened right now, so that page takes over this step.
+  const onward = reader?.next && inbox;
+  if (steps?.state?.article) onward ? steps.replaceState({}, "") : steps.back();
   stopReading();
   if (reader) exact.closed(reader);
   research?.closed();
@@ -4015,6 +4221,43 @@ $("dialog").addEventListener("close", () => {
     const target = opener.isConnected ? opener : replacement;
     (target ?? (isShelf() ? $("shelf-query") : currentTab()))?.focus();
   }
+  if (onward) {
+    const { action, value } = reader.next;
+    [...$("sidebar").querySelectorAll("button")].find(el => el.dataset.action === action && el.dataset.value === value)?.click();
+    stepView();
+  }
+});
+
+// Not a modal dialog, so the browser reports no Escape for it.
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || event.defaultPrevented || !$("dialog").open || !$("dialog").classList.contains("as-page")) return;
+  event.preventDefault();
+  if (busy || !reading) return;
+  if (document.body.classList.contains("focused")) setFocus(false);
+  else escapeReader();
+});
+
+function setFocus(on) {
+  if (!reading?.data) return;
+  keepPlace(reading, () => document.body.classList.toggle("focused", on));
+  $("reader-focus").setAttribute("aria-pressed", String(on));
+}
+
+window.addEventListener("popstate", event => {
+  if (!inbox) return;
+  if (reading && $("dialog").open) {
+    const reader = reading;
+    // Unsaved work keeps the article open. Then the step is put back, and a second one leaves.
+    returnFromReader().then(() => { if (reading === reader && !reader.returning) keepStep(); });
+    return;
+  }
+  const next = event.state?.view;
+  if (!next || next === view || event.state.article || $("dialog").open) return;
+  stepping = true;
+  try {
+    setView(next);
+    if (view === next) { remember(); if (!enter(next)) render(); }
+  } finally { stepping = false; }
 });
 
 $("dialog").addEventListener("submit", event => {
@@ -4064,6 +4307,12 @@ document.addEventListener("change", event => {
     render();
     [...$("main-list").querySelectorAll("[data-job-select]")].find(el => el.dataset.jobSelect === jobId)?.focus();
   }
+  const filter = event.target.dataset.shelfFilter;
+  if (filter && isShelf()) {
+    shelf.pick(filter, event.target.value);
+    $("main-list").querySelector(`[data-shelf-filter="${filter}"]`)?.focus();
+    return;
+  }
   const id = event.target.dataset.select;
   if (id !== undefined) {
     changeSelection(id, event.target.checked);
@@ -4080,9 +4329,14 @@ document.addEventListener("click", event => {
   const control = event.target.closest("button[data-action]");
   if (!control || control.disabled || control.hidden || busy || !inbox) return;
   const { action, value } = control.dataset;
+  if (reading && $("dialog").open && $("sidebar").contains(control)) {
+    // The article is left the usual way, with everything saved, and the entry opens afterwards.
+    returnFromReader({ action, value });
+    return;
+  }
   const item = getItem(value);
   const source = getSource(value);
-  if (publicAction(action, value) || access.act(action, value) || exact.act(action, value) || research?.act(action, value)) return;
+  if (publicAction(action, value) || access.act(action, value) || exact.act(action, value) || research?.act(action, value) || shelf.act(action, value)) return;
   switch (action) {
     case "profile-disconnect": leaveSession(); return;
     case "profile-refresh":
@@ -4115,13 +4369,9 @@ document.addEventListener("click", event => {
       if (readingViews.has(value) && capabilities?.reading !== true) return;
       setView(value);
       if (view !== value) return;
-      if (publicViews.has(value)) { loadPublicView(); return; }
-      if (value === "profile") { refreshProfile(false); return; }
-      if (view === "review") { listReviews(); verifyReview(); return; }
-      if (view === "research") { research.enter(); return; }
-      if (view === "members") { access.enter(); return; }
-      if (isShelf()) { loadShelf(); return; }
-      if (["jobs", "overview", "results"].includes(value)) { run(loadJobs); return; }
+      remember();
+      if (isShelf()) { shelf.clear(); $("shelf-query").value = ""; }
+      if (enter(value)) return;
       break;
     case "shelf-retry":
       if (isShelf() && shelfPage) loadShelf(shelfPage.cursors, shelfPage.query, shelfPage.today);
@@ -4236,6 +4486,16 @@ document.addEventListener("click", event => {
       });
       if (reading.panel === "share") access.openShare(reading);
       return;
+    case "reader-focus": setFocus(!document.body.classList.contains("focused")); return;
+    case "reader-flag": toggleFlag(reading, value); return;
+    case "reader-heading": {
+      const heading = reading?.data && headingsOf(reading)[Number(value)]?.element;
+      if (!heading) return;
+      heading.scrollIntoView({ block: "start" });
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+      return;
+    }
     case "reader-language":
       if (reading?.data) changeLayout(reading, "language", value);
       return;
