@@ -21,6 +21,8 @@ import Observation
         let cited: [DiscussPrompt.Source]
         /// What the person should know about it, such as that a long text was not sent whole.
         public let remark: String
+        /// Whose words the model saw, also in articles that the answer does not name.
+        var accounts = Set<String>()
     }
 
     private struct Saved: Codable {
@@ -133,7 +135,7 @@ import Observation
             try Task.checkCancellation()
             guard !found.isEmpty else { return Turn(question: question, answer: DiscussPrompt.notFound, sources: [], cited: [], remark: "找的是：" + reply.terms.joined(separator: "、")) }
             status = "正在用 \(found.count) 篇材料写回答…"
-            let materials = found.map(\.material)
+            let materials = found.map(\.material), accounts = try await library.accounts(of: found.map(\.source.path), states)
             let prompt = if let total { DiscussPrompt.listPrompt(question: question, history: history, materials: materials, total: total, tag: "", style: ReviewPrompt.style) } else {
                 DiscussPrompt.answerPrompt(question: question, history: history, materials: materials, tag: "", style: ReviewPrompt.style)
             }
@@ -142,7 +144,7 @@ import Observation
             guard !text.isEmpty else { throw ModelClient.Failure("模型没有写出内容，请重试。") }
             let cited = LibraryQuestions.cited(text, found)
             return Turn(question: question, answer: text, sources: cited.map { Source(id: $0.path, number: $0.n, title: $0.title, about: ($0.source == $0.kind ? [$0.kind, $0.date] : [$0.source, $0.kind, $0.date]).joined(separator: " · ")) },
-                        cited: cited, remark: "")
+                        cited: cited, remark: "", accounts: accounts)
         }
     }
 
@@ -163,8 +165,8 @@ import Observation
                                                   generated: "\(ReviewLead.zhStamp(.now))（在手机上生成，\(assistant.choice?.model ?? "模型")）")
                 var known = Set<String>()
                 let id = "report-" + UUID().uuidString.lowercased(), body = made.meta.map { "- " + $0 }.joined(separator: "\n") + "\n\n" + made.body
-                let new = try await library.report(id, title: made.title, body: body, summary: turns[0].answer.replacing(/\s+/, with: " "), writer: assistant.choice?.title ?? "",
-                                                   sources: turns.flatMap(\.sources).map(\.id).filter { known.insert($0).inserted })
+                let new = try await library.report(id, title: made.title, body: body, summary: ArticleText.plain(turns[0].answer).replacing(/\s+/, with: " "), writer: assistant.choice?.title ?? "",
+                                                   sources: turns.flatMap(\.sources).map(\.id).filter { known.insert($0).inserted }, accounts: Set(turns.flatMap(\.accounts)))
                 await local?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
                 (status, report) = ("已存成一篇复盘。", id)
             }

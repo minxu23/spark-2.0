@@ -280,7 +280,10 @@ import Testing
         try await add(session, "own", "自己的", text)
         try await add(session, "one", "甲的", text, origin: "one")
         try await add(session, "two", "乙的", text, origin: "two")
-        for (articles, origin) in [(["own", "one"], "one"), (["one", "two"], "several")] {
+        // A note can come from an account although its article is the person's own.
+        try await add(session, "noted", "有笔记的", text)
+        session.local?.store.change(.init(kind: .doc, id: "noted")) { ($0.reflection, $0.reflectionOrigin) = ("丙写的", "three") }
+        for (articles, origin) in [(["own", "one"], "one"), (["one", "two"], "several"), (["own", "noted"], "three")] {
             episodes.start(Review(.picked, articles: articles))
             await episodes.finished()
             #expect(try await session.library!.entry(try #require(episodes.jobs.last?.id))?.origin == origin)

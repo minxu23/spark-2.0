@@ -77,7 +77,8 @@ extension Connection {
 extension ReadingRecord {
     var state: LocalLibrary.State {
         .init(read: read?.value == true, starred: starred?.value == true, later: later?.value == true,
-              marks: highlights.map { .init(id: $0.id, quote: $0.quote ?? "", note: $0.note) }, reflection: reflection, opened: [stayed, moved].compactMap { $0 }.max())
+              marks: highlights.map { .init(id: $0.id, quote: $0.quote ?? "", note: $0.note) }, reflection: reflection, opened: [stayed, moved].compactMap { $0 }.max(),
+              accounts: Set(highlights.compactMap(\.origin) + [reflectionOrigin].compactMap { $0 }))
     }
 }
 

@@ -215,7 +215,7 @@ extension Episodes {
         let id = job.id, desk = job.desk, keep = Review.Keeper(library: library, desk: desk), client = try chosen()
         var written = try await library.entry(id).map { ($0.title, $0.rev) }
         if written == nil {
-            let ask = ask(desk, client), texts = try await library.texts(), states = states
+            let states = states, ask = ask(desk, client), texts = try await library.texts()
             step(id, "正在读资料库")
             var review = review
             review.begun = try await keep("begun") { .now }
@@ -228,6 +228,8 @@ extension Episodes {
                 await library.forgetAnswers(for: desk)
                 throw error
             }
+            // Now, because an article may be gone when the answer comes.
+            let accounts = try await keep("accounts") { [library] in try await library.accounts(of: draft.sources, states) }
             step(id, "正在用 \(draft.sources.count) 篇写复盘")
             let (title, text) = review.kind == .claims ? ("", try await ask(draft.prompt, 8000, 1200)) : ReviewPrompt.splitTitle(try await ask(draft.prompt, 8000, 1200))
             let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -237,7 +239,7 @@ extension Episodes {
             guard self.job(id)?.wish == job.wish else { throw Gone() }
             let facts = ["生成时间：\(ReviewLead.zhStamp(.now))（在手机上生成，\(client.choice.model)）"] + (title.isEmpty ? [] : draft.titled) + draft.facts
             let body = [facts.map { "- " + $0 }.joined(separator: "\n"), draft.lead, answer, "## 出处\n\n" + draft.names.map { "- " + $0 }.joined(separator: "\n")].joined(separator: "\n\n")
-            written = try await library.report(id, title: title.isEmpty ? draft.title : draft.prefix + title, body: body, summary: draft.lead, writer: client.choice.title, sources: draft.sources)
+            written = try await library.report(id, title: title.isEmpty ? draft.title : draft.prefix + title, body: body, summary: draft.lead, writer: client.choice.title, sources: draft.sources, accounts: accounts)
         }
         guard let written else { throw Gone() }
         rename(id, written.0)

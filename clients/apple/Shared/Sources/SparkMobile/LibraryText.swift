@@ -100,13 +100,18 @@ extension LocalLibrary {
         try all().filter { !$0.archived && $0.page == nil && !["报告", "简报"].contains($0.category) }.map { LibraryText($0, in: folder($0.id)) }
     }
 
+    /// The accounts whose words a model saw: those of the articles, and those of the notes on them.
+    func accounts(of articles: [String], _ states: [String: State]) throws -> Set<String> {
+        Set(try articles.compactMap { try entry($0)?.origin } + articles.flatMap { states[$0]?.accounts ?? [] })
+    }
+
     /// Stores a finished report. The same one again changes nothing.
-    func report(_ id: String, title: String, body: String, summary: String, writer: String, sources: [String]) throws -> (title: String, rev: Int) {
+    func report(_ id: String, title: String, body: String, summary: String, writer: String, sources: [String], accounts: Set<String>) throws -> (title: String, rev: Int) {
         if let known = try entry(id) { return (known.title, known.rev) }
-        let origins = Set(try sources.compactMap { try entry($0)?.origin }), now = Int(Date().timeIntervalSince1970)
+        let now = Int(Date().timeIntervalSince1970)
         var new = Entry(id: id, title: String(title.prefix(300)), rev: 1, created: now, updated: now, category: "报告", source: "复盘", summary: String(summary.prefix(160)))
         // Words of one account must not reach another one. Those of two accounts stay on this phone.
-        (new.writer, new.sources, new.origin) = (writer, sources, origins.count > 1 ? "several" : origins.first)
+        (new.writer, new.sources, new.origin) = (writer, sources, accounts.count > 1 ? "several" : accounts.first)
         try create(new, body: body, files: [])
         return (new.title, 1)
     }

@@ -187,6 +187,23 @@ private actor ArticleService {
         #expect(sync.problem == nil && sync.held.isEmpty)
     }
 
+    /// A report of this phone goes to the service once. One with the words of another account does not.
+    @Test func reportsOfThisPhoneGoThere() async throws {
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        _ = try await library.report("report-own", title: "综合小结", body: "正文", summary: "", writer: "m", sources: ["x"], accounts: [])
+        _ = try await library.report("report-other", title: "别人的", body: "正文", summary: "", writer: "m", sources: ["x"], accounts: ["other"])
+        _ = try await library.report("report-both", title: "两边的", body: "正文", summary: "", writer: "m", sources: ["x"], accounts: ["other", "third"])
+        await sync.run(whole: true)
+        #expect(await service.articles["report-own"]?.category == "报告")
+        #expect(await service.articles.count == 1)
+        await service.forgetOperations()
+        await sync.run(whole: true)
+        #expect(await !service.operations.contains { ["put", "read", "archive"].contains($0) })
+        #expect(sync.problem == nil && sync.held.isEmpty)
+        #expect(try await library.entry("report-own")?.sources == ["x"])
+    }
+
     @Test func theSideThatChangedCounts() async throws {
         await service.set { $0.articles["a"] = .init(title: "甲", body: "旧"); $0.articles["b"] = .init(title: "乙", body: "旧") }
         let (session, sync) = try await connected()

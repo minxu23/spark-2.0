@@ -245,6 +245,7 @@ struct ReaderView: View {
                     if outline.count > 1 {
                         Button("目录") { outlining = true }
                     }
+                    if page.episodes != nil, !page.current.isEmpty { Button("追问…") { asking = true } }
                     Toggle("稍后再读", isOn: Binding(get: { state.later == true }, set: { page.set(.later, $0) }))
                     Toggle("已读", isOn: Binding(get: { state.read == true }, set: { page.set(.read, $0) }))
                     if page.item.kind == .doc { Button("附件") { listing = true } }
@@ -253,7 +254,6 @@ struct ReaderView: View {
                         Button("编辑标题和正文") { editor = page.editor() }
                         Button("移到废纸篓", role: .destructive) { archiving = true }
                     }
-                    if page.episodes != nil, !page.current.isEmpty { Button("追问…") { asking = true } }
                     if let episodes = page.episodes { EpisodeActions(page: page, episodes: episodes, showWords: { (part, wording) = (nil, true) }, listen: { listening = true }, again: { rewriting = true }) }
                     if let original = page.original {
                         Link(page.item.kind == .job ? "在浏览器打开视频" : "在浏览器打开原网页", destination: original)

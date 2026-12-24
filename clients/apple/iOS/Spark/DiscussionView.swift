@@ -21,7 +21,7 @@ struct DiscussionView: View {
                     ForEach(discussion.turns) { turn in
                         TurnView(turn: turn) { opened = discussion.page($0.id, title: $0.title) }.id(turn.id)
                     }
-                    if let asking = discussion.asking { Text(verbatim: asking).font(.rowTitle).foregroundStyle(Color.tone(.ink)) }
+                    if let asking = discussion.asking { Text(simplified: asking).font(.rowTitle).foregroundStyle(Color.tone(.ink)) }
                     VStack(alignment: .leading, spacing: 12) {
                         if !discussion.status.isEmpty {
                             HStack(spacing: 10) {
@@ -100,7 +100,7 @@ private struct TurnView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(verbatim: turn.question).font(.rowTitle).textSelection(.enabled).accessibilityAddTraits(.isHeader)
+            Text(simplified: turn.question).font(.rowTitle).textSelection(.enabled).accessibilityAddTraits(.isHeader)
             AnswerView(text: turn.answer)
             if !turn.remark.isEmpty { Text(simplified: turn.remark).font(.meta).foregroundStyle(Color.tone(.muted)) }
             if !turn.sources.isEmpty {
@@ -111,8 +111,8 @@ private struct TurnView: View {
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
                                 Text("[\(source.number)]").monospacedDigit().foregroundStyle(Color.tone(.muted))
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(verbatim: source.title)
-                                    Text(verbatim: source.about).font(.meta).foregroundStyle(Color.tone(.muted))
+                                    Text(simplified: source.title)
+                                    Text(simplified: source.about).font(.meta).foregroundStyle(Color.tone(.muted))
                                 }
                                 .multilineTextAlignment(.leading)
                             }
@@ -168,7 +168,12 @@ private struct AnswerBlock: View {
         }
     }
 
-    private func words(_ text: String) -> Text { Text(ArticleText.inline(text)) }
+    private func words(_ text: String) -> Text {
+        var words = ArticleText.inline(text)
+        // A sheet does not know the language of the app.
+        words.languageIdentifier = "zh-Hans"
+        return Text(words)
+    }
 }
 
 /// Lets the person choose a model on the way to something that needs one.

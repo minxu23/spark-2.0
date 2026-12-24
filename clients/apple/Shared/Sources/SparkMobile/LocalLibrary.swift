@@ -34,6 +34,8 @@ public actor LocalLibrary {
         var reflection = ""
         /// When it was read last, on this phone or on another one.
         var opened: Date?
+        /// The accounts that some of the notes came from.
+        var accounts = Set<String>()
 
         var notes: Int { marks.count + (reflection.isEmpty ? 0 : 1) }
     }
