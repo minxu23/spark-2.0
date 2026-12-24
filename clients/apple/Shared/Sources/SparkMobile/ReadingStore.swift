@@ -65,7 +65,7 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     var flagsWait: Bool { [read, starred, later].contains { $0 != nil && $0?.agreed == nil } }
     var remarkWaits: Bool { reflection != (remark?.agreed ?? "") }
     /// Whether the service has yet to hear of something that a person did here on purpose.
-    var waits: Bool { flagsWait || remarkWaits || removed?.isEmpty == false || highlights.contains(where: \.waits) }
+    public var waits: Bool { flagsWait || remarkWaits || removed?.isEmpty == false || highlights.contains(where: \.waits) }
     /// Notes that no other device can show yet.
     var hasOwnNotes: Bool { remarkWaits || highlights.contains { !$0.isShared } }
 

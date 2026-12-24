@@ -79,7 +79,7 @@ public struct Highlight: Codable, Sendable, Equatable, Identifiable {
     public internal(set) var doubled: Bool?
 
     var key: String { name ?? id.uuidString }
-    var waits: Bool { agreed != note }
+    public var waits: Bool { agreed != note }
     /// Whether the service has it, perhaps with older words.
     public var isShared: Bool { agreed != nil }
 

@@ -13,8 +13,13 @@ private actor PersonalService {
     /// Replies of these operations get lost once.
     var losing = Set<String>(), away = false, refuseQuotes = Set<String>()
     var expired = false
+    /// Another device writes these just before the next save arrives.
+    var rival: String?
 
     func set(_ change: @Sendable (isolated PersonalService) -> Void) { change(self) }
+
+    /// Reads inside the actor, because its dictionaries may not leave it.
+    func get<T: Sendable>(_ read: @Sendable (isolated PersonalService) -> T) -> T { read(self) }
 
     nonisolated var send: SparkTransport.Send { { request, certificate, limits in try await self.answer(request, certificate, limits) } }
 
@@ -42,6 +47,10 @@ private actor PersonalService {
         case "personal_patch":
             let request = input["request"] as! String
             if let receipt = receipts[request] { return try reply(200, receipt) }
+            if let words = rival {
+                (rival, version, fields["remark"]) = (nil, version + 1, words)
+                for name in marks.keys { marks[name]!["note"] = words }
+            }
             guard input["baseVersion"] as? Int == version, input["sourceRev"] as? Int == rev else { return try reply(409, ["error": "revision_conflict"]) }
             var new = marks
             for (name, value) in input["set"] as? [String: Any] ?? [:] {
@@ -96,24 +105,24 @@ private actor PersonalService {
     @Test func highlightsReachTheOtherPhone() async throws {
         let service = PersonalService(), one = try await phone(service).page(.sample("a"))
         await one.open()
-        let id = try #require(one.highlight(6..<10, at: [0]))
+        let id = try #require(one.highlight(7..<11, at: [0]))
         one.setNote(id, "想法")
         one.setReflection("读后感")
         one.set(.starred, true)
         #expect(await until { !one.record.waits })
-        #expect(await service.marks[id.uuidString]?["quote"] as? String == "两项**安排**")
-        #expect(await service.fields["remark"] as? String == "读后感")
+        #expect(await service.get { $0.marks[id.uuidString]?["quote"] as? String } == "两项**安排**")
+        #expect(await service.get { $0.fields["remark"] as? String } == "读后感")
 
         let two = try await phone(service, "two").page(.sample("a"))
         await two.open()
         #expect(two.record.highlights.map(\.note) == ["想法"] && two.record.reflection == "读后感" && two.state.starred == true)
-        #expect(two.spots[id] == Spot(path: [0], range: 6..<10, quote: "两项安排"))
-        #expect(two.highlights(at: [0]).first?.range == 6..<10)
+        #expect(two.spots[id] == Spot(path: [0], range: 7..<11, quote: "两项安排"))
+        #expect(two.highlights(at: [0]).first?.range == 7..<11)
 
         two.removeHighlight(id)
         two.set(.starred, false)
         #expect(await until { !two.record.waits })
-        #expect(await service.marks.isEmpty)
+        #expect(await service.get { $0.marks.isEmpty })
         await one.open()
         #expect(one.record.highlights.isEmpty && one.spots.isEmpty && one.state.starred == false)
     }
@@ -127,6 +136,9 @@ private actor PersonalService {
         await service.set { $0.away = true }
         two.setNote(id, "平板写的")
         two.setReflection("平板")
+        let sync = try #require(two.connection?.sync)
+        #expect(await until { !sync.isWorking && sync.waiting == 1 })
+        try await Task.sleep(for: .milliseconds(50))
         await service.set { $0.away = false }
         one.setNote(id, "手机写的")
         one.setReflection("手机")
@@ -139,6 +151,23 @@ private actor PersonalService {
         #expect(Set(one.record.highlights.map(\.note)) == ["平板写的", "手机写的"] && one.record.reflection == "手机\n\n平板")
     }
 
+    @Test func aRefusedSaveKeepsWhatWasWritten() async throws {
+        let service = PersonalService(), page = try await phone(service).page(.sample("a"))
+        await page.open()
+        let id = try #require(page.highlight(0..<3, at: [1]))
+        #expect(await until { !page.record.waits })
+        // Sent, but another device was faster.
+        await service.set { $0.rival = "别处一" }
+        page.setReflection("这里一")
+        #expect(await until { !page.record.waits })
+        #expect(page.record.reflection == "别处一\n\n这里一")
+        await service.set { $0.rival = "别处二" }
+        page.setNote(id, "这里二")
+        #expect(await until { !page.record.waits })
+        #expect(Set(page.record.highlights.map(\.note)) == ["别处二", "这里二"])
+        #expect(await service.get { Set($0.marks.values.map { $0["note"] as? String }) } == ["别处二", "这里二"])
+    }
+
     @Test func aLostReplyDoublesNothing() async throws {
         let service = PersonalService(), page = try await phone(service).page(.sample("a"))
         await page.open()
@@ -148,7 +177,7 @@ private actor PersonalService {
         #expect(await until { !page.record.waits })
         await page.open()
         #expect(page.record.highlights.count == 1 && page.state.starred == true)
-        #expect(await service.marks.count == 1)
+        #expect(await service.get { $0.marks.count } == 1)
         // The reply never came back at all, and the note was changed meanwhile.
         let id = page.record.highlights[0].id
         page.setNote(id, "一")
@@ -169,8 +198,8 @@ private actor PersonalService {
         // The app was closed meanwhile, and the article is not opened again.
         let again = try await phone(service)
         #expect(await until { again.sync.waiting == 0 })
-        #expect(await service.marks.count == 1)
-        #expect(await service.fields["later"] as? Bool == true && again.pages.isEmpty)
+        #expect(await service.get { $0.marks.count } == 1)
+        #expect(await service.get { $0.fields["later"] as? Bool } == true && again.pages.isEmpty)
     }
 
     @Test func oneRefusedHighlightDoesNotHoldTheOthers() async throws {
@@ -179,8 +208,8 @@ private actor PersonalService {
         let page = try await phone(service).page(.sample("a"))
         await page.open()
         let bad = try #require(page.highlight(0..<3, at: [1])), good = try #require(page.highlight(0..<3, at: [2]))
-        #expect(await until { await service.marks.count == 1 && page.stuck == [bad] })
-        #expect(await service.marks[good.uuidString] != nil)
+        #expect(await until { await service.get { $0.marks.count } == 1 && page.stuck == [bad] })
+        #expect(await service.get { $0.marks[good.uuidString] != nil })
         #expect(page.record.highlights.count == 2)
     }
 
@@ -198,7 +227,7 @@ private actor PersonalService {
         #expect(page.moved == [id] && page.spots[id]?.path == [2] && page.spots[other] == nil)
         #expect(page.record.highlights.count == 2)
         page.confirmPlace(id)
-        #expect(await until { await service.marks[id.uuidString]?["state"] as? String == "current" })
+        #expect(await until { await service.get { $0.marks[id.uuidString]?["state"] as? String } == "current" })
         #expect(page.moved.isEmpty)
     }
 
@@ -209,7 +238,7 @@ private actor PersonalService {
         await page.open()
         page.place = 2
         #expect(await until { await service.paragraph == 2 })
-        #expect(await service.notes.count == 1)
+        #expect(await service.get { $0.notes.count } == 1)
         let jumps = page.jumps
         await page.open()
         #expect(page.place == 2 && page.jumps == jumps)
@@ -232,12 +261,12 @@ private actor PersonalService {
         #expect(connection.sync.asks && !connection.sync.isOn)
         #expect(await service.version == 0)
         connection.sync.turn(true)
-        #expect(await until { await service.fields["remark"] as? String == "以前写的" })
+        #expect(await until { await service.get { $0.fields["remark"] as? String } == "以前写的" })
         #expect(!connection.sync.asks)
         connection.sync.turn(false)
         page.set(.starred, true)
         try await Task.sleep(for: .milliseconds(60))
-        #expect(await service.fields["starred"] == nil)
+        #expect(await service.get { $0.fields["starred"] == nil })
     }
 
     @Test func anExpiredDeviceKeepsItsNotes() async throws {

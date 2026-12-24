@@ -335,7 +335,8 @@ extension ReadingRecord {
             if !service.isEmpty || remark != nil { remark = Agreement(agreed: service) }
         } else if known.knows(service) {
             remark = Agreement(agreed: service)
-        } else if known.knows(reflection) {
+        } else if reflection == known.agreed {
+            // Words that were only sent do not count: the service may have refused them because of these.
             (reflection, remark) = (service, Agreement(agreed: service))
         } else {
             // Both were written. The one of the service comes first, as it is on every other device.
@@ -360,7 +361,8 @@ extension ReadingRecord {
                 continue
             }
             if own.note != mark.note, own.agreed != mark.note, own.sent != mark.note {
-                if own.agreed != own.note, own.sent != own.note {
+                // The name of a new one is on the service, so its first note did arrive. Any later note may have been refused.
+                if own.agreed != own.note, own.agreed != nil || own.sent != own.note {
                     copies.append(own.copy(note: own.note))
                     highlights[index].doubled = true
                 }
