@@ -10,6 +10,8 @@ struct ShelfView: View {
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var columns = NavigationSplitViewVisibility.doubleColumn
     @State private var trashing = false
+    @State private var following = false
+    @Environment(MobileSession.self) private var session
 
     var body: some View {
         @Bindable var place = place
@@ -61,6 +63,7 @@ struct ShelfView: View {
             Section {
                 row(ShelfFilter(list: .recent), count: nil)
                 row(ShelfFilter(), count: connection.facets.value?.total)
+                if connection.isLocal, let subscriptions = session.subscriptions { subscriptionsRow(subscriptions) }
             }
             if let facets = connection.facets.value {
                 Section {
@@ -104,6 +107,31 @@ struct ShelfView: View {
         .navigationTitle("书架")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { Button("搜索", image: .search, action: place.searchAll) }
+        }
+    }
+
+    /// It opens over the shelf, and one of them then opens its articles here.
+    private func subscriptionsRow(_ subscriptions: Subscriptions) -> some View {
+        Button { following = true } label: {
+            HStack(spacing: 12) {
+                Text("订阅").font(.rowTitle).foregroundStyle(Color.tone(.ink))
+                Spacer()
+                if subscriptions.unread > 0 { Text("\(subscriptions.unread) 篇没读").font(.meta).foregroundStyle(Color.tone(.muted)).monospacedDigit() }
+            }
+            .frame(minHeight: 28).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(Color.tone(.paper)).listRowSeparatorTint(Color.tone(.rule))
+        .listRowInsets(EdgeInsets(top: 12, leading: 21, bottom: 12, trailing: 21))
+        .task(id: connection.store.stamp) {
+            subscriptions.open()
+            await subscriptions.count()
+        }
+        .sheet(isPresented: $following) {
+            NavigationStack {
+                SubscriptionsView(subscriptions: subscriptions) { following = false }
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { following = false } } }
+            }
         }
     }
 

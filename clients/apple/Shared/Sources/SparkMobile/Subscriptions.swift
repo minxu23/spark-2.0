@@ -83,10 +83,10 @@ import SparkCore
         tallies = new
     }
 
-    /// The unread articles of these subscriptions, for writing summaries of them.
-    public func unread(of feeds: [Feed]) async -> [String] {
+    /// The unread articles of these sources, for writing summaries of them.
+    public func unread(of sources: [String]) async -> [String] {
         guard let store = session?.local?.store else { return [] }
-        return (try? await library.unread(of: Set(feeds.map(\.title)), store.states)) ?? []
+        return (try? await library.unread(of: Set(sources), store.states)) ?? []
     }
 
     public enum Order: String, CaseIterable, Sendable { case newest, name, unread }

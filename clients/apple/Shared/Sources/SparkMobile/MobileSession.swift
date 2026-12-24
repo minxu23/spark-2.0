@@ -288,6 +288,8 @@ import SparkCore
         if brief.value != nil { await brief.load() }
     }
 
+    func knows(_ key: ShelfItem.Key) -> Bool { known[key] != nil }
+
     /// The item as the service listed it last.
     func listed(_ item: ShelfItem) -> ShelfItem { known[item.key] ?? item }
 

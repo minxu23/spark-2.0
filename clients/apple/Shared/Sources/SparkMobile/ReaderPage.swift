@@ -27,7 +27,7 @@ import SparkCore
     /// The person asks for them, or the text shows them.
     public private(set) var files = [String: Data]()
 
-    @ObservationIgnored weak var connection: Connection?
+    @ObservationIgnored public internal(set) weak var connection: Connection?
     /// The first visible block of each draft.
     @ObservationIgnored var places = [ReadingSection: Int]()
     @ObservationIgnored var paragraphs = [ReadingSection: [String]]()
@@ -71,6 +71,8 @@ import SparkCore
     public var isOpen: Bool { openings > 0 }
     /// The windows that show it.
     @ObservationIgnored private var openings = 0
+    /// The cursor stands in one of its notes.
+    @ObservationIgnored public var isWriting = false
     public func show(_ on: Bool) { openings = max(0, openings + (on ? 1 : -1)) }
 
     init(item: ShelfItem, connection: Connection) {
@@ -266,6 +268,8 @@ import SparkCore
 
     /// The page or the video this text was made from, if it says so.
     public private(set) var original: URL?
+    /// Where the article comes from, who wrote it, when it came out and how long it lasts.
+    public private(set) var facts = [String]()
 
     /// The address in the header or in the first line, as the service reads it, or in the line that a phone writes
     /// below a clip, or in the forms that the Mac gives a captured page. Any other line may name a page that the text only talks about.
@@ -368,6 +372,7 @@ import SparkCore
             self.spots = changed || first ? spots : spots.merging(known) { $1 }
             if changed { (moved, stuck, confirming, earlier) = ([], [], [], nil) }
             original = Self.original(of: new)
+            facts = Self.facts(of: new, item)
             // One that was made while the text was being read again.
             if record.highlights != highlights { self.spots.merge(Self.locate(record.highlights, in: parsed)) { old, _ in old } }
             if changed { files = [:]; pictures = .none }
@@ -422,7 +427,7 @@ import SparkCore
             isReport = nil
             // Nothing of it may stay readable.
             (document, blocks, outlines, files, pictures, places) = (nil, [:], [:], [:], .none, [:])
-            (paragraphs, spots, original, saved, offlineSince) = ([:], [:], nil, nil, nil)
+            (paragraphs, spots, original, facts, saved, offlineSince) = ([:], [:], nil, [], nil, nil)
             (moved, stuck, confirming, earlier, origin, writing) = ([], [], [], nil, nil, [:])
             // Thirty days are over, but the access to the article is not.
             if error as? ReadingProblem != .expired, !connection.isLocal {

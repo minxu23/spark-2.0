@@ -1,0 +1,233 @@
+import SparkCore
+import SparkMobile
+import SwiftUI
+
+/// What a list does with its rows. One question for the whole list, because every row would ask its own again.
+@Observable final class RowWork {
+    /// Set while several rows are being chosen.
+    var picked: Set<ShelfItem.Key>?
+    /// Waits for the answer whether they go into the trash.
+    var leaving = [ShelfItem]()
+    var shared: Shared?
+    /// What did not work.
+    var problem: String?
+    /// Articles that the person wants summaries of.
+    var wanted: [String]?
+
+    struct Shared: Identifiable {
+        let id = UUID()
+        let item: Any
+    }
+
+    func toggle(_ key: ShelfItem.Key) { picked?.formSymmetricDifference([key]) }
+
+    func share(_ item: ShelfItem, of connection: Connection) {
+        Task {
+            switch await connection.share(item) {
+            case .page(let url): shared = Shared(item: url)
+            case .text(let text): shared = Shared(item: text)
+            case .problem(let words): problem = words
+            }
+        }
+    }
+}
+
+/// Star, later, the trash and other apps without opening the article, as in Spark 1.0.
+struct ItemActions: ViewModifier {
+    let connection: Connection
+    let item: ShelfItem
+    var work: RowWork?
+
+    func body(content: Content) -> some View {
+        let starred = item.starred == true, later = item.later == true, read = item.read == true
+        content
+            .swipeActions(edge: .leading) {
+                Button(starred ? "取消星标" : "星标", image: .star) { connection.set(.starred, !starred, of: item) }.tint(Color.tone(.control))
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                if let work, connection.canArchive(item) { Button("废纸篓", systemImage: "trash") { work.leaving = [item] }.tint(.red) }
+                Button(later ? "移出稍后再读" : "稍后再读", image: .later) { connection.set(.later, !later, of: item) }.tint(Color.tone(.control))
+                if let work { Button("分享", systemImage: "square.and.arrow.up") { work.share(item, of: connection) }.tint(.gray) }
+            }
+            .contextMenu {
+                Button(starred ? "取消星标" : "加星标") { connection.set(.starred, !starred, of: item) }
+                Button(later ? "移出稍后再读" : "稍后再读") { connection.set(.later, !later, of: item) }
+                Button(read ? "标为未读" : "标为已读") { connection.set(.read, !read, of: item) }
+                if let work {
+                    Button("分享…") { work.share(item, of: connection) }
+                    Button("选择多篇") { work.picked = [item.key] }
+                    if connection.canArchive(item) { Button("移到废纸篓", role: .destructive) { work.leaving = [item] } }
+                }
+                if let source = item.source, !source.isEmpty { Button("把「\(source)」折成一行") { connection.folded.set(source, true) } }
+            }
+    }
+}
+
+/// The questions and sheets that the rows of a list lead to, and the bar while several are chosen.
+struct RowQuestions: ViewModifier {
+    let connection: Connection
+    @Bindable var work: RowWork
+    /// The rows on the screen.
+    let items: [ShelfItem]
+    @Environment(Place.self) private var place
+    @Environment(MobileSession.self) private var session
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .bottom, spacing: 0) { if work.picked != nil { bar } }
+            .confirmationDialog(work.leaving.count == 1 ? "移到废纸篓？" : "把 \(work.leaving.count) 篇移到废纸篓？",
+                                isPresented: Binding(get: { !work.leaving.isEmpty }, set: { if !$0 { work.leaving = [] } }), titleVisibility: .visible, presenting: work.leaving) { leaving in
+                Button("移到废纸篓", role: .destructive) { archive(leaving) }
+            } message: { leaving in
+                Text((leaving.count == 1 ? "「\(leaving[0].title)」" : "") + connection.trashWords(shared: leaving.contains { $0.shared != false }, syncs: session.librarySync?.isOn == true))
+            }
+            .alert("没有完成", isPresented: Binding(get: { work.problem != nil }, set: { if !$0 { work.problem = nil } })) {} message: { Text(simplified: work.problem ?? "") }
+            .sheet(item: $work.shared) { ShareSheet(item: $0.item).presentationDetents([.medium, .large]) }
+            .modifier(SummaryQuestion(wanted: $work.wanted) { work.picked = nil })
+    }
+
+    private var chosen: [ShelfItem] { items.filter { work.picked?.contains($0.key) == true } }
+
+    private var bar: some View {
+        let chosen = chosen
+        return HStack(spacing: 18) {
+            Text("已选 \(chosen.count) 篇").monospacedDigit()
+            Spacer(minLength: 0)
+            Button(chosen.count == items.count ? "全不选" : "全选") { work.picked = chosen.count == items.count ? [] : Set(items.map(\.key)) }
+            Menu("处理") {
+                Button("加星标") { mark(.starred, true) }
+                Button("稍后再读") { mark(.later, true) }
+                Button("标为已读") { mark(.read, true) }
+                Button("标为未读") { mark(.read, false) }
+                if connection.isLocal { Button("整理或写小结…") { work.wanted = chosen.map(\.id) } }
+                let own = chosen.filter(connection.canArchive)
+                if !own.isEmpty { Button(own.count == chosen.count ? "移到废纸篓" : "把自己的 \(own.count) 篇移到废纸篓", role: .destructive) { work.leaving = own } }
+            }
+            .disabled(chosen.isEmpty)
+            Button("取消") { work.picked = nil }
+        }
+        .buttonStyle(RoomyButton()).font(.callout).foregroundStyle(Color.tone(.ink))
+        .padding(.horizontal, 21).padding(.vertical, 6)
+        .background(Color.tone(.soft).ignoresSafeArea(edges: .horizontal))
+    }
+
+    private func mark(_ flag: ReadingFlag, _ on: Bool) {
+        for item in chosen { connection.set(flag, on, of: item) }
+        work.picked = nil
+    }
+
+    private func archive(_ leaving: [ShelfItem]) {
+        Task {
+            work.problem = await connection.archive(leaving)
+            work.picked = nil
+            for item in leaving where connection.isGone(item) { _ = place.close(item.key) }
+        }
+    }
+}
+
+extension Connection {
+    /// What follows when an article goes into the trash.
+    func trashWords(shared: Bool, syncs: Bool) -> String {
+        if isLocal { return (syncs ? "同步过的文章，在服务上也会移到废纸篓。" : "") + "可以在书架底部的废纸篓里恢复。" }
+        return shared ? "所有设备上都不再显示，共享也会停止。以后恢复，要在 Mac 或网页版重新共享。" : "所有设备上都不再显示。可以在书架底部的废纸篓里恢复。"
+    }
+}
+
+extension ReaderPage {
+    func trashWords(syncs: Bool) -> String { connection?.trashWords(shared: isShared, syncs: syncs) ?? "" }
+}
+
+/// Says how many articles go to which model before anything is sent. Without a model it lets the person choose one first.
+struct SummaryQuestion: ViewModifier {
+    @Binding var wanted: [String]?
+    var begun: () -> Void = {}
+    @Environment(MobileSession.self) private var session
+    @State private var plan: Episodes.Plan?
+    @State private var asking = false
+    @State private var choosing = false
+    @State private var isChosen = false
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: wanted) {
+                guard let ids = wanted, let episodes = session.episodes else { return }
+                let new = await episodes.plan(ids)
+                guard !Task.isCancelled else { return }
+                plan = new
+                if new.articles.isEmpty || episodes.assistant.choice != nil { asking = true } else { (isChosen, choosing) = (false, true) }
+            }
+            .confirmationDialog(title, isPresented: $asking, titleVisibility: .visible) {
+                if let plan, !plan.articles.isEmpty {
+                    Button("开始") {
+                        session.episodes?.start(plan.articles)
+                        begun()
+                    }
+                }
+            } message: { Text(message) }
+            .onChange(of: asking) { if !$1 { wanted = nil } }
+            .sheet(isPresented: $choosing) {
+                // The question follows once the sheet is gone.
+                if isChosen { asking = true } else { wanted = nil }
+            } content: {
+                if let assistant = session.episodes?.assistant {
+                    NavigationStack {
+                        AssistantView(assistant: assistant) { (isChosen, choosing) = (true, false) }
+                            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { choosing = false } } }
+                    }
+                }
+            }
+    }
+
+    private var title: String {
+        guard let plan, !plan.articles.isEmpty else { return "没有可以整理的文章" }
+        return "整理 \(plan.articles.count) 篇？"
+    }
+
+    private var message: String {
+        guard let plan else { return "" }
+        let skipped = plan.skipped.isEmpty ? "" : (plan.articles.isEmpty ? "" : "不整理的：") + plan.skipped + "。"
+        guard !plan.articles.isEmpty else { return skipped }
+        return "文字会一篇一篇发给 \(session.episodes?.assistant.choice?.model ?? "模型")，可能产生费用。节目写小结和整理稿，文章只写小结。" + skipped
+    }
+}
+
+private struct ShareSheet: UIViewControllerRepresentable {
+    let item: Any
+
+    func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: [item], applicationActivities: nil) }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+/// All articles of a source as one row, which opens them.
+struct FoldedRow: View {
+    let connection: Connection
+    /// The one that stands first.
+    let item: ShelfItem
+    @Environment(Place.self) private var place
+    @Environment(MobileSession.self) private var session
+
+    private var source: String { item.source ?? "" }
+
+    var body: some View {
+        let tally = connection.isLocal ? session.subscriptions?.tallies[source] : nil
+        let count = tally?.count ?? connection.facets.value?.sources.first { $0.name == source }?.count
+        Button { (place.tab, place.shelf, place.base) = (.shelf, nil, ShelfFilter(source: source)) } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Image(systemName: "square.stack.3d.up").font(.footnote).foregroundStyle(Color.tone(.accent)).accessibilityHidden(true)
+                    Text(verbatim: source).font(.rowTitle).foregroundStyle(Color.tone(.ink))
+                    Spacer(minLength: 12)
+                    if let count { Text("\(count) 篇").font(.meta).foregroundStyle(Color.tone(.muted)).monospacedDigit() }
+                }
+                Text(verbatim: (tally.map { $0.unread > 0 ? "\($0.unread) 篇没读 · " : "都读过了 · " } ?? "") + item.title)
+                    .font(.meta).foregroundStyle(Color.tone(.muted)).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+        }
+        .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityHint("打开这个来源的全部文章")
+        .listRowBackground(Color.tone(.paper)).listRowSeparatorTint(Color.tone(.rule))
+        .listRowInsets(EdgeInsets(top: 12, leading: 21, bottom: 12, trailing: 21))
+        .contextMenu { Button("不再折成一行") { connection.folded.set(source, false) } }
+        .swipeActions { Button("展开") { connection.folded.set(source, false) }.tint(Color.tone(.control)) }
+    }
+}

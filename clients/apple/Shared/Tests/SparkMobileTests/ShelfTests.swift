@@ -149,6 +149,18 @@ import Testing
         #expect(list.items.isEmpty && list.problem == nil)
     }
 
+    @Test func marksOfATextAndOfAFileDoNotHideWords() async throws {
+        let library = library
+        try await add(library, "一", "只有**量子**计算机这一处。")
+        let heard = try await add(library, "二", audio: "https://example.org/a.mp3")
+        _ = try await library.keep(Transcript(parts: [.init(at: 0, text: "他说\"走/停\"都行")], language: "zh", origin: .heard, title: "", seconds: 0, show: ""), of: heard)
+        let list = try await opened(library).connection.shelf
+        for words in ["量子计算机", "\"走/停\""] {
+            await list.reload(query: words)
+            #expect(list.items.count == 1 && list.hits.values.first?.excerpt.contains(words) == true, "\(words)")
+        }
+    }
+
     @Test func wordsInAnAddressAreFoundWithoutAnExcerpt() async throws {
         let library = library
         try await add(library, "一", "见[这里](<https://example.com/hidden-name>)。")
@@ -304,7 +316,7 @@ import Testing
         #expect(subscriptions.tally(feed) == .init(count: 3, unread: 2, latest: 102))
         #expect(subscriptions.sorted([feed, other], by: .newest).map(\.title) == ["另一个", "合成周刊"])
         #expect(subscriptions.sorted([other, feed], by: .unread).map(\.title) == ["合成周刊", "另一个"])
-        #expect(await subscriptions.unread(of: [feed]).count == 2)
+        #expect(await subscriptions.unread(of: [feed.title]).count == 2)
         // The list that opens shows the same number.
         let list = connection.list(ShelfFilter(source: feed.title))
         await list.reload()
@@ -313,10 +325,10 @@ import Testing
 
     @Test func aFoldedSourceIsOneRowAndStaysSo() throws {
         let items = [("a", "甲"), ("b", "乙"), ("c", "甲"), ("d", "")].map { ShelfItem(kind: .doc, id: $0.0, title: $0.0, rev: 1, updated: 1, source: $0.1) }
-        #expect(ShelfRow.of(items, folded: ["甲"]).map(\.id) == ["source 甲", "doc/b", "doc/d"])
-        #expect(ShelfRow.of(items, folded: []).count == 4)
         let folded = FoldedSources(folder: root, name: "a.json")
+        #expect(folded.fold(items).count == 4)
         folded.set("甲", true)
+        #expect(folded.fold(items).map(\.id) == ["a", "b", "d"] && items.map(folded.holds) == [true, false, true, false])
         folded.set("", true)
         #expect(FoldedSources(folder: root, name: "a.json").names == ["甲"])
         FoldedSources.erase(in: root)

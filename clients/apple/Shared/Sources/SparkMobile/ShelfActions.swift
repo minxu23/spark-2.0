@@ -21,6 +21,9 @@ extension Connection {
         return items.count == 1 ? reason : "有 \(left) 篇没有移动。" + reason
     }
 
+    /// Whether it left the lists of this phone.
+    public func isGone(_ item: ShelfItem) -> Bool { !knows(item.key) }
+
     public enum Shared: Sendable, Equatable {
         case page(URL)
         case text(String)
@@ -82,6 +85,14 @@ extension ReadingRecord {
         try? FileManager.default.removeItem(at: folder.appending(path: "Folded"))
     }
 
+    /// Only the first row of every folded source, which stands for all of them.
+    public func fold(_ items: [ShelfItem]) -> [ShelfItem] {
+        var seen = Set<String>()
+        return items.filter { item in !holds(item) || seen.insert(item.source ?? "").inserted }
+    }
+
+    public func holds(_ item: ShelfItem) -> Bool { item.source.map(names.contains) == true }
+
     public func set(_ name: String, _ on: Bool) {
         guard !name.isEmpty else { return }
         if on { names.insert(name) } else { names.remove(name) }
@@ -89,27 +100,5 @@ extension ReadingRecord {
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         // Only how a list looks, so its loss costs nothing.
         try? data.write(to: file, options: LocalLibrary.options)
-    }
-}
-
-/// One line of a list: an article, or all articles of a folded source.
-public enum ShelfRow: Identifiable {
-    case item(ShelfItem)
-    case source(String, latest: ShelfItem)
-
-    public var id: String {
-        switch self {
-        case .item(let item): item.key.name
-        case .source(let name, _): "source " + name
-        }
-    }
-
-    /// A folded source stands where its newest article would stand.
-    public static func of(_ items: [ShelfItem], folded: Set<String>) -> [ShelfRow] {
-        var seen = Set<String>()
-        return items.compactMap { item in
-            guard let source = item.source, folded.contains(source) else { return .item(item) }
-            return seen.insert(source).inserted ? .source(source, latest: item) : nil
-        }
     }
 }

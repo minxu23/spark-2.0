@@ -21,6 +21,8 @@ struct ReaderView: View {
     @State private var styling = false
     @State private var listing = false
     @State private var wording = false
+    /// The part of the transcript that a search found.
+    @State private var part: Int?
     @State private var rewriting = false
     @State private var listening = false
     @State private var citing = false
@@ -38,7 +40,6 @@ struct ReaderView: View {
     @State private var cited: ReaderPage?
     @Environment(Place.self) private var place
     @Environment(MobileSession.self) private var session
-    @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var system
     /// Percent, because the metric rounds to parts of a point.
     @ScaledMetric(relativeTo: .body) private var percent = 100.0
@@ -99,7 +100,7 @@ struct ReaderView: View {
                 Task { await page.leave() }
             }
             .sheet(isPresented: $listing) { FilesView(page: page) }
-            .sheet(isPresented: $wording) { if let episodes = page.episodes { WordsOfEpisode(id: page.item.id, episodes: episodes, original: page.original) } }
+            .sheet(isPresented: $wording) { if let episodes = page.episodes { WordsOfEpisode(id: page.item.id, episodes: episodes, original: page.original, start: part) } }
             .sheet(isPresented: $citing) {
                 OriginView(page: page) { chosen in
                     citing = false
@@ -112,6 +113,15 @@ struct ReaderView: View {
                     // A copy opens on top of the article it came from.
                     if key != page.item.key { cited = page.sibling(key) }
                 }
+            }
+            // A search found something beside the text.
+            .onChange(of: page.aside, initial: true) {
+                switch page.aside {
+                case .notes: panel = true
+                case .words(let place): (part, wording) = (place, true)
+                case nil: return
+                }
+                page.aside = nil
             }
             // A note may stand on the text that is hidden.
             .onChange(of: page.isAsked, initial: true) {
@@ -131,7 +141,7 @@ struct ReaderView: View {
             .confirmationDialog("移到废纸篓？", isPresented: $archiving, titleVisibility: .visible) {
                 Button("移到废纸篓", role: .destructive, action: archive)
             } message: {
-                Text(page.clipper != nil ? (session.librarySync?.isOn == true ? "同步过的文章，在服务上也会移到废纸篓。" : "") + "可以在书架底部的废纸篓里恢复。" : page.isShared ? "所有设备上都不再显示，共享也会停止。以后恢复，要在 Mac 或网页版重新共享。" : "所有设备上都不再显示。可以在书架底部的废纸篓里恢复。")
+                Text(page.trashWords(syncs: session.librarySync?.isOn == true))
                     + Text(page.hasDraft ? "没保存的修改会留在「我的」里。" : "")
             }
             .alert("没有划线", isPresented: Binding(get: { marking.failure != nil }, set: { if !$0 { marking.failure = nil } })) {} message: { Text(simplified: marking.failure ?? "") }
@@ -148,9 +158,7 @@ struct ReaderView: View {
                 FontShelf.shared.prepare(appearance.style.body)
                 FontShelf.shared.prepare(appearance.style.heading)
             }
-            .onChange(of: phase) {
-                if phase == .active { Task { await page.open() } }
-            }
+            .modifier(Followed(page: page))
     }
 
     private func archive() {
@@ -230,7 +238,7 @@ struct ReaderView: View {
                         Button("编辑标题和正文") { editor = page.editor() }
                         Button("移到废纸篓", role: .destructive) { archiving = true }
                     }
-                    if let episodes = page.episodes { EpisodeActions(page: page, episodes: episodes, showWords: { wording = true }, listen: { listening = true }, again: { rewriting = true }) }
+                    if let episodes = page.episodes { EpisodeActions(page: page, episodes: episodes, showWords: { (part, wording) = (nil, true) }, listen: { listening = true }, again: { rewriting = true }) }
                     if let original = page.original {
                         Link(page.item.kind == .job ? "在浏览器打开视频" : "在浏览器打开原网页", destination: original)
                         // The page itself and nothing of the text, which others may have shared with this person only.
@@ -397,10 +405,8 @@ struct ReaderView: View {
                 .foregroundStyle(Color.tone(style.tinted ? .accent : .ink))
                 .accessibilityAddTraits(.isHeader)
                 .textSelection(.enabled)
-            Text([page.item.category.flatMap { $0.isEmpty ? nil : $0 } ?? (page.item.kind == .job ? "节目" : "文章"), page.item.source ?? "",
-                  Date(timeIntervalSince1970: Double(page.document?.updated ?? page.item.updated)).formatted(date: .long, time: .omitted)]
-                .filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.meta).foregroundStyle(Color.tone(.muted))
+            // Wide spaces, as in Spark 1.0.
+            Text(verbatim: page.facts.joined(separator: "　")).font(.meta).foregroundStyle(Color.tone(.muted))
             if page.sections.count > 1 {
                 drafts.pickerStyle(.segmented).controlSize(.large).fixedSize()
             }
@@ -553,5 +559,29 @@ private struct OutlineView: View {
             .navigationTitle("目录").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
+    }
+}
+
+/// Shows what other devices change: when the app comes back, and then from time to time while the article is in front.
+private struct Followed: ViewModifier {
+    let page: ReaderPage
+    @Environment(\.scenePhase) private var phase
+
+    func body(content: Content) -> some View {
+        let isInFront = phase == .active && page.document != nil
+        content
+            .onChange(of: phase) { if phase == .active { Task { await page.open() } } }
+            // It ends when the article or the app leaves the screen.
+            .task(id: isInFront) { if isInFront { await page.connection?.sync.watch(page) } }
+    }
+}
+
+/// Tells the page where the cursor stands, so that no other device changes these words meanwhile.
+struct Written: ViewModifier {
+    let page: ReaderPage
+    let isWriting: Bool
+
+    func body(content: Content) -> some View {
+        content.onChange(of: isWriting, initial: true) { page.isWriting = $1 }.onDisappear { page.isWriting = false }
     }
 }

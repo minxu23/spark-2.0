@@ -56,7 +56,7 @@ private struct ReflectionEditor: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 TextEditor(text: $text)
-                    .focused($focused)
+                    .focused($focused).modifier(Written(page: page, isWriting: focused))
                     .scrollContentBackground(.hidden)
                     .padding(8)
                     .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14))
@@ -108,27 +108,5 @@ struct UndoBar: ViewModifier {
                 }
             }
         }
-    }
-}
-
-/// Star and later without opening the article.
-struct ItemActions: ViewModifier {
-    let connection: Connection
-    let item: ShelfItem
-
-    func body(content: Content) -> some View {
-        let starred = item.starred == true, later = item.later == true, read = item.read == true
-        content
-            .swipeActions(edge: .leading) {
-                Button(starred ? "取消星标" : "星标", image: .star) { connection.set(.starred, !starred, of: item) }.tint(Color.tone(.control))
-            }
-            .swipeActions(edge: .trailing) {
-                Button(later ? "移出稍后再读" : "稍后再读", image: .later) { connection.set(.later, !later, of: item) }.tint(Color.tone(.control))
-            }
-            .contextMenu {
-                Button(starred ? "取消星标" : "加星标") { connection.set(.starred, !starred, of: item) }
-                Button(later ? "移出稍后再读" : "稍后再读") { connection.set(.later, !later, of: item) }
-                Button(read ? "标为未读" : "标为已读") { connection.set(.read, !read, of: item) }
-            }
     }
 }

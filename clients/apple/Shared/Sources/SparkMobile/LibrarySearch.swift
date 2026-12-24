@@ -4,14 +4,15 @@ import SparkCore
 /// The words that a person looks for. Neither their case nor their width counts.
 public struct SearchWords: Sendable, Equatable {
     public let text: String
-    /// In the form of `folded`. Nil when only a slow comparison is right, such as for accents.
+    /// The longest part whose bytes must stand in every text with the words, in the form of `folded`. Nil when there is none.
     private let bytes: [UInt8]?
 
     public init(_ text: String) {
         self.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Chinese characters have no case. Neither they nor ASCII can be written with other bytes than those that `folded` knows.
-        let isPlain = self.text.unicodeScalars.allSatisfy { $0.isASCII || (0x3400...0x9FFF).contains($0.value) || (0xFF01...0xFF5E).contains($0.value) }
-        bytes = isPlain ? Array(self.text.utf8).withUnsafeBytes(Self.folded) : nil
+        // Chinese characters have no case. Neither they nor ASCII can be written with other bytes than those that `folded` knows. Accents can.
+        let plain = self.text.precomposedStringWithCanonicalMapping.unicodeScalars
+            .split { !($0.isASCII || (0x3400...0x9FFF).contains($0.value) || (0xFF01...0xFF5E).contains($0.value)) }.max { $0.count < $1.count }
+        bytes = plain.map { Array(String(String.UnicodeScalarView($0)).utf8).withUnsafeBytes(Self.folded) }
     }
 
     public func ranges(in text: String) -> [Range<String.Index>] {
@@ -32,7 +33,7 @@ public struct SearchWords: Sendable, Equatable {
         return file.withUnsafeBytes { Self.folded($0) }.withUnsafeBytes { memmem($0.baseAddress, $0.count, bytes, bytes.count) != nil }
     }
 
-    /// Small letters, and the narrow forms of the wide ones.
+    /// Small letters, and the narrow forms of the wide ones. Marks of a text and of JSON are left out, because they may stand inside the words.
     private static func folded(_ source: UnsafeRawBufferPointer) -> [UInt8] {
         [UInt8](unsafeUninitializedCapacity: source.count) { target, count in
             var place = 0
@@ -46,9 +47,10 @@ public struct SearchWords: Sendable, Equatable {
                     // The wide space.
                     (byte, length) = (0x20, 3)
                 }
+                place += length
+                if "*_`~\\".utf8.contains(byte) { continue }
                 target[count] = (0x41...0x5A).contains(byte) ? byte + 0x20 : byte
                 count += 1
-                place += length
             }
         }
     }
@@ -69,7 +71,7 @@ public struct SearchWords: Sendable, Equatable {
             let isHere = stand(in: part)
             isThere = isThere || isHere
             // Marks may stand in the middle of the words.
-            guard isHere || part.contains(where: { "*_`[\\".contains($0) }) else { continue }
+            guard isHere || part.contains(where: { "*_`~[\\".contains($0) }) else { continue }
             let plain = part.split(separator: "\n").map { ArticleText.plain(String($0)).trimmingCharacters(in: CharacterSet(charactersIn: "#>-*| ")) }.joined(separator: " ")
             if let excerpt = excerpt(of: plain) { return excerpt }
         }
@@ -147,8 +149,7 @@ struct LibrarySearch: Sendable {
         }
         if let hit = candidate.state.quote(words, in: id) { return Found(candidate: candidate, hit: hit) }
         guard candidate.entry.hasWords == true, let data = try? Data(contentsOf: candidate.folder.appending(path: "words.json")),
-              // Quotes and slashes are written in another way there.
-              words.text.contains(where: { "\"\\/".contains($0) }) || words.mayStand(in: data),
+              words.mayStand(in: data),
               let parts = try? JSONDecoder().decode(Transcript.self, from: data).parts else { return nil }
         return parts.enumerated().lazy.compactMap { place, part in
             words.excerpt(of: part.text).map { Found(candidate: candidate, hit: ShelfHit(id: id, place: .transcript, excerpt: $0, part: place)) }

@@ -1,4 +1,5 @@
 import Foundation
+import SparkCore
 
 /// Who wrote an article, when it came out and how long it lasts, as one line in its text says.
 /// The line goes to a service with the text, so other devices know it as well.
@@ -24,7 +25,7 @@ public struct ArticleFacts: Sendable, Equatable {
 
     /// Reads the beginning of a text of this phone, of the Mac or with a header.
     init(in body: String) {
-        for line in body.split(whereSeparator: \.isNewline).prefix(20) {
+        for line in body.split(maxSplits: 20, whereSeparator: \.isNewline).prefix(20) {
             for part in line.replacing(" · ", with: "\n").split(separator: "\n") {
                 guard let found = part.wholeMatch(of: /(?:- )?(作者|author|发表于|发表时间|发布时间|播出时间|published|时长)[:：]\s*["']?(.+?)["']?\s*/.ignoresCase()) else { continue }
                 let value = String(found.2)
@@ -58,8 +59,7 @@ private extension Int { var nonzero: Int? { self == 0 ? nil : self } }
 
 extension ReaderPage {
     /// What stands below the title: where it comes from, who wrote it, when it came out and how long it lasts.
-    public var facts: [String] {
-        guard let document else { return [] }
+    nonisolated static func facts(of document: ReaderDocument, _ item: ShelfItem) -> [String] {
         let written = ArticleFacts(in: document.body), author = document.author ?? written.author
         let source = item.source ?? "", kind = item.category.flatMap { $0.isEmpty ? nil : $0 } ?? (item.kind == .job ? "节目" : "文章")
         func day(_ moment: Int) -> String { Date(timeIntervalSince1970: Double(moment)).formatted(date: .long, time: .omitted) }
