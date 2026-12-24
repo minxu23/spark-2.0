@@ -204,6 +204,13 @@ def progress(space, key):
     return {"progress": words} if words else {}
 
 
+def waiting(space, db, member, key, now, shown):
+    if space.own_models and shown["waitReason"] == "queued":
+        from .relays import reason
+        shown["waitReason"] = reason(db, key, member, now) or "queued"
+    return shown
+
+
 def recent(space, db, member, now):
     from .reading import has_text
     db.create_function("has_text", 1, has_text)
@@ -224,7 +231,8 @@ def recent(space, db, member, now):
                           updated=row["updated"], request=row["request"], stage=stage,
                           # Not an action of its own: older clients would run it without showing the price.
                           canSummarize=bool(choice and row["state"] == "done" and row["collected"] and not row["summarized"]),
-                          execution=execution(space,row["state"],stage,row["error"],remaining,row["readable"]),
+                          execution=waiting(space, db, member, row["id"], now,
+                                            execution(space,row["state"],stage,row["error"],remaining,row["readable"])),
                           **json.loads(row["payload"])))
     return {"items": items}
 
@@ -264,12 +272,16 @@ class Stopped(Exception):
 
 def _claim(space, lane):
     """Mark the next task as running. Members take turns, and one who has nothing running goes first."""
-    from . import continuity, storage
+    from . import continuity, relays, storage
     waiting = {None: "", "collect": "AND coalesce(j.transcript,'')='' AND NOT EXISTS (SELECT 1 FROM job_audio WHERE job=j.id)",
                "transcribe": "AND coalesce(j.transcript,'')='' AND EXISTS (SELECT 1 FROM job_audio WHERE job=j.id)",
                "summarize": "AND coalesce(j.transcript,'')!=''"}[lane]
+    now = int(time.time())
     # Release the database before running any external command.
     with space.transaction() as c:
+        if space.own_models:
+            relays.sweep(space, c, now)
+            waiting += " AND NOT EXISTS (SELECT 1 FROM job_relay WHERE job=j.id AND given='')"
         c.create_function("served", 1, lambda owner: space.served.get(owner, 0))
         row = c.execute(f"""SELECT j.*,t.title FROM jobs j LEFT JOIN job_titles t ON t.job=j.id WHERE j.state='queued' {waiting}
                             ORDER BY (SELECT count(*) FROM jobs r WHERE r.owner=j.owner AND r.state IN ('running','pausing','cancelling')),
@@ -302,6 +314,13 @@ def _claim(space, lane):
                 emit(c, me, "done", key)
                 record()
                 return row, None
+        if stage == "collect" and space.own_models:
+            if reuse_asr(c, row):
+                record()
+                return row, None
+            if relays.hand_over(c, row, now):
+                return row, None
+            task.update(relays.given(space, c, key))
         c.execute("UPDATE jobs SET state='running' WHERE id=?", (key,))
         record()
         emit(c, me, stage, key)
@@ -362,7 +381,7 @@ def _patiently(work):
 
 def step(space, execute, lane=None, claimed=None):
     """Run one waiting task. Return whether there was one."""
-    from . import continuity, storage
+    from . import continuity, relays, storage
     if not space.has_room():
         return False
     row, task = _claim(space, lane)
@@ -407,14 +426,20 @@ def step(space, execute, lane=None, claimed=None):
         error = "stage_failed"
     finally:
         space.progress.pop(key, None)
+
     def finish():
         with space.transaction() as c:
             state = c.execute("SELECT state FROM jobs WHERE id=?", (key,)).fetchone()[0]
             later = "paused" if state == "pausing" else "queued"
             full = storage.full(c, me)
+            if own and task.get("given"):
+                relays.forget(space, c, key)
             if state not in ("running", "pausing") or not space.member(c, me):
                 c.execute(f"UPDATE jobs SET state={ENDED.format('cancelled')} WHERE id=?", (key,))
                 emit(c, me, "cancelled", key)
+            elif (own and task["stage"] != "summarize" and error in ("youtube_access", "youtube_limited") and not full
+                  and result.get("refused") is True and "given" not in task and relays.refused(space, c, row, int(time.time()))):
+                c.execute("UPDATE jobs SET state=? WHERE id=?", (later, key))
             elif own and error == "no_captions" and task["stage"] == "collect" and task["allowAudio"] and not full:
                 # Recognition takes hours at times, so it has a lane of its own and holds up nobody's captions.
                 c.execute("INSERT OR IGNORE INTO job_audio VALUES(?)", (key,))

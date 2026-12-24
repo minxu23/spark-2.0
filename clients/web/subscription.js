@@ -11,7 +11,7 @@ const kindName = kind => ({ info: "信息", podcast: "播客" })[kind] ?? kind;
 const serviceName = service => ({ team: "Team · 团队服务", cloud: "Cloud · 云端服务" })[service] ?? "订阅服务";
 const executionLocations = new Map([["team", "Team · 团队服务"], ["cloud", "Cloud · 云端服务"], ["local", "本机"]]);
 const waitReasons = new Map([
-  ["queued", "等待队列处理"], ["paused", "任务已暂停"], ["worker_disabled", "执行器未启用"],
+  ["queued", "等待队列处理"], ["paused", "任务已暂停"], ["relay", "等待 Mac 代取字幕"], ["relay_offline", "代取的 Mac 不在线，等它连上"], ["worker_disabled", "执行器未启用"],
   ["pause_requested", "等待暂停任务"], ["quota_exhausted", "任务额度已用完"], ["stage_failed", "处理失败"],
   ["storage_limit", "存储空间已满"], ["model_unavailable", "整理模型不可用"], ["model_key", "模型密钥无效"],
   ["model_credit", "模型账户余额不足"], ["model_limited", "模型服务限流"], ["model_refused", "模型服务拒绝了请求"],
@@ -190,6 +190,7 @@ function renderProfile(caps) {
           </dl>
         </section>`}
         ${access.renderModel()}
+        ${access.renderRelays()}
         ${access.renderAccount()}
         <section class="profile-section" aria-labelledby="profile-session">
           <h3 id="profile-session">会话</h3>
@@ -357,6 +358,7 @@ const plainReasons = {
   nickname_reserved: "这个昵称像是管理员或官方，不能使用。请换一个。",
   nickname_limit: "你用过的昵称已经达到上限，没有发布。请沿用以前的昵称，或请管理员处理。",
   nickname_invalid: "昵称里没有能看见的文字。请换一个。",
+  relay_limit: "最多添加 5 台电脑，请先撤销不用的。",
   terms_changed: "整理节目的模型已经更换，请刷新后重新确认。",
   invalid_address: "接口地址不能用。请填写公网的 https:// 地址，不带参数，没有保存。",
   invalid_model: "模型名称里有不能用的字符，没有保存。",

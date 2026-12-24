@@ -4985,3 +4985,32 @@ test("成员选择自己的模型，写小结前说明由谁收费，并带上�
   await app.click("retry", "job1");
   assert.deepEqual(callsFor(app, "retry"), [{ id: "job1", model: "some/model" }]);
 });
+
+test("添加代取字幕的电脑时密钥只显示一次，离开或撤销后不再显示", async () => {
+  let items = [];
+  const app = page({ ...fixture(), service: "cloud" }, op => {
+    if (op === "capabilities") return { ...cloudMember, memberModels: true };
+    if (op === "shelf") return { items: [], next: null };
+    if (op === "devices") return { items: [], requests: [] };
+    if (op === "relays") return { items, waiting: items.length, everybody: false };
+    if (op === "relay_add") { items = [{ id: "r1", label: "<b>书房", created: 1, seen: 0 }]; return { id: "r1", key: "relay-secret" }; }
+    if (op === "relay_remove") { items = []; return { items, waiting: 0, everybody: false }; }
+  });
+  await app.connect();
+  await app.click("view", "profile");
+  await app.click("relay-add");
+  app.$("relay-form").querySelector('[name="label"]').value = " <b>书房 ";
+  await app.fire(app.$("relay-form"), "submit");
+  assert.deepEqual(callsFor(app, "relay_add"), [{ label: "<b>书房" }]);
+  assert.equal(app.$("relay-key").textContent, "relay-secret");
+  assert.match(app.$("main-list").textContent, /<b>书房\s+还没有连上[\s\S]*有 1 期节目在等代取/);
+  await app.click("relay-copy");
+  assert.deepEqual(app.copied, ["relay-secret"]);
+  await app.click("view", "jobs");
+  await app.click("view", "profile");
+  assert.doesNotMatch(app.$("main-list").textContent, /relay-secret/);
+  app.confirmWith(() => true);
+  await app.click("relay-remove", "r1");
+  assert.deepEqual(callsFor(app, "relay_remove"), [{ id: "r1" }]);
+  assert.match(app.$("main-list").textContent, /还没有添加/);
+});

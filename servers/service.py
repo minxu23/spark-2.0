@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler
 from queue import Empty, SimpleQueue
 from . import transport
 
+from packages.foundation import relays
 from packages.foundation.tasks import Stopped
 from packages.foundation.turns import Turns
 from packages.foundation.workspace import DEFAULT_QUOTA, Problem, Workspace, require
@@ -208,6 +209,7 @@ def service(root, mode, *, initialize=False, execute=None, quota=DEFAULT_QUOTA):
         space.worker, space.own_models = execute, getattr(execute, "own_models", False)
         lanes = getattr(execute, "lanes", (None,)) if execute else ()
         space.recover()
+        relays.tidy(space)
         stop = threading.Event()
 
         def consume(lane):

@@ -1,8 +1,10 @@
 """YouTube captions through yt-dlp. The rules for tracks and failures are those of the Mac (YouTubeCaptions.swift)."""
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -14,6 +16,9 @@ MOST = 8_000_000
 AUDIO_MOST = 500 * 1024 * 1024
 PACING = ("--ignore-config", "--no-playlist", "--no-cache-dir", "--user-agent", "Spark/1.0", "--concurrent-fragments", "1",
           "--retries", "0", "--fragment-retries", "0", "--extractor-retries", "0", "--sleep-requests", "1")
+
+# The relay on a Mac brings the program of yt-dlp instead of the module.
+TOOL = [os.environ["SPARK_YTDLP"]] if os.environ.get("SPARK_YTDLP") else [sys.executable, "-m", "yt_dlp"]
 
 
 class Failure(Exception):
@@ -47,15 +52,24 @@ def classify(message):
 
 def _run(arguments, timeout):
     """Run yt-dlp. Return its output, and the reason of a failure with whether YouTube refuses this address."""
-    try:
-        done = subprocess.run([sys.executable, "-m", "yt_dlp", *PACING, *arguments], stdin=subprocess.DEVNULL,
-                              capture_output=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        raise Failure("unavailable") from None
-    reason, refused = classify(done.stderr[:65536].decode("utf-8", "replace"))
+    # The program for the Mac starts itself a second time, so all of its processes must be ended together.
+    # On the server the whole worker ends together already.
+    apart = "SPARK_YTDLP" in os.environ
+    with subprocess.Popen([*TOOL, *PACING, *arguments], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, start_new_session=apart) as done:
+        try:
+            output, errors = done.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise Failure("unavailable") from None
+        finally:
+            if done.returncode is None:
+                if apart:
+                    os.killpg(done.pid, signal.SIGKILL)
+                done.kill()
+    reason, refused = classify(errors[:65536].decode("utf-8", "replace"))
     # yt-dlp can end well although YouTube answered with a check instead of the page.
     refused = refused and bool(done.returncode or reason == "youtube_access")
-    return done.stdout, reason if done.returncode or refused else "", refused
+    return output, reason if done.returncode or refused else "", refused
 
 
 def tool(arguments, timeout, final=False):
@@ -71,7 +85,7 @@ def tool(arguments, timeout, final=False):
                 gate.calm()
             return output
     except RateLimited as refusal:
-        raise Failure(str(refusal)) from None
+        raise Failure(str(refusal), refused=True) from None
 
 
 # Tracks
@@ -259,8 +273,12 @@ def fetch(video):
         if not path.is_file() or path.stat().st_size >= MOST:
             raise Failure("stage_failed")
         data = path.read_bytes()
+    return read(data, form, length(info))
+
+
+def read(data, form, duration):
+    """Check that these captions belong to the whole video."""
     lines, starts, last = parse(data, form)
-    duration = length(info)
     if duration and incomplete(last, duration):
         raise Failure("captions_incomplete")
     return data, form, lines, starts, duration
@@ -291,7 +309,7 @@ def audio(video, folder, longest):
         except RateLimited:
             pass
     if reason:
-        raise Failure(reason)
+        raise Failure(reason, refused=refused)
     files = [path for path in Path(folder).iterdir() if path.is_file() and path.name.startswith("audio.") and path.suffix != ".part"]
     if len(files) != 1 or not 0 < files[0].stat().st_size <= AUDIO_MOST:
         raise Failure("audio_unavailable")

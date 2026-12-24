@@ -40,6 +40,11 @@ def manuscript(raw, form, lines, starts, duration, source):
 
 
 def collect(task):
+    if task.get("given"):
+        with open(task["given"], "rb") as file:
+            brought = json.load(file)
+        found = captions.read(base64.b64decode(brought["captions"]), brought["format"], brought["duration"])
+        return manuscript(base64.b64decode(brought["captions"]), brought["format"], *found[2:], "youtube")
     progress("正在取字幕")
     raw, form, lines, starts, duration = captions.fetch(task["video"])
     return manuscript(raw, form, lines, starts, duration, "youtube")
@@ -48,6 +53,8 @@ def collect(task):
 def transcribe(task):
     if not speech.installed():
         raise Failure("asr_missing")
+    if task.get("given"):
+        return listen(task["given"], task["expected"])
     with tempfile.TemporaryDirectory(prefix="spark-audio-") as folder:
         progress("正在下载音频")
         try:
@@ -56,7 +63,11 @@ def transcribe(task):
             if change.reason != "captions_appeared":
                 raise
             return collect(task)
-        lines, starts, duration = speech.recognize(path, expected, progress)
+        return listen(path, expected)
+
+
+def listen(path, expected):
+    lines, starts, duration = speech.recognize(path, expected, progress)
     return manuscript("\n".join(lines).encode(), "txt", lines, starts, duration, "local_asr")
 
 
@@ -107,7 +118,8 @@ def main():
         task = json.loads(sys.stdin.buffer.read())
         result = STAGES[task["stage"]](task)
     except Failure as problem:
-        result = {"error": problem.reason}
+        # Being refused as a server is not the same as a private video.
+        result = {"error": problem.reason, **({"refused": True} if problem.detail.get("refused") else {})}
     except Exception as problem:
         # Neither the text nor the key belongs into a log.
         print("节目处理异常", type(problem).__name__, file=sys.stderr, flush=True)
