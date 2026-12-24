@@ -305,6 +305,59 @@ struct InvestmentRemoteTests {
         return id
     }
 
+    /// Subjects, outlooks and informants go to the service and come back. It refuses to drop a subject in use.
+    @Test func subjectsAndOutlooksAreKeptByTheService() async throws {
+        let a = try await Person("A")
+        #expect(a.link.info.investment?.outlook == true)
+        let id = try await project(a.store, a.link), info = try #require(a.store.entry(id)?.project.info)
+        try await a.store.save(id, base: info.seq, data: info.data.setting("subjects", [["id": "s1", "name": "甲", "standing": "focus"], ["id": "s2", "name": "乙"]]))
+        try await a.store.write(id, [
+            .init("metric", "g1", ["name": "净利率", "unit": "%", "scope": "consolidated", "span": "single", "subject": "s1"]),
+            .init("outlook", "u1", ["title": "独立发展", "subject": "s1", "upside": "占三成份额", "downside": "投入全部损失"])
+        ])
+        try await a.store.write(id, [.init("evidence", "v1", ["material": "k1", "position": ["section": "body", "paragraph": 0], "nature": "party", "informant": "prospect"])],
+                                material: .init(resource: "", title: "访谈", text: Self.text), materialID: "k1")
+        let again = try await Person("A")
+        await again.store.load(open: id)
+        let entry = try #require(again.store.entry(id)), found = entry.project
+        #expect(entry.outlook && found.metricName("g1") == "净利率（甲）" && found.record("outlook", "u1")?.text("downside") == "投入全部损失")
+        #expect(found.interviews?.contains("没买的客户 1") == true)
+        do {
+            try await again.store.save(id, base: found.info.seq, data: found.info.data.setting("subjects", [["id": "s2", "name": "乙"]]))
+            Issue.record("应当拒绝")
+        } catch {
+            #expect((error as? InvestmentProblem)?.reason == "subject_in_use" && InvestmentMessage.text(error, found).contains("净利率（甲）"))
+        }
+
+        // The first person's window is behind. The refusal brings it up to date, so opening the form again works.
+        let data = found.info.data.setting("question", "要不要扩产？")
+        try await again.store.save(id, base: found.info.seq, data: data)
+        let stale = try #require(a.store.entry(id)?.project.info)
+        do {
+            try await a.store.save(id, base: stale.seq, data: stale.data)
+            Issue.record("应当拒绝")
+        } catch { #expect(await a.store.explain(error, in: id).contains("重新打开")) }
+        let current = try #require(a.store.entry(id)?.project.info)
+        #expect(current.seq > stale.seq && current.data == data)
+        try await a.store.save(id, base: current.seq, data: current.data)
+
+        // A service that doesn't say it knows these fields is not offered them.
+        func hidden(_ entry: InvestmentStore.Entry, _ type: String, _ key: String) throws -> Bool {
+            let fields = InvestmentField.all(type, editing: true)
+            return try InvestmentFields(type: type, fields: fields, draft: .constant(.object([:])), entry: entry).hidden(#require(fields.first { $0.key == key }))
+        }
+        #expect(try !hidden(entry, "metric", "subject") && !hidden(entry, "evidence", "informant"))
+        var plain = a.link.info
+        plain.investment?.outlook = nil
+        let older = InvestmentStore()
+        older.connect([ServiceLink(api: a.link.api, info: plain)])
+        await older.load()
+        await older.load(open: id)
+        let old = try #require(older.entry(id))
+        #expect(!old.outlook && old.loaded)
+        #expect(try hidden(old, "metric", "subject") && hidden(old, "evidence", "informant") && !hidden(old, "metric", "unit"))
+    }
+
     /// Two people review. The lead sees a number until both are done, and then everything at once.
     @Test func opinionsStaySealedUntilBothSubmitted() async throws {
         let a = try await Person("A"), b = try await Person("B")

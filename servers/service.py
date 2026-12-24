@@ -17,7 +17,7 @@ from queue import Empty, SimpleQueue
 from . import transport
 
 from packages.episodes import speech
-from packages.foundation import relays
+from packages.foundation import relays, review_answers
 from packages.foundation.tasks import Stopped
 from packages.foundation.turns import Turns
 from packages.foundation.workspace import DEFAULT_QUOTA, Problem, Workspace, require
@@ -26,7 +26,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 
 
 # How long one step may take. Recognition runs at about the speed of speech.
-LIMITS = {"collect": 3600, "transcribe": 14 * 3600, "summarize": 4 * 3600, "test": 55}
+LIMITS = {"collect": 3600, "transcribe": 14 * 3600, "summarize": 4 * 3600, "test": 55, "answer": 900}
 
 
 class ProcessWorker:
@@ -247,6 +247,7 @@ def service(root, mode, *, initialize=False, execute=None, quota=DEFAULT_QUOTA):
             if space.own_models:
                 # The work goes on after the next start, and what was already answered is saved.
                 execute.stopping.set()
+                review_answers.close(space)
             for thread in threads:
                 thread.join()
 
@@ -293,6 +294,7 @@ class Handler(BaseHTTPRequestHandler):
                   "/access.js": ("access.js", "text/javascript"),
                   "/shelf.js": ("shelf.js", "text/javascript"),
                   "/editor.js": ("editor.js", "text/javascript"),
+                  "/answers.js": ("answers.js", "text/javascript"),
                   "/investment-analysis.js": ("investment-analysis.js", "text/javascript"),
                   "/investment-reviews.js": ("investment-reviews.js", "text/javascript"),
                   "/investment.js": ("investment.js", "text/javascript"),

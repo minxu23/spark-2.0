@@ -24,3 +24,9 @@ xcuserdata/
 /artifacts/
 /test_valut/
 /clients/apple/iOS/Config/Local.xcconfig
+
+# Android: addresses of this computer and signing keys
+local.properties
+signing.properties
+*.jks
+*.keystore

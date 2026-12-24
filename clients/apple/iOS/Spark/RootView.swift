@@ -63,6 +63,7 @@ struct RootView: View {
             place.go(to: destination)
             session.finishHandoff()
         }
+        .alert("没有完成", isPresented: Binding(get: { session.unfinished != nil }, set: { if !$0 { session.unfinished = nil } })) {} message: { Text(simplified: session.unfinished ?? "") }
         .alert("没有接过来", isPresented: Binding(get: { session.handoffProblem != nil }, set: { if !$0 { session.finishHandoff() } })) {
             Button("好") {}
         } message: { Text(session.handoffProblem ?? "") }

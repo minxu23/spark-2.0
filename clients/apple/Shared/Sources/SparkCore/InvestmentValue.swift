@@ -93,6 +93,7 @@ public struct InvestmentProblem: Error, Equatable, LocalizedError, Sendable {
         case "blocking_open": "还有阻断项没有关闭，不能标为已满足或通过。"
         case "evidence_insufficient": "有效证据的数量还不够，不能标为已满足。"
         case "still_referenced": "还有其他记录引用它，不能删除。"
+        case "subject_in_use": "还有指标或成败设想属于这个对象，不能移除。请先把它们改到别的对象，或删除它们。"
         case "baseline_required": "企业项目要保留一条「维持现状或暂缓」的方案。"
         case "append_only": "决策、发布前预期、决策材料、评审轮次和已提交的意见都不能修改。可以追加更正，或另存一份。"
         case "round_sealed": "这一轮评审还没有公开，暂时不能回应。"

@@ -18,6 +18,8 @@ struct NotesPanel: View {
         var id: String { mark.section.rawValue + "\(mark.paragraph)" }
     }
 
+    @FocusState private var writing: Bool
+
     var body: some View {
         let own = page.highlightsInOrder, others = page.document?.marks ?? []
         List {
@@ -36,6 +38,7 @@ struct NotesPanel: View {
             Section {
                 TextField("读完有什么想法？", text: $reflection, axis: .vertical).lineLimit(2...12)
                     .foregroundStyle(Color.tone(.ink)).frame(minHeight: 44)
+                    .focused($writing).modifier(Written(page: page, isWriting: writing))
                     .onChange(of: reflection) { page.setReflection(reflection) }
                     // Another device may add to it while the panel is open.
                     .onChange(of: page.record.reflection) { if $1 != reflection { reflection = $1 } }
@@ -189,7 +192,7 @@ struct NoteEditor: View {
                 }
                 if highlight?.doubled == true { Text("另一台设备也改过这条。这里是那台设备写的，你写的另存成了一条。").font(.meta).foregroundStyle(Color.tone(.warm)) }
                 TextEditor(text: $text)
-                    .focused($writing)
+                    .focused($writing).modifier(Written(page: page, isWriting: writing))
                     .scrollContentBackground(.hidden)
                     .padding(8)
                     .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 14))

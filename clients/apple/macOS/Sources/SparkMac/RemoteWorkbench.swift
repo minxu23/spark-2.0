@@ -70,10 +70,11 @@ extension ServiceConnection {
     }
 
     /// A conflict yields a fresh page. The caller must obtain a new selection and confirmation.
+    /// A changed model is not a conflict, and nothing was retried.
     func applyBatch(_ batch: RemoteJobBatch, model: String? = nil, confirmed: Bool) async throws -> (page: ListPage<Job>, conflict: Bool) {
         do {
             return (try await submitBatch(batch, model: model, confirmed: confirmed), false)
-        } catch let failure as Failure where failure.code == 409 {
+        } catch let failure as Failure where failure.code == 409 && !failure.modelChanged {
             return (try await recentJobs(), true)
         }
     }

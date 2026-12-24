@@ -322,6 +322,17 @@ def _calculation(data, path):
 
 def valid_project(data):
     _check_object(data, _TABLE["project"], "", References())
+    known = subject_ids(data)
+    need(len(set(known)) == len(known), "subjects.id")
+
+
+def subject_ids(data):
+    """Metrics and outlooks name a subject by this, so a new name loses nothing. Older projects have none yet."""
+    return [item["id"] for item in data.get("subjects", ()) if "id" in item]
+
+
+def subject_names(data):
+    return {item["id"]: item["name"] for item in data.get("subjects", ()) if "id" in item}
 
 
 def validate(kind, data):
@@ -441,10 +452,12 @@ def spoken(words, text):
 class Project:
     """All versions of one project. Materials are plain dicts with id, digest, resource, origin, withdrawn and model."""
 
-    def __init__(self, kind, lead, state="active", zone="UTC", seq=0, external=False, secrets=()):
+    def __init__(self, kind, lead, state="active", zone="UTC", seq=0, external=False, secrets=(), named=None):
         self.kind, self.lead, self.state, self.zone, self.seq = kind, lead, state, zone, seq
         # Whether an investigation may ask outside sources, and the words no such question may contain.
         self.external, self.secrets = external, tuple(secrets)
+        # The names of the subjects that a record may point at, by number.
+        self.named = dict(named or {})
         self.history, self.materials, self.latest = defaultdict(list), {}, defaultdict(dict)
         # What each report text was made from, by any version of its record.
         self.cited = defaultdict(set)
@@ -812,6 +825,8 @@ class Project:
                 self._require_baseline()
             return
         lead = author == self.lead
+        if kind in ("metric", "outlook"):
+            need("subject" not in data or data["subject"] in self.named, "subject")
         if kind == "thesis" and old is not None:
             if "reason" not in data:
                 raise Refused(400, "reason_required", "reason")
@@ -938,6 +953,10 @@ class Project:
             if twins:
                 raise Refused(409, "duplicate_opinion", records=twins)
 
+    def naming(self, subject):
+        """Current records about one subject. It can't leave the project before them."""
+        return [_key(item) for kind in ("metric", "outlook") for item in self.current(kind) if item["data"].get("subject") == subject]
+
     def _verify_units(self, data):
         """Amounts are only added up in one unit. Converting is left to the person, who can note the rate and its date."""
         for items in [data["inputs"]] + [item["changes"] for item in data.get("scenarios", [])]:
@@ -1030,7 +1049,9 @@ class Project:
         """Opinions that are still sealed are left out, also those of the person who writes."""
         records = sorted((item for item in self.everything() if _key(item) != excluding and self.shown(item, None, now)), key=_key)
         return {"records": [[item["type"], item["id"], item["rev"]] for item in records],
-                "materials": [[key, item["digest"]] for key, item in sorted(self.materials.items()) if not item["withdrawn"]]}
+                "materials": [[key, item["digest"]] for key, item in sorted(self.materials.items()) if not item["withdrawn"]],
+                # Subjects have no versions of their own, so what they were called is kept here.
+                **({"subjects": [[key, name] for key, name in sorted(self.named.items())]} if self.named else {})}
 
     # Independent review
 

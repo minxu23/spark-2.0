@@ -109,31 +109,37 @@ struct WordsOfEpisode: View {
     let episodes: Episodes
     /// Of the video, for its times.
     let original: URL?
+    /// The part to open at.
+    var start: Int?
     @State private var words: Transcript?
     @State private var isMissing = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            List {
-                if let words {
-                    Text(simplified: words.origin.title + "。可能有识别错误。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow()
-                    ForEach(Array(words.parts.enumerated()), id: \.offset) { place, part in
-                        VStack(alignment: .leading, spacing: 5) {
-                            if let speaker = part.speaker, place == 0 || words.parts[place - 1].speaker != speaker { Text(verbatim: speaker).font(.callout).fontWeight(.medium) }
-                            if part.at > 0 || place == 0 && words.parts.contains(where: { $0.at > 0 }) { time(part.at) }
-                            Text(verbatim: part.text).textSelection(.enabled)
+            ScrollViewReader { reader in
+                List {
+                    if let words {
+                        Text(simplified: words.origin.title + "。可能有识别错误。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow()
+                        ForEach(Array(words.parts.enumerated()), id: \.offset) { place, part in
+                            VStack(alignment: .leading, spacing: 5) {
+                                if let speaker = part.speaker, place == 0 || words.parts[place - 1].speaker != speaker { Text(verbatim: speaker).font(.callout).fontWeight(.medium) }
+                                if part.at > 0 || place == 0 && words.parts.contains(where: { $0.at > 0 }) { time(part.at) }
+                                Text(verbatim: part.text).textSelection(.enabled)
+                            }
+                            .foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading).plainRow().id(place)
                         }
-                        .foregroundStyle(Color.tone(.ink)).frame(maxWidth: .infinity, alignment: .leading).plainRow()
-                    }
-                } else if isMissing { Note(text: "文字记录没有读出来。").plainRow() } else { ProgressView().frame(maxWidth: .infinity).plainRow() }
-            }
-            .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
-            .navigationTitle("文字记录").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
-            .task {
-                words = await episodes.words(of: id)
-                isMissing = words == nil
+                    } else if isMissing { Note(text: "文字记录没有读出来。").plainRow() } else { ProgressView().frame(maxWidth: .infinity).plainRow() }
+                }
+                .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper))
+                .navigationTitle("文字记录").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+                .task {
+                    words = await episodes.words(of: id)
+                    isMissing = words == nil
+                    guard let start, (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
+                    reader.scrollTo(start, anchor: .top)
+                }
             }
         }
     }

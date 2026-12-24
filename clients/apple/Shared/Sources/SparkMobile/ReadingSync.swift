@@ -17,6 +17,10 @@ import SparkCore
     @ObservationIgnored private var running = Set<ShelfItem.Key>()
     @ObservationIgnored private var again = Set<ShelfItem.Key>()
     @ObservationIgnored private var retry: Task<Void, Never>?
+    @ObservationIgnored private var drains = 0
+    /// Many articles change at once and go to the service one after the other.
+    @ObservationIgnored private var isGathering = false
+    @ObservationIgnored private var gathered: Task<Void, Never>?
     /// The service did not answer the last time.
     @ObservationIgnored private(set) var cutOff = false
     /// Gone, or refused for a reason that asking again does not change. They wait until the app comes back to the front.
@@ -25,7 +29,7 @@ import SparkCore
     @ObservationIgnored private var countsChanged = false
     @ObservationIgnored private var stopped = false
     /// Seconds from a change to its sending, and from a failure to the next try.
-    @ObservationIgnored var pauses = (change: 1.5, place: 4.0, retry: 60.0)
+    @ObservationIgnored var pauses = (change: 1.5, place: 4.0, retry: 60.0, watch: 30.0)
 
     init(store: ReadingStore) { self.store = store }
 
@@ -51,7 +55,8 @@ import SparkCore
         stopped = true
         timers.values.forEach { $0.cancel() }
         retry?.cancel()
-        (timers, retry) = ([:], nil)
+        gathered?.cancel()
+        (timers, retry, gathered) = ([:], nil, nil)
     }
 
     public func turn(_ on: Bool) {
@@ -61,7 +66,7 @@ import SparkCore
     }
 
     private func touched(_ key: ShelfItem.Key) {
-        guard isOn else { return }
+        guard isOn, !isGathering else { return }
         timers[key]?.cancel()
         timers[key] = Task { [weak self, pauses] in
             guard (try? await Task.sleep(for: .seconds(pauses.change))) != nil else { return }
@@ -70,8 +75,27 @@ import SparkCore
         }
     }
 
+    /// Sends what `change` does to many articles one by one. Hundreds of timers would ask for all of them at the same moment.
+    func gather(_ change: () -> Void) {
+        isGathering = true
+        change()
+        isGathering = false
+        guard isOn else { return }
+        gathered?.cancel()
+        gathered = Task { [weak self, pauses] in
+            guard (try? await Task.sleep(for: .seconds(pauses.change))) != nil else { return }
+            // From here on nobody stops it, because the next round would only find the same articles again.
+            Task { await self?.drain() }
+        }
+    }
+
     /// Everything that waits, such as after a time without a network.
     public func drain() async {
+        drains += 1
+        defer {
+            drains -= 1
+            rest()
+        }
         for key in store.all.filter({ $0.value.waits && !skipped.contains($0.key) }).keys.sorted(by: { $0.name < $1.name }) {
             guard isOn, !Task.isCancelled else { return }
             await settle(key)
@@ -114,17 +138,50 @@ import SparkCore
         isWorking = true
         defer {
             running.remove(key)
-            isWorking = !running.isEmpty
-            if running.isEmpty, countsChanged, let connection, !connection.ended {
-                countsChanged = false
-                if connection.hasLists, connection.facets.value != nil { Task { await connection.facets.load() } }
-            }
+            rest()
         }
         var done: Bool
         repeat {
             again.remove(key)
             done = await round(key, page, leaving: self.leaving.remove(key) != nil)
         } while done && again.contains(key) && isOn
+    }
+
+    /// Shows what another device changes in an article while it stays on the screen. Ends with the task that called it.
+    public func watch(_ page: ReaderPage) async {
+        while (try? await Task.sleep(for: .seconds(pauses.watch))) != nil { await glance(page) }
+    }
+
+    /// Reads only the notes and choices. A new text would move the lines under the reader, so it waits until the article is opened again.
+    func glance(_ page: ReaderPage) async {
+        let key = page.item.key
+        // Words on the way go through `settle`, which reads the other side as well. Nobody wants a text to change under the cursor.
+        guard isOn, !skipped.contains(key), !page.isWriting, timers[key] == nil, !running.contains(key),
+              let connection, let document = page.document, page.offlineSince == nil else { return }
+        let version = page.record.version, restored = page.record.restored, erasures = store.erasures
+        do {
+            let state = try await connection.client.personal(kind: key.kind, id: key.id)
+            // `settle` may have come and gone meanwhile. Then this answer is older than what is known, and would bring back what the person changed.
+            guard page.record.version == version, page.record.restored == restored, store.erasures == erasures, state.version != version || state.restored != restored,
+                  isOn, !Task.isCancelled, !page.isWriting, timers[key] == nil, !running.contains(key),
+                  page.document?.rev == document.rev, state.rev ?? document.rev == document.rev, await page.join(state) else { return }
+            if page.record.waits { await settle(key, on: page) }
+        } catch {
+            guard !Task.isCancelled else { return }
+            switch error as? ReadingProblem {
+            // Nothing waits, so the next look is early enough.
+            case .unreachable, .lost, .refused(429, _), .refused(500..., _): return
+            default: await failed(error, page, connection)
+            }
+        }
+    }
+
+    /// Counts again once nothing is under way, and not after each of many articles.
+    private func rest() {
+        isWorking = !running.isEmpty || drains > 0
+        guard !isWorking, countsChanged, let connection, !connection.ended else { return }
+        countsChanged = false
+        if connection.hasLists, connection.facets.value != nil { Task { await connection.facets.load() } }
     }
 
     private func round(_ key: ShelfItem.Key, _ shown: ReaderPage?, leaving: Bool) async -> Bool {

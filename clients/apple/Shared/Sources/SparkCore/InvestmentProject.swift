@@ -476,6 +476,9 @@ public struct InvestmentProject: Sendable {
             return
         }
         let lead = author == info.lead
+        if ["metric", "outlook"].contains(record.type), let subject = data["subject"]?.string {
+            guard InvestmentSchema.subjectIDs(info.data).contains(subject) else { throw InvestmentSchema.bad("subject") }
+        }
         switch record.type {
         case "thesis":
             if before != nil {
@@ -608,7 +611,10 @@ public struct InvestmentProject: Sendable {
         let kept = materials.values.filter(\.available).sorted { $0.id < $1.id }.map {
             InvestmentValue.list([.text($0.id), .text($0.digest)])
         }
-        return ["records": .list(records), "materials": .list(kept)]
+        // Subjects have no versions of their own, so what they were called is kept here.
+        let named = (info.data["subjects"]?.array ?? []).compactMap { item in item["id"]?.string.map { ($0, item.text("name")) } }.sorted { $0.0 < $1.0 }
+        return InvestmentValue.object(["records": .list(records), "materials": .list(kept)])
+            .setting("subjects", named.isEmpty ? nil : .list(named.map { .list([.text($0.0), .text($0.1)]) }))
     }
 
     public func snapshotRecords(of decision: InvestmentRecord) -> [InvestmentRecord] {

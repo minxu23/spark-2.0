@@ -74,6 +74,20 @@ struct RemoteWorkbenchTests {
         #expect(await calls.operations == (status == 409 ? ["job_batch", "jobs"] : ["job_batch"]))
     }
 
+    /// Another model is not a conflict with the list. The member has to hear the reason.
+    @Test func changedModelStopsTheBatch() async throws {
+        let api = try fixtureAPI { request in
+            let url = try #require(request.url)
+            #expect(url.lastPathComponent == "job_batch")
+            return try reply(url, status: 409, body: #"{"error":"terms_changed"}"#)
+        }
+        let batch = try #require(RemoteJobBatch(action: .retry, jobs: [job("a", state: "failed", revision: 4)], info: info(batch: true)))
+        do {
+            _ = try await api.applyBatch(batch, model: "M-1", confirmed: true)
+            Issue.record("应当拒绝")
+        } catch let error as ServiceConnection.Failure { #expect(error.modelChanged) }
+    }
+
     @MainActor @Test func scheduleConfirmationWireAndRefresh() async throws {
         let calls = Calls()
         let enabledJSON = capabilityJSON.replacingOccurrences(of: #""remaining":100"#,
