@@ -77,7 +77,7 @@ import Testing
         let session = session(), feeds = try await subscribed(session), library = try #require(session.local)
         #expect(try await titles(session).count == 2)
         let item = try #require(library.shelf.items.first)
-        _ = try await session.library!.send { [:] }(Self.request("archive", ["id": item.id, "rev": item.rev]), nil, nil)
+        _ = try await session.library!.send { [:] }(Self.request("archive", ["id": item.id, "rev": item.rev]), nil, .init(idle: 1, total: 1))
         try await session.library!.delete(item.id)
         web["https://example.com/feed"] = .success(Self.rss([("c", 3), ("b", 2), ("a", 1)]).replacing("<guid>", with: "<guid>x"))
         await feeds.check()
