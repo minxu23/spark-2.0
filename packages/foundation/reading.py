@@ -2,11 +2,28 @@
 import json
 import re
 import unicodedata
+from functools import lru_cache
 
 from .workspace import check_revision, fingerprint, require, string
 
 OPERATIONS = ("shelf", "reader", "reading_save", "reading_earlier")
-SCHEMA = """
+# Match ECMAScript trim exactly, including the BOM in legacy Markdown.
+_EDGE = "\t\n\v\f\r \xa0\u1680\u2028\u2029\u202f\u205f\u3000\ufeff" + "".join(map(chr,range(0x2000,0x200b)))
+
+
+def filled(column):
+    """The same question as `has_text`, in the words of the index jobs_listed. That index answers it without reading the text."""
+    return f"(trim(coalesce({column},''),'{_EDGE}')!='')"
+
+
+# Lists look at every material of a member. These indexes hold what a list shows, so that it never reads the texts.
+# An index that changes needs a new name, because an existing one stays as it is.
+SCHEMA = f"""
+CREATE INDEX IF NOT EXISTS docs_by_owner ON docs(owner,id);
+CREATE INDEX IF NOT EXISTS docs_shared ON docs(id) WHERE team;
+CREATE INDEX IF NOT EXISTS docs_listed ON docs(id,owner,rev,team,title);
+CREATE INDEX IF NOT EXISTS grants_by_member ON grants(member,doc);
+CREATE INDEX IF NOT EXISTS jobs_listed ON jobs(owner,state,created,id,error,{filled("transcript")},{filled("summary")});
 CREATE INDEX IF NOT EXISTS material_events ON audit(target,action,at);
 CREATE TABLE IF NOT EXISTS reading_state(
     member TEXT,kind TEXT,resource TEXT,content TEXT,version INTEGER,state TEXT,
@@ -19,6 +36,9 @@ CREATE TABLE IF NOT EXISTS report_access(report TEXT, doc TEXT, PRIMARY KEY(repo
 QUOTE = 2000
 EARLIER = 200
 
+# What a member may see at most: a list looks at these alone, not at the documents of the whole service.
+CANDIDATES = """(SELECT id FROM docs WHERE owner=:me UNION ALL SELECT id FROM docs WHERE :guest=0 AND team
+ UNION ALL SELECT doc FROM grants WHERE member=:me)"""
 # Same access predicate for lists, opens and writes. Do not expose attachment bytes.
 _ALLOWED = """
  FROM docs d JOIN members m ON m.id=d.owner
@@ -31,10 +51,11 @@ _ALLOWED = """
 CLOSED = f"""EXISTS (SELECT 1 FROM report_access r WHERE r.report=d.id
  AND NOT EXISTS (SELECT 1 {_ALLOWED} AND d.id=r.doc))"""
 _DOC = _ALLOWED + f" AND NOT {CLOSED}\n"
-_JOB = """
+LISTED = _DOC.replace("FROM docs d", "FROM docs d INDEXED BY docs_listed", 1) + f" AND d.id IN {CANDIDATES}\n"
+_JOB = f"""
  FROM jobs j LEFT JOIN job_titles t ON t.job=j.id
  LEFT JOIN job_versions v ON v.job=j.id
- WHERE j.owner=:me AND :guest=0 AND j.state='done' AND (has_text(j.transcript) OR has_text(j.summary))
+ WHERE j.owner=:me AND :guest=0 AND j.state='done' AND ({filled("j.transcript")} OR {filled("j.summary")})
 """
 _DOC_FIELDS = """'doc' kind,d.id,d.title,d.rev,COALESCE((
  SELECT MAX(at) FROM audit WHERE target=doc_hash(d.id) AND action='put'),0) updated"""
@@ -45,8 +66,8 @@ _JOB_FIELDS = f"""'job' kind,j.id,{_TITLE} title,
  SELECT MAX(at) FROM audit WHERE target=j.id AND action='done'),j.created,0) updated"""
 
 
-# Match ECMAScript trim exactly, including the BOM in legacy Markdown.
-_EDGE = "\t\n\v\f\r \xa0\u1680\u2028\u2029\u202f\u205f\u3000\ufeff" + "".join(map(chr,range(0x2000,0x200b)))
+# Names of materials return in every list. The same few thousand are asked for again and again.
+doc_hash = lru_cache(1 << 16)(fingerprint)
 
 
 def normalized(text):
@@ -207,7 +228,7 @@ def checked_state(data, material):
 
 def call(db, op, user, data, now, device_label=None):
     args = dict(me=user["id"],guest=user["role"]=="guest",now=now)
-    db.create_function("doc_hash",1,fingerprint)
+    db.create_function("doc_hash",1,doc_hash)
     db.create_function("has_text",1,has_text)
     if op=="shelf":
         from .library import shelf

@@ -14,7 +14,7 @@ from . import storage, tasks
 from . import subscription_fetch as fetch
 from . import subscription_history as history
 from .library import label_feed
-from .workspace import GROWING, Problem, require, string, uid
+from .workspace import GROWING, Problem, Unsettled, require, string, uid
 
 OPERATIONS = {"subscription_" + op for op in ("inbox","schedule","clip","check","plan","confirm","start")}
 ACTIONABLE = {"new", "backlog", "unknown", "failed"}
@@ -264,6 +264,15 @@ def call(space, op, token, data):
     require(type(data) is dict)
     if op == "subscription_check":
         return check(space, token, data)
+    if op == "subscription_inbox":
+        try:
+            with space.reading(token) as c:
+                info = space.dispatch(c, "capabilities", token, {}, int(time.time()), {})
+                require(info["subscriptionSources"], 403, "access_denied")
+                require(not data)
+                return history.inbox(c, info["member"], space)
+        except Unsettled:
+            pass  # The usual way settles it.
     with authorized(space, token, op) as (c, owner, now):
         if op == "subscription_schedule":
             from .automation import configure

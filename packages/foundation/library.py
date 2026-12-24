@@ -28,7 +28,7 @@ _ROWS = f"""
  FROM (
   SELECT {reading._DOC_FIELDS},d.owner,(d.team OR EXISTS(
    SELECT 1 FROM grants g WHERE g.doc=d.id AND g.expires>:now)) shared
-  {reading._DOC} AND (:query='' OR matches(d.title) OR matches(d.body))
+  {reading.LISTED} AND (:query='' OR matches(d.title) OR matches(d.body))
   UNION ALL
   SELECT {reading._JOB_FIELDS},j.owner,0 shared
   {reading._JOB} AND (:query='' OR matches({reading._TITLE}) OR matches(j.summary) OR matches(j.transcript))
