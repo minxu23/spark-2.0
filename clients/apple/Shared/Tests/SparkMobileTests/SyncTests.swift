@@ -204,6 +204,9 @@ private actor PersonalService {
         let id = try #require(page.highlight(0..<3, at: [1]))
         #expect(await until { !page.record.waits })
         page.go(to: .body, block: page.current[1].id)
+        // Its own place has arrived. Two devices that read on at the same moment are another matter: the later one counts.
+        for _ in 0..<500 where await service.paragraph != 1 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(await until { page.record.unsent != true })
         let place = page.placeID, spots = page.spots
         let watching = Task { await sync.watch(page) }
         // The other device also read on, which is no reason to move this one.
