@@ -367,14 +367,24 @@ struct InvestmentFiles: Sendable {
         guard texts.allSatisfy({ $0.utf8.count <= InvestmentLimits.textBytes }) else {
             throw LibraryWriter.Failure("这份材料的正文超过 2 MB，不能放入项目。可以只摘录需要的部分。")
         }
-        let used = Set(project.materials.values.filter(\.available).map(\.digest))
-        let total = used.reduce(0) { sum, digest in
+        guard size(project, in: folder) + texts.reduce(0, { $0 + $1.utf8.count }) <= InvestmentLimits.totalTextBytes else {
+            throw InvestmentProblem(413, "project_limit")
+        }
+    }
+
+    private func size(_ project: InvestmentProject, in folder: FileHandle) -> Int {
+        Set(project.materials.values.filter(\.available).map(\.digest)).reduce(0) { sum, digest in
             var info = stat()
             return fstatat(folder.fileDescriptor, digest + ".txt", &info, AT_SYMLINK_NOFOLLOW) == 0 ? sum + Int(info.st_size) : sum
         }
-        guard total + texts.reduce(0, { $0 + $1.utf8.count }) <= InvestmentLimits.totalTextBytes else {
-            throw InvestmentProblem(413, "project_limit")
-        }
+    }
+
+    func textBytes(_ project: InvestmentProject) -> Int {
+        guard let directory = try? open(project.id) else { return 0 }
+        defer { try? directory.close() }
+        guard let folder = try? textFolder(directory, create: false) else { return 0 }
+        defer { try? folder.close() }
+        return size(project, in: folder)
     }
 
     /// Returns false when the same text is already there.
