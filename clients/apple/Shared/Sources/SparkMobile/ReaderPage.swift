@@ -227,7 +227,10 @@ import SparkCore
     }
 
     /// Also asks again for a page that was read before, because its owner may have changed or withdrawn it.
-    public func open() async {
+    /// A screen can appear twice while it opens, and the first one takes its task with it. So the page itself does the work.
+    public func open() async { await Task { await load() }.value }
+
+    private func load() async {
         await read()
         guard document != nil, problem == nil, offlineSince == nil else { return }
         await loadEarlier()
@@ -239,11 +242,23 @@ import SparkCore
         await connection?.sync.settle(item.key, on: self)
     }
 
+    /// Whoever comes while the text is on its way waits for the same one.
     func read() async {
-        guard let connection, !connection.ended, !loading else { return }
+        if let arriving { return await arriving.value }
+        guard let connection, !connection.ended else { return }
         loading = true
         (problem, failure) = (nil, nil)
-        defer { loading = false }
+        let task = Task {
+            await fetch(connection)
+            (loading, arriving) = (false, nil)
+        }
+        arriving = task
+        await task.value
+    }
+
+    @ObservationIgnored private var arriving: Task<Void, Never>?
+
+    private func fetch(_ connection: Connection) async {
         let round = hidings
         do {
             let new: ReaderDocument
@@ -421,15 +436,31 @@ import SparkCore
         }
     }
 
-    public func removeHighlight(_ id: UUID) {
+    /// Returns what was taken away, so that the person can put it back.
+    @discardableResult public func removeHighlight(_ id: UUID) -> Highlight? {
         writing[id] = nil
+        let old = record.highlights.first { $0.id == id }
         let done = store?.change(item.key) {
             guard let index = $0.highlights.firstIndex(where: { $0.id == id }) else { return }
             let old = $0.highlights.remove(at: index), notes = [old.agreed, old.sent].compactMap { $0 }
             if !notes.isEmpty { $0.removed = ($0.removed ?? [:]).merging([old.key: notes]) { $1 } }
         }
-        guard done == true else { return }
+        guard done == true else { return nil }
         spots[id] = nil
+        return old
+    }
+
+    /// The removal may have reached the service or be on its way, so this counts as a new one.
+    public func putBack(_ highlight: Highlight) {
+        var new = highlight
+        (new.agreed, new.sent) = (nil, nil)
+        store?.change(item.key) { record in
+            guard !record.highlights.contains(where: { $0.id == new.id }) else { return }
+            record.highlights.append(new)
+            record.removed?[new.key] = nil
+            if record.removed?.isEmpty == true { record.removed = nil }
+        }
+        spots.merge(Self.locate([new], in: blocks)) { $1 }
     }
 
     public func setReflection(_ text: String) { store?.change(item.key) { $0.reflection = text } }
