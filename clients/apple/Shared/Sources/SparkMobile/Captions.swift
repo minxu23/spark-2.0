@@ -75,7 +75,7 @@ struct Captions: Sendable {
         request.setValue(String(client.number), forHTTPHeaderField: "X-YouTube-Client-Name")
         request.setValue(client.context["clientVersion"] as? String, forHTTPHeaderField: "X-YouTube-Client-Version")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["videoId": video, "context": ["client": client.context]] as [String: Any])
-        guard let value = try JSONSerialization.jsonObject(with: try await load(request).data) as? [String: Any] else { throw ModelClient.Failure("YouTube 没有回应。") }
+        guard let value = try ForeignJSON.object(try await load(request).data) as? [String: Any] else { throw ModelClient.Failure("YouTube 没有回应。") }
         return value
     }
 

@@ -52,7 +52,10 @@ import SwiftUI
                             await session.subscriptions?.checkIfDue()
                             session.episodes?.resume()
                         }
-                    case .background: leave()
+                        session.episodes?.comeBack()
+                    case .background:
+                        session.episodes?.leave()
+                        leave()
                     default: session.saveNotes()
                     }
                 }

@@ -106,6 +106,28 @@ enum EpisodePrompt {
         }
     }
 
+    /// What a model wrote stays inside its own part of the article. A comment or a block that it opens would hide everything after it.
+    /// Lines, blocks and comments are read as `ArticleBlock` reads them.
+    static func contained(_ text: String) -> String {
+        var fence: String?, formula: String?
+        var lines = text.components(separatedBy: "\n").map { raw in
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if let end = fence {
+                if line.hasPrefix(end) { fence = nil }
+                return raw
+            }
+            if let end = formula {
+                if raw.contains(end) { formula = nil }
+                return raw
+            }
+            if line.hasPrefix("```") || line.hasPrefix("~~~") { fence = String(line.prefix(3)) } else if line.hasPrefix("$$"), !line.dropFirst(2).contains("$$") { formula = "$$" } else if line == "\\[" { formula = "\\]" }
+            // Inside of a block it is a part of what is shown there.
+            return fence == nil && formula == nil ? raw.replacing("<!--", with: "< !--") : raw
+        }
+        if let end = fence ?? formula { lines.append(end) }
+        return lines.joined(separator: "\n")
+    }
+
     // MARK: Articles
 
     static let lengthInstruction = """

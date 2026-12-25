@@ -114,7 +114,7 @@ enum ArticleTranslation {
     static func joined(_ pieces: [Piece], _ translations: [Int: String]) -> String {
         pieces.enumerated().map { place, piece in
             guard let words = translations[place]?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty else { return piece.original + piece.gap }
-            let quote = words.components(separatedBy: .newlines).map { "> " + $0 }.joined(separator: "\n").replacing("> ", with: "> " + piece.marker, maxReplacements: 1)
+            let quote = words.replacing("<!--", with: "< !--").components(separatedBy: .newlines).map { "> " + $0 }.joined(separator: "\n").replacing("> ", with: "> " + piece.marker, maxReplacements: 1)
             // Without an empty line the next item would become a part of the quote.
             let gap = place + 1 < pieces.count && piece.gap.count { $0 == "\n" } < 2 ? "\n\n" : piece.gap
             return piece.original + "\n\n" + quote + gap

@@ -64,7 +64,7 @@ enum RedNote {
     private static func state(in script: String) -> [String: Any]? {
         guard let start = script.range(of: "window.__INITIAL_STATE__"), let brace = script[start.upperBound...].firstIndex(of: "{"),
               let end = script.lastIndex(of: "}"), brace < end else { return nil }
-        return try? JSONSerialization.jsonObject(with: json(script[brace...end])) as? [String: Any]
+        return try? ForeignJSON.object(json(script[brace...end])) as? [String: Any]
     }
 
     /// The script says `undefined` where JSON says `null`. Inside of quotation marks it stays a word.

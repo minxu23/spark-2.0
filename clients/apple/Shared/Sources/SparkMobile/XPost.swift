@@ -17,7 +17,7 @@ enum XPost {
     }
 
     static func page(_ data: Data, id: String) throws -> Clipper.Page {
-        guard let post = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["tweet"] as? [String: Any] else { throw SitePages.Failure("FxTwitter 给出的内容读不出来。") }
+        guard let post = (try? ForeignJSON.object(data) as? [String: Any])?["tweet"] as? [String: Any] else { throw SitePages.Failure("FxTwitter 给出的内容读不出来。") }
         let author = ArticleFacts.name((post["author"] as? [String: Any])?["name"] as? String ?? "")
         let facts = ArticleFacts(author: author, published: SitePages.moment(post["created_timestamp"]))
         if let article = post["article"] as? [String: Any], let text = markdown(of: article), !text.isEmpty {
