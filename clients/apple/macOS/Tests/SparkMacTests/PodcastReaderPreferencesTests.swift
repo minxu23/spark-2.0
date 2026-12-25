@@ -8,7 +8,8 @@ struct PodcastReaderPreferencesTests {
         let defaults = try #require(UserDefaults(suiteName: testSuite("SparkMacTests." + UUID().uuidString)))
         let fresh = ReaderPreferences(defaults: defaults)
         #expect(fresh.readingLayout(podcast: true).body == "LXGWWenKai-Regular")
-        #expect(fresh.readingLayout(podcast: false).body == "STSongti-SC-Regular")
+        #expect(fresh.readingLayout(podcast: false).body == "LXGWWenKai-Regular")
+        #expect(fresh.readingLayout(podcast: false).heading == "system")
         fresh.setBody("STSongti-SC-Regular")
         let saved = ReaderPreferences(defaults: defaults)
         #expect(saved.readingLayout(podcast: true).body == "STSongti-SC-Regular")
@@ -48,6 +49,17 @@ struct PodcastReaderPreferencesTests {
         #expect(style.width == 840)
         #expect(style.body == "system")
         #expect(style.line == 1.7)
+    }
+
+    @Test func savedStandardFacesFollowTheNewOnesAndChosenOnesStay() throws {
+        for (chosen, expected) in [(false, ["system", "LXGWWenKai-Regular"]), (true, ["STSongti-SC-Regular", "STSongti-SC-Regular"])] {
+            let defaults = try #require(UserDefaults(suiteName: testSuite("SparkMacTests." + UUID().uuidString)))
+            let saved = ReaderPreferences.Layout(heading: "STSongti-SC-Regular", explicitHeading: chosen,
+                                                 body: "STSongti-SC-Regular", explicitBody: chosen, revision: 2)
+            defaults.set(try JSONEncoder().encode(saved), forKey: "demo.reader.layout.v1")
+            let layout = ReaderPreferences(defaults: defaults).layout
+            #expect([layout.heading, layout.body] == expected)
+        }
     }
 
     @Test func keepsExplicitSizeFromLegacyStandaloneSetting() throws {

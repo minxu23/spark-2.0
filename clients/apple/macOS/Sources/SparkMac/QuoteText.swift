@@ -2,8 +2,15 @@ import SparkMobile
 import SwiftUI
 
 struct QuoteWords: View {
+    @Environment(ReaderPreferences.self) private var prefs: ReaderPreferences?
     let blocks: [QuoteMarkup.Block]
     var size: CGFloat = 15.5
+
+    /// A quote is set in the face of the article it comes from.
+    private var face: Font {
+        let name = prefs?.layout.body ?? ReaderPreferences.Layout().body
+        return name == "system" ? .system(size: size) : .custom(name, fixedSize: size)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: size * 0.4) {
@@ -19,7 +26,7 @@ struct QuoteWords: View {
                 }
             }
         }
-        .font(.system(size: size)).lineSpacing(size * 0.4)
+        .font(face).lineSpacing(size * 0.4)
     }
 }
 

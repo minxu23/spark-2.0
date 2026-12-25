@@ -10,10 +10,12 @@ final class ReaderPreferences {
         static let widthRange = 480.0...1000.0
         static let widthChoices = 640.0...1000.0
         static let podcastSize = 18.0
-        var heading = "STSongti-SC-Regular"
+        /// Titles are set in the system fonts, SF Pro and 苹方.
+        var heading = "system"
         var explicitHeading: Bool?
         static let podcastBody = "LXGWWenKai-Regular"
-        var body = "STSongti-SC-Regular"
+        /// The text of an article, and what is quoted from it, is set in 霞鹜文楷 until the reader chooses.
+        var body = "LXGWWenKai-Regular"
         var explicitBody: Bool? = false
         var scale = 1.0
         var tinted = false
@@ -30,7 +32,7 @@ final class ReaderPreferences {
         /// Missing in layouts saved before the column existed.
         var column: Bool?
         /// Missing in layouts saved when 666 was the standard width.
-        var revision: Int? = 2
+        var revision: Int? = 3
 
         @MainActor var background: Color {
             switch sheet {
@@ -109,10 +111,14 @@ final class ReaderPreferences {
         var value = Layout()
         if let data = defaults?.data(forKey: Self.key), let saved = try? JSONDecoder().decode(Layout.self, from: data) {
             value = saved
-            if saved.revision == nil {
-                if saved.width == 666 { value.width = Layout().width }
-                value.revision = Layout().revision
+            if saved.revision == nil, saved.width == 666 { value.width = Layout().width }
+            if (saved.revision ?? 0) < 3 {
+                // 宋体 was the standard face then. Saved without a choice of the reader's, it follows the new one.
+                let former = "STSongti-SC-Regular"
+                if saved.explicitHeading != true, saved.heading == former { value.heading = Layout().heading }
+                if saved.explicitBody != true, saved.body == former { value.body = Layout().body }
             }
+            value.revision = Layout().revision
         } else if let old = defaults?.object(forKey: "demo.readingFontSize") as? Double {
             value.size = old
             value.explicitSize = true
@@ -131,9 +137,10 @@ final class ReaderPreferences {
             ("SourceHanSerifSC-Regular", "思源宋体"), ("LXGWWenKaiScreen-Regular", "霞鹜文楷屏幕阅读版")
         ]
         let available = candidates.filter { NSFont(name: $0.0, size: 18) != nil }
-        let fallback = available.first?.0 ?? "system"
-        if value.heading != "system" && !available.contains(where: { $0.0 == value.heading }) { value.heading = fallback }
-        if value.body != "system" && !available.contains(where: { $0.0 == value.body }) { value.body = fallback }
+        if value.heading != "system" && !available.contains(where: { $0.0 == value.heading }) { value.heading = Layout().heading }
+        if value.body != "system" && !available.contains(where: { $0.0 == value.body }) {
+            value.body = available.contains { $0.0 == Layout().body } ? Layout().body : "system"
+        }
         layout = value
         persistent = value
         faces = available + [("system", "系统字体")]
@@ -241,9 +248,6 @@ final class ReaderPreferences {
         if style.explicitBody == false && style.body == defaults.body {
             style.body = faces.contains { $0.id == Layout.podcastBody } ? Layout.podcastBody : "system"
         }
-        if style.explicitHeading != true && style.heading == (faces.first?.id ?? "system") {
-            style.heading = "system"
-        }
         return style
     }
 
@@ -266,7 +270,7 @@ final class ReaderPreferences {
     }
 
     var briefHeading: String {
-        layout.heading == "STSongti-SC-Regular" && layout.explicitHeading != true ? "PingFangSC-Regular" : layout.heading
+        layout.heading
     }
 
     func briefFont(_ size: CGFloat, _ weight: Font.Weight) -> Font {
@@ -277,8 +281,9 @@ final class ReaderPreferences {
     }
 
     func reset() {
-        let fallback = faces.first?.id ?? "system"
-        layout = Layout(heading: fallback, body: fallback)
+        var fresh = Layout()
+        if !faces.contains(where: { $0.id == fresh.body }) { fresh.body = "system" }
+        layout = fresh
     }
 }
 
