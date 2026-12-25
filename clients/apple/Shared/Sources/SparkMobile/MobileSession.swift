@@ -303,6 +303,13 @@ import SparkCore
         return item
     }
 
+    /// The text is newer than the list. Whatever is done with the article next names this revision.
+    func learned(_ key: ShelfItem.Key, title: String, rev: Int, updated: Int) {
+        guard var item = known[key], rev > item.rev else { return }
+        (item.title, item.rev, item.updated) = (title, rev, updated)
+        known[key] = item
+    }
+
     /// The person saved this article here, which made it private.
     func rename(_ key: ShelfItem.Key, _ title: String, _ rev: Int) {
         guard var item = known[key] else { return }

@@ -330,7 +330,7 @@ struct ShelfListing: View {
                 }
             }
         }
-        .modifier(RowQuestions(connection: connection, work: work, items: [connection.resumed?.item].compactMap { $0 } + picks.map(\.item) + laters + open + noted + local))
+        .modifier(RowQuestions(connection: connection, work: work, items: chosen(from: [connection.resumed?.item].compactMap { $0 } + picks.map(\.item) + (offersLater ? laters : []) + open + noted + local)))
         .task(id: Counted(stamp: connection.stamp, rows: list.items.count, folded: connection.foldedNames)) {
             guard connection.isLocal, !connection.foldedNames.isEmpty, let subscriptions = session.subscriptions else { return }
             // Every letter of a note counts as a change.
@@ -432,6 +432,15 @@ struct ShelfListing: View {
         return (connection.picks ?? []).map { var pick = $0; pick.item = connection.merged($0.item); return pick }
     }
 
+    /// One article may stand in several parts of the page.
+    private func chosen(from items: [ShelfItem]) -> [ShelfItem] {
+        var seen = Set<ShelfItem.Key>()
+        return items.filter { seen.insert($0.key).inserted }
+    }
+
+    private var recommends: Bool { !picks.isEmpty && connection.facets.value?.lists?.unread != 0 }
+    private var offersLater: Bool { !recommends && !isBlank && connection.picks != nil }
+
     private var laters: [ShelfItem] {
         guard list.onlyToday, connection.isLocal else { return [] }
         return Array(connection.list(ShelfFilter(list: .later)).items.map(connection.merged).filter { $0.later == true }.prefix(5))
@@ -450,7 +459,7 @@ struct ShelfListing: View {
             } header: { SectionTitle("继续阅读") }
         }
         // The last ones that were read give way as well.
-        if !picks.isEmpty, unread != 0 {
+        if recommends {
             TitledSection {
                 ForEach(picks, id: \.item.key) { line($0.item, isUnderDay: false, isLast: $0.item.key == picks.last?.item.key, reason: $0.reason) }
             } header: {
@@ -473,7 +482,7 @@ struct ShelfListing: View {
                     }
                 }
             } header: { SectionTitle("开始") }
-        } else if connection.picks != nil {
+        } else if offersLater {
             // Reports and notes may still be unread, but nothing is left to recommend.
             let later = connection.list(ShelfFilter(list: .later)), items = laters
             TitledSection {

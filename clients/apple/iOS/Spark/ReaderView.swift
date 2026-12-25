@@ -200,10 +200,7 @@ struct ReaderView: View {
 
     private func archive() {
         // Its other one on this phone goes too, also when the pages of the service are shown.
-        let name = name, joint = page.connection?.joint, current = joint ?? session.current
-        var row = page.item
-        if joint != nil { row.away = .own }
-        let discarded = current?.discarding([row])
+        let name = name, current = page.connection?.joint ?? page.connection, discarded = current?.discarding([page.leaving])
         Task {
             archiveProblem = await page.archive()
             guard archiveProblem == nil else { return }
@@ -214,13 +211,7 @@ struct ReaderView: View {
 
     private var trashWords: String {
         guard let connection = page.connection else { return "" }
-        var row = page.item
-        row.shared = page.isShared
-        if let joint = connection.joint {
-            row.away = .own
-            if joint.localID(of: row) != nil { row.away = .version }
-        }
-        return (connection.joint ?? connection).trashWords([row], syncs: session.librarySync?.isOn == true)
+        return (connection.joint ?? connection).trashWords([page.leaving], syncs: session.librarySync?.isOn == true)
     }
 
     private func takeRoom(_ take: Bool) {

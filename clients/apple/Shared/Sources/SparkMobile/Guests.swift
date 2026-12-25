@@ -92,7 +92,8 @@ import SparkCore
     @ObservationIgnored private var settling: Task<Void, Never>?
     @ObservationIgnored private(set) var isGone = false
     /// What went away while the list was being read.
-    @ObservationIgnored private var withdrawn = Set<ShelfItem.Key>()
+    @ObservationIgnored private var withdrawn = [ShelfItem.Key: Int]()
+    @ObservationIgnored private var withdrawals = 0
 
     /// Short, as it stands beside other words.
     public var name: String { service.service == .cloud ? "Cloud" : "Team" }
@@ -135,7 +136,7 @@ import SparkCore
     private func load() async {
         loading = true
         // A search that began before may still bring them.
-        let earlier = withdrawn, before = Set(rows.keys)
+        let earlier = withdrawals, before = Set(rows.keys)
         var isWhole = false
         let asked = Date()
         var found = [ShelfItem.Key: ShelfItem](), cursors = Set<String>(), after = ""
@@ -143,7 +144,7 @@ import SparkCore
             let page = try await service.client.shelf(after: after)
             guard !isGone else { throw CancellationError() }
             service.remember(page.items, asked: asked)
-            for item in page.items.compactMap(shown) where !withdrawn.contains(item.key) || earlier.contains(item.key) { found[item.key] = item }
+            for item in page.items.compactMap(shown) where withdrawn[item.key, default: 0] <= earlier { found[item.key] = item }
             return page.next
         }
         do {
@@ -164,8 +165,8 @@ import SparkCore
                 after = ""
                 _ = try await read()
             }
-            rows = found.filter { !withdrawn.contains($0.key) || earlier.contains($0.key) }
-            withdrawn.subtract(earlier)
+            rows = found.filter { withdrawn[$0.key, default: 0] <= earlier }
+            withdrawn = withdrawn.filter { $0.value > earlier }
             await join()
             guard !isGone else { return }
             // What is not listed any more was taken back or trashed. It leaves the searches and the open pages too.
@@ -215,14 +216,19 @@ import SparkCore
     private func withdraw(_ key: ShelfItem.Key) {
         local?.withdraw(key)
         guard let page = service.pages[key.there] else { return }
-        // Whoever reads it now gets the answer of the service.
-        if page.isOpen { Task { await page.open() } } else { page.hide() }
+        guard page.isOpen else { return page.hide() }
+        // Whoever reads it now gets the answer of the service. Without one it may not stay, as nobody would ask again.
+        Task {
+            await page.open()
+            if page.problem != nil { page.hide() }
+        }
     }
 
     /// The service does not let the person read it any more.
     func forget(_ key: ShelfItem.Key) {
         let away = key.away
-        withdrawn.insert(away)
+        withdrawals += 1
+        withdrawn[away] = withdrawals
         // Also when the list lost it before, as a search may still show it.
         local?.withdraw(away)
         guard rows.removeValue(forKey: away) != nil else { return }
@@ -238,7 +244,7 @@ import SparkCore
     }
 
     /// They came out of the trash. A list that is being read may lack them.
-    func welcomeBack(_ ids: [String]) { withdrawn.subtract(ids.map { ShelfItem.Key(kind: .doc, id: $0, isAway: true) }) }
+    func welcomeBack(_ ids: [String]) { for id in ids { withdrawn[ShelfItem.Key(kind: .doc, id: id, isAway: true)] = nil } }
 
     /// The names of what the service finds in its texts, and whether there is more.
     func search(_ query: String) async throws -> (names: Set<String>, isCut: Bool) {
@@ -252,7 +258,7 @@ import SparkCore
             after = page.next == place ? nil : page.next
         }
         service.remember(items, asked: asked)
-        let found = items.compactMap(shown).filter { !withdrawn.contains($0.key) }, new = found.filter { rows[$0.key] == nil }
+        let found = items.compactMap(shown).filter { withdrawn[$0.key] == nil }, new = found.filter { rows[$0.key] == nil }
         if !new.isEmpty {
             for item in new { rows[item.key] = item }
             await join()
@@ -430,6 +436,13 @@ extension LocalLibrary {
         return ((try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date).map { Int($0.timeIntervalSince1970) } ?? 0
     }
 
+    /// Whether the service has other words since the article went to the trash here.
+    private func hasChanged(_ row: ShelfItem, since link: LibrarySync.Link?, _ id: String) -> Bool {
+        guard let link else { return row.updated > buried(id) }
+        // An older service does not say which revision brought the text. Only its time tells then.
+        return row.rev > link.rev && (row.title != entries[id]?.title || row.textRev.map { $0 > link.rev } ?? (row.updated > buried(id)))
+    }
+
     /// Which rows of the service are articles that this phone has too. `links` are those that were synced.
     func meld(_ rows: [ShelfItem], _ links: [String: LibrarySync.Link], member: String) throws -> Guests.Meld {
         try load()
@@ -455,8 +468,8 @@ extension LocalLibrary {
             }
             if let id {
                 if let entry = entries[id], !entry.archived { twins[id, default: []].append(row) }
-                // The person took it away here. It comes back when it changes there.
-                else if links[id].map({ row.rev > $0.rev }) ?? (row.updated > buried(id)) { guests[row.key.name] = .init(row: row) }
+                // The person took it away here. It comes back when it changes there, and sharing it does not count as that.
+                else if hasChanged(row, since: links[id], id) { guests[row.key.name] = .init(row: row) }
                 continue
             }
             let address = addresses[row.key].flatMap { counts[owned(row, $0)] == 1 ? $0 : nil }

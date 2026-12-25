@@ -320,13 +320,30 @@ extension ReaderPage {
 
     public func editor() -> DocumentEditor? { connection?.editor(item.id) }
 
+    /// The row of the lists that goes into the trash with this page.
+    public var leaving: ShelfItem {
+        var row = item
+        row.shared = isShared
+        guard let connection else { return row }
+        if let joint = connection.joint, let there = joint.guests?.row(item.key.away) {
+            row = there
+            if joint.localID(of: row) != nil { row.away = .version }
+        } else if let later = connection.guests?.meld.twins[item.id]?.later {
+            row = later
+            row.away = .version
+        }
+        return row
+    }
+
     /// Moves the article into the trash. Nil when that worked, or why it did not.
     public func archive() async -> String? {
         guard let connection, let document, canEdit else { return "这篇现在不能移到废纸篓。" }
-        // The article of this phone that stands for the same goes too, or it would take the free place on the list.
-        if let joint = connection.joint, var row = joint.guests?.row(item.key.away) {
-            if joint.localID(of: row) != nil { row.away = .version }
-            return await joint.archive([row])
+        // The other one of the same article goes too, or it would take the free place on the list or be on no list at all.
+        let row = leaving
+        if row.away != nil {
+            let problem = await (connection.joint ?? connection).archive([row])
+            if problem != nil { await read() }
+            return problem
         }
         if let problem = await connection.setArchived(true, id: item.id, rev: document.rev) {
             await read()
@@ -381,6 +398,8 @@ extension Connection {
         rename(key, title, rev)
         await pages[key]?.open()
         await refreshLists()
+        // The lists of this phone show it too.
+        await joint?.refreshGuests(anew: true)
     }
 }
 

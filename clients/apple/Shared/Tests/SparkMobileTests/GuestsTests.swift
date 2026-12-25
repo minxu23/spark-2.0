@@ -492,9 +492,56 @@ await service.set { $0.articles = ["given": .init(title: "别人的", body: "正
         try await session.library?.setArchived("b", true)
         try await session.library?.setArchived(id, true)
         #expect(await titles(local) == [])
-        await service.set { $0.rewrite("a", "服务改过") }
+        // Sharing it raises the revision too, but the words stay.
+        await service.set { $0.articles["a"]!.rev += 1 }
+        await local.refreshGuests()
+        #expect(await titles(local) == [])
+        await service.set { [now] in
+            $0.rewrite("a", "服务改过")
+            $0.articles["a"]!.updated = now + 1000
+        }
         await local.refreshGuests()
         #expect(await titles(local) == ["甲"])
+        await service.set { $0.articles["a"]!.textRev = 1 }
+        await local.refreshGuests()
+        #expect(await titles(local) == [])
+    }
+
+    /// The person looks at the older text of this phone, and takes the article away there.
+    @Test func trashingTheOlderTextInTheReaderTakesBoth() async throws {
+        await service.set { [now] in $0.articles["a"] = .init(title: "两份", body: "服务上的", link: "https://example.com/x", updated: now + 100, summary: "服务上的") }
+        let session = session(), id = try await collect(session, "两份", "手机上的", "https://example.com/x")
+        let local = try await connect(session), page = try #require(local.page(kind: .doc, id: id, title: "两份", updated: 0))
+        await page.open()
+        #expect(page.leaving.away == .version)
+        let discarded = local.discarding([page.leaving])
+        #expect(await page.archive() == nil)
+        #expect(await titles(local) == [])
+        #expect(await service.articles["a"]?.archived == true)
+        #expect(await local.putBack(discarded) == nil)
+        #expect(await titles(local) == ["两份"])
+    }
+
+    /// The list of the service is older than the text that the person reads.
+    @Test func theReaderTrashesTheTextThatItShows() async throws {
+        await service.set { $0.articles["a"] = .init(title: "只在服务上", body: "正文") }
+        let session = session(), local = try await connect(session), row = try await one(local, "只在服务上")
+        await service.set { $0.rewrite("a", "改过") }
+        let page = try #require(local.page(row.key))
+        await page.open()
+        #expect(await page.archive() == nil)
+        #expect(await service.articles["a"]?.archived == true)
+    }
+
+    /// Marks are compared with the service, which reads the text for a moment.
+    @Test func markingAnArticleDoesNotBringItHere() async throws {
+        let session = session(), local = try await connect(session, syncs: true)
+        await service.set { $0.articles["old"] = .init(title: "很早的一篇", body: "正文", updated: 1) }
+        await local.refreshGuests()
+        local.set(.read, true, of: try await one(local, "很早的一篇"))
+        #expect(await until { await self.service.articles["old"]?.read == true })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try await session.library?.whole("old") == nil)
     }
 
     @Test func anAddressInTheTrashHidesOnlyWhatIsOlder() async throws {

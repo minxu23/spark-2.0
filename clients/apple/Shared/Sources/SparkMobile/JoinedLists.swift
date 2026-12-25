@@ -20,7 +20,7 @@ extension Connection {
         if resumed?.item.away != nil { resumed = nil }
         passed = passed.filter { !$0.isAway }
         // Its sources have names too.
-        let hadFacets = facets.value != nil
+        let hadFacets = facets.value != nil || facets.loading
         facets.clear()
         Task {
             if hadFacets { await facets.load() }
@@ -144,7 +144,7 @@ extension Connection {
     public var savedOfGuests: [OfflineShelf.Entry] {
         guard let guests, guests.last == nil, guests.problem != nil || guests.service.unconfirmed || session?.isOffline == true else { return [] }
         let synced = Set((session?.librarySync?.links() ?? [:]).values.map(\.remote))
-        return guests.service.offline.entries.filter { !synced.contains($0.id) }
+        return guests.service.offline.entries.filter { !synced.contains($0.id) && guests.row($0.key.away) == nil }
     }
 
     // MARK: 「今天」

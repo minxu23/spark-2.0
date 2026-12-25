@@ -340,7 +340,6 @@ import SparkCore
                 // It waits with the rest until the service answers again.
                 wished[remote] = row
                 if try await endsStep(after: error, of: remote) { break }
-                wished[remote] = nil
             }
             try check()
         }

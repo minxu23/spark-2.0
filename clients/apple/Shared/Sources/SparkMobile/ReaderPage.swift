@@ -323,6 +323,8 @@ import SparkCore
     private func load() async {
         await read()
         guard document != nil, problem == nil, offlineSince == nil else { return }
+        // Not when only its notes are compared.
+        connection?.joint?.wasOpened(item.key)
         await loadEarlier()
         let isReport = await loadOrigin()
         if let connection, !connection.ended, let document, let isReport {
@@ -373,7 +375,6 @@ import SparkCore
             guard !connection.ended, round == hidings else { return }
             let first = document == nil
             defer { following = false }
-            if first { connection.joint?.wasOpened(item.key) }
             let changed = document.map { $0.rev != new.rev } ?? false
             let record = connection.store.record(item.key)
             let later = await otherDeviceMovedLater(new, digest, record, connection), follows = following || later
@@ -385,6 +386,7 @@ import SparkCore
             // What the service said about a place holds as long as the text does.
             let known = self.spots.filter { id, _ in record.highlights.contains { $0.id == id && $0.isShared } }
             (document, saved, blocks, self.outlines, paragraphs, self.digest) = (new, nil, parsed, outlines, split, digest)
+            connection.learned(item.key, title: new.title, rev: new.rev, updated: new.updated)
             // Only articles are kept on this phone.
             if offlineSince != nil { isReport = false }
             self.spots = changed || first ? spots : spots.merging(known) { $1 }
