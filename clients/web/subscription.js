@@ -1417,9 +1417,10 @@ function pickArticle(reader) {
     .filter(({ text, index }) => pickIndex(reader, index) < 0 && text.length <= 12000 && !/^#{1,6}\s|^!\[[^\]]*\]\([^)]*\)$/.test(text.trim()) && text.trim());
   const chosen = new Set([...all].sort((a, b) => b.text.length - a.text.length).slice(0, Math.max(0, room)));
   const added = addPicks(all.filter(row => chosen.has(row)));
-  if (!added) return;
+  if (!added) return 0;
   renderReader(reader);
   notify(added < all.length ? `选材最多 ${mostPicks()} 段，已加入最长的 ${added} 段，还有 ${all.length - added} 段没有加入。` : `已加入 ${added} 段，可在「复盘」查看。`);
+  return added;
 }
 
 function pickIndex(reader, index) {
@@ -1886,6 +1887,7 @@ async function loadReader(reader) {
   reader.editing = null;
   reader.share = null;
   reader.related = null;
+  reader.contents = null;
   reader.returning = false;
   reader.next = null;
   // The document may have changed. What was prepared for the last version must not stand in for the new one.
@@ -2115,18 +2117,57 @@ function showLayout() {
   }
 }
 
+// In a wide window the contents and the notes stand beside the text. Otherwise a button opens the contents, and the notes follow the text.
+// The side bar takes 212 pixels of the window.
+const sideFits = () => !document.body.classList.contains("focused") &&
+  !matchMedia(`(max-width: ${document.body.classList.contains("alone") ? 899 : 1111}px)`).matches;
+const sideShown = () => sideFits() && layout.side === "on";
+
+function placeSide() {
+  const side = $("reader-side"), shown = sideShown();
+  for (const id of ["reader-outline", "reader-marks", "reader-remarks"]) {
+    const part = $(id), outline = id === "reader-outline", home = shown ? side : outline ? $("reader-scroll").parentNode : $("reader-notes");
+    if (part.parentNode === home) continue;
+    const held = part.contains(document.activeElement) ? document.activeElement : null;
+    if (outline) part.classList.toggle("reader-panel", !shown);
+    if (home === $("reader-scroll").parentNode) $("reader-scroll").before(part);
+    else home.append(part);
+    held?.focus({ preventScroll: true });
+  }
+  side.hidden = !shown;
+  $("reader-scroll").classList.toggle("with-side", shown);
+  const toggle = $("reader-side-toggle");
+  toggle.hidden = !sideFits();
+  toggle.setAttribute("aria-pressed", String(shown));
+}
+
+// The window, the focus mode or the person changed whether there is a column. The notes in the text go to it or come back.
+function changeSide(reader, change = () => {}) {
+  if (!reader?.data || !$("reader-side")) return change();
+  keepPlace(reader, () => {
+    change();
+    if (sideShown() === !$("reader-side").hidden) return showPanels(reader);
+    showPanels(reader);
+    exact.redraw(reader);
+    showLanguage(reader);
+  });
+}
+window.addEventListener("resize", () => { if (reading?.data && ($("reader-side")?.hidden === sideShown() || $("reader-side-toggle")?.hidden === sideFits())) changeSide(reading); });
+
 // One panel at a time, so that the text keeps most of the window.
 function showPanels(reader) {
+  placeSide();
+  const beside = sideShown();
+  if (beside && reader.panel === "outline") reader.panel = null;
   const available = Boolean(reader.personal);
   if (!available && reader.panel === "personal") reader.panel = null;
   if (!access.shares(reader) && reader.panel === "share") reader.panel = null;
-  if (!exact.available(reader) && reader.panel === "marks") reader.panel = null;
   if (!answers.isReport(reader) && reader.panel === "basis") reader.panel = null;
-  for (const [name, id] of [["outline", "reader-outline"], ["marks", "reader-marks"], ["basis", "reader-basis"], ["layout", "reader-layout"], ["personal", "reader-personal"], ["share", "reader-share"], ["more", "reader-more"]]) {
+  for (const [name, id] of [["outline", "reader-outline"], ["basis", "reader-basis"], ["layout", "reader-layout"], ["personal", "reader-personal"], ["share", "reader-share"], ["more", "reader-more"]]) {
     const control = $(`${id}-toggle`);
     if (!control) return;
-    $(id).hidden = reader.panel !== name;
-    if (name === "outline" && reader.panel === name) $(id).innerHTML = outlineList(reader);
+    $(id).hidden = reader.panel !== name && !(beside && name === "outline");
+    if (name === "outline" && !$(id).hidden) drawOutline(reader);
     if (name === "basis" && reader.panel === name) {
       $(id).innerHTML = answers.basisPanel(reader);
       if (!reader.basis) answers.loadBasis(reader);
@@ -2134,7 +2175,10 @@ function showPanels(reader) {
     control.setAttribute("aria-expanded", String(reader.panel === name));
   }
   $("reader-basis-toggle").hidden = !answers.isReport(reader);
-  $("reader-outline-toggle").hidden = headingsOf(reader).length < 2;
+  $("reader-outline-toggle").hidden = beside || headingsOf(reader).length + Number(!$("reader-related").hidden) < 2;
+  $("reader-marks").hidden = !exact.available(reader);
+  exact.toggle(reader);
+  drawRemarks(reader);
   showFlags(reader);
   const toggle = $("reader-personal-toggle");
   toggle.hidden = !available;
@@ -2143,20 +2187,100 @@ function showPanels(reader) {
   const set = fields ? Object.entries(personalFlags).filter(([key]) => fields[key]).map(([, name]) => name) : [];
   toggle.textContent = ["个人状态", ...(personalDrafts.has(reader.key) ? ["未保存"] : set),
     ...(!draft && message && !reader.personal.busy ? ["读取失败"] : [])].join(" · ");
+  $("reader-more-toggle").textContent = editor.drafted(reader.id) ? "更多 · 有未保存的修改" : personalDrafts.has(reader.key) ? "更多 · 未保存" : "更多";
 }
 
-// Headings that can be seen. In a bilingual text only those of the chosen language.
+// The headings of both parts of an episode, whichever is on screen, so that the list stays the same.
+// In a bilingual text only those of the chosen language.
 function headingsOf(reader) {
-  const pane = $("reader-scroll");
-  if (!pane || !reader.data) return [];
-  return [...pane.querySelectorAll(".reader-text h1, .reader-text h2, .reader-text h3, .reader-text h4")]
-    .filter(element => !element.closest(".reader-other, .reader-away") && element.textContent.trim())
-    .map(element => ({ element, level: Number(element.tagName[1]), name: element.textContent.trim() }));
+  if (!reader.data) return [];
+  reader.contents ??= {};
+  return reader.contents[layout.language] ??= ["summary", "body"].flatMap(section => {
+    if (!reader.sections[section].some(text => /^[ \t>*+\-\d.)]*#{1,4}[ \t]|[=-][ \t]*$|<h[1-4]/im.test(text))) return [];
+    const parts = reader.sections[section].map((_, index) => {
+      const part = document.createElement("template");
+      part.innerHTML = readerView.html(reader.sections[section], index, outlineOf(reader, section), reader.pictures);
+      return part.content;
+    });
+    const hidden = new Set(layout.language === "both" ? [] :
+      readerView.pairs(parts.flatMap(part => [...part.children]), reader.kind === "job").map(pair => pair[layout.language === "zh" ? 0 : 1]));
+    return parts.flatMap((part, paragraph) => [...part.querySelectorAll("h1, h2, h3, h4")]
+      .map((element, nth) => ({ section, paragraph, nth, level: Number(element.nodeName[1]), name: element.textContent.trim(), element }))
+      .filter(({ element, name }) => name && ![...hidden].some(block => block.contains(element)))
+      .map(({ element, ...heading }) => heading));
+  });
 }
-function outlineList(reader) {
-  const headings = headingsOf(reader), top = Math.min(...headings.map(({ level }) => level));
-  return `<h3>目录</h3><ol class="outline">${headings.map(({ level, name }, index) =>
-    `<li data-level="${level - top}">${button(name, "reader-heading", index, "link")}</li>`).join("")}</ol>`;
+
+// The last entry leads to the articles at the end of the text.
+function drawOutline(reader) {
+  const place = $("reader-outline"), headings = headingsOf(reader);
+  const both = reader.sections.summary.length > 0 && reader.sections.body.length > 0;
+  const top = Object.fromEntries(["summary", "body"].map(section => [section, Math.min(...headings.filter(heading => heading.section === section).map(({ level }) => level))]));
+  const row = (level, name, value) => `<li data-level="${level}">${button(name, "reader-heading", value, "link")}</li>`;
+  const rows = ["summary", "body"].flatMap(section => [
+    ...(both ? [row(0, sectionName(reader.kind, section), section)] : []),
+    ...headings.flatMap((heading, index) => heading.section === section ? [row(heading.level - top[section] + Number(both), heading.name, index)] : [])]);
+  if (!$("reader-related").hidden) rows.push(row(0, "相关推荐", "related"));
+  const html = `<h3>目录</h3>${rows.length ? `<ol class="outline">${rows.join("")}</ol>` : '<p class="muted">这篇没有小标题。</p>'}`;
+  if (place.drawn !== html || !place.childNodes.length) {
+    const held = place.contains(document.activeElement) ? document.activeElement.dataset.value : undefined;
+    place.innerHTML = place.drawn = html;
+    if (held !== undefined) [...place.querySelectorAll("button")].find(entry => entry.dataset.value === held)?.focus({ preventScroll: true });
+  }
+  showPlace(reader);
+}
+
+// Marks the entry of the part being read. After a press that entry stays marked until the person moves on.
+function showPlace(reader) {
+  const pane = $("reader-scroll"), list = $("reader-outline");
+  if (!pane || list.hidden) return;
+  const edge = pane.getBoundingClientRect().top + 150, passed = block => block && block.getBoundingClientRect().top < edge;
+  const { section } = reader;
+  let now = reader.aimed;
+  if (now === undefined) {
+    const at = headingsOf(reader).findLastIndex(heading => heading.section === section && passed(paragraphBlock(heading.paragraph)));
+    now = at < 0 ? section : String(at);
+    const related = $("reader-related");
+    if (!related.hidden && pane.scrollTop > 4 && (passed(related) || pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 4)) now = "related";
+  }
+  for (const entry of list.querySelectorAll("button")) {
+    if (entry.dataset.value === now) entry.setAttribute("aria-current", "true");
+    else entry.removeAttribute("aria-current");
+  }
+}
+
+function goToHeading(reader, value) {
+  const heading = headingsOf(reader)[Number(value)];
+  const section = value === "summary" || value === "body" ? value : heading?.section;
+  if (section && section !== reader.section) {
+    if (!reader.sections[section].length) return;
+    reader.editing = null;
+    reader.section = section;
+    setReadingPosition(reader, heading?.paragraph ?? 0);
+    renderReader(reader);
+  }
+  const target = value === "related" ? $("reader-related").querySelector("h2") : !heading ? $("dialog-title") :
+    paragraphBlock(heading.paragraph)?.querySelectorAll(".reader-text :is(h1, h2, h3, h4)")[heading.nth];
+  if (!target) return;
+  target.scrollIntoView?.({ block: "start" });
+  target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  reader.aimed = value;
+  showPlace(reader);
+}
+
+// Notes on whole paragraphs, which the service keeps apart from those on words.
+function drawRemarks(reader) {
+  const place = $("reader-remarks"), marks = [...reader.marks].sort((a, b) =>
+    Number(a.section === "body") - Number(b.section === "body") || a.paragraph - b.paragraph);
+  place.hidden = !marks.length;
+  const html = marks.length ? `<h3>整段批注 ${marks.length}</h3><ul>${marks.map(({ section, paragraph, note }) =>
+    `<li><button type="button" class="side-note" title="看原文" data-action="reader-remark" data-value="${section}:${paragraph}">${note ? `<span class="exact-words">${esc(note)}</span>` : ""}
+      <small>${esc(readerView.text(reader.sections[section]?.[paragraph] ?? "", 0, readerView.survey([reader.sections[section]?.[paragraph] ?? ""])).trim().slice(0, 300))}</small></button></li>`).join("")}</ul>` : "";
+  if (place.drawn === html) return;
+  const held = place.contains(document.activeElement) ? document.activeElement.dataset.value : undefined;
+  place.innerHTML = place.drawn = html;
+  if (held !== undefined) [...place.querySelectorAll("button")].find(entry => entry.dataset.value === held)?.focus({ preventScroll: true });
 }
 
 // The text as it is kept: both parts of an episode, or the article.
@@ -2189,7 +2313,7 @@ function showFlags(reader) {
     control.disabled = Boolean(saving || conflicts?.length);
     control.setAttribute("aria-pressed", String(on));
     const word = flagWords[flag][Number(on)];
-    if (flag === "read") control.textContent = word;
+    if (flag !== "starred") control.textContent = word;
     else { control.title = word; control.setAttribute("aria-label", word); }
   }
 }
@@ -2281,31 +2405,35 @@ function renderReader(reader, focusAction) {
   const facts = [category, source, data.updated > 0 ? date(data.updated) : ""].filter(Boolean);
   const flag = name => `<button type="button" class="flag" data-action="reader-flag" data-value="${name}" hidden><svg class="icon" aria-hidden="true"><use href="#i-${name}"></use></svg></button>`;
   const panel = (name, id, label) => `<button type="button" id="${id}-toggle" data-action="reader-panel" data-value="${name}" aria-controls="${id}" hidden>${label}</button>`;
+  const column = $("reader-side")?.scrollTop ?? 0;
   readerPage(`<div class="reader-shell">
     <div class="reader-bar">
+      <div class="reader-left"><button type="button" id="reader-nav" data-action="reader-nav" aria-controls="sidebar" aria-pressed="${!document.body.classList.contains("alone")}" aria-label="侧栏" title="侧栏"><svg class="icon" aria-hidden="true"><use href="#i-nav"></use></svg></button>
       <button type="button" class="reader-back" data-action="close"><svg class="icon" aria-hidden="true"><use href="#i-back"></use></svg>返回列表</button>
       ${reader.report ? button("回到报告", "reader-to-report", reader.report) : ""}
-      ${tabs}
+      <p id="reader-progress" class="muted"></p></div>
+      <div class="reader-versions">${tabs}
       <div id="reader-language" class="actions reader-tabs" role="group" aria-label="语言" hidden>${readerView.languages.map(([value, name]) =>
-        `<button type="button" data-action="reader-language" data-value="${value}">${name}</button>`).join("")}</div>
-      <p id="reader-progress" class="muted"></p>
+        `<button type="button" data-action="reader-language" data-value="${value}">${name}</button>`).join("")}</div></div>
       <div class="actions reader-more">
         ${panel("outline", "reader-outline", "目录")}
-        ${flag("starred")}${flag("later")}
-        ${panel("marks", "reader-marks", "")}
+        <button type="button" id="reader-marks-toggle" data-action="reader-notes" hidden></button>
         ${panel("basis", "reader-basis", "依据")}
-        ${panel("personal", "reader-personal", "")}
-        ${panel("share", "reader-share", "共享")}
-        <button type="button" id="reader-more-toggle" data-action="reader-panel" data-value="more" aria-controls="reader-more">${editor.drafted(reader.id) ? "更多 · 有未保存的修改" : "更多"}</button>
-        <button type="button" id="reader-layout-toggle" data-action="reader-panel" data-value="layout" aria-controls="reader-layout">版式</button>
-        <button type="button" id="reader-focus" data-action="reader-focus" aria-pressed="${document.body.classList.contains("focused")}" aria-label="专注" title="专注"><svg class="icon" aria-hidden="true"><use href="#i-focus"></use></svg></button></div></div>
+        <button type="button" id="reader-layout-toggle" data-action="reader-panel" data-value="layout" aria-controls="reader-layout" aria-label="版式" title="版式"><b>Aa</b></button>
+        ${flag("starred")}
+        <button type="button" id="reader-more-toggle" data-action="reader-panel" data-value="more" aria-controls="reader-more">更多</button>
+        ${isGuest() ? "" : button("提问", "reader-ask")}
+        <button type="button" id="reader-side-toggle" data-action="reader-side" aria-controls="reader-side" aria-label="目录和笔记" title="目录和笔记" hidden><svg class="icon" aria-hidden="true"><use href="#i-side"></use></svg></button></div></div>
     <section id="reader-outline" class="reader-panel" aria-label="目录" hidden></section>
     ${layoutPanel()}
-    <section id="reader-marks" class="reader-panel" aria-label="划线与笔记" hidden></section>
     <section id="reader-basis" class="reader-panel" aria-label="依据" hidden></section>
     <section id="reader-personal" class="reader-panel" aria-label="个人状态" hidden></section>
     <section id="reader-share" class="reader-panel" aria-label="共享" hidden></section>
     <section id="reader-more" class="reader-panel" aria-label="更多" hidden><h3>更多</h3><div class="reader-actions">
+      <button type="button" data-action="reader-flag" data-value="later" hidden></button>
+      ${panel("personal", "reader-personal", "")}
+      ${panel("share", "reader-share", "共享")}
+      <button type="button" id="reader-focus" data-action="reader-focus" aria-pressed="${document.body.classList.contains("focused")}">专注阅读</button>
       ${ownArticle(reader) ? button(editor.drafted(reader.id) ? "继续编辑" : "编辑正文", "reader-edit", reader.id) +
         (editor.labels() && data.labels ? button("分类与来源", "reader-label", reader.id) : "") : ""}
       ${ownArticle(reader) && articleModel() && !isOrganized(data.body) ? button("翻译并写小结", "article-ask", reader.id) : ""}
@@ -2314,15 +2442,20 @@ function renderReader(reader, focusAction) {
       ${button("下载，附上划线和笔记", "reader-download", "notes")}
       ${ownArticle(reader) ? button("移到废纸篓", "reader-archive", reader.id) : ""}</div></section>
     <div id="reader-scroll" tabindex="0" role="region" aria-label="${sectionName(kind, section)}">
-      <header class="reader-head"><h2 id="dialog-title">${esc(data.title || readingKind(kind))}</h2>
+      <div class="reader-main"><header class="reader-head"><h2 id="dialog-title">${esc(data.title || readingKind(kind))}</h2>
         <p class="muted">${facts.map(esc).join(" · ")}</p>${original}</header>
       <div id="reader-public"></div>
       ${reader.draft.copies.length ? draftCopies(reader) : ""}
       ${content || '<p class="empty muted">暂无可阅读内容。</p>'}
       <footer class="reader-end"><button type="button" data-action="reader-flag" data-value="read" hidden></button></footer>
-      <section id="reader-related" class="reader-related" aria-label="相关阅读" hidden></section>
+      <div id="reader-notes" class="reader-notes">
+        <section id="reader-marks" class="reader-list" aria-label="笔记" hidden></section>
+        <section id="reader-remarks" class="reader-list" aria-label="整段批注" hidden></section></div>
+      <section id="reader-related" class="reader-related" aria-label="相关推荐" hidden></section></div>
+      <aside id="reader-side" aria-label="目录和笔记" hidden></aside>
     </div>${exact.bar}</div>`);
   drawRelated(reader);
+  placeSide();
   exact.render(reader);
   renderPersonal(reader);
   access.renderShare(reader);
@@ -2344,7 +2477,12 @@ function renderReader(reader, focusAction) {
   // The first paragraph opens with the title above it.
   if (anchor && (paragraph > 0 || reader.citation)) pane.scrollTop += anchor.getBoundingClientRect().top - pane.getBoundingClientRect().top;
   reader.scrollTop = pane.scrollTop;
+  reader.aimed = reader.peeking = undefined;
+  if (reader.drawn) $("reader-side").scrollTop = column;
+  reader.drawn = true;
+  showPlace(reader);
   pane.addEventListener("scroll", () => trackReadingScroll(reader, pane));
+  for (const kind of ["wheel", "touchmove", "pointerdown", "keydown"]) pane.addEventListener(kind, () => { reader.aimed = undefined; }, { passive: true });
   const [action, value] = focusAction ?? [];
   const target = action === "editor" ? $("reader-note") : [...$("dialog").querySelectorAll("[data-action]")]
     .find(el => el.dataset.action === action && el.dataset.value === String(value));
@@ -2359,6 +2497,7 @@ function drawRelated(reader) {
   place.innerHTML = shelf.relatedList(reader);
   place.hidden = !place.innerHTML;
   if (held) (place.querySelector("button") ?? $("reader-scroll")).focus({ preventScroll: true });
+  if ($("reader-side") && reader.drawn) showPanels(reader);
 }
 
 function updateReaderProgress(reader) {
@@ -2370,7 +2509,11 @@ function trackReadingScroll(reader, pane) {
   if (reading !== reader || reader.returning || pane !== $("reader-scroll") || pane.scrollTop === reader.scrollTop) return;
   reader.scrollTop = pane.scrollTop;
   exact.hideBar();
-  const top = pane.getBoundingClientRect().top;
+  showPlace(reader);
+  const { top, bottom } = pane.getBoundingClientRect();
+  // A look at the notes below the text is not reading on.
+  if (reader.peeking !== undefined && $("reader-notes").getBoundingClientRect().top < bottom) return;
+  reader.peeking = undefined;
   const visible = [...pane.querySelectorAll("[data-paragraph]")].find(block => !outOfSight(block) && block.getBoundingClientRect().bottom > top + 1);
   if (visible) setReadingPosition(reader, Number(visible.dataset.paragraph));
 }
@@ -4326,7 +4469,7 @@ exact = globalThis.createExactMarks({
   },
   plain: quote => readerView.text(quote, 0, readerView.survey([quote])).trim(),
   advance: (entry, from, to) => { if (reading?.key === entry.key && reading.personal?.version === from) reading.personal.version = to; },
-  hidden: outOfSight, keepPlace, language: showLanguage,
+  side: sideShown, hidden: outOfSight, keepPlace, language: showLanguage,
   restore: (reader, index, box) => { box.innerHTML = readerHTML(reader, index); },
   go: (reader, section, paragraph) => {
     reader.editing = null;
@@ -4379,6 +4522,11 @@ function linkTo(id) {
 }
 
 comfort = globalThis.createComfort({
+  contents: () => {
+    const first = !$("reader-side")?.hidden && $("reader-outline")?.querySelector("button");
+    first?.focus();
+    return Boolean(first);
+  },
   $, esc, button, option, modal, connected: () => Boolean(inbox),
   busy: () => busy, leaving: () => Boolean(reading?.next || reading?.returning), mayLeave: leavesSecret,
   search: typed => {
@@ -4961,7 +5109,8 @@ function escapeReader() {
     const { panel } = reading;
     reading.panel = null;
     showPanels(reading);
-    $(`reader-${panel}-toggle`)?.focus();
+    const toggle = $(`reader-${panel}-toggle`);
+    (toggle?.closest("#reader-more") ? $("reader-more-toggle") : toggle)?.focus();
   } else returnFromReader();
 }
 $("dialog").addEventListener("close", () => {
@@ -4969,7 +5118,7 @@ $("dialog").addEventListener("close", () => {
   const reader = reading;
   setBehind(false);
   $("dialog").classList.remove("as-page");
-  document.body.classList.remove("focused");
+  document.body.classList.remove("focused", "alone");
   // Going back arrives later and would undo what opens right now, so that takes over this step.
   const onward = inbox ? reader?.next : null;
   if (steps?.state?.open && !onward) dropStep();
@@ -5022,7 +5171,12 @@ function setFocus(on) {
     if (!on) document.body.classList.remove("focused");
     return;
   }
-  keepPlace(reading, () => document.body.classList.toggle("focused", on));
+  const panel = on && $("reader-more").contains(document.activeElement);
+  changeSide(reading, () => {
+    document.body.classList.toggle("focused", on);
+    if (on) reading.panel = null;
+  });
+  if (panel) $("reader-more-toggle").focus({ preventScroll: true });
   $("reader-focus").setAttribute("aria-pressed", String(on));
 }
 
@@ -5354,19 +5508,52 @@ document.addEventListener("click", event => {
     case "reader-focus": setFocus(!document.body.classList.contains("focused")); return;
     case "reader-flag": toggleFlag(reading, value); return;
     case "reader-heading": {
-      const heading = reading?.data && headingsOf(reading)[Number(value)]?.element;
-      if (!heading) return;
-      heading.scrollIntoView({ block: "start" });
-      heading.tabIndex = -1;
-      heading.focus({ preventScroll: true });
+      if (reading?.data && !reading.returning) goToHeading(reading, value);
       return;
     }
+    case "reader-remark": {
+      const [section, paragraph] = value.split(":");
+      if (!reading?.data || reading.returning || !reading.sections[section]?.[paragraph]) return;
+      reading.editing = null;
+      reading.section = section;
+      setReadingPosition(reading, Number(paragraph));
+      renderReader(reading, [action, value]);
+      return;
+    }
+    case "reader-notes":
+      if (!reading?.data) return;
+      // The same button leads back to the place in the text.
+      if (reading.peeking !== undefined) {
+        $("reader-scroll").scrollTop = reading.scrollTop = reading.peeking;
+        reading.peeking = undefined;
+        showPlace(reading);
+        return;
+      }
+      reading.peeking = $("reader-scroll").scrollTop;
+      $("reader-notes").scrollIntoView?.({ block: "start" });
+      $("reader-notes").querySelector("button")?.focus({ preventScroll: true });
+      return;
+    case "reader-nav":
+      if (!reading?.data) return;
+      changeSide(reading, () => document.body.classList.toggle("alone"));
+      $("reader-nav").setAttribute("aria-pressed", String(!document.body.classList.contains("alone")));
+      return;
+    case "reader-ask":
+      if (!reading?.data || reading.returning) return;
+      if (!picks.some(({ kind, id }) => kind === reading.kind && id === reading.id) && !pickArticle(reading)) return; // The message says why.
+      returnFromReader({ action: "view", value: "review" });
+      return;
+    case "reader-side":
+      if (!reading?.data || !sideFits()) return;
+      changeSide(reading, () => { layout.side = layout.side === "on" ? "off" : "on"; });
+      readerView.save(layout);
+      return;
     case "reader-language":
       if (reading?.data) changeLayout(reading, "language", value);
       return;
     case "reader-layout-reset":
       if (!reading?.data) return;
-      for (const [key, entry] of Object.entries(readerView.defaults())) if (key !== "language") changeLayout(reading, key, entry);
+      for (const [key, entry] of Object.entries(readerView.defaults())) if (!["language", "side"].includes(key)) changeLayout(reading, key, entry);
       return;
     case "reader-footnote": {
       const note = nearestShown(paragraphBlock(Number(value)));

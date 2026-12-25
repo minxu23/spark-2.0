@@ -5041,10 +5041,20 @@ test("精确划线：显示手机的划线和笔记，列表能定位", async ()
   const { app, open, painted } = markedReader();
   await open();
   assert.equal(painted("m1"), "两项安排");
+  // The column holds the words. The text shows the colour only.
+  assert.equal(app.$("reader-side").contains(app.$("reader-marks")), true);
+  assert.match(app.$("reader-marks").textContent, /笔记 1\s*手机上写的\s*两项安排\s*改笔记/);
+  assert.equal(app.$("reader-p-0").querySelector("[data-exact-notes]").textContent, "");
+  assert.equal(app.$("reader-marks-toggle").hidden, true);
+  // Without the column they stand after the text, and beside the paragraph.
+  await app.fire(app.$("reader-side-toggle"), "click");
+  assert.equal(app.$("reader-side").hidden, true);
+  assert.equal(app.$("reader-notes").contains(app.$("reader-marks")), true);
   assert.match(app.$("reader-p-0").querySelector("[data-exact-notes]").textContent, /两项安排\s*手机上写的/);
+  assert.equal(painted("m1"), "两项安排");
   assert.equal(app.$("reader-marks-toggle").textContent, "划线 1");
-  await app.click("reader-panel", "marks");
-  assert.equal(app.$("reader-marks").hidden, false);
+  await app.fire(app.$("reader-side-toggle"), "click");
+  assert.equal(app.$("reader-side").contains(app.$("reader-marks")), true);
   await app.click("exact-go", "m1");
   assert.equal(painted("m1"), "两项安排");
 });
@@ -5089,6 +5099,7 @@ test("精确划线：写笔记、改笔记和删除都写回服务，与个人�
   assert.equal(patches().at(-1).baseVersion, 4);
   let asked = 0;
   app.confirmWith(() => { asked++; return true; });
+  await app.click("exact-edit", "m1");
   await app.click("exact-remove", "m1");
   assert.equal(asked, 1);
   assert.deepEqual(patches().at(-1).remove, ["marksByID.m1"]);
@@ -5108,6 +5119,7 @@ test("精确划线：两边都改过的笔记两份都留，别处改过的不�
   assert.deepEqual(Object.values(state.marks).map(mark => [mark.start, mark.note]), [[9, "手机又改了"], [9, "网页改的"]]);
   assert.match(app.$("exact-status").textContent, /两份都留着/);
   app.confirmWith(() => true);
+  await app.click("exact-edit", "m1");
   elsewhere(marks => { marks.m1.note = "手机第三次改"; });
   await app.click("exact-remove", "m1");
   assert.equal(state.marks.m1.note, "手机第三次改");
@@ -5609,12 +5621,20 @@ test("文章整页打开，目录列出标题，Esc 依次退出专注、面板�
   const dialog = app.$("dialog");
   assert.equal(dialog.classList.contains("as-page"), true);
   assert.equal(app.$("workspace").inert, true);
+  // Beside the text in a wide window, and behind a button when the column is closed.
+  assert.equal(app.$("reader-side").contains(app.$("reader-outline")), true);
+  assert.match(app.$("reader-outline").textContent, /目录\s*开头\s*第二节\s*第三节/);
+  assert.equal(app.$("reader-outline-toggle").hidden, true);
+  await app.fire(app.$("reader-side-toggle"), "click");
+  assert.equal(app.$("reader-outline").hidden, true);
   await app.fire(app.$("reader-outline-toggle"), "click");
   assert.match(app.$("reader-outline").textContent, /目录\s*开头\s*第二节\s*第三节/);
   await app.fire(app.$("reader-focus"), "click");
   assert.equal(app.document.body.classList.contains("focused"), true);
   await escape();
   assert.equal(app.document.body.classList.contains("focused"), false);
+  assert.equal(app.$("reader-outline").hidden, true);
+  await app.fire(app.$("reader-outline-toggle"), "click");
   assert.equal(app.$("reader-outline").hidden, false);
   await escape();
   assert.equal(app.$("reader-outline").hidden, true);
@@ -6936,4 +6956,109 @@ test("PDF 转过的页面、表格、列表和断开的词都分得清，载入�
   worker = false;
   await body();
   assert.deepEqual(asked, ["", "?1"]);
+});
+
+test("阅读页：节目两份稿子共用一份目录，点另一份的小标题会切过去，相关推荐在最后一项", async () => {
+  const items = [1, 2, 3, 4].map(n => ({ ...shelfItem("doc", "r" + n, "推荐" + n), category: "剪藏", source: "来源", summary: "一句话" + n, words: ["电网"] }));
+  const caps = { ...stage15Caps("team"), library: { version: 1, related: true } };
+  const app = page(fixture(), (op, body) => {
+    if (op === "capabilities") return caps;
+    if (op === "shelf") return { items: [shelfItem("job", "j")], next: null };
+    if (op === "reader") return readingItem("job", "j", { section: "summary", summary: "## 要点\n\n小结", body: "## 开场\n\n正文\n\n## 结尾\n\n完" });
+    if (op === "related") return { items };
+    if (op === "reading_save") return { version: body.version + 1 };
+  });
+  await app.connect({ stay: true });
+  await app.click("view", "shelf");
+  await app.click("episode-reader", "j");
+  await app.settle();
+  const names = () => [...app.$("reader-outline").querySelectorAll("button")].map(entry => entry.textContent);
+  const list = ["小结", "要点", "整理稿", "开场", "结尾", "相关推荐"];
+  assert.deepEqual(names(), list);
+  assert.match(app.$("reader-related").textContent, /相关推荐\s*推荐1\s*一句话1\s*剪藏 · 来源/);
+  assert.doesNotMatch(app.$("reader-related").textContent, /推荐4/);
+  await app.click("reader-heading", "2");
+  assert.match(app.$("reader-scroll").textContent, /正文/);
+  assert.equal(app.focus().textContent, "结尾");
+  assert.deepEqual(names(), list);
+  assert.equal(app.$("reader-outline").querySelector("[aria-current]").textContent, "结尾");
+  await app.click("reader-heading", "related");
+  assert.equal(app.focus().textContent, "相关推荐");
+  assert.equal(app.$("reader-outline").querySelector("[aria-current]").textContent, "相关推荐");
+});
+
+test("阅读页：笔记超过 4 条先列 3 条，整段批注也列出，窄窗口时跟在正文后面", async () => {
+  const marks = Object.fromEntries([0, 1, 2, 3, 4].map(n => ["n" + n, { ...phoneMark, start: 9 + n, end: 10 + n, quote: "两项**安排**"[n], note: "笔记" + n }]));
+  const { app, open } = markedReader({ marks });
+  await open();
+  const rows = () => app.$("reader-marks").querySelectorAll("li").length;
+  assert.equal(rows(), 3);
+  await app.click("exact-all");
+  assert.equal(rows(), 5);
+  await app.click("exact-all");
+  await app.click("reader-mark", "2");
+  assert.match(app.$("reader-remarks").textContent, /整段批注 1/);
+  await app.fire(app.$("reader-side-toggle"), "click");
+  assert.equal(app.$("reader-notes").contains(app.$("reader-remarks")), true);
+  assert.equal(rows(), 5);
+});
+
+test("阅读版式：原来的默认宽度换成 840，自己调过的保留", () => {
+  const context = vm.createContext({ document: {}, localStorage: { getItem: () => context.saved, setItem: (_, text) => { context.saved = text; } } });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "reader-text.js"), "utf8"), context);
+  const view = context.createReaderText();
+  const width = saved => { context.saved = JSON.stringify(saved); return view.load().width; };
+  assert.deepEqual([width({ width: 666, size: 21 }), width({ width: 700 }), width({ width: 666, version: 2 })], [840, 700, 666]);
+  view.save({ ...view.defaults(), width: 666 });
+  assert.equal(view.load().width, 666);
+});
+
+test("阅读页：右栏收起再打开，笔记只显示一份，正在写的也不丢", async () => {
+  const { app, open } = markedReader();
+  await open();
+  await app.fire(app.$("reader-side-toggle"), "click");
+  await app.click("exact-edit", "m1");
+  assert.equal(app.$("reader-p-0").querySelectorAll("#exact-note").length, 1);
+  await app.fire(app.$("reader-side-toggle"), "click");
+  assert.equal(app.$("reader-p-0").querySelector("[data-exact-notes]").textContent, "");
+  assert.equal(app.$("reader-scroll").querySelectorAll("#exact-note").length, 1);
+  assert.equal(app.$("reader-marks").querySelector("#exact-note").value, "手机上写的");
+});
+
+test("阅读页：「更多」里进入专注后面板收起，焦点回到按钮", async () => {
+  const { app, open } = markedReader();
+  await open();
+  await app.fire(app.$("reader-more-toggle"), "click");
+  assert.equal(app.$("reader-more").hidden, false);
+  app.$("reader-focus").focus();
+  await app.fire(app.$("reader-focus"), "click");
+  assert.equal(app.$("reader-more").hidden, true);
+  assert.equal(app.$("reader-side").hidden, true);
+  assert.equal(app.focus(), app.$("reader-more-toggle"));
+});
+
+test("阅读页：提问先把文章加入选材再打开复盘，选材满了就留在原文", async () => {
+  const run = async paragraphs => {
+    const caps = stage15Caps("team");
+    const app = page(fixture(), (op, body) => {
+      if (op === "capabilities") return caps;
+      if (op === "shelf") return { items: [shelfItem("doc", "d1"), shelfItem("doc", "d2")], next: null };
+      if (op === "reader") return readingItem("doc", body.id, { body: Array.from({ length: paragraphs }, (_, n) => body.id + "正文" + n).join("\n\n") });
+      if (op === "reading_save") return { version: body.version + 1 };
+    });
+    await app.connect({ stay: true });
+    await app.click("view", "shelf");
+    await app.click("document", "d1");
+    await app.click("reader-ask");
+    await app.settle();
+    assert.equal(app.$("dialog").open, false);
+    assert.equal(app.$("workspace-title").textContent, "复盘");
+    await app.click("view", "shelf");
+    await app.click("document", "d2");
+    await app.click("reader-ask");
+    await app.settle();
+    return app.$("dialog").open;
+  };
+  assert.equal(await run(2), false);
+  assert.equal(await run(40), true);
 });
