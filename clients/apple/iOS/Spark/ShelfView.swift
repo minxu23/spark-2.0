@@ -64,13 +64,14 @@ struct ShelfView: View {
             }
             Section {
                 row(ShelfFilter(list: .recent), count: nil)
-                row(ShelfFilter(), count: connection.facets.value?.total)
+                row(ShelfFilter(), count: connection.facets.value?.total, isLast: !connection.isLocal)
                 if connection.isLocal, let subscriptions = session.subscriptions { subscriptionsRow(subscriptions) }
             }
             if let facets = connection.facets.value {
                 TitledSection {
-                    ForEach(facets.shelves.filter { $0.name != "报告" }, id: \.name) { category in
-                        row(ShelfFilter(category: category.name.isEmpty ? ShelfFilter.uncategorized : category.name), count: category.count)
+                    let shelves = facets.shelves.filter { $0.name != "报告" }
+                    ForEach(shelves, id: \.name) { category in
+                        row(ShelfFilter(category: category.name.isEmpty ? ShelfFilter.uncategorized : category.name), count: category.count, isLast: category == shelves.last)
                     }
                 } header: {
                     SectionTitle("分类")
@@ -110,6 +111,7 @@ struct ShelfView: View {
             Button("收录", systemImage: "plus") { adding = true }
         } tools: {
             ToolbarItem(placement: .topBarTrailing) { Button("搜索", image: .search, action: place.searchAll) }
+            ToolbarItem(placement: .topBarTrailing) { Button("收录", systemImage: "plus") { adding = true } }
         }
     }
 
@@ -124,7 +126,7 @@ struct ShelfView: View {
             .frame(minHeight: 44).contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .linedRow(top: 5, bottom: 5)
+        .linedRow(top: 5, bottom: 5, isLast: true)
         .task(id: connection.store.stamp) {
             subscriptions.open()
             // Every letter of a note counts as a change.
@@ -139,7 +141,7 @@ struct ShelfView: View {
         }
     }
 
-    private func row(_ filter: ShelfFilter, icon: ImageResource? = nil, count: Int?) -> some View {
+    private func row(_ filter: ShelfFilter, icon: ImageResource? = nil, count: Int?, isLast: Bool = false) -> some View {
         let selected = (place.base ?? ShelfFilter()) == filter && width != .compact
         return HStack(spacing: 12) {
             if let icon { Image(icon).foregroundStyle(Color.tone(.muted)).accessibilityHidden(true) }
@@ -152,7 +154,7 @@ struct ShelfView: View {
         }
         .frame(minHeight: 44)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
-        .itemRow(filter, selected: selected, top: 5, bottom: 5)
+        .itemRow(filter, selected: selected, top: 5, bottom: 5, isLast: isLast)
     }
 }
 
@@ -188,7 +190,7 @@ private struct OpenedListing: View {
             ForEach(connection.opened, id: \.key) { item in
                 let chosen = marks && selection == item.key
                 PlainRow(item.title, (item.device.map { "在「\($0)」上，" } ?? "") + item.at.formatted(.relative(presentation: .named)), isBold: chosen)
-                .itemRow(item.key, selected: chosen)
+                .accessibilityAddTraits(.isButton).itemRow(item.key, selected: chosen)
             }
         }
         .pageList()
@@ -196,8 +198,7 @@ private struct OpenedListing: View {
         .refreshable { await connection.loadOpened() }
         .navigationTitle("最近打开")
         .navigationBarTitleDisplayMode(marks || isPhone ? .inline : .automatic)
-        .solidTop()
-        .aboveTabs()
+        .subPage()
     }
 }
 

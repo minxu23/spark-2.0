@@ -35,7 +35,7 @@ struct LibrarySyncSection: View {
     var body: some View {
         Section {
             if let problem = sync.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
-            Toggle("本机资料库与 \(service) 同步", isOn: Binding(get: { sync.isOn }, set: sync.turn)).tint(Color.tone(.signal))
+            Toggle("本机资料库与 \(service) 同步", isOn: Binding(get: { sync.isOn }, set: sync.turn)).tint(Color.tone(.control))
             if sync.isOn {
                 if sync.isWorking {
                     LabeledContent("正在同步", value: sync.progress.map { "\($0.done) / \($0.all) 篇" } ?? "")

@@ -129,12 +129,13 @@ private struct SceneView: View {
     /// Whether the article, or the article and its notes, leave no room for the list on this tab.
     func leavesList(on tab: Tab) -> Bool { notesOwners[tab] != nil && !wide || narrow && reads(on: tab) }
 
-    /// An article lies over 「我的」.
-    var readsTask = false
-    /// Several rows are being chosen, and their bar takes the place of the tabs.
-    var isPicking = false
+    /// The articles on the screen. Under 「我的」 no selection tells of them.
+    var readers = 0
+    /// The lists of which several rows are being chosen. Their bar takes the place of the tabs.
+    var pickers = Set<ObjectIdentifier>()
+    var isPicking: Bool { !pickers.isEmpty }
     /// Whether a phone shows something that needs the whole screen.
-    var isFull: Bool { isPicking || (tab == .mine ? readsTask : reads(on: tab)) }
+    var isFull: Bool { isPicking || (tab == .mine ? readers > 0 : reads(on: tab)) }
 
     private func reads(on tab: Tab) -> Bool {
         switch tab {
@@ -156,7 +157,6 @@ private struct SceneView: View {
     func reset() {
         (tab, today, shelf, search, searching) = (.today, nil, nil, "", false)
         (base, review) = (nil, nil)
-        (readsTask, isPicking) = (false, false)
     }
 
     /// Leaves an article that is gone. False when the open tab shows it on top of something else.

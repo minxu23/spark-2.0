@@ -200,8 +200,7 @@ struct ShelfListing: View {
                     }
                     ToolbarItem(placement: .topBarTrailing) { more.tint(isPhone ? Color.tone(.ink) : nil) }
                 }
-                .solidTop()
-                .aboveTabs()
+                .subPage()
         }
     }
 
@@ -274,7 +273,7 @@ struct ShelfListing: View {
                 let isClosed = list.closed.contains(day.id), isLast = day.id == days.last?.id
                 let rows = day.items.filter { kept.contains($0.key) }
                 if isClosed || !rows.isEmpty || isLast { TitledSection {
-                    if !isClosed { ForEach(rows, id: \.key) { line($0, isUnderDay: true) } }
+                    if !isClosed { ForEach(rows, id: \.key) { line($0, isUnderDay: true, isLast: $0.key == rows.last?.key) } }
                     if isLast { following(isClosed: isClosed) }
                 } header: {
                     FoldingTitle(day.title, detail: isLast && list.hasMore ? "" : "\(day.items.count) 篇", isOpen: !isClosed) { list.closed.formSymmetricDifference([day.id]) }
@@ -282,7 +281,7 @@ struct ShelfListing: View {
             }
             if !noted.isEmpty {
                 TitledSection {
-                    ForEach(noted, id: \.key) { line($0, isUnderDay: false) }
+                    ForEach(noted, id: \.key) { line($0, isUnderDay: false, isLast: $0.key == noted.last?.key) }
                     if list.unlisted > 0 { Text("还有 \(list.unlisted) 篇的笔记里有这个词，没有列出。多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
                 } header: { SectionTitle("这台设备上的笔记里") }
             }
@@ -291,7 +290,7 @@ struct ShelfListing: View {
                     ForEach(connection.offline.entries, id: \.key) { entry in
                         let chosen = marks && selection == entry.key
                         PlainRow(entry.title, isBold: chosen)
-                            .itemRow(entry.key, selected: chosen)
+                            .accessibilityAddTraits(.isButton).itemRow(entry.key, selected: chosen)
                     }
                 } header: {
                     SectionTitle("离线可读")
@@ -373,8 +372,8 @@ struct ShelfListing: View {
         let folded: Set<String>
     }
 
-    @ViewBuilder private func line(_ item: ShelfItem, isUnderDay: Bool) -> some View {
-        if folds, connection.folded.holds(item) { FoldedRow(connection: connection, item: item) } else {
+    @ViewBuilder private func line(_ item: ShelfItem, isUnderDay: Bool, isLast: Bool = false) -> some View {
+        if folds, connection.folded.holds(item) { FoldedRow(connection: connection, item: item, isLast: isLast) } else {
             let row = ItemRow(item: item, style: !connection.hasFilters ? .plain : list.onlyToday ? .today : list.base.category.isEmpty ? .mixed : .shelf, selected: chosen(item),
                               order: list.order, isUnderDay: isUnderDay, words: list.query.isEmpty ? nil : SearchWords(list.query), hit: list.hits[item.key])
             if let picked = work.picked {
@@ -388,13 +387,13 @@ struct ShelfListing: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(isPicked ? .isSelected : [])
-                .linedRow()
+                .linedRow(isLast: isLast)
             } else if chosen(item), !list.query.isEmpty {
                 // It is open already, so choosing it again changes nothing but the place in it.
                 Button { seek(item.key) } label: { row.contentShape(.rect) }.buttonStyle(.plain)
-                    .itemRow(item.key, selected: true).modifier(ItemActions(connection: connection, item: item, work: work))
+                    .itemRow(item.key, selected: true, isLast: isLast).modifier(ItemActions(connection: connection, item: item, work: work))
             } else {
-                row.itemRow(item.key, selected: chosen(item)).modifier(ItemActions(connection: connection, item: item, work: work))
+                row.itemRow(item.key, selected: chosen(item), isLast: isLast).modifier(ItemActions(connection: connection, item: item, work: work))
             }
         }
     }
@@ -436,7 +435,7 @@ struct ShelfListing: View {
     private var headline: String {
         if list.onlyToday { return Date().formatted(.dateTime.month().day().weekday(.wide).locale(Locale(identifier: "zh-Hans"))) }
         if !list.query.isEmpty { return "「\(list.query)」找到 \(list.items.count + noted.count + list.unlisted) \(list.searching || list.hasMore || list.isCut ? "篇以上" : "篇")" }
-        return connection.count(of: list.filter).map { "\($0.formatted()) 篇" } ?? (list.loaded && !list.hasMore ? "\(list.items.count) 篇" : "")
+        return connection.count(of: list.filter).map { "\($0.formatted()) 篇" } ?? (list.loaded && !list.hasMore ? "\(list.items.count) 篇" : list.items.isEmpty ? "" : "\(list.items.count) 篇以上")
     }
 
     private var sortMenu: some View {
@@ -552,14 +551,14 @@ extension View {
     }
 
     /// Like `itemRow`, for a row that is a button of its own.
-    func linedRow(top: CGFloat = 13, bottom: CGFloat = 14) -> some View {
-        selectionDisabled().listRowBackground(RowBackground(selected: false)).listRowSeparator(.hidden)
+    func linedRow(top: CGFloat = 13, bottom: CGFloat = 14, isLast: Bool = false) -> some View {
+        selectionDisabled().listRowBackground(RowBackground(selected: false, isLast: isLast)).listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: top, leading: 21, bottom: bottom, trailing: 21))
     }
 
-    func itemRow(_ key: some Hashable, selected: Bool, top: CGFloat = 13, bottom: CGFloat = 14) -> some View {
+    func itemRow(_ key: some Hashable, selected: Bool, top: CGFloat = 13, bottom: CGFloat = 14, isLast: Bool = false) -> some View {
         tag(key)
-            .listRowBackground(RowBackground(selected: selected)).listRowSeparator(.hidden)
+            .listRowBackground(RowBackground(selected: selected, isLast: isLast)).listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: top, leading: 21, bottom: bottom, trailing: 21))
     }
 }
@@ -567,6 +566,8 @@ extension View {
 /// With the line below the row. That of the system is thinner than the design wants.
 struct RowBackground: View {
     let selected: Bool
+    /// The title of the next section needs no line above it.
+    var isLast = false
 
     var body: some View {
         Color.tone(.paper)
@@ -577,7 +578,7 @@ struct RowBackground: View {
                         .padding(.horizontal, 9)
                 }
             }
-            .overlay(alignment: .bottom) { Color.tone(.rule).frame(height: 1).padding(.horizontal, 21) }
+            .overlay(alignment: .bottom) { if !isLast { Color.tone(.rule).frame(height: 1).padding(.horizontal, 21) } }
     }
 }
 
@@ -665,19 +666,21 @@ struct RowFacts: View {
 
 /// A title with one line below it, in the lists of anything else than articles.
 struct PlainRow: View {
-    let title: String
-    let detail: String
-    var isBold = false
+    let title, detail: String
+    /// Something that needs attention is brown.
+    let tone: Tone
+    let isBold: Bool
 
-    init(_ title: String, _ detail: String = "", isBold: Bool = false) { (self.title, self.detail, self.isBold) = (title, detail, isBold) }
+    init(_ title: String, _ detail: String = "", tone: Tone = .muted, isBold: Bool = false) { (self.title, self.detail, self.tone, self.isBold) = (title, detail, tone, isBold) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: title).lettered(.title).fontWeight(isBold ? .bold : nil).foregroundStyle(Color.tone(.ink))
-            if !detail.isEmpty { RowFacts(detail).padding(.top, 6) }
+            // A reason may be long, so it is never cut.
+            if !detail.isEmpty { Text(simplified: detail).lettered(.meta).foregroundStyle(Color.tone(tone)).padding(.top, 6) }
         }
-        .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-        .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 30, alignment: .leading).contentShape(.rect)
+        .accessibilityElement(children: .combine)
     }
 }
 

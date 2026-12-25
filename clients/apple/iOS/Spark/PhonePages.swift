@@ -4,6 +4,8 @@ import SwiftUI
 extension EnvironmentValues {
     /// Whether the window shows one page at a time, with the new look of the phone. Said once for the window, because a column on an iPad is always compact.
     @Entry var isPhone = false
+    /// How far the floating bar reaches above the safe edge, with some room over it. Zero without the bar.
+    @Entry var tabRoom = 0.0
 }
 
 /// The top of one of the four main pages: a large title and round buttons that stay where they are, while the page runs under them.
@@ -136,8 +138,8 @@ extension View {
     /// Room for the bar that floats over the end of the page.
     func aboveTabs() -> some View { modifier(AboveTabs()) }
 
-    /// For an article under 「我的」, whose place no selection tells.
-    func withoutTabs() -> some View { modifier(WithoutTabs()) }
+    /// A list or a form that is reached from another page, with the tabs still there.
+    func subPage() -> some View { solidTop().aboveTabs() }
 
     /// The bar of a page that is reached from another one. Nothing shines through it.
     func solidTop() -> some View { modifier(SolidTop()) }
@@ -146,18 +148,12 @@ extension View {
 }
 
 private struct AboveTabs: ViewModifier {
-    @Environment(\.isPhone) private var isPhone
+    @Environment(\.tabRoom) private var room
     @Environment(Place.self) private var place
 
     func body(content: Content) -> some View {
-        content.safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: isPhone && !place.isPicking ? TabStrip.room : 0).allowsHitTesting(false).accessibilityHidden(true) }
+        content.safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: place.isPicking ? 0 : room).allowsHitTesting(false).accessibilityHidden(true) }
     }
-}
-
-private struct WithoutTabs: ViewModifier {
-    @Environment(Place.self) private var place
-
-    func body(content: Content) -> some View { content.onAppear { place.readsTask = true }.onDisappear { place.readsTask = false } }
 }
 
 private struct SolidTop: ViewModifier {

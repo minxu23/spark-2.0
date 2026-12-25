@@ -22,8 +22,9 @@ struct TodaySections: View {
             Note(text: "今日简报没有读到。\(problem)", action: ("重试", { Task { await connection.brief.load() } })).plainRow()
         } else if let brief = connection.brief.value, !brief.items.isEmpty || brief.edition != nil {
             TitledSection {
-                ForEach([brief.edition].compactMap { $0 } + brief.items, id: \.key) { item in
-                    ItemRow(item: connection.merged(item), style: .today, selected: chosen(item.key)).itemRow(item.key, selected: chosen(item.key))
+                let items = [brief.edition].compactMap { $0 } + brief.items
+                ForEach(items, id: \.key) { item in
+                    ItemRow(item: connection.merged(item), style: .today, selected: chosen(item.key)).itemRow(item.key, selected: chosen(item.key), isLast: item.key == items.last?.key)
                         .modifier(ItemActions(connection: connection, item: connection.merged(item)))
                 }
             } header: {
@@ -41,7 +42,7 @@ struct TodaySections: View {
     private func row(_ key: ShelfItem.Key, _ title: String, _ detail: String) -> some View {
         TitledSection {
             PlainRow(title, detail, isBold: chosen(key))
-            .itemRow(key, selected: chosen(key))
+                .accessibilityAddTraits(.isButton).itemRow(key, selected: chosen(key), isLast: true)
         } header: {
             SectionTitle("继续阅读")
         }

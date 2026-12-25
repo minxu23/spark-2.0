@@ -56,14 +56,10 @@ struct InboxView: View {
             TitledSection {
                 ForEach(items) { item in
                     Button { checking = .init(id: item.id) } label: {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(verbatim: item.title).font(.rowTitle).foregroundStyle(Color.tone(.ink)).multilineTextAlignment(.leading)
-                            Text(state(item)).font(.meta).foregroundStyle(Color.tone(item.submission?.state == .asked ? .warm : .muted))
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+                        PlainRow(item.title, state(item), tone: item.submission?.state == .asked ? .warm : .muted)
                     }
                     .buttonStyle(.plain)
-                    .itemRow(item.id, selected: false)
+                    .itemRow(item.id, selected: false, isLast: item.id == items.last?.id)
                     .swipeActions { Button("删除", role: .destructive) { removing = item }.tint(.red) }
                     .contextMenu { Button("删除", role: .destructive) { removing = item } }
                 }

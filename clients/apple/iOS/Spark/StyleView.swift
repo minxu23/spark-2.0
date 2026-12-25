@@ -55,8 +55,8 @@ struct StyleView: View {
                 slider("最大栏宽", $appearance.style.width, ReadingStyle.widths, step: 2) { "\(Int($0)) 点" }
                 levels("标题大小", $appearance.style.headings)
                 levels("段落间距", $appearance.style.gaps)
-                Toggle("两端对齐", isOn: $appearance.style.justified).tint(Color.tone(.signal))
-                Toggle("标题用主题色", isOn: $appearance.style.tinted).tint(Color.tone(.signal))
+                Toggle("两端对齐", isOn: $appearance.style.justified).tint(Color.tone(.control))
+                Toggle("标题用主题色", isOn: $appearance.style.tinted).tint(Color.tone(.control))
             } header: {
                 FormWords("排版")
             }

@@ -45,16 +45,17 @@ struct RootView: View {
                     if isPhone, !place.isFull {
                         TabStrip(tabs: [.today, .shelf] + (connection.hasReviews || connection.hasFilters ? [.review] : []) + [.mine], hasHomeLine: hasHomeLine)
                             .transition(.opacity)
+                            // The keyboard covers the bar instead of lifting it.
+                            .frame(maxHeight: .infinity, alignment: .bottom).ignoresSafeArea(.keyboard, edges: .bottom)
                     }
                 }
                 .animation(.easeOut(duration: 0.18), value: place.isFull)
-                // The keyboard covers the bar instead of lifting it.
-                .ignoresSafeArea(.keyboard)
             } else {
                 WelcomeView()
             }
         }
         .environment(\.isPhone, isPhone)
+        .environment(\.tabRoom, isPhone ? TabStrip.room(hasHomeLine: hasHomeLine) : 0)
         .background(Color.tone(.paper))
         .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.bottom > 0 } action: { hasHomeLine = $0 }
         .onGeometryChange(for: Bool.self) { $0.size.width <= Place.singleColumn } action: { place.narrow = $0 }

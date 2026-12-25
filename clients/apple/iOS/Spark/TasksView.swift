@@ -73,7 +73,7 @@ struct TasksView: View {
         } message: { offer in
             Text(verbatim: "翻译和小结用你选的 \(offer.model)，费用由模型服务商向你收取。")
         }
-        .navigationDestination(item: $opened) { ReaderView(page: $0).withoutTabs() }
+        .navigationDestination(item: $opened) { ReaderView(page: $0) }
     }
 
     @ViewBuilder private func actions(_ task: TaskItem) -> some View {
@@ -123,12 +123,7 @@ struct TasksView: View {
     }
 
     private func row(_ task: TaskItem) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(verbatim: task.name).font(.rowTitle).foregroundStyle(Color.tone(.ink))
-            Text(task.status(on: connection.service.title)).font(.meta).foregroundStyle(Color.tone(task.state == "failed" ? .warm : .muted))
-        }
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
-        .accessibilityElement(children: .combine)
+        PlainRow(task.name, task.status(on: connection.service.title), tone: task.state == "failed" ? .warm : .muted)
     }
 }
 

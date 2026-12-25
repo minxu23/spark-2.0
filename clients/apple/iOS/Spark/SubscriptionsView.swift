@@ -115,7 +115,7 @@ struct SubscriptionsView: View {
                     if isOpen(group) {
                         ForEach(group.feeds) { feed in
                             FeedRow(feed: feed, tally: subscriptions.tally(feed)) { open(feed) } change: { changing = feed.id }
-                                .itemRow(feed.id, selected: false)
+                                .itemRow(feed.id, selected: false, isLast: feed.id == group.feeds.last?.id)
                                 .swipeActions { Button("检查") { Task { await subscriptions.check([feed.id]) } }.tint(Color.tone(.control)).disabled(subscriptions.progress != nil) }
                                 .contextMenu {
                                     Button("检查这个订阅") { Task { await subscriptions.check([feed.id]) } }.disabled(subscriptions.progress != nil)
@@ -171,7 +171,7 @@ struct SubscriptionsView: View {
         .onAppear { subscriptions.open() }
         // New articles come with the last step of a round, and reading them changes the notes of this phone.
         .task(id: Counted(stamp: session.local?.store.stamp, isDone: subscriptions.progress == nil)) { await subscriptions.count() }
-        .navigationDestination(item: $changing) { FeedView(subscriptions: subscriptions, id: $0) { open($0) } }
+        .navigationDestination(item: $changing) { FeedView(subscriptions: subscriptions, id: $0) { open($0) }.subPage() }
         .modifier(SummaryQuestion(wanted: $wanted))
         .onDisappear { subscriptions.forgetProblem() }
         .refreshable { await subscriptions.check() }
@@ -189,7 +189,7 @@ struct SubscriptionsView: View {
 
     private func detail(_ group: Group) -> String {
         let unread = subscriptions.unread(in: group.feeds)
-        return unread > 0 ? "\(unread) 篇没读" : "\(group.feeds.count) 个"
+        return unread > 0 ? "\(unread) 篇未读" : "\(group.feeds.count) 个"
     }
 
     /// Its articles, on the shelf.
@@ -233,15 +233,11 @@ private struct FeedRow: View {
         HStack(spacing: 6) {
             Button(action: open) {
                 HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(verbatim: feed.title).font(.rowTitle).foregroundStyle(Color.tone(.ink))
-                        Text(simplified: detail).font(.meta).foregroundStyle(Color.tone(feed.failure == nil ? .muted : .warm))
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    PlainRow(feed.title, detail, tone: feed.failure == nil ? .muted : .warm)
                     if let unread = tally?.unread, unread > 0 {
-                        Text(unread, format: .number).font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(Color.tone(.onControl))
-                            .padding(.horizontal, 7).padding(.vertical, 2).background(Color.tone(.control), in: Capsule())
-                            .accessibilityLabel("\(unread) 篇没读")
+                        Text(unread, format: .number).font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(Color.tone(.accent))
+                            .padding(.horizontal, 7).padding(.vertical, 2).background(Color.chosen, in: Capsule())
+                            .accessibilityLabel("\(unread) 篇未读")
                     }
                 }
                 .frame(minHeight: 44).contentShape(.rect)
@@ -288,7 +284,7 @@ private struct FeedView: View {
                 Section {
                     TextField("名称", text: $title)
                     FeedPlace(subscriptions: subscriptions, kind: $kind, group: $group)
-                    if feed.address.contains("youtube.com") { Toggle("跳过短视频", isOn: $skipsShorts).tint(Color.tone(.signal)) }
+                    if feed.address.contains("youtube.com") { Toggle("跳过短视频", isOn: $skipsShorts).tint(Color.tone(.control)) }
                 } footer: {
                     FormWords("改类型只影响以后收到的内容。")
                 }

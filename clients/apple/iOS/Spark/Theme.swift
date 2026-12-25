@@ -68,12 +68,11 @@ extension Color {
 
 /// The sizes, the heights of the lines and the weights of `手机版新界面.md`, at the default text size.
 enum Lettering {
-    case page, bar, status, section, title, readTitle, summary, meta, shelf
+    case page, status, section, title, readTitle, summary, meta, shelf
 
     fileprivate var measures: (size: CGFloat, line: CGFloat, weight: Font.Weight, style: Font.TextStyle) {
         switch self {
         case .page: (34, 44, .bold, .largeTitle)
-        case .bar: (18, 24, .semibold, .body)
         case .status: (14, 20, .regular, .subheadline)
         case .section: (20, 28, .bold, .title3)
         case .title: (17, 26, .semibold, .body)

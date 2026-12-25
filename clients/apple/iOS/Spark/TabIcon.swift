@@ -51,16 +51,20 @@ struct TabStrip: View {
     @Environment(Place.self) private var place
 
     static let height = 62.0
-    /// From the end of the page to the safe edge of the screen. On a screen with a line for the home gesture the bar reaches 11 points below that edge.
-    static let room = height + 6
-    /// Set by the window, because the bar hangs below its safe edge.
+    /// From the end of a page to the safe edge of the screen.
+    static func room(hasHomeLine: Bool) -> Double { height + gap(hasHomeLine) + 17 }
+    /// On a screen with a line for the home gesture the bar hangs below the safe edge.
+    private static func gap(_ hasHomeLine: Bool) -> Double { hasHomeLine ? -11 : 12 }
+
     let hasHomeLine: Bool
+    /// Tells which window this is, when an iPad shows several.
+    @State private var anchor = UIView()
 
     var body: some View {
         HStack(spacing: 0) {
             ForEach(tabs, id: \.self) { tab in
                 let isChosen = tab == place.tab
-                Button { if isChosen { Self.goBack() } else { place.tab = tab } } label: {
+                Button { if isChosen { goBack() } else { place.tab = tab } } label: {
                     VStack(spacing: 2) {
                         if let image = tab.image(isChosen: isChosen, size: 19) { Image(uiImage: image).renderingMode(.template).frame(height: 24).accessibilityHidden(true) }
                         Text(tab.name).font(.system(size: 10.5, weight: isChosen ? .semibold : .medium)).lineLimit(1)
@@ -77,18 +81,25 @@ struct TabStrip: View {
         }
         .padding(4).frame(maxWidth: 520).frame(height: Self.height)
         .floating()
-        .padding(.horizontal, 21).padding(.bottom, hasHomeLine ? -11 : 12)
+        .padding(.horizontal, 21).padding(.bottom, Self.gap(hasHomeLine))
         .frame(maxWidth: .infinity)
         .background(alignment: .bottom) {
             VStack(spacing: 0) { PaperFade(edge: .bottom).frame(height: 38); Color.tone(.paper) }
                 .padding(.top, -33).ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
         }
+        .background { Anchor(view: anchor).allowsHitTesting(false).accessibilityHidden(true) }
         .accessibilityElement(children: .contain).accessibilityAddTraits(.isTabBar)
     }
 
+    private struct Anchor: UIViewRepresentable {
+        let view: UIView
+        func makeUIView(context: Context) -> UIView { view }
+        func updateUIView(_ view: UIView, context: Context) {}
+    }
+
     /// What the bar of the system does when the open tab is touched again: back to its first page, or to the top of it.
-    private static func goBack() {
-        guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first, let root = window.rootViewController else { return }
+    private func goBack() {
+        guard let window = anchor.window, let root = window.rootViewController else { return }
         func shown(_ controller: UIViewController) -> [UIViewController] {
             guard controller.viewIfLoaded?.window != nil else { return [] }
             return [controller] + controller.children.flatMap(shown)

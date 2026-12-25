@@ -86,9 +86,9 @@ struct RowQuestions: ViewModifier {
     func body(content: Content) -> some View {
         content
             .safeAreaInset(edge: .bottom, spacing: 0) { if work.picked != nil { bar } }
-            .onChange(of: work.picked != nil) { place.isPicking = $1 }
-            .onAppear { place.isPicking = work.picked != nil }
-            .onDisappear { place.isPicking = false }
+            .onChange(of: work.picked != nil) { tell($1) }
+            .onAppear { tell(work.picked != nil) }
+            .onDisappear { tell(false) }
             .confirmationDialog(work.discarding.count == 1 ? "移到废纸篓？" : "把 \(work.discarding.count) 篇移到废纸篓？",
                                 isPresented: Binding(get: { !work.discarding.isEmpty }, set: { if !$0 { work.discarding = [] } }), titleVisibility: .visible, presenting: work.discarding) { leaving in
                 Button("移到废纸篓", role: .destructive) { archive(leaving) }
@@ -111,6 +111,8 @@ struct RowQuestions: ViewModifier {
     }
 
     private var chosen: [ShelfItem] { items.filter { work.picked?.contains($0.key) == true } }
+
+    private func tell(_ picks: Bool) { if picks { place.pickers.insert(ObjectIdentifier(work)) } else { place.pickers.remove(ObjectIdentifier(work)) } }
 
     private var bar: some View {
         let chosen = chosen
@@ -246,6 +248,7 @@ struct FoldedRow: View {
     let connection: Connection
     /// The one that stands first.
     let item: ShelfItem
+    var isLast = false
     @Environment(Place.self) private var place
     @Environment(MobileSession.self) private var session
 
@@ -267,7 +270,7 @@ struct FoldedRow: View {
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityHint("打开这个来源的全部文章")
-        .linedRow()
+        .linedRow(isLast: isLast)
         .contextMenu { Button("不再折成一行") { connection.folded.set(source, false) } }
         .swipeActions { Button("展开") { connection.folded.set(source, false) }.tint(Color.tone(.control)) }
     }

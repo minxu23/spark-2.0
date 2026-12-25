@@ -131,7 +131,7 @@ struct AllTopicsView: View {
         List(rows) { topic in
             Button { opened = topic.name } label: { TopicRow(name: topic.name, detail: "\(topic.count) 篇") }.buttonStyle(.plain).linedRow(top: 5, bottom: 5)
         }
-        .pageList()
+        .pageList().solidTop()
         .overlay { if topics != nil, rows.isEmpty { Text(verbatim: words.isEmpty ? "还没有标签" : "没找到「\(words)」").font(.callout).foregroundStyle(Color.tone(.muted)) } }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜标签")
         .navigationTitle("全部标签").navigationBarTitleDisplayMode(.inline)
@@ -169,17 +169,12 @@ struct TopicView: View {
             }
             ForEach(articles ?? []) { article in
                 Button { opened = connection.page(ShelfItem.Key(kind: .doc, id: article.id)) } label: {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(verbatim: article.title).font(.rowTitle).foregroundStyle(Color.tone(.ink)).lineLimit(3)
-                        Text(verbatim: (article.source.isEmpty || article.source == article.kind ? [article.kind, article.day] : [article.source, article.kind, article.day]).joined(separator: " · "))
-                            .font(.meta).foregroundStyle(Color.tone(.muted))
-                    }
-                    .multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+                    PlainRow(article.title, (article.source.isEmpty || article.source == article.kind ? [article.kind, article.day] : [article.kind, article.source, article.day]).joined(separator: "，"))
                 }
                 .buttonStyle(.plain).linedRow()
             }
         }
-        .pageList()
+        .pageList().solidTop()
         .overlay { if articles?.isEmpty == true { Text("这个标签下已经没有文章").font(.callout).foregroundStyle(Color.tone(.muted)) } }
         .navigationTitle(articles.map { "\(name) · \($0.count) 篇" } ?? name).navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $opened) { ReaderView(page: $0) }

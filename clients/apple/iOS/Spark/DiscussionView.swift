@@ -58,7 +58,7 @@ struct DiscussionView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(Color.tone(.paper).ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { entry }
-        .navigationTitle(topic.map { "讨论：" + $0 } ?? (isLibrary ? "讨论" : "追问")).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(topic.map { "讨论：" + $0 } ?? (isLibrary ? "讨论" : "追问")).navigationBarTitleDisplayMode(.inline).solidTop()
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if !discussion.turns.isEmpty {
