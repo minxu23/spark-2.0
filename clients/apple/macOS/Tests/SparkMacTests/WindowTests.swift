@@ -37,6 +37,8 @@ import Testing
                 prefs.layout.explicitHeading = true
                 prefs.layout.body = "LXGWWenKai-Regular"
             }
+            // The approved pictures show the text at 666. The slider starts at 640 now, so 792 puts it at the same place.
+            prefs.layout.width = page == "阅读版式" ? 792 : 666
             let width: CGFloat = page == "06-窄窗口" ? 900 : 1260
             let state = legacy[page] ?? Workspace(quietDay: page == "暂无变化")
             if page == "简报已读" { state.briefRead = true }
