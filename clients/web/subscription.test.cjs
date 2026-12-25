@@ -5724,6 +5724,53 @@ test("收录网页链接一步完成，含节目时先看计划", async () => {
   assert.equal(app.$("workspace-title").textContent, "订阅工作台");
 });
 
+const paidTerms = { ...freeTerms, paidModel: true, payer: "member", model: "some/model" };
+
+test("文章收录后由自己选的模型整理，先说明费用，也可以不要", async () => {
+  const items = [{ id: "c0", source: "s", state: "new", title: "文章", url: "https://a.invalid/1", video: "", document: "", job: "", published: "" }];
+  const snapshot = { ...fixture(), items: items.map(item => ({ ...item, source: fixture().sources[0].id })) };
+  const app = page(snapshot, (op, body) => ({
+    capabilities: { subscriptionSources: true, articleEdition: true, service: snapshot.service, remaining: 5, episodeTerms: paidTerms },
+    subscription_plan: { plan: "p", count: 1, groups: [], service: snapshot.service, allowAudio: false, remaining: 5, expectedCalls: 0,
+      ...(body.organize ? { ...paidTerms, organizing: 1 } : { model: "仅抓取正文", organizing: 0 }) },
+    jobs: { items: [] },
+    articles: { open: 1, items: [{ id: "d1", title: "<b>坏</b>", state: "failed", error: "model_credit", updated: 1 }, { id: "d2", title: "二", state: "running", progress: "正在翻译 1 / 3", error: "", updated: 1 }] }
+  })[op]);
+  await app.connect();
+  const box = app.document.querySelector('[data-select="c0"]');
+  box.checked = true;
+  await app.fire(box, "change");
+  await app.click("preview");
+  assert.equal(callsFor(app, "subscription_plan")[0].organize, true);
+  assert.match(app.$("dialog").textContent, /1 篇文章收录后由 some\/model 写小结，外文同时翻译，费用由模型服务商向你收取/);
+  const wish = app.$("organize-articles");
+  wish.checked = false;
+  await app.fire(wish, "change");
+  await app.settle();
+  assert.equal(callsFor(app, "subscription_plan")[1].organize, false);
+  assert.doesNotMatch(app.$("dialog").textContent, /篇文章收录后由/);
+  await app.click("close");
+  await app.click("view", "jobs");
+  await app.settle();
+  const shown = app.$("article-tasks").textContent;
+  assert.match(shown, /<b>坏<\/b>[^]*模型账户余额不足[^]*正在翻译 1 \/ 3/);
+  await app.click("article-ask", "d1");
+  assert.match(app.$("dialog").textContent, /由 some\/model 写小结/);
+  await app.click("article-organize", "d1");
+  assert.deepEqual(callsFor(app, "article_organize"), [{ id: "d1", model: "some/model" }]);
+});
+
+test("旧服务没有文章整理时，不发送新的字段", async () => {
+  const { app, settle } = keeper();
+  await app.connect({ stay: true });
+  await app.fire(app.$("capture"), "click");
+  assert.equal(app.$("clip-form").querySelector('[name="organize"]'), null);
+  app.$("clip-form").querySelector('[name="urls"]').value = "https://a.invalid/1\nhttps://a.invalid/2";
+  await app.fire(app.$("clip-form"), "submit");
+  await settle();
+  assert.equal("organize" in callsFor(app, "subscription_plan")[0], false);
+});
+
 const browser = () => ({ session: storage(), local: storage(), history: browserHistory() });
 
 test("浏览器后退先关掉表单，内容还在；收藏的筛选能后退，刷新后也还在", async () => {
