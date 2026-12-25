@@ -106,7 +106,7 @@ enum YouTubeCaptions {
             let group = family(language)
             guard let priority = preferredFamilies.firstIndex(of: group) else { return nil }
             let variant = language == preferences[priority] ? 0 : 1
-            if track.manual { return (track, (0, variant, priority, track.code)) }
+            if track.manual { return (track, (0, priority, variant, track.code)) }
             if isOriginal {
                 // Other -orig tracks can be recognition of dubbed audio.
                 guard sourceFamily == group else { return nil }

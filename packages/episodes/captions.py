@@ -157,7 +157,7 @@ def select(info):
         priority = families.index(group)
         variant = int(language != wanted[priority])
         if written:
-            rank = (0, variant, priority)
+            rank = (0, priority, variant)
         elif original:
             # Other -orig tracks can be recognition of dubbed audio.
             if family != group:

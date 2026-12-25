@@ -4272,6 +4272,7 @@ function showJob(job) {
       <div><dt>等待原因</dt><dd>${esc(wait)}</dd></div>
     </dl>
     ${state === "pausing" ? "<p>当前采集步骤结束后暂停。</p>" : ""}
+    ${job.canRecollect && job.summary && reason ? `<p class="error">没有取到新字幕，已恢复原来的整理稿。${esc(jobFailure(reason))}</p>` : ""}
     ${job.error ? `<p class="error">失败原因 · ${esc(jobFailure(job.error))}</p>` : ""}
     ${job.summary ? `<h3>小结</h3><pre tabindex="0">${esc(job.summary)}</pre>` : ""}
     ${job.transcript ? `<h3>整理稿</h3><pre tabindex="0">${esc(job.transcript)}</pre>` : ""}
@@ -4299,20 +4300,20 @@ async function prepareRetry(id, operation = "retry") {
     const known = Number.isInteger(caps.remaining) && caps.remaining >= 0;
     modal(again ? "重新取字幕" : "确认重试任务", `<p>${esc(jobTitle(job))} · ${esc(id)}</p>
       ${again ? "<p>适合字幕语言不对或内容残缺的节目。取到新字幕后会替换现在的整理稿和小结，旧稿上的划线和批注不会带过来。没有取到时，旧稿会恢复。整理期间，这期节目暂时不在书架上。</p>" : ""}
-      ${showModel(caps.episodeTerms) ? `<p>由 ${esc(shownModel)} 翻译和写小结，费用由模型服务商向你收取。</p>` : ""}
+      ${showModel(caps.episodeTerms) ? `<p>由 ${esc(shownModel)} 翻译和写小结，费用由模型服务商向你收取。</p>` :
+        again && job.summary ? "<p>现在没有选模型，取到新字幕后只有文字稿，旧的小结和译文会去掉。</p>" : ""}
       <p>${known ? `当前剩余额度 ${caps.remaining} 次。${again ? "重新取字幕" : "重试"}会消耗 1 次额度。` : "当前剩余额度无法确认，请稍后再试。"}</p>`,
       button("返回任务", canJobAction("status", job) ? "job" : "back-job", id) +
       button(again ? "重新取字幕" : "确认重试", operation, id, "primary", !known || caps.remaining === 0));
   });
 }
 
-function recollectFromReader(id) {
-  run(async () => {
-    const job = await requestJob("status", id);
-    showJob(job);
-    if (canJobAction("recollect", job)) laterStep = () => prepareRetry(id, "recollect");
-    else notify("这期节目现在不能重新取字幕。", true);
-  });
+async function recollectFromReader(id) {
+  let job = null;
+  await run(async () => { showJob(job = await requestJob("status", id)); });
+  if (!job) return;
+  if (canJobAction("recollect", job)) await prepareRetry(id, "recollect");
+  else notify("这期节目现在不能重新取字幕。", true);
 }
 
 async function verifyProcessing(action, count = 1, batch = false) {

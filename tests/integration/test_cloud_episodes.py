@@ -176,7 +176,7 @@ class Tasks(Server):
         self.assertEqual(self.call(self.alice, "recollect", id=key, model="some/model")["state"], "queued")
         self.assertEqual(self.call(self.alice, "capabilities")["remaining"], remaining - 1)
         self.refused("not_recollectable", self.alice, "recollect", id=key)
-        self.call(self.alice, "cancel", id=key)
+        self.assertEqual({name: value for name, value in self.call(self.alice, "cancel", id=key).items() if name in old}, old)
         kept()
         self.call(self.alice, "recollect", id=key, model="some/model")
         while self.space.step(Worker(collect={"error": "no_captions"})):
@@ -456,6 +456,7 @@ class Captions(unittest.TestCase):
             tracks = {code: track for code in (dub + "-orig", dub, "en", "en-orig", "zh-Hans")}
             with self.subTest(dub):
                 self.assertEqual(captions.select(self.info(language=dub, formats=formats, automatic_captions=tracks)), ("en-orig", False, "vtt"))
+        self.assertEqual(captions.select(self.info(language="ar", formats=formats, subtitles={"en": track, "zh-Hans": track}))[0], "en")
         # A video with one voice carries no such mark.
         only = [dict(format_id="18", language="ja", language_preference=-1)]
         self.assertEqual(captions.select(self.info(language="ja", formats=only, automatic_captions={"ja-orig": track, "en": track}))[0], "ja-orig")

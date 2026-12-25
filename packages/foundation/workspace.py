@@ -841,7 +841,7 @@ class Workspace:
             key=string(data,"id")
         row=c.execute("SELECT * FROM jobs WHERE id=? AND owner=?",(key,me)).fetchone()
         require(row,404,"unknown_job")
-        state=row["state"]
+        state=before=row["state"]
         if op in ("pause", "resume"):
             require(set(data) == {"id"})
         if op == "pause":
@@ -859,7 +859,9 @@ class Workspace:
             state = "queued"
         if op == "cancel":
             cancel_jobs(c, me, key)
-            state = c.execute("SELECT state FROM jobs WHERE id=?", (key,)).fetchone()[0]
+            # A task whose captions were asked for again has its former manuscript back.
+            row = c.execute("SELECT * FROM jobs WHERE id=?", (key,)).fetchone()
+            state = row["state"]
         if op=="retry":
             require(state in ("failed","cancelled") or tasks.unfinished(self, c, me, row),409,"not_retryable")
             self.check_quota(c,me,now)
@@ -874,11 +876,11 @@ class Workspace:
             tasks.agree(self, c, me, key, data.get("model"))
             tasks.recollect(self, c, key)
             row = c.execute("SELECT * FROM jobs WHERE id=?", (key,)).fetchone()
-            state = "queued"
+            state = before = "queued"
             # It costs the same as a retry, and counts as one.
             emit(c, me, "retry", key)
             created = True
-        if state!=row["state"]:
+        if state != before:
             if op != "cancel":
                 c.execute("UPDATE jobs SET state=?,error=NULL WHERE id=?",(state,key))
             emit(c,me,op,key)
@@ -890,7 +892,7 @@ class Workspace:
         result["canRecollect"] = tasks.recollectable(self, {**row, "state": state})
         result["canSummarize"] = state == "done" and tasks.unfinished(self, c, me, {**row, "state": state})
         result["revision"] = tasks.revision(c, key)
-        if created or state != row["state"]:
+        if created or state != before:
             from . import continuity
             continuity.record_activity(c, me, "task", "job", key, result["revision"], 0, now, device_label)
         title = c.execute("SELECT title FROM job_titles WHERE job=?", (key,)).fetchone()
