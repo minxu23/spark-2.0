@@ -126,7 +126,7 @@ document.addEventListener('keyup',e=>{
   if(episode?.verify && e.key==='Shift' && !pendingAnnotation() && tools.hidden) selectionTools(e,true)
 })
 function selectionTools(e,keyboard=false) {
-  if(!ready || tools.contains(e.target)) return
+  if(!ready || document.documentElement.dataset.readOnly || tools.contains(e.target)) return
   const selection=getSelection()
   if(!selection.rangeCount || selection.isCollapsed) return
   const range=selection.getRangeAt(0)

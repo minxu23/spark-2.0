@@ -1,6 +1,9 @@
+import AppKit
 import CryptoKit
 import Foundation
+import SwiftUI
 import Testing
+import WebKit
 @testable import SparkMac
 
 /// Made with the vault code of Spark 1.0 and a weak key derivation. All texts are synthetic.
@@ -92,6 +95,65 @@ struct VaultTests {
             #expect(throws: LibraryWriter.Failure.self) { try item.export(to: place, outside: [elsewhere] + box.surroundings) }
         }
         #expect(try snapshot(folder) == before)
+    }
+
+    @Test func anArticleReadsLikeTheOthersAndLeavesNoTrace() async throws {
+        let dot = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4,
+                                                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let picture = try #require(dot.representation(using: .png, properties: [:]))
+        let body = "# 合成\n\n第一段。\n\n## 小标题\n\n第二段 [链接](https://example.com/a)。\n\n- 一\n- 二\n\n![图](attachments/a.png)\n\n![网图](https://example.com/b.png)\n"
+        let files = [("Spark/剪藏/合成.md", Data(body.utf8)), ("Spark/剪藏/attachments/a.png", picture)]
+        let package = try JSONSerialization.data(withJSONObject: [
+            "format": "spark-vault-item", "version": 1, "title": "合成", "kind": "clip", "source": "样例", "date": "2026-01-02",
+            "files": files.map { ["path": $0.0, "data": $0.1.base64EncodedString()] },
+            "records": ["excerpts": ["## 2026-01-03\n\n> 摘录一句"], "remark": ["note": "合成备注"]] as [String: Any]
+        ] as [String: Any])
+        let item = try VaultItem(id: "0123456789abcdef", package: package)
+        var layout = ReaderPreferences.Layout()
+        layout.size = 20
+        layout.line = 2
+        layout.gap = 1.5
+        var external: URL?
+        let style = RichArticle.appearance(kind: "剪藏", style: layout, green: false, palette: .cloud, night: false, trialFonts: [:])
+        let page = VaultPage(item: item, sheet: .white, appearance: style, trialFonts: [:], openPDF: {},
+                             external: Binding(get: { external }, set: { external = $0 }), failed: .constant(false))
+        let coordinator = page.makeCoordinator(), web = coordinator.makeView()
+        web.frame = NSRect(x: 0, y: 0, width: 820, height: 600)
+        let window = NSWindow(contentRect: web.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = web
+        defer { window.close() }
+        for _ in 0..<300 where !coordinator.loaded && coordinator.lastError == nil { try await Task.sleep(for: .milliseconds(30)) }
+        try #require(coordinator.loaded, Comment(rawValue: coordinator.lastError ?? "页面未加载"))
+        // The numbers set for other articles, exactly.
+        let look = try await web.evaluateJavaScript("""
+            (() => { const p = getComputedStyle(document.querySelector('article > p')); return [p.fontSize, p.lineHeight, p.marginTop].join() })()
+            """) as? String
+        #expect(look == "20px,40px,30px")
+        #expect(try await web.evaluateJavaScript("document.querySelectorAll('h1').length") as? Int == 1)
+        #expect(try await web.evaluateJavaScript("[...document.images].filter(i => i.naturalWidth > 0).length") as? Int == 1)
+        let text = try await web.evaluateJavaScript("document.querySelector('main').textContent") as? String ?? ""
+        for part in ["合成备注", "摘录一句", "未加载外部图片", "样例"] { #expect(text.contains(part)) }
+        // Selected text offers no marks, because there is no place to keep them.
+        let hidden = try await web.evaluateJavaScript("""
+            getSelection().selectAllChildren(document.querySelector('article > p'))
+            document.dispatchEvent(new MouseEvent('mouseup'))
+            tools.hidden
+            """) as? Bool
+        #expect(hidden == true)
+        if ReaderPreferences.allowsBrowser {
+            _ = try await web.evaluateJavaScript("document.querySelector('article a').click(); true")
+            for _ in 0..<100 where external == nil { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(external?.absoluteString == "https://example.com/a")
+        }
+        // The page is emptied when the vault is locked.
+        VaultPage.dismantleNSView(web, coordinator: coordinator)
+        var rest: String? = text
+        for _ in 0..<100 where rest != "" {
+            try await Task.sleep(for: .milliseconds(20))
+            rest = try? await web.evaluateJavaScript("document.body?.textContent ?? ''") as? String
+        }
+        #expect(rest == "")
     }
 
     @Test func refusesChangedFilesAndLinks() throws {
