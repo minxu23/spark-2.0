@@ -13,16 +13,23 @@ struct CaptionRelayPanel: View {
     }
 
     let links: [ServiceLink]
-    var store = CaptionRelayStore.own
+    let store: CaptionRelayStore
     @State private var settings: CaptionRelayStore.Settings?
     @State private var status: CaptionRelayStore.Status?
     @State private var approval = false
     @State private var former = false
     @State private var computers: Computers?
-    @State private var chosen = ""
+    @State private var chosen: String
     @State private var revoking: Computers.Item?
     @State private var busy = false
     @State private var feedback = ""
+
+    /// `account` is the one whose page opened this panel.
+    init(links: [ServiceLink], account: String? = nil, store: CaptionRelayStore = .own) {
+        self.links = links
+        self.store = store
+        _chosen = State(initialValue: links.first { $0.id == account }?.id ?? links.first?.id ?? "")
+    }
 
     /// The account that this Mac works for, or the one that the switch would use.
     private var link: ServiceLink? {

@@ -30,6 +30,13 @@ private actor Pauses {
     func add(_ value: Duration) { seconds.append(Int(value.components.seconds)) }
 }
 
+private final class Clock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var passed = 0
+    var minutes: Int { lock.withLock { passed } }
+    func advance() { lock.withLock { passed += 1 } }
+}
+
 struct CaptionRelayTests {
     private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("spark-relay-test-" + UUID().uuidString)
     private var store: CaptionRelayStore { .init(folder: folder) }
@@ -84,6 +91,7 @@ struct CaptionRelayTests {
         func code(_ error: any Error) -> String { let (reason, refused) = CaptionRelay.reason(error); return reason + (refused ? "!" : "") }
         #expect(code(YouTubeCaptions.NoTracks()) == "no_captions")
         #expect(code(CaptionRelay.Finding(reason: "captions_appeared")) == "captions_appeared")
+        #expect(code(YouTubeCaptions.failure("", "Sign in to confirm your age. This video may be inappropriate")) == "youtube_access")
         #expect(code(YouTubeCaptions.failure("", "HTTP Error 429")) == "youtube_limited!")
         #expect(code(YouTubeCaptions.failure("", "Private video. Sign in")) == "youtube_access")
         #expect(code(YouTubeCaptions.failure("", "Unable to download webpage")) == "unavailable")
@@ -137,6 +145,48 @@ struct CaptionRelayTests {
         }).run() == .revoked)
         #expect(await pauses.seconds == [60])
         #expect(await script.operations() == ["relay_claim"])
+    }
+
+    @Test func aFileThatTheServiceDoesNotAcceptIsGivenBack() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let script = Script(["relay_claim": [Self.task, Self.revoked], "relay_submit": [(507, #"{"error":"storage_full"}"#), Self.accepted]])
+        let pauses = Pauses()
+        _ = try await relay(script, pauses: pauses).run()
+        #expect(await script.text("relay_submit", "error") == ["-", "unavailable"])
+        #expect(await pauses.seconds.isEmpty)
+        #expect(store.status?.delivered == nil)
+    }
+
+    @Test func aTaskIsGivenBackWhenTheProcessMustEnd() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let script = Script(["relay_claim": [Self.sound], "relay_submit": [Self.accepted]])
+        let (begun, signal) = AsyncStream.makeStream(of: Void.self)
+        let worker = try relay(script, fetch: { _, _, _ in
+            signal.finish()
+            try await Task.sleep(for: .seconds(60))
+            throw CancellationError()
+        })
+        let work = Task { await worker.run() }
+        for await _ in begun {}
+        work.cancel()
+        #expect(await work.value == .stopped)
+        #expect(await script.operations() == ["relay_claim", "relay_submit"])
+        #expect(await script.text("relay_submit", "error") == ["unavailable"])
+    }
+
+    @Test func aFailedUpdateIsTriedAgainInAnHour() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let script = Script(["relay_claim": Array(repeating: (200, "{}"), count: 62) + [Self.revoked]])
+        let updates = Pauses(), clock = Clock()
+        var worker = try relay(script, prepare: { update in
+            guard update else { return }
+            await updates.add(.seconds(clock.minutes))
+            if clock.minutes == 0 { throw URLError(.notConnectedToInternet) }
+        })
+        worker.sleep = { _ in clock.advance() }
+        worker.now = { Date(timeIntervalSince1970: Double(clock.minutes) * 60) }
+        _ = await worker.run()
+        #expect(await updates.seconds == [0, 60])
     }
 
     @Test func aNewerSparkTakesOver() async throws {

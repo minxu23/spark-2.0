@@ -113,19 +113,24 @@ struct CaptionRelay: Sendable {
         var status = store.status ?? .init()
         status = .init(contact: status.contact, delivered: status.delivered, deliveredAt: status.deliveredAt, refusedAt: status.refusedAt)
         store.save(status)
-        var checked: Date?
+        var updateDue = Date.distantPast
         var pause = 0
         while !Task.isCancelled {
             if isOutdated() { return .replaced }
             do {
                 // Without the programs no work is taken, so the service does not wait for this Mac.
-                if checked.map({ now().timeIntervalSince($0) > 86400 }) ?? true {
-                    do { try await prepare(true) } catch {
+                if now() >= updateDue {
+                    do {
+                        try await prepare(true)
+                        updateDue = now().addingTimeInterval(86400)
+                    } catch {
                         try Task.checkCancellation()
+                        updateDue = now().addingTimeInterval(3600)
                         // The older programs still serve. Only a first download is indispensable.
                         try await prepare(false)
                     }
-                    checked = now()
+                } else {
+                    try await prepare(false)
                 }
             } catch {
                 if Task.isCancelled { break }
@@ -152,7 +157,11 @@ struct CaptionRelay: Sendable {
                 status.title = nil
                 status.audio = want == "audio"
                 store.save(status)
-                try await serve(.init(id: id, video: video, want: want, titles: claim.titles), &status)
+                do { try await serve(.init(id: id, video: video, want: want, titles: claim.titles), &status) } catch {
+                    // Nobody else can take the task for up to an hour, unless it is given back before this process ends.
+                    if Task.isCancelled { await Task { try? await giveBack(id) }.value }
+                    throw error
+                }
             } catch where Self.isRevoked(error) {
                 status.phase = .revoked
                 status.video = nil
@@ -188,10 +197,10 @@ struct CaptionRelay: Sendable {
         let activity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled], reason: "代取字幕")
         defer { ProcessInfo.processInfo.endActivity(activity) }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("spark-relay-" + UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: folder) }
         let found: Catch
         do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             let (store, known) = (store, status)
             found = try await fetch(task, folder) { title in
                 var named = known
@@ -207,18 +216,25 @@ struct CaptionRelay: Sendable {
             try await patiently("relay_submit") { ["id": task.id, "error": reason, "refused": refused] }
             return
         }
-        let title: String
-        switch found {
-        case .captions(let data, let format, let duration, let name):
-            title = name
-            try await patiently("relay_submit") {
-                Self.named(["id": task.id, "captions": data.base64EncodedString(), "format": format, "duration": duration], name, task)
-            }
-        case .audio(let file, let duration, let name):
-            title = name
-            try await upload(file, duration: duration, title: name, task)
-        }
+        // YouTube no longer refuses this Mac, whatever the service says to the file.
         status.refusedAt = nil
+        let title: String
+        do {
+            switch found {
+            case .captions(let data, let format, let duration, let name):
+                title = name
+                try await patiently("relay_submit") {
+                    Self.named(["id": task.id, "captions": data.base64EncodedString(), "format": format, "duration": duration], name, task)
+                }
+            case .audio(let file, let duration, let name):
+                title = name
+                try await upload(file, duration: duration, title: name, task)
+            }
+        } catch where Self.isFinal(error) {
+            // For example no more space there. Without an answer the same file would be fetched again and again.
+            try await giveBack(task.id)
+            return
+        }
         status.delivered = title.isEmpty ? task.video : title
         status.deliveredAt = now()
         store.save(status)
@@ -227,6 +243,17 @@ struct CaptionRelay: Sendable {
     /// A service from before this field existed refuses it.
     private static func named(_ payload: [String: Any], _ title: String, _ task: Assignment) -> [String: Any] {
         task.titles == true ? payload.merging(["title": title]) { $1 } : payload
+    }
+
+    /// The service offers the task again later, and counts how often.
+    private func giveBack(_ id: String) async throws {
+        let _: Receipt = try await api.call("relay_submit", ["id": id, "error": "unavailable", "refused": false])
+    }
+
+    /// Trying again soon cannot help: the service does not accept this file, or this Mac cannot read it.
+    private static func isFinal(_ error: any Error) -> Bool {
+        if let refusal = error as? ServiceConnection.Failure { return [400, 413, 507].contains(refusal.code) }
+        return error is CocoaError
     }
 
     private func upload(_ file: URL, duration: Int, title: String, _ task: Assignment) async throws {
@@ -254,7 +281,7 @@ struct CaptionRelay: Sendable {
                 return
             } catch {
                 try Task.checkCancellation()
-                if Self.isRevoked(error) || (error as? ServiceConnection.Failure)?.code == 409 { throw error }
+                if Self.isRevoked(error) || Self.isFinal(error) || (error as? ServiceConnection.Failure)?.code == 409 { throw error }
                 try await sleep(.seconds(pause))
             }
         }

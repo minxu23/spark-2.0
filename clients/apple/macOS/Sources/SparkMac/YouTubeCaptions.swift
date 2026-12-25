@@ -16,7 +16,8 @@ enum YouTubeCaptions {
         if status("429") || text.contains("too many requests") {
             return .init(stage+"遇到 YouTube 限流（429），请稍后重试。", sourceIssue:.limited)
         }
-        if text.contains("sign in to confirm") || text.contains("not a bot") {
+        // A question about the age is about the video, not about this address.
+        if (text.contains("sign in to confirm") && !text.contains("confirm your age")) || text.contains("not a bot") {
             return .init(stage+"遇到 YouTube 访问验证，请稍后重试。",sourceIssue:.access,pauseYouTube:true)
         }
         if text.contains("sign in") || text.contains("unusual traffic") || text.contains("private video") || status("403") || status("401") {

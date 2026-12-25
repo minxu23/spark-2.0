@@ -14,8 +14,8 @@ import ServiceManagement
     static func run() async {
         var ending = CaptionRelay.Ending.stopped
         await BackgroundRefresh.runUntilStopped { ending = await work() }
-        // launchd starts a program again only when it ended badly.
-        if ending == .replaced { exit(1) }
+        // launchd starts a program again only when it ended badly. Whoever quits this process has not switched it off.
+        if ending == .replaced || ending == .stopped && CaptionRelayStore.own.settings != nil { exit(1) }
     }
 
     private static func work() async -> CaptionRelay.Ending {

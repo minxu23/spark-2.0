@@ -260,7 +260,7 @@ struct ProfilePage: View {
             }
             if workspace.services.contains(where: \.info.canUseRelays) || CaptionRelayStore.own.settings != nil {
                 ProfileRow(title: "用这台 Mac 代取字幕", subtitle: CaptionRelayStore.own.settings == nil ? "未开启" : "已开启",
-                           symbol: "captions.bubble", id: "profile.captionRelay") { present(.captionRelay) }
+                           symbol: "captions.bubble", id: "profile.captionRelay") { present(.captionRelay(nil)) }
             }
             ProfileRow(title: "公共订阅", symbol: "dot.radiowaves.left.and.right",
                        id: "profile.publicSubscriptions") { navigate(.subscriptions) }
@@ -370,7 +370,7 @@ struct ProfilePage: View {
                        id: "profile.signOut") { confirmingExit = true }
             if account.link.info.canUseRelays {
                 ProfileRow(title: "用这台 Mac 代取字幕…", subtitle: "YouTube 拒绝 Cloud 时，由这台 Mac 去取", symbol: "captions.bubble",
-                           id: "profile.account.captionRelay") { present(.captionRelay) }
+                           id: "profile.account.captionRelay") { present(.captionRelay(account.link.id)) }
             }
             ProfileRow(title: account.link.info.canManageAccount ? "导出与注销…" : "注销前须知…",
                        subtitle: account.link.info.canManageAccount ? "下载个人资料、查看或撤回申请" : "当前连接不支持自助注销", symbol: "exclamationmark.shield",
