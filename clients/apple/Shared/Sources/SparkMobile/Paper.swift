@@ -256,13 +256,27 @@ enum Paper {
         var pages = [String](), size = 0
         for number in 0..<document.pageCount {
             if race.isOver { throw CancellationError() }
-            let text = autoreleasepool { (document.page(at: number)?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+            let text = autoreleasepool { letters(document.page(at: number)?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
             size += text.utf8.count
             guard size <= 6_000_000 else { throw SitePages.Failure("这份 PDF 的文字太多，没有收下。") }
             pages.append(text)
         }
         guard pages.reduce(0, { $0 + $1.unicodeScalars.count { !$0.properties.isWhitespace } }) >= 20 * pages.count else { throw SitePages.Failure(scanned) }
         return Words(title: squash(document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String ?? ""), text: SitePages.words(paragraphs(clean(pages))), stamp: stamp(pages[0]))
+    }
+
+    /// The parts of Chinese signs that have a place of their own in Unicode and look like a whole one. The same list as on Android.
+    private static let parts = Dictionary(uniqueKeysWithValues: zip("⺠⻄⻅⻆⻉⻋⻓⻔⻘⻙⻚⻛⻜⻝⻢⻣⻤⻥⻦⻧⻨⻩⻬⻮⻰".unicodeScalars, "民西见角贝车长门青韦页风飞食马骨鬼鱼鸟卤麦黄齐齿龙".unicodeScalars))
+
+    /// Some files name these parts where they mean the sign, and then nobody finds the word.
+    static func letters(_ text: String) -> String {
+        func isPart(_ letter: Unicode.Scalar) -> Bool { (0x2E80...0x2FDF).contains(letter.value) }
+        guard text.unicodeScalars.contains(where: isPart) else { return text }
+        var whole = String.UnicodeScalarView()
+        for letter in text.unicodeScalars {
+            if let sign = parts[letter] { whole.append(sign) } else if isPart(letter) { whole.append(contentsOf: String(letter).precomposedStringWithCompatibilityMapping.unicodeScalars) } else { whole.append(letter) }
+        }
+        return String(whole)
     }
 
     static func title(file: String) -> String {

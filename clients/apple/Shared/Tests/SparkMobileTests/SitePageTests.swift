@@ -176,6 +176,14 @@ import WebKit
         for _ in 0..<5 { #expect(try RedNote.page([script, "", "", ""], at: note).title == "这一篇") }
     }
 
+    @Test func thePartsOfSignsInAPDFBecomeTheSigns() async throws {
+        #expect(Paper.letters("⽂字、两个⼈、⻓⻔、⺠") == "文字、两个人、长门、民")
+        // Every other sign stays, also one that has another form.
+        for text in ["plain 〇", "ﬁ ① ㎡ Å ｶ 臺灣"] { #expect(Array(Paper.letters(text + "⻅").unicodeScalars) == Array((text + "见").unicodeScalars)) }
+        let words = try await Paper.words(of: Self.pdf([["⻓⻔的⽂章讲两个⼈怎样看⻅同⼀件事，⻚数不多，⻛格平实，值得从头到尾读完。"]]))
+        #expect(words.text.contains("长门的文章讲两个人怎样看见同一件事，页数不多，风格平实"))
+    }
+
     @Test func aPDFWithoutWordsOrOneThatIsDamagedSaysWhy() async throws {
         for (data, reason) in [(Self.pdf([[""], [""]]), Paper.scanned), (Data("%PDF-1.4 broken".utf8), Paper.locked), (Data("<html>".utf8), Paper.locked)] {
             do { _ = try await Paper.words(of: data); Issue.record("read \(reason)") } catch { #expect(error.localizedDescription == reason) }
