@@ -309,6 +309,8 @@ import SparkCore
 
     private func run(whole: Bool, isRetry: Bool) async {
         guard isPossible, isOn, !stopped, connection?.unconfirmed == false else { return }
+        // Remembered until the list was read, whatever ends this round.
+        if whole { owesWhole = true }
         guard !isWorking else {
             (again, wantsWhole) = (true, wantsWhole || whole)
             return
@@ -318,7 +320,6 @@ import SparkCore
         var whole = whole || last == nil
         (full, isSlow, isFlawed, tired, questions) = (isRetry && full?.isFullDisk == true ? full : nil, false, false, [], 0)
         var isFetched = false
-        if whole { owesWhole = true }
         // What still moves after that many passes waits for the next round.
         var passes = 5
         repeat {
@@ -326,7 +327,11 @@ import SparkCore
             passes -= 1
             do {
                 if try await noticeRestore() { whole = true }
-                if whole { try await fetch(); isFetched = true }
+                if whole {
+                    owesWhole = true
+                    try await fetch()
+                    isFetched = true
+                }
                 try await send()
                 try await joinStates()
                 // The first articles are here, so from now on a restore shows.
@@ -340,9 +345,9 @@ import SparkCore
                         delay = isFlawed ? "服务处理有些文章时出错，别的已经同步，过一会儿再试这些。" : "网络太慢，有文章没有传完，过一会儿再试。"
                     } else if isFetched || !owesWhole { (slow, faults, owesWhole, delay) = (0, 0, false, nil) }
                     // A round that only sends says nothing about what did not arrive here, and does not end the wait for that.
-                    if slow > 0 {
+                    if slow > 0 || owesWhole {
                         waitForService(times: min(60, 1 << min(slow, 6)), isNew: isFetched)
-                    } else if !owesWhole {
+                    } else {
                         retry?.cancel()
                         retry = nil
                         if questions >= Self.mostQuestions { waitForService(times: 1, isNew: true) }

@@ -1519,6 +1519,26 @@ private actor ArticleService {
         #expect(await service.articles["b"]?.body == "手机改的")
     }
 
+    /// The list fails when its turn comes. Nobody asks again, and it is read later all the same.
+    @Test(arguments: [true, false]) func aFullRoundThatFailedIsStillOwed(isBackup: Bool) async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "旧", rev: 3); $0.articles["b"] = .init(title: "乙", body: "旧") }
+        let (session, sync) = try await connected()
+        await start(sync)
+        sync.pauses.retry = 0.05
+        await service.set { $0.rewrite("a", "电脑改的"); $0.broken = ["shelf": 503] }
+        if isBackup {
+            await service.set { $0.restored = "r1" }
+        } else {
+            try await edit(session, "b", "手机改的")
+            await service.set { $0.gate = { await sync.run(whole: true) } }
+        }
+        await sync.run(whole: false)
+        #expect(sync.problem != nil)
+        await service.set { $0.gate = nil; $0.broken = [:] }
+        #expect(await until { try! await session.library?.whole("a")?.body == "电脑改的" })
+        #expect(await until { sync.problem == nil })
+    }
+
     /// The backup has the first text. The one in the trash of this phone is newer and is taken out again before the service knows of the trash.
     @Test func aTextTakenOutOfTheTrashAfterABackupGoesThere() async throws {
         await service.set { $0.articles["a"] = .init(title: "甲", body: "第二稿", rev: 5) }
@@ -1565,7 +1585,7 @@ private actor ArticleService {
 
     /// The next round finds everything in order and says so, although it did not read the list.
     @Test func oneFaultIsForgottenOnceItWorks() async throws {
-        await service.set { $0.articles["a"] = .init(title: "甲", body: "旧") }
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "旧"); $0.articles["b"] = .init(title: "乙", body: "旧") }
         let (session, sync) = try await connected()
         await start(sync)
         try await edit(session, "a", "手机改的")

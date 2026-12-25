@@ -181,7 +181,7 @@ import SparkCore
             repeat {
                 again.remove(key)
                 outcome = await round(key, page, leaving: self.leaving.remove(key) != nil)
-            } while outcome.end == .done && again.contains(key) && isOn
+            } while (outcome.end == .done && again.contains(key) || outcome.end == .postponed && self.leaving.contains(key)) && isOn
             return outcome
         }
         running[key] = task
