@@ -117,7 +117,7 @@ enum Paper {
     static func page(of data: Data, at url: URL, load: Subscriptions.Load) async throws -> Clipper.Page {
         let words = try await words(of: data)
         let name = title(file: url.lastPathComponent)
-        var page = Clipper.Page(title: words.title.isEmpty ? name : words.title, text: words.text, facts: await stamped(words, load: load))
+        var page = Clipper.Page(title: words.title.isEmpty ? name : words.title, text: words.text + unkept(data), facts: await stamped(words, load: load))
         page.category = category
         page.files = kept(data, name: page.title)
         return page
@@ -191,15 +191,19 @@ enum Paper {
             guard let summary = meta?.summary, !summary.isEmpty else { throw problem ?? SitePages.Failure("没有取到这篇论文的正文。") }
             (text, note) = (summary, "正文没有取到，只存了 arXiv 上的摘要。")
         }
-        var page = Clipper.Page(title: title.isEmpty ? "arXiv \(id)" : title, text: (note.isEmpty ? "" : "> " + note + "\n\n") + text, facts: meta?.facts ?? ArticleFacts())
+        var page = Clipper.Page(title: title.isEmpty ? "arXiv \(id)" : title, text: (note.isEmpty ? "" : "> " + note + "\n\n") + text + (data.map(unkept) ?? ""), facts: meta?.facts ?? ArticleFacts())
         page.category = category
         if let data { page.files = kept(data, name: page.title) }
         return page
     }
 
+    private static let mostKept = 8 * 1024 * 1024
+    /// The same words as on Android.
+    private static func unkept(_ data: Data) -> String { isPDF(data) && data.count > mostKept ? "\n\n> PDF 超过 8 MB，没有存为附件。" : "" }
+
     /// The file itself stays beside its text when a service would take it as well.
     private static func kept(_ data: Data, name: String) -> [(name: String, data: Data)] {
-        isPDF(data) && data.count <= 8 * 1024 * 1024 ? [(InboxFolder.names([String(name.prefix(80)) + ".pdf"])[0], data)] : []
+        isPDF(data) && data.count <= mostKept ? [(InboxFolder.names([String(name.prefix(80)) + ".pdf"])[0], data)] : []
     }
 
     // MARK: PDF

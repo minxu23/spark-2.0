@@ -9,7 +9,8 @@ import WebKit
 @testable import SparkMobile
 
 /// Papers, PDFs, Xiaohongshu, X and WeChat. Everything comes from made pages.
-@MainActor @Suite struct SitePageTests {
+/// One after the other, because Spark reads only a few files at a time and refuses the next.
+@MainActor @Suite(.serialized) struct SitePageTests {
     // MARK: Addresses
 
     @Test func knowsWhichPagesNeedTheirOwnReader() throws {
@@ -234,6 +235,14 @@ import WebKit
         #expect(try await Paper.hidden(at: url, load: load, large: load)?.category == "论文")
         let other = web([url.absoluteString: Data("<html>".utf8)])
         #expect(try await Paper.hidden(at: url, load: other, large: other) == nil)
+
+        // A large one says that it is not kept.
+        // What follows the end of a PDF does not belong to it.
+        let small = Self.pdf([[Self.long, "the end of the page."]]), there = URL(string: "https://example.org/large.pdf")!
+        let kept = try await Paper.page(of: small, at: there) { _ in throw URLError(.badURL) }
+        #expect(kept.files.count == 1 && !kept.text.contains("没有存为附件"))
+        let left = try await Paper.page(of: small + Data(count: 8 * 1024 * 1024), at: there) { _ in throw URLError(.badURL) }
+        #expect(left.files.isEmpty && left.text.contains("the end of the page.") && left.text.hasSuffix("\n\n> PDF 超过 8 MB，没有存为附件。"))
     }
 
     @Test func theGuideKeepsItsHeadingsBelowTheSection() {
@@ -243,7 +252,7 @@ import WebKit
 }
 
 /// The same pages on their way into the library of the phone.
-@MainActor @Suite final class CollectedPaperTests {
+@MainActor @Suite(.serialized) final class CollectedPaperTests {
     private let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     private var pages = [String: Clipper.Page]()
     private var asked = [String]()
