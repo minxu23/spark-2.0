@@ -238,6 +238,13 @@ struct InvestmentTests {
                     let seen = project.current("opinion").filter { project.isVisible($0, to: viewer, at: now) }.map { "\($0.id)@\($0.rev)" }
                     #expect(seen == expected.array.compactMap(\.string), name)
                 }
+                if let expected = step["due"] {
+                    #expect(project.due(on: expected.text("day"), viewer: "m1").map(\.id) == expected.strings("keys"), name)
+                }
+                if let expected = step["passed"] {
+                    let found = project.passed.map { InvestmentValue.object(["decision": .text($0.decision.id), "outcome": .text($0.outcome?.id ?? ""), "next": .text($0.next)]) }
+                    #expect(found ?? .null == expected, name)
+                }
                 if let expected = step["muted"] {
                     #expect(project.current("opinion").filter(project.isMuted).map(\.id) == expected.array.compactMap(\.string), name)
                 }

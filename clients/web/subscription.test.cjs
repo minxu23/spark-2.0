@@ -3835,8 +3835,8 @@ const sealedState = { r1: { state: "sealed", submitted: 1, total: 2 } };
 const reviewProject = (more = {}) => ({ ...sampleProject([sampleRound, cited]), today: "2026-12-22", view: "v1", restricted: false, reviews: sealedState, memos: {},
   members: [{ member: "m1", name: "", access: "lead", duties: [], active: true }, { member: "m2", name: "周明", access: "edit", duties: [], active: true }],
   materials: [{ id: "m1", owner: "m1", title: "公告", kind: "document", withdrawn: 0, readable: true, added: 1797926400, model: "none", export: false, published: "", origin: "" }], ...more });
-async function reviewPage(answer = () => null) {
-  const app = page(fixture(), (op, body) => op === "capabilities" ? reviewing : answer(op, body)
+async function reviewPage(answer = () => null, capabilities = reviewing) {
+  const app = page(fixture(), (op, body) => op === "capabilities" ? capabilities : answer(op, body)
     ?? (op === "investment_list" ? { items: body.state === "archived" ? [] : [sampleProject().project], next: null } : op === "investment_get" ? reviewProject()
       : op === "investment_write" ? { id: "p1", rev: 3, records: [], signals: [] } : null));
   await app.connect();
@@ -4170,6 +4170,130 @@ test("跨项目复盘按原因归类", async () => {
   await app.click("inv-lessons");
   const text = app.$("dialog").textContent;
   assert.match(text, /外部变化　1[\s\S]*等订单[\s\S]*订单没来[\s\S]*后来更正：其实是推迟了[\s\S]*没有写明原因　1/);
+  assert.equal(app.$("dialog").querySelector("b"), null);
+});
+
+const renewed = { ...reviewing, investment: { ...reviewing.investment, renewal: true } };
+const resolved = (id, more = {}, seq = 5) => noted("decision", id, { kind: "resolution", conclusion: "rejected", reason: "客户<b>太少</b>", date: "2026-06-30", snapshot: { records: [], materials: [] }, ...more }, "m1", 1, seq);
+async function renewalPage(records, more = {}, answer = () => null, capabilities = renewed) {
+  const base = reviewProject(), project = { ...base, records: [...base.records, ...records], ...more };
+  project.members = project.members.map(item => item.member === "m1" ? { ...item, duties: ["recorder"] } : item);
+  const app = await reviewPage((op, body) => op === "investment_get" ? project : answer(op, body), capabilities);
+  await app.click("inv-open", "p1");
+  return app;
+}
+const fill = (app, name, value) => { app.document.querySelector(`#inv-form [name="${name}"]`).value = value; };
+
+test("决议可以写明提出人和担责人，旧版服务不出现这些字段", async () => {
+  const app = await renewalPage([resolved("d1", { proposer: "m1", owner: "m2" })]);
+  await app.click("inv-tab", "reports");
+  assert.match(content(app), /提出人 我 · 担责人 周明/);
+  await app.click("inv-new", "decision|resolution");
+  assert.equal(app.document.querySelector('#inv-form [name="owner"]').value, "");
+  fill(app, "reason", "先等订单");
+  fill(app, "owner", "m2");
+  await app.fire(app.$("inv-form"), "submit");
+  const { data } = sentChange(app);
+  assert.deepEqual([data.owner, "proposer" in data, "stands" in data], ["m2", false, false]);
+  const old = await renewalPage([resolved("d1")], {}, undefined, reviewing);
+  await old.click("inv-tab", "reports");
+  assert.equal(old.document.querySelector('[data-action="inv-renew"]'), null);
+  await old.click("inv-new", "decision|outcome:d1");
+  for (const name of ["owner", "stands", "process", "nextReview"]) assert.ok(old.document.querySelector(`#inv-form [name="${name}"]`)?.closest("[data-field]").hidden !== false, name);
+  await old.click("inv-cancel");
+  await old.click("inv-tab", "review");
+  await old.click("inv-round");
+  assert.doesNotMatch(old.$("dialog").textContent, /反方/);
+});
+
+test("指定反方：不写结论，不计入人数，决策材料里单独列出", async () => {
+  const reviewers = [{ member: "m1", role: "challenger" }, { member: "m2", role: "finance" }], round = noted("round", "r1", { ...sampleRound.data, reviewers });
+  const asked = await renewalPage([], { records: [...sampleProject().records, round] });
+  await asked.click("inv-tab", "review");
+  await asked.click("inv-opinion", "r1");
+  assert.equal(asked.document.querySelector('#inv-form [name="stance"]'), null);
+  assert.match(asked.$("dialog").textContent, /不代表你本人的结论/);
+  asked.document.querySelector('[data-part="text"]').value = "客户可能不续约";
+  await asked.fire(asked.$("inv-form"), "submit");
+  assert.deepEqual(sentChange(asked).data, { round: "r1", state: "submitted", role: "challenger", points: [{ kind: "failure", text: "客户可能不续约" }] });
+
+  const objected = noted("opinion", "o1", { round: "r1", state: "submitted", role: "challenger", points: [{ kind: "failure", text: "客户可能不续约" }] });
+  const memo = noted("memo", "w1", { title: "第一版", request: "批准投入", snapshot: { records: [["opinion", "o1", 1]], materials: [] } });
+  const tally = { people: 1, models: 0, stances: { support: [1, 0] }, evidence: 0, sources: 0, late: [], challenged: [1, 1] };
+  const app = await renewalPage([], { records: [...sampleProject().records, round, objected, memo], reviews: { r1: { state: "open", submitted: 2, total: 2, tally } },
+    memos: { w1: { dissent: [["opinion", "o1", 1]] } } });
+  await app.click("inv-tab", "review");
+  assert.match(content(app), /评审人 1 \/ 1 支持 1反方 1 \/ 1/);
+  assert.doesNotMatch(content(app), /没有在截止前提交/);
+  await app.click("inv-memo", "w1");
+  assert.match(app.$("dialog").textContent, /没有收到反对意见[\s\S]*指定反方的意见[\s\S]*反方　我\n失败路径：客户可能不续约/);
+  await app.click("close");
+  await app.click("inv-round");
+  app.document.querySelector('[data-reviewer="m1"]').value = "challenger";
+  const before = app.calls.length;
+  await app.fire(app.$("inv-form"), "submit");
+  assert.equal(app.calls.length, before);
+});
+
+test("重新论证：先写自己的看法，再看上次的理由和变化", async () => {
+  const thesis = (rev, statement, more = {}) => noted("thesis", "t9", { statement, status: "pending", owner: "m1", ...more }, "m1", rev, rev + 5);
+  const same = rev => noted("thesis", "t8", { statement: "补贴不变", status: "pending", owner: rev === 1 ? "m1" : "m2", reason: "换人" }, "m1", rev, rev + 5);
+  const metric = noted("metric", "gm", { name: "毛利率", unit: "%", scope: "consolidated", span: "single" });
+  const figure = noted("observation", "o9", { metric: "gm", kind: "actual", value: "38", confirmed: true, period: { type: "quarter", year: 2026, n: 3, end: "2026-09-30" } });
+  const app = await renewalPage([thesis(1, "有三家客户"), thesis(2, "有五家客户"), same(1), same(2), metric, figure,
+    resolved("d1", { snapshot: { records: [["thesis", "t9", 1], ["thesis", "t8", 1]], materials: [] } })]);
+  await app.click("inv-tab", "reports");
+  await app.click("inv-renew", "d1");
+  assert.doesNotMatch(app.$("dialog").textContent, /太少|五家/);
+  await app.fire(app.$("inv-form"), "submit");
+  assert.ok(app.document.querySelector('#inv-form [name="afresh"]'));
+  fill(app, "afresh", "会，但先做一期");
+  await app.fire(app.$("inv-form"), "submit");
+  const text = app.$("dialog").textContent;
+  assert.match(text, /如果今天第一次看：会，但先做一期[\s\S]*2026-06-30　否决\n当时的理由：客户<b>太少<\/b>[\s\S]*有三家客户 → 有五家客户/);
+  assert.doesNotMatch(text, /补贴不变/);
+  assert.match(text, /后来新增：[^\n]*数值 1/);
+  fill(app, "conclusion", "conditional");
+  fill(app, "reason", "客户多了");
+  await app.fire(app.$("inv-form"), "submit");
+  const { data } = sentChange(app);
+  assert.deepEqual([data.kind, data.renews, data.afresh, data.conclusion], ["resolution", "d1", "会，但先做一期", "conditional"]);
+
+  const later = await renewalPage([thesis(1, "有三家客户"), thesis(2, "有五家客户"), thesis(3, "有九家客户"),
+    resolved("d1", { snapshot: { records: [["thesis", "t9", 1]], materials: [] } }),
+    resolved("d2", { conclusion: "approved", renews: "d1", afresh: "会投入", snapshot: { records: [["thesis", "t9", 2]], materials: [] } }, 8)]);
+  await later.click("inv-tab", "reports");
+  await later.click("inv-renewed", "d2");
+  assert.match(later.$("dialog").textContent, /有三家客户 → 有五家客户/);
+  assert.doesNotMatch(later.$("dialog").textContent, /九家/);
+});
+
+test("回看：先显示当时的理由，再次回看仍指向原来的决议", async () => {
+  const looked = noted("decision", "d2", { kind: "outcome", about: "d1", reason: "还是一家", stands: "yes", process: "sound", nextReview: "2026-12-01" });
+  const corrected = noted("decision", "d3", { kind: "correction", about: "d1", reason: "其实有两家" });
+  const app = await renewalPage([resolved("d1"), looked, corrected], { due: [{ key: "due:decision:d2:2026-12-01", date: "2026-12-01", type: "decision", id: "d2" }] });
+  await app.click("inv-tab", "reports");
+  assert.match(content(app), /当时的理由：仍然成立 当时的过程：到位 下次回看：2026-12-01/);
+  await app.click("inv-tab", "overview");
+  await app.click("inv-new", "decision|outcome:d1");
+  assert.match(app.$("dialog").textContent, /2026-06-30　否决\n当时的理由：客户<b>太少<\/b>[\s\S]*后来更正：其实有两家/);
+  fill(app, "reason", "来了三家");
+  fill(app, "stands", "no");
+  fill(app, "process", "flawed");
+  await app.fire(app.$("inv-form"), "submit");
+  const { data } = sentChange(app);
+  assert.deepEqual([data.about, data.stands, data.process], ["d1", "no", "flawed"]);
+});
+
+test("跨项目复盘列出没有推进的项目，该回看的排在前面", async () => {
+  const item = (id, name, passed, state = "active") => ({ id, name, kind: "enterprise", state, timezone: "Asia/Shanghai", found: [],
+    passed: { corrections: [], memo: "", outcome: null, next: "", due: false, record: resolved("d1", { snapshot: undefined }), ...passed } });
+  const app = await reviewPage(op => op === "investment_lessons" ? { next: null, items: [item("p1", "没定日期", {}), item("p2", "以后", { next: "2027-06-30" }),
+    item("p3", "到期", { next: "2026-12-01", due: true, memo: "第一版", corrections: [{ at: 1, author: "m1", reason: "只有一家" }],
+      outcome: noted("decision", "d2", { kind: "outcome", about: "d1", reason: "还是一家", stands: "yes" }) }, "archived")] } : null);
+  await app.click("inv-lessons");
+  const text = app.$("dialog").textContent;
+  assert.match(text, /没有推进的项目　3[\s\S]*到期[\s\S]*已归档[\s\S]*该回看了[\s\S]*只有一家[\s\S]*第一版[\s\S]*还是一家\n当时的理由：仍然成立[\s\S]*先恢复才能记录[\s\S]*以后[\s\S]*没定日期/);
   assert.equal(app.$("dialog").querySelector("b"), null);
 });
 

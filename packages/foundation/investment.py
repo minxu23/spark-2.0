@@ -90,7 +90,8 @@ def capabilities(available, mode):
     # `categories` says that a material can carry what kind of document it is.
     # `excerpts` says that quoted passages can stay when a material is withdrawn.
     # `outlook` covers what could go right and wrong, who was interviewed, and subjects side by side.
-    return dict(version=1, projects=available, outlook=available, analysis=available, review=available, excerpts=available, categories=available, competition=available, participants=available and mode == "team", tracking=available)
+    # `renewal` covers who answers for a resolution, who argues against it, looking back on a no, and deciding afresh.
+    return dict(version=1, projects=available, outlook=available, renewal=available, analysis=available, review=available, excerpts=available, categories=available, competition=available, participants=available and mode == "team", tracking=available)
 
 
 def limit(ok):
@@ -1094,8 +1095,8 @@ def export(c, me, data, now):
             # What a model wrote is no freer than what it was made from.
             value = (dict(value, text=NOT_EXPORTED) if item["type"] == "finding"
                      else dict(value, points=[dict(point, text=NOT_EXPORTED) for point in value["points"]]))
-        if value and "owner" in value:
-            value = dict(value, owner=mine(value["owner"]))
+        if value:
+            value = dict(value, **{key: mine(value[key]) for key in ("owner", "proposer") if key in value})
         if value and "reviewers" in value:
             value = dict(value, reviewers=[dict(person, member=mine(person["member"])) for person in value["reviewers"]])
         lines.append(dict(at=item["at"], items=[dict(record=dict(item, author=mine(item["author"]), data=value))]))
@@ -1152,8 +1153,8 @@ def without_figures(target, item, locked):
 
 # Across projects
 
-def lessons(c, me, data):
-    """How decisions turned out and why results differed, in every project of this person."""
+def lessons(c, me, data, now):
+    """How decisions turned out, why results differed and what was turned down, in every project of this person."""
     fields(data, (), ("after",))
     after = data.get("after", "")
     need(isinstance(after, str), "after")
@@ -1161,18 +1162,30 @@ def lessons(c, me, data):
                         WHERE m.member=? AND p.id>? ORDER BY p.id LIMIT 51""", (me, after)).fetchall()
     items = []
     for row in rows[:50]:
-        target = load(c, row, ("decision", "variance", "metric"))
+        target = load(c, row, ("decision", "variance", "metric", "memo"))
         found = [dict(record=item, about=answered(target, item), corrections=corrections(target, item))
                  for item in target.current("decision") if item["data"]["kind"] == "outcome"]
         for item in target.current("variance"):
             metric = target.record("metric", item["data"]["metric"])
             found.append(dict(record=item, about=metric["data"]["name"] if metric else "", corrections=[]))
-        if found:
+        passed = turned_down(target, now)
+        if found or passed:
             details = json.loads(row["data"])
             items.append(dict(id=row["id"], name=details["name"], kind=row["kind"], state=row["state"], timezone=details["timezone"],
                               found=[dict(entry, record={key: value if key != "data" else sent(value) for key, value in entry["record"].items()})
-                                     for entry in found]))
+                                     for entry in found], **(dict(passed=passed) if passed else {})))
     return dict(items=items, next=rows[49]["id"] if len(rows) > 50 else None)
+
+
+def turned_down(target, now):
+    """A project that ended in a no or not yet. Also when it is archived, where nothing else reminds of it."""
+    found = target.passed()
+    if not found:
+        return None
+    decision, outcome, memo = found["decision"], found["outcome"], target.record("memo", found["decision"]["data"].get("memo", ""))
+    return dict(record=dict(decision, data=sent(decision["data"])), corrections=corrections(target, decision), memo=memo["data"]["title"] if memo else "",
+                outcome=dict(outcome, data=sent(outcome["data"])) if outcome else None,
+                next=found["next"], due=bool(found["next"]) and found["next"] <= rules.day(now, target.zone))
 
 
 def answered(target, outcome):
@@ -1237,5 +1250,5 @@ def call(c, op, user, data, now, mode):
     if name == "memo_export":
         return memo_export(c, me, data, now)
     if name == "lessons":
-        return lessons(c, me, data)
+        return lessons(c, me, data, now)
     return orphans(c, me, user["role"], data, now, mode)
