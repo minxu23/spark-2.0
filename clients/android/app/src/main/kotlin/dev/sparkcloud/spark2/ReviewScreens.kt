@@ -48,6 +48,7 @@ private val Review.Kind.title get() = when (this) {
     Review.Kind.TOPIC -> "来龙去脉"
     Review.Kind.CLAIMS -> "观点检验"
     Review.Kind.PICKED -> "综合小结"
+    Review.Kind.TAG -> "主题综述"
 }
 
 /** What the page for a new report holds. It outlives that page while the person chooses a model. */
@@ -147,6 +148,7 @@ fun WriteScreen(wish: ReviewWish, episodes: Episodes, place: Place, close: () ->
             when (wish.kind) {
                 Review.Kind.READING, Review.Kind.CLIPS -> Pills((if (wish.kind == Review.Kind.READING) listOf(7, 30) else listOf(30, 90)).map { it to "近 $it 天" }, wish.days) { wish.days = it }
                 Review.Kind.PICKED -> Text("选了 ${wish.articles.size} 篇")
+                Review.Kind.TAG -> Text("主题：${wish.topic}")
                 else -> (if (wish.kind == Review.Kind.CLAIMS) "主题，可以不填" else "主题，比如：具身智能").let { hint -> Field(wish.topic, { wish.topic = it }, "主题", hint = hint) }
             }
             if (wish.kind == Review.Kind.CLAIMS) {
@@ -159,6 +161,7 @@ fun WriteScreen(wish: ReviewWish, episodes: Episodes, place: Place, close: () ->
                 Review.Kind.TOPIC -> "按主题检索资料库，按时间排开写。"
                 Review.Kind.CLAIMS -> "从写过小结的内容里摘出当时的判断，对照后来的内容。不填主题，就检验那段时间以前的全部判断。每次最多用较早的 ${Review.MOST_OLD} 篇和之后的 ${Review.MOST_NEW} 篇，都从最近的取起。"
                 Review.Kind.PICKED -> "写出这几篇共同的话题、各自的要点和分歧。"
+                Review.Kind.TAG -> "写出这个主题下各篇合起来讲什么、相互印证的看法和分歧。"
             })
         }
         Panel {
@@ -179,6 +182,7 @@ private fun cost(wish: ReviewWish, outlook: Review.Outlook, model: String): Stri
     val search = "在 $count 篇里检索。先把提到这个主题的几段文字发给 $model 弄清含义，再请它判断最多 ${Review.MOST_SCREENED} 篇的标题和片段是否相关，最后用"
     val yours = "还有你的读后感、划线和笔记（每篇最多 12 处）发给 $model，问 1 次。"
     return when (wish.kind) {
+        Review.Kind.TAG -> (if (outlook.all > count) "一共 ${outlook.all} 篇，用最近的 $count 篇。" else "") + "会把这 $count 篇的标题、小结或开头发给 $model，问 1 次。"
         Review.Kind.READING, Review.Kind.CLIPS -> (if (outlook.all > count) "一共 ${outlook.all} 篇，用最近的 $count 篇。" else "") + "会把这 $count 篇的标题、小结或开头，$yours"
         Review.Kind.PICKED -> "会把这 $count 篇的正文，${yours}太长的只取前面一部分。" + if (count < wish.articles.size) "其余的没有正文，或者是报告、简报，不用。" else ""
         Review.Kind.TOPIC -> "${search}最多 ${Review.MOST_ON_TOPIC} 篇的小结或开头写。最多问 ${outlook.questions} 次。"

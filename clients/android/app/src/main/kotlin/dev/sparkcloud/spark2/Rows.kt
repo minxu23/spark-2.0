@@ -399,6 +399,7 @@ private val ShelfHit.Place.label get() = when (this) {
     ShelfHit.Place.QUOTE -> "划线："
     ShelfHit.Place.REFLECTION -> "读后感："
     ShelfHit.Place.TRANSCRIPT -> "文字记录："
+    ShelfHit.Place.TAG -> "标签："
 }
 
 /** All articles of a source as one row, which opens them. */

@@ -332,6 +332,8 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         when (hit?.place) {
             ShelfHit.Place.REFLECTION -> _state.update { it.copy(asksNotes = true) }
             ShelfHit.Place.TRANSCRIPT -> _state.update { it.copy(asksWords = hit.part) }
+            // The article opens where it was left.
+            ShelfHit.Place.TAG -> Unit
             ShelfHit.Place.NOTE, ShelfHit.Place.QUOTE -> {
                 val highlight = now.record.highlights.firstOrNull { it.id == hit.mark }
                 val spot = now.spots[hit.mark]

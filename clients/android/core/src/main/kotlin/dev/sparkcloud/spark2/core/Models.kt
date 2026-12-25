@@ -143,7 +143,7 @@ internal class DocumentContent(val id: String, val rev: Int, val archived: Boole
 internal class PersonalState(val version: Int, val fields: Fields = Fields(), /** The revision that the places of the marks belong to. */ val rev: Int? = null,
                              /** Another value after every restore of the service from a backup. */ val restored: String? = null) {
     @Serializable
-    class Fields(val read: Boolean? = null, val starred: Boolean? = null, val later: Boolean? = null, val remark: String? = null,
+    class Fields(val read: Boolean? = null, val starred: Boolean? = null, val later: Boolean? = null, val remark: String? = null, val tags: List<String> = emptyList(),
                  val positions: Map<String, Position> = emptyMap(), @SerialName("marksByID") val marks: Map<String, ExactMark> = emptyMap())
 }
 

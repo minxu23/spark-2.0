@@ -56,12 +56,18 @@ internal object LibraryQuestions {
             .map { it.found }.once().take(DiscussPrompt.MOST_TEXTS)
     }
 
-    /** Every article with one of the words in its title, its source or its sentence, the latest first, and how many there are. */
-    fun list(texts: List<LibraryText>, reply: DiscussPrompt.Reply): Pair<List<Found>, Int> {
+    /** Every article with one of the words in its title, its source, its tags or its sentence, the latest first, and how many there are. */
+    fun list(texts: List<LibraryText>, states: Map<String, LocalLibrary.State>, reply: DiscussPrompt.Reply): Pair<List<Found>, Int> {
         val words = reply.words.map { it.lowercase() }
-        val all = texts.filter { text -> reply.holds(text.day) && listOf(text.title, text.source, text.tldr).joinToString("\n").lowercase().let { hay -> words.any { it in hay } } }
+        val all = texts.filter { text -> reply.holds(text.day) && (listOf(text.title, text.source, text.tldr) + states[text.id]?.tags.orEmpty()).joinToString("\n").lowercase().let { hay -> words.any { it in hay } } }
             .sortedWith(compareByDescending<LibraryText> { it.day }.thenBy { it.id }).map { Found(it, emptyList()) }.once()
         return all.take(DiscussPrompt.MOST_TITLES) to all.size
+    }
+
+    /** The latest articles of the topic after those that were found. */
+    fun filled(found: List<Found>, texts: List<LibraryText>, reply: DiscussPrompt.Reply): List<Found> {
+        val known = found.map { it.source.id }.toSet()
+        return (found + texts.take(ReviewPrompt.MOST_WITH_TAG).filter { it.id !in known && it.tldr.isNotEmpty() && reply.holds(it.day) }.map { Found(it, emptyList()) }).once().take(DiscussPrompt.FILLED)
     }
 
     fun cited(answer: String, found: List<Found>) = DiscussPrompt.cited(answer, found.size).map { found[it - 1].source.copy(number = it) }
