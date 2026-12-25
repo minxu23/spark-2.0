@@ -188,7 +188,7 @@ class ReadingTest {
         connection.page(item("p")).open()
         session.disconnect().join()
         assertEquals(setOf("redeem", "pair_status", "capabilities", "shelf", "reader", "pair_leave"), service.operations.toSet())
-        assertEquals(setOf("capabilities", "shelf", "shelf_facets", "brief", "reader", "read", "personal_get", "continuity_list", "report_get", "versions", "pull", "pair_status", "pair_leave"),
+        assertEquals(setOf("capabilities", "shelf", "shelf_facets", "brief", "reader", "read", "personal_get", "continuity_list", "report_get", "versions", "pull", "related", "pair_status", "pair_leave"),
                      ReadingClient.Operation.entries.map { it.key }.toSet())
     }
 

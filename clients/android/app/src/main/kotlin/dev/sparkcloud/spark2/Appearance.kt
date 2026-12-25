@@ -1,5 +1,6 @@
 package dev.sparkcloud.spark2
 
+import android.app.UiModeManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
@@ -12,10 +13,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.drawable.toDrawable
 import dev.sparkcloud.spark2.core.Bilingual
 import dev.sparkcloud.spark2.core.Palette
@@ -193,5 +196,16 @@ fun ComponentActivity.dress() {
 @Composable
 fun Dressed(dress: () -> Unit, content: @Composable () -> Unit) {
     DisposableEffect(isNight()) { dress(); onDispose {} }
+    val context = LocalContext.current
+    val look = (context.applicationContext as SparkApp).appearance.look
+    // The system draws the first window before Spark runs, and keeps this for it. Older systems know only their own choice.
+    LaunchedEffect(look) {
+        if (Build.VERSION.SDK_INT >= 31) context.getSystemService(UiModeManager::class.java).setApplicationNightMode(when (look) {
+            // The name says time of day, but for one app it stands for the choice of the system.
+            DayNight.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
+            DayNight.LIGHT -> UiModeManager.MODE_NIGHT_NO
+            DayNight.DARK -> UiModeManager.MODE_NIGHT_YES
+        })
+    }
     SparkTheme(content = content)
 }

@@ -4,7 +4,8 @@ package dev.sparkcloud.spark2.core
  * The summary in front of an article. It stands in a draft of its own, or in the text between the facts and what it sums up.
  * The reader folds it, and shows the text below it.
  */
-class Digest private constructor(val section: ReadingSection, internal val blocks: IntRange, /** The one sentence at its beginning. */ val sentence: String?, /** What follows as plain words, for the folded summary. */ val rest: String) {
+class Digest private constructor(val section: ReadingSection, internal val blocks: IntRange, /** The one sentence at its beginning. */ val sentence: String?, /** What follows as plain words, for the folded summary. */ val rest: String,
+                                 /** About how many lines stand in it that [rest] leaves out, such as headings and tables. */ val left: Int) {
     companion object {
         /** Those that a model wrote, and what stands above the text itself after one of them. */
         private val NAMES = listOf("小结", "导读", "摘要")
@@ -18,7 +19,7 @@ class Digest private constructor(val section: ReadingSection, internal val block
         }
         private fun ArticleBlock.names(all: List<String>) = (kind as? ArticleBlock.Kind.Heading)?.let { it.level == 2 && it.text.trim() in all } == true
         private fun ArticleBlock.isSignature() = (kind as? ArticleBlock.Kind.Paragraph)?.text?.trim()?.let { it.startsWith("*由 ") && it.endsWith("写成，可能有误。*") } == true
-        private fun ArticleBlock.isFacts() = (kind as? ArticleBlock.Kind.Paragraph)?.text?.lines()?.all { ArticleFacts.isFact(it) } == true
+        private fun ArticleBlock.says(facts: ArticleFacts, original: String?) = (kind as? ArticleBlock.Kind.Paragraph)?.text?.lines()?.all { ArticleFacts.isKnown(it, facts, original) } == true
 
         /** Null where nothing would be left to read below it. */
         internal fun of(blocks: Map<ReadingSection, List<ArticleBlock>>): Digest? {
@@ -37,24 +38,28 @@ class Digest private constructor(val section: ReadingSection, internal val block
             if (blocks.isEmpty()) return null
             val sentence = all[blocks.first].words?.trim()?.takeIf { it.length > 4 && it.startsWith("**") && it.endsWith("**") && "**" !in it.substring(2, it.length - 2) }?.let(ArticleText::plain)
             val rest = StringBuilder()
+            var left = 0
             for (index in blocks) {
                 if (rest.length > PREVIEW) break
-                val words = all[index].words?.takeIf { index != blocks.first || sentence == null } ?: continue
-                if (words.startsWith("嘉宾：") || words.startsWith("话题：")) continue
+                if (index == blocks.first && sentence != null) continue
+                val words = all[index].words?.takeIf { !it.startsWith("嘉宾：") && !it.startsWith("话题：") }
+                if (words == null) {
+                    left += if (all[index].kind is ArticleBlock.Kind.Heading || all[index].words != null) 1 else 6
+                    continue
+                }
                 if (rest.isNotEmpty()) rest.append('\n')
                 rest.append(ArticleText.plain(words))
             }
-            if (sentence == null && rest.isEmpty()) return null
-            return Digest(section, blocks, sentence, rest.toString().firstPoints(PREVIEW))
+            return Digest(section, blocks, sentence, rest.toString().firstPoints(PREVIEW), left)
         }
 
         /**
          * What the page says elsewhere already: the facts on the article, which stand above its title, the names of the parts,
          * and who wrote the summary. The text itself keeps all of it.
          */
-        internal fun said(blocks: List<ArticleBlock>, digest: Digest?): Set<Int> {
+        internal fun said(blocks: List<ArticleBlock>, digest: Digest?, facts: ArticleFacts, original: String?): Set<Int> {
             val said = mutableSetOf<Int>()
-            for (index in blocks.indices) if (index < 3 || index == blocks.lastIndex) if (blocks[index].isFacts()) said += index
+            for (index in blocks.indices) if (index < 3 || index == blocks.lastIndex) if (blocks[index].says(facts, original)) said += index
             if (digest?.section == ReadingSection.BODY) {
                 said += digest.blocks.first - 1
                 val end = (digest.blocks.last + 1..blocks.lastIndex).first { blocks[it].names(TEXTS) }

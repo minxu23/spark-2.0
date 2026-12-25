@@ -125,7 +125,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Where the contents lead that are no headings of the text. Each one is followed once. */
-internal class Goal(val kind: Kind) { enum class Kind { SUMMARY, TEXT, END } }
+internal class Goal(val kind: Kind) { enum class Kind { SUMMARY, TEXT, NOTES, RELATED } }
 
 /** Which of the texts is on the screen: what was edited or what was said, and that of this phone or of the service. It is there only when there are several. */
 @Composable
@@ -194,7 +194,7 @@ internal fun digestStyle(look: ReadingLook, font: FontFamily?) = TextStyle(fontS
 /** The line above the summary. It has no way to fold one that is short. */
 @Composable
 internal fun DigestBar(/** Null when it cannot be folded. */ isOpen: Boolean?, turn: () -> Unit) =
-    Row((if (isOpen == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = if (isOpen) "收起摘要" else "展开摘要", onClick = turn)).fillMaxWidth().heightIn(min = 52.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+    Row((if (isOpen == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = if (isOpen) "收起摘要" else "展开摘要", onClick = turn)).fillMaxWidth().heightIn(min = BAR), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Heading("摘要", Spark.note.copy(fontWeight = FontWeight.SemiBold))
         if (isOpen != null) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(if (isOpen) "收起" else "展开", color = Spark.colors.accent, style = Spark.note, fontWeight = FontWeight.SemiBold)
@@ -224,7 +224,7 @@ internal fun HalfSheet(title: String, close: () -> Unit, content: @Composable ()
 
 /** The chapters of an article, or what was marked in it. */
 @Composable
-internal fun Contents(state: ReaderPage.State, language: Bilingual.Language, go: (Goal) -> Unit, show: (ReadingSection, Int, Int) -> Unit, notes: (() -> Unit)?) = Column(Modifier.padding(horizontal = 21.dp)) {
+internal fun Contents(state: ReaderPage.State, language: Bilingual.Language, hasRelated: Boolean, go: (Goal) -> Unit, show: (ReadingSection, Int, Int) -> Unit, notes: (() -> Unit)?) = Column(Modifier.padding(horizontal = 21.dp)) {
     var marks by rememberSaveable { mutableStateOf(false) }
     val joined = state.joined
     if (notes != null) Segments(listOf(false, true), marks, { if (it) "划线 ${joined.size}" else "章节" }) { marks = it }
@@ -243,7 +243,8 @@ internal fun Contents(state: ReaderPage.State, language: Bilingual.Language, go:
             if (state.digest != null) item { line("摘要") { go(Goal(Goal.Kind.SUMMARY)) } }
             if (headings.isEmpty()) item { line("正文") { go(Goal(Goal.Kind.TEXT)) } }
             itemsIndexed(headings) { index, one -> line(one.title, "第 ${index + 1} 节", (one.level - top).coerceIn(0, 3)) { show(state.text.section, one.block, 0) } }
-            item { line("笔记与相关推荐") { go(Goal(Goal.Kind.END)) } }
+            if (notes != null) item { line("读后感和笔记") { go(Goal(Goal.Kind.NOTES)) } }
+            if (hasRelated) item { line("相关推荐") { go(Goal(Goal.Kind.RELATED)) } }
         } else {
             if (joined.isEmpty()) item { Meta("还没有划线。长按正文里的文字，选「划线」或「写笔记」。", Modifier.padding(vertical = 16.dp)) }
             items(joined) { one ->
@@ -257,7 +258,7 @@ internal fun Contents(state: ReaderPage.State, language: Bilingual.Language, go:
 
 /** Below the last paragraph: what stays from the article, and what to read next. */
 @Composable
-internal fun ReadingEnd(host: Connection, page: ReaderPage, state: ReaderPage.State, kin: List<Kin>, notes: () -> Unit, ask: (() -> Unit)?, open: (ShelfItem.Key) -> Unit) = Column(Modifier.padding(top = 36.dp).heightIn(min = 1.dp)) {
+internal fun ReadingEnd(page: ReaderPage, state: ReaderPage.State, notes: () -> Unit, ask: (() -> Unit)?) = Column(Modifier.padding(top = 36.dp).heightIn(min = 1.dp)) {
     @Composable
     fun line(title: String, icon: Int? = null, run: () -> Unit) = Column(Modifier.clickable(role = Role.Button, onClick = run)) {
         HorizontalDivider(color = Spark.colors.rule)
@@ -293,15 +294,18 @@ internal fun ReadingEnd(host: Connection, page: ReaderPage, state: ReaderPage.St
     }
     if (ask != null) line("追问这一篇", run = ask)
     HorizontalDivider(color = Spark.colors.rule)
-    if (kin.isNotEmpty()) {
-        Box(Modifier.padding(top = 24.dp, bottom = 4.dp)) { Heading("相关推荐") }
-        kin.forEach { one ->
-            Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { open(one.item.key) }.padding(top = 13.dp)) {
-                Text(one.item.title, style = Spark.row, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                Text("同样涉及" + one.words.joinToString("、"), Modifier.padding(top = 3.dp), Spark.colors.muted, style = Spark.note)
-                Meta(listOfNotNull(one.item.category, one.item.source, shortDay(one.item.updated)).filter { it.isNotEmpty() }.distinct().joinToString("，"), Modifier.padding(top = 6.dp, bottom = 14.dp))
-                HorizontalDivider(color = Spark.colors.rule)
-            }
+}
+
+/** What to read next. The contents lead straight to it. */
+@Composable
+internal fun Recommended(kin: List<Kin>, open: (ShelfItem.Key) -> Unit) = Column {
+    Box(Modifier.padding(top = 24.dp, bottom = 4.dp)) { Heading("相关推荐") }
+    kin.forEach { one ->
+        Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { open(one.item.key) }.padding(top = 13.dp)) {
+            Text(one.item.title, style = Spark.row, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text("同样涉及" + one.words.joinToString("、"), Modifier.padding(top = 3.dp), Spark.colors.muted, style = Spark.note)
+            Meta(listOfNotNull(one.item.category, one.item.source, shortDay(one.item.updated)).filter { it.isNotEmpty() }.distinct().joinToString("，"), Modifier.padding(top = 6.dp, bottom = 14.dp))
+            HorizontalDivider(color = Spark.colors.rule)
         }
     }
 }

@@ -23,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
@@ -251,7 +252,7 @@ let x = 1
         screen.onNodeWithText("收起").performClick()
         waitFor("展开")
         screen.onNodeWithText("第 1 节").performClick()
-        waitFor("笔记与相关推荐")
+        waitFor("读后感和笔记")
         shot("23-contents")
         screen.onNodeWithText("第 3 章").performClick()
         waitFor("第 3 节")
@@ -281,7 +282,9 @@ let x = 1
         screen.onNodeWithText("划线 1").performClick()
         shot("25-marks")
         screen.onNodeWithText("章节").performClick()
-        screen.onNodeWithText("笔记与相关推荐").performClick()
+        screen.onNodeWithText("读后感和笔记").assertExists()
+        screen.onNode(androidx.compose.ui.test.hasScrollToNodeAction() and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("读后感和笔记"))).performScrollToNode(androidx.compose.ui.test.hasText("相关推荐"))
+        screen.onNodeWithText("相关推荐").performClick()
         waitFor("已读完")
         waitFor("同样涉及")
         shot("26-end")
@@ -290,8 +293,27 @@ let x = 1
         screen.onNodeWithContentDescription("加星标").performClick()
         waitFor("取消星标", gone = true)
         screen.onNodeWithContentDescription("取消星标").assertExists()
+        // From there on to the first one, and the way back goes over both.
+        screen.onNodeWithText("智能体权限的设计方法").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        screen.waitForIdle()
+        wait { texts().any { "第 5 章" in it.text } }
+        screen.onNodeWithContentDescription("返回").performClick()
+        wait { texts().any { "另一篇" in it.text } }
         screen.onNodeWithContentDescription("返回").performClick()
         wait { texts().any { "第 5 章" in it.text } }
+        // Looking at the notes is not reading. Somebody who stops in the summary comes back to it.
+        assertEquals(null, page.state.value.record.read)
+        screen.runOnUiThread { page.go(ReadingSection.BODY, 13) }
+        waitFor("收起")
+        wait { texts().any { "第 9 点" in it.text } }
+        shot("26b-in-summary")
+        val place = page.place(ReadingSection.BODY)!!
+        assertTrue("$place", place in 12..14)
+        screen.onNodeWithContentDescription("返回").performClick()
+        screen.onAllNodesWithText("智能体权限的设计方法")[0].performClick()
+        waitFor("收起")
+        screen.waitForIdle()
+        assertEquals(place, page.place(ReadingSection.BODY))
     }
 
     @Test @Config(qualifiers = "zh-rCN-w360dp-h640dp-night-xhdpi") fun theReaderFitsWithLargeLettersAtNight() {

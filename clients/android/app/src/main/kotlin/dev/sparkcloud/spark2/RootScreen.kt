@@ -112,8 +112,10 @@ class Place {
     var open: ShelfItem.Key?
         get() = when (tab) { Tab.TODAY -> today; Tab.SHELF -> shelf; Tab.REVIEW -> review; Tab.MINE -> null }
         set(new) = when (tab) { Tab.TODAY -> today = new; Tab.SHELF -> shelf = new; Tab.REVIEW -> review = new; Tab.MINE -> Unit }
-    /** On each tab an article that was opened from a report, and that report. */
-    private val followed = mutableMapOf<Tab, Pair<ShelfItem.Key, ShelfItem.Key>>()
+    /** On each tab the articles that were opened from another one, each with that other one. */
+    private val followed = mutableMapOf<Tab, List<Pair<ShelfItem.Key, ShelfItem.Key>>>()
+    /** The way to the article that is open. An article from a list has none, and ends the one before. */
+    private val way get() = followed[tab]?.takeIf { it.lastOrNull()?.first == open }.orEmpty()
     /** The part of the shelf that is open. Null shows the overview. */
     var part by mutableStateOf<ShelfFilter?>(null)
 
@@ -168,7 +170,7 @@ class Place {
         for ((id, one) in left) box.putBundle("talk $id", one)
         for ((discussion, rows) in talkRows) box.putBundle("talk ${discussion.article.orEmpty()}", rows.saved(discussion))
         box.putBoolean("talks", talks)
-        for ((tab, way) in followed) if (way.toList().none { it.isAway }) box.putStringArray("followed ${tab.name}", way.toList().flatMap { listOf(it.kind.name, it.id) }.toTypedArray())
+        for ((tab, way) in followed) if (way.none { it.first.isAway || it.second.isAway }) box.putStringArray("followed ${tab.name}", way.flatMap { it.toList() }.flatMap { listOf(it.kind.name, it.id) }.toTypedArray())
         part?.let { box.putStringArray("part", arrayOf(it.category, it.source, it.list.name)) }
         for ((tab, find) in finds) box.putStringArray("find ${tab.name}", find.scope.run { arrayOf(category, source, list.name, find.words) })
         when (val now = over) {
@@ -192,7 +194,9 @@ class Place {
         review = key("review")
         talks = box.getBoolean("talks")
         for (name in box.keySet()) if (name.startsWith("talk ")) box.getBundle(name)?.let { left[name.removePrefix("talk ")] = it }
-        for (tab in Tab.entries) box.getStringArray("followed ${tab.name}")?.let { (kind, id, from, report) -> followed[tab] = ShelfItem.Key(ResourceKind.valueOf(kind), id) to ShelfItem.Key(ResourceKind.valueOf(from), report) }
+        for (tab in Tab.entries) box.getStringArray("followed ${tab.name}")?.let { all ->
+            followed[tab] = all.toList().chunked(4).filter { it.size == 4 }.map { (kind, id, from, source) -> ShelfItem.Key(ResourceKind.valueOf(kind), id) to ShelfItem.Key(ResourceKind.valueOf(from), source) }
+        }
         part = box.getStringArray("part")?.let { (category, source, list) -> ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)) }
         for (tab in Tab.entries) box.getStringArray("find ${tab.name}")?.let { (category, source, list, words) -> finds[tab] = Find(ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)), words) }
         over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs; "style" -> Over.Style; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); "ask" -> box.getString("id")?.let(Over::Ask); else -> null }
@@ -236,15 +240,15 @@ class Place {
         open = key
     }
 
-    /** Opens an article that a report was made of. [leave] comes back to the report. */
+    /** Opens an article that a report was made of, or that another one recommends. [leave] comes back to that. */
     fun follow(key: ShelfItem.Key) {
-        open?.let { followed[tab] = key to it }
+        open?.let { followed[tab] = (way + (key to it)).takeLast(50) }
         open = key
     }
 
     /** The other version of the article that is open. The way back stays the same. */
     fun turn(key: ShelfItem.Key) {
-        followed[tab]?.takeIf { it.first == open }?.let { followed[tab] = key to it.second }
+        way.lastOrNull()?.let { followed[tab] = way.dropLast(1) + (key to it.second) }
         open = key
     }
 
@@ -258,7 +262,7 @@ class Place {
             is Over.File -> over.page
             else -> null
         }?.let { if (it.hasEnded) this.over = null }
-        followed.values.removeAll { way -> way.toList().any { it.isAway } }
+        followed.values.removeAll { way -> way.any { it.first.isAway || it.second.isAway } }
         if (part?.list == ShelfFilter.Collected.SHARED) part = null
         finds.entries.removeAll { it.value.scope.list == ShelfFilter.Collected.SHARED }
         undo = null
@@ -266,7 +270,9 @@ class Place {
     }
 
     fun leave() {
-        open = followed.remove(tab)?.takeIf { it.first == open }?.second
+        val from = way.lastOrNull()?.second
+        followed[tab] = way.dropLast(1)
+        open = from
     }
 
     fun open(filter: ShelfFilter?) {

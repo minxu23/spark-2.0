@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebStorage
@@ -28,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -47,7 +49,7 @@ import java.io.IOException
 
 /** The page that an article was made of: its text as it reads now, or the page itself. */
 @Composable
-fun WebScreen(page: ReaderPage, address: String, close: () -> Unit) {
+fun WebScreen(page: ReaderPage, /** Always an encrypted one. The browser gets the address as the article has it. */ address: String, close: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as SparkApp
     val appearance = app.appearance
@@ -55,7 +57,9 @@ fun WebScreen(page: ReaderPage, address: String, close: () -> Unit) {
     var text by remember(address) { mutableStateOf<Pair<String, ReaderPage.State>?>(null) }
     var why by remember(address) { mutableStateOf<String?>(null) }
     var isWhole by rememberSaveable(address) { mutableStateOf(false) }
-    LaunchedEffect(address) {
+    var tries by remember(address) { mutableIntStateOf(0) }
+    LaunchedEffect(address, tries) {
+        why = null
         try {
             val found = PageCapture(app).read(address)
             text = found.title to page.glance(found)
@@ -70,16 +74,19 @@ fun WebScreen(page: ReaderPage, address: String, close: () -> Unit) {
         }
     }
     BackHandler(onBack = close)
-    Themed(colors(appearance.palette, appearance.style.sheet, isNight())) {
+    val dark = isNight()
+    val colors = colors(appearance.palette, appearance.style.sheet, dark)
+    if (colors.isDark != dark) BarsOver(colors.isDark, dark, onlyTop = false)
+    Themed(colors) {
         Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.paper).safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 21.dp, end = 21.dp, top = 6.dp, bottom = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Buttons { BackButton(close) }
                 Segments(listOf(false, true), isWhole, { if (it) "网页" else "正文" }) { isWhole = it }
-                Buttons { PictureButton(R.drawable.out, "在浏览器中打开") { context.browse(address) } }
+                Buttons { PictureButton(R.drawable.out, "在浏览器中打开") { context.browse(page.state.value.original ?: address) } }
             }
             val read = text
             if (isWhole) WholePage(address)
-            else if (read == null) Page { why?.let { Note(it) } ?: Working("正在提取正文…") }
+            else if (read == null) Page { why?.let { Note(it, "重试") { tries += 1 } } ?: Working("正在提取正文…") }
             else CompositionLocalProvider(LocalReadingLook provides ReadingLook(appearance.style)) { Extracted(page, address, read.first, read.second) }
         }
     }
@@ -108,7 +115,7 @@ private fun Extracted(page: ReaderPage, address: String, title: String, state: R
 @Composable
 private fun WholePage(address: String) {
     var isBroken by remember { mutableStateOf(false) }
-    if (isBroken) return Page { Note("这个网页在这里打不开，可以用右上角的按钮在浏览器中打开。") }
+    if (isBroken) return Page { Note("这个网页在这里打不开。可以重试，或用右上角的按钮在浏览器中打开。", "重试") { isBroken = false } }
     var shown by remember { mutableStateOf<WebView?>(null) }
     var canGoBack by remember { mutableStateOf(false) }
     BackHandler(canGoBack) { shown?.goBack() }
@@ -133,10 +140,12 @@ private fun WholePage(address: String) {
                     // Only pages. An address of another kind would open an app that nobody asked for.
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = ArticleBlock.webAddress(request.url.toString()) == null
                     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) { canGoBack = view.canGoBack() }
+                    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) { if (request.isForMainFrame) isBroken = true }
                     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { isBroken = true; return true }
                 }
                 CookieManager.getInstance().run { setAcceptCookie(false); setAcceptThirdPartyCookies(this@apply, false) }
-                loadUrl(address)
+                // Without the name of this app, as `PageCapture` does.
+                loadUrl(address, mapOf("X-Requested-With" to ""))
                 shown = this
             }
         } catch (_: RuntimeException) {

@@ -22,7 +22,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
 
     data class Heading(val block: Int, val level: Int, val title: String)
     /** The screen follows each of them once. */
-    class Jump(val section: ReadingSection, val row: Int)
+    class Jump(val section: ReadingSection, val row: Int, /** Somebody wants to see just this, and not only the text again. */ val isAsked: Boolean = false)
 
     /** What the screen shows as one: a block, or a part of a very long paragraph, which would be slow in one piece. */
     class Row(val block: Int, val part: Part? = null)
@@ -96,7 +96,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         val bilingual get() = bilinguals[section]
 
         /** The draft that is read as the text. The summary in front of it is no draft of its own on the screen. */
-        val text: State get() = if (digest?.section == ReadingSection.SUMMARY) at(ReadingSection.BODY) else this
+        val text: State get() = if (blocks[ReadingSection.BODY].isNullOrEmpty()) this else at(ReadingSection.BODY)
         /** The same with the summary as the draft in question. */
         val front: State? get() = digest?.let { at(it.section) }
 
@@ -307,7 +307,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         if (state.value.blocks[section]?.indices?.contains(block) != true) return
         val row = state.value.row(section, block, offset)
         places[section] = row
-        _state.update { it.copy(section = section, jump = Jump(section, row)) }
+        _state.update { it.copy(section = section, jump = Jump(section, row, isAsked = true)) }
     }
 
     /** The screen went there. Coming back to the page must not lead there again. */
@@ -447,9 +447,11 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
         val texts = mapOf(ReadingSection.SUMMARY to new.summary, ReadingSection.BODY to new.body)
         val blocks = texts.mapValues { ArticleBlock.parse(it.value, new.title) }
         val digest = Digest.of(blocks)
-        return State(new, digest = digest, said = Digest.said(blocks[ReadingSection.BODY].orEmpty(), digest), blocks = blocks, rows = blocks.mapValues { rows(it.value) }, outlines = blocks.mapValues { headings(it.value) }, paragraphs = texts.mapValues { SparkText.paragraphs(it.value) },
+        val original = original(new.body)
+        val facts = ArticleFacts.of(new.body).let { ArticleFacts(new.author ?: it.author, new.published ?: it.published, new.seconds ?: it.seconds) }
+        return State(new, digest = digest, said = Digest.said(blocks[ReadingSection.BODY].orEmpty(), digest, facts, original), blocks = blocks, rows = blocks.mapValues { rows(it.value) }, outlines = blocks.mapValues { headings(it.value) }, paragraphs = texts.mapValues { SparkText.paragraphs(it.value) },
                      bilinguals = blocks.mapNotNull { (section, all) -> Bilingual.of(all)?.let { section to it } }.toMap(),
-                     record = record, spots = located(record.highlights, blocks), original = original(new.body), facts = ArticleFacts.of(new.body).let { ArticleFacts(new.author ?: it.author, new.published ?: it.published, new.seconds ?: it.seconds) })
+                     record = record, spots = located(record.highlights, blocks), original = original, facts = facts)
     }
 
     /** The text of the original page as it stands on the web now. */

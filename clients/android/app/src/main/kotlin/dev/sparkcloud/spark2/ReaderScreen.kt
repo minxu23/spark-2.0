@@ -130,6 +130,7 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
     val open: () -> Unit = { scope.launch { page.open() } }
     var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
     var goal by remember { mutableStateOf<Goal?>(null) }
+    val kin by produceState(emptyList<Kin>(), page, state.document?.rev) { if (state.document != null) value = connection.related(page) }
     // What was said stands in the place of the text, from this part on. Null shows the text.
     var words by rememberSaveable { mutableStateOf<Int?>(null) }
     val appearance = (LocalContext.current.applicationContext as SparkApp).appearance
@@ -154,6 +155,8 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
     LaunchedEffect(covered) { if (!covered) page.open() }
     LaunchedEffect(state.asksNotes, covered) { if (state.asksNotes && !covered) { page.openedNotes(); if (place.isRoomy) place.beside = true else place.over = Place.Over.Notes(page) } }
     LaunchedEffect(state.asksWords, covered) { state.asksWords?.let { if (!covered) { page.openedWords(); words = it } } }
+    // It leads into the text.
+    LaunchedEffect(state.jump) { if (state.jump?.isAsked == true) words = null }
     // Until the person chooses again, because a passage was asked for that the choice hides.
     var showsBoth by remember { mutableStateOf(false) }
     val language = if (showsBoth) Bilingual.Language.BOTH else appearance.language
@@ -185,7 +188,7 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
                             WordsList(page, episodes, said.takeIf { it > 0 })
                             tools(null)
                         }
-                        state.document != null -> Article(connection, page, state, place, language, choose, { showsBoth = true }, { id, made -> place.over = Place.Over.Mark(page, id, made) }, notes, open, goal, covered, tools)
+                        state.document != null -> Article(connection, page, state, place, language, choose, { showsBoth = true }, { id, made -> place.over = Place.Over.Mark(page, id, made) }, notes, open, goal, { goal = null }, kin, covered, tools)
                         problem != null -> Page { Note(problem, "重试", open) }
                         else -> Box(Modifier.fillMaxSize(), Alignment.Center) { Working("正在读取…") }
                     }
@@ -196,7 +199,7 @@ fun ReaderScreen(connection: Connection, page: ReaderPage, place: Place, covered
     // In the colours of Spark, over the lower half, so that the text above shows every change.
     when (panel) {
         Panel.STYLE -> HalfSheet("阅读与外观", { panel = null }) { Page { StyleChoices(appearance) } }
-        Panel.CONTENTS -> HalfSheet("目录", { panel = null }) { Contents(state, language, { panel = null; goal = it }, { section, block, start -> panel = null; page.go(section, block, start) }, if (page.canNote) notes else null) }
+        Panel.CONTENTS -> HalfSheet("目录", { panel = null }) { Contents(state, language, kin.isNotEmpty(), { panel = null; words = null; goal = it }, { section, block, start -> panel = null; page.go(section, block, start) }, if (page.canNote) notes else null) }
         null -> Unit
     }
 }
@@ -205,7 +208,7 @@ private enum class Panel { STYLE, CONTENTS }
 
 /** The signs of the system stand on the paper of the article and must be seen there. */
 @Composable
-private fun BarsOver(night: Boolean, dark: Boolean, onlyTop: Boolean) {
+internal fun BarsOver(night: Boolean, dark: Boolean, onlyTop: Boolean) {
     val view = LocalView.current
     DisposableEffect(view, night, dark, onlyTop) {
         val bars = (view.context as? Activity)?.window?.let { WindowCompat.getInsetsController(it, view) }
@@ -234,7 +237,11 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
             if (page.canNote) entry("笔记", notes)
             if (page.item.kind == ResourceKind.DOC) entry("附件") { place.over = Place.Over.Files(page) }
             // A video plays in the app or the browser that the person has for it.
-            state.original?.let { if (WebAddress.video(it) != null) entry("打开原视频") { context.browse(it) } else entry("原网页") { place.over = Place.Over.Web(page, it) } }
+            state.original?.let { if (WebAddress.video(it) != null) entry("打开原视频") { context.browse(it) } else {
+                // A page of the home network is for the browser alone.
+                val inside = WebAddress.encrypted(it)
+                if (inside == null) entry("打开原网页") { context.browse(it) } else entry("原网页") { place.over = Place.Over.Web(page, inside) }
+            } }
             if (clipper != null) {
                 if (page.hasWebPictures) entry("把图片存到手机") { session.work { clipper.fetchPictures(page.item.id); page.open() } }
                 entry("编辑") { place.over = Place.Over.Edit(page.item.id) }
@@ -275,7 +282,7 @@ private data class Layout(val look: ReadingLook, val language: Bilingual.Languag
 
 @Composable
 private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State, place: Place, wanted: Bilingual.Language, choose: (Bilingual.Language) -> Unit, showBoth: () -> Unit,
-                    mark: (String, List<String>) -> Unit, notes: () -> Unit, open: () -> Unit, goal: Goal?, covered: Boolean, tools: @Composable (String?) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
+                    mark: (String, List<String>) -> Unit, notes: () -> Unit, open: () -> Unit, goal: Goal?, reached: () -> Unit, kin: List<Kin>, covered: Boolean, tools: @Composable (String?) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val connection = page.host
     val text = remember(state) { state.text }
     val digest = state.digest
@@ -291,20 +298,23 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
     val column = Modifier.widthIn(max = look.style.width.dp).fillMaxWidth()
     val margin = look.style.margin.dp
     val typeface: (Look) -> FontFamily? = { if (it.font == ReadingStyle.SYSTEM) null else FontFamily(app.appearance.fonts.typeface(it.font)) }
-    // The summary is folded unless it is short anyway.
-    var unfolded by rememberSaveable { mutableStateOf(false) }
+    // Every line of a summary of its own belongs to the summary, also those that the page leaves out.
+    fun ReaderPage.State.isFront(line: Int) = digest != null && (section != text.section || lines.getOrNull(line)?.let { isDigest(it.block) } == true)
+    // The summary is folded unless it is short anyway, or the person stopped in the middle of it.
+    var unfolded by rememberSaveable { mutableStateOf((if (state.section == text.section) text else front ?: text).let { here -> page.place(here.section)?.let { it > 0 && here.isFront(it) } == true }) }
     val measurer = rememberTextMeasurer()
     val isShort = digest != null && remember(digest, look, maxWidth, density.density, density.fontScale) {
         val room = Constraints(maxWidth = with(density) { minOf(maxWidth - margin * 2, look.style.width.dp).roundToPx().coerceAtLeast(1) })
         fun lines(words: String?) = if (words.isNullOrEmpty()) 0 else measurer.measure(words, digestStyle(look, typeface(look.body)), maxLines = 8, constraints = room).lineCount
-        lines(digest.sentence) + lines(digest.rest) <= 6
+        // One without words to show folded stands there whole.
+        digest.sentence == null && digest.rest.isEmpty() || lines(digest.sentence) + lines(digest.rest) + digest.left <= 6
     }
     val isUnfolded = isShort || unfolded
     LaunchedEffect(state.jump) {
         state.jump?.let {
             val here = if (it.section == text.section) text else front ?: text
             if (here.visible(it.row, language) != it.row) showBoth()
-            if (here.lines.getOrNull(it.row)?.let { line -> here.isDigest(line.block) } == true) unfolded = true
+            if (here.isFront(it.row)) unfolded = true
             jumps += 1
             page.followed(it)
         }
@@ -313,11 +323,11 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
     // The list can only go to the beginning of a row, so one begins where the person was.
     val start = remember(layout) {
         val here = if (state.section == text.section) text else front ?: text
-        page.place(here.section)?.let { here.visible(it, language) }?.let { line -> Spot(here.lines.getOrNull(line)?.let { here.isDigest(it.block) } == true, line) }
+        page.place(here.section)?.let { here.visible(it, language) }?.let { line -> Spot(here.isFront(line), line) }
     }
     val shownText = remember(layout, text.lines) { text.shown(language, start?.takeIf { !it.inDigest }?.line, spoken) }
     val shownDigest = remember(layout, front?.lines, isUnfolded) { if (isUnfolded) front?.shown(language, start?.takeIf { it.inDigest }?.line, spoken, inDigest = true).orEmpty() else emptyList() }
-    val entries = remember(shownText, shownDigest) {
+    val entries = remember(shownText, shownDigest, kin.isEmpty()) {
         buildList {
             add(Entry.Head)
             if (digest != null) {
@@ -327,17 +337,23 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
             }
             shownText.forEach { add(Entry.Words(it, inDigest = false)) }
             add(Entry.End)
+            if (kin.isNotEmpty()) add(Entry.Related)
         }
     }
-    fun rowOf(spot: Spot?) = if (spot == null || spot.line < 0) 0 else entries.indexOfLast { it is Entry.Words && it.inDigest == spot.inDigest && it.row.lines.first() <= spot.line }.coerceAtLeast(0)
+    fun rowOf(spot: Spot?) = if (spot == null || spot.line < 0) 0 else entries.indexOfLast { it is Entry.Words && it.inDigest == spot.inDigest && it.row.lines.first() <= spot.line }.coerceAtLeast(if (spot.inDigest) 1 else 0)
     val rows = rememberLazyListState(rowOf(start))
+    // The line that folds the summary stays at the top for as long as the summary goes on, and nothing may hide below it.
+    val holds by remember(entries, isShort) { derivedStateOf { unfolded && !isShort && digest != null && rows.firstVisibleItemIndex.let { it in 1 until entries.indexOf(Entry.Line) && (it > 1 || rows.firstVisibleItemScrollOffset > 0) } } }
+    val bar = with(density) { BAR.roundToPx() }
+    suspend fun show(spot: Spot?) = rowOf(spot).let { rows.scrollToItem(it, if (spot?.inDigest == true && it > 1 && !isShort) -bar else 0) }
+    LaunchedEffect(Unit) { if (start?.inDigest == true) show(start) }
     var settled by remember { mutableStateOf(layout) }
     val focus = LocalFocusManager.current
     LaunchedEffect(layout) {
         if (settled != layout) {
             // The list would come back to a text in which something was selected.
             focus.clearFocus(force = true)
-            rows.scrollToItem(rowOf(start))
+            show(start)
             settled = layout
         }
     }
@@ -347,34 +363,45 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
     val now = rememberUpdatedState(entries)
     val drafts = rememberUpdatedState(text to front)
     val isSettled = rememberUpdatedState(settled == layout)
-    LaunchedEffect(rows, line) {
+    // The block of the text at the top. Null above the text.
+    var reading by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(rows, line, bar) {
         snapshotFlow {
             val info = rows.layoutInfo
+            val edge = if (holds) line + bar else line
             // The first text that can still be read.
-            val item = info.visibleItemsInfo.lastOrNull { it.offset <= line } ?: return@snapshotFlow null
-            if (isSettled.value) item.index to item.offset else null
+            val item = info.visibleItemsInfo.lastOrNull { it.offset <= edge } ?: return@snapshotFlow null
+            if (isSettled.value) Triple(item.index, item.offset, edge) else null
         }.collect { found ->
-            val (index, offset) = found ?: return@collect
+            val (index, offset, edge) = found ?: return@collect
             val entry = now.value.getOrNull(index)
             val (whole, summary) = drafts.value
-            if (entry == null || entry == Entry.End || entry == Entry.Line) return@collect
+            if (entry == null || entry == Entry.End || entry == Entry.Related || entry == Entry.Line) return@collect
             val row = (entry as? Entry.Words)?.row
             val pieces = row?.pieces
-            page.keepPlace(if (entry is Entry.Words && entry.inDigest) summary!!.section else whole.section, when {
+            val inDigest = entry is Entry.Words && entry.inDigest
+            val at = when {
                 row == null -> -1
                 pieces == null -> row.lines.first()
-                else -> pieces[(tops[index]?.find()?.indexOfLast { it + offset <= line } ?: 0).coerceIn(pieces.indices)].line
-            })
+                else -> pieces[(tops[index]?.find()?.indexOfLast { it + offset <= edge } ?: 0).coerceIn(pieces.indices)].line
+            }
+            reading = if (inDigest) null else whole.lines.getOrNull(at)?.block
+            page.keepPlace(if (inDigest) summary!!.section else whole.section, at)
         }
     }
+    // The contents lead to the notes at the end, and whoever goes there did not read the article.
+    val isLed = remember { booleanArrayOf(false) }
     // Only once the person has moved, because a short article shows its end at once.
     LaunchedEffect(rows, state.document?.rev) {
         snapshotFlow { rows.isScrollInProgress }.first { it }
-        snapshotFlow { rows.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.first { it >= now.value.lastIndex }
+        snapshotFlow { (rows.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= now.value.indexOf(Entry.End) }.first { ends ->
+            if (!ends) isLed[0] = false
+            ends && !isLed[0]
+        }
         page.reachedEnd()
     }
     LaunchedEffect(state.document?.rev) { page.loadPictures() }
-    var footnote by remember { mutableStateOf<String?>(null) }
+    var footnote by remember { mutableStateOf<Pair<ReadingSection, String>?>(null) }
     var formula by remember { mutableStateOf<String?>(null) }
     var undo by remember { mutableStateOf<Undo?>(null) }
     // The highlight that was tapped, by its last part.
@@ -385,9 +412,13 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
         when (goal?.kind) {
             Goal.Kind.SUMMARY -> rows.scrollToItem(if (now.value.contains(Entry.Summary)) 1 else 0)
             Goal.Kind.TEXT -> rows.scrollToItem(now.value.indexOfFirst { it is Entry.Words && !it.inDigest }.coerceAtLeast(0))
-            Goal.Kind.END -> rows.scrollToItem(now.value.lastIndex)
-            null -> Unit
+            Goal.Kind.NOTES, Goal.Kind.RELATED -> {
+                isLed[0] = true
+                rows.scrollToItem(now.value.lastIndexOf(if (goal?.kind == Goal.Kind.RELATED && Entry.Related in now.value) Entry.Related else Entry.End))
+            }
+            null -> return@LaunchedEffect
         }
+        reached()
     }
     fun touch(section: ReadingSection): BlockTouch {
         val links: (String) -> Unit = { context.browse(it) }
@@ -401,7 +432,7 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
             val last = shown.joined(id)?.last ?: shown.record.highlights.firstOrNull { it.id == id }
             // Those with a question open the page that asks it.
             if (last == null || last.doubled || last.id in shown.moved || last.id in shown.stuck) mark(last?.id ?: id, emptyList()) else { undo = null; tapped = last.id }
-        }, links, { footnote = it }) { formula = it }, links) { place.over = Place.Over.File(page, it) }
+        }, links, { footnote = section to it }) { formula = it }, links) { place.over = Place.Over.File(page, it) }
     }
     val touchText = remember(page, text.section) { touch(text.section) }
     val touchDigest = remember(page, front?.section) { touch(front?.section ?: text.section) }
@@ -409,20 +440,21 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
     val foot = maxOf(bottom, 12.dp)
     val chapters = remember(text, language) { text.outline(language).map { it.block } }
     // Which chapter stands at the top. It changes rarely, while the list moves all the time.
+    val end = remember(entries) { entries.indexOf(Entry.End) }
     val middle by remember(entries, chapters) {
         derivedStateOf {
             val info = rows.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull()
+            // Below the text.
+            val below = info.visibleItemsInfo.firstOrNull { it.index >= end }
             val entry = entries.getOrNull(rows.firstVisibleItemIndex)
             when {
-                rows.canScrollBackward && last?.index == entries.lastIndex && last.offset < info.viewportEndOffset / 2 || rows.canScrollBackward && !rows.canScrollForward -> "已读完"
+                rows.canScrollBackward && below != null && below.offset < info.viewportEndOffset / 2 || rows.canScrollBackward && !rows.canScrollForward -> "已读完"
                 entry is Entry.Words && entry.inDigest || (entry == Entry.Head || entry == Entry.Summary) && unfolded -> "摘要"
                 chapters.isEmpty() -> "目录"
-                else -> "第 ${maxOf(1, (entry as? Entry.Words)?.let { text.lines[it.row.lines.first()].block }?.let { block -> chapters.count { it <= block } } ?: 1)} 节"
+                else -> "第 ${maxOf(1, reading?.let { block -> chapters.count { it <= block } } ?: 1)} 节"
             }
         }
     }
-    val kin by produceState(emptyList<Kin>(), page, state.document?.rev) { if (state.document != null) value = lists.related(page) }
     LazyColumn(Modifier.fillMaxSize(), rows, PaddingValues(start = margin, end = margin, bottom = foot + 48.dp + 36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         itemsIndexed(entries) { index, entry ->
             Box(column) {
@@ -446,7 +478,7 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
                             session.episodes?.let { EpisodeBar(page, it, place) }
                             ReportSources(page, place)
                         }
-                        if (state.current.isEmpty()) Note("这份资料没有可读的文字。")
+                        if (text.current.isEmpty()) Note("这份资料没有可读的文字。")
                         HorizontalDivider(Modifier.padding(top = 8.dp, bottom = if (digest == null) 20.dp else 0.dp), color = Spark.colors.rule)
                     }
                     Entry.Summary -> if (digest != null) Column {
@@ -455,13 +487,12 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
                     }
                     Entry.Line -> HorizontalDivider(Modifier.padding(top = if (isUnfolded) 6.dp else 22.dp, bottom = 20.dp), color = Spark.colors.rule)
                     is Entry.Words -> RowView(entry.row, if (entry.inDigest) front ?: text else text, page, language, if (entry.inDigest) touchDigest else touchText) { if (it == null) tops -= index else tops[index] = it }
-                    Entry.End -> ReadingEnd(connection, page, state, kin, notes, if (connection.isLocal && page.item.kind == ResourceKind.DOC && session.episodes != null) ({ place.over = Place.Over.Ask(page.item.id) }) else null) { place.follow(it) }
+                    Entry.End -> ReadingEnd(page, state, notes, if (connection.isLocal && page.item.kind == ResourceKind.DOC && session.episodes != null) ({ place.over = Place.Over.Ask(page.item.id) }) else null)
+                    Entry.Related -> Recommended(kin) { place.follow(it) }
                 }
             }
         }
     }
-    // Stays at the top for as long as the summary goes on, so that it can be closed from everywhere in it.
-    val holds by remember(entries, isShort) { derivedStateOf { unfolded && !isShort && digest != null && rows.firstVisibleItemIndex.let { it in 1 until entries.indexOf(Entry.Line) && (it > 1 || rows.firstVisibleItemScrollOffset > 0) } } }
     val scope = rememberCoroutineScope()
     if (holds) Box(Modifier.fillMaxWidth().background(Spark.colors.paper).padding(horizontal = margin), Alignment.TopCenter) {
         Box(column) { DigestBar(true) { scope.launch { rows.scrollToItem(1) }; unfolded = false } }
@@ -482,9 +513,9 @@ private fun Article(lists: Connection, page: ReaderPage, state: ReaderPage.State
     formula?.let { tex ->
         Question({ formula = null }, { PlainButton("关闭") { formula = null } }, title = { Text("公式") }, text = { FormulaView(tex, Modifier) })
     }
-    footnote?.let { label ->
+    footnote?.let { (section, label) ->
         Question({ footnote = null }, { PlainButton("关闭") { footnote = null } }, title = { Text("注释 $label") },
-                    text = { SelectionContainer(Modifier.verticalScroll(rememberScrollState())) { Text(state.footnote(label)?.let(ArticleText::plain) ?: "文中没有这条注释。") } })
+                    text = { SelectionContainer(Modifier.verticalScroll(rememberScrollState())) { Text((if (section == text.section) text else front ?: text).footnote(label)?.let(ArticleText::plain) ?: "文中没有这条注释。") } })
     }
 }
 
@@ -515,7 +546,11 @@ private sealed interface Entry {
     class Words(val row: ReadingRow, val inDigest: Boolean) : Entry
     data object Line : Entry
     data object End : Entry
+    data object Related : Entry
 }
+
+/** How high the line is that folds the summary. */
+internal val BAR = 52.dp
 
 /** A line of the text or of the summary. */
 private class Spot(val inDigest: Boolean, val line: Int)
