@@ -102,7 +102,9 @@ enum PhoneExport {
                         let copy = one.copy
                         group.addTask { let done = await copy.illustrated(load: load); return (index, done.article, done.stored, done.missing) }
                     }
-                    return await group.reduce(into: [Int: (PhoneCopy.Article, Int, Int)]()) { $0[$1.0] = ($1.1, $1.2, $1.3) }
+                    var done = [Int: (PhoneCopy.Article, Int, Int)]()
+                    for await one in group { done[one.0] = (one.1, one.2, one.3) }
+                    return done
                 }
                 for (index, one) in made.enumerated() {
                     guard let (copy, stored, missing) = ready[index] else { continue }
