@@ -218,7 +218,8 @@ final class Workspace {
             journal = ReadingJournal(local.location, defaults: defaults)
             catalog.configure(local,defaults:defaults)
             jobs = LibraryJobs(local.location,defaults:defaults)
-            vault = VaultSession(near: local.location.folder)
+            vault = VaultSession(near: local.location.folder,
+                                 memory: (defaults ?? .standard, "spark2.vault." + local.location.storageID))
             restoreReading()
             research.attach(local)
             research.subscriptions = { [weak self] in self?.jobs }
