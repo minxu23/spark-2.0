@@ -20,7 +20,9 @@ private struct BesidePages: ViewModifier {
     @Environment(MobileSession.self) private var session
 
     func body(content: Content) -> some View {
-        let pages = besides(session)
+        let all = besides(session)
+        // The reports left and the notes right, like the two cards of 「复盘」 that lead here.
+        let pages = current == .notes || current == .reports ? [ReviewChoice.reports, .notes].compactMap { value in all.first { $0.value == value } } : all
         content
             .navigationTitle(pages.first { $0.value == current }?.title ?? "")
             .navigationBarTitleDisplayMode(.inline)
@@ -202,11 +204,20 @@ struct NotedPage: View {
     @State private var back: LookBack?
     @State private var opened: ReaderPage?
     @State private var work = RowWork()
+    @State private var shown: UUID?
+    @State private var noting: Noting?
+    @State private var marking = Marking()
+
+    private struct Noting: Identifiable {
+        let page: ReaderPage
+        let id: UUID
+    }
 
     var body: some View {
         let list = connection.list(ShelfFilter(list: .notes))
         let rows = list.items.map { connection.merged($0) }.map { ($0, connection.jottings($0)) }.filter { !onlyRemarked || $0.1.hasWords }
         List {
+            if let back, !back.quotes.isEmpty { quote(back.quotes) }
             head.plainRow()
             if let problem = list.problem { Note(text: problem, action: ("重试", { Task { await list.reload() } })).plainRow() }
             ForEach(rows, id: \.0.key) { item, jottings in
@@ -225,6 +236,7 @@ struct NotedPage: View {
         .modifier(RowQuestions(connection: connection, work: work, items: list.items))
         .besidePages(.notes, search: "搜索读书笔记") { place.search(ShelfFilter(list: .notes), isPhone: width == .compact) }
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
+        .sheet(item: $noting) { NoteEditor(page: $0.page, id: $0.id, made: [], marking: marking, removable: false) }
         .task(id: connection.stamp) {
             // Not with every letter of a note.
             if list.loaded { try? await Task.sleep(for: .milliseconds(400)) }
@@ -236,15 +248,34 @@ struct NotedPage: View {
     }
 
     private var head: some View {
-        HStack(spacing: 18) {
-            Group {
-                if let count = connection.count(of: ShelfFilter(list: .notes)), let back { Text("\(count.words) 篇，\(back.marks.words) 处划线") } else { Text(" ") }
+        VStack(alignment: .leading, spacing: 0) {
+            SectionTitle(onlyRemarked ? "有批注的文章" : "有划线的文章")
+            HStack(spacing: 18) {
+                Group {
+                    if let count = connection.count(of: ShelfFilter(list: .notes)), let back { Text("\(count.words) 篇，\(back.marks.words) 处划线") } else { Text(" ") }
+                }
+                .lettered(.status).foregroundStyle(Color.tone(.muted))
+                Spacer(minLength: 0)
+                choice("全部", false)
+                choice("有批注", true)
             }
-            .lettered(.status).foregroundStyle(Color.tone(.muted))
-            Spacer(minLength: 0)
-            choice("全部", false)
-            choice("有批注", true)
         }
+    }
+
+    /// An earlier highlight, to come across again.
+    @ViewBuilder private func quote(_ all: [LookBack.Quote]) -> some View {
+        let at = all.firstIndex { $0.mark == shown } ?? 0, one = all[at]
+        VStack(alignment: .leading, spacing: 8) {
+            SectionTitle("往期划线")
+            QuoteRecord(words: one.words, note: one.note) { opened = connection.page(of: one) }.id(one.mark).accessibilityHint("打开这一处")
+            Text(verbatim: "\(one.title)，\(one.created.dayWords)").lettered(.meta).foregroundStyle(Color.tone(.muted))
+            HStack(spacing: 10) {
+                Button(one.note.isEmpty ? "写批注" : "改批注") { noting = Noting(page: connection.page(of: one, seeking: false), id: one.mark) }
+                if all.count > 1 { Button("换一条") { shown = all[(at + 1) % all.count].mark } }
+            }
+            .buttonStyle(PillButton())
+        }
+        .plainRow()
     }
 
     private func choice(_ title: String, _ remarked: Bool) -> some View {
@@ -263,10 +294,11 @@ struct ReportsPage: View {
     @Environment(Place.self) private var place
     @Environment(MobileSession.self) private var session
     @Environment(\.horizontalSizeClass) private var width
-    @State private var wish: ReviewWish?
+    @State private var kind: Review.Kind?
     @State private var work = RowWork()
     @State private var opened: ReaderPage?
     @State private var talk: String?
+    @Environment(\.dynamicTypeSize) private var textSize
 
     /// Where discussions were synced from a Mac.
     private var service: Connection? { session.connection.flatMap { $0.hasReviews ? $0 : nil } }
@@ -277,7 +309,7 @@ struct ReportsPage: View {
     var body: some View {
         let reports = connection.reports, sessions = service?.sessions, talks = sessions?.value ?? []
         List {
-            ForEach([Review.Kind.reading, .clips, .topic, .claims], id: \.self) { way($0) }
+            ways.plainRow()
             if let halt = episodes.halt, !writing.isEmpty { Note(text: halt, action: ("继续", episodes.goOn)).plainRow() }
             if !writing.isEmpty {
                 TitledSection { ForEach(writing) { ReviewJobRow(job: $0, episodes: episodes).plainRow() } } header: { SectionTitle(writing.contains(where: \.isOpen) ? "正在写" : "没有写成") }
@@ -311,7 +343,9 @@ struct ReportsPage: View {
         .navigationDestination(item: $talk) { id in
             if let service { SessionView(connection: service, id: id, review: service.review(id)).countsAsReading() }
         }
-        .sheet(item: $wish) { ReviewSheet(wish: $0, episodes: episodes) }
+        .navigationDestination(item: $kind) { kind in
+            ReviewSheet(wish: ReviewWish(kind: kind), episodes: episodes, history: reports.items.filter { kind.wrote($0) }, reader: { connection.page($0) })
+        }
         .onChange(of: service?.id) { talk = nil }
         .task(id: service?.id) {
             await connection.facets.load()
@@ -320,20 +354,23 @@ struct ReportsPage: View {
         }
     }
 
-    private func way(_ kind: Review.Kind) -> some View {
-        Button { wish = ReviewWish(kind: kind) } label: {
-            HStack(spacing: 12) {
-                Image(systemName: kind.icon).font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).frame(width: 26).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(kind.name).lettered(.shelf).foregroundStyle(Color.tone(.ink))
-                    Text(kind.about).lettered(.meta).foregroundStyle(Color.tone(.muted))
+    /// The four kinds of report, two in a row.
+    private var ways: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: textSize.isAccessibilitySize ? 1 : 2)
+        return LazyVGrid(columns: columns, spacing: 10) {
+            ForEach([Review.Kind.reading, .clips, .topic, .claims], id: \.self) { one in
+                Button { kind = one } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: one.icon).font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).frame(width: 24).accessibilityHidden(true)
+                        Text(one.name).lettered(.shelf).foregroundStyle(Color.tone(.ink))
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 13).frame(minHeight: 52)
+                    .background(Color.tone(.soft), in: .rect(cornerRadius: 14)).contentShape(.rect)
                 }
-                Spacer(minLength: 0)
-                Chevron()
+                .buttonStyle(.plain).accessibilityHint(one.about)
             }
-            .frame(minHeight: 44).contentShape(.rect)
         }
-        .buttonStyle(.plain).linedRow(top: 9, bottom: 10, isLast: kind == .claims)
     }
 
     private func load() async {

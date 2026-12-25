@@ -35,6 +35,20 @@ extension Review.Kind {
     }
 }
 
+extension Review.Kind {
+    /// Whether a report is of this kind, as far as its title and first words say.
+    func wrote(_ report: ShelfItem) -> Bool {
+        switch self {
+        case .reading: report.title.hasPrefix("阅读复盘")
+        case .clips: report.title.hasPrefix("剪藏复盘")
+        case .topic: report.title.hasPrefix("来龙去脉") || report.title.hasPrefix("主题来龙去脉")
+        // The model names these, and every one begins with the same words.
+        case .claims: report.title.hasPrefix("观点检验") || report.summary?.hasPrefix("本检验取") == true
+        case .picked, .tag: false
+        }
+    }
+}
+
 /// What a sheet for a report begins with.
 struct ReviewWish: Identifiable {
     let kind: Review.Kind
@@ -45,13 +59,18 @@ struct ReviewWish: Identifiable {
 }
 
 /// Asks for the span or the topic, and says how many articles go to which model before anything is sent.
+/// A sheet over articles that were chosen, or a page of 「复盘报告」 with the earlier reports of its kind below.
 struct ReviewSheet: View {
     let wish: ReviewWish
     let episodes: Episodes
+    /// Nil for a sheet.
+    var history: [ShelfItem]?
+    var reader: (ShelfItem) -> ReaderPage? = { _ in nil }
     var begun: () -> Void = {}
     @State private var days = 7
     @State private var topic = ""
     @State private var months = 6
+    @State private var opened: ReaderPage?
     @State private var outlook: Review.Outlook?
     /// What the outlook was made for.
     @State private var counted: [Int]?
@@ -64,8 +83,30 @@ struct ReviewSheet: View {
     private var review: Review { Review(wish.kind, days: days, topic: wish.kind == .tag ? wish.topic : topic, months: months, articles: wish.articles) }
 
     var body: some View {
-        NavigationStack {
-            Form {
+        if let history {
+            form(history).subPage().navigationDestination(item: $opened) { ReaderView(page: $0) }
+        } else {
+            NavigationStack {
+                form(nil)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                        ToolbarItem(placement: .confirmationAction) { Button("开始", action: start).disabled(!canStart) }
+                    }
+            }
+            .presentationDetents([.medium, .large])
+        }
+    }
+
+    private var canStart: Bool { outlook != nil && counted == key && outlook?.problem == nil && episodes.assistant.choice != nil }
+
+    private func start() {
+        episodes.start(review)
+        dismiss()
+        begun()
+    }
+
+    private func form(_ history: [ShelfItem]?) -> some View {
+        Form {
                 Section {
                     switch wish.kind {
                     case .reading: spans([7, 30])
@@ -90,32 +131,32 @@ struct ReviewSheet: View {
                     } else { Button("先选一个模型") { choosing = true } }
                 } footer: { if let words = cost { FormWords(words) } }
                 .listRowBackground(Color.tone(.soft))
-            }
-            .foregroundStyle(Color.tone(.ink))
-            .formPage(appearance.palette)
-            .smallTitle(wish.kind.name)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("开始") {
-                        episodes.start(review)
-                        dismiss()
-                        begun()
+            if let history {
+                Section {
+                    Button(action: start) { Text("生成报告").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 30) }
+                        .buttonStyle(.borderedProminent).tint(Color.tone(.accent)).disabled(!canStart)
+                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                }
+                if !history.isEmpty {
+                    Section("历史报告") {
+                        ForEach(history, id: \.key) { item in Button { opened = reader(item) } label: { PlainRow(item.title, Date(timeIntervalSince1970: Double(item.updated)).dayWords) }.buttonStyle(.plain) }
                     }
-                    .disabled(outlook == nil || counted != key || outlook?.problem != nil || episodes.assistant.choice == nil)
+                    .listRowBackground(Color.tone(.soft))
                 }
             }
-            .task(id: key) {
-                let key = key, new = await episodes.outlook(review)
-                if !Task.isCancelled { (outlook, counted) = (new, key) }
-            }
-            .onAppear {
-                if wish.kind == .clips, days == 7 { days = 30 }
-                focused = wish.kind == .topic
-            }
-            .sheet(isPresented: $choosing) { ModelSheet(assistant: episodes.assistant) {} }
         }
-        .presentationDetents([.medium, .large])
+        .foregroundStyle(Color.tone(.ink))
+        .formPage(appearance.palette)
+        .smallTitle(wish.kind.name)
+        .task(id: key) {
+            let key = key, new = await episodes.outlook(review)
+            if !Task.isCancelled { (outlook, counted) = (new, key) }
+        }
+        .onAppear {
+            if wish.kind == .clips, days == 7 { days = 30 }
+            focused = wish.kind == .topic
+        }
+        .sheet(isPresented: $choosing) { ModelSheet(assistant: episodes.assistant) {} }
     }
 
     private func spans(_ all: [Int]) -> some View {
