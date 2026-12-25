@@ -35,8 +35,9 @@ let exact = null;
 let shelf = null;
 let editor = null;
 let answers = null;
+let lookback = null;
 let comfort = null;
-const readingViews = new Set(["today", "shelf", "review", "brief"]);
+const readingViews = new Set(["today", "shelf", "review", "brief", "browse", "lookback"]);
 const workbenchViews = new Map([["inbox", "待处理"], ["overview", "工作概览"], ["sources", "管理来源"],
   ["jobs", "任务中心"], ["results", "成果"], ["research", "研究项目"], ["members", "成员管理"]]);
 // A guest has no private space, only the articles that others shared with this account.
@@ -44,8 +45,9 @@ const isGuest = () => capabilities?.role === "guest";
 const guestViews = new Set(["shelf", "profile"]);
 const canOpenView = name => isGuest() && !guestViews.has(name) ? false :
   name === "sources" ? canManage : name === "research" ? Boolean(research?.available()) : name === "members" ? access.manages() : name === "trash" ? editor.available() :
+  name === "lookback" && !lookback.available() ? false : name === "browse" && !shelf.canBrowse() ? false :
   !readingViews.has(name) || capabilities?.reading === true;
-const mainView = name => name === "brief" ? "today" : publicViews.has(name) ? "shelf" : workbenchViews.has(name) ? "profile" : name;
+const mainView = name => name === "brief" ? "today" : name === "browse" ? "shelf" : name === "review" && lookback.available() ? "lookback" : publicViews.has(name) ? "shelf" : workbenchViews.has(name) ? "profile" : name;
 const currentTab = () => $("workbench-navigation").querySelector('[aria-current="page"]') ?? $("navigation").querySelector('[aria-current="page"]');
 // Either nothing costs anything, or a member asks the own model with the own key.
 const ownModel = terms => terms?.paidModel === true && terms.payer === "member" && typeof terms.model === "string" && terms.model !== "";
@@ -129,6 +131,9 @@ function renderDevicesSection() {
   </section>`;
 }
 
+let profileTab = "sync";
+const profileTabs = [["sync", "同步"], ["feeds", "订阅"], ["tasks", "任务"], ["prefs", "偏好"], ["account", "账号"]];
+
 function renderProfile(caps) {
   const role = new Map([
     ["owner", "所有者"],
@@ -154,6 +159,12 @@ function renderProfile(caps) {
   const workbenchLinks = [...workbenchViews].filter(([name]) => canOpenView(name))
     .map(([name, label]) => [name === "sources" ? `${label} · ${sourceCount} 个` : label, name]);
 
+  // A guest has no private space, so only what belongs to the account is left.
+  const sync = guest ? "" : (hasMainMemberIdentity(caps) ? renderDevicesSection() : "") + access.renderRelays() + (research?.renderOrphans() ?? "");
+  const tabs = guest ? profileTabs.filter(([key]) => ["prefs", "account"].includes(key)) : profileTabs.filter(([key]) => key !== "sync" || sync);
+  const tab = tabs.some(([key]) => key === profileTab) ? profileTab : guest ? "account" : tabs[0][0];
+  const panel = (key, html) => html ? `<div class="profile-panel" data-panel="${key}" ${tab === key ? "" : "hidden"}>${html}</div>` : "";
+
   return `<article class="profile-page" aria-label="我的">
     <header class="profile-header">
       <div>
@@ -164,9 +175,10 @@ function renderProfile(caps) {
       </div>
       <p class="profile-scope">${esc(serviceName(caps?.service))}。${guest ? "只能阅读单独共享给你的文章" : "私人订阅与任务仅自己可见"}</p>
     </header>
-    <div class="profile-columns">
-      ${guest ? "" : `<div class="profile-column">
-        <section class="profile-section" aria-labelledby="profile-workbench">
+    <div class="shelf-tabs" role="group" aria-label="我的">${tabs.map(([key, name]) =>
+      `<button type="button" data-action="profile-tab" data-value="${key}" aria-pressed="${tab === key}">${name}</button>`).join("")}</div>
+    <div class="profile-panels">
+      ${guest ? "" : `${panel("feeds", `<section class="profile-section" aria-labelledby="profile-workbench">
           <h3 id="profile-workbench">工作台</h3>
           <ul class="profile-links">
             ${workbenchLinks.map(([label, value]) => `<li>${button(label, "view", value)}</li>`).join("")}
@@ -176,11 +188,9 @@ function renderProfile(caps) {
           <h3 id="profile-public">公共内容</h3>
           <ul class="profile-links">${[...publicViews].map(([key, name]) => `<li>${button(name, "view", key)}</li>`).join("")}</ul>
         </section>` : ""}
-        ${hasMainMemberIdentity(caps) ? renderDevicesSection() : ""}
-        ${research?.renderOrphans() ?? ""}
-      </div>`}
-      <div class="profile-column">
-        ${guest ? "" : `<section class="profile-section" aria-labelledby="profile-permissions">
+`)}
+        ${panel("sync", sync)}
+        ${panel("tasks", `<section class="profile-section" aria-labelledby="profile-permissions">
           <h3 id="profile-permissions">节目额度与权限</h3>
           <p class="profile-balance">
             <strong>${hasRemaining ? `剩余 ${remaining} 次` : "剩余额度待确认"}</strong>
@@ -192,20 +202,16 @@ function renderProfile(caps) {
               return `<div><dt>${label}</dt><dd>${status}</dd></div>`;
             }).join("")}
           </dl>
-        </section>`}
-        ${access.renderModel()}
-        ${access.renderRelays()}
-        ${access.renderAccount()}
-        ${comfort.section()}
-        <section class="profile-section" aria-labelledby="profile-session">
+        </section>`)}`}
+      ${panel("prefs", access.renderModel() + comfort.section())}
+      ${panel("account", `${access.renderAccount()}<section class="profile-section" aria-labelledby="profile-session">
           <h3 id="profile-session">会话</h3>
           <p class="muted">${guest ? "断开后清空本页内容。" : "断开后清空本页选材和报告。"}</p>
           <div class="actions profile-session-actions">
             ${button("刷新状态", "profile-refresh")}
             ${button("断开会话", "profile-disconnect")}
           </div>
-        </section>
-      </div>
+        </section>`)}
     </div>
   </article>`;
 }
@@ -329,7 +335,7 @@ function disconnect(message = "", error = false, keep = error) {
   laterStep = null;
   lock(false);
   inbox = null;
-  const others = composer !== null || asked || answers.written() || personalDrafts.size > 0 || readingDrafts.size > 0 || reviewDirty() || research?.dirty() || exact.unsaved();
+  const others = composer !== null || asked || answers.written() || lookback.written() || personalDrafts.size > 0 || readingDrafts.size > 0 || reviewDirty() || research?.dirty() || exact.unsaved();
   const kept = editor.reset(keep);
   choices = [];
   clipping = null;
@@ -347,6 +353,7 @@ function disconnect(message = "", error = false, keep = error) {
   if (!joining?.unsure) joining = null;
   showChosen();
   answers.reset();
+  lookback.reset();
   access.reset();
   shelf.reset();
   remember("");
@@ -600,11 +607,14 @@ function fillColumn(html) {
   $("column-toggle").hidden = !html || !columnFits();
   $("column-toggle").setAttribute("aria-pressed", String(columns.side));
 }
+// The pages besides the lists that put something beside themselves.
+const hasSideColumn = () => ["lookback", "brief", "browse", "research"].includes(view) || asksHere();
 // Whether there was room for the column when the page was drawn last.
 let fitted = columnFits();
 window.addEventListener("resize", () => {
   if (fitted === columnFits()) return;
   if (isShelf() && inbox && shelfPage) renderShelf();
+  else if (inbox && hasSideColumn()) render();
 });
 function render() {
   $("connection").hidden = Boolean(inbox);
@@ -618,6 +628,7 @@ function render() {
 
   $("service").textContent = serviceName(inbox.service);
   $("workbench-navigation").hidden = !workbenchViews.has(view);
+  $("navigation").querySelector('[data-value="review"], [data-value="lookback"]').dataset.value = lookback.available() ? "lookback" : "review";
   for (const [bar, current] of [["navigation", mainView(view)], ["workbench-navigation", view]]) {
     for (const link of $(bar).querySelectorAll("button")) {
       link.setAttribute("aria-current", link.dataset.value === current ? "page" : "false");
@@ -627,13 +638,14 @@ function render() {
   // A collection has its own entry beside the shelf.
   const collected = view === "shelf" && shelf.collected();
   if (collected) $("navigation").querySelector('[data-value="shelf"]').setAttribute("aria-current", "false");
+  if (view === "lookback" && ["notes", "reports"].includes(lookback.tab())) $("navigation").querySelector('[data-value="lookback"]').setAttribute("aria-current", "false");
   renderSide();
   document.body.classList.toggle("on-shelf", isShelf());
-  document.body.classList.toggle("on-page", isShelf() || view === "brief");
-  if (!isShelf()) fillColumn("");
+  document.body.classList.toggle("on-page", isShelf() || ["brief", "browse", "lookback"].includes(view) || asksHere());
+  if (!isShelf() && !["brief", "browse", "lookback"].includes(view) && !asksHere()) fillColumn("");
   const isInbox = view === "inbox";
   const isJobs = view === "jobs";
-  $("workspace-title").textContent = publicViews.get(view) ?? (view === "profile" ? "我的" : view === "review" ? "复盘" : view === "today" ? "今天" : view === "brief" ? "今日简报" : view === "shelf" ? shelf.title() : view === "research" ? "研究项目" : view === "members" ? "成员管理" : view === "trash" ? "废纸篓" : "订阅工作台");
+  $("workspace-title").textContent = publicViews.get(view) ?? (view === "profile" ? "我的" : view === "review" ? asksHere() ? "提问" : "复盘" : view === "lookback" ? lookback.title() : view === "today" ? "今天" : view === "brief" ? "今日简报" : view === "browse" ? "来源" : view === "shelf" ? shelf.title() : view === "research" ? "研究项目" : view === "members" ? "成员管理" : view === "trash" ? "废纸篓" : "订阅工作台");
   $("shelf-form").hidden = !canOpenView("shelf");
   $("import-panel").hidden = view !== "shelf" || !canImport(capabilities);
   if ($("import-panel").hidden) clearImport();
@@ -644,7 +656,7 @@ function render() {
   const groups = new Map(inbox.sources.map(source => [groupKey(source), source.group || "未分组"]));
   fillSelect($("group"), option("", "全部分组") + [...groups].sort((a, b) => a[1].localeCompare(b[1], "zh-CN")).map(([key, name]) => option(key, name)).join(""));
   fillSelect($("source"), option("", "全部来源") + filteredSources().map(source => option(source.id, source.name)).join(""));
-  $("check-actions").innerHTML = isShelf() || publicViews.has(view) || ["brief", "profile", "review", "research", "trash"].includes(view) ? "" : view === "members" ? button("刷新", "access-refresh") : isJobs ? button("刷新任务", "reload-jobs") : button(view === "overview" ? "刷新概览" : "刷新清单", "reload") +
+  $("check-actions").innerHTML = isShelf() || publicViews.has(view) || ["brief", "browse", "profile", "review", "lookback", "research", "trash"].includes(view) ? "" : view === "members" ? button("刷新", "access-refresh") : isJobs ? button("刷新任务", "reload-jobs") : button(view === "overview" ? "刷新概览" : "刷新清单", "reload") +
     button("单次收录", "clip") + (inbox.sources.length ? checkButton() : "");
   const failures = inbox.sources.filter(source => source.error);
   $("failures").innerHTML = (isInbox || view === "sources") && failures.length ? `<section class="warning" aria-label="检查未成功的来源">
@@ -658,8 +670,10 @@ function render() {
   const items = isInbox ? visibleItems() : [];
   if (isShelf()) renderShelf();
   else if (view === "brief") $("main-list").innerHTML = shelf.briefPage();
+  else if (view === "browse") $("main-list").innerHTML = shelf.sourcesPage();
   else if (view === "profile") $("main-list").innerHTML = renderProfile(capabilities);
   else if (view === "review") drawReview();
+  else if (view === "lookback") lookback.draw();
   else if (view === "research") research.render();
   else if (view === "trash") $("main-list").innerHTML = editor.renderBin();
   else if (view === "members") $("main-list").innerHTML = access.renderMembers();
@@ -854,6 +868,8 @@ const readingButton = (kind, id, label = "打开") => capabilities?.reading === 
 const readingKind = kind => kind === "doc" ? "文档" : "节目";
 const sectionName = (kind, section) => section === "summary" ? "小结" : kind === "job" ? "整理稿" : "正文";
 
+const sharing = ({ kind, owner, shared }) => kind !== "doc" || !owner || isGuest() ? "" :
+  owner !== capabilities.member ? "他人共享" : shared ? "共享中" : "";
 function renderShelf() {
   const page = shelfPage;
   const recentHTML = view === "today" && canUseRecentContinuity() && !page?.query && recentReading.items.length ?
@@ -863,8 +879,6 @@ function renderShelf() {
         `<div class="row"><div class="title"><h3>${esc(title || readingKind(target.kind))}</h3>
           <small>${readingKind(target.kind)}${deviceLabel ? ` · ${esc(deviceLabel)}` : ""}${confirmedAt > 0 ? ` · ${esc(date(confirmedAt))}` : ""}</small></div>${readingButton(target.kind, target.id)}</div>`).join("")}
     </section>` : "";
-  const sharing = ({ kind, owner, shared }) => kind !== "doc" || !owner || isGuest() ? "" :
-    owner !== capabilities.member ? "他人共享" : shared ? "共享中" : "";
   const waiting = isGuest() && !page?.query && !shelf.narrowed() && !page?.items.length ?
     '<p class="empty muted">还没有共享给你的文章。在「我的」复制编号，发给要共享文章的人。</p>' : null;
   const content = !page || page.loading ? '<p class="empty muted" role="status">正在读取资料…</p>' :
@@ -879,7 +893,7 @@ function renderShelf() {
     ${button("公共订阅", "view", "public")}${button("广场", "view", "square")}</div>` : "";
   const researchHTML = view === "today" && !page?.query ? research?.renderToday() ?? "" : "";
   if (shelf.available()) {
-    const { main, side } = shelf.render({ view, page, content, column: hasColumn(), pagination, sharing, recent: recentHTML, agenda: researchHTML,
+    const { main, side } = shelf.render({ view, page, content, column: hasColumn(), pagination, recent: recentHTML, agenda: researchHTML,
       reviews: view === "shelf" && picks.length ? `<section><h2>本次复盘</h2><p>已选 ${picks.length} 段。</p>${button("去复盘", "view", "review", "link")}</section>` : "",
       discover: publicHTML && `<section><h2>发现</h2>${publicHTML}</section>` });
     $("main-list").innerHTML = main;
@@ -1082,7 +1096,7 @@ async function listReviews() {
 
 function reviewTools() {
   if (!syncReview()) return "";
-  return `<div class="actions">${recentReviews.map((r,i) => button("恢复 · " + (r.title || r.target.id),"review-open",i)).join("")}
+  return `<div class="actions">${asksHere() ? "" : recentReviews.map((r,i) => button("恢复 · " + (r.title || r.target.id),"review-open",i)).join("")}
     ${relayReview() ? '<label>接力码 <input id="review-ref" autocomplete="off"></label>' + button("接收复盘","review-resolve") : ""}</div>
     ${picks.length || reviewDirty() ? `<label>标题 <input id="review-title" value="${esc(content.title)}"></label>
     <label>随保存同步的草稿 <textarea id="review-draft">${esc(content.draft || "")}</textarea></label>
@@ -1092,7 +1106,7 @@ function reviewTools() {
     ${relay ? '<p>接力码（5 分钟有效）<code>' + esc(relay) + '</code></p>' : ""}` : ""}`;
 }
 
-const reviewFields = new Set(["review-title", "review-draft", "review-ref", "review-question", "review-kind"]);
+const reviewFields = new Set(["review-title", "review-draft", "review-ref", "review-question", "review-kind", "review-scope"]);
 let composing = "";
 let reviewRedraw = false;
 document.addEventListener("compositionstart", ({target}) => { composing = reviewFields.has(target.id) ? target.id : ""; });
@@ -1118,6 +1132,7 @@ function drawReview() {
   const ref = $("review-ref")?.value;
   const { selectionStart, selectionEnd, scrollTop } = field ?? {};
   $("main-list").innerHTML = html;
+  if (asksHere()) fillColumn(askSide());
   answers.drawn(picks.length);
   composing = "";
   if (unkept) keepAnswer();
@@ -1260,6 +1275,8 @@ async function reviewAction(action, value) {
       if (!current()) return;
       detachReview();
       reportReady = false;
+      leftOut = [];
+      openParts.clear();
       picks = sources.map(({kind,id,rev,section,paragraph,quote}) => ({kind,id,rev,section,index:paragraph,text:quote}));
       content = {title:remote.title, draft:remote.draft,
         messages:remote.messages.map(({id,role,text,sourceIndices}) => ({id,role,text,sourceIndices}))};
@@ -1345,6 +1362,8 @@ function resetReview() {
   recentGeneration++;
   recentReviews = [];
   picks = [];
+  leftOut = [];
+  openParts.clear();
   reportReady = false;
   reviewStatus = "";
   reviewTicket++;
@@ -1486,7 +1505,115 @@ function togglePick(reader, index, control) {
   render();
 }
 
+// Where the service can look for paragraphs, the page lists the articles that would be sent, and one press sends them.
+const asksHere = () => view === "review" && lookback.available();
+// Articles that were taken out on this page. They stay there, so that they can be put back.
+let leftOut = [];
+const materialKey = ({ kind, id }) => `${kind} ${id}`;
+function materials() {
+  const groups = new Map();
+  picks.forEach((pick, index) => {
+    const key = materialKey(pick);
+    if (!groups.has(key)) groups.set(key, { key, title: pick.title, place: pick.place, rows: [] });
+    groups.get(key).rows.push({ pick, index });
+  });
+  return [...groups.values()];
+}
+
+// Begins with a question from another page. What the person chose by hand is used as it is.
+function askLibrary(question, scope, topic, sought) {
+  if (!canOpenView("review") || answering()) return false;
+  if (content.messages.length && question) {
+    if (reviewDirty() && !window.confirm("这里还有没保存的问答或草稿。开始新的提问会清空它们，继续？")) return false;
+    resetReview();
+  }
+  // What was found for the question before does not belong to this one.
+  if (!content.messages.length) {
+    leftOut = [];
+    if (picks.some(pick => pick.found)) invalidatePicks(pick => pick.found, "");
+  }
+  setView("review");
+  remember();
+  answers.begin(question, scope, topic, sought);
+  listReviews();
+  if (picks.length || !question) verifyReview();
+  else answers.gather();
+  render();
+  $(question ? "workspace-title" : "review-question")?.focus();
+  return true;
+}
+
+function gathered(items) {
+  // Another search replaces what the one before found, but not what the person chose. A conversation keeps everything.
+  if (!content.messages.length) {
+    picks = picks.filter(pick => !pick.found);
+    leftOut = [];
+  }
+  const rows = items.flatMap(item => item.paragraphs.map(({ section, paragraph, text }) => ({ kind: item.kind, id: item.id, rev: item.rev, section, index: paragraph,
+    text: text.trim(), title: item.title, place: [item.category, item.source].filter(Boolean).join("，"), found: true })));
+  if (rows.length && addPicks(rows)) return true;
+  changedPicks(Boolean(content.messages.length));
+  return false;
+}
+
+function changeMaterial(key, wanted) {
+  if (wanted) {
+    const entry = leftOut.find(group => group.key === key);
+    const added = entry ? addPicks(entry.rows) : 0;
+    if (added) {
+      const rest = entry.rows.filter(row => !picks.includes(row));
+      leftOut = leftOut.filter(group => group !== entry);
+      if (rest.length) notify(`选材最多 ${mostPicks()} 段，这篇已加入 ${added} 段，还有 ${rest.length} 段没有加入。`, true);
+    }
+  } else if (mayDrop()) {
+    const rows = picks.filter(pick => materialKey(pick) === key);
+    if (content.messages.length) detachKeepingDraft();
+    const kept = [...leftOut.filter(group => group.key !== key), { key, title: rows[0].title, place: rows[0].place, rows }];
+    invalidatePicks(pick => rows.includes(pick), "");
+    leftOut = kept;
+  }
+  render();
+  [...$("main-list").querySelectorAll("[data-material]")].find(box => box.dataset.material === key)?.focus();
+}
+
+function renderAsk() {
+  if (foregroundCheck === reviewTicket) return '<p class="empty muted" role="status">正在核对来源和权限…</p>';
+  const groups = materials();
+  const about = place => place ? `<small>${esc(place)}</small>` : "";
+  const parts = ({ rows }) => rows.map(({ pick, index }) => `<div class="quote" id="material-${index}"><p class="muted">[${index + 1}] ${sectionName(pick.kind, pick.section)} · 第 ${pick.index + 1} 段</p>
+    <blockquote class="review-quote">${esc(pick.text)}</blockquote><div class="actions">${button("看原文", "review-cite", index, "link")}${button("移除", "review-remove", index, "link")}</div></div>`).join("");
+  const list = groups.map(group => `<div class="material"><label class="check"><input type="checkbox" data-material="${esc(group.key)}" checked ${answers.asking() ? "disabled" : ""}>
+      <span><b>${esc(group.title || "资料")}</b>${about([group.place, `${group.rows.length} 段`].filter(Boolean).join("，"))}</span></label>
+      <details data-parts="${esc(group.key)}" ${openParts.has(group.key) ? "open" : ""}><summary>查看段落</summary>${parts(group)}</details></div>`).join("") +
+    leftOut.filter(group => !groups.some(({ key }) => key === group.key)).map(group => `<div class="material"><label class="check"><input type="checkbox" data-material="${esc(group.key)}" ${answers.asking() ? "disabled" : ""}>
+      <span><b>${esc(group.title || "资料")}</b>${about([group.place, "不发送"].filter(Boolean).join("，"))}</span></label></div>`).join("");
+  const kept = reviewTools();
+  return `<div class="shelf-page ask-page"><p>${button("‹ 复盘", "view", "lookback", "link")}</p>${answers.turns(content)}
+    ${reviewStatus ? `<p role="status">${esc(reviewStatus)}</p>` : ""}${answers.askForm(groups.length)}${content.messages.length ? answers.sendLine() : ""}
+    ${groups.length || leftOut.length ? `<section class="look-block"><div class="day-head"><h2>${content.messages.length ? "使用的资料" : "将发送的资料"}</h2><small class="muted">${groups.length} 篇，${picks.length} 段</small></div>${list}</section>${content.messages.length ? "" : answers.sendLine()}` : ""}
+    <section class="look-block"><h2>选材</h2><div class="actions">${button("按关键词找段落", "find-open")}${button("去书架选材", "view", "shelf")}
+      ${picks.length ? `${answers.excerpt()}${button("清空选材", "review-clear")}` : ""}</div>
+      <p class="muted">也可以打开一篇资料，在段落操作中选择「加入复盘」。摘录不调用模型，不计费。</p></section>
+    ${kept ? `<details class="look-block" id="review-more" ${showsMore ? "open" : ""}><summary>标题、草稿和接力</summary>${kept}</details>` : ""}</div>`;
+}
+const openParts = new Set();
+let showsMore = false;
+document.addEventListener("toggle", ({ target }) => {
+  if (target.id === "review-more") showsMore = target.open;
+  if (target.dataset?.parts) openParts[target.open ? "add" : "delete"](target.dataset.parts);
+}, true);
+
+function askSide() {
+  if (foregroundCheck === reviewTicket) return "";
+  const sources = content.messages.length ? picks.map((pick, index) => `<button type="button" class="side-source" data-action="review-cite" data-value="${index}"><b>${index + 1}　${esc(pick.title || "资料")}</b>
+    <small>${sectionName(pick.kind, pick.section)} · 第 ${pick.index + 1} 段</small></button>`).join("") : "";
+  const recent = recentReviews.map((review, index) => `<button type="button" class="side-line" data-action="review-open" data-value="${index}"><span>${esc(review.title || "未命名")}</span></button>`).join("");
+  return (sources ? `<section><div class="side-head"><h2>出处</h2></div>${sources}</section>` : "") +
+    (recent ? `<section><div class="side-head"><h2>最近提问</h2></div>${recent}</section>` : "");
+}
+
 function renderReview() {
+  if (asksHere()) return renderAsk();
   if (foregroundCheck === reviewTicket) return '<p role="status">正在核对来源和权限…</p>';
   const title = reportReady ? "摘录报告" : "本次选材";
   const cards = picks.map((p, i) => `<article class="review-card">
@@ -1532,6 +1659,7 @@ function matchesPick(p, data) {
 
 // `readable` means the person can still open the source and only its text changed.
 function invalidatePicks(predicate, reason, readable = false) {
+  if (reason) leftOut = leftOut.filter(({ rows }) => !rows.some(predicate));
   if (!picks.some(predicate)) return;
   const keep = !reason || (readable && !reviewDeadline && reviewDirty());
   if (!keep && (savedReview || pendingReview || content.messages.length || content.draft)) { clearPrivateReview(true); return; }
@@ -3613,8 +3741,8 @@ let stepping = false, laterStep = null, backing = null;
 // So a step holds a number only. The list goes with the session.
 let choices = [];
 function place() {
-  if (view !== "shelf" || !inbox) return { view };
-  const chosen = JSON.stringify(shelf.choice());
+  if (!["shelf", "lookback"].includes(view) || !inbox) return { view };
+  const chosen = JSON.stringify((view === "shelf" ? shelf : lookback).choice());
   if (chosen === "{}") return { view };
   if (!choices.includes(chosen)) choices.push(chosen);
   return { view, choice: choices.indexOf(chosen) };
@@ -3804,6 +3932,7 @@ function setView(next) {
     pairingTicket = null;
     access.leave();
     shelf.clear();
+    lookback.clear();
     $("shelf-query").value = "";
   }
   view = next;
@@ -3816,10 +3945,12 @@ function enter(name) {
   if (publicViews.has(name)) loadPublicView();
   else if (name === "profile") refreshProfile(false);
   else if (name === "review") { listReviews(); verifyReview(); }
+  else if (name === "lookback") { render(); shelf.loadFacets(); lookback.load(); }
   else if (name === "research") research.enter();
   else if (name === "members") access.enter();
   else if (name === "trash") editor.loadBin();
   else if (name === "brief") { render(); shelf.loadFacets(); shelf.loadBrief(); }
+  else if (name === "browse") { render(); shelf.loadFacets(); shelf.loadHome(); shelf.loadSources(); }
   else if (isShelf()) loadShelf();
   else if (["jobs", "overview", "results"].includes(name)) run(loadJobs);
   else return false;
@@ -4105,6 +4236,7 @@ function addedToShelf(id = "") {
   }
   if (isShelf()) loadShelf();
   else shelf.loadFacets();
+  if (view === "lookback") lookback.load();
 }
 
 function importForm() {
@@ -4537,19 +4669,25 @@ exact = globalThis.createExactMarks({
 shelf = globalThis.createShelf({
   $, esc, button, option, post, notify, errorText,
   // A late reply must not redraw a page on which something is being typed.
-  rerender: () => { if (inbox) isShelf() || view === "brief" ? render() : renderSide(); },
+  rerender: () => { if (inbox) isShelf() || ["brief", "browse", "lookback"].includes(view) ? render() : renderSide(); },
+  fillColumn,
+  // Subscriptions that are not checked on a schedule, and the daily schedule that starts them again.
+  paused: () => canSchedule ? inbox.sources.filter(source => !source.id.startsWith("single-") && canAutomate(source) && !minutes(source)) : [],
+  resume: (id, back) => changeInterval(getSource(id), 1440, back),
+  sharing, lookback: () => lookback.available(), page: () => view === "lookback" ? lookback.tab() : "",
   capabilities: () => capabilities, marks: canSyncPersonal,
   lost: () => disconnect("会话已失效，请重新连接。", true),
-  find: (kind, id) => shelfPage?.items.find(item => item.kind === kind && item.id === id),
+  find: (kind, id) => shelfPage?.items.find(item => item.kind === kind && item.id === id), others: (kind, id) => lookback.find(kind, id),
   items: () => shelfPage?.items ?? [],
-  idle: () => view === "shelf" && !busy && !$("dialog").open && !document.activeElement?.closest?.("input, select, textarea"),
-  reread: rereadShelf, place: () => [view, shelfPage?.query, shelfPage?.cursors],
+  idle: () => (view === "shelf" || view === "lookback") && !busy && !$("dialog").open && !document.activeElement?.closest?.("input, select, textarea"),
+  reread: rereadShelf, place: () => [view, shelfPage?.query, shelfPage?.cursors, lookback.choice()],
   canWrite: () => canImport(capabilities), openDoc: id => openReader("doc", linkTo(id)), nameFor: contentName,
   readable: item => item.kind !== "doc" || !documentAccess.unavailable.has(item.id),
   waiting: () => inbox.items.filter(item => item.state === "new" && selectable(item)).length,
   canCheck: () => canManage && inbox.sources.length > 0,
   canCollect: () => canManage, canNote: () => editor.available(), canOpen: name => canOpenView(name),
   desk: () => isGuest() ? [] : [
+    ["来源", canOpenView("browse") ? [{ name: "浏览来源", view: "browse", sign: "feed" }] : []],
     ["研究", research?.available() ? [{ name: "研究项目", view: "research", sign: "research" }] : []],
     ["工作台", [{ name: "订阅与待处理", view: "inbox", sign: "feed", count: inbox.items.filter(item => item.state === "new").length },
       { name: "任务中心", view: "jobs", sign: "tasks" },
@@ -4566,7 +4704,27 @@ shelf = globalThis.createShelf({
     remember();
   },
   changed: () => { if (view === "shelf") { stepView(true); remember(); } },
-  load: () => { if (isShelf()) loadShelf(); }
+  load: () => { if (isShelf()) loadShelf(); else if (view === "lookback") lookback.load(); }
+});
+
+lookback = globalThis.createLookBack({
+  $, esc, button, option, post, notify, errorText, fillColumn,
+  rerender: () => { if (inbox && view === "lookback") render(); },
+  capabilities: () => capabilities, lost: () => disconnect("会话已失效，请重新连接。", true),
+  day: time => shelf.when(time), row: item => shelf.row(item), opener: item => shelf.opener(item, item.title || "未命名"),
+  week: () => shelf.weekTool(), reports: () => shelf.count("报告"), readable: item => item.kind !== "doc" || !documentAccess.unavailable.has(item.id),
+  plain: quote => readerView.text(quote, 0, readerView.survey([quote])).trim(),
+  agenda: () => research?.renderToday() ?? "", canAsk: () => canOpenView("review"), ask: askLibrary,
+  read: (kind, id, { opener, section, paragraph }) => openReader(kind, { dataset: { value: id } }, null, { opener, section, paragraph }),
+  show: choose => {
+    const before = stepping;
+    stepping = true;
+    if (view !== "lookback") setView("lookback");
+    stepping = before;
+    choose();
+    stepView();
+    remember();
+  }
 });
 
 // Stands in for the control that opened a document, so that the focus finds it in the list later.
@@ -4606,7 +4764,7 @@ answers = globalThis.createAnswers({
   $, esc, button, modal, notify, post, run, errorText, offline: connectionFailure, rerender: () => { if (inbox && view === "review") render(); },
   fail: (status, message) => new APIError(status, message),
   capabilities: () => capabilities, lost: () => disconnect("会话已失效，请重新连接。", true),
-  review: () => content, picks: () => picks, sources: reviewSources, paragraphs, most: mostPicks, pick: addPicks,
+  listed: asksHere, gathered, review: () => content, picks: () => picks, sources: reviewSources, paragraphs, most: mostPicks, pick: addPicks,
   size: words => new TextEncoder().encode(JSON.stringify([reviewSources(), content, words])).length,
   reportKey: text => JSON.stringify([text, reviewSources()]), reading: () => reading, save: saveText, added: addedToShelf,
   expiring: () => reviewDeadline > 0,
@@ -4659,6 +4817,7 @@ editor = globalThis.createEditor({
     $("import-panel").open = true;
     $("import-file").focus();
   },
+  canSubscribe: () => canManage, subscribe: () => sourceForm(),
   preview: editorPreview,
   added: addedToShelf,
   removed: id => { discardUnavailableReading("doc", new Set([id])); addedToShelf(id); },
@@ -4671,7 +4830,7 @@ research = globalThis.createInvestment?.({
   $, esc, button, option, modal, notify, post, errorText, disconnect, paragraphs, download,
   offline: connectionFailure, link: (url, label) => externalLink(url, label) || esc(label),
   capabilities: () => capabilities, sources: () => inbox?.sources.filter(source => !source.id.startsWith("single-")) ?? [],
-  rerender: render, showing: () => view === "research",
+  fillColumn, rerender: render, showing: () => view === "research",
   show: () => {
     if ($("dialog").open) $("dialog").close();
     stopReading();
@@ -4724,10 +4883,11 @@ function connect(last = null) {
     const home = isGuest() ? "shelf" : "today";
     const { view: wanted } = last ?? {};
     choices = Array.isArray(last?.choices) ? last.choices : [];
-    const start = (["shelf", "profile", "trash"].includes(wanted) || workbenchViews.has(wanted)) && canOpenView(wanted) ? wanted : home;
+    const start = (["shelf", "profile", "trash", "lookback", "browse"].includes(wanted) || workbenchViews.has(wanted)) && canOpenView(wanted) ? wanted : home;
     stepping = true;
     if (canOpenView(start)) setView(start);
     if (start === "shelf" && wanted === "shelf") shelf.choose(choiceOf(last));
+    if (start === "lookback") lookback.choose(choiceOf(last));
     stepping = false;
     stepView(true); // Also over a step that a reload left open.
     remember();
@@ -4849,7 +5009,7 @@ $("issued-enter").addEventListener("click", () => {
   connect();
 });
 
-const hasUnsaved = () => composer !== null || answers.asking() || answers.written() || editor.unsaved() || research?.dirty() || reviewDirty() || personalDrafts.size > 0 || readingDrafts.size > 0 || exact.unsaved();
+const hasUnsaved = () => composer !== null || answers.asking() || answers.written() || lookback.written() || editor.unsaved() || research?.dirty() || reviewDirty() || personalDrafts.size > 0 || readingDrafts.size > 0 || exact.unsaved();
 function leaveSession() {
   if (hasUnsaved() && !window.confirm("有未保存的划线、批注、个人状态、复盘草稿或未发布的内容，断开后会清空。仍要断开？")) return;
   disconnect();
@@ -4895,11 +5055,16 @@ async function verifyDocumentAccess() {
   for (const item of reading?.related?.items ?? []) if (item.kind === "doc") ids.add(item.id);
   const found = answers.found();
   for (const id of found) ids.add(id);
+  if (view === "lookback") for (const id of lookback.documents()) ids.add(id);
   if (!ids.size) return;
 
   let versions;
   try {
-    versions = await post("versions", { ids: [...ids] });
+    // The service answers for 500 at once.
+    const all = [...ids], parts = [];
+    for (let n = 0; n < all.length; n += 500) parts.push(post("versions", { ids: all.slice(n, n + 500) }));
+    const replies = await Promise.all(parts);
+    versions = replies.length === 1 ? replies[0] : Object.assign({}, ...replies);
   } catch (error) {
     if (scope === documentAccess && [401, 403].includes(error.status)) throw error;
     return;
@@ -5184,6 +5349,7 @@ $("dialog").addEventListener("close", () => {
   if (reader) exact.closed(reader);
   // Where the person left off and what is recommended may have changed.
   if (reader?.data && inbox && isShelf() && !shelfPage?.query) shelf.loadHome();
+  if (reader?.data && inbox && view === "lookback") lookback.load();
   research?.closed();
   activeJob = null;
   pendingBatch = pendingSchedule = null;
@@ -5277,6 +5443,7 @@ function stepTo(next) {
         shelf.choose(choiceOf(next));
         $("shelf-query").value = "";
       }
+      if (view === "lookback") lookback.choose(choiceOf(next));
       remember();
       if (!enter(view)) render();
     }
@@ -5318,6 +5485,7 @@ $("dialog").addEventListener("input", event => {
 });
 
 document.addEventListener("change", event => {
+  if (event.target.dataset.material !== undefined) return changeMaterial(event.target.dataset.material, event.target.checked);
   if (busy || !inbox) return;
   const jobId = event.target.dataset.jobSelect;
   if (canBatch && jobId !== undefined) {
@@ -5375,9 +5543,13 @@ document.addEventListener("click", event => {
   }
   const item = getItem(value);
   const source = getSource(value);
-  if (publicAction(action, value) || access.act(action, value) || exact.act(action, value) || research?.act(action, value) || shelf.act(action, value) || answers.act(action, value) || comfort.act(action) || editor.act(action, value)) return;
+  if (publicAction(action, value) || access.act(action, value) || exact.act(action, value) || research?.act(action, value) || shelf.act(action, value) || lookback.act(action, value, control) || answers.act(action, value) || comfort.act(action) || editor.act(action, value)) return;
   switch (action) {
     case "profile-disconnect": leaveSession(); return;
+    case "profile-tab":
+      profileTab = value; render();
+      $("main-list").querySelector(`[data-action="profile-tab"][data-value="${value}"]`)?.focus();
+      return;
     case "profile-refresh":
       refreshProfile(true); return;
     case "device-pair":
@@ -5415,6 +5587,7 @@ document.addEventListener("click", event => {
         stepView();
         remember();
       }
+      if (view === "lookback") { lookback.clear(); stepView(); remember(); }
       if (enter(value)) return;
       break;
     case "shelf-retry":
@@ -5440,6 +5613,7 @@ document.addEventListener("click", event => {
     case "nav": case "column": {
       toggleColumn(action === "nav" ? "nav" : "side");
       if (isShelf()) renderShelf();
+      else if (inbox && hasSideColumn()) render();
       return;
     }
     case "reader-edit":

@@ -16,10 +16,13 @@ globalThis.createAnswers = host => {
   const paid = "已经发出的请求可能产生费用。";
 
   let question = "", kind = "answer";
+  // What the materials are looked for with, when the question itself carries instructions too.
+  let about = "";
+  let scope = "", topic = "", gathering = false; // where the service looks for paragraphs
   let asking = null;          // { body, review, sent, stopping, trouble, timer }
   const reports = new Map();  // What was saved as a report on this page, by its text and sources.
   let search = null;          // The paragraphs found by keywords.
-  let ticket = 0;
+  let ticket = 0, searched = 0;
   const abandoned = new Map(); // By id, with the turn if this page asked it. Questions given up without a connection. The service may still be working on them.
 
   const available = () => host.capabilities()?.reviewAnswers === true;
@@ -57,6 +60,48 @@ globalThis.createAnswers = host => {
         ${button("核对并发送", "answer-ask", "", "primary")}</div></div>`;
   }
 
+  // The same on the page that lists every article which would be sent.
+  const scopes = { "": "全部资料", recent: "近 30 天", noted: "有笔记的文章" };
+  function askForm(count) {
+    if (asking) return form(count);
+    const talk = host.review().messages.length > 0;
+    const pick = (value, name, chosen) => `<option value="${esc(value)}"${value === chosen ? " selected" : ""}>${esc(name)}</option>`;
+    return `<section class="ask-box">${talk ? "<h2>继续提问</h2>" : ""}<textarea id="review-question" rows="${talk ? 2 : 3}" maxlength="4800" aria-label="问题" placeholder="${count ? "例如：这几篇对成本的看法有什么不同？" : "向资料库提问"}"></textarea>
+      <div><label class="link-choice"><span class="unseen">范围</span><select id="review-scope">${topic ? pick("topic", `主题「${topic}」`, scope) : ""}${Object.entries(scopes).map(([value, name]) => pick(value, name, scope)).join("")}</select></label>
+      ${button(gathering ? "正在找资料…" : count ? talk ? "补充资料" : "重新找资料" : "继续", "answer-gather", "", "", gathering)}</div></section>`;
+  }
+  function sendLine() {
+    if (asking || !host.picks().length) return "";
+    if (!available()) return '<p class="muted">这个服务没有开启模型提问。可以把选材存为摘录。</p>';
+    if (!model()) return `<div class="send-line"><span>选一个自己的模型后，可以发送。费用由服务商向你收取。</span>${button("选择模型", "answer-model")}</div>`;
+    const told = history(host.review().messages), size = [...told.map(turn => turn.text), ...host.picks().map(pick => pick.text)].reduce((sum, text) => sum + [...text].length, 0);
+    return `<div class="send-line"><span>发送给 ${esc(providers[host.capabilities().episodeTerms.provider] ?? "")} 的 ${esc(model())}，约 ${size} 字${told.length ? `，包括最近 ${told.length} 条问答` : ""}。费用由服务商向你收取。</span>
+      <div class="actions"><label class="link-choice"><span class="unseen">方式</span><select id="review-kind">${Object.entries(kinds).map(([value, name]) =>
+        `<option value="${value}"${value === kind ? " selected" : ""}>${name}</option>`).join("")}</select></label>${button("发送", "answer-ask", "", "primary", gathering)}</div></div>`;
+  }
+
+  async function gather() {
+    const words = about || question.trim();
+    if (!words) { notify("请先写下问题。", true); return $("review-question")?.focus(); }
+    if (gathering || asking) return;
+    const turn = ++searched;
+    gathering = true;
+    host.rerender();
+    let found = null;
+    try {
+      const reply = await post("review_find", { question: [...words].slice(0, 4800).join(""), ...(scope === "topic" ? { tag: topic } : scope ? { scope } : {}) });
+      if (turn === searched && Array.isArray(reply?.items)) found = reply.items;
+    } catch (error) {
+      if (turn !== searched) return;
+      if (error.status === 401) return host.lost();
+      notify(host.errorText(error), true);
+    }
+    if (turn !== searched) return;
+    gathering = false;
+    if (found && !host.gathered(found) && !found.length) notify("没有找到相关资料。换个说法，或按关键词找段落。", true);
+    host.rerender();
+  }
+
   // Values that must survive a redraw, and the numbers in the text that lead to a paragraph.
   function drawn(count) {
     if ($("review-question")) $("review-question").value = question;
@@ -79,8 +124,8 @@ globalThis.createAnswers = host => {
     }
   }
 
-  document.addEventListener("input", ({ target }) => { if (target.id === "review-question") question = target.value; });
-  document.addEventListener("change", ({ target }) => { if (target.id === "review-kind" && Object.hasOwn(kinds, target.value)) kind = target.value; });
+  document.addEventListener("input", ({ target }) => { if (target.id === "review-question") { question = target.value; about = ""; } });
+  document.addEventListener("change", ({ target }) => { if (target.id === "review-kind" && Object.hasOwn(kinds, target.value)) kind = target.value; if (target.id === "review-scope") scope = target.value; });
 
   // ---- Asking
 
@@ -107,6 +152,8 @@ globalThis.createAnswers = host => {
     if (review.messages.length > 198) return notify("这次复盘的问答已达上限，请新建一次。", true);
     const body = { id: crypto.randomUUID(), kind, question: words, history: history(review.messages), sources, choice: choice() };
     proposed = { body, review, model: model() };
+    // The page has shown everything already.
+    if (host.listed()) return send();
     const size = [words, ...body.history.map(turn => turn.text), ...sources.map(source => source.quote)].reduce((sum, text) => sum + [...text].length, 0);
     modal("发送给模型", `<p>以下内容会发给 ${esc(providers[host.capabilities().episodeTerms.provider] ?? "")} 的 <strong>${esc(model())}</strong>，费用由服务商向你收取。</p>
       <dl class="answer-check"><dt>${kinds[kind]}</dt><dd>${esc(words)}</dd>
@@ -119,7 +166,7 @@ globalThis.createAnswers = host => {
   function send() {
     const chosen = proposed;
     proposed = null;
-    $("dialog").close();
+    if ($("dialog").open) $("dialog").close();
     if (!chosen || asking) return;
     if (chosen.review !== host.review() || JSON.stringify(chosen.body.sources) !== JSON.stringify(host.sources()) || chosen.body.choice !== choice()) {
       return notify("选材或模型刚刚变化，请核对后再发送。", true);
@@ -235,6 +282,7 @@ globalThis.createAnswers = host => {
   // The review is gone, so is its question. The service is told, if it can be reached.
   function drop() {
     proposed = null;
+    if (gathering) { gathering = false; searched++; }
     if (!asking) return;
     clearTimeout(asking.timer);
     abandoned.set(asking.body.id, asking);
@@ -425,6 +473,7 @@ globalThis.createAnswers = host => {
   function act(action, value) {
     switch (action) {
       case "answer-ask": ask(); return true;
+      case "answer-gather": gather(); return true;
       case "answer-send": send(); return true;
       case "answer-stop": stop(); return true;
       case "answer-model": host.chooseModel(); return true;
@@ -454,12 +503,14 @@ globalThis.createAnswers = host => {
   }
 
   return {
-    act, form, turns, drawn, drop, hide,
+    act, form, askForm, sendLine, gather, turns,
+    begin(words, where, tag, sought) { if (words) question = words; topic = tag; scope = tag ? "topic" : where; about = sought ?? ""; },
+     drawn, drop, hide,
     found: () => search && $("find-results") ? search.found.filter(({ data }) => data.kind === "doc").map(({ data }) => data.id) : [], basisPanel, loadBasis,
     excerpt: () => saves() ? reportButton(host.reportKey(""), "excerpt-report") : "",
     asking: () => Boolean(asking), written: () => Boolean(question.trim()),
     isReport: reader => reader.kind === "doc" && reader.data?.labels?.category === "报告" && Boolean(host.capabilities()?.reports),
     gone(ids) { for (const [key, { id }] of reports) if (ids.has(id)) reports.delete(key); },
-    reset() { clearTimeout(asking?.timer); asking = proposed = null; question = ""; kind = "answer"; reports.clear(); abandoned.clear(); writing = search = null; }
+    reset() { clearTimeout(asking?.timer); asking = proposed = null; question = scope = topic = about = ""; kind = "answer"; gathering = false; ticket++; searched++; reports.clear(); abandoned.clear(); writing = search = null; }
   };
 };

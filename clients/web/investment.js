@@ -2,7 +2,7 @@
 globalThis.createInvestment = host => {
   "use strict";
   const { $, esc, button, option, modal, notify, post, disconnect, rerender } = host;
-  const tabs = { overview: "概览", judgement: "判断与证据", metrics: "指标", review: "评审", calendar: "日历", reports: "报告与决策" };
+  const tabs = { overview: "概览", judgement: "判断", metrics: "指标", review: "评审", calendar: "日历", reports: "报告" };
   const types = {
     thesis: "判断", condition: "条件", metric: "指标", observation: "数值", evidence: "证据", link: "关联", option: "方案",
     task: "待办", event: "事件", decision: "决策", signal: "提醒", suggestion: "模型建议", report: "报告"
@@ -419,6 +419,7 @@ globalThis.createInvestment = host => {
   function render() {
     const main = $("main-list");
     if (!project) {
+      host.fillColumn("");
       $("workspace-title").textContent = "研究项目";
       main.innerHTML = renderList();
       return;
@@ -443,6 +444,21 @@ globalThis.createInvestment = host => {
       <nav class="inv-tabs" aria-label="项目内容">${Object.entries(tabs).filter(([id]) => id !== "review" || reviews.capable()).map(([id, name]) =>
         `<button type="button" data-action="inv-tab" data-value="${id}" aria-current="${id === tab ? "page" : "false"}">${name}</button>`).join("")}</nav>
       ${body}</div>`;
+    host.fillColumn(projectSide());
+  }
+
+  // What waits for the person stays beside whichever tab is open.
+  function projectSide() {
+    if (past) return "";
+    const open = current("task").filter(item => item.data.state === "open");
+    const unsure = signals().filter(item => item.data.result === "unverified");
+    const stale = !editable() ? [] : current("thesis").filter(item => !["refuted", "retired"].includes(item.data.status)
+      && (item.data.status !== "supported" || item.data.nextReview && item.data.nextReview <= project.today));
+    const block = (name, lines) => lines.length ? `<section><div class="side-head"><h2>${name}</h2></div>${lines.join("")}</section>` : "";
+    const more = items => items.length > 5 ? [`<p class="muted">另有 ${items.length - 5} 条</p>`] : [];
+    return block("待复核", [...stale.slice(0, 5).map(item => `<div class="side-item"><span>${esc(item.data.statement)}</span> ${button("复核", "inv-edit", key(item), "link")}</div>`), ...more(stale)]) +
+      block("待核实", [...[...open.map(item => item.data.question), ...unsure.map(item => label(key(item)) + "（数据待核实）")].slice(0, 5).map(text => `<div class="side-item"><span>${esc(text)}</span></div>`), ...more([...open, ...unsure])]) +
+      block("下一事件", upcoming().slice(0, 3).map(([date, item]) => `<div class="side-item"><span>${esc(label(key(item)))}</span><small>${esc(date)}</small></div>`));
   }
 
   function renderList() {
@@ -550,10 +566,15 @@ globalThis.createInvestment = host => {
 
   function evidenceList(item) {
     const found = evidenceFor(item.type, item.id), counts = past ? null : project.sources[key(item)];
-    return `${counts?.[0] > 1 ? `<p class="muted">${counts[0]} 条证据，${counts[1]} 个独立来源</p>` : ""}
-      ${found.length ? `<ul class="inv-evidence">${found.map(({ link, evidence }) => `<li>${chip(word("relation", link.data.relation))}
+    const lines = entries => `<ul class="inv-evidence">${entries.map(({ link, evidence }) => `<li>${chip(word("relation", link.data.relation))}
         ${quoteLink(evidence)}<span class="muted">${esc([word("nature", evidence.data.nature), positionText(evidence.data.position), word("informant", evidence.data.informant), evidence.data.subject, word("verdict", evidence.data.verdict), link.data.note].filter(Boolean).join(" · "))}</span>
-        ${editable() ? button("修改", "inv-edit", key(evidence), "inv-small") : ""}</li>`).join("")}</ul>` : ""}
+        ${editable() ? button("修改", "inv-edit", key(evidence), "inv-small") : ""}</li>`).join("")}</ul>`;
+    // What speaks for and against stands side by side, the rest below.
+    const sides = ["supports", "opposes"].map(relation => found.filter(({ link }) => link.data.relation === relation));
+    const other = found.filter(({ link }) => !["supports", "opposes"].includes(link.data.relation));
+    return `${counts?.[0] > 1 ? `<p class="muted">${counts[0]} 条证据，${counts[1]} 个独立来源</p>` : ""}
+      ${sides.some(side => side.length) ? `<div class="inv-sides">${sides.map((side, index) => `<div><h4>${index ? "反驳" : "支持"}</h4>${side.length ? lines(side) : '<p class="muted">暂无</p>'}</div>`).join("")}</div>` : ""}
+      ${other.length ? lines(other) : ""}
       ${editable() ? button("添加证据", "inv-evidence", key(item), "inv-small") : ""}`;
   }
 
@@ -1052,6 +1073,7 @@ globalThis.createInvestment = host => {
       <label>名称<input name="name" value="${esc(data.name)}" required maxlength="120" autocomplete="off"></label>
       <label>研究问题<textarea name="question" rows="2" maxlength="1000">${esc(data.question)}</textarea></label>
       ${existing ? "" : '<div id="inv-picks"></div>'}
+      <details class="inv-more"${existing ? " open" : ""}><summary>更多设置</summary>
       <fieldset><legend>研究对象</legend><div class="inv-inline">
         <label>公司或对象<input name="subject" value="${esc(subject.name)}" autocomplete="off"></label><label>市场<input name="market" value="${esc(subject.market)}" autocomplete="off"></label>
         <label>代码<input name="code" value="${esc(subject.code)}" autocomplete="off"></label><label>类别<input name="class" value="${esc(subject.class)}" autocomplete="off"></label>
@@ -1059,7 +1081,7 @@ globalThis.createInvestment = host => {
       <label>复核周期${select("cycle", [["", "不设定"], ...Object.entries(words.cycle)], data.cycle)}</label>
       <label>时区<input name="timezone" value="${esc(data.timezone)}" required autocomplete="off"></label>
       ${settings ? `<label class="inv-flag"><input type="checkbox" name="external"${data.external ? " checked" : ""}><span>允许调查查询外部公开数据<small>目前只有 SEC。调查在 Mac 上运行，每次查询都会在计划里列出，由你批准。</small></span></label>
-        <label>保密词<textarea name="secrets" rows="2">${esc(data.secrets?.join("\n"))}</textarea><small>每行一个，例如项目代号。外部查询里出现这些词就不会发出。</small></label>` : ""}`, existing ? "保存" : "新建", () => {
+        <label>保密词<textarea name="secrets" rows="2">${esc(data.secrets?.join("\n"))}</textarea><small>每行一个，例如项目代号。外部查询里出现这些词就不会发出。</small></label>` : ""}</details>`, existing ? "保存" : "新建", () => {
       const next = { ...data, name: input("name"), timezone: input("timezone") };
       for (const name of ["topic", "question", "cycle"]) if (input(name)) next[name] = input(name); else delete next[name];
       const target = Object.fromEntries([["name", "subject"], ["market", "market"], ["code", "code"], ["class", "class"], ["currency", "currency"]]

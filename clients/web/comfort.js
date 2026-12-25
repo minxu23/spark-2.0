@@ -137,10 +137,12 @@ globalThis.createComfort = host => {
       return;
     }
     if (!single || event.metaKey || event.ctrlKey || event.altKey || event.repeat && !["j", "k"].includes(key) || typing(event.target)) return;
-    const views = { 1: "today", 2: "shelf", 3: "review", 4: "profile" };
-    const tab = Object.hasOwn(views, key) ? $("navigation").querySelector(`[data-value="${views[key]}"]`) : null;
+    const views = { 1: ["today"], 2: ["shelf"], 3: ["lookback", "review"], 4: ["profile"] };
+    // A service with the newer 复盘 names it differently.
+    const place = Object.hasOwn(views, key) ? views[key].map(name => `[data-value="${name}"]`).join(",") : "";
+    const tab = place ? $("navigation").querySelector(place) : null;
     if (!host.busy() && (key === "/" || tab && tab.getAttribute("aria-current") !== "page") && !host.mayLeave()) return event.preventDefault();
-    const done = key === "/" ? search() : Object.hasOwn(views, key) ? press($("navigation"), `[data-value="${views[key]}"]`) :
+    const done = key === "/" ? search() : place ? press($("navigation"), place) :
       $("dialog").open ? inReader(key) : onList(key);
     if (done) event.preventDefault();
   });
