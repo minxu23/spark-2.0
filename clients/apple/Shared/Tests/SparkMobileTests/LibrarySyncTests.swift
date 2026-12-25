@@ -34,6 +34,10 @@ private actor ArticleService {
     var endless = Set<String>()
     /// The service answers with an error to everything about these, or to these operations.
     var failing = Set<String>(), broken = [String: Int]()
+    /// The list says how often the reading state of an article changed. Older services only count highlights and notes of passages.
+    var tellsNumbers = true
+    /// Runs before a text is stored.
+    var gate: (@Sendable () async -> Void)?
     /// The list never ends.
     var isEndless = false
     private(set) var operations = [String]()
@@ -64,8 +68,9 @@ private actor ArticleService {
         case "shelf" where isEndless: return try reply(200, ["items": [Any](), "next": "page-\(operations.count)"])
         case "shelf":
             return try reply(200, ["items": articles.filter { !$0.value.archived }.sorted { $0.key < $1.key }.map { id, article in
-                ["kind": "doc", "id": id, "title": article.title, "rev": article.rev, "updated": 100, "owner": "owner", "shared": article.shared, "category": article.category,
-                 "source": article.source, "summary": "", "read": article.read, "starred": article.starred, "later": false, "notes": article.remark.isEmpty ? 0 : 1] as [String: Any]
+                (["kind": "doc", "id": id, "title": article.title, "rev": article.rev, "updated": 100, "owner": "owner", "shared": article.shared, "category": article.category,
+                 "source": article.source, "summary": "", "read": article.read, "starred": article.starred, "later": false, "notes": 0] as [String: Any])
+                    .merging(tellsNumbers ? ["personal": article.version] : [:]) { $1 }
             }])
         case "versions":
             return try reply(200, Dictionary(uniqueKeysWithValues: (input["ids"] as! [String]).compactMap { id in
@@ -86,6 +91,7 @@ private actor ArticleService {
             return try reply(200, ["kind": "doc", "id": id, "title": article.title, "rev": article.rev, "updated": 100, "body": article.body, "summary": "", "section": "body",
                                    "paragraph": 0, "marks": [Any](), "version": 0, "owner": "owner", "shared": article.shared])
         case "put":
+            if let gate { await gate() }
             if isFull { return try reply(413, ["error": "storage_limit"]) }
             if let refusesPut { return try reply(refusesPut, ["error": "too_large"]) }
             if isWeak { uploads += 1; throw ReadingProblem.lost }
@@ -432,7 +438,7 @@ private actor ArticleService {
 
     /// Deleting for good while the notes are being compared must not take them from the service.
     @Test func notesOfAnArticleThatIsBackAreNotErased() async throws {
-        await service.set { $0.articles["a"] = .init(title: "甲", body: "一", remark: "读后感") }
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "一", version: 1, remark: "读后感") }
         let (session, sync) = try await connected()
         await start(sync)
         let local = try #require(session.local), library = try #require(session.library)
@@ -577,7 +583,7 @@ private actor ArticleService {
 
     /// The numbers go on from the backup, so the same one may stand for another text.
     @Test func afterABackupBothTextsAreKept() async throws {
-        await service.set { $0.articles["a"] = .init(title: "甲", body: "新的", rev: 5, remark: "新的感想") }
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "新的", rev: 5, version: 1, remark: "新的感想") }
         let (session, sync) = try await connected(), library = try #require(session.library)
         await start(sync)
         await sync.run(whole: true)
@@ -1110,5 +1116,206 @@ private actor ArticleService {
         await service.set { $0.isEndless = true }
         await start(sync)
         #expect(sync.problem == nil)
+    }
+
+    // MARK: Choices and notes
+
+    @Test(arguments: [true, false]) func thoughtsWrittenElsewhereArrive(tellsNumbers: Bool) async throws {
+        await service.set { $0.tellsNumbers = tellsNumbers; $0.articles["a"] = .init(title: "甲", body: "正文", version: 1, remark: "别处写的") }
+        let (session, sync) = try await connected(), store = try #require(session.local?.store), key = ShelfItem.Key(kind: .doc, id: "a")
+        session.connection?.sync.turn(true)
+        await start(sync)
+        #expect(store.record(key).reflection == "别处写的")
+
+        await service.set { $0.articles["a"]?.remark = "别处又写的"; $0.articles["a"]?.version = 2 }
+        await sync.run(whole: true)
+        // An older service gives no sign of it. The article shows it when it is opened.
+        #expect(store.record(key).reflection == (tellsNumbers ? "别处又写的" : "别处写的"))
+        await service.forgetOperations()
+        await sync.run(whole: true)
+        #expect(await !service.operations.contains("reader"))
+    }
+
+    @Test(arguments: [true, false]) func whatWasTakenAwayElsewhereRightAfterTheUploadLeaves(tellsNumbers: Bool) async throws {
+        await service.set { $0.tellsNumbers = tellsNumbers }
+        let (session, sync) = try await connected(), store = try #require(session.local?.store)
+        session.connection?.sync.turn(true)
+        let id = try await collect(session, "手机上的", "正文"), key = ShelfItem.Key(kind: .doc, id: id)
+        store.change(key) { $0.reflection = "手机写的" }
+        await start(sync)
+        #expect(await service.articles[id]?.remark == "手机写的")
+        await service.set { $0.articles[id]?.remark = ""; $0.articles[id]?.version += 1 }
+        await sync.run(whole: true)
+        #expect(store.record(key).reflection == "")
+        #expect(await service.articles[id]?.remark == "")
+    }
+
+    /// After a start, or for an article beyond the list, nothing tells what the service had.
+    @Test func aStarTakenAwayWithoutAListGoesThere() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "正文", version: 1, starred: true) }
+        let key = ShelfItem.Key(kind: .doc, id: "a")
+        do {
+            let (session, sync) = try await connected()
+            session.connection?.sync.turn(true)
+            await start(sync)
+            #expect(session.local?.store.record(key).starred?.value == true)
+            session.local?.store.flush()
+            session.connection?.store.flush()
+            sync.stop()
+        }
+        let (session, sync) = try await connected(), store = try #require(session.local?.store)
+        #expect(sync.isOn)
+        store.set(.starred, false, of: ShelfItem(kind: .doc, id: "a", title: "", rev: 0, updated: 0, starred: true))
+        await sync.run(whole: false)
+        #expect(await service.articles["a"]?.starred == false)
+        await sync.run(whole: true)
+        #expect(store.record(key).starred?.value != true)
+    }
+
+    // MARK: Backups and deletions
+
+    @Test(arguments: [true, false]) func aDeletionAfterALostReplyStays(isNew: Bool) async throws {
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        let id = try await collect(session, "甲", "正文")
+        if !isNew {
+            await sync.run(whole: true)
+            try await edit(session, id, "改过")
+        }
+        await service.set { $0.losing = ["put"]; $0.breaksOff = true }
+        await sync.run(whole: false)
+        #expect(await service.articles[id]?.body == (isNew ? "正文" : "改过"))
+        try await library.setArchived(id, true)
+        try await library.delete(id)
+        await service.set { $0.away = false }
+        await sync.run(whole: true)
+        #expect(try await library.entry(id) == nil)
+        #expect(await service.articles[id]?.archived == true)
+        await sync.run(whole: true)
+        #expect(try await library.entry(id) == nil)
+    }
+
+    /// The only article lay in the trash when the backup was made.
+    @Test func aBackupWithTheOnlyArticleInTheTrashIsNoticed() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "正文", rev: 5) }
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        await service.set { $0.restored = "r1"; $0.articles["a"]?.rev = 2; $0.articles["a"]?.archived = true }
+        await sync.run(whole: true)
+        #expect(try await library.entry("a")?.archived == false)
+        #expect(await service.articles["a"]?.archived == false)
+        #expect(try await library.all().count == 1)
+    }
+
+    /// The same when a change of this phone goes there first.
+    @Test func aChangeGoesToABackupThatHasTheArticleInTheTrash() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "正文", rev: 5) }
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        await service.set { $0.restored = "r1"; $0.articles["a"]?.rev = 2; $0.articles["a"]?.archived = true }
+        try await edit(session, "a", "手机改的")
+        await sync.run(whole: false)
+        await sync.run(whole: true)
+        #expect(try await library.entry("a")?.archived == false)
+        #expect(await service.articles["a"]?.archived == false)
+        let texts = await service.articles.values.map(\.body)
+        #expect(texts.contains("手机改的"), "\(texts)")
+    }
+
+    /// The backup still has the article outside the trash, where it went on both sides later.
+    @Test func theTrashHereIsNotEmptiedByABackup() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "正文", rev: 5) }
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        try await library.setArchived("a", true)
+        await sync.run(whole: true)
+        #expect(await service.articles["a"]?.archived == true)
+        await service.set { $0.restored = "r1"; $0.articles["a"]?.rev = 5; $0.articles["a"]?.archived = false }
+        for _ in 0..<2 { await sync.run(whole: true) }
+        #expect(try await library.entry("a")?.archived == true)
+        #expect(await service.articles["a"]?.archived == true)
+    }
+
+    @Test func whatWasDeletedForGoodIsNotReadAgainAfterABackup() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "正文", rev: 5); $0.articles["b"] = .init(title: "乙", body: "正文") }
+        let (session, sync) = try await connected(), library = try #require(session.library)
+        await start(sync)
+        try await library.setArchived("a", true)
+        try await library.delete("a")
+        await sync.run(whole: true)
+        #expect(await service.articles["a"]?.archived == true)
+        await service.set { $0.restored = "r1"; $0.articles["a"]?.rev = 5; $0.articles["a"]?.archived = false }
+        for _ in 0..<2 { await sync.run(whole: true) }
+        await service.forgetOperations()
+        await sync.run(whole: true)
+        #expect(await !service.operations.contains("read"))
+        #expect(try await library.entry("a") == nil)
+        // Sharing it there moves its number on, and nothing else.
+        await service.set { $0.articles["a"]?.rev = 6; $0.articles["a"]?.shared = true }
+        for _ in 0..<2 { await sync.run(whole: true) }
+        #expect(try await library.entry("a") == nil)
+    }
+
+    @Test func whatTheServiceRefusedGoesThereAfterABackupWithoutIt() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "正文"); $0.articles["b"] = .init(title: "乙", body: "正文") }
+        let (session, sync) = try await connected()
+        await start(sync)
+        try await edit(session, "a", "手机改的")
+        await service.set { $0.refusesPut = 400 }
+        await sync.run(whole: false)
+        #expect(sync.held.count == 1)
+        await service.set { $0.refusesPut = nil; $0.restored = "r1"; $0.articles["a"] = nil }
+        for _ in 0..<2 { await sync.run(whole: true) }
+        #expect(await service.articles["a"]?.body == "手机改的")
+        #expect(sync.held.isEmpty)
+    }
+
+    // MARK: The switch and sharing
+
+    @Test func turningItOffIsRememberedAlthoughTheNotesCannotBeWritten() async throws {
+        do {
+            let (session, sync) = try await connected()
+            _ = try await collect(session, "甲", "正文")
+            await start(sync)
+            // A folder stands where the file of the notes belongs.
+            let store = try #require(session.connection?.store), folder = root.appending(path: "Local-Reading")
+            store.change(.init(kind: .doc, id: "x")) { $0.reflection = "想法" }
+            for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) where file.pathExtension == "json" { try FileManager.default.removeItem(at: file) }
+            try FileManager.default.createDirectory(at: folder.appending(path: store.identity.file).appending(path: "x"), withIntermediateDirectories: true)
+            store.flush()
+            #expect(store.problem != nil)
+            sync.turn(false)
+            sync.stop()
+            try FileManager.default.removeItem(at: folder.appending(path: store.identity.file))
+        }
+        let (_, sync) = try await connected()
+        #expect(!sync.isOn && !sync.asks)
+    }
+
+    @Test func noSecondNameAfterTheSwitchIsOff() async throws {
+        let (session, sync) = try await connected()
+        await start(sync)
+        let id = try await collect(session, "甲", "正文")
+        await service.set {
+            $0.taken = [id]
+            $0.gate = { await MainActor.run { sync.turn(false) } }
+        }
+        await service.forgetOperations()
+        await sync.run(whole: false)
+        #expect(await service.operations.filter { $0 == "put" }.count == 1)
+        #expect(await service.articles.isEmpty)
+    }
+
+    @Test func aSharingThatEndedByItsDateHoldsNothingBack() async throws {
+        await service.set { $0.articles["a"] = .init(title: "甲", body: "正文", shared: true) }
+        let (session, sync) = try await connected()
+        await start(sync)
+        try await edit(session, "a", "手机改的")
+        await sync.run(whole: true)
+        #expect(sync.held.map(\.reason) == [.shared])
+        await service.set { $0.articles["a"]?.shared = false }
+        await sync.run(whole: true)
+        #expect(sync.held.isEmpty)
+        #expect(await service.articles["a"]?.body == "手机改的")
     }
 }
