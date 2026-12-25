@@ -9,7 +9,30 @@
 - 云端没有 Swift。写、编译、测试、签名和装机都在 Harvey 的 Mac 上做（远程控制会话，项目目录下的工作树 `.local/20b`）。Mac 读不到项目共享文件，规则和原型要经仓库传过去。
 - Mac 只推到自己的分支（原来用 `claude/project-thread-1iwo84`），由云端话题检查后合并进 main。
 - 模拟器构建只用会核对服务地址已改到本机假服务的脚本；测试用假的模型服务，不用真实密钥。
-- PDF 相关测试并行时偶尔超时，串行或单独重跑。
+- PDF 相关测试已改成一项一项跑。计时的测试（如 `hostileTextIsReadQuickly`）在两套测试同时跑时会超时，所以手机和 Mac 的测试不要同时跑。
+
+**本机的命令和脚本**
+
+脚本都在项目目录的 `.local/20b/.local/`，不进仓库，换新话题可以直接用。先进入 `.local/20b`，每开一个 shell 先运行 `. .local/all.sh`。
+
+| 做什么 | 命令 |
+| --- | --- |
+| 编译模拟器版 | `build`，日志在 `.local/ios.log`。成功后包的路径是 `$A` |
+| 共用部分的测试 | `zsh .local/test.sh`，只跑相关的加名字：`zsh .local/test.sh NotesTests` |
+| Mac 测试（改了 `clients/apple/Shared` 才需要） | `SPARK_NO_BROWSER=1 swift test --package-path clients/apple/macOS --scratch-path /private/tmp/spark20b.work/mac` |
+| 启动模拟器的驱动 | `drive $P0`。模拟器变量：`$P0`、`$PH` 是 iPhone，`$PA` 是 iPad，`$DU` 是 Duo |
+| 装上合成资料的 App | `fresh p0 $P0`。会重建模拟器里的资料，不要对真机用 |
+| 点、滑、打字、截图 | `u p0 app=$B launch wait=3 "tap=书架 ; kind:button" "tap=~部分文字" "drag@200,650>200,250" type=文字 shot=名字 visible`。坐标用点，`visible` 列出屏幕上的元素 |
+| 几张截图拼成一张 | `row o 名字1 名字2`，在 `/private/tmp/spark20b.work/ui/o.png` |
+| 换配色和深浅 | `pal $P0 cloud dark`，配色有 `cloud`、`pine`、`ocean`、`forest` |
+| 最大字号 | `xcrun simctl ui $P0 content_size accessibility-extra-extra-extra-large`，看完改回 `large` |
+| 连本机假服务 | `sync_start`，然后 `pairup ph`，用完 `ctl stop`。配对画面会显示机器名，截图不要公开 |
+
+签名和装机，以 main 的提交 `<提交号>` 为例，在项目目录运行：
+
+1. `git worktree add --detach .local/20b-install9 <提交号>`，每次换一个新文件夹名，再 `mkdir -p .local/20b-install9/.local && cp .local/20b/.local/install.sh .local/20b-install9/.local/`。
+2. `REV=<提交号> zsh .local/20b-install9/.local/install.sh`：编译、签名，核对签名并列出 App 和分享扩展的到期时间。签名设置临时从主文件夹复制，编译完就删掉。
+3. `REV=<提交号> nohup zsh .local/20b-install9/.local/install.sh go > .local/20b-install9/.local/go.log 2>&1 &`：等待脚本。每 20 秒看一次锁屏，解锁后覆盖安装，打开一次，再查 App 还在不在运行，最多等 12 小时。启动前先用 `pgrep -fl "install.sh go"` 确认没有另一个在等。
 
 **合并**
 
@@ -42,6 +65,7 @@
 - **操作规则**：核对这几条是否已做到：批注和读后感随打随存、下拉先问；讨论和追问离开后保留；移到废纸篓和移出稍后再读可以撤销。
 - **和安卓一致**：没有分类的标签算「技术」；分类、「不是同一个」、「不准确」只存本机；「不准确」后该话题 7 天不出现。
 - **审查**：一轮代码审查。
+- **容易出错**：弹窗和全屏页里的中文要用 `Text(simplified:)`，否则标点会居中；空的 `Group` 不会触发 `onAppear`；写字的地方监听系统输入通知时，要限定在自己的窗口里。
 
 ## 第 5 批：研究
 
@@ -58,7 +82,7 @@
 - Duo 半折：文章像书一样左右两页翻页；其他页面左页内容、右页放右栏内容。
 - Duo 展开和合上的右侧竖栏，四个入口只放图标。iPad 竖放单栏，侧栏浮在上面。
 - 版本切换在 iPad 和展开的 Duo 上并排显示。笔记栏不用黄底、不加竖条。
-- 合上、展开、旋转时停在原来的文章和位置。
+- 合上、展开、旋转时停在原来的文章和位置。现在在文末开关笔记栏，位置会移约 50 点，要一起改。`scrollPosition(id:)` 不算底部的安全区，跳到末尾会滚过头，阅读页用 `PageEnd` 纠正，改布局时留着它。只是宽度改变时不能算读完。
 - **审查**：一轮代码审查，Duo 和 iPad 模拟器上看深浅两色。
 
 ## 第 6 批之后

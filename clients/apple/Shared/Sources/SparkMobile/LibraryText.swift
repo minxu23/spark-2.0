@@ -103,6 +103,13 @@ extension LocalLibrary {
         try all().filter { !$0.archived && $0.page == nil && !["报告", "简报"].contains($0.category) }.map { LibraryText($0, in: folder($0.id)) }
     }
 
+    /// An article and the newest others, each with the first words that the lists have of it.
+    func openings(besides id: String) throws -> (focus: Related.Text, others: [Entry])? {
+        guard let entry = try entry(id) else { return nil }
+        return (Self.opening(entry), Array(present.filter { !["报告", "简报"].contains($0.category) }.prefix(Related.compared)).filter { $0.id != id })
+    }
+    static func opening(_ entry: Entry) -> Related.Text { Related.Text(id: entry.id, title: entry.title, opening: entry.page == nil ? entry.summary : "") }
+
     /// The accounts whose words a model saw: those of the articles, and those of the notes on them.
     func accounts(of articles: [String], _ states: [String: State]) throws -> Set<String> {
         Set(try articles.compactMap { try entry($0)?.origin } + articles.flatMap { states[$0]?.accounts ?? [] })

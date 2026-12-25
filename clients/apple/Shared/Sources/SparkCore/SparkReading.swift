@@ -143,7 +143,7 @@ public enum SparkTransport {
 /// and there is no way to name another one. `WritingClient` holds those that do.
 public actor ReadingClient {
     enum Operation: String, CaseIterable {
-        case capabilities, shelf, reader, read, brief, jobs
+        case capabilities, shelf, reader, read, brief, jobs, related
         case facets = "shelf_facets"
         case recent = "continuity_list"
         case review = "review_get"
@@ -325,6 +325,25 @@ public actor ReadingClient {
     public func facets() async throws -> ShelfFacets { try await call(.facets) }
 
     public func brief(today: Int) async throws -> DailyBrief { try await call(.brief, ["today": today]) }
+
+    /// Articles about the same thing, each with the words that say so.
+    public func related(kind: ResourceKind, id: String) async throws -> [(item: ShelfItem, words: [String])] {
+        struct Row: Decodable, Sendable {
+            let item: ShelfItem, words: [String]
+            private enum CodingKeys: String, CodingKey { case words }
+            init(from decoder: Decoder) throws {
+                item = try ShelfItem(from: decoder)
+                words = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent([String].self, forKey: .words) ?? []
+            }
+        }
+        struct Answer: Decodable, Sendable { let items: [Row] }
+        let answer: Answer = try await call(.related, ["kind": kind.rawValue, "id": id])
+        return answer.items.map { row in
+            var item = row.item
+            item.away = nil
+            return (item, row.words)
+        }
+    }
 
     public func recent(_ type: ContinuityType, limit: Int) async throws -> [ContinuityActivity] {
         var items = [ContinuityActivity](), after = ""
