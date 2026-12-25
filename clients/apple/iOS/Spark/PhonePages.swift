@@ -4,6 +4,10 @@ import SwiftUI
 extension EnvironmentValues {
     /// Whether the window shows one page at a time, with the new look of the phone. Said once for the window, because a column on an iPad is always compact.
     @Entry var isPhone = false
+    /// The height of the status bar, for a `BlueTop` that reaches under it.
+    @Entry var topRoom: CGFloat = 0
+    /// How much blue stands above the list of a blue page. Nil on other pages.
+    @Entry var bluePull: CGFloat?
     /// How far the floating bar reaches above the safe edge, with some room over it. Zero without the bar.
     @Entry var tabRoom = 0.0
 }
@@ -33,6 +37,90 @@ private struct MainPage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
             .onScrolled { isScrolled = $0 }
             .safeAreaInset(edge: .top, spacing: 0) { if isPhone { PageTop(title: title, isScrolled: isScrolled) { buttons } } }
             .aboveTabs()
+    }
+}
+
+/// A page whose list begins with a `BlueTop`. The list runs under the status bar; once the blue has left it, the page
+/// colour and the title take that place.
+private struct BluePage<Tools: ToolbarContent>: ViewModifier {
+    let title: String
+    @ToolbarContentBuilder let tools: Tools
+    @Environment(\.isPhone) private var isPhone
+    @Environment(\.dynamicTypeSize) private var size
+    @Environment(Place.self) private var place
+    /// How far the list was moved up. Below nought while it is pulled down.
+    @State private var moved: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        let height = BlueTopMeasure.height(isPhone: isPhone, size: size)
+        GeometryReader { space in
+            let room = isPhone ? space.safeAreaInsets.top : 0
+            // Under the status bar: nothing while the top stands, the blue while it passes, the page after it.
+            let isPassing = isPhone && moved > 1, isGone = isPhone && moved >= height - room - 4
+            content
+                .environment(\.topRoom, room)
+                .environment(\.bluePull, isPhone ? max(0, -moved) + room : nil)
+                .modifier(Moved { moved = $0 })
+                .ignoresSafeArea(.container, edges: isPhone ? .top : [])
+                .overlay(alignment: .top) {
+                    if isGone {
+                        Text(title).font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.tone(.ink)).lineLimit(1)
+                            .frame(maxWidth: .infinity, minHeight: 40).accessibilityAddTraits(.isHeader)
+                            .background(Color.tone(.paper).ignoresSafeArea(edges: .top))
+                            .overlay(alignment: .bottom) { PaperFade(edge: .top).frame(height: 12).offset(y: 12) }
+                    } else if isPassing {
+                        // Only the status bar is covered, with the colour that stands there.
+                        BlueTopEdge().frame(height: 0).background(alignment: .bottom) { BlueTopEdge().frame(height: room) }
+                    }
+                }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !isPhone {
+                // The title stands on the card below.
+                ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+                tools
+                if UIDevice.current.userInterfaceIdiom == .pad {
+                    ToolbarItem(placement: .topBarLeading) { Button("侧栏", systemImage: "sidebar.left") { place.sidebar = true } }
+                }
+            }
+        }
+        .toolbar(isPhone ? .hidden : .automatic, for: .navigationBar)
+        // White status bar words over the blue of the light appearance.
+        .toolbarColorScheme(isPhone && moved < height - 60 ? .dark : nil, for: .navigationBar)
+        .aboveTabs()
+    }
+}
+
+/// The colour at the upper edge of the blue top.
+private struct BlueTopEdge: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        if scheme == .dark { Color.tone(.accent).opacity(0.4).background(Color.tone(.paper)) } else { Color.tone(.accent) }
+    }
+}
+
+private struct Moved: ViewModifier {
+    let action: (CGFloat) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { action($1) }
+        } else {
+            // The bar stays clear there, and the blue passes under the status bar.
+            content
+        }
+    }
+}
+
+/// The page colour behind a list, with the blue above the top while such a list is pulled down.
+private struct PageGround: View {
+    @Environment(\.bluePull) private var pull
+
+    var body: some View {
+        Color.tone(.paper).overlay(alignment: .top) { if let pull { BlueTopEdge().frame(height: pull + 2) } }.ignoresSafeArea()
     }
 }
 
@@ -148,7 +236,12 @@ extension View {
         listStyle(.plain).listSectionSpacing(0).environment(\.defaultMinListHeaderHeight, 0).environment(\.defaultMinListRowHeight, 0)
             .scrollContentBackground(.hidden).contentMargins(.top, 0, for: .scrollContent)
             // The keyboard has round corners, so the page colour reaches behind it.
-            .background(Color.tone(.paper).ignoresSafeArea())
+            .background(PageGround())
+    }
+
+    /// A list that begins with a `BlueTop`, on a main page. `tools` are for the bar of the wider windows.
+    func bluePage(_ title: String, @ToolbarContentBuilder tools: () -> some ToolbarContent) -> some View {
+        modifier(BluePage(title: title, tools: tools))
     }
 
     /// A page with no column beside it keeps to the middle of a wide window.
