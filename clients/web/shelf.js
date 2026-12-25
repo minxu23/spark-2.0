@@ -2,17 +2,24 @@
 // A service without the library capability ignores these questions, so nothing of this is shown for it.
 globalThis.createShelf = host => {
   const { $, esc, button, option, post, notify } = host;
-  const categories = ["信息", "播客", "会议", "论文", "剪藏", "随手记", "简报", "报告"];
-  const lists = { later: "稍后再读", starred: "星标", notes: "我的笔记" };
+  const categories = ["随手记", "剪藏", "论文", "会议", "播客", "信息", "简报", "报告"];
+  const lists = { starred: "星标", later: "稍后再读", notes: "读书笔记", recent: "最近阅读" };
+  const sorts = { "": "最近更新", title: "名称", unread: "未读在前" };
+  // What the person wrote is no news.
+  const written = ["报告", "随手记"];
   const flags = { starred: ["星标", "加星标", "取消星标"], later: ["稍后再读", "稍后再读", "移出稍后再读"] };
-  const pinnedSources = 6, mostPins = 50, weekRows = 30, todayRows = 20, firstSeries = 12;
+  const pinnedSources = 6, mostPins = 50, weekRows = 30, firstSeries = 12;
   const units = { "播客": ["节目", "档", "期"], "会议": ["会议", "场", "篇"] };
   // As on the covers of the Mac.
   const covers = 10;
-  const blank = () => ({ category: "", source: "", owned: "", list: "" });
+  const blank = () => ({ category: "", source: "", owned: "", list: "", sort: "" });
 
-  let chosen = blank();
-  let facets = null, brief = null, ticket = 0, allSeries = false;
+  // `root` is the part of the choice that opened the page: the category, a source or what others shared.
+  let chosen = blank(), root = "category";
+  let facets = null, brief = null, briefError = "", ticket = 0, allSeries = false;
+  // What the service names besides the list: { picks, recent, resume }. `passed` are the picks that made room for others.
+  // `failed` means that the service did not name them, so that the page does without.
+  let home = null, passed = [], choosing = false, filtering = false;
   // The sources that this member keeps in the side bar, on every device. `marking` is the day being marked as read.
   let pins = [], pinning = false, marking = null, writing = false;
   const saving = new Set();
@@ -24,16 +31,22 @@ globalThis.createShelf = host => {
   const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
   const midnight = () => new Date().setHours(0, 0, 0, 0) / 1000;
   const yesterday = () => { const day = new Date(); day.setHours(0, 0, 0, 0); return day.setDate(day.getDate() - 1) / 1000; };
-  const today = () => new Date().toLocaleDateString("zh-CN", { month: "long", day: "numeric", weekday: "long" });
-  const narrowed = () => Object.values(chosen).some(Boolean);
+  const dateOf = (day, more = {}) => day.toLocaleDateString("zh-CN", { ...(day.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }), month: "long", day: "numeric", ...more })
+    .replace(/(\d+)月(\d+)日/, "$1 月 $2 日");
+  const narrowed = () => Object.entries(chosen).some(([name, value]) => name !== "sort" && value);
+  // The part of the choice that makes it a page of its own. The rest narrows this page.
+  const base = () => Object.hasOwn(lists, chosen.list) ? { list: chosen.list } : root === "source" && chosen.source ? { source: chosen.source } :
+    root === "owned" && chosen.owned === "others" ? { owned: "others" } : chosen.category ? { category: chosen.category } : {};
+  const rootOf = ({ category, source, owned }) => category ? "category" : source ? "source" : owned === "others" ? "owned" : "category";
+  const filtered = () => Object.entries(chosen).filter(([name, value]) => name !== "sort" && value).length > Object.keys(base()).length;
+  const hasTabs = () => { const [name = "category"] = Object.keys(base()); return name === "category"; };
   const keyOf = item => JSON.stringify([item.kind, item.id]);
 
   function when(time) {
     if (!(time > 0)) return "";
-    const day = new Date(time * 1000), now = new Date();
-    if (time >= midnight()) return day.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
-    if (time >= midnight() - 86400) return "昨天";
-    return day.toLocaleDateString("zh-CN", { ...(day.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }), month: "long", day: "numeric" });
+    const day = new Date(time * 1000);
+    const clock = day.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+    return `${time >= midnight() ? "今天" : time >= yesterday() ? "昨天" : dateOf(day)}${day.getFullYear() === new Date().getFullYear() ? ` ${clock}` : ""}`;
   }
 
   // Redrawing replaces the control that has the focus. It is given back to the new one, and never taken from elsewhere.
@@ -45,7 +58,7 @@ globalThis.createShelf = host => {
   }
   function redraw() {
     const held = document.activeElement;
-    const place = ["main-list", "collections"].find(id => held && $(id).contains(held));
+    const place = ["main-list", "page-side", "collections"].find(id => held && $(id).contains(held));
     const wanted = place && { ...held.dataset };
     host.rerender();
     if (place) focusAgain(place, wanted);
@@ -57,7 +70,7 @@ globalThis.createShelf = host => {
   const filters = () => can("filters") ? Object.fromEntries(Object.entries(chosen).filter(([, value]) => value)) : {};
 
   // Only the latest answer counts, whatever order they arrive in.
-  let asked = 0, askedBrief = 0, askedPins = 0;
+  let asked = 0, askedBrief = 0, askedPins = 0, askedHome = 0;
   async function loadFacets() {
     if (!can("filters")) return;
     const active = ticket, turn = ++asked;
@@ -122,6 +135,36 @@ globalThis.createShelf = host => {
     }
   }
 
+  async function loadHome() {
+    if (!can("home")) return;
+    const active = ticket, turn = ++askedHome;
+    try {
+      let reply = await post("home", { passed });
+      if (passed.length && reply?.picks?.length === 0) {
+        // Nothing is left to change to, so it begins anew.
+        passed = [];
+        reply = await post("home", { passed });
+      }
+      if (active !== ticket || turn !== askedHome) return;
+      if (!Array.isArray(reply?.picks) || !Array.isArray(reply.recent)) throw new Error("invalid reply");
+      home = reply;
+    } catch (error) {
+      if (active !== ticket || turn !== askedHome) return;
+      if (error.status === 401) return host.lost();
+      // The list below reads well without it.
+      home ??= { picks: [], recent: [], resume: null, failed: true };
+    }
+    choosing = false;
+    redraw();
+  }
+  function others() {
+    if (!home || choosing) return;
+    choosing = true;
+    passed = [...passed, ...home.picks.map(({ kind, id }) => ({ kind, id }))].slice(-1000);
+    redraw();
+    loadHome();
+  }
+
   async function loadBrief() {
     if (!can("brief")) return;
     const active = ticket, turn = ++askedBrief;
@@ -129,17 +172,22 @@ globalThis.createShelf = host => {
       const reply = await post("brief", { today: midnight() });
       if (active !== ticket || turn !== askedBrief || !Array.isArray(reply?.items)) return;
       brief = reply;
-      redraw();
+      briefError = "";
     } catch (error) {
-      if (active === ticket && error.status === 401) host.lost();
+      if (active !== ticket || turn !== askedBrief) return;
+      if (error.status === 401) return host.lost();
+      briefError = host.errorText(error);
     }
+    redraw();
   }
 
   // ---- One line per material
 
   const openAction = kind => kind === "doc" ? "document" : "episode-reader";
   const opener = (item, name) => `<button type="button" class="open" data-action="${openAction(item.kind)}" data-value="${esc(item.id)}">${esc(name)}</button>`;
-  const badge = item => `<span class="kind" data-kind="${esc(item.category)}">${esc(item.category || (item.kind === "doc" ? "文章" : "播客"))}</span>`;
+  const kindOf = item => item.category || (item.kind === "doc" ? "文章" : "播客");
+  // The list holds its own copy of a material that is also recommended.
+  const copies = (kind, id) => [host.find(kind, id), ...(home?.picks ?? []), home?.resume].filter(item => item?.kind === kind && item.id === id);
 
   function flagButton(item, flag) {
     const on = item[flag] === true, [, add, remove] = flags[flag];
@@ -148,60 +196,117 @@ globalThis.createShelf = host => {
   }
 
   function row(item, sharing) {
-    const facts = [item.source, when(item.updated), item.notes > 0 ? `${item.notes} 条笔记` : "", item.read ? "读过" : "", sharing].filter(Boolean);
-    return `<div class="row shelf-row${item.read ? " read" : ""}">${badge(item)}
+    const facts = [kindOf(item), item.source, when(item.updated), item.notes > 0 ? `${item.notes} 条笔记` : "", sharing].filter(Boolean);
+    return `<div class="row shelf-row${item.read ? " read" : ""}">
       <div class="title"><h3>${opener(item, item.title || "未命名")}</h3>
         ${item.summary ? `<p class="excerpt">${esc(item.summary)}</p>` : ""}
-        <small>${facts.map(esc).join(" · ")}</small></div>
+        <small>${facts.map(esc).join("，")}${item.read ? '<span class="unseen">，读过</span>' : ""}</small></div>
       ${can("lists") && host.marks() ? `<div class="flags">${flagButton(item, "starred")}${flagButton(item, "later")}</div>` : ""}</div>`;
   }
 
   // ---- The parts of the page
 
   function tabs() {
-    const count = name => facets?.categories.find(entry => entry.name === name)?.count ?? 0;
-    const names = [...categories, ...(count("") || chosen.category === "none" ? ["none"] : [])];
-    return `<div class="shelf-tabs" role="group" aria-label="分类">${["", ...names].map(name =>
-      `<button type="button" data-action="shelf-category" data-value="${name}" aria-pressed="${chosen.category === name}">${name === "none" ? "未分类" : name || "全部"}</button>`).join("")}</div>`;
+    return `<div class="shelf-tabs" role="group" aria-label="分类">${["", ...shownCategories()].map(name => {
+      const unread = name ? entryOf(name)?.unread : facets?.lists?.unread;
+      return `<button type="button" data-action="shelf-category" data-value="${name}" aria-pressed="${chosen.category === name}">${nameOf(name)}${
+        unread ? `<small>${unread}<span class="unseen"> 篇未读</span></small>` : ""}</button>`;
+    }).join("")}</div>`;
   }
+  const entryOf = name => facets?.categories.find(entry => entry.name === (name === "none" ? "" : name));
+  const nameOf = name => name === "none" ? "未分类" : name || "全部";
+  // The other categories stand there even when they are empty, so that nothing moves.
+  const shownCategories = () => [...categories.filter(name => name !== "简报" || entryOf(name) || chosen.category === name),
+    ...(entryOf("none") || chosen.category === "none" ? ["none"] : [])];
 
   function choices() {
     const sources = facets?.sources ?? [];
     const names = [...new Set([chosen.source, ...sources.map(source => source.name)])].filter(Boolean);
     const picked = (name, value, label) => option(value, label).replace("<option", chosen[name] === value ? "<option selected" : "<option");
     const shared = facets && facets.total > facets.mine;
-    return `<div class="shelf-choices">
+    return `<div class="shelf-choices" id="shelf-choices" ${filtering || filtered() ? "" : "hidden"}>
+      ${hasTabs() ? "" : `<label>分类 <select data-shelf-filter="category">${["", ...shownCategories()].map(name => picked("category", name, nameOf(name))).join("")}</select></label>`}
       ${names.length ? `<label>来源 <select data-shelf-filter="source">${picked("source", "", "全部来源")}${names.map(name => picked("source", name, name)).join("")}</select></label>` : ""}
       ${shared || chosen.owned ? `<label>归属 <select data-shelf-filter="owned">${[["", "全部"], ["mine", "我的"], ["others", "别人共享的"]].map(([value, name]) => picked("owned", value, name)).join("")}</select></label>` : ""}
       ${can("lists") && ["", "unread"].includes(chosen.list) ? `<button type="button" data-action="shelf-unread" aria-pressed="${chosen.list === "unread"}">只看未读</button>` : ""}
-      ${narrowed() ? button("清除筛选", "shelf-clear") : ""}</div>`;
+      ${filtered() ? button("清除筛选", "shelf-clear") : ""}</div>`;
   }
 
-  function briefCard() {
-    if (!brief) return "";
+  // How many there are, as far as that is known without reading every page.
+  function amount(page) {
+    if (!page || page.loading || page.error) return "";
+    const only = page.query || filtered() ? null : base();
+    const total = !only || !facets ? null : only.list ? facets.lists?.[only.list] : only.category ? entryOf(only.category)?.count ?? 0 :
+      only.source ? facets.sources.find(entry => entry.name === only.source)?.count : only.owned ? facets.total - facets.mine : facets.total;
+    const count = total ?? (page.next || page.cursors.length > 1 ? null : page.items.length);
+    const unread = !only ? 0 : only.category ? entryOf(only.category)?.unread : Object.keys(only).length ? 0 : facets?.lists?.unread;
+    return [page.query && `「${page.query}」`, count === null ? "" : `${count} 篇`, unread ? `${unread} 篇未读` : ""].filter(Boolean).join("，");
+  }
+
+  function status(page) {
+    const sortable = can("home") && chosen.list !== "recent";
+    return `<div class="page-status"><span>${esc(amount(page))}</span><div class="actions">
+      <button type="button" class="link" data-action="shelf-filter" aria-controls="shelf-choices" aria-expanded="${filtering || filtered()}">筛选</button>
+      ${sortable ? `<label class="link-choice"><span class="unseen">排序</span><select data-shelf-filter="sort">${Object.entries(sorts).map(([value, name]) =>
+        option(value, name).replace("<option", chosen.sort === value ? "<option selected" : "<option")).join("")}</select></label>` : ""}</div></div>`;
+  }
+
+  // The brief has a page of its own.
+  function briefPage() {
+    if (!brief) return briefError ? `<div class="empty"><p role="status">${esc(briefError)}</p><div class="actions">${button("重试", "shelf-brief")}</div></div>` :
+      '<p class="empty muted" role="status">正在读取资料…</p>';
     const { total, unread, edition } = brief;
     // An article may have been opened or withdrawn since the brief was made.
     const items = brief.items.filter(host.readable);
     const waiting = host.waiting();
     const more = waiting ? `<p>${button(`${waiting} 条新内容等你挑选`, "attention", "", "link")}</p>` : "";
     if (edition && host.readable(edition)) return `<section class="brief" aria-label="今日简报">
-      <p class="brief-line">${icon("today")}<strong>今日简报</strong><span>${edition.read ? "读过" : when(edition.updated)}</span></p>
+      <p class="brief-line"><strong>${esc(edition.source || "简报")}</strong><span>${edition.read ? "读过" : when(edition.updated)}</span></p>
       <h2>${opener(edition, edition.title)}</h2><p class="excerpt">${esc(edition.summary)}</p>${more}</section>`;
     return `<section class="brief" aria-label="今日简报">
-      <p class="brief-line">${icon("today")}<strong>${total ? `今天更新了 ${total} 篇` : "今天暂无更新"}</strong>
+      <p class="brief-line"><strong>${total ? `今天更新了 ${total} 篇` : "今天暂无更新"}</strong>
         <span>${total ? unread ? `${unread} 篇没读` : "都读过了" : ""}</span></p>
       ${items.map(item => `<div class="brief-item"><small>${esc(item.source || item.category || "文章")}</small>${opener(item, item.title)}</div>`).join("")}
       ${more || (!total && host.canCheck() ? `<p>${button("检查更新", "check", "", "link")}</p>` : "")}</section>`;
   }
 
-  // With a category chosen the list must hold everything of it.
-  const leads = () => brief && !narrowed() ? new Set([...(brief.edition ? [brief.edition] : brief.items)].map(keyOf)) : new Set();
+  // ---- 今天
+
+  const recommended = () => (home?.picks ?? []).filter(item => host.readable(item) && !item.read);
+  const resumed = () => home?.resume && host.readable(home.resume) && !home.resume.read ? home.resume : null;
+
+  function todayStatus() {
+    const waiting = host.waiting(), known = facets?.lists ? facets.categories.every(entry => Number.isInteger(entry.unread)) : false;
+    // Reports are the person's own.
+    const unread = known ? facets.categories.reduce((sum, entry) => sum + (entry.name === "报告" ? 0 : entry.unread), 0) : facets?.lists?.unread;
+    return `<div class="page-status"><span>${esc(dateOf(new Date()))}${unread === undefined ? "" : unread ? `，${unread} 篇未读` : facets.total ? "，全部已读" : "，暂无资料"}</span>
+      <div class="actions">${waiting ? button(`${waiting} 条待挑选`, "attention", "", "link") : ""}${can("brief") ? button("今日简报", "view", "brief", "link") : ""}</div></div>`;
+  }
+
+  const resumeCard = item => `<section class="resume" aria-label="继续阅读"><h2>继续阅读</h2><h3>${opener(item, item.title || "未命名")}</h3>
+    <progress max="1" value="${Number(item.progress) || 0}" aria-label="阅读进度"></progress></section>`;
+  const more = () => home.picks.length ? `<button type="button" class="link" data-action="shelf-others">换一批</button>` : "";
+  const small = item => `<div class="side-item"${item.reason ? ` title="${esc(item.reason)}"` : ""}>${opener(item, item.title || "未命名")}
+    <small>${[kindOf(item), item.source].filter(Boolean).map(esc).join("，")}</small></div>`;
+  const sideList = (name, items, tool = "") => items.length ? `<section><div class="side-head"><h2>${name}</h2>${tool}</div>${items.map(small).join("")}</section>` : "";
+
+  const categoryList = () => facets && host.canOpen("shelf") ? `<section><div class="side-head"><h2>分类</h2></div>${shownCategories().map(name =>
+    `<button type="button" class="side-line" data-action="shelf-go" data-value="${name}"><span>${nameOf(name)}</span><small>${entryOf(name)?.unread ? `${entryOf(name).unread} 篇未读` : ""}</small></button>`).join("")}</section>` : "";
+
+  // Three ways to begin when nothing is there yet.
+  const beginnings = () => {
+    const ways = [host.canCollect() && ["添加订阅", "add", "", "feed"], host.canCollect() && ["粘贴链接", "clip", "link", "later"], host.canNote() && ["新建随手记", "clip", "note", "notes"]].filter(Boolean);
+    return ways.length ? `<section class="beginnings" aria-label="开始"><h2>开始</h2>${ways.map(([name, action, value, sign]) =>
+      `<button type="button" class="side-line" data-action="${action}" data-value="${value}">${icon(sign)}<span>${name}</span></button>`).join("")}</section>` : "";
+  };
+
+  // `mark` offers to mark a day as read.
 
   const pinButton = name => can("pins") ?
     `<button type="button" class="link" data-action="shelf-pin" data-value="${esc(name)}" aria-pressed="${pins.includes(name)}">${pins.includes(name) ? "取消固定" : "固定到侧栏"}</button>` : "";
 
   // News comes in every day, so it is listed by day, and a day can be marked as read at once.
-  function days(items, line) {
+  function days(items, line, mark = true) {
     const groups = new Map();
     for (const item of items) {
       const day = new Date(item.updated * 1000).setHours(0, 0, 0, 0) / 1000;
@@ -210,11 +315,11 @@ globalThis.createShelf = host => {
     }
     return [...groups].map(([day, entries]) => {
       const unread = entries.filter(item => !item.read).length, date = new Date(day * 1000);
-      const near = day === midnight() ? "今天" : day === yesterday() ? "昨天" : "";
-      const label = date.toLocaleDateString("zh-CN", { ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }), month: "long", day: "numeric" });
+      const near = day === midnight() ? mark ? "今天" : "最新" : day === yesterday() ? "昨天" : "";
+      const label = day > 0 ? dateOf(date) : "更早";
       const busy = marking?.day === day;
-      return `<section class="shelf-day" aria-label="${esc(label)}"><div class="day-head"><h2>${near ? `${near} ` : ""}<small class="muted">${esc(label)}</small></h2>
-        ${busy ? `<span class="muted" role="status">正在标记…</span>` :
+      return `<section class="shelf-day" aria-label="${esc(label)}"><div class="day-head"><h2>${near && mark ? `${near} <small class="muted">${esc(label)}</small>` : near || esc(label)}</h2>
+        ${!mark ? "" : busy ? `<span class="muted" role="status">正在标记…</span>` :
           can("markRead") && host.marks() && unread ? `<button type="button" class="link" data-action="shelf-read" data-value="${day}" ${marking ? "disabled" : ""}>标为已读 · ${unread}</button>` : ""}</div>
         ${entries.map(line).join("")}</section>`;
     }).join("");
@@ -250,56 +355,68 @@ globalThis.createShelf = host => {
     if (page.query) return "";
     if (chosen.category === "报告" && !chosen.source && !chosen.list && canWeek()) return `<div class="series-head"><p class="muted">把本周收录的资料按分类摘录成一篇，不调用模型。</p>
       <button type="button" data-action="shelf-week" ${writing ? "disabled" : ""}>${writing ? "正在整理…" : "生成本周复盘"}</button></div>`;
-    if (chosen.source && !seriesOf(chosen.category).length) return can("pins") ? `<div class="series-head"><p><strong>${esc(chosen.source)}</strong></p>${pinButton(chosen.source)}</div>` : "";
-    if (!facets || page.loading || page.error || narrowed()) return "";
-    return `<p class="shelf-count">共 ${facets.total} 篇 · 最近更新在前</p>`;
+    if (chosen.source && !seriesOf(chosen.category).length && can("pins")) return `<div class="series-head">${pinButton(chosen.source)}</div>`;
+    return "";
   }
 
   // The caller supplies what other parts of the page own. `content` stands for the list when it is loading or failed.
-  function render({ view, page, content, pagination, sharing, recent, agenda, reviews, discover }) {
-    const isToday = view === "today" && !page?.query;
-    let items = page?.items ?? [];
-    let rest = pagination;
+  // `side` is for the column at the right. Without room for one it follows the list, and on 今天 the recommendations come first.
+  function render({ view, page, content, pagination, sharing, recent, agenda, reviews, discover, column }) {
+    const isToday = view === "today" && !page?.query, isFirst = !page || page.cursors.length === 1;
+    const line = item => row(item, sharing(item)), left = resumed(), chosenOnes = recommended();
+    const picks = home ? sideList("推荐", chosenOnes, more()) : "";
+    const items = page?.items ?? [];
     if (isToday) {
-      const above = leads();
-      items = items.filter(item => !above.has(keyOf(item)));
-      if (items.length > todayRows || page?.next) rest = `<p class="shelf-more">${button("在书架查看全部", "shelf-all", "", "link")}</p>`;
-      items = items.slice(0, todayRows);
+      const above = new Set([left, ...chosenOnes].filter(Boolean).map(keyOf));
+      const rest = items.filter(item => !above.has(keyOf(item)) && !written.includes(item.category));
+      const waits = content ?? (can("home") && !home ? '<p class="empty muted" role="status">正在读取资料…</p>' : null);
+      const isEmpty = !waits && isFirst && !items.length && !page?.next;
+      const categoriesHere = isEmpty ? "" : categoryList();
+      return { main: `<div class="shelf-page today">${todayStatus()}
+        ${isFirst && !waits ? `${left ? resumeCard(left) : !home || home.failed ? recent : ""}${agenda}${!column && chosenOnes.length ?
+          `<section class="picks" aria-label="推荐"><div class="day-head"><h2>推荐</h2>${more()}</div>${chosenOnes.map(line).join("")}</section>` : ""}` : ""}
+        <section class="reading-list" aria-labelledby="workspace-title">${waits ?? (rest.length ? days(rest, line, false) : isEmpty ? beginnings() || '<p class="empty muted">书架上还没有资料。</p>' :
+          chosenOnes.length || left ? "" : '<p class="empty muted">没有其他文章。</p>')}${pagination}</section></div>`,
+        side: waits ? "" : (column ? picks : "") + categoriesHere };
     }
-    const none = narrowed() ? `<div class="empty muted"><p>没有符合条件的资料。</p><div class="actions">${button("清除筛选", "shelf-clear")}</div></div>` :
-      isToday ? '<p class="empty muted">书架上还没有其他资料。</p>' : "";
-    const line = item => row(item, sharing(item));
-    const list = content ?? ((!isToday && chosen.category === "信息" && !page?.query ? days(items, line) : items.map(line).join("")) || none || '<p class="empty muted">没有符合条件的资料。</p>');
-    const rail = [recent, reviews, discover].filter(Boolean).join("");
-    return `<div class="shelf-page${isToday ? " today" : ""}${rail ? "" : " alone"}">
-      ${isToday ? `<div class="shelf-lead">${agenda}${briefCard()}</div>` : ""}
-      <div class="shelf-main">${isToday ? "<h2>最近收录</h2>" : ""}
-        <div class="shelf-bar">${tabs()}${isToday ? "" : choices()}</div>
-        ${isToday ? "" : series(page) + heading(page ?? { loading: true })}
-        <section class="reading-list" aria-labelledby="workspace-title">${list}${rest}</section></div>
-      ${rail ? `<aside class="shelf-rail" aria-label="相关内容">${rail}</aside>` : ""}</div>`;
+    const none = `<div class="empty muted"><p>没有符合条件的资料。</p>${filtered() ? `<div class="actions">${button("清除筛选", "shelf-clear")}</div>` : ""}</div>`;
+    const byDay = chosen.category === "信息" && !chosen.sort && !page?.query && chosen.list !== "recent";
+    const list = content ?? ((byDay ? days(items, line) : items.map(line).join("")) || none);
+    return { main: `<div class="shelf-page">${narrowed() || page?.query ? "" : phoneEntries()}${hasTabs() ? tabs() : ""}${status(page)}${choices()}
+        ${series(page) + heading(page ?? { loading: true })}
+        <section class="reading-list" aria-labelledby="workspace-title">${list}${pagination}</section></div>`,
+      side: [reviews, chosen.list === "recent" ? "" : sideList("最近打开", (home?.recent ?? []).filter(host.readable)), picks, discover].filter(Boolean).join("") };
   }
 
   // ---- The side bar
 
-  function side(view) {
+  const drawGroups = groups => groups.map(([name, lines]) => `<section><h2>${name}</h2>${lines.join("")}</section>`).join("");
+  const side = view => drawGroups(groupsOf(view));
+  // A phone has no side bar. There the entries stand on the shelf itself.
+  const phoneEntries = () => `<div class="phone-entries">${drawGroups(groupsOf("shelf").filter(([name]) => !name.endsWith("来源")))}</div>`;
+
+  function groupsOf(view) {
     const line = (name, action, value, sign, current, count) =>
       `<button type="button" data-action="${action}" data-value="${esc(value)}" aria-current="${current ? "page" : "false"}">${sign ? icon(sign) : ""}<span>${esc(name)}</span>${count ? `<small>${count}</small>` : ""}</button>`;
     const onShelf = view === "shelf";
     const groups = [];
-    if (can("lists")) groups.push(["个人收藏", [
-      ...Object.entries(lists).map(([key, name]) => line(name, "shelf-list", key, key, onShelf && chosen.list === key, facets?.lists?.[key])),
+    const list = key => line(lists[key], "shelf-list", key, key, onShelf && chosen.list === key, facets?.lists?.[key]);
+    const isShared = onShelf && base().owned === "others";
+    if (can("lists")) groups.push(["收藏", [list("starred"), list("later"), list("notes"),
+      ...(facets?.total > facets?.mine || isShared ? [line("与我共享", "shelf-shared", "", "shared", isShared, facets ? facets.total - facets.mine : 0)] : []),
+      ...(can("home") ? [list("recent")] : []),
       line("报告", "shelf-reports", "", "report", onShelf && !chosen.list && chosen.category === "报告")]]);
-    const desk = host.desk();
-    if (desk.length) groups.push(["工作台", desk.map(({ name, view: value, sign, count }) => line(name, "view", value, sign, view === value, count))]);
+    for (const [name, entries] of host.desk()) {
+      if (entries.length) groups.push([name, entries.map(({ name, view: value, sign, count }) => line(name, "view", value, sign, view === value, count))]);
+    }
     // Until something is pinned, the sources with the most texts stand in.
     const sources = pins.length ? pins.map(name => ({ name })) : (facets?.sources ?? []).slice(0, pinnedSources);
     if (sources.length) groups.push([pins.length ? "固定来源" : "常看来源", sources.map(({ name }) => line(name, "shelf-source", name, "", onShelf && !chosen.list && chosen.source === name))]);
-    return groups.map(([name, lines]) => `<section><h2>${name}</h2>${lines.join("")}</section>`).join("");
+    return groups;
   }
 
-  const title = () => lists[chosen.list] ?? (chosen.source || "书架");
-  const collected = () => Object.hasOwn(lists, chosen.list) || chosen.category === "报告" || Boolean(chosen.source);
+  const title = () => lists[chosen.list] ?? (chosen.source || (base().owned ? "与我共享" : "书架"));
+  const collected = () => !hasTabs() || chosen.category === "报告" || Boolean(chosen.source);
 
   // ---- What the person does
 
@@ -366,7 +483,7 @@ globalThis.createShelf = host => {
       const name = item.category || (item.kind === "doc" ? "未分类" : "播客");
       groups.set(name, [...(groups.get(name) ?? []), item]);
     }
-    const order = [...categories, "未分类"];
+    const order = ["信息", "播客", "会议", "论文", "剪藏", "随手记", "未分类"];
     return `生成时间：${new Date().toLocaleString("zh-CN", { dateStyle: "long", timeStyle: "short" })}。${more ? `本周收录或修改超过 ${items.length} 篇，只统计最近的这些` : `本周共收录或修改 ${items.length} 篇`}，每类列出最近 ${weekRows} 篇。\n\n` +
       [...groups].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b)).map(([name, entries]) => `## ${name} · ${entries.length} 篇\n\n` + entries.slice(0, weekRows).map(item =>
         [`### ${plain([...item.title].slice(0, 160).join("")) || "未命名"}`, plain([...(item.summary ?? "")].slice(0, 300).join("")), plain([item.source, new Date(item.updated * 1000).toLocaleDateString("zh-CN", { month: "long", day: "numeric" })].filter(Boolean).join(" · "))]
@@ -442,7 +559,7 @@ globalThis.createShelf = host => {
   }
 
   async function toggle(kind, id, flag) {
-    const item = host.find(kind, id);
+    const [item] = copies(kind, id);
     if (!item || !Object.hasOwn(flags, flag) || saving.has(keyOf(item)) || !host.marks()) return;
     const active = ticket, value = !item[flag];
     const held = $("main-list").contains(document.activeElement);
@@ -452,7 +569,7 @@ globalThis.createShelf = host => {
       await save(item, active, { [flag]: value });
       if (active !== ticket) return;
       // The list may have been read again since the click.
-      for (const row of [item, host.find(kind, id)]) if (row) row[flag] = value;
+      for (const row of [item, ...copies(kind, id)]) row[flag] = value;
       loadFacets();
     } catch (error) {
       if (active !== ticket) return;
@@ -468,20 +585,22 @@ globalThis.createShelf = host => {
   }
 
   // What is chosen now, for a step in the browser's history. It comes back from there, so it is checked.
-  const choice = () => Object.fromEntries(Object.entries(chosen).filter(([, value]) => value));
+  const choice = () => ({ ...Object.fromEntries(Object.entries(chosen).filter(([, value]) => value)), ...(root === "category" ? {} : { root }) });
   function choose(kept) {
-    const { category = "", source = "", owned = "", list = "" } = kept ?? {};
+    const { category = "", source = "", owned = "", list = "", sort = "" } = kept ?? {};
     chosen = !can("filters") ? blank() : {
       category: category === "none" || categories.includes(category) ? category : "",
       source: typeof source === "string" ? source : "",
       owned: ["mine", "others"].includes(owned) ? owned : "",
-      list: can("lists") && (list === "unread" || Object.hasOwn(lists, list)) ? list : ""
+      list: can("lists") && (list === "unread" || Object.hasOwn(lists, list)) && (list !== "recent" || can("home")) ? list : "",
+      sort: can("home") && Object.hasOwn(sorts, sort) ? sort : ""
     };
+    root = ["source", "owned"].includes(kept?.root) ? kept.root : "category";
   }
 
   // Opens the shelf with exactly this choice.
   function open(choice) {
-    host.show(() => { chosen = { ...blank(), ...choice }; });
+    host.show(() => { chosen = { ...blank(), ...choice }; root = rootOf(choice); });
     host.load();
   }
 
@@ -495,7 +614,14 @@ globalThis.createShelf = host => {
     if (!action.startsWith("shelf-")) return false;
     switch (action) {
       case "shelf-list": if (Object.hasOwn(lists, value)) open({ list: value }); return true;
-      case "shelf-all": open({ category: chosen.category }); return true;
+      case "shelf-shared": open({ owned: "others" }); return true;
+      case "shelf-go": open({ category: value }); return true;
+      case "shelf-brief": briefError = ""; redraw(); loadBrief(); return true;
+      case "shelf-others": others(); return true;
+      case "shelf-filter":
+        filtering = !(filtering || filtered());
+        redraw();
+        return true;
       case "shelf-reports": open({ category: "报告" }); return true;
       case "shelf-source": open({ source: value }); return true;
       case "shelf-category":
@@ -513,7 +639,7 @@ globalThis.createShelf = host => {
       case "shelf-read": readDay(Number(value)); return true;
       case "shelf-week": week(); return true;
       case "shelf-unread": change({ list: chosen.list === "unread" ? "" : "unread" }); return true;
-      case "shelf-clear": change({ category: "", source: "", owned: "", list: Object.hasOwn(lists, chosen.list) ? chosen.list : "" }); return true;
+      case "shelf-clear": change({ ...blank(), ...base(), sort: chosen.sort }); return true;
       case "shelf-flag": { const [kind, id, flag] = JSON.parse(value); toggle(kind, id, flag); return true; }
       default: return false;
     }
@@ -545,15 +671,15 @@ globalThis.createShelf = host => {
 
   // A reader that saved the marks of a material tells the lists about it.
   function note(kind, id, fields) {
-    const item = host.find(kind, id);
-    if (item) for (const name of ["starred", "later", "read"]) if (name in fields) item[name] = fields[name] === true;
-    if (item || brief) { loadFacets(); if (brief) loadBrief(); }
+    const found = copies(kind, id);
+    for (const item of found) for (const name of ["starred", "later", "read"]) if (name in fields) item[name] = fields[name] === true;
+    if (found.length || brief) { loadFacets(); if (brief) loadBrief(); }
   }
 
   return {
-    available: () => can("filters"), filters, sources: () => (facets?.sources ?? []).map(({ name }) => name), loadFacets, loadBrief, loadPins, render, related, relatedList, side, title, collected, narrowed, today, act, note, choice, choose, find: host.find,
-    pick: (name, value) => { if (["source", "owned"].includes(name)) change({ [name]: value }); },
-    clear: () => { chosen = blank(); },
-    reset: () => { ticket++; chosen = blank(); facets = brief = marking = null; allSeries = pinning = writing = false; pins = []; saving.clear(); }
+    available: () => can("filters"), filters, sources: () => (facets?.sources ?? []).map(({ name }) => name), loadFacets, loadBrief, loadHome, loadPins, render, briefPage, related, relatedList, side, title, collected, narrowed, act, note, choice, choose, find: host.find,
+    pick: (name, value) => { if (["source", "owned", "category", "sort"].includes(name)) change({ [name]: value }); },
+    clear: () => { chosen = blank(); root = "category"; filtering = false; },
+    reset: () => { ticket++; chosen = blank(); root = "category"; facets = brief = marking = home = null; briefError = ""; passed = []; allSeries = pinning = writing = choosing = filtering = false; pins = []; saving.clear(); }
   };
 };

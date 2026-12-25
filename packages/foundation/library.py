@@ -7,13 +7,17 @@ from urllib.parse import parse_qsl, urlsplit
 from . import reading
 from .workspace import require
 
-OPERATIONS = ("shelf_facets", "brief", "label", "related", "mark_read")
+OPERATIONS = ("shelf_facets", "brief", "label", "related", "mark_read", "home")
 CATEGORIES = ("播客", "会议", "信息", "论文", "剪藏", "简报", "随手记", "报告")
-LISTS = ("starred", "later", "unread", "notes")
+LISTS = ("starred", "later", "unread", "notes", "recent")
+SORTS = ("", "title", "unread")
 BRIEF_ITEMS = 3
 EXCERPT = 160
 RELATED = 5           # materials named beside an article
 COMPARED = 1000       # the newest ones that are looked at for it
+PICKS = 3             # materials recommended at once
+OPENED = 3            # materials named as opened last
+GIFT_DAYS = 7         # for so long a shared article counts as just received
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS material_labels(
@@ -46,12 +50,22 @@ _NOTES = """COALESCE((SELECT json_array_length(r.state,'$.marks') FROM reading_s
   WHEN 'doc' THEN (SELECT content_hash(body,'') FROM docs WHERE id=x.id)
   ELSE (SELECT content_hash(transcript,summary) FROM jobs WHERE id=x.id) END),0)
  +(SELECT count(*) FROM exact_marks e WHERE e.member=:me AND e.kind=x.kind AND e.resource=x.id)"""
+_OPENED = """COALESCE((SELECT a.confirmed_at FROM continuity_activities a
+ WHERE a.member=:me AND a.type='reading' AND a.kind=x.kind AND a.target_id=x.id),0)"""
 _LIST = {
     "": "1",
     "starred": "starred",
     "later": "later",
     "unread": "NOT read",
     "notes": f"({_NOTES})>0",
+    "recent": f"{_OPENED}>0",
+}
+# Every order is a pair, the kind and the id. The smaller one comes first.
+_ORDER = {
+    "": ("0", "-updated"),
+    "title": ("name_key(title)", "0"),
+    "unread": ("read", "-updated"),
+    "recent": ("0", f"-{_OPENED}"),
 }
 
 
@@ -123,7 +137,7 @@ def capabilities(available, mode, role):
     enabled = bool(available and mode in ("team", "cloud"))
     return dict(version=1, labels=enabled and role != "guest", filters=enabled,
                 lists=enabled and role != "guest", brief=enabled, related=enabled, series=enabled, pins=enabled and role != "guest",
-                markRead=enabled and role != "guest")
+                markRead=enabled and role != "guest", home=enabled and role != "guest")
 
 
 def mark_read(db, data, args):
@@ -203,6 +217,8 @@ def _finish(db, args, rows):
     items = []
     for row in rows:
         item = dict(row)
+        item.pop("major", None)
+        item.pop("minor", None)
         for name in ("shared", "read", "starred", "later"):
             item[name] = bool(item[name])
         if item["kind"] == "doc":
@@ -225,43 +241,65 @@ def _finish(db, args, rows):
     return items
 
 
+def _name_key(title):
+    """Orders names as a Chinese reader expects. The common characters of GB18030 stand in the order of their pinyin."""
+    return title.strip().casefold()[:80].encode("gb18030", "replace").hex()
+
+
+def _cursor(after, order):
+    """Where the next page begins. The first order keeps the short form that older clients may still hold."""
+    if not after:
+        return None
+    try:
+        found = json.loads(after)
+    except (ValueError, RecursionError):
+        require(False)
+    require(type(found) is list and len(found) == (4 if order else 3))
+    major, minor, kind, key = found if order else (0, found[0], *found[1:])
+    require(type(minor) is int and abs(minor) < 2**63 and kind in ("doc", "job") and isinstance(key, str) and len(key) <= 128)
+    if order == "title":
+        require(isinstance(major, str))
+    else:
+        require(type(major) is int and 0 <= major <= 1)
+    if not order:
+        require(minor >= 0)
+        minor = -minor
+    return major, minor, kind, key
+
+
 def shelf(db, data, args):
     query, today, after = data.get("query", ""), data.get("today", 0), data.get("after", "")
     require(isinstance(query, str) and len(query) <= 500)
     require(type(today) is int and 0 <= today < 2**63)
     require(isinstance(after, str) and len(after) <= 1024)
     category, source = data.get("category", ""), data.get("source", "")
-    owned, chosen = data.get("owned", ""), data.get("list", "")
+    owned, chosen, sort = data.get("owned", ""), data.get("list", ""), data.get("sort", "")
     require(category in ("", "none", *CATEGORIES) and isinstance(source, str) and len(source) <= 200)
-    require(owned in ("", "mine", "others") and chosen in ("", *LISTS))
-    require(not chosen or not args["guest"], 403, "read_only")
-    cursor = [2**63-1, "", ""]
-    if after:
-        try:
-            cursor = json.loads(after)
-        except (ValueError, RecursionError):
-            require(False)
-        require(type(cursor) is list and len(cursor) == 3 and type(cursor[0]) is int
-                and 0 <= cursor[0] < 2**63 and cursor[1] in ("doc", "job")
-                and isinstance(cursor[2], str) and len(cursor[2]) <= 128)
+    require(owned in ("", "mine", "others") and chosen in ("", *LISTS) and sort in SORTS)
+    require(not (chosen or sort) or not args["guest"], 403, "read_only")
+    order = sort or ("recent" if chosen == "recent" else "")
+    cursor = _cursor(after, order)
     _prepare(db, args, query)
-    args.update(today=today, stamp=cursor[0], kind=cursor[1], key=cursor[2], category=category,
-                source=source, owned=owned)
-    rows = db.execute(f"""SELECT * FROM ({_ROWS}) x WHERE updated>=:today
-        AND (updated<:stamp OR (updated=:stamp AND (kind,id)>(:kind,:key)))
+    args.update(today=today, category=category, source=source, owned=owned)
+    args.update(zip(("major", "minor", "kind", "key"), cursor or ()))
+    major, minor = _ORDER[order]
+    rows = db.execute(f"""SELECT * FROM (SELECT x.*,{major} major,{minor} minor FROM ({_ROWS}) x) x WHERE updated>=:today
+        AND {"(major,minor,kind,id)>(:major,:minor,:kind,:key)" if cursor else "1"}
         AND (:category='' OR category=CASE :category WHEN 'none' THEN '' ELSE :category END)
         AND (:source='' OR source=:source)
         AND (:owned='' OR (owner=:me)=(:owned='mine')) AND {_LIST[chosen]}
-        ORDER BY updated DESC,kind,id LIMIT 101""", args).fetchall()
+        ORDER BY major,minor,kind,id LIMIT 101""", args).fetchall()
     last = rows[99] if len(rows) > 100 else None
+    begin = last and ([last["major"], last["minor"]] if order else [last["updated"]])
     return dict(items=_finish(db, args, rows[:100]),
-                next=json.dumps([last["updated"], last["kind"], last["id"]], ensure_ascii=False) if last else None)
+                next=json.dumps([*begin, last["kind"], last["id"]], ensure_ascii=False) if last else None)
 
 
 def _prepare(db, args, query=""):
     args["query"] = reading.normalized(query).strip(reading._EDGE).casefold()
     db.create_function("matches", 1, lambda text: args["query"] in reading.normalized(text).casefold())
     db.create_function("content_hash", 2, _content_hash)
+    db.create_function("name_key", 1, _name_key)
 
 
 def _series(rows):
@@ -293,6 +331,8 @@ def _facets(db, data, args):
                            sorted(sources.items(), key=lambda pair: (-pair[1], pair[0])) if name][:200],
                   series=_series(rows))
     if not args["guest"]:
+        for entry in result["categories"]:
+            entry["unread"] = sum(row["category"] == entry["name"] and not row["read"] for row in rows)
         result["lists"] = dict(starred=sum(row["starred"] for row in rows), later=sum(row["later"] for row in rows),
                                unread=sum(not row["read"] for row in rows), notes=sum(row["notes"] for row in rows))
     return result
@@ -315,6 +355,105 @@ def _brief(db, data, args):
     edition = next((row for row in rows if row["category"] == "简报" and row["owner"] == args["me"]), None)
     return dict(today=data["today"], total=len(fresh), unread=len(unread), items=_finish(db, args, chosen),
                 edition=_finish(db, args, [edition])[0] if edition else None)
+
+
+class _Taste:
+    """What the member did with the materials of one source or category. No model is asked."""
+    def __init__(self):
+        self.count = self.marks = self.stars = self.read = self.opened = 0
+
+    def add(self, row):
+        self.count += 1
+        self.marks += min(5, row["notes"])
+        self.stars += row["starred"]
+        self.read += row["read"]
+        self.opened = max(self.opened, row["opened"])
+
+    @property
+    def worth(self):
+        # With few materials one more or less says little.
+        return (self.marks + 3 * self.stars + 2 * self.read) / (self.count + 4)
+
+
+def _choose(rows, passed, now):
+    """Two of what the member likes and one of what was hardly read of late, the same rule as in the phone apps."""
+    def group(row):
+        return (row["owner"], row["source"]) if row["source"] else (row["owner"], "/", row["category"])
+
+    def is_gift(row):
+        return not row["mine"] and now - row["updated"] < GIFT_DAYS * 86_400
+    sources, categories = {}, {}
+    for row in rows:
+        sources.setdefault(group(row), _Taste()).add(row)
+        categories.setdefault(row["category"], _Taste()).add(row)
+
+    def worth(row):
+        return is_gift(row) + sources[group(row)].worth + categories[row["category"]].worth / 2
+
+    def reason(row):
+        taste = sources[group(row)]
+        for known, words in ((is_gift(row), "最近分享给你"), (taste.marks, "在这个来源划过线"), (taste.stars, "给这个来源加过星标"),
+                             (taste.read, "常读这个来源"), (worth(row), "常读这个分类")):
+            if known:
+                return words
+        return "最近更新"
+    ready = sorted((row for row in rows if not row["read"] and row["category"] != "随手记" and (row["kind"], row["id"]) not in passed),
+                   key=lambda row: (-worth(row), -row["updated"], row["kind"], row["id"]))
+    # One of each source, as long as there are enough of them.
+    seen, first, more = set(), [], []
+    for row in ready:
+        (more if group(row) in seen else first).append(row)
+        seen.add(group(row))
+    chosen = (first + more)[:PICKS - 1]
+    result = [(row, reason(row)) for row in chosen]
+    known = {group(row) for row in chosen}
+    rest = [row for row in ready if row not in chosen]
+    if rest:
+        last = min(rest, key=lambda row: (group(row) in known, sources[group(row)].opened, -row["updated"], row["kind"], row["id"]))
+        result.append((last, reason(last) if group(last) in known else
+                       "最近很少读这个来源" if sources[group(last)].opened else "还没有读过这个来源"))
+    return result
+
+
+def _resumed(db, args, rows):
+    """The material that was left last, unless it was finished, and how much of it was read."""
+    for row in sorted((row for row in rows if row["opened"] and not row["read"]), key=lambda row: -row["opened"])[:20]:
+        text = db.execute("SELECT body,'' summary FROM docs WHERE id=?" if row["kind"] == "doc" else
+                          "SELECT transcript body,summary FROM jobs WHERE id=?", (row["id"],)).fetchone()
+        body, summary = reading.normalized(text["body"]), reading.normalized(text["summary"])
+        saved = db.execute("SELECT state FROM reading_state WHERE member=? AND kind=? AND resource=? AND content=?",
+                           (args["me"], row["kind"], row["id"], reading.content_key(body, summary))).fetchone()
+        state = json.loads(saved["state"]) if saved else {}
+        if not state.get("paragraph"):
+            continue
+        # The reader shows the summary above the text.
+        above, below = len(reading.paragraphs(summary)), len(reading.paragraphs(body))
+        done = state["paragraph"] + 1 + (above if state["section"] == "body" else 0)
+        return row, min(1, done / max(1, above + below))
+    return None
+
+
+def _home(db, data, args):
+    """What the first pages show besides the list: where the member left off, what was opened last, and three to read next."""
+    require(not args["guest"], 403, "read_only")
+    require(set(data) <= {"passed"})
+    passed = data.get("passed", [])
+    require(type(passed) is list and len(passed) <= 1000)
+    for item in passed:
+        require(type(item) is dict and set(item) == {"kind", "id"} and item["kind"] in ("doc", "job")
+                and isinstance(item["id"], str) and 0 < len(item["id"]) <= 128)
+    _prepare(db, args)
+    rows = db.execute(f"""SELECT x.*,owner=:me mine,({_NOTES}) notes,{_OPENED} opened FROM ({_ROWS}) x""", args).fetchall()
+    left = _resumed(db, args, rows)
+    without = {(item["kind"], item["id"]) for item in passed} | ({(left[0]["kind"], left[0]["id"])} if left else set())
+    chosen = _choose([row for row in rows if row["category"] not in ("简报", "报告")], without, args["now"])
+
+    def finish(row):
+        item, = _finish(db, args, [{name: row[name] for name in row.keys() if name not in ("mine", "opened")}])
+        return item
+    return dict(picks=[dict(finish(row), reason=reason) for row, reason in chosen],
+                recent=[finish(row) for row in sorted((row for row in rows if row["opened"]), key=lambda row: -row["opened"])[:OPENED]],
+                resume=dict(finish(left[0]), progress=round(left[1], 3)) if left else None)
 
 
 # Words that say nothing about a subject.
@@ -458,6 +597,8 @@ def call(db, op, data, args):
         return _openings(db, data, args)
     if op == "mark_read":
         return mark_read(db, data, args)
+    if op == "home":
+        return _home(db, data, args)
     if op == "label":
         return relabel(db, data, args)
     return _facets(db, data, args) if op == "shelf_facets" else _brief(db, data, args)
