@@ -29,6 +29,7 @@ import Testing
                 .typesettingLanguage(.init(languageCode: .chinese, script: .hanSimplified))).fittingSize.width
         }
         #expect(abs(width("两年，机房") - width("两年的机房")) < 1)
+        #expect(abs(width("**两年**，机房") - width("**两年**的机房")) < 1)
     }
 
     @MainActor @Test func boldChangesFaceOnlyWhereTheTextFaceHasNone() {
@@ -53,7 +54,7 @@ import Testing
             text.boundingRect(with: CGSize(width: 208, height: 9999), options: .usesLineFragmentOrigin).height
         }
         let bold = marked("**合成**" + plain.dropFirst(2))
-        #expect((bold.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.fontName == "PingFangSC-Semibold")
+        #expect(bold.attribute(.font, at: 0, effectiveRange: nil) as? NSFont == .systemFont(ofSize: 17, weight: .semibold))
         #expect(abs(height(bold) - height(marked(plain))) < 0.5)
     }
 }

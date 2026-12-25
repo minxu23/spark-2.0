@@ -14,11 +14,19 @@ struct QuoteWords: View {
     private func words(_ block: QuoteMarkup.Block) -> AttributedString {
         var value = QuoteMarkup.inline(block.text)
         guard noBold else { return value }
-        if block.kind == .heading { value.font = .custom(ReaderPreferences.boldStandIn, fixedSize: size) }
+        // The text around it goes without the language of the app, and 苹方 would centre 「，」 and 「。」.
+        if block.kind == .heading {
+            value.font = .system(size: size, weight: .semibold)
+            value.languageIdentifier = "zh-Hans"
+        }
         for run in value.runs where run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
             value[run.range].inlinePresentationIntent = nil
-            value[run.range].font = .custom(ReaderPreferences.boldStandIn, fixedSize: size)
+            value[run.range].font = .system(size: size, weight: .semibold)
+            value[run.range].languageIdentifier = "zh-Hans"
         }
+        // SwiftUI spaces the signs of a whole line by the language of its first character. A quote that opens
+        // with bold words gets an invisible one in front that has none.
+        if block.kind != .heading, value.runs.first?.languageIdentifier != nil { value = AttributedString("\u{2060}") + value }
         return value
     }
 

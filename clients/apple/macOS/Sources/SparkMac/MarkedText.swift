@@ -130,8 +130,9 @@ struct MarkedDrawing: Equatable {
                 // Many Chinese fonts have one weight only. A heading is drawn thicker, words in the text change face.
                 if heavy == base {
                     if isHeading { style[.strokeWidth] = -3 }
-                    else if let stand = NSFont(name: ReaderPreferences.boldStandIn, size: points) {
-                        style[.font] = stand
+                    else {
+                        style[.font] = NSFont.systemFont(ofSize: points, weight: .semibold)
+                        style[.languageIdentifier] = "zh-Hans"
                         // 苹方 is taller than the face around it, and its lines would stand further apart.
                         let height = NSLayoutManager().defaultLineHeight(for: base)
                         paragraph.minimumLineHeight = height
