@@ -492,6 +492,10 @@ struct InvestmentRemoteTests {
         let paid = tranche("30", "paid", ["conditions": ["k1"], "paidOn": .text(today)])
         #expect(await refusal(.init("tranche", "n1", base: 1, paid)) == "conditions_open")
 
+        // Written down, the reason is enough. Then it is taken back, with what was wrong.
+        try await a.store.write(id, [.init("tranche", "n4", paid.setting("override", "先付定金"))])
+        try await a.store.write(id, [.init("tranche", "n4", base: 1, tranche("30", "cancelled", ["correction": "没有付"]))])
+
         // What the service adds up is what this Mac adds up, to the last digit.
         func summary() async throws -> InvestmentFundingSummary.Item? {
             let found = await a.store.remoteFunding()
@@ -513,6 +517,17 @@ struct InvestmentRemoteTests {
         try await a.store.save(id, base: info.seq, state: "archived")
         let archived = try #require(await summary())
         #expect(archived.archived && archived.rows == [.init(currency: "CNY", paid: 31)])
+        // The export has every stage with its versions, and reads as a local project.
+        let root = try InvestmentFilesTests.library(), zip = root.folder.appendingPathComponent("项目.zip"), projects = root.folder.appendingPathComponent("Spark/研究项目")
+        defer { try? FileManager.default.removeItem(at: root.folder) }
+        try #require(try await a.store.archive(id, confirm: true).zipBase64.flatMap { Data(base64Encoded: $0) }).write(to: zip)
+        try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
+        let unzip = try Process.run(URL(fileURLWithPath: "/usr/bin/ditto"), arguments: ["-x", "-k", zip.path, projects.path])
+        unzip.waitUntilExit()
+        let copy = try #require(InvestmentFiles(root, prefix: "Spark/").list().folders.first).project
+        #expect(copy.current("tranche").map(\.data) == entry.project.current("tranche").map { a.store.entry(id)?.project.record("tranche", $0.id)?.data })
+        #expect(copy.funding == a.store.entry(id)?.project.funding)
+        #expect(copy.versions("tranche", "n1").count == 3 && copy.record("tranche", "n1")?.text("correction") == "少记了一笔")
         // Nobody else learns of it.
         let b = try await Person("B")
         #expect(await !b.store.remoteFunding().items.contains { $0.id == id })

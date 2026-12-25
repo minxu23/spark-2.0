@@ -848,10 +848,10 @@ final class InvestmentStore {
         links.filter { $0.info.investment?.funding == true }.map(\.connectionSession.description) + entries.compactMap { entry in entry.remote.map { entry.id + " \($0.rev)" } }
     }
 
-    /// Asked for, since archived projects are not read before someone opens them.
     /// A service that can't be reached has no entries, but what it holds is missing from the totals.
     var hasFunding: Bool { entries.contains { $0.funding && $0.project.info.enterprise } || links.contains { $0.info.investment?.funding == true } }
 
+    /// Asked for, since archived projects are not read before someone opens them.
     func remoteFunding() async -> InvestmentFundingSummary {
         var result = InvestmentFundingSummary()
         for link in links where link.info.investment?.funding == true {
