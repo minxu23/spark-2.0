@@ -187,7 +187,7 @@ globalThis.createShelf = host => {
   const opener = (item, name) => `<button type="button" class="open" data-action="${openAction(item.kind)}" data-value="${esc(item.id)}">${esc(name)}</button>`;
   const kindOf = item => item.category || (item.kind === "doc" ? "文章" : "播客");
   // The list holds its own copy of a material that is also recommended.
-  const copies = (kind, id) => [host.find(kind, id), ...(home?.picks ?? []), home?.resume].filter(item => item?.kind === kind && item.id === id);
+  const copies = (kind, id) => [host.find(kind, id), ...host.others(kind, id), ...(home?.picks ?? []), home?.resume].filter(item => item?.kind === kind && item.id === id);
 
   function flagButton(item, flag) {
     const on = item[flag] === true, [, add, remove] = flags[flag];
@@ -195,7 +195,8 @@ globalThis.createShelf = host => {
       aria-pressed="${on}" aria-label="${on ? remove : add}：${esc(item.title)}" title="${on ? remove : add}" ${saving.has(keyOf(item)) ? "disabled" : ""}>${icon(flag)}</button>`;
   }
 
-  function row(item, sharing) {
+  function row(item) {
+    const sharing = host.sharing(item);
     const facts = [kindOf(item), item.source, when(item.updated), item.notes > 0 ? `${item.notes} 条笔记` : "", sharing].filter(Boolean);
     return `<div class="row shelf-row${item.read ? " read" : ""}">
       <div class="title"><h3>${opener(item, item.title || "未命名")}</h3>
@@ -351,19 +352,20 @@ globalThis.createShelf = host => {
       }).join("")}</ul>${found.length > shown.length ? button(`全部 ${found.length} ${measure}`, "shelf-all-series", "", "link") : ""}</section>`;
   }
 
+  const weekTool = () => canWeek() ? `<div class="series-head"><p class="muted">把本周收录的资料按分类摘录成一篇，不调用模型。</p>
+      <button type="button" data-action="shelf-week" ${writing ? "disabled" : ""}>${writing ? "正在整理…" : "生成本周复盘"}</button></div>` : "";
   function heading(page) {
     if (page.query) return "";
-    if (chosen.category === "报告" && !chosen.source && !chosen.list && canWeek()) return `<div class="series-head"><p class="muted">把本周收录的资料按分类摘录成一篇，不调用模型。</p>
-      <button type="button" data-action="shelf-week" ${writing ? "disabled" : ""}>${writing ? "正在整理…" : "生成本周复盘"}</button></div>`;
+    if (chosen.category === "报告" && !chosen.source && !chosen.list && canWeek()) return weekTool();
     if (chosen.source && !seriesOf(chosen.category).length && can("pins")) return `<div class="series-head">${pinButton(chosen.source)}</div>`;
     return "";
   }
 
   // The caller supplies what other parts of the page own. `content` stands for the list when it is loading or failed.
   // `side` is for the column at the right. Without room for one it follows the list, and on 今天 the recommendations come first.
-  function render({ view, page, content, pagination, sharing, recent, agenda, reviews, discover, column }) {
+  function render({ view, page, content, pagination, recent, agenda, reviews, discover, column }) {
     const isToday = view === "today" && !page?.query, isFirst = !page || page.cursors.length === 1;
-    const line = item => row(item, sharing(item)), left = resumed(), chosenOnes = recommended();
+    const line = item => row(item), left = resumed(), chosenOnes = recommended();
     const picks = home ? sideList("推荐", chosenOnes, more()) : "";
     const items = page?.items ?? [];
     if (isToday) {
@@ -402,10 +404,10 @@ globalThis.createShelf = host => {
     const groups = [];
     const list = key => line(lists[key], "shelf-list", key, key, onShelf && chosen.list === key, facets?.lists?.[key]);
     const isShared = onShelf && base().owned === "others";
-    if (can("lists")) groups.push(["收藏", [list("starred"), list("later"), list("notes"),
+    if (can("lists")) groups.push(["收藏", [list("starred"), list("later"), host.lookback() ? line(lists.notes, "lookback-tab", "notes", "notes", host.page() === "notes", facets?.lists?.notes) : list("notes"),
       ...(facets?.total > facets?.mine || isShared ? [line("与我共享", "shelf-shared", "", "shared", isShared, facets ? facets.total - facets.mine : 0)] : []),
       ...(can("home") ? [list("recent")] : []),
-      line("报告", "shelf-reports", "", "report", onShelf && !chosen.list && chosen.category === "报告")]]);
+      host.lookback() ? line("报告", "lookback-tab", "reports", "report", host.page() === "reports") : line("报告", "shelf-reports", "", "report", onShelf && !chosen.list && chosen.category === "报告")]]);
     for (const [name, entries] of host.desk()) {
       if (entries.length) groups.push([name, entries.map(({ name, view: value, sign, count }) => line(name, "view", value, sign, view === value, count))]);
     }
@@ -494,7 +496,7 @@ globalThis.createShelf = host => {
   const place = () => JSON.stringify([chosen, host.place()]);
   function shown(id, message, before) {
     notify(message);
-    if (chosen.category !== "报告") return;
+    if (chosen.category !== "报告" && host.page() !== "reports") return;
     if (!host.idle() || place() !== before) return void host.reread();
     host.load();
     host.openDoc(id);
@@ -677,7 +679,7 @@ globalThis.createShelf = host => {
   }
 
   return {
-    available: () => can("filters"), filters, sources: () => (facets?.sources ?? []).map(({ name }) => name), loadFacets, loadBrief, loadHome, loadPins, render, briefPage, related, relatedList, side, title, collected, narrowed, act, note, choice, choose, find: host.find,
+    available: () => can("filters"), row, opener, when, weekTool, count: name => entryOf(name)?.count, filters, sources: () => (facets?.sources ?? []).map(({ name }) => name), loadFacets, loadBrief, loadHome, loadPins, render, briefPage, related, relatedList, side, title, collected, narrowed, act, note, choice, choose, find: host.find,
     pick: (name, value) => { if (["source", "owned", "category", "sort"].includes(name)) change({ [name]: value }); },
     clear: () => { chosen = blank(); root = "category"; filtering = false; },
     reset: () => { ticket++; chosen = blank(); root = "category"; facets = brief = marking = home = null; briefError = ""; passed = []; allSeries = pinning = writing = choosing = filtering = false; pins = []; saving.clear(); }

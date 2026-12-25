@@ -25,6 +25,7 @@ DISK_RESERVE = 512 * 1024 * 1024
 # Requests that change nothing. They run side by side and never wait for a write.
 READING = frozenset({
     "capabilities", "search", "versions", "pull", "read", "sharing", "shelf", "reader", "reading_earlier", "shelf_facets", "brief", "home", "related",
+    "look_back", "noted", "topics", "review_find",
     "report_get", "personal_get", "continuity_list", "review_get", "handoff_resolve", "jobs", "status", "preview", "storage",
     "public_sources", "public_latest", "public_marks", "subscription_sources", "subscription_inbox",
     "model_settings", "relays", "articles",
@@ -42,7 +43,7 @@ LISTS_AT_ONCE, QUICK_AT_ONCE = 2, 2
 LOG_LIMIT = 64 * 1024 * 1024
 LOG_PAUSE = 10
 GROWING = frozenset({
-    "put", "submit", "publication_publish", "review_save", "report_save", "personal_patch", "mark_read", "reading_save", "public_collect",
+    "put", "submit", "publication_publish", "review_save", "report_save", "personal_patch", "topic_merge", "topic_restore", "mark_read", "reading_save", "public_collect",
     "subscription_save", "subscription_clip", "subscription_check", "subscription_plan", "subscription_confirm", "subscription_start",
     "investment_create", "investment_write", "investment_project_save", "investment_material_add",
 })
@@ -420,7 +421,7 @@ class Workspace:
             try:
                 with self.reading(token, op) as c:
                     result = self.dispatch(c, op, token, data, int(time.time()), {})
-                return self.compared(result, began) if op == "related" else result
+                return self.compared(op, result, began) if op in ("related", "review_find") else result
             except Unsettled:
                 pass  # The usual way settles it.
         event = {"actor": "", "target": "", "action": op if op in AUDITED_MEMBERSHIP or op in publications.OPERATIONS else None}
@@ -444,15 +445,16 @@ class Workspace:
             c.execute("RELEASE request")
         if failure is not None:
             raise failure
-        return self.compared(result, began) if op == "related" else result
+        return self.compared(op, result, began) if op in ("related", "review_find") else result
 
     @staticmethod
-    def compared(result, began):
+    def compared(op, result, began):
         """Comparing keeps the processor busy, so it happens outside the database and members take turns."""
         from .library import related
+        from .lookback import find
         caller, focus, others = result
         with COMPARING.turn(caller, max(0, TURN_WAIT - (monotonic() - began)), Problem(500, "busy")):
-            return related(focus, others)
+            return (find if op == "review_find" else related)(focus, others)
 
     def dispatch(self, c, op, token, data, now, event):
         require(type(data) is dict)

@@ -142,7 +142,7 @@ def settle(c, before):
     now, total = _sizes(c, member), sum(earlier.values())
     if sum(now.values()) <= max(allowed, total):
         return
-    if op in ("reading_save", "personal_patch", "mark_read"):
+    if op in ("reading_save", "personal_patch", "mark_read", "topic_merge", "topic_restore"):
         fits = _some(now, _NOTES) <= PERSONAL and now["personal_writes"] <= PERSONAL_RECEIPTS
     else:
         # Notes on paragraphs that were removed are kept, which takes some space again.

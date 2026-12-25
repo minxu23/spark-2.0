@@ -8,7 +8,7 @@ const { parseHTML } = require("linkedom");
 
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 const code = fs.readFileSync(path.join(__dirname, "subscription.js"), "utf8");
-const research = ["markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "shelf.js", "editor.js", "answers.js", "comfort.js", "pdf-text.js", "investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
+const research = ["markdown.js", "reader-text.js", "exact-marks.js", "pairing.js", "access.js", "shelf.js", "lookback.js", "editor.js", "answers.js", "comfort.js", "pdf-text.js", "investment-analysis.js", "investment-reviews.js", "investment.js"].map(name => fs.readFileSync(path.join(__dirname, name), "utf8")).join(";\n");
 
 const execution = actions => ({ location: "team", waitReason: "", actions: ["status", ...actions] });
 const freeTerms = { result: "private", paidModel: false, modelCost: 0, audioUploadBytes: 0 };
@@ -7381,4 +7381,217 @@ test("阅读页：提问先把文章加入选材再打开复盘，选材满了�
   };
   assert.equal(await run(2), false);
   assert.equal(await run(40), true);
+});
+
+// 复盘 with its four pages, and questions over the whole library.
+function lookingBack(state = {}) {
+  Object.assign(state, { topics: [{ name: "电网", count: 3, fresh: 1, kind: "技术" }, { name: "电网技术", count: 1, fresh: 0, kind: "技术" }], alike: [{ one: "电网", other: "电网技术" }], preferences: { version: 0, fields: {} }, saved: null, version: 0, ...state });
+  const quote = (id, words, more = {}) => ({ kind: "doc", id, title: "文章" + id, category: "剪藏", source: "周刊", updated: 1000, section: "body", paragraph: 1, start: 0, quote: words, note: "", at: 900, ...more });
+  const doc = id => readingItem("doc", id, { rev: 1, title: "文章" + id, owner: "A", body: "开头\n\n" + id + "第二段\n\n" + id + "第三段" });
+  const caps = { version: 1, service: "cloud", role: "member", paired: false, workspace: "ws", member: "A", subscriptionSources: true, reading: true,
+    library: { version: 1, lookBack: true }, continuity: { version: 1, recent: true, review: true, handoff: true }, reviewAnswers: true, reviewChoice: "digest", memberModels: true, reports: { version: 1, save: true },
+    episodeTerms: { paidModel: true, payer: "member", provider: "openrouter", model: "some/model" } };
+  const app = page({ ...reviewSnapshot, service: "cloud" }, (op, body) => {
+    if (op === "capabilities") return caps;
+    if (op === "look_back") return state.overview ?? { read: 2, marked: 5, top: { name: "电网", count: 4 }, common: [{ name: "电网", count: 4 }], quotes: [quote("d1", "第一句划线"), quote("d2", "第二句 <b>划线</b>")], topics: 2 };
+    if (op === "noted") return body.after ? { articles: 2, marks: 2, items: [{ kind: "doc", id: "d2", title: "文章d2", category: "", source: "", updated: 1, remark: "整篇备注", marks: [] }], next: null }
+      : { articles: 2, marks: 2, items: [{ kind: "doc", id: "d1", title: "文章d1", category: "", source: "", updated: 1, remark: "", marks: [quote("d1", "第一句划线", { note: "我的批注" })] }], next: [1, "doc", "d1"] };
+    if (op === "topics") return body.beside ? { count: 3, beside: [{ name: "机房", count: 2 }] } : { topics: state.topics, alike: state.alike };
+    if (op === "topic_merge") { state.alike = []; return { items: [{ kind: "doc", id: "d1", tags: ["电网技术"] }] }; }
+    if (op === "topic_restore") return { restored: body.items.length };
+    if (op === "personal_get") return state.preferences;
+    if (op === "personal_patch") return { version: 1 };
+    if (op === "review_find") return state.find?.(body) ?? { items: ["d1", "d2"].map(id => ({ kind: "doc", id, rev: 1, title: "文章" + id, category: "剪藏", source: "周刊", updated: 1, paragraphs: [{ section: "body", paragraph: 1, text: id + "第二段" }] })) };
+    if (op === "shelf") return { items: [shelfItem("doc", "d1"), shelfItem("doc", "d2")], next: null };
+    if (op === "reader") return doc(body.id);
+    if (op === "versions") return state.versions ?? { d1: 1, d2: 1 };
+    if (op === "continuity_list") return { items: [] };
+    if (op === "review_ask" || op === "review_answer") return { id: body.id, kind: "answer", model: "some/model", state: "done", text: "结论[2]。", sourceIndices: [1] };
+    if (op === "review_save") { state.saved = { version: ++state.version, confirmedAt: 5, sources: body.sources, content: body.content }; return { version: state.version, confirmedAt: 5 }; }
+    if (op === "review_get") return state.saved;
+  });
+  const settle = async () => { for (let i = 0; i < 8; i++) await app.settle(); };
+  const open = async () => { await app.connect({ stay: true }); await app.click("view", "lookback"); await settle(); };
+  const list = () => app.$("main-list").textContent.replace(/\s+/g, " ");
+  const type = async (id, value) => { app.$(id).value = value; await app.fire(app.$(id), "input"); };
+  const ask = async (words = "电网为什么重要？") => { await type("lookback-question", words); await app.fire(app.$("lookback-ask"), "submit"); await settle(); };
+  const material = async (index, checked) => { const box = app.document.querySelectorAll("[data-material]")[index]; box.checked = checked; await app.fire(box, "change"); await settle(); };
+  return { app, state, settle, open, list, type, ask, material };
+}
+
+test("复盘四页：概览、读书笔记、复盘报告和主题，划线能回到原文", async () => {
+  const { app, open, list, settle } = lookingBack();
+  await open();
+  assert.match(list(), /近 7 天，阅读 2 篇，划线 5 处.*电网.*共 4 处.*往期划线换一条第一句划线/);
+  await app.click("lookback-next");
+  assert.match(list(), /第二句 划线|第二句 <b>划线<\/b>/);
+  assert.equal(app.$("main-list").querySelector(".old-quote b"), null);
+  await app.click("lookback-tab", "notes");
+  await settle();
+  assert.match(list(), /2 篇，2 处划线.*文章d1.*第一句划线.*批注：我的批注/);
+  await app.click("lookback-more");
+  await settle();
+  assert.match(list(), /文章d1.*文章d2.*整篇备注/);
+  await app.click("lookback-tab", "reports");
+  await settle();
+  assert.match(list(), /历史报告/);
+  assert.equal(callsFor(app, "shelf").at(-1).category, "报告");
+  await app.click("lookback-tab", "topics");
+  await settle();
+  await app.click("lookback-topic", "电网");
+  await settle();
+  assert.equal(app.$("workspace-title").textContent, "电网");
+  assert.equal(callsFor(app, "shelf").at(-1).tag, "电网");
+  assert.match(app.$("page-side").textContent, /相关主题.*机房/s);
+  await app.click("lookback-marks", "电网");
+  await settle();
+  assert.equal(callsFor(app, "noted").at(-1).tag, "电网");
+  await app.click("lookback-quote");
+  await settle();
+  assert.equal(callsFor(app, "reader").at(-1).id, "d1");
+});
+
+test("旧服务没有复盘数据时，仍打开原来的复盘页", async () => {
+  const { app } = answering();
+  await app.connect({ stay: true });
+  await app.click("view", "review");
+  assert.equal(callsFor(app, "look_back").length, 0);
+  assert.equal(app.document.querySelector(".shelf-tabs [data-action=lookback-tab]"), null);
+});
+
+test("主题：合并后能撤销，不是同一个和分类只改自己的偏好", async () => {
+  const { app, state, open, list, settle } = lookingBack();
+  state.preferences = { version: 4, fields: { topics: { kinds: { 机房: "商业" }, apart: ["甲\n乙"] } } };
+  await open();
+  await app.click("lookback-tab", "topics");
+  await settle();
+  await app.click("lookback-apart", "0");
+  await settle();
+  const [saved] = callsFor(app, "personal_patch");
+  assert.equal(saved.baseVersion, 4);
+  assert.deepEqual(saved.set, { topics: { kinds: { 机房: "商业" }, apart: ["甲\n乙", "电网\n电网技术"] } });
+  await app.click("lookback-merge", "0");
+  await settle();
+  const [merge] = callsFor(app, "topic_merge");
+  assert.deepEqual([merge.gone, merge.into], ["电网技术", "电网"]);
+  assert.match(list(), /已把「电网技术」合并到「电网」，改动 1 篇/);
+  await app.click("lookback-undo");
+  await settle();
+  assert.deepEqual(callsFor(app, "topic_restore")[0].items, [{ kind: "doc", id: "d1", tags: ["电网技术"] }]);
+  assert.doesNotMatch(list(), /已把「/);
+});
+
+test("提问：先列出资料，去掉的不发送，点发送才交给模型，编号对应出处", async () => {
+  const { app, open, list, ask, material, settle } = lookingBack();
+  await open();
+  await ask();
+  assert.equal(app.$("workspace-title").textContent, "提问");
+  assert.equal(callsFor(app, "review_find")[0].question, "电网为什么重要？");
+  assert.equal(callsFor(app, "review_ask").length, 0);
+  assert.match(list(), /将发送的资料.*2 篇，2 段.*发送给 OpenRouter 的 some\/model/);
+  await material(0, false);
+  assert.match(list(), /1 篇，1 段/);
+  await material(app.document.querySelectorAll("[data-material]").length - 1, true);
+  assert.match(list(), /2 篇，2 段/);
+  const shown = [...app.document.querySelectorAll(".material b")].map(el => el.textContent);
+  await app.click("answer-ask");
+  await settle();
+  await app.flushTimers();
+  await settle();
+  const [sent] = callsFor(app, "review_ask");
+  assert.deepEqual(sent.sources.map(source => "文章" + source.id), shown);
+  assert.match(list(), /结论\[2\]/);
+  assert.match(app.$("page-side").textContent.replace(/\s+/g, " "), new RegExp("出处.*2 ?" + shown[1]));
+});
+
+test("提问：去掉一篇后只发送其余的，重新找资料保留亲手选的段落", async () => {
+  const { app, open, ask, material, settle, list } = lookingBack();
+  await app.connect({ stay: true });
+  await app.click("view", "shelf");
+  await app.click("document", "d1");
+  await settle();
+  await app.click("reader-pick-all");
+  await settle();
+  await app.click("close");
+  await app.click("view", "lookback");
+  await settle();
+  await ask();
+  assert.equal(callsFor(app, "review_find").length, 0);
+  await app.click("answer-gather");
+  await settle();
+  assert.match(list(), /文章d1.*文章d2/);
+  await app.click("answer-gather");
+  await settle();
+  const boxes = [...app.document.querySelectorAll("[data-material]")];
+  assert.equal(boxes.length, 2);
+  await material(1, false);
+  await app.click("answer-ask");
+  await settle();
+  const [sent] = callsFor(app, "review_ask");
+  assert.deepEqual([...new Set(sent.sources.map(source => source.id))], ["d1"]);
+  assert.equal(sent.sources.length, 3);
+});
+
+test("提问：没找到资料时说明，换账号后问题和资料都清掉", async () => {
+  const { app, state, open, ask, list, settle } = lookingBack();
+  state.find = () => ({ items: [] });
+  await open();
+  await ask();
+  assert.match(app.$("feedback").textContent, /没有找到相关资料/);
+  assert.equal(app.$("review-question").value, "电网为什么重要？");
+  assert.doesNotMatch(list(), /将发送的资料/);
+  app.confirmWith(() => true);
+  await app.fire(app.$("disconnect"), "click");
+  await settle();
+  assert.doesNotMatch(app.$("main-list").textContent, /电网/);
+});
+
+test("提问：新问题重新找资料，打开别的提问不带来去掉的资料", async () => {
+  const { app, open, ask, material, settle, list } = lookingBack();
+  await open();
+  await ask("第一个问题");
+  await material(0, false);
+  await app.click("view", "lookback");
+  await settle();
+  await ask("第二个问题");
+  assert.deepEqual(callsFor(app, "review_find").map(call => call.question), ["第一个问题", "第二个问题"]);
+  assert.match(list(), /2 篇，2 段/);
+  assert.equal(app.document.querySelectorAll("[data-material]").length, 2);
+});
+
+test("提问：找资料时按关键词查找，不会一直停在正在找资料", async () => {
+  const { app, state, open, ask, settle, list } = lookingBack();
+  let answer;
+  state.find = () => new Promise(resolve => { answer = () => resolve({ items: [] }); });
+  await open();
+  await ask();
+  assert.match(list(), /正在找资料/);
+  await app.click("find-open");
+  app.$("find-form").querySelector("[name=words]").value = "电网";
+  await app.fire(app.$("find-form"), "submit");
+  answer();
+  await settle();
+  assert.doesNotMatch(list(), /正在找资料/);
+});
+
+test("复盘：共享撤回后划线马上消失，读完返回时列表不缩短，快捷键 3 能打开", async () => {
+  const { app, state, open, list, settle } = lookingBack();
+  await app.connect({ stay: true });
+  app.document.dispatchEvent(Object.assign(new app.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "3" }));
+  await settle();
+  assert.equal(app.$("workspace-title").textContent, "复盘");
+  await app.click("lookback-tab", "notes");
+  await settle();
+  await app.click("lookback-more");
+  await settle();
+  await app.click("lookback-quote");
+  await settle();
+  await app.click("close");
+  await settle();
+  assert.match(list(), /文章d1.*文章d2/);
+  state.versions = { d2: 1 };
+  await app.tick(5000);
+  await settle();
+  assert.doesNotMatch(list(), /文章d1|第一句划线/);
+  assert.match(list(), /文章d2/);
 });
