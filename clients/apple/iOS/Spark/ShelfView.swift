@@ -94,10 +94,6 @@ struct ShelfView: View {
         @Bindable var place = place
         return List(selection: $place.base) {
             top
-            // What a service adds lies under the blue.
-            if connection.guests != nil || !connection.isLocal, connection.hasLists {
-                joined(connection.facets.value).plainRow().listRowInsets(EdgeInsets(top: 9, leading: 21, bottom: 0, trailing: 21))
-            }
             if let problem = connection.facets.problem {
                 Note(text: problem, action: ("重试", { Task { await connection.facets.load() } })).plainRow()
             }
@@ -113,6 +109,10 @@ struct ShelfView: View {
                 } header: {
                     SectionTitle("分类", detail: "共 \(facets.total.words) 篇")
                 }
+            }
+            // What a service adds lies under the categories.
+            if connection.guests != nil || !connection.isLocal, connection.hasLists {
+                joined(connection.facets.value).plainRow().listRowInsets(EdgeInsets(top: 18, leading: 21, bottom: 0, trailing: 21))
             }
         }
         .pageList()
@@ -130,15 +130,15 @@ struct ShelfView: View {
         }
     }
 
-    /// The blue part: on a phone the box to search in, and the buttons, which grow where there are few.
+    /// The blue part: on a phone the box to search in, and the fixed buttons.
     private var top: some View {
         BlueTop("书架") { AddMenu(adding: $adding) } lines: { TopSpines() } content: {
             VStack(spacing: 12) {
                 if isPhone {
                     Button { place.search(ShelfFilter(), isPhone: true) } label: {
                         HStack(spacing: 10) { Image(.search).accessibilityHidden(true); Text("搜索"); Spacer(minLength: 0) }
-                            .foregroundStyle(Color.tone(.muted)).padding(.horizontal, 16).frame(minHeight: 46)
-                            .background(Color.blueField, in: .rect(cornerRadius: 23)).contentShape(.rect)
+                            .foregroundStyle(Color.tone(.muted)).padding(.horizontal, 16).frame(minHeight: 50)
+                            .background(Color.blueField, in: .rect(cornerRadius: 25)).contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                 }
@@ -180,7 +180,7 @@ struct ShelfView: View {
         return rows(all) { tile in
             Button(action: tile.open) { BlueTileLabel(tile.title, image: tile.icon, words: tile.count.isEmpty ? nil : tile.count) }
                 .buttonStyle(FixedTileStyle())
-                .overlay { if tile.isOpen { RoundedRectangle(cornerRadius: 14).strokeBorder(FixedTileStyle.accent, lineWidth: 2.5) } }
+                .overlay { if tile.isOpen { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.onBlue, lineWidth: 2) } }
         }
     }
 

@@ -69,7 +69,7 @@ struct BlueTopEdgeKey: PreferenceKey {
 
 enum BlueTopMeasure {
     /// The heights with letters of an ordinary size. The design may still move them.
-    static let phone: CGFloat = 344, card: CGFloat = 256
+    static let phone: CGFloat = 340, card: CGFloat = 244
 
     /// Of the screen's top on a phone, of the card on a wider window. It grows with very large letters only, and by their size alone,
     /// so that the three pages stay alike.
@@ -156,45 +156,41 @@ struct BlueTileLabel: View {
     }
 
     var body: some View {
-        // In a narrow column the name goes below the icon and the count.
+        // In a narrow column the icon goes first, and then the letters shrink.
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 9) {
-                sign
+                image.foregroundStyle(icon).accessibilityHidden(true)
                 name.fixedSize()
                 Spacer(minLength: 4)
                 count
             }
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) { sign; Spacer(minLength: 0); count }
-                name.minimumScaleFactor(0.8)
+            HStack(spacing: 4) {
+                name.minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
+                count.layoutPriority(1)
             }
-            .padding(.vertical, 6)
         }
     }
 
-    private var sign: some View { image.foregroundStyle(icon).accessibilityHidden(true) }
     private var name: some View { Text(title).lettered(.shelf).lineLimit(1) }
     @ViewBuilder private var count: some View {
         if let words { Text(words).lettered(.meta).lineLimit(1).monospacedDigit().opacity(0.72) }
     }
 }
 
-/// The buttons that are always there: white, with the icon in the accent. In the dark a light plate.
+/// The buttons that are always there, on the blue: a little lighter than it, with white words and a white icon.
 struct FixedTileStyle: ButtonStyle {
-    /// The accent of the light appearance, which shows on the light plate in the dark too.
-    static var accent: Color { Color(UIColor.tone(.accent, of: appearance.palette).resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))) }
-
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .environment(\.tileIcon, Self.accent)
-            .foregroundStyle(Color(UIColor { UIColor.tone($0.userInterfaceStyle == .dark ? .paper : .ink, of: appearance.palette).resolvedColor(with: $0) }))
-            .padding(.horizontal, 13).frame(maxWidth: .infinity, minHeight: 46, maxHeight: .infinity)
-            .background(Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.93, alpha: 1) : .white }), in: .rect(cornerRadius: 14))
+            .environment(\.tileIcon, .onBlue)
+            .foregroundStyle(Color.onBlue)
+            .padding(.horizontal, 11).frame(maxWidth: .infinity, minHeight: 50)
+            .background(Color.onBlueFill, in: .rect(cornerRadius: 14))
             .contentShape(.rect).opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
 
-/// The buttons that a connected service adds, under the blue: the ground of the cards there. Without a network the icon turns grey.
+/// The buttons that a connected service adds, under the categories: the ground of the cards there. Without a network the icon turns grey.
 struct JoinedTileStyle: ButtonStyle {
     var isOffline = false
     var isOpen = false
@@ -203,7 +199,7 @@ struct JoinedTileStyle: ButtonStyle {
         configuration.label
             .environment(\.tileIcon, Color.tone(isOffline ? .muted : .accent))
             .foregroundStyle(Color.tone(.ink))
-            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 56)
+            .padding(.horizontal, 11).frame(maxWidth: .infinity, minHeight: 50)
             .background(Color.tone(isOpen ? .side : .soft), in: .rect(cornerRadius: 16))
             .contentShape(.rect).opacity(configuration.isPressed ? 0.6 : 1)
     }
