@@ -2,49 +2,48 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
-/// Today's brief and the question box, on one card. In the dark there is no card, and the words stand on a wash of the accent.
-struct TodayCard: View {
+/// What stands on the blue of 「今天」 under the title: the line of the day, today's brief and, at the lower edge, the question box.
+struct TodayTopContent<Status: View>: View {
+    @ViewBuilder let status: Status
     let edition: Edition?
+    /// Nothing is here yet at all.
+    let isBlank: Bool
     let read: (ShelfItem.Key) -> Void
     /// Nil where this phone has no model to ask.
     let ask: (() -> Void)?
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let dark = scheme == .dark
-        VStack(alignment: .leading, spacing: 14) {
-            if let edition {
-                Button { read(edition.item.key) } label: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("今日简报").lettered(.meta).foregroundStyle(Color.tone(.muted))
-                        Text(simplified: edition.words.isEmpty ? edition.item.title : edition.words).lettered(.readTitle).foregroundStyle(Color.tone(.ink))
-                            .lineLimit(8).multilineTextAlignment(.leading)
+        VStack(alignment: .leading, spacing: 12) {
+            status
+            Group {
+                if isBlank {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("还没有资料").lettered(.section)
+                        Text("点＋添加订阅、链接或随手记，也可以在别的 App 里点「分享」收录。").lettered(.status).foregroundStyle(Color.onBlueFaint)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                } else if let edition {
+                    Button { read(edition.item.key) } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("今日简报").lettered(.meta).foregroundStyle(Color.onBlueFaint)
+                            // As many lines as there is room for.
+                            Text(simplified: edition.words.isEmpty ? edition.item.title : edition.words).lettered(.readTitle).multilineTextAlignment(.leading)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).accessibilityHint("打开今日简报")
                 }
-                .buttonStyle(.plain).accessibilityHint("打开今日简报")
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             if let ask {
                 Button(action: ask) {
-                    Text("提问，或交代一件事").lettered(.status).foregroundStyle(Color.tone(.muted))
+                    Text("提问，或交代一件事").lettered(.status).foregroundStyle(Color.tone(.muted)).lineLimit(1)
                         .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading).padding(.horizontal, 16)
-                        .background(dark ? Color.tone(.ink).opacity(0.08) : Color.tone(.paper), in: RoundedRectangle(cornerRadius: 23))
-                        .contentShape(.rect)
+                        .background(Color.blueField, in: .rect(cornerRadius: 23)).contentShape(.rect)
                 }
                 .buttonStyle(.plain).accessibilityHint("向整个资料库提问")
+                .layoutPriority(1)
             }
         }
-        .padding(dark ? 0 : 16)
-        .background(dark ? Color.clear : Color.tone(.soft), in: RoundedRectangle(cornerRadius: 24))
-        .padding(.horizontal, 21).padding(.vertical, dark ? 24 : 12)
-        .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
-        .listRowBackground(
-            ZStack {
-                Color.tone(.paper)
-                // Nothing at either end, so that no edge shows under the title or above what follows.
-                if dark { LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: Color.tone(.accent).opacity(0.24), location: 0.3), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
-            }
-        )
     }
 }
 
