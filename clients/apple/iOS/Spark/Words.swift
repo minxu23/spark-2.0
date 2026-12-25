@@ -119,7 +119,8 @@ private struct MarkedWords: View {
     @Environment(Marking.self) private var marking
 
     var body: some View {
-        MarkableText(texts: texts, canMark: !page.isGlance, mark: mark, gather: marking.offersResearch ? gather : nil, open: open, actions: actions, tops: tops).frame(maxWidth: .infinity, alignment: .leading)
+        let research: (([RunMap.Part]) -> Bool)? = marking.offersResearch ? { gather($0) } : nil
+        return MarkableText(texts: texts, canMark: !page.isGlance, mark: mark, gather: research, open: open, actions: actions, tops: tops).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func mark(_ parts: [RunMap.Part], _ note: Bool) -> Bool {

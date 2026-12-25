@@ -3,14 +3,14 @@ import SparkMobile
 import SwiftUI
 
 /// Where somebody is among the research projects of the connected service. Each tab has its own.
-enum ResearchSpot: Hashable {
+nonisolated enum ResearchSpot: Hashable {
     case projects
     case project(String, ResearchPart)
     case judgement(project: String, id: String)
 }
 
 /// The five pages of a project.
-enum ResearchPart: CaseIterable, Hashable {
+nonisolated enum ResearchPart: CaseIterable, Hashable {
     case overview, judgements, figures, calendar, reports
 
     var title: String {

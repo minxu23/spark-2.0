@@ -1,6 +1,6 @@
 import Foundation
 import os
-import SparkCore
+@testable import SparkCore
 import Testing
 @testable import SparkMobile
 
@@ -60,6 +60,10 @@ private func answer(_ records: [[String: Any]], view: String = "", next: Int? = 
 @MainActor struct ResearchTests {
     private let projects = Projects()
     private let service = FakeService()
+    /// A test that goes on with the project alone would otherwise let the session end, and the connection with it.
+    private let kept = Kept()
+
+    private final class Kept { var session: MobileSession? }
 
     private func session(phone: Bool = true) async -> MobileSession {
         let projects = projects
@@ -67,7 +71,9 @@ private func answer(_ records: [[String: Any]], view: String = "", next: Int? = 
             $0.abilities = ["investment": ["available": false, "phone": phone]]
             $0.answering = { projects.answer($0, $1) }
         }
-        return await connect(service)
+        let session = await connect(service)
+        kept.session = session
+        return session
     }
 
     private func file() async throws -> (MobileSession, Research, ResearchFile) {
@@ -283,7 +289,7 @@ private func answer(_ records: [[String: Any]], view: String = "", next: Int? = 
 
     // MARK: Words of an article
 
-    private static let body = "😀一二一\n\n重复\n\n重复\n\n有 **重点** 的"
+    private nonisolated static let body = "😀一二一\n\n重复\n\n重复\n\n有 **重点** 的"
 
     private func connected(owner: String = "owner") async throws -> (ResearchFile, Research, ReaderPage) {
         await service.set {
