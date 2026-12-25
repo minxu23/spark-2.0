@@ -76,6 +76,11 @@ import WebKit
         }
         let focus=try await web.evaluateJavaScript("document.querySelector('.focused')?.textContent || ''") as? String
         #expect(focus==item.sections[idx])
+        // The landing place has a wash that goes away, not a frame.
+        let frame=try await web.evaluateJavaScript("""
+            (()=>{const s=getComputedStyle(document.querySelector('.focused'));return s.outlineStyle+' '+s.animationName})()
+            """) as? String
+        #expect(frame=="none landed")
         ws.back()
         #expect(ws.route.space == .review && ws.selected==nil)
     }

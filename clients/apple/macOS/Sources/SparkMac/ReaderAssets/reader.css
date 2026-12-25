@@ -37,7 +37,9 @@ img,video,audio{display:block;max-width:100%;max-height:80vh;margin:1em auto;bor
 .attachment{display:block;color:var(--accent);margin:12px 0}
 .message{color:var(--muted);padding:.25em .5em;background:var(--panel);border-radius:5px}
 .message[data-notice]::before{content:attr(data-notice)}
-.focused{outline:2px solid var(--accent);outline-offset:4px;border-radius:2px}
+/* Shows where a jump landed. A wash that fades, because a frame on every line looked like a selection. */
+.focused{border-radius:3px;animation:landed 1.6s ease-in forwards}
+@keyframes landed{0%,45%{background-color:color-mix(in srgb,var(--mark) 55%,transparent)}to{background-color:transparent}}
 @media(max-width:540px){main{width:calc(100% - 38px);padding-top:26px}header h1{font-size:calc(28px * var(--scale))}}
 
 
