@@ -120,7 +120,7 @@ struct NotesPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             if !note.note.isEmpty { Text(simplified: note.note).font(.noteText).foregroundStyle(Color.tone(.ink)).textSelection(.enabled) }
             if let quote = note.quote {
-                Text(simplified: ArticleText.plain(quote)).lineLimit(4).font(.noteQuote).foregroundStyle(Color.tone(.muted))
+                Text(simplified: ArticleText.plain(quote)).lineLimit(4).modifier(Quoted())
             }
             HStack(spacing: 24) {
                 if note.places.count == 1, let place = note.places.first {
@@ -159,7 +159,7 @@ struct NotesPanel: View {
             VStack(alignment: .leading, spacing: 6) {
                 // The person's own words first. The passage under them says what they are about.
                 if !note.isEmpty { Text(simplified: note).font(.noteText).foregroundStyle(Color.tone(.ink)) }
-                if let quote { Text(simplified: quote).lineLimit(4).font(.noteQuote).foregroundStyle(Color.tone(.muted)) }
+                if let quote { Text(simplified: quote).lineLimit(4).modifier(Quoted()) }
                 if let remark { Text(remark).font(.meta).foregroundStyle(Color.tone(.warm)) }
             }
             .multilineTextAlignment(.leading)
@@ -171,8 +171,14 @@ struct NotesPanel: View {
 }
 
 private extension Font {
+    /// 16 at the usual size, like the body of a list.
     static let noteText = Font.system(.callout)
-    static let noteQuote = Font.system(.footnote)
+}
+
+/// The passage under a note: 14 at the usual size.
+private struct Quoted: ViewModifier {
+    @ScaledMetric(relativeTo: .footnote) private var size: CGFloat = 14
+    func body(content: Content) -> some View { content.font(.system(size: size)).foregroundStyle(Color.tone(.muted)) }
 }
 
 /// One note. Every change is kept at once, so closing the sheet loses nothing.

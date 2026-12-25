@@ -134,6 +134,8 @@ private struct SceneView: View {
     var columnHidden = false
     /// The floating sidebar of an iPad.
     var sidebar = false
+    /// The width the window last came to rest at.
+    var settledWidth = 0.0
     var showsColumn: Bool { column && !columnHidden }
     /// The article on each tab whose notes stand beside it. They take the room of the overview, or of the list as well.
     var notesOwners = [Tab: UUID]()

@@ -30,8 +30,7 @@ struct Sidebar: View {
             }
             .pageList()
             .frame(width: 300)
-            .background(Color.tone(.paper).ignoresSafeArea())
-            .shadow(color: .black.opacity(0.15), radius: 18, x: 4)
+            .background(Color.tone(.paper).shadow(.drop(color: .black.opacity(0.15), radius: 18, x: 4)), ignoresSafeAreaEdges: .all)
             .accessibilityAddTraits(.isModal)
             .accessibilityAction(.escape) { place.sidebar = false }
         }
