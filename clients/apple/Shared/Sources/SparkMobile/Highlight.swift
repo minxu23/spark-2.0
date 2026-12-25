@@ -52,8 +52,19 @@ public struct Highlight: Codable, Sendable, Equatable, Identifiable {
     /// As many characters as the service takes for one note, which counts Unicode scalars.
     public static let noteLimit = 2000
 
-    /// The part of a note that fits.
-    static func fitting(_ note: String) -> String { String(String.UnicodeScalarView(note.unicodeScalars.prefix(noteLimit))) }
+    /// What stays of a new note where the old one stood. Only what was put in is cut, never what was there,
+    /// also when that is too long already, because it came together from two devices. The same on Android.
+    public static func fitting(_ new: String, after old: String, limit: Int = noteLimit) -> String {
+        if new.utf8.count <= limit { return new }
+        let after = Array(new.unicodeScalars), before = Array(old.unicodeScalars), most = max(limit, before.count)
+        if after.count <= most { return new }
+        let start = zip(before, after).prefix { $0 == $1 }.count
+        let end = zip(before.dropFirst(start).reversed(), after.reversed()).prefix { $0 == $1 }.count
+        var fit = String.UnicodeScalarView()
+        fit.append(contentsOf: after[..<(most - end)])
+        fit.append(contentsOf: after[(after.count - end)...])
+        return String(fit)
+    }
 
     public let id: UUID
     public let section: ReadingSection

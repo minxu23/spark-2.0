@@ -719,14 +719,14 @@ import SparkCore
         if let old = writing[id], !text.isEmpty, text != old.note, !record.highlights.contains(where: { $0.id == id }) {
             // Another device deleted it while the person was writing. The words count.
             var new = old
-            (new.note, new.updated, new.agreed, new.sent) = (Highlight.fitting(text), Date(), nil, nil)
+            (new.note, new.updated, new.agreed, new.sent) = (Highlight.fitting(text, after: old.note), Date(), nil, nil)
             store?.change(item.key) { $0.highlights.append(new) }
             spots.merge(Self.locate([new], in: blocks)) { $1 }
             return
         }
         store?.change(item.key) {
             guard let index = $0.highlights.firstIndex(where: { $0.id == id }), $0.highlights[index].note != text else { return }
-            ($0.highlights[index].note, $0.highlights[index].updated) = (Highlight.fitting(text), Date())
+            ($0.highlights[index].note, $0.highlights[index].updated) = (Highlight.fitting(text, after: $0.highlights[index].note), Date())
             // Whoever edits one of two copies has looked at them.
             $0.highlights[index].doubled = nil
         }

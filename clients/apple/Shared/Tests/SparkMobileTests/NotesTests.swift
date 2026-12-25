@@ -326,7 +326,37 @@ import Testing
 
     @Test func aNoteIsCutWhereTheServiceCounts() {
         let family = "👨‍👩‍👧‍👦"
-        #expect(Highlight.fitting(String(repeating: family, count: 2000)).unicodeScalars.count == 2000 && Highlight.fitting("短") == "短")
+        #expect(Highlight.fitting(String(repeating: family, count: 2000), after: "").unicodeScalars.count == 2000 && Highlight.fitting("短", after: "") == "短")
+    }
+
+    /// The same cases as on Android.
+    @Test func onlyWhatIsPutInIsCut() {
+        func fit(_ new: String, _ old: String, _ limit: Int) -> String { Highlight.fitting(new, after: old, limit: limit) }
+        #expect(fit("一二😀😀😀三四", "一二三四", 5) == "一二😀三四")
+        #expect(fit("一二三新四", "一二三四", 3) == "一二三四")
+        #expect(fit("一三四", "一二三四", 2) == "一三四")
+        #expect(fit("aaab", "ab", 3) == "aab")
+        #expect(fit("一二三", "", 2) == "一二")
+        // Words that take the place of others.
+        // One that is too long already, from two devices.
+        #expect(fit("一二新三四", "一二三四", 2) == "一二三四")
+        #expect(fit("一新新新四", "一二三四", 4) == "一新新四")
+    }
+
+    @Test func aFullNoteKeepsItsEnd() async throws {
+        let service = FakeService()
+        await service.set { $0.documents["a"] = Self.document("a", body: "一段很长的话。") }
+        let page = try await connection(service).page(.sample("a"))
+        await page.open()
+        let full = String(repeating: "甲", count: 1000) + String(repeating: "乙", count: 1000)
+        let id = try #require(page.highlight(0..<2, at: [0]))
+        page.beginNote(id)
+        page.setNote(id, full)
+        page.setNote(id, String(repeating: "甲", count: 1000) + "新" + String(repeating: "乙", count: 1000))
+        #expect(page.record.highlights.first?.note == full)
+        page.setNote(id, String(full.dropFirst(2)))
+        page.setNote(id, "新新新" + full.dropFirst(2))
+        #expect(page.record.highlights.first?.note == "新新" + full.dropFirst(2))
     }
 
     @Test func choicesStandBeforeTheService() async throws {
