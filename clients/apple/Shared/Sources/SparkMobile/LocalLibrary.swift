@@ -258,7 +258,7 @@ public actor LocalLibrary {
     /// Articles that came from the Mac before `excerpt` knew the facts of Spark 1.0 show these in the lists. Everything else of them stays.
     func mendSummaries() async throws {
         try load()
-        let ids = entries.values.filter { $0.origin == PhoneCopy.origin && $0.summary.starts(with: /时长：约|视频链接：/) }.map(\.id)
+        let ids = entries.values.filter { $0.origin == PhoneCopy.origin && $0.summary.starts(with: /时长：约|视频链接：|<!-- spark-|本目录由 summit2md|由 summit2md/) }.map(\.id)
         for start in stride(from: 0, to: ids.count, by: 50) {
             var mended = [String: Entry]()
             for id in ids[start..<min(start + 50, ids.count)] {
@@ -317,6 +317,10 @@ public actor LocalLibrary {
             let isGist = lines[start] == "## 议题小结"
             lines = lines[(start + 1)...]
             if isGist, let line = lines.first, line.hasPrefix("**") { lines = lines.prefix(1) }
+        }
+        // The page of a whole meeting begins with how it was made.
+        if lines.contains(where: { $0.contains("summit2md") }), let start = lines.firstIndex(of: "### 大会概览") ?? lines.firstIndex(where: { $0.hasPrefix("## ") }) {
+            lines = lines[(start + 1)...]
         }
         var words = ""
         for line in lines where words.count < 160 {

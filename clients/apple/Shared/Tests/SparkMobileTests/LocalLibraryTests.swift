@@ -56,6 +56,7 @@ import Testing
         #expect(LocalLibrary.excerpt(facts + "## 议题小结\n\n**一句话。**\n\n- 背景：别的\n\n## 整理稿\n\n正文") == "一句话。")
         #expect(LocalLibrary.excerpt(facts + "## 议题小结\n\n## 整理稿\n\n正文") == "正文")
         #expect(LocalLibrary.excerpt(facts + "## 整理稿\n\n**某人**：开场。") == "某人：开场。")
+        #expect(LocalLibrary.excerpt("<!-- spark-guide -->\n# 甲\n\n> 由 summit2md 生成于 2026-01-02\n\n共 9 个视频\n\n## 大会总结\n\n### 大会概览\n\n概览。") == "概览。")
         #expect(LocalLibrary.excerpt("- 说明：自己写的\n\n## 一\n\n二") == "说明：自己写的 二")
 
         let session = session(), inbox = inbox
