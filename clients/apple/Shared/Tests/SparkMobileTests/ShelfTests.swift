@@ -48,6 +48,7 @@ import Testing
             case .newest: #expect(rows.map(\.updated) == rows.map(\.updated).sorted(by: >))
             case .oldest: #expect(rows.map(\.updated) == rows.map(\.updated).sorted())
             case .published: #expect(rows.compactMap(\.published) == rows.compactMap(\.published).sorted(by: >))
+            case .unread: #expect(rows.map(\.updated) == rows.map(\.updated).sorted(by: >))
             case .name: #expect(rows.prefix(3).map(\.title) == ["文章 0", "文章 1", "文章 2"] && rows.last?.title == "文章 229")
             }
         }
@@ -86,7 +87,7 @@ import Testing
         let moments = [moment(2026, 12, 3, 8), moment(2026, 12, 3, 0), moment(2026, 12, 2, 23), moment(2026, 11, 27, 0), moment(2026, 11, 26, 23), moment(2026, 11, 1, 0), moment(2025, 11, 1, 0)]
         let items = moments.enumerated().map { ShelfItem(kind: .doc, id: "\($0)", title: "", rev: 1, updated: $1) }
         let days = ShelfDays.of(items, now: now, calendar: calendar, moment: \.updated)
-        #expect(days.map(\.title) == ["今天，12月3日 周四", "昨天，12月2日 周三", "11月27日 周五", "2026年11月", "2025年11月"])
+        #expect(days.map(\.title) == ["今天，12 月 3 日 周四", "昨天，12 月 2 日 周三", "11 月 27 日 周五", "2026 年 11 月", "2025 年 11 月"])
         #expect(days.map(\.items.count) == [2, 1, 1, 2, 1] && Set(days.map(\.id)).count == 5)
         // The other way round the month comes first and the days follow.
         #expect(ShelfDays.of(items.reversed(), now: now, calendar: calendar, moment: \.updated).map(\.items.count) == [1, 2, 1, 1, 2])
@@ -448,9 +449,9 @@ import Testing
     @Test func aFoldedSourceIsOneRowAndStaysSo() throws {
         let items = [("a", "甲"), ("b", "乙"), ("c", "甲"), ("d", "")].map { ShelfItem(kind: .doc, id: $0.0, title: $0.0, rev: 1, updated: 1, source: $0.1) }
         let folded = FoldedSources(folder: root, name: "a.json")
-        #expect(folded.fold(items).count == 4)
+        #expect(Connection.fold(items, folded.names).count == 4)
         folded.set("甲", true)
-        #expect(folded.fold(items).map(\.id) == ["a", "b", "d"] && items.map(folded.holds) == [true, false, true, false])
+        #expect(Connection.fold(items, folded.names).map(\.id) == ["a", "b", "d"])
         folded.set("", true)
         #expect(FoldedSources(folder: root, name: "a.json").names == ["甲"])
         FoldedSources.erase(in: root)

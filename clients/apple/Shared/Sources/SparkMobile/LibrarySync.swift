@@ -299,6 +299,53 @@ import SparkCore
 
     private func mayEnd(_ id: String, _ pair: Pair) -> Bool { !pair.shared || allowed[id] == pair.rev }
 
+    /// What the lists need to know of an article that both sides have.
+    struct Link: Sendable {
+        let remote: String
+        /// The revisions there and here when both last agreed.
+        let rev, own: Int
+        /// Changes find their way by themselves.
+        let settles: Bool
+    }
+
+    /// By the names of this phone.
+    func links() -> [String: Link] {
+        let held = Set(held.map(\.id))
+        // After a restore of the service its numbers say nothing about the text.
+        return contents.pairs.reduce(into: [:]) { $0[$1.key] = Link(remote: $1.value.remote, rev: $1.value.unsure ? .max : $1.value.rev, own: $1.value.local, settles: isOn && !held.contains($1.key)) }
+    }
+
+    /// Older articles that the person opened. They come to this phone too, although they are not among the latest.
+    @ObservationIgnored private var wished = [String: ShelfItem]()
+
+    func want(_ row: ShelfItem) {
+        guard isPossible, isOn, !stopped, !contents.reports.contains(row.id), !contents.pairs.values.contains(where: { $0.remote == row.id }) else { return }
+        wished[row.id] = row
+        Task { await run(whole: false) }
+    }
+
+    private func takeWished() async throws {
+        let now = wished
+        guard let client = connection?.client else { return }
+        var changed = false
+        misses = 0
+        for (remote, row) in now {
+            rows[remote] = row
+            wished[remote] = nil
+            do { changed = try await take(remote) || changed } catch ReadingProblem.refused(let status, _) where [400, 403, 404, 409].contains(status) {
+                _ = try await client.status()
+            } catch let error where Self.isAboutOne(error) {
+                _ = try await client.status()
+            } catch {
+                // It waits with the rest until the service answers again.
+                wished[remote] = row
+                if try await endsStep(after: error, of: remote) { break }
+            }
+            try check()
+        }
+        if changed { await connection?.session?.local?.refreshLists() }
+    }
+
     private func check() throws {
         guard isOn, !stopped, let connection, !connection.ended, !connection.unconfirmed else { throw CancellationError() }
     }
@@ -336,6 +383,7 @@ import SparkCore
                     try await fetch()
                     isFetched = true
                 }
+                try await takeWished()
                 try await send()
                 try await joinStates()
                 // The first articles are here, so from now on a restore shows.

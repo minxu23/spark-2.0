@@ -37,5 +37,11 @@ import SparkCore
         }
     }
 
+    /// An answer on its way counts no more.
+    func clear() {
+        round += 1
+        (value, loading, problem) = (nil, false, nil)
+    }
+
     func change(_ edit: (Value) -> Value) { value = value.map(edit) }
 }

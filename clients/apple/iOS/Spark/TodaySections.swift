@@ -84,11 +84,28 @@ struct SyncQuestion: View {
 struct SectionTitle: View {
     let title: String
     let detail: String
+    let action: (title: String, run: () -> Void)?
     @Environment(\.dynamicTypeSize) private var textSize
 
-    init(_ title: String, detail: String = "") { (self.title, self.detail) = (title, detail) }
+    init(_ title: String, detail: String = "", action: (title: String, run: () -> Void)? = nil) { (self.title, self.detail, self.action) = (title, detail, action) }
 
     var body: some View {
+        if let action {
+            // The words at the end are a button of their own.
+            HStack(alignment: .firstTextBaseline) {
+                title(Text(title)).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button(action.title, action: action.run).font(.subheadline.weight(.semibold)).foregroundStyle(Color.tone(.accent)).buttonStyle(.plain)
+                    .frame(minWidth: 44, alignment: .trailing).padding(.vertical, 13).contentShape(.rect).padding(.vertical, -13)
+            }
+            .textCase(nil).listRowInsets(Self.insets)
+        } else { plain }
+    }
+
+    private static let insets = EdgeInsets(top: 24, leading: 21, bottom: 4, trailing: 21)
+    private func title(_ text: Text) -> some View { text.lettered(.section).foregroundStyle(Color.tone(.ink)) }
+
+    @ViewBuilder private var plain: some View {
         let name = Text(title).lettered(.section).foregroundStyle(Color.tone(.ink))
         let more = Text(detail).lettered(.meta).foregroundStyle(Color.tone(.muted))
         Group {
@@ -100,7 +117,7 @@ struct SectionTitle: View {
         }
         .textCase(nil)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-        .listRowInsets(EdgeInsets(top: 24, leading: 21, bottom: 4, trailing: 21))
+        .listRowInsets(Self.insets)
     }
 }
 
@@ -154,19 +171,5 @@ struct Chips<Value: Hashable>: View {
             }
         }
         .scrollIndicators(.hidden)
-    }
-}
-
-struct CategoryChips: View {
-    let connection: Connection
-    let list: ShelfList
-
-    var body: some View {
-        let names = connection.facets.value?.shelves.map(\.name).filter { !$0.isEmpty } ?? []
-        Chips(choices: [("全部", "")] + names.map { ($0, $0) }, chosen: [list.filter.category]) { name in
-            var filter = list.filter
-            filter.category = name
-            Task { await list.choose(filter) }
-        }
     }
 }

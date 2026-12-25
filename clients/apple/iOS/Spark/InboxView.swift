@@ -90,7 +90,7 @@ private struct SubmitView: View {
     @State private var text = ""
     @State private var hadText = false
     /// Chosen by the person, because asking for the conditions already tells the service which video it is.
-    @State private var asEpisode = false
+    @State var asEpisode = false
     @State private var allowAudio = false
     @State private var offer: WritingClient.EpisodeOffer?
     @State private var problem: String?
@@ -250,8 +250,7 @@ private struct SubmitView: View {
 /// ＋: a link, a note or files. They go to the same list as things shared from other apps.
 struct AddView: View {
     let connection: Connection
-    /// Opened to write, so the keyboard comes at once.
-    var writes = false
+    var start = Adding.note
     @FocusState private var writing: Bool
     @Environment(Inbox.self) private var inbox
     @Environment(\.dismiss) private var dismiss
@@ -261,14 +260,21 @@ struct AddView: View {
     @State private var saved = false
     /// The title of the article that was already made from this address.
     @State private var known: String?
+    /// Waits for the service to say on what conditions it works on the episode.
+    @State private var submitting: Submitting?
     @Environment(MobileSession.self) private var session
+
+    private struct Submitting: Identifiable { let id: UUID }
+
+    /// A service beside this phone that can work on the episode.
+    private var worker: Connection? { connection.isLocal && address.flatMap(InboxItem.video(in:)) != nil && session.connection?.canSubmitEpisodes == true ? session.connection : nil }
 
     var body: some View {
         @Bindable var inbox = inbox
         NavigationStack {
             Form {
                 Section {
-                    TextField("写一条随手记，或贴一个链接", text: $inbox.draft, axis: .vertical).lineLimit(5...16).focused($writing)
+                    TextField(start == .link ? "贴一个链接" : "写一条随手记，或贴一个链接", text: $inbox.draft, axis: .vertical).lineLimit(5...16).focused($writing)
                     // Its own button of the system, so nothing is read from the clipboard before the tap.
                     if trimmed.isEmpty { PasteButton(payloadType: String.self) { texts in Task { @MainActor in inbox.draft = texts.first ?? "" } }.labelStyle(.titleAndIcon).tint(Color.tone(.accent)) }
                 } footer: {
@@ -276,6 +282,10 @@ struct AddView: View {
                         + (connection.isLocal ? SitePages.notice(for: address) ?? "" : ""))
                 }
                 .listRowBackground(Color.tone(.soft))
+                if let worker {
+                    Section { Button("交给 \(worker.service.title) 整理…") { save(for: worker) }.disabled(saved) } footer: { FormWords("先核对处理条件，确认后才提交。只想存下链接，点「存下」。") }
+                        .listRowBackground(Color.tone(.soft))
+                }
                 Section {
                     ForEach(files, id: \.self) { Text(verbatim: $0.lastPathComponent) }.onDelete { files.remove(atOffsets: $0) }
                     Button("选择文件") { picking = true }
@@ -289,14 +299,15 @@ struct AddView: View {
             .smallTitle("收录")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("存下", action: save).disabled(saved || trimmed.isEmpty && files.isEmpty) }
+                ToolbarItem(placement: .confirmationAction) { Button("存下") { save() }.disabled(saved || trimmed.isEmpty && files.isEmpty) }
             }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
                 if case .success(let urls) = result { files += urls.filter { !files.contains($0) } }
             }
-            .onAppear { inbox.forgetProblem(); writing = writes }
+            .onAppear { inbox.forgetProblem(); (writing, picking) = (start == .note || start == .link, start == .file) }
             .task(id: address) { known = connection.isLocal ? await session.collected(address) : nil }
             .onChange(of: files) { problem = nil }
+            .sheet(item: $submitting, onDismiss: { dismiss() }) { SubmitView(connection: session.connection, id: $0.id, asEpisode: true) }
         }
     }
 
@@ -310,7 +321,8 @@ struct AddView: View {
     /// What stands beside the address stays as a remark.
     private var remark: String { trimmed == address ? "" : LinkText.only(in: trimmed)?.rest ?? "" }
 
-    private func save() {
+    /// With `worker` it waits in 「待提交」 until the person has agreed.
+    private func save(for worker: Connection? = nil) {
         guard !saved else { return }
         problem = nil
         var read = [(name: String, data: Data)](), size = 0
@@ -327,6 +339,7 @@ struct AddView: View {
             ?? read.first?.name ?? "未命名"
         if let id = inbox.store(title: title, address: address, text: address == nil ? trimmed : "", remark: address == nil ? "" : remark, files: read) {
             (inbox.draft, saved) = ("", true)
+            if worker != nil { return submitting = Submitting(id: id) }
             // Where the person is reading, it is on the list at once. If that fails it stays in 「待提交」.
             if connection.isLocal { Task { await session.collect(id, from: inbox) } }
             dismiss()

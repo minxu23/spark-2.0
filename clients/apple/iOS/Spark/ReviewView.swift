@@ -120,7 +120,7 @@ struct ReviewView: View {
         .pageList()
         .overlay { if loading, sessions.value == nil, reports.items.isEmpty { ProgressView("正在读取…") } }
         .refreshable { await load() }
-        .mainPage("复盘") { Button("搜索", image: .search, action: place.searchAll) } tools: { ToolbarItemGroup { } }
+        .mainPage("复盘") { Button("搜索", image: .search, action: { place.search(ShelfFilter(), isPhone: width == .compact) }) } tools: { ToolbarItemGroup { } }
         .modifier(RowQuestions(connection: connection, work: work, items: reports.items))
         .sheet(item: $wish) { wish in if let episodes { ReviewSheet(wish: wish, episodes: episodes) } }
     }

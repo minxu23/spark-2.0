@@ -89,7 +89,7 @@ private struct ListReading: ViewModifier {
     let connection: Connection
     let list: ShelfList?
     @Environment(Place.self) private var place
-    @AppStorage("shelf.order") private var order = ShelfOrder.newest
+    @AppStorage("shelf.orders") private var orders = ShelfOrders()
 
     private struct Kept: Equatable {
         let list: ObjectIdentifier?
@@ -103,6 +103,7 @@ private struct ListReading: ViewModifier {
     }
 
     func body(content: Content) -> some View {
+        let order = list.map { orders[$0.base] } ?? .newest
         content.task(id: Wish(list: list.map(ObjectIdentifier.init), search: place.search, order: order)) {
             guard let list else { return }
             let words = place.search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -113,7 +114,7 @@ private struct ListReading: ViewModifier {
             await list.reload(query: words, order: order)
         }
         // What only this phone put on a list, such as a star.
-        .task(id: Kept(list: list.map(ObjectIdentifier.init), stamp: connection.store.stamp)) {
+        .task(id: Kept(list: list.map(ObjectIdentifier.init), stamp: connection.stamp)) {
             if connection.isLocal, connection.facets.value != nil { await connection.facets.load() }
             guard let list, [.starred, .later, .notes].contains(list.base.list),
                   (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
@@ -157,78 +158,101 @@ struct ShelfListing: View {
     @Environment(MobileSession.self) private var session
     /// The layout in which the search has already left.
     @State private var settled: Bool?
-    @State private var adding = false
+    @State private var adding: Adding?
     /// The last page brought only rows that a folded source or a closed day hides.
     @State private var hides = false
     /// Goes up at midnight, when the titles of the days change.
+    @State private var showsSaved = false
     @State private var midnights = 0
     @State private var work = RowWork()
     /// What the person looks into from the head of 「今天」. The page stays open when its line leaves the list.
     @State private var status: StatusPage?
-    @AppStorage("shelf.order") private var order = ShelfOrder.newest
+    /// A page of its own that finds things. It leads on to everything, unless it looks through everything already.
+    var search: Search?
+    @AppStorage("shelf.orders") private var orders = ShelfOrders()
+    /// The dates stand in the rows, so a part of the shelf has titles for them only when asked for.
+    @AppStorage("shelf.days") private var hasTitles = false
     @Environment(\.isPhone) private var isPhone
 
+    struct Search { let widen: (() -> Void)? }
+
+    private var order: ShelfOrder { orders[list.base] }
+
     @ViewBuilder var body: some View {
-        if list.onlyToday {
+        if search != nil { rows } else if list.onlyToday {
             // Holding a row down leads to choosing several, so a phone needs no third button.
             rows
                 .mainPage("今天") {
-                    Button("搜索", image: .search, action: place.searchAll)
-                    Button("收录", systemImage: "plus") { adding = true }
+                    Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: true) }
+                    AddMenu(adding: $adding)
                 } tools: {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("搜索", image: .search, action: place.searchAll)
+                        Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: false) }
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("收录", systemImage: "plus") { adding = true }
-                    }
-                    ToolbarItem(placement: .topBarTrailing) { more }
+                    ToolbarItem(placement: .topBarTrailing) { AddMenu(adding: $adding) }
+                    ToolbarItem(placement: .topBarTrailing) { Menu("更多", systemImage: "ellipsis.circle") { choosing } }
                 }
+        } else if isPhone {
+            rows
+                .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if let pages = connection.siblings(of: list.base) {
+                        ToolbarItem(placement: .principal) { Siblings(pages: pages.map { ($0.title, $0) }, current: list.base) { place.base = $0 } }
+                    } else {
+                        SmallTitle(title: title)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) { Button("搜索\(title)", image: .search) { place.search(list.base, isPhone: true) }.tint(Color.tone(.ink)) }
+                }
+                .subPage()
         } else {
             @Bindable var place = place
             rows
                 .navigationTitle(title)
                 // Beside the overview a large title would run under the button that shows it.
-                .navigationBarTitleDisplayMode(marks || isPhone ? .inline : .automatic)
+                .navigationBarTitleDisplayMode(marks ? .inline : .automatic)
                 .searchable(text: $place.search, isPresented: $place.searching,
                             placement: .navigationBarDrawer(displayMode: .always), prompt: list.base == ShelfFilter() ? "搜索标题、正文和笔记" : "在「\(title)」里搜索")
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
                 .toolbar {
-                    if isPhone, let pages = connection.siblings(of: list.base) {
-                        ToolbarItem(placement: .principal) { Siblings(pages: pages.map { ($0.title, $0) }, current: list.base) { place.base = $0 } }
-                    } else if marks || isPhone {
-                        SmallTitle(title: title)
-                    }
-                    ToolbarItem(placement: .topBarTrailing) { more.tint(isPhone ? Color.tone(.ink) : nil) }
+                    if marks { SmallTitle(title: title) }
+                    ToolbarItem(placement: .topBarTrailing) { Menu("更多", systemImage: "ellipsis.circle") { arranging } }
                 }
                 .subPage()
         }
     }
 
-    private var more: some View {
-        Menu("更多", systemImage: isPhone ? "ellipsis" : "ellipsis.circle") {
-            // A service sends the newest first and knows no other way.
-            if !list.onlyToday, connection.isLocal, !isPhone { sorting.pickerStyle(.inline) }
-            Button("选择多篇") { work.picked = [] }.disabled(list.items.isEmpty && list.noted.isEmpty && connection.local[list.base.list]?.isEmpty != false)
+    /// Everything that changes how a part of the shelf is shown.
+    @ViewBuilder private var arranging: some View {
+        // A service sends the newest first and knows no other way.
+        if connection.isLocal {
+            sorting.pickerStyle(.inline)
+            Toggle("按日期分组", isOn: $hasTitles).disabled(order == .name || order == .unread)
+        }
+        if isPhone, connection.hasLists || !(connection.facets.value?.sources ?? []).isEmpty {
+            Section { ShelfFilters(connection: connection, list: list) }
+        }
+        Section {
+            choosing
             if !list.filter.source.isEmpty {
-                Toggle("在「今天」和「全部资料」里折成一行", isOn: Binding(get: { connection.folded.names.contains(list.filter.source) }, set: { connection.folded.set(list.filter.source, $0) }))
+                let source = list.filter.source
+                Toggle("在「今天」和「全部资料」里折成一行", isOn: Binding(get: { connection.foldedNames.contains(source) }, set: { on in Task { await connection.setFolded(source, on) } }))
                 if connection.isLocal {
-                    Button("整理没读过的…") { Task { work.wanted = await session.subscriptions?.unread(of: [list.filter.source]) } }
+                    Button("整理没读过的…") { Task { work.wanted = await session.subscriptions?.unread(of: [source]) } }
                 }
             }
         }
     }
 
+    private var choosing: some View {
+        Button("选择多篇") { work.picked = [] }.disabled(list.items.isEmpty && list.noted.isEmpty && connection.local[list.base.list]?.isEmpty != false)
+    }
+
     private var sorting: some View {
-        Picker("排序", selection: $order) { ForEach(ShelfOrder.allCases, id: \.self) { Text($0.title).tag($0) } }
+        Picker("排序", selection: Binding(get: { order }, set: { orders[list.base] = $0 })) { ForEach(ShelfOrder.allCases, id: \.self) { Text($0.title).tag($0) } }
             // The best results of a search come first, whatever the list is sorted by.
             .disabled(!list.query.isEmpty)
     }
-
-    /// What the head of 「今天」 tells about.
-    private var subscriptions: Subscriptions? { list.onlyToday && connection.isLocal ? session.subscriptions : nil }
-    private var episodes: Episodes? { list.onlyToday && connection.isLocal ? session.episodes : nil }
 
     private var isNotes: Bool { !list.onlyToday && list.query.isEmpty && list.filter.category == "随手记" }
 
@@ -237,39 +261,38 @@ struct ShelfListing: View {
 
     private var rows: some View {
         // Read once, because a long list is long to go through.
-        let shown = shown, days = days(of: shown), open = open(shown, days), lines = folds ? connection.folded.fold(open) : open, local = local
+        let picks = picks, chosenFirst = Set(picks.map(\.item.key)), shown = shown.filter { !chosenFirst.contains($0.key) }, days = days(of: shown), open = open(shown, days), lines = folds ? connection.fold(open) : open, local = local
         // A folded source stands under one day, and still counts under the others.
         let kept = Set(lines.map(\.key)), noted = noted
         // While several are being chosen no row may open its article.
         return List(selection: work.picked == nil ? $selection : .constant(selection)) {
-            if list.onlyToday { ExpiryNote(); SyncQuestion(connection: connection); LibrarySyncQuestion() }
-            // A row with nothing in it would still be as high as any other.
-            if let subscriptions, subscriptions.hasStatus { FeedStatus(subscriptions: subscriptions) { status = .feeds }.plainRow() }
-            if let episodes, let words = episodes.status { EpisodeStatus(episodes: episodes, words: words) { status = .jobs }.plainRow() }
-            if list.onlyToday, connection.hasFilters {
-                header.plainRow()
-                TodaySections(connection: connection, marks: marks, selection: selection)
+            if list.onlyToday {
+                if connection.isLocal { TodayStatus(connection: connection) { status = $0 }.plainRow().listRowInsets(EdgeInsets(top: 3, leading: 21, bottom: 0, trailing: 21)) } else { header.plainRow() }
+                ExpiryNote()
+                SyncQuestion(connection: connection.isLocal ? session.connection ?? connection : connection)
+                LibrarySyncQuestion()
+                if connection.isLocal { head(picks) } else if connection.hasFilters { TodaySections(connection: connection, marks: marks, selection: selection) }
             }
+            savedThere
             TitledSection {
-                if connection.hasFilters {
-                    if list.onlyToday { CategoryChips(connection: connection, list: list).plainRow() }
-                    else { ShelfChoices(connection: connection, list: list).plainRow() }
-                }
-                if isNotes { Button("写一条") { adding = true }.buttonStyle(RoomyButton()).fontWeight(.medium).plainRow() }
+                if connection.hasFilters, !list.onlyToday, !isPhone { ShelfChoices(connection: connection, list: list).plainRow() }
+                if isNotes { Button("写一条") { adding = .note }.buttonStyle(RoomyButton()).fontWeight(.medium).plainRow() }
                 if let problem = list.problem {
                     Note(text: problem, action: ("重试", { Task { await retry() } })).plainRow()
                 } else if list.onlyToday, let problem = connection.facets.problem ?? connection.reading.problem {
                     Note(text: "分类或继续阅读没有读到。\(problem)", action: ("重试", { Task { await connection.refreshToday() } })).plainRow()
                 }
-                if list.loaded, shown.isEmpty, local.isEmpty, list.noted.isEmpty, !list.loading, !list.searching, !list.hasMore { empty.plainRow() }
-                if list.searching { ProgressView("正在查这台设备上的笔记…").frame(maxWidth: .infinity).plainRow() }
+                if list.loaded, !isBlank, shown.isEmpty, picks.isEmpty, local.isEmpty, list.noted.isEmpty, !list.loading, !list.searching, !list.hasMore { empty.plainRow() }
+                if list.searching { ProgressView(connection.guests.map { "正在搜索 \($0.name) 上的正文…" } ?? "正在查这台设备上的笔记…").frame(maxWidth: .infinity).plainRow() }
                 if list.isCut { Text("只列前 \(list.items.count) 条，多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
                 if days.isEmpty {
                     ForEach(lines, id: \.key) { line($0, isUnderDay: false) }
                     following(isClosed: false)
                 }
+                if days.isEmpty, let widen = search?.widen, !list.loading { widening(widen) }
             } header: {
-                if list.onlyToday, connection.hasFilters { SectionTitle("最新更新") } else { header }
+                // The first day says how new its articles are.
+                if !list.onlyToday { header } else if days.isEmpty, !isBlank { SectionTitle("最新") }
             }
             ForEach(days) { day in
                 let isClosed = list.closed.contains(day.id), isLast = day.id == days.last?.id
@@ -278,7 +301,7 @@ struct ShelfListing: View {
                     if !isClosed { ForEach(rows, id: \.key) { line($0, isUnderDay: true, isLast: $0.key == rows.last?.key) } }
                     if isLast { following(isClosed: isClosed) }
                 } header: {
-                    FoldingTitle(day.title, detail: isLast && list.hasMore ? "" : "\(day.items.count) 篇", isOpen: !isClosed) { list.closed.formSymmetricDifference([day.id]) }
+                    FoldingTitle(list.onlyToday ? day.short : day.title, detail: list.onlyToday || isLast && list.hasMore ? "" : "\(day.items.count) 篇", isOpen: !isClosed) { list.closed.formSymmetricDifference([day.id]) }
                 } }
             }
             if !noted.isEmpty {
@@ -287,16 +310,8 @@ struct ShelfListing: View {
                     if list.unlisted > 0 { Text("还有 \(list.unlisted) 篇的笔记里有这个词，没有列出。多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
                 } header: { SectionTitle("这台设备上的笔记里") }
             }
-            if list.problem != nil, !connection.offline.entries.isEmpty {
-                TitledSection {
-                    ForEach(connection.offline.entries, id: \.key) { entry in
-                        let chosen = marks && selection == entry.key
-                        PlainRow(entry.title, isBold: chosen)
-                            .accessibilityAddTraits(.isButton).itemRow(entry.key, selected: chosen)
-                    }
-                } header: {
-                    SectionTitle("离线可读")
-                }
+            if list.problem != nil, list.query.isEmpty, !connection.offline.entries.isEmpty {
+                TitledSection { savedRows(connection.offline.entries) } header: { SectionTitle("离线可读") }
             }
             if !local.isEmpty {
                 TitledSection {
@@ -308,15 +323,15 @@ struct ShelfListing: View {
                 }
             }
         }
-        .modifier(RowQuestions(connection: connection, work: work, items: open + noted + local))
-        .task(id: Counted(stamp: connection.store.stamp, rows: list.items.count, folded: connection.folded.names)) {
-            guard connection.isLocal, !connection.folded.names.isEmpty, let subscriptions = session.subscriptions else { return }
+        .modifier(RowQuestions(connection: connection, work: work, items: onScreen(picks, [open, noted, local])))
+        .task(id: Counted(stamp: connection.stamp, rows: list.items.count, folded: connection.foldedNames)) {
+            guard connection.isLocal, !connection.foldedNames.isEmpty, let subscriptions = session.subscriptions else { return }
             // Every letter of a note counts as a change.
             if !subscriptions.tallies.isEmpty, (try? await Task.sleep(for: .milliseconds(500))) == nil { return }
             await subscriptions.count()
         }
         .sheet(item: $status) { StatusSheet(page: $0) }
-        .sheet(isPresented: $adding) { AddView(connection: connection, writes: isNotes) }
+        .adds($adding, to: connection)
         .pageList()
         .overlay { if list.loading, !list.loaded { ProgressView("正在读取…") } }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in midnights += 1 }
@@ -337,6 +352,7 @@ struct ShelfListing: View {
             leaveSearch()
         }
         .refreshable {
+            if connection.isLocal { await connection.refreshGuests() }
             guard list.onlyToday else { return await refresh() }
             await connection.refreshToday()
             // Goes on by itself when the person leaves the page.
@@ -344,7 +360,7 @@ struct ShelfListing: View {
         }
     }
 
-    private func days(of items: [ShelfItem]) -> [ShelfDays] { _ = midnights; return list.hasDays && connection.hasFilters ? ShelfDays.of(items, moment: list.moment) : [] }
+    private func days(of items: [ShelfItem]) -> [ShelfDays] { _ = midnights; return list.hasDays && connection.hasFilters && (list.onlyToday || hasTitles || !connection.isLocal) ? ShelfDays.of(items, moment: list.moment) : [] }
 
     /// Without those under a closed day. Nobody chooses them, and none of them may stand for a folded source.
     private func open(_ items: [ShelfItem], _ days: [ShelfDays]) -> [ShelfItem] {
@@ -355,7 +371,7 @@ struct ShelfListing: View {
     private func loadMore() async {
         func count() -> Int {
             let shown = shown, open = open(shown, days(of: shown))
-            return folds ? connection.folded.fold(open).count : open.count
+            return folds ? connection.fold(open).count : open.count
         }
         let before = count(), rows = list.items.count
         await list.loadMore()
@@ -374,8 +390,28 @@ struct ShelfListing: View {
         let folded: Set<String>
     }
 
-    @ViewBuilder private func line(_ item: ShelfItem, isUnderDay: Bool, isLast: Bool = false) -> some View {
-        if folds, connection.folded.holds(item) { FoldedRow(connection: connection, item: item, isLast: isLast) } else {
+    @ViewBuilder private var savedThere: some View {
+        // At the end of thousands of others nobody would find them.
+        if list.query.isEmpty, list.onlyToday || list.base == ShelfFilter(), let service = connection.guests, case let saved = connection.savedOfGuests, !saved.isEmpty {
+            TitledSection {
+                if showsSaved { savedRows(saved) }
+            } header: {
+                FoldingTitle("\(service.name) 上离线可读的", detail: "\(saved.count) 篇", isOpen: showsSaved) { showsSaved.toggle() }
+            }
+        }
+    }
+
+    /// What the service lets this phone keep for a time.
+    private func savedRows(_ entries: [OfflineShelf.Entry]) -> some View {
+        ForEach(entries, id: \.key) { entry in
+            let key = connection.isLocal ? entry.key.away : entry.key, chosen = marks && selection == key
+            PlainRow(entry.title, isBold: chosen).accessibilityAddTraits(.isButton).itemRow(key, selected: chosen, isLast: entry.key == entries.last?.key)
+        }
+    }
+
+    @ViewBuilder private func line(_ item: ShelfItem, isUnderDay: Bool, isLast: Bool = false, reason: String? = nil) -> some View {
+        if folds, connection.isFolded(item) { FoldedRow(connection: connection, item: item, isLast: isLast) } else {
+            let actions = ItemActions(connection: connection, item: item, work: work, reason: reason)
             let row = ItemRow(item: item, style: !connection.hasFilters ? .plain : list.onlyToday ? .today : list.base.category.isEmpty ? .mixed : .shelf, selected: chosen(item),
                               order: list.order, isUnderDay: isUnderDay, words: list.query.isEmpty ? nil : SearchWords(list.query), hit: list.hits[item.key])
             if let picked = work.picked {
@@ -393,11 +429,93 @@ struct ShelfListing: View {
             } else if chosen(item), !list.query.isEmpty {
                 // It is open already, so choosing it again changes nothing but the place in it.
                 Button { seek(item.key) } label: { row.contentShape(.rect) }.buttonStyle(.plain)
-                    .itemRow(item.key, selected: true, isLast: isLast).modifier(ItemActions(connection: connection, item: item, work: work))
+                    .itemRow(item.key, selected: true, isLast: isLast).modifier(actions)
             } else {
-                row.itemRow(item.key, selected: chosen(item), isLast: isLast).modifier(ItemActions(connection: connection, item: item, work: work))
+                row.itemRow(item.key, selected: chosen(item), isLast: isLast).modifier(actions)
             }
         }
+    }
+
+    // MARK: The head of 「今天」
+
+    /// 「推荐」 stands before the rest, which leaves these out.
+    private var picks: [Pick] {
+        guard list.onlyToday, connection.isLocal else { return [] }
+        return (connection.picks ?? []).map { var pick = $0; pick.item = connection.merged($0.item); return pick }
+    }
+
+    /// One article may stand in several parts of the page.
+    private func onScreen(_ picks: [Pick], _ parts: [[ShelfItem]]) -> [ShelfItem] {
+        var items = picks.map(\.item), seen = Set<ShelfItem.Key>()
+        if list.onlyToday, let resumed = connection.resumed { items.append(resumed.item) }
+        if offersLater { items += laters }
+        for part in parts { items += part }
+        return items.filter { seen.insert($0.key).inserted }
+    }
+
+    private var recommends: Bool { !picks.isEmpty && connection.facets.value?.lists?.unread != 0 }
+    private var offersLater: Bool { !recommends && !isBlank && connection.picks != nil }
+
+    private var laters: [ShelfItem] {
+        guard list.onlyToday, connection.isLocal else { return [] }
+        return Array(connection.list(ShelfFilter(list: .later)).items.map(connection.merged).filter { $0.later == true }.prefix(5))
+    }
+
+    /// Nothing has been collected yet.
+    private var isBlank: Bool { list.onlyToday && connection.isLocal && list.loaded && list.items.isEmpty && connection.facets.value?.total == 0 }
+
+    @ViewBuilder private func head(_ picks: [Pick]) -> some View {
+        let unread = connection.facets.value?.lists?.unread
+        if let resumed = connection.resumed {
+            TitledSection {
+                ResumedRow(title: resumed.item.title, part: connection.progress(of: resumed.item) ?? 0, isBold: chosen(resumed.item))
+                    .itemRow(resumed.item.key, selected: chosen(resumed.item), top: 4, bottom: 4, isLast: true)
+                    .modifier(ItemActions(connection: connection, item: connection.merged(resumed.item), work: work))
+            } header: { SectionTitle("继续阅读") }
+        }
+        // The last ones that were read give way as well.
+        if recommends {
+            TitledSection {
+                ForEach(picks, id: \.item.key) { line($0.item, isUnderDay: false, isLast: $0.item.key == picks.last?.item.key, reason: $0.reason) }
+            } header: {
+                SectionTitle("推荐", action: unread ?? 0 > picks.count { $0.item.read != true } ? ("换一批", { Task { await connection.pick(others: true) } }) : nil)
+            }
+        } else if isBlank {
+            TitledSection {
+                ForEach(Adding.first) { start in
+                    if start != .feed || session.subscriptions != nil {
+                        Button { adding = start } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: start.symbol).foregroundStyle(Color.tone(.accent)).frame(width: 24).accessibilityHidden(true)
+                                Text(start.title).lettered(.shelf).foregroundStyle(Color.tone(.ink))
+                                Spacer(minLength: 0)
+                                Chevron()
+                            }
+                            .frame(minHeight: 44).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain).linedRow(top: 5, bottom: 5, isLast: start == Adding.first.last)
+                    }
+                }
+            } header: { SectionTitle("开始") }
+        } else if offersLater {
+            // Reports and notes may still be unread, but nothing is left to recommend.
+            let later = connection.list(ShelfFilter(list: .later)), items = laters
+            TitledSection {
+                ForEach(items, id: \.key) { line($0, isUnderDay: false, isLast: $0.key == items.last?.key) }
+                if later.loaded, items.isEmpty { Text("暂无文章").lettered(.summary).foregroundStyle(Color.tone(.muted)).plainRow() }
+            } header: {
+                SectionTitle("稍后再读", action: ("全部", { (place.shelf, place.base, place.tab) = (nil, ShelfFilter(list: .later), .shelf) }))
+            }
+            .task(id: connection.stamp) {
+                // Every letter of a note counts as a change.
+                if later.loaded, (try? await Task.sleep(for: .milliseconds(400))) == nil { return }
+                await later.reload()
+            }
+        }
+    }
+
+    private func widening(_ widen: @escaping () -> Void) -> some View {
+        Button("搜索全部资料", action: widen).buttonStyle(RoomyButton()).plainRow()
     }
 
     private func seek(_ key: ShelfItem.Key) {
@@ -435,23 +553,26 @@ struct ShelfListing: View {
 
     /// The day, what a search found, or how much stands here.
     private var headline: String {
+        if search != nil { return "\((list.items.count + noted.count + list.unlisted).words) 篇" + (list.searching || list.hasMore || list.isCut ? "以上" : "") }
         if list.onlyToday { return Date().formatted(.dateTime.month().day().weekday(.wide).locale(Locale(identifier: "zh-Hans"))) }
         if !list.query.isEmpty { return "「\(list.query)」找到 \(list.items.count + noted.count + list.unlisted) \(list.searching || list.hasMore || list.isCut ? "篇以上" : "篇")" }
-        return connection.count(of: list.filter).map { "\($0.formatted()) 篇" } ?? (list.loaded && !list.hasMore ? "\(list.items.count) 篇" : list.items.isEmpty ? "" : "\(list.items.count) 篇以上")
+        let unread = list.filter == list.base ? connection.unread(of: list.base) ?? 0 : 0
+        return connection.count(of: list.filter).map { "\($0.words) 篇" + (unread > 0 ? "，\(unread.words) 篇未读" : "") } ?? (list.loaded && !list.hasMore ? "\(list.items.count) 篇" : list.items.isEmpty ? "" : "\(list.items.count) 篇以上")
     }
 
     private var sortMenu: some View {
-        Menu { sorting } label: {
-            HStack(spacing: 4) { Text(order.title); Image(systemName: "chevron.down").imageScale(.small).accessibilityHidden(true) }
+        let words = [connection.isLocal ? order.title : "筛选", list.filter.list == .unread && list.base.list != .unread ? "未读" : nil, list.filter.source == list.base.source ? nil : list.filter.source].compactMap { $0 }.joined(separator: "，")
+        return Menu { arranging } label: {
+            HStack(spacing: 4) { Text(verbatim: words).lineLimit(1); Image(systemName: "chevron.down").imageScale(.small).accessibilityHidden(true) }
                 .fontWeight(.semibold).foregroundStyle(Color.tone(.accent)).frame(minHeight: 44).contentShape(.rect)
         }
-        .accessibilityLabel("排序：\(order.title)")
+        .accessibilityLabel("排序和筛选：\(words)")
     }
 
     @ViewBuilder private var header: some View {
         Group {
-            if isPhone {
-                let words = headline, hasPlaces = PlaceMenu.isChoice(connection, session), sorts = !list.onlyToday && connection.isLocal && list.query.isEmpty
+            if search != nil { SectionTitle(headline) } else if isPhone {
+                let words = headline, hasPlaces = PlaceMenu.isChoice(connection, session), sorts = !list.onlyToday && list.query.isEmpty
                 // Large words need a line of their own each.
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 14) { Text(words); Spacer(minLength: 0); if hasPlaces { PlaceMenu(connection: connection) }; if sorts { sortMenu } }
@@ -460,30 +581,30 @@ struct ShelfListing: View {
                 .lettered(.status)
             } else {
                 HStack {
-                    PlaceMenu(connection: connection)
-                    Spacer()
-                    if list.onlyToday || !list.query.isEmpty { Text(headline) }
+                    if connection.isLocal { Text(headline) } else {
+                        PlaceMenu(connection: connection)
+                        Spacer()
+                        if list.onlyToday || !list.query.isEmpty { Text(headline) }
+                    }
                 }
                 .font(.meta)
             }
         }
         .foregroundStyle(Color.tone(.muted))
         .textCase(nil)
-        .listRowInsets(EdgeInsets(top: isPhone ? 3 : 6, leading: 21, bottom: isPhone ? 0 : 6, trailing: 21))
+        .listRowInsets(EdgeInsets(top: search != nil ? 16 : isPhone ? 3 : 6, leading: 21, bottom: isPhone ? 0 : 6, trailing: 21))
     }
 
     @ViewBuilder private var empty: some View {
-        if list.onlyToday, !list.filter.category.isEmpty {
-            Note(text: "最近一周还没有「\(list.filter.category)」。")
-        } else if list.onlyToday {
-            Note(text: "最近一周还没有更新的资料。", action: ("看全部资料", { (place.tab, place.base) = (.shelf, ShelfFilter()) }))
+        if list.onlyToday {
+            Note(text: "还没有别的资料。")
         } else if list.query.isEmpty, list.filter != ShelfFilter() {
             Note(text: "这里还没有资料。", action: list.filter == list.base ? nil : ("取消筛选", { Task { await list.choose(list.base) } }))
         } else if list.query.isEmpty {
             Note(text: connection.isLocal ? "还没有资料。在「今天」点＋，或在其他 App 里点「分享」，选「收录到 Spark」。" : "这个空间里还没有资料。收录或整理后，会显示在这里。")
         } else {
             Note(text: "没有找到「\(list.query)」。" + (list.filter == ShelfFilter()
-                ? "搜索范围是" + (connection.isLocal ? "这台设备上的标题、正文、笔记、划线和文字记录。" : "你在 \(connection.title) 上有权限阅读的标题和正文，以及这台设备上的笔记。") : "现在只搜索筛选出的资料。"))
+                ? "搜索范围是" + (connection.isLocal ? "标题、正文、笔记、划线和文字记录" + (connection.guests.map { "，包括 \($0.name) 上的标题和正文" } ?? "") + "。" : "你在 \(connection.title) 上有权限阅读的标题和正文，以及这台设备上的笔记。") : "现在只搜索筛选出的资料。"))
         }
     }
 
@@ -508,7 +629,8 @@ struct PlaceMenu: View {
     let connection: Connection
     @Environment(MobileSession.self) private var session
 
-    static func isChoice(_ connection: Connection, _ session: MobileSession) -> Bool { session.hasLibrary && (!connection.isLocal || session.connection != nil) }
+    /// The library of this phone also lists what the service has, so only the service alone needs a name. 「我的」 leads there and back.
+    static func isChoice(_ connection: Connection, _ session: MobileSession) -> Bool { session.hasLibrary && !connection.isLocal }
 
     var body: some View {
         if Self.isChoice(connection, session) {
@@ -582,135 +704,4 @@ struct RowBackground: View {
             }
             .overlay(alignment: .bottom) { if !isLast { Color.tone(.rule).frame(height: 1).padding(.horizontal, 21) } }
     }
-}
-
-/// An article in a list: its title, what it says, and at the end where it comes from and when.
-struct ItemRow: View {
-    /// `today` leaves out what the article says. `mixed` and `today` name the category, because all of them stand together.
-    enum Style { case plain, today, shelf, mixed }
-
-    let item: ShelfItem
-    let style: Style
-    let selected: Bool
-    var order = ShelfOrder.newest
-    /// Its day stands above it already.
-    var isUnderDay = false
-    /// The words of the search, and where they stand.
-    var words: SearchWords?
-    var hit: ShelfHit?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(marked(item.title)).lettered(item.read == true ? .readTitle : .title).fontWeight(selected ? .bold : nil)
-                .foregroundStyle(Color.tone(item.read == true ? .muted : .ink))
-            if let hit {
-                Text(AttributedString(hit.place.label) + marked(hit.excerpt)).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(3).padding(.top, 3)
-            } else if style == .shelf || style == .mixed, let summary = item.summary, !summary.isEmpty {
-                Text(verbatim: summary).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(2).padding(.top, 3)
-            }
-            RowFacts(origin, date).padding(.top, 6)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        // The weight of the title alone says nothing to a listener.
-        .accessibilityValue(item.read.map { $0 ? "已读" : "未读" } ?? "")
-        .accessibilityAddTraits(.isButton)
-    }
-
-    private func marked(_ text: String) -> AttributedString {
-        var result = AttributedString(text)
-        for range in words?.ranges(in: text) ?? [] {
-            if let range = Range(range, in: result) { result[range].backgroundColor = Color.tone(.hit) }
-        }
-        return result
-    }
-
-    private var origin: String {
-        if style == .plain { return item.kind == .job ? "节目" : "文章" }
-        let people = [item.source, item.author == item.source ? nil : item.author].compactMap { $0 }
-        return ((style == .shelf && hit == nil ? [] : [item.categoryTitle]) + people).filter { !$0.isEmpty }.joined(separator: "，")
-    }
-
-    private var date: String {
-        if order == .published, let published = item.published { return "发布于 " + day(Date(timeIntervalSince1970: Double(published))) }
-        return day(Date(timeIntervalSince1970: Double(item.updated)))
-    }
-
-    private func day(_ date: Date) -> String {
-        let calendar = Calendar.current
-        // A time that a source wrote may be of another zone, or none at all.
-        if order != .published, isUnderDay, date >= calendar.startOfDay(for: calendar.date(byAdding: .day, value: -6, to: .now) ?? .now) { return date.formatted(.dateTime.hour().minute()) }
-        if calendar.isDateInToday(date) { return order == .published ? "今天" : date.formatted(.dateTime.hour().minute()) }
-        if calendar.isDateInYesterday(date) { return "昨天" }
-        let sameYear = calendar.isDate(date, equalTo: .now, toGranularity: .year)
-        return date.formatted(sameYear ? .dateTime.month().day() : .dateTime.year().month().day())
-    }
-}
-
-/// The last line of a row: where it comes from, and when.
-struct RowFacts: View {
-    let origin, date: String
-    @Environment(\.dynamicTypeSize) private var textSize
-
-    init(_ origin: String, _ date: String = "") { (self.origin, self.date) = (origin, date) }
-
-    var body: some View {
-        // Large words need the whole width.
-        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 7))
-        layout {
-            if !origin.isEmpty { Text(verbatim: origin).lineLimit(textSize.isAccessibilitySize ? 2 : 1) }
-            if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
-            if !date.isEmpty { Text(date).monospacedDigit().lineLimit(1).layoutPriority(1) }
-        }
-        .lettered(.meta).foregroundStyle(Color.tone(.muted))
-    }
-}
-
-/// A title with one line below it, in the lists of anything else than articles.
-struct PlainRow: View {
-    let title, detail: String
-    /// Something that needs attention is brown.
-    let tone: Tone
-    let isBold: Bool
-
-    init(_ title: String, _ detail: String = "", tone: Tone = .muted, isBold: Bool = false) { (self.title, self.detail, self.tone, self.isBold) = (title, detail, tone, isBold) }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: title).lettered(.title).fontWeight(isBold ? .bold : nil).foregroundStyle(Color.tone(.ink))
-            // A reason may be long, so it is never cut.
-            if !detail.isEmpty { Text(simplified: detail).lettered(.meta).foregroundStyle(Color.tone(tone)).padding(.top, 6) }
-        }
-        .multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 30, alignment: .leading).contentShape(.rect)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-extension ShelfHit.Place {
-    /// What the words belong to, when that is not the text.
-    var label: String {
-        switch self {
-        case .body: ""
-        case .note: "笔记："
-        case .quote: "划线："
-        case .reflection: "读后感："
-        case .transcript: "文字记录："
-        case .tag: "标签："
-        }
-    }
-}
-
-extension ShelfOrder {
-    var title: String {
-        switch self {
-        case .newest: "新的在前"
-        case .oldest: "旧的在前"
-        case .published: "按发表时间"
-        case .name: "按名称"
-        }
-    }
-}
-
-extension ShelfItem {
-    var categoryTitle: String { category.flatMap { $0.isEmpty ? nil : $0 } ?? "未分类" }
 }
