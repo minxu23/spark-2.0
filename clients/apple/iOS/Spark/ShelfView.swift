@@ -14,6 +14,7 @@ struct ShelfView: View {
     @State private var topics: Int?
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(MobileSession.self) private var session
+    @Environment(Vault.self) private var vault
     @Environment(\.isPhone) private var isPhone
 
     var body: some View {
@@ -28,6 +29,7 @@ struct ShelfView: View {
                 .navigationDestination(isPresented: Binding(get: { place.topics && width == .compact }, set: { if !$0, width == .compact { place.topics = false } })) {
                     if let episodes { TopicsPage(connection: connection, episodes: episodes) }
                 }
+                .navigationDestination(isPresented: $place.vault) { VaultPage() }
                 .columnButton()
                 .paperBehindTabs()
                 .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
@@ -70,13 +72,15 @@ struct ShelfView: View {
                 (place.steps.article, place.steps.from, place.shelf) = (article, place.steps.deepest, nil)
             }
         }
-        .onChange(of: place.shelf) { if place.shelf != nil { place.topics = false } }
+        .onChange(of: place.shelf) { if place.shelf != nil { (place.topics, place.vault) = (false, false) } }
+        // An article from beside the overview takes the place of the vault, which is reached from there too.
+        .onChange(of: place.visit) { if place.visit != nil { place.vault = false } }
         // 「全部文章」 among the highlights of the week leads to the notes.
         .onChange(of: place.review) { if place.tab == .shelf, place.review == .notes { place.tab = .review } }
         .onChange(of: place.base) {
             if place.keptSteps == nil || place.keptSteps != place.base { place.steps = GatheredSteps() }
             place.keptSteps = nil
-            if place.base != nil { place.topics = false }
+            if place.base != nil { (place.topics, place.vault) = (false, false) }
             // Every part of the shelf keeps its own search words.
             (place.shelf, place.search) = (nil, connection.list(place.base ?? ShelfFilter()).query)
             // There the overview lies over the list, so it leaves once something is chosen.
@@ -155,6 +159,8 @@ struct ShelfView: View {
         let count: String
         let isOpen: Bool
         let open: () -> Void
+        /// What a listener hears after the title, where that is no count. The icon says the same.
+        var state: String?
         var id: String { title }
     }
 
@@ -169,16 +175,19 @@ struct ShelfView: View {
     private func tiles(_ facets: ShelfFacets?) -> some View {
         let lists = facets?.lists
         var all = [part(.starred, Image(.star), lists.map { connection.count(.starred, service: $0.starred).words }),
-                   part(.later, Image(.later), lists.map { connection.count(.later, service: $0.later).words })]
+                   part(.later, Image(.later), lists.map { connection.count(.later, service: $0.later).words }),
+                   Tile(title: "保险箱", icon: Image(systemName: vault.isOpen ? "lock.open" : "lock"), count: "", isOpen: false, open: {
+                       (place.base, place.shelf, place.visit, place.topics, place.vault) = (nil, nil, nil, false, true)
+                   }, state: vault.isOpen ? "已解锁" : "已锁上")]
         if episodes != nil {
             all.append(Tile(title: "主题", icon: Image(systemName: "line.3.horizontal.decrease"), count: topics?.words ?? "", isOpen: place.topics && width != .compact) {
-                (place.base, place.shelf, place.topics) = (nil, nil, true)
+                (place.base, place.shelf, place.vault, place.topics) = (nil, nil, false, true)
             })
         }
         // Where only a service is shown, 「复盘」 has no notes, so they stay here.
         if !connection.isLocal, connection.hasLists { all.append(part(.notes, Image(.notes), lists?.notes.words)) }
         return rows(all) { tile in
-            Button(action: tile.open) { BlueTileLabel(tile.title, image: tile.icon, words: tile.count.isEmpty ? nil : tile.count) }
+            Button(action: tile.open) { BlueTileLabel(tile.title, image: tile.icon, words: tile.count.isEmpty ? nil : tile.count, keepsIcon: tile.state != nil) }
                 .buttonStyle(FixedTileStyle())
                 .overlay { if tile.isOpen { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.onBlue, lineWidth: 2) } }
         }
@@ -204,7 +213,7 @@ struct ShelfView: View {
                 let row = Array(all[start..<min(start + columns, all.count)])
                 HStack(spacing: 10) {
                     ForEach(row) { tile in
-                        button(tile).accessibilityLabel("\(tile.title)，\(tile.count)").accessibilityAddTraits(tile.isOpen ? .isSelected : [])
+                        button(tile).accessibilityLabel("\(tile.title)，\(tile.state ?? tile.count)").accessibilityAddTraits(tile.isOpen ? .isSelected : [])
                     }
                     // A button alone keeps to its column.
                     ForEach(row.count..<columns, id: \.self) { _ in Color.clear.frame(height: 0) }

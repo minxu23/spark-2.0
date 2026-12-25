@@ -74,7 +74,7 @@ _ORDER = {
 
 
 # One-off clips have no subscription to name.
-_FEEDS = """(SELECT id,owner,name,0 single,CASE kind WHEN 'podcast' THEN '播客' ELSE '信息' END category
+_FEEDS = """(SELECT id,owner,name,0 single,CASE WHEN id IN (SELECT source FROM meetings) THEN '会议' WHEN kind='podcast' THEN '播客' ELSE '信息' END category
               FROM subscription_sources
              UNION ALL SELECT source,owner,'',1,CASE kind WHEN 'podcast' THEN '播客' ELSE '剪藏' END
               FROM feed_single)"""
@@ -92,7 +92,7 @@ def initialize(db):
     """)
     db.execute(f"""
         INSERT OR IGNORE INTO material_labels
-        SELECT 'job',j.id,'播客',s.name
+        SELECT 'job',j.id,CASE s.category WHEN '会议' THEN '会议' ELSE '播客' END,s.name
         FROM (SELECT id,owner,CASE WHEN json_valid(payload) THEN json_extract(payload,'$.video') END video
               FROM jobs WHERE (request LIKE 'feed-%' OR request LIKE 'auto-%')
                AND NOT EXISTS (SELECT 1 FROM material_labels WHERE kind='job' AND id=jobs.id)) j
@@ -104,7 +104,7 @@ def initialize(db):
 def label_feed(db, kind, key, source):
     """A subscription knows its own category and name, so nothing is guessed from the title."""
     db.execute(f"""INSERT OR IGNORE INTO material_labels
-                   SELECT ?,?,CASE ? WHEN 'job' THEN '播客' ELSE s.category END,s.name FROM {_FEEDS} s WHERE s.id=?""",
+                   SELECT ?,?,CASE WHEN ?='job' AND s.category<>'会议' THEN '播客' ELSE s.category END,s.name FROM {_FEEDS} s WHERE s.id=?""",
                (kind, key, kind, source))
 
 
@@ -279,6 +279,11 @@ def _finish(db, args, rows, marks=None):
                                         COALESCE(length(CAST(transcript AS BLOB)),0)+COALESCE(length(CAST(summary AS BLOB)),0)
                                         FROM jobs WHERE id=?""", (item["id"],)).fetchone()
             item["link"] = f"https://www.youtube.com/watch?v={video}" if re.fullmatch(r"[A-Za-z0-9_-]{11}", str(video or "")) else ""
+            place = db.execute("""SELECT t.track,t.number FROM meeting_talks t JOIN subscription_sources s ON s.id=t.source
+                                  WHERE t.video=? AND s.owner=? ORDER BY s.name<>?,s.active DESC,s.rowid DESC LIMIT 1""",
+                               (video or "", item["owner"], item["source"])).fetchone() if item["category"] == "会议" and item["owner"] == args["me"] else None
+            if place:
+                item.update(track=place["track"], number=place["number"])
         item["summary"] = _excerpt(text)
         item["notes"] = db.execute(f"SELECT {_NOTES} FROM (SELECT :row_kind kind,:row_id id) x",
                                    dict(me=args["me"], row_kind=item["kind"], row_id=item["id"])).fetchone()[0]

@@ -1,5 +1,6 @@
 import AppKit
 import PDFKit
+import SparkMobile
 import SwiftUI
 
 /// Reads the vault of Spark 1.0 after the password is entered. It never changes the vault. The page can be left and found

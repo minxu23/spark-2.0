@@ -52,7 +52,8 @@ def due(db, now, served=None, source=None, youtube=None):
     db.create_function("served", 1, lambda owner: served.get(owner, 0))
     db.create_function("on_youtube", 1, on_youtube)
     return db.execute("""SELECT r.*,s.owner,s.url,s.revision AS source_version,
-                         coalesce(f.generation,0) AS generation, coalesce(f.checked,0) AS checked
+                         coalesce(f.generation,0) AS generation, coalesce(f.checked,0) AS checked,
+                         EXISTS(SELECT 1 FROM meetings WHERE source=s.id) AS meeting
                          FROM feed_rules r JOIN subscription_sources s ON s.id=r.source
                          JOIN members m ON m.id=s.owner LEFT JOIN feed_checks f ON f.source=r.source
                          WHERE r.minutes>0 AND r.due<=? AND NOT EXISTS (SELECT 1 FROM account_deletions WHERE member=m.id) AND s.active AND m.active
@@ -100,7 +101,7 @@ def tick(space, clock=time.time, stop=None, served=None, youtube=None):
             return True
     if not rule:
         return False
-    rows = _fetch((fetch.discover,rule["url"]))
+    rows = _fetch((fetch.meeting if rule["meeting"] else fetch.discover,rule["url"]))
     now = int(clock())
     with space.transaction() as db:
         if stop and stop.is_set():

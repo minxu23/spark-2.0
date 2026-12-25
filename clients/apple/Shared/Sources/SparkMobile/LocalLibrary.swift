@@ -805,6 +805,7 @@ public actor LocalLibrary {
         let link: String?
         let files: [File]
         let origin: String?
+        var track: String? = nil, number: Int? = nil
     }
 
     struct Whole: Sendable {
@@ -881,7 +882,7 @@ public actor LocalLibrary {
         let category = Self.categories.contains(new.category) ? new.category : ""
         guard let old = entries[id] else {
             try create(Entry(id: id, title: new.title, rev: 1, created: Self.now, updated: new.updated ?? Self.now, category: category, source: new.source,
-                             summary: Self.excerpt(new.body), files: files, link: new.link, origin: new.origin), body: new.body, files: new.files.map(\.data))
+                             summary: Self.excerpt(new.body), files: files, link: new.link, origin: new.origin, track: new.track, number: new.number), body: new.body, files: new.files.map(\.data))
             return 1
         }
         let place = folder(id).appending(path: "files")
@@ -896,6 +897,7 @@ public actor LocalLibrary {
             if !new.category.isEmpty { $0.category = category }
             if !new.source.isEmpty { $0.source = new.source }
             if $0.link == nil { $0.link = new.link }
+            if let track = new.track { ($0.track, $0.number) = (track, new.number) }
             // From now on it is a text of that account.
             $0.origin = new.origin
         }
@@ -1080,7 +1082,7 @@ public actor LocalLibrary {
         let choices: [String: Any] = ["read": state.read, "starred": state.starred, "later": state.later, "notes": state.notes]
         if let there {
             let facts: [String: Any?] = ["owner": there.owner, "shared": there.shared, "category": there.category, "source": there.source, "summary": there.summary,
-                                         "author": there.author, "published": there.published, "link": there.link, "away": there.away?.rawValue, "size": there.size]
+                                         "author": there.author, "published": there.published, "link": there.link, "away": there.away?.rawValue, "size": there.size, "track": there.track, "number": there.number]
             return ["kind": there.kind.rawValue, "id": there.id, "title": there.title, "rev": there.rev, "updated": there.updated]
                 .merging(facts.compactMapValues { $0 }) { $1 }.merging(choices) { $1 }
         }

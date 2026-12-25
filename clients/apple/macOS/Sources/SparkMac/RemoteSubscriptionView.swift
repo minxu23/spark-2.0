@@ -143,7 +143,7 @@ struct RemoteSubscriptionView: View {
 
   private func workspace(_ box: Box) -> some View {
     let sources = box.sources.filter {
-      (filter.isEmpty || $0.kind == filter) && (group.isEmpty || $0.group == group)
+      (filter.isEmpty || $0.sort == filter) && (group.isEmpty || $0.group == group)
         && (sourceID.isEmpty || $0.id == sourceID)
     }
     let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -303,6 +303,7 @@ struct RemoteSubscriptionView: View {
       Text("全部类别").tag("")
       Text("信息").tag("info")
       Text("播客").tag("podcast")
+      if model.canGather { Text("会议").tag("meeting") }
     }.secondaryPicker().labelsHidden()
     Picker("组", selection: $group) {
       Text("全部组").tag("")
@@ -354,7 +355,12 @@ struct RemoteSubscriptionView: View {
         Picker("类型", selection: $m.kind) {
           Text("信息").tag("info")
           Text("播客").tag("podcast")
+          if m.canGather { Text("会议").tag("meeting") }
         }.secondaryPicker()
+        if m.kind == "meeting" {
+          Text("填列出全部录像的议程网页，会自动读出分会。也可以填 YouTube 播放列表，但没有分会，而且每次只能读到最新的 15 个视频。")
+            .font(.callout).foregroundStyle(Theme.muted)
+        }
         Toggle("批量导入", isOn: $m.importing)
       }
       if m.importing {
@@ -374,6 +380,8 @@ struct RemoteSubscriptionView: View {
           }
           .disabled(m.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
           Button("单篇视频收录") { single(m.address) }.disabled(!link.info.episode)
+        } else if m.canGather, m.editing?.kind == "podcast" {
+          Toggle("这是一场会议", isOn: $m.isMeeting)
         }
       }
       HStack {
@@ -386,9 +394,9 @@ struct RemoteSubscriptionView: View {
   private func save() {
     model.run(link) {
       if let source = model.editing {
-        let _: RemoteSubscriptionReceipt = try await link.api.call(
-          "subscription_save",
-          ["id": source.id, "revision": source.revision, "name": model.name, "group": model.group])
+        var payload: [String: Any] = ["id": source.id, "revision": source.revision, "name": model.name, "group": model.group]
+        if model.canGather, source.kind == "podcast" { payload["meeting"] = model.isMeeting }
+        let _: RemoteSubscriptionReceipt = try await link.api.call("subscription_save", payload)
       } else {
         var lines = model.batch.split(whereSeparator: \.isNewline).map(String.init)
         repeat {
@@ -401,9 +409,9 @@ struct RemoteSubscriptionView: View {
             name = String(line[..<index])
             url = String(line[line.index(after: index)...])
           }
-          let _: RemoteSubscriptionReceipt = try await link.api.call(
-            "subscription_save",
-            ["name": name, "kind": model.kind, "group": model.group, "url": url])
+          var payload: [String: Any] = ["name": name, "kind": model.kind, "group": model.group, "url": url]
+          if model.kind == "meeting" { (payload["kind"], payload["meeting"]) = ("podcast", true) }
+          let _: RemoteSubscriptionReceipt = try await link.api.call("subscription_save", payload)
           if !model.importing { break }
           lines.removeFirst()
           model.batch = lines.joined(separator: "\n")
@@ -508,6 +516,7 @@ struct RemoteSubscriptionView: View {
         }
         Button("改名") {
           model.editing = source
+          model.isMeeting = source.meeting == true
           model.name = source.name
           model.group = source.group
         }

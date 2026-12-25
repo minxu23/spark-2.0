@@ -51,6 +51,7 @@ _PARTS = (
     ("job_podcast", "job", ("audio", "captions"), "SELECT id FROM jobs WHERE owner=:me"),
     ("feed_audio", "source", ("audio", "captions"),
      "SELECT id FROM subscription_sources WHERE owner=:me UNION SELECT source FROM feed_single WHERE owner=:me"),
+    ("meeting_talks", "source", ("video", "track"), "SELECT id FROM subscription_sources WHERE owner=:me"),
     ("feed_items", "source", ("guid", "title", "url", "published"),
      "SELECT id FROM subscription_sources WHERE owner=:me UNION SELECT source FROM feed_single WHERE owner=:me"),
 )

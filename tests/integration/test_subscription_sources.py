@@ -40,7 +40,8 @@ class SubscriptionSourcesCases:
             with self.subTest(role=session("capabilities")["role"]):
                 self.assertEqual(session("subscription_sources"), {"sources": []})
                 source = session("subscription_save", **self.source)
-                self.assertEqual(set(source), {"id", "revision", "name", "kind", "url", "group"})
+                self.assertEqual(set(source), {"id", "revision", "name", "kind", "url", "group", "meeting"})
+                self.assertIs(source["meeting"], False)
                 self.assertIsInstance(source["id"], str)
                 self.assertTrue(source["id"])
                 self.assertIs(type(source["revision"]), int)

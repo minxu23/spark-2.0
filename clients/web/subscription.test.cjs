@@ -49,6 +49,7 @@ function page(snapshot, respond, narrow = false, credential = () => "fixture-onl
   class FormData {
     constructor(form) { this.form = form; }
     get(name) { return this.form.querySelector(`[name="${name}"]`).value; }
+    has(name) { return this.form.querySelector(`[name="${name}"]`)?.checked === true; }
   }
   const fetch = async (url, options) => {
     assert.match(url, /^\/v1\/[a-z_]+$/);
@@ -264,6 +265,34 @@ test("批量导入跳过正文抓不到的来源，常被拦截的来源有提�
   await app.fire(app.$("source-import-form"), "submit");
   assert.equal(app.calls.filter(call => call.operation === "subscription_save").length, 2);
   assert.match(app.$("feedback").textContent, /已导入 1 个来源。skyfall\.dev 的内容抓不到/);
+});
+
+test("服务认得会议时，新增和编辑来源可以选会议", async () => {
+  const snapshot = fixture();
+  Object.assign(snapshot.sources[0], { kind: "podcast", meeting: false });
+  const open = knows => page(snapshot, (operation, body) => operation === "capabilities" ? { subscriptionSources: true, subscriptionMeetings: knows } :
+    operation === "subscription_save" ? { ...snapshot.sources[0], ...body, revision: 2 } : undefined);
+  const older = open(undefined), app = open(true);
+  for (const one of [older, app]) {
+    await one.connect();
+    await one.click("view", "sources");
+    await one.click("add");
+  }
+  assert.equal(older.$("source-form").querySelector('option[value="meeting"]'), null);
+  const form = app.$("source-form");
+  assert.ok(form.querySelector('option[value="meeting"]'));
+  form.querySelector('[name="name"]').value = "合成峰会";
+  form.querySelector('[name="kind"]').value = "meeting";
+  form.querySelector('[name="url"]').value = "https://meeting.example/videos";
+  await app.fire(form, "submit");
+  await app.click("source-more", "s0");
+  await app.click("edit", "s0");
+  app.$("source-form").querySelector('[name="meeting"]').checked = true;
+  await app.fire(app.$("source-form"), "submit");
+  const [added, changed] = app.calls.filter(call => call.operation === "subscription_save").map(call => call.body);
+  assert.deepEqual(added, { name: "合成峰会", group: "", kind: "podcast", meeting: true, url: "https://meeting.example/videos" });
+  assert.equal(changed.meeting, true);
+  assert.ok(!("url" in changed));
 });
 
 test("来源多时按分组收起，手工展开后刷新仍保持，搜索时全部展开", async () => {

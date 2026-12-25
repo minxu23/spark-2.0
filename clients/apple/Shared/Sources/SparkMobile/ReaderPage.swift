@@ -99,8 +99,10 @@ import SparkCore
     /// What was just read from the web. It is kept nowhere, so nothing can be marked in it.
     public let isGlance: Bool
 
-    init(glance page: Clipper.Page, of item: ShelfItem) {
+    /// With `files` everything that the text names is there already, and nothing more is asked for.
+    init(glance page: Clipper.Page, of item: ShelfItem, files: [String: Data]? = nil) {
         (self.item, isGlance) = (item, true)
+        if let files { (self.files, pictures) = (files, .ready) }
         blocks = [.body: ArticleBlock.parse(page.text, title: page.title)]
         // A new value in an initializer tells nobody.
         bilinguals = blocks.compactMapValues { Bilingual($0) }

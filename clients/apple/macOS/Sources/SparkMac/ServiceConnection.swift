@@ -77,6 +77,7 @@ struct ServiceConnection: Sendable {
         var jobPause: Bool? = nil
         var jobBatch: Bool? = nil
         var subscriptionAutomation: Bool? = nil
+        var subscriptionMeetings: Bool? = nil
         let remaining: Int
     }
     struct Document: Decodable, Identifiable, Sendable {
