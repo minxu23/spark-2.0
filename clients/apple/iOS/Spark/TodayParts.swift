@@ -6,6 +6,8 @@ import SwiftUI
 struct TodayStatus: View {
     let connection: Connection
     let open: (StatusPage) -> Void
+    /// On the blue top every line is white in the light, so a warning has its sign.
+    var onBlue = false
     @Environment(MobileSession.self) private var session
     @Environment(Place.self) private var place
     @Environment(\.dynamicTypeSize) private var textSize
@@ -30,10 +32,10 @@ struct TodayStatus: View {
 
     private func words(_ line: Line) -> some View {
         HStack(spacing: 6) {
-            if let symbol = line.symbol { Image(systemName: symbol).accessibilityHidden(true) }
+            if let symbol = line.symbol ?? (onBlue && line.tone == .warm ? "exclamationmark.triangle" : nil) { Image(systemName: symbol).accessibilityHidden(true) }
             Text(simplified: line.text).lineLimit(textSize.isAccessibilitySize ? 2 : 1).monospacedDigit()
         }
-        .lettered(.status).foregroundStyle(Color.tone(line.tone))
+        .lettered(.status).foregroundStyle(!onBlue ? Color.tone(line.tone) : line.tone == .muted ? .onBlueFaint : .onBlue)
     }
 
     /// Without a network nothing else can be done, so that comes first.

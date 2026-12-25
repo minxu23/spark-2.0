@@ -209,7 +209,7 @@ struct ShelfListing: View {
             rows
                 .besideColumn { todayColumn }
                 .columnButton()
-                .mainPage("今天") {
+                .bluePage("今天") {
                     Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: true) }
                     AddMenu(adding: $adding)
                 } tools: {
@@ -299,6 +299,19 @@ struct ShelfListing: View {
     /// Where everything stands together, a folded source is one row.
     private var folds: Bool { list.query.isEmpty && work.picked == nil && (list.onlyToday || list.base == ShelfFilter()) && list.filter.source.isEmpty }
 
+    private var todayTop: some View {
+        BlueTop("今天") {
+            Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: true) }
+            AddMenu(adding: $adding)
+        } lines: {
+            TopRings()
+        } content: {
+            TodayTopContent(status: {
+                if connection.isLocal { TodayStatus(connection: connection, open: { status = $0 }, onBlue: true) } else { header }
+            }, edition: isNews ? edition : nil, isBlank: isBlank, read: { selection = $0 }, ask: isNews && session.episodes != nil ? { asking = true } : nil, isPicking: work.picked != nil)
+        }
+    }
+
     private var rows: some View {
         // Read once, because a long list is long to go through.
         let picks = picks, chosenFirst = Set(picks.map(\.item.key)), shown = shown.filter { !chosenFirst.contains($0.key) }, days = days(of: shown), open = open(shown, days), lines = folds ? connection.fold(open) : open, local = local
@@ -307,14 +320,10 @@ struct ShelfListing: View {
         // While several are being chosen no row may open its article.
         return List(selection: work.picked == nil ? $selection : .constant(selection)) {
             if list.onlyToday {
-                if connection.isLocal { TodayStatus(connection: connection) { status = $0 }.plainRow().listRowInsets(EdgeInsets(top: 3, leading: 21, bottom: 0, trailing: 21)) } else { header.plainRow() }
+                if search == nil { todayTop } else if connection.isLocal { TodayStatus(connection: connection) { status = $0 }.plainRow() } else { header.plainRow() }
                 ExpiryNote()
                 SyncQuestion(connection: connection.isLocal ? session.connection ?? connection : connection)
                 LibrarySyncQuestion()
-                if isNews, edition != nil || session.episodes != nil {
-                    TodayCard(edition: edition, read: { selection = $0 }, ask: session.episodes == nil ? nil : { asking = true })
-                        .disabled(work.picked != nil)
-                }
                 if connection.isLocal { head(picks) } else if connection.hasFilters { TodaySections(connection: connection, marks: marks, selection: selection, showsBrief: !hasColumn) }
             }
             savedThere
@@ -712,20 +721,23 @@ struct ShelfListing: View {
         .accessibilityLabel("排序和筛选：\(words)")
     }
 
+    /// The header of 「今天」 stands on the blue top.
+    private var isOnBlue: Bool { list.onlyToday && search == nil }
+
     @ViewBuilder private var header: some View {
         Group {
             if search != nil { SectionTitle(headline) } else if isPhone {
                 let words = headline, hasPlaces = PlaceMenu.isChoice(connection, session), sorts = !list.onlyToday && list.query.isEmpty
                 // Large words need a line of their own each.
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 14) { Text(words); Spacer(minLength: 0); if hasPlaces { PlaceMenu(connection: connection) }; if sorts { sortMenu } }
-                    VStack(alignment: .leading, spacing: 0) { Text(words); if hasPlaces { PlaceMenu(connection: connection) }; if sorts { sortMenu } }.frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 14) { Text(words); Spacer(minLength: 0); if hasPlaces { PlaceMenu(connection: connection).tint(isOnBlue ? Color.onBlue : nil) }; if sorts { sortMenu } }
+                    VStack(alignment: .leading, spacing: 0) { Text(words); if hasPlaces { PlaceMenu(connection: connection).tint(isOnBlue ? Color.onBlue : nil) }; if sorts { sortMenu } }.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .lettered(.status)
             } else {
                 HStack {
                     if connection.isLocal { Text(headline) } else {
-                        PlaceMenu(connection: connection)
+                        PlaceMenu(connection: connection).tint(isOnBlue ? Color.onBlue : nil)
                         Spacer()
                         if list.onlyToday || !list.query.isEmpty { Text(headline) }
                     }
@@ -733,7 +745,7 @@ struct ShelfListing: View {
                 .font(.meta)
             }
         }
-        .foregroundStyle(Color.tone(.muted))
+        .foregroundStyle(isOnBlue ? Color.onBlueFaint : Color.tone(.muted))
         .textCase(nil)
         .listRowInsets(EdgeInsets(top: search != nil ? 16 : isPhone ? 3 : 6, leading: 21, bottom: isPhone ? 0 : 6, trailing: 21))
     }

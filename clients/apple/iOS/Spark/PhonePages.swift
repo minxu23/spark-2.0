@@ -42,8 +42,10 @@ private struct MainPage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
 
 /// A page whose list begins with a `BlueTop`. The list runs under the status bar; once the blue has left it, the page
 /// colour and the title take that place.
-private struct BluePage<Tools: ToolbarContent>: ViewModifier {
+private struct BluePage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
     let title: String
+    /// The same as on the blue, for the bar that stays on a phone once the blue has left.
+    @ViewBuilder let buttons: Buttons
     @ToolbarContentBuilder let tools: Tools
     @Environment(\.isPhone) private var isPhone
     @Environment(\.dynamicTypeSize) private var size
@@ -64,8 +66,12 @@ private struct BluePage<Tools: ToolbarContent>: ViewModifier {
                 .ignoresSafeArea(.container, edges: isPhone ? .top : [])
                 .overlay(alignment: .top) {
                     if isGone {
-                        Text(title).font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.tone(.ink)).lineLimit(1)
-                            .frame(maxWidth: .infinity, minHeight: 40).accessibilityAddTraits(.isHeader)
+                        HStack(spacing: 12) {
+                            Text(title).font(.system(size: 18, weight: .semibold)).foregroundStyle(Color.tone(.ink)).lineLimit(1).accessibilityAddTraits(.isHeader)
+                            Spacer(minLength: 0)
+                            HStack(spacing: 0) { buttons }.buttonStyle(RoundButton()).floating().fixedSize()
+                        }
+                        .padding(.horizontal, 21).frame(minHeight: 51)
                             .background(Color.tone(.paper).ignoresSafeArea(edges: .top))
                             .overlay(alignment: .bottom) { PaperFade(edge: .top).frame(height: 12).offset(y: 12) }
                     } else if isPassing {
@@ -109,8 +115,8 @@ private struct Moved: ViewModifier {
         if #available(iOS 18, *) {
             content.onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { action($1) }
         } else {
-            // The bar stays clear there, and the blue passes under the status bar.
-            content
+            // Read from where the top stands. Once its row is put away, it has long left.
+            content.onPreferenceChange(BlueTopEdgeKey.self) { action($0.map { -$0 } ?? .greatestFiniteMagnitude) }
         }
     }
 }
@@ -118,9 +124,11 @@ private struct Moved: ViewModifier {
 /// The page colour behind a list, with the blue above the top while such a list is pulled down.
 private struct PageGround: View {
     @Environment(\.bluePull) private var pull
+    /// A sheet over such a page inherits the value and has no blue of its own.
+    @Environment(\.isPresented) private var isPresented
 
     var body: some View {
-        Color.tone(.paper).overlay(alignment: .top) { if let pull { BlueTopEdge().frame(height: pull + 2) } }.ignoresSafeArea()
+        Color.tone(.paper).overlay(alignment: .top) { if let pull, !isPresented { BlueTopEdge().frame(height: pull + 2) } }.ignoresSafeArea()
     }
 }
 
@@ -240,8 +248,8 @@ extension View {
     }
 
     /// A list that begins with a `BlueTop`, on a main page. `tools` are for the bar of the wider windows.
-    func bluePage(_ title: String, @ToolbarContentBuilder tools: () -> some ToolbarContent) -> some View {
-        modifier(BluePage(title: title, tools: tools))
+    func bluePage(_ title: String, @ViewBuilder buttons: () -> some View = { EmptyView() }, @ToolbarContentBuilder tools: () -> some ToolbarContent) -> some View {
+        modifier(BluePage(title: title, buttons: buttons, tools: tools))
     }
 
     /// A page with no column beside it keeps to the middle of a wide window.

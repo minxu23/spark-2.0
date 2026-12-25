@@ -117,11 +117,11 @@ struct RowQuestions: ViewModifier {
             .modifier(SummaryQuestion(wanted: $work.wanted) { work.picked = nil })
             .sheet(item: $work.review) { wish in
                 if let episodes = session.episodes {
-                    ReviewSheet(wish: wish, episodes: episodes) {
+                    ReviewSheet(wish: wish, episodes: episodes, begun: {
                         work.picked = nil
                         // An open report would hide the one that is being written.
                         (place.tab, place.review) = (.review, connection.isLocal ? .reports : nil)
-                    }
+                    })
                 }
             }
     }

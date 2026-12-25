@@ -162,8 +162,14 @@ extension Connection {
     /// Every article on which something was marked or written, the one marked last first.
     public func articleNotes() async -> [ArticleNotes]? {
         guard let named = await articles() else { return nil }
-        return named.map { ArticleNotes($0, $1, held($0)) }.filter { !$0.quotes.isEmpty || !$0.reflection.isEmpty }
-            .sorted { ($0.latest ?? .distantPast, $0.title) > ($1.latest ?? .distantPast, $1.title) }
+        // Most have nothing written about them, and each date is looked for once, not at every comparison.
+        return named.compactMap { key, title -> (Date, ArticleNotes)? in
+            let records = held(key)
+            guard records.contains(where: { !$0.1.highlights.isEmpty || !$0.1.reflection.isEmpty }) else { return nil }
+            let notes = ArticleNotes(key, title, records)
+            return notes.quotes.isEmpty && notes.reflection.isEmpty ? nil : (notes.latest ?? .distantPast, notes)
+        }
+        .sorted { ($0.0, $0.1.title) > ($1.0, $1.1.title) }.map(\.1)
     }
 
     public func notes(_ item: ShelfItem) -> ArticleNotes { ArticleNotes(item.key, item.title, held(item.key)) }
