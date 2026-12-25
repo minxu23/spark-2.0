@@ -52,6 +52,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -964,6 +966,76 @@ let x = 1
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
         wait { service.note("gift", "m1") == "这台手机改的" }
         shot("75-service-mark")
+    }
+
+    /** Gives these answers in the place of a model, so that nothing goes to a real one. */
+    private fun answers(vararg texts: String) {
+        val left = texts.toMutableList()
+        val assistant = app.session.episodes!!.assistant
+        val models = assistant.javaClass.getDeclaredField("load").apply { isAccessible = true }
+        val reply = Class.forName("${models.type.name.substringBefore('$')}\$Reply").getConstructor(Int::class.java, String::class.java)
+        models.set(assistant, java.lang.reflect.Proxy.newProxyInstance(models.type.classLoader, arrayOf(models.type)) { _, _, _ ->
+            reply.newInstance(200, JSONObject().put("choices", JSONArray().put(JSONObject().put("finish_reason", "stop").put("message", JSONObject().put("content", left.removeAt(0))))).toString())
+        })
+    }
+
+    @Test fun tidiesTheLibrary() {
+        answers("""{"tools":[{"name":"list_articles","args":{"where":{"title_contains":"机器人"}}}]}""",
+                """{"reply":"找到这些文章，核对后点执行。","plans":[{"action":"add_tag","tag":"机器人","where":{"title_contains":"机器人"}},{"action":"replace_text","find":"人形","replace":"双足","where":{"title_contains":"机器人"}},{"action":"fold","name":"贴文","where":{"domains":["x.com"]}},{"action":"delete","where":{}}]}""",
+                """{"reply":"这个我做不了。没有换图标的动作。暂时没有替代办法。","plans":[]}""")
+        start()
+        val ids = (1..8).map { collect("机器人进工厂，第 $it 篇", "人形机器人走进第 $it 间工厂。") }
+        for (n in 1..3) collect("一条贴文 $n", "贴文的内容 $n。", link = "https://x.com/maker/status/$n")
+        screen.runOnUiThread { assertNull(app.session.episodes!!.assistant.save(ModelChoice(ModelChoice.Provider.OPEN_ROUTER, "maker/trial-model"), "synthetic")) }
+        screen.onNodeWithText("书架").performClick()
+        waitFor("共 11 篇")
+        screen.onRoot().performTouchInput { swipeUp() }
+        shot("119-shelf")
+        screen.onNodeWithText("整理资料库").performClick()
+        waitFor("改动会先列出来")
+        shot("120-tidy")
+        screen.onNode(hasSetTextAction() and hasText("输入要求")).performTextInput("给机器人的文章加标签，再把人形换成双足")
+        screen.onNodeWithText("发送").performClick()
+        waitFor("找到这些文章")
+        waitFor("全部 8 篇")
+        shot("121-tidy-answer")
+        screen.onAllNodesWithText("执行")[0].performScrollTo().performClick()
+        waitFor("改了 8 篇")
+        shot("122-tidy-done")
+        screen.onAllNodesWithText("执行")[0].performScrollTo().performClick()
+        waitFor("改了 8 篇")
+        screen.onAllNodesWithText("执行")[0].performScrollTo().performClick()
+        waitFor("已折叠成一组")
+        waitFor("正在执行", gone = true)
+        shot("123-tidy-all")
+        var body = ""
+        fun read() { body = ""; screen.runOnUiThread { app.session.work { body = app.session.library!!.content(ids[0]).body } }; wait { body.isNotEmpty() } }
+        read()
+        assertEquals("双足机器人走进第 1 间工厂。", body.trim().lines().last())
+        screen.onNode(hasSetTextAction() and hasText("输入要求")).performTextInput("把图标换掉")
+        screen.onNodeWithText("发送").performClick()
+        waitFor("这个我做不了")
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        screen.onNodeWithText("做不到的事").performClick()
+        waitFor("没有换图标的动作")
+        shot("124-tidy-refusals")
+        screen.onNodeWithContentDescription("返回").performClick()
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        screen.onNodeWithText("最近操作").performClick()
+        waitFor("替换文字")
+        screen.onAllNodesWithText("撤销")[1].performClick()
+        waitFor("已撤销")
+        shot("125-tidy-operations")
+        read()
+        assertEquals("人形机器人走进第 1 间工厂。", body.trim().lines().last())
+        screen.onNodeWithContentDescription("返回").performClick()
+        screen.onNodeWithContentDescription("返回").performClick()
+        screen.onNodeWithText("全部资料").performScrollTo().performClick()
+        waitFor("3 篇，3 篇未读")
+        shot("126-folded")
+        screen.onNodeWithText("贴文").performClick()
+        waitFor("一条贴文 1")
+        shot("127-group")
     }
 
     @Test fun asksTheLibraryAndWritesReviews() {

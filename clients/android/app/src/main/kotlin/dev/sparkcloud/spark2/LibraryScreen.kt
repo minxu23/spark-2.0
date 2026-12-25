@@ -209,6 +209,7 @@ fun ShelfScreen(connection: Connection, place: Place, covered: Boolean) = Listin
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Overview(connection: Connection, place: Place) {
+    val session = session
     val state by connection.facets.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val stamp by connection.store.stamp.collectAsStateWithLifecycle()
@@ -247,6 +248,7 @@ private fun Overview(connection: Connection, place: Place) {
                     }
                 }
                 item("all") { Entry("全部资料", detail = facets?.let { "${it.total} 篇" }.orEmpty()) { place.open(ShelfFilter()) } }
+                if (session.episodes != null) item("tidy") { Entry("整理资料库") { place.tidy() } }
                 item("trash") { Entry("废纸篓") { place.over = Place.Over.Trash } }
             }
             if (state.loading && facets == null) Box(Modifier.fillMaxSize(), Alignment.Center) { Working("正在读取…") }
@@ -305,7 +307,7 @@ private val COLLECTED = listOf(ShelfFilter.Collected.STARRED, ShelfFilter.Collec
 /** The parts of the shelf that stand beside [part]. */
 private fun siblings(part: ShelfFilter, connection: Connection, place: Place, /** Something is shared with the person. */ hasShared: Boolean): List<Sibling> {
     val all = when {
-        part.source.isNotEmpty() -> emptyList()
+        part.source.isNotEmpty() || part.fold != null -> emptyList()
         part.list in COLLECTED -> COLLECTED.filter { it != ShelfFilter.Collected.SHARED || hasShared || part.list == it }.map { ShelfFilter(list = it) }
         part.category in ShelfFilter.CATEGORIES && connection.hasFacets -> ShelfFilter.CATEGORIES.map { ShelfFilter(category = it) }
         else -> emptyList()
@@ -354,6 +356,7 @@ private fun Part(connection: Connection, place: Place, part: ShelfFilter, covere
 private fun count(part: ShelfFilter, facets: ShelfFacets): String? {
     val lists = facets.lists
     return when {
+        part.fold != null -> return facets.groups.firstOrNull { it.name == part.fold?.id }?.let { "${it.count} 篇" + if ((it.unread ?: 0) > 0) "，${it.unread} 篇未读" else "" }
         part.source.isNotEmpty() -> facets.sources.firstOrNull { it.name == part.source }?.count
         part.category.isNotEmpty() -> facets.categories.firstOrNull { it.name == part.category || it.name.isEmpty() && part.category == ShelfFilter.UNCATEGORIZED }?.let { one ->
             return "${one.count} 篇" + if ((one.unread ?: 0) > 0) "，${one.unread} 篇未读" else ""

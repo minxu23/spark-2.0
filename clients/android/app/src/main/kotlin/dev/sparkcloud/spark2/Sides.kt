@@ -109,6 +109,7 @@ sealed interface Side {
 fun talk(place: Place, covered: Boolean): (@Composable () -> Unit)? {
     val episodes = session.episodes ?: return null
     val talk = place.talk ?: return null
+    if (talk.tidies) return { OrganizerScreen(episodes.organizer, episodes, place, covered) { place.endTalk() } }
     return { key(talk) { DiscussionScreen(remember(episodes) { episodes.discussion(null, talk.tag) }, episodes, place, covered) { place.endTalk() } } }
 }
 

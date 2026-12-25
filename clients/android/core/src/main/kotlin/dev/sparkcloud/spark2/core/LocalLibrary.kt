@@ -170,6 +170,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     var damaged = 0
         private set
 
+    /** The groups that the lists show as one row. */
+    internal var rules: () -> List<FoldRule> = { emptyList() }
+
     /** Where the reading state of this library lies. Apart from that of the services, so nothing that clears theirs comes here. */
     internal val notes = File(root, "Reading")
 
@@ -706,6 +709,28 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         true
     }
 
+    /** The text below the summary, and the state of the article that it belongs to. */
+    internal class Rest(val rev: Int, val text: String)
+
+    /** Null for an article that is gone or has no text yet. */
+    internal suspend fun rest(id: String): Rest? = work {
+        entries[id]?.takeIf { !it.archived && it.page == null }?.let { entry -> Rest(entry.rev, text(entry).let { it.substring(below(entry, it)) }) }
+    }
+
+    /** Where the summary ends that a model wrote, or without one the line with the address. What stands above that place is never changed, or it would no longer be known for what it is. */
+    private fun below(entry: Entry, body: String): Int = parts(body, folder(entry.id)).let { parts -> parts.made.ifEmpty { parts.head } }.let { if (it.isEmpty()) 0 else body.indexOf(it) + it.length }
+
+    /** Changes an article for the person, who saw its state [base]. [text] takes the place of what [rest] gave. Null when it is another one by now. */
+    internal suspend fun amend(id: String, base: Int, text: String?, change: (Entry) -> Entry): Int? = work {
+        val entry = entries[id]?.takeIf { !it.archived && it.rev == base } ?: return@work null
+        val body = text(entry)
+        val new = change(entry)
+        replace(entry, new.title, if (text == null) body else body.substring(0, below(entry, body)) + text) {
+            // Tidying makes nothing newer.
+            it.copy(source = new.source, author = new.author, published = new.published, updated = entry.updated, summary = if (entry.writer != null || text == null) entry.summary else it.summary, isEdited = true)
+        }.rev
+    }
+
     // Questions and reports
 
     /** Where the answers of a model lie until they are used. */
@@ -714,12 +739,14 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         data class Report(val id: String) : Desk
         /** About one article, about those with a tag, or about the whole library. */
         data class Questions(val article: String?, val tag: String? = null) : Desk
+        data object Organizer : Desk
     }
 
     private fun desk(desk: Desk) = when (desk) {
         is Desk.Article -> File(folder(desk.id), "Answers")
         is Desk.Report -> File(File(root, "Reports"), desk.id)
         // No article has a name with a dot.
+        Desk.Organizer -> File(File(root, "Organizer"), "Answers")
         is Desk.Questions -> File(File(root, "Questions"), desk.article ?: desk.tag?.let { fingerprint(it.toByteArray()) + ".tag" } ?: "all.library")
     }
 
@@ -1013,10 +1040,11 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         val source = input.word("source")
         val list = input.word("list")
         val tag = input.word("tag")
+        val fold = input.word("fold").takeIf { it.isNotEmpty() }?.let { decodeOrNull<Where>(it) }
         return lists.present(order).filter { entry ->
             val state = states[entry.id]
             entry.updated >= today && (category.isEmpty() || entry.category == if (category == ShelfFilter.UNCATEGORIZED) "" else category) &&
-                (source.isEmpty() || entry.source == source) &&
+                (source.isEmpty() || entry.source == source) && (fold == null || fold.matches(Organizer.subject(entry, null))) &&
                 // As the topics count them.
                 (tag.isEmpty() || tag in state?.tags.orEmpty() && entry.page == null && entry.category !in SUMMARIES && !Guests.key(entry.id).isAway) && when (list) {
                     "starred" -> state?.starred == true
@@ -1101,7 +1129,8 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             all.size, all.size,
             (CATEGORIES + "").mapNotNull { name -> categories[name]?.let { rows -> ShelfFacets.Count(name, rows.size, rows.count { states[it.id]?.read != true }) } },
             sources.entries.sortedWith(compareByDescending<Map.Entry<String, List<Entry>>> { it.value.size }.thenBy { it.key }).take(200).map { (name, rows) -> ShelfFacets.Count(name, rows.size, rows.count { states[it.id]?.read != true }) },
-            ShelfFacets.Lists(count { it?.starred == true }, count { it?.later == true }, count { it?.read != true }, count { (it?.notes ?: 0) > 0 }, lists.shared.size))
+            ShelfFacets.Lists(count { it?.starred == true }, count { it?.later == true }, count { it?.read != true }, count { (it?.notes ?: 0) > 0 }, lists.shared.size),
+            rules().let { rules -> if (rules.isEmpty()) emptyList() else all.map { it to Organizer.subject(it, null) }.let { subjects -> rules.map { rule -> subjects.filter { rule.where.matches(it.second) }.let { rows -> ShelfFacets.Count(rule.id, rows.size, rows.count { states[it.first.id]?.read != true }) } } } })
     }
 
     /** Three that were not read yet. The sources take turns, as on the service. */

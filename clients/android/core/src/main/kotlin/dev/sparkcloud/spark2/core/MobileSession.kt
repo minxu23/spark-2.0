@@ -104,7 +104,7 @@ class Connection internal constructor(
     private fun host(key: ShelfItem.Key): Connection? = if (key.isAway) guests?.service else this
 
     /** Sources that stand as one row. Only the library of this phone has them. */
-    val folded: FoldedSources? = library?.let { FoldedSources(java.io.File(it.root, "folded.json")) }
+    val folded: FoldedSources? = library?.let { FoldedSources(java.io.File(it.root, "folded.json")).also { folded -> it.rules = { folded.rules.value } } }
 
     /** Whether the service knows the parts of the shelf. */
     val hasFacets get() = info.library?.filters == true

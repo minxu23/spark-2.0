@@ -64,6 +64,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sparkcloud.spark2.core.Connection
 import dev.sparkcloud.spark2.core.Discussion
+import dev.sparkcloud.spark2.core.FoldRule
 import dev.sparkcloud.spark2.core.MobileSession
 import dev.sparkcloud.spark2.core.NoteDraft
 import dev.sparkcloud.spark2.core.ReaderPage
@@ -112,11 +113,12 @@ class Place {
     var shelf by mutableStateOf<ShelfItem.Key?>(null)
     var review by mutableStateOf<ShelfItem.Key?>(null)
     /** Questions to the library, or to the articles with one [tag], perhaps below an article that an answer names. */
-    data class Talk(val tab: Tab, val tag: String? = null)
+    data class Talk(val tab: Tab, val tag: String? = null, /** It is about tidying the library. */ val tidies: Boolean = false)
     private var talking by mutableStateOf<Talk?>(null)
     /** Those that the open tab shows. */
     val talk get() = talking?.takeIf { it.tab == tab }
     fun talk(tag: String? = null) { talking = Talk(tab, tag) }
+    fun tidy() { talking = Talk(tab, tidies = true) }
     fun endTalk() { talking = null }
 
     /** The earlier highlight that the person turned to, by its article and itself. */
@@ -173,6 +175,8 @@ class Place {
     var beside by mutableStateOf(false)
     val wish = PlanWish()
     val todayRows = LazyListState()
+    /** Of the page for tidying, which is left for a look at an article. */
+    val tidyRows = LazyListState()
     private val rows = mutableMapOf<ShelfFilter, LazyListState>()
     private val talkRows = mutableMapOf<Discussion, TalkRows>()
     /** The same from before Spark was ended, until its conversation is open again. */
@@ -193,11 +197,11 @@ class Place {
         // By the article that a conversation is about, or nothing for the one with the whole library.
         for ((id, one) in left) box.putBundle("talk $id", one)
         for ((discussion, rows) in talkRows) box.putBundle("talk ${name(discussion)}", rows.saved(discussion))
-        talking?.let { box.putStringArray("talks", arrayOf(it.tab.name, it.tag.orEmpty())) }
+        talking?.let { box.putStringArray("talks", arrayOf(it.tab.name, it.tag.orEmpty(), if (it.tidies) "tidy" else "")) }
         quote?.let { box.putStringArray("quote", arrayOf(it.first, it.second)) }
         for ((tab, all) in looks) box.putStringArray("looks ${tab.name}", all.map { it.saved }.toTypedArray())
         for ((tab, way) in followed) if (way.none { it.first.isAway || it.second.isAway }) box.putStringArray("followed ${tab.name}", way.flatMap { it.toList() }.flatMap { listOf(it.kind.name, it.id) }.toTypedArray())
-        part?.let { box.putStringArray("part", arrayOf(it.category, it.source, it.list.name)) }
+        part?.let { box.putStringArray("part", arrayOf(it.category, it.source, it.list.name, it.fold?.id.orEmpty())) }
         for ((tab, find) in finds) if (!find.isForTopics) box.putStringArray("find ${tab.name}", find.scope.run { arrayOf(category, source, list.name, find.words) })
         when (val now = over) {
             Over.Add -> box.putString("over", "add")
@@ -213,20 +217,20 @@ class Place {
         }
     }
 
-    fun restore(box: Bundle) {
+    fun restore(box: Bundle, /** The folded groups. */ rules: List<FoldRule> = emptyList()) {
         tab = Tab.entries.getOrElse(box.getInt("tab")) { Tab.TODAY }
         fun key(name: String) = box.getStringArray(name)?.let { (kind, id) -> ShelfItem.Key(ResourceKind.valueOf(kind), id) }
         today = key("today")
         shelf = key("shelf")
         review = key("review")
-        talking = box.getStringArray("talks")?.let { (tab, tag) -> Talk(Tab.valueOf(tab), tag.ifEmpty { null }) }
+        talking = box.getStringArray("talks")?.let { Talk(Tab.valueOf(it[0]), it[1].ifEmpty { null }, it.getOrNull(2) == "tidy") }
         quote = box.getStringArray("quote")?.let { (article, mark) -> article to mark }
         for (tab in Tab.entries) box.getStringArray("looks ${tab.name}")?.let { looks[tab] = it.mapNotNull(Side::of) }
         for (name in box.keySet()) if (name.startsWith("talk ")) box.getBundle(name)?.let { left[name.removePrefix("talk ")] = it }
         for (tab in Tab.entries) box.getStringArray("followed ${tab.name}")?.let { all ->
             followed[tab] = all.toList().chunked(4).filter { it.size == 4 }.map { (kind, id, from, source) -> ShelfItem.Key(ResourceKind.valueOf(kind), id) to ShelfItem.Key(ResourceKind.valueOf(from), source) }
         }
-        part = box.getStringArray("part")?.let { (category, source, list) -> ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)) }
+        part = box.getStringArray("part")?.let { ShelfFilter(it[0], it[1], ShelfFilter.Collected.valueOf(it[2]), fold = it.getOrNull(3)?.ifEmpty { null }?.let { id -> rules.firstOrNull { rule -> rule.id == id } }) }
         for (tab in Tab.entries) box.getStringArray("find ${tab.name}")?.let { (category, source, list, words) -> finds[tab] = Find(ShelfFilter(category, source, ShelfFilter.Collected.valueOf(list)), words) }
         over = when (box.getString("over")) { "add" -> Over.Add; "trash" -> Over.Trash; "feeds" -> Over.Feeds; "jobs" -> Over.Jobs; "style" -> Over.Style; "licenses" -> Over.Licenses; "assistant" -> Over.Assistant(); "edit" -> box.getString("id")?.let(Over::Edit); "ask" -> box.getString("id")?.let(Over::Ask); else -> null }
     }
@@ -342,7 +346,7 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
     val left = remember { arrayOf(registry?.consumeRestored("place") as? Bundle) }
     val place = remember(connection) {
         Place().also { new ->
-            if (connection?.isLocal == true) left[0]?.let(new::restore)
+            if (connection?.isLocal == true) left[0]?.let { new.restore(it, connection.folded?.rules?.value.orEmpty()) }
             if (connection != null) left[0] = null
         }
     }

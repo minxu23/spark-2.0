@@ -281,6 +281,9 @@ class Episodes internal constructor(
     /** One conversation for each article, and one for each topic, and one for the library, also after its page was left. */
     fun discussion(article: String?, tag: String? = null): Discussion = discussions.getOrPut(article to tag) { Discussion(article, tag, library, this, session) }
 
+    /** What the person says about tidying the library. */
+    val organizer by lazy { Organizer(library, this, session) }
+
     internal fun asks(more: Int) = _state.update { it.copy(asking = it.asking + more) }
 
     /** What would happen with several articles at once. The person sees the numbers before anything is sent. */
@@ -612,7 +615,7 @@ class Episodes internal constructor(
         val id = when (desk) {
             is LocalLibrary.Desk.Article -> desk.id
             is LocalLibrary.Desk.Report -> desk.id
-            is LocalLibrary.Desk.Questions -> null
+            is LocalLibrary.Desk.Questions, LocalLibrary.Desk.Organizer -> null
         }
         return Ask { prompt, limit, seconds ->
             val question = question(prompt, client)
