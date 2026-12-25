@@ -51,6 +51,37 @@ import Testing
         #expect(session.connection == nil)
     }
 
+    @Test func talksOfSparkOneShowWhatTheySayInTheLists() async throws {
+        let facts = "发表于：2026-01-02\n\n原网页：https://example.com/v\n\n- 时长：约 0:00\n- 播出时间：2026-01-02\n- 说明：本文由 AI 整理\n\n"
+        #expect(LocalLibrary.excerpt(facts + "## 议题小结\n\n**一句话。**\n\n- 背景：别的\n\n## 整理稿\n\n正文") == "一句话。")
+        #expect(LocalLibrary.excerpt(facts + "## 议题小结\n\n## 整理稿\n\n正文") == "正文")
+        #expect(LocalLibrary.excerpt(facts + "## 整理稿\n\n**某人**：开场。") == "某人：开场。")
+        #expect(LocalLibrary.excerpt("<!-- spark-guide -->\n# 甲\n\n> 由 summit2md 生成于 2026-01-02\n\n共 9 个视频\n\n## 大会总结\n\n### 大会概览\n\n概览。") == "概览。")
+        #expect(LocalLibrary.excerpt("> 由 summit2md 从「甲」提取生成于 2026-01-02，涵盖 2 个期数\n\n### 主题综述\n\n综述。") == "综述。")
+        #expect(LocalLibrary.excerpt("<!-- spark-recording-guide -->\n# 导读\n\n共 4 个议题。\n\n<!-- spark-topic-materials -->") == "共 4 个议题。")
+        #expect(LocalLibrary.excerpt("- 说明：自己写的\n\n## 一\n\n二") == "说明：自己写的 二")
+
+        let session = session(), inbox = inbox
+        _ = try await opened(session)
+        let store = try #require(session.library), id = try #require(inbox.store(title: "演讲", text: facts + "## 议题小结\n\n**一句话。**"))
+        #expect(await session.collect(id, from: inbox))
+        let name = id.uuidString.lowercased()
+        var entry = try #require(try await store.entry(name))
+        (entry.origin, entry.summary) = (PhoneCopy.origin, "时长：约 0:00 播出时间：2026-01-02")
+        try await store.save(entry)
+        try await store.mendSummaries()
+        let mended = try await store.entry(name)
+        #expect(mended?.summary == "一句话。" && mended?.rev == entry.rev && mended?.updated == entry.updated)
+
+        // A list that a cable brought beside the articles.
+        let list = store.root.appending(path: PhoneCopy.Place.file)
+        try JSONEncoder().encode([name: PhoneCopy.Place(source: "大会", track: "冷却", number: 12), "mac-none": .init(source: "别的")]).write(to: list)
+        try await store.takePlaces()
+        let placed = try await store.entry(name)
+        #expect((placed?.source, placed?.track, placed?.number, placed?.role) == ("大会", "冷却", 12, nil) && placed?.summary == "一句话。" && placed?.rev == entry.rev)
+        #expect(!FileManager.default.fileExists(atPath: list.path))
+    }
+
     /// Larger than what an answer of a service may hold.
     @Test func aLargePaperOpensFromTheLibrary() async throws {
         let session = session(), inbox = inbox, library = try await opened(session), store = try #require(session.library)

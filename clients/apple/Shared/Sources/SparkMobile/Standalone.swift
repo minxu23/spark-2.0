@@ -24,6 +24,10 @@ extension MobileSession {
             new.session = self
             clipper.connection = new
             local = new
+            Task(priority: .utility) {
+                try? await library.takePlaces()
+                try? await library.mendSummaries()
+            }
         }
     }
 
