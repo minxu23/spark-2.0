@@ -12,6 +12,9 @@ public struct InvestmentTally: Codable, Equatable, Sendable {
     public let sources: Int
     /// Opinions of a model that came after the round had opened. They aren't counted.
     public let late: [String]
+    /// How many of those asked to object have submitted, and how many were asked. Nil when nobody was, and from older services.
+    /// They are in none of the numbers above except the evidence.
+    public let challenged: [Int]?
 }
 
 public struct InvestmentRound: Codable, Equatable, Sendable {
@@ -141,6 +144,10 @@ extension InvestmentProject {
         var opinions = current("opinion").filter { $0.text("round") == round && $0.data?["to"] == nil && $0.text("state") == "submitted" }
         let late = opinions.filter { item in item.data?["model"] != nil && record("round", round).map { !isWaiting($0, for: item) } == true }.map(\.id).sorted()
         opinions.removeAll { late.contains($0.id) }
+        let heard = opinions
+        // Being asked to object is no vote against.
+        opinions.removeAll { $0.text("role") == InvestmentSchema.challenger }
+        let asked = (record("round", round)?.data?["reviewers"]?.array ?? []).count { $0.text("role") == InvestmentSchema.challenger }
         /// One model reached through two services is still one model.
         func models(_ items: [InvestmentRecord]) -> Int {
             Set(items.compactMap { $0.data?["model"]?.string }.map { name in
@@ -153,7 +160,7 @@ extension InvestmentProject {
             stances[stance] = [here.filter { $0.data?["model"] == nil }.count, models(here)]
         }
         var cited: [String: InvestmentRecord] = [:], passages: [InvestmentRecord] = []
-        for item in opinions {
+        for item in heard {
             for (index, point) in (item.data?["points"]?.array ?? []).enumerated() {
                 for id in point.strings("evidence") { cited[id] = self.cited(id, by: item) }
                 if let material = point["material"] {
@@ -163,7 +170,8 @@ extension InvestmentProject {
         }
         let evidence = cited.sorted { $0.key < $1.key }.map(\.value) + passages
         return InvestmentTally(people: opinions.filter { $0.data?["model"] == nil }.count, models: models(opinions), stances: stances,
-                               evidence: evidence.count, sources: sources(evidence).count, late: late)
+                               evidence: evidence.count, sources: sources(evidence).count, late: late,
+                               challenged: asked > 0 ? [heard.count - opinions.count, asked] : nil)
     }
 
     // MARK: Writing

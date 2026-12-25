@@ -16,6 +16,8 @@ public enum InvestmentSchema {
 
     public static let recordTypes = Set((table["types"]?.fields ?? [:]).keys)
 
+    /// A reviewer who was asked to argue against the proposal. Counted apart from the others.
+    public static let challenger = "challenger"
     /// Kept as first written, together with what was known then.
     public static let finalTypes: Set = ["decision", "preview", "memo"]
 
@@ -183,6 +185,10 @@ public enum InvestmentSchema {
             for field in ["cause", "lesson"] { try need(kind == "outcome" || data[field] == nil, field) }
             try need(kind == "resolution" || data["memo"] == nil, "memo")
             if data.text("conclusion") == "diligence" { try need(!data.strings("tasks").isEmpty, "tasks") }
+            for field in ["proposer", "owner", "renews"] { try need(kind == "resolution" || data[field] == nil, field) }
+            // Whoever renews a decision says what they would do without the earlier one.
+            try need((data["renews"] != nil) == (data["afresh"] != nil), "afresh")
+            for field in ["stands", "process"] { try need(kind == "outcome" || data[field] == nil, field) }
         case "expectation":
             if let low = decimal(data.text("low")), let high = decimal(data.text("high")) { try need(low <= high, "high") }
         case "preview":
@@ -215,6 +221,8 @@ public enum InvestmentSchema {
         case "round":
             let members = (data["reviewers"]?.array ?? []).map { $0.text("member") }
             try need(!members.isEmpty && Set(members).count == members.count, "reviewers")
+            // Somebody has to say what they think themselves.
+            try need((data["reviewers"]?.array ?? []).contains { $0.text("role") != challenger }, "reviewers")
         case "point": try need((data["material"] == nil) == (data["position"] == nil), "position")
         case "opinion": try opinion(data, path: path)
         default: break
@@ -234,11 +242,15 @@ public enum InvestmentSchema {
         try need(!(model && reply), "model")
         try need(model == !materials.isEmpty, "materials")
         try need(model || data["cost"] == nil, "cost")
+        // Objections somebody was asked to look for aren't their own conclusion, and a model needs no such duty.
+        let objects = data.text("role") == challenger
+        try need(!(objects && model), "role")
+        try need(!(objects && data["stance"] != nil), "stance")
         try need(points.allSatisfy { $0["material"] == nil || materials.contains($0.text("material")) }, "points")
         try need(!model || submitted, "state")
         if reply { try need(points.count == 1 && !points[0].strings("evidence").isEmpty, "points") }
         else if submitted {
-            try need(data["stance"] != nil, "stance")
+            try need(objects || data["stance"] != nil, "stance")
             try need(!points.isEmpty, "points")
         }
     }
@@ -322,7 +334,7 @@ public enum InvestmentSchema {
         "sensitivity": {"row": "id", "rows": "decimals:7", "column": "id", "columns": "decimals:7"},
         "limits": {"rounds": "int:1:3", "minutes": "int:1:240", "cost": "decimal"},
         "step": {"key": "id", "question": "text:500", "kind": "enum:materials|facts|filing", "materials": "materials?", "query": "line:400?", "round": "int:1:3", "state": "enum:pending|running|done|failed|skipped", "note": "text:1000?", "cost": "decimal?", "reserve": "decimal?"},
-        "reviewer": {"member": "member", "role": "enum:industry|technology|customer|finance|strategy|risk"},
+        "reviewer": {"member": "member", "role": "enum:industry|technology|customer|finance|strategy|risk|challenger"},
         "point": {"kind": "enum:reason|failure|indicator|mitigation|residual|question", "text": "text:2000", "evidence": "refs:evidence?", "material": "material?", "position": "object:position?"}
       },
       "project": {
@@ -346,7 +358,7 @@ public enum InvestmentSchema {
         "option": {"name": "line:120", "baseline": "bool?", "investment": "text:2000?", "funding": "text:2000?", "timing": "text:2000?", "benefits": "text:4000?", "risks": "text:4000?", "exit": "text:2000?"},
         "task": {"question": "text:2000", "evidence": "text:2000?", "owner": "member", "due": "date?", "blocking": "bool", "state": "enum:open|closed", "closing": "text:2000?"},
         "event": {"title": "line:200", "date": "date", "timezone": "zone?", "status": "enum:expected|confirmed|postponed|cancelled|occurred", "note": "text:2000?"},
-        "decision": {"kind": "enum:diary|resolution|correction|outcome", "action": "enum:follow|buy|add|reduce|sell|hold|track|adjust|respond?", "conclusion": "enum:approved|conditional|diligence|deferred|rejected?", "about": "ref:decision?", "reason": "text:8000", "dissent": "text:8000?", "conditions": "refs:condition?", "tasks": "refs:task?", "nextReview": "date?", "external": "line:200?", "date": "date?", "signal": "ref:signal?", "memo": "ref:memo?", "cause": "enum:information|judgement|execution|external?", "lesson": "text:2000?"},
+        "decision": {"kind": "enum:diary|resolution|correction|outcome", "action": "enum:follow|buy|add|reduce|sell|hold|track|adjust|respond?", "conclusion": "enum:approved|conditional|diligence|deferred|rejected?", "about": "ref:decision?", "reason": "text:8000", "dissent": "text:8000?", "conditions": "refs:condition?", "tasks": "refs:task?", "nextReview": "date?", "external": "line:200?", "date": "date?", "signal": "ref:signal?", "memo": "ref:memo?", "cause": "enum:information|judgement|execution|external?", "lesson": "text:2000?", "stands": "enum:yes|partly|no?", "process": "enum:sound|flawed?", "proposer": "member?", "owner": "member?", "renews": "ref:decision?", "afresh": "text:4000?"},
         "signal": {},
         "suggestion": {"proposal": "object:proposal", "target": "object:target?", "material": "material", "position": "object:position", "model": "line:120", "cost": "line:40?", "state": "enum:pending|accepted|modified|dismissed"},
         "report": {"title": "line:200", "path": "line:1000?", "document": "line:128?", "material": "material?", "materials": "materials", "asOf": "date"},
@@ -357,7 +369,7 @@ public enum InvestmentSchema {
         "investigation": {"question": "text:1000", "state": "enum:draft|approved|running|paused|completed|stopped", "steps": "objects:step:12", "limits": "object:limits", "model": "line:200", "entity": "line:200?", "round": "int:1:3", "elapsed": "int:0:100000", "cost": "decimal", "device": "line:64?", "lease": "int:0:9999999999?", "reason": "text:1000?"},
         "finding": {"investigation": "ref:investigation", "step": "id", "kind": "enum:fact|inference|counter|unknown|next", "text": "text:2000", "material": "material?", "position": "object:position?", "materials": "materials?", "used": "bool?"},
         "round": {"question": "text:2000", "materials": "materials", "reviewers": "objects:reviewer:20", "due": "date", "timezone": "zone", "cancelled": "text:1000?"},
-        "opinion": {"round": "ref:round", "state": "enum:draft|submitted", "role": "enum:industry|technology|customer|finance|strategy|risk?", "stance": "enum:support|conditional|oppose|undecided?", "points": "objects:point:20", "model": "line:120?", "materials": "materials?", "cost": "line:40?", "to": "ref:opinion?", "point": "int:0:19?", "reply": "enum:accept|partly|reject?"},
+        "opinion": {"round": "ref:round", "state": "enum:draft|submitted", "role": "enum:industry|technology|customer|finance|strategy|risk|challenger?", "stance": "enum:support|conditional|oppose|undecided?", "points": "objects:point:20", "model": "line:120?", "materials": "materials?", "cost": "line:40?", "to": "ref:opinion?", "point": "int:0:19?", "reply": "enum:accept|partly|reject?"},
         "memo": {"title": "line:200", "request": "text:4000", "amount": "text:2000?", "option": "ref:option?", "strategy": "text:4000?", "worst": "text:4000?", "plan": "text:4000?", "summary": "text:4000?"},
         "outlook": {"title": "line:120", "subject": "id?", "option": "ref:option?", "strength": "text:2000?", "upside": "text:4000", "premises": "refs:thesis?", "downside": "text:4000", "calculation": "ref:calculation?", "note": "text:2000?"}
       }

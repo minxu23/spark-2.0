@@ -4,7 +4,8 @@ globalThis.createInvestmentReviews = page => {
   "use strict";
   const { $, esc, button, select, field, input, heading, nothing, chip, add, word, words, label, person, current, record, versions } = page;
   Object.assign(words, {
-    role: { industry: "行业", technology: "技术", customer: "客户", finance: "财务", strategy: "战略协同", risk: "风险" },
+    role: { industry: "行业", technology: "技术", customer: "客户", finance: "财务", strategy: "战略协同", risk: "风险", challenger: "反方" },
+    stands: { yes: "仍然成立", partly: "部分成立", no: "不再成立" }, process: { sound: "到位", flawed: "有疏漏" },
     stance: { support: "支持", conditional: "附条件支持", oppose: "反对", undecided: "暂不能判断" },
     point: { reason: "理由", failure: "失败路径", indicator: "预警指标", mitigation: "缓释措施", residual: "剩余风险", question: "无法回答的问题" },
     reply: { accept: "接受", partly: "部分接受", reject: "不接受" },
@@ -13,13 +14,15 @@ globalThis.createInvestmentReviews = page => {
   Object.assign(page.types, { round: "评审轮次", opinion: "评审意见", memo: "决策材料" });
   Object.assign(page.fieldNames, {
     reviewers: "评审人", cancelled: "取消原因", points: "意见", stance: "结论", role: "角色", to: "针对的意见", point: "第几条", reply: "回应",
-    memo: "决策材料", lesson: "经验", request: "决策请求", amount: "金额及用途", strategy: "战略依据", worst: "最坏情景", plan: "执行计划", summary: "摘要", viewers: "可见范围"
+    memo: "决策材料", lesson: "经验", renews: "重新论证的决议", afresh: "如果今天第一次看", request: "决策请求", amount: "金额及用途", strategy: "战略依据", worst: "最坏情景", plan: "执行计划", summary: "摘要", viewers: "可见范围"
   });
   Object.assign(page.reasons, {
     round_sealed: "这一轮还没有开启，现在不能回应。", round_closed: "这一轮已经开启或取消，不能再提交。", duplicate_opinion: "你已经在这一轮写过意见。",
     not_reviewer: "你不是这一轮的评审人。", material_restricted: "里面用到了你无权查看的材料，不能修改。", append_only: "已提交的内容不能修改。"
   });
   page.forms.decision.push(
+    ["stands", "当时的理由现在还成立吗", "stands?", "", draft => draft.kind === "outcome" && renewing()],
+    ["process", "当时的过程", "process?", "只看当时能知道的信息和该做的核实，不看结果好坏", draft => draft.kind === "outcome" && renewing()],
     ["memo", "依据的决策材料", "memo#", "", draft => draft.kind === "resolution" && capable() && current("memo").length > 0],
     ["cause", "和预想不同的主要原因", "cause?", "结果符合预想时不填", draft => draft.kind === "outcome" && capable()],
     ["lesson", "以后可以沿用的经验", "text", "会出现在「跨项目复盘」里", draft => draft.kind === "outcome" && capable()]);
@@ -29,6 +32,8 @@ globalThis.createInvestmentReviews = page => {
 
   const unseen = "存在你无权查看的材料";
   const capable = () => page.capabilities()?.investment?.review === true;
+  // Older services refuse these fields.
+  const renewing = () => page.capabilities()?.investment?.renewal === true;
   const project = () => page.project();
   /** Said in place of what rests on a material that can't be read. Someone who doesn't see every material can't tell which it is. */
   /** Said in place of a figure that rests on a material this person may not see. */
@@ -50,6 +55,9 @@ globalThis.createInvestmentReviews = page => {
   }
 
   // Reviews
+
+  /** Written by someone who was asked to object. */
+  const challenges = opinion => opinion.data.role === "challenger";
 
   function renderReviews() {
     const lead = page.editable() && project().info.access === "lead", rounds = current("round").reverse(), memos = current("memo").reverse();
@@ -76,14 +84,15 @@ globalThis.createInvestmentReviews = page => {
       ${actions ? `<div class="actions">${actions}</div>` : ""}
       ${past || now.state === "open" ? `${now.tally && !past ? renderTally(now) : ""}
         ${own && !submitted && !past ? `<p class="warning">你的草稿没有在截止前提交，只有你能看到。</p>${renderOpinion(own, [], false)}` : ""}
-        ${opinions.filter(item => !item.data.to).map(item => renderOpinion(item, opinions.filter(reply => reply.data.to === item.id), !past && (page.editable() || Boolean(role(round))))).join("")}` : ""}</article>`;
+        ${opinions.filter(item => !item.data.to).sort((a, b) => challenges(a) - challenges(b)).map(item => renderOpinion(item, opinions.filter(reply => reply.data.to === item.id), !past && (page.editable() || Boolean(role(round))))).join("")}` : ""}</article>`;
   }
 
   /** Counts, never a verdict. People and models are kept apart. */
   function renderTally({ tally, total }) {
+    const [objected, asked] = tally.challenged ?? [0, 0], voters = total - asked;
     const line = index => Object.entries(tally.stances).filter(([, counts]) => counts[index]).map(([name, counts]) => `${word("stance", name)} ${counts[index]}`).join("　");
-    return `<div class="inv-tally"><p>评审人 ${tally.people} / ${total}　${line(0)}</p>${tally.models ? `<p>模型 ${tally.models}　${line(1)}</p>` : ""}
-      <p class="muted">引用证据 ${tally.evidence} 条，来自 ${tally.sources} 个独立来源</p>${tally.late?.length ? `<p class="muted">另有 ${tally.late.length} 份模型意见在开启后补充，没有计入。</p>` : ""}${tally.people < total ? `<p>有 ${total - tally.people} 人没有在截止前提交。</p>` : ""}</div>`;
+    return `<div class="inv-tally"><p>评审人 ${tally.people} / ${voters}　${line(0)}</p>${asked ? `<p>反方 ${objected} / ${asked}，由评审发起时指定，不计入上面的人数</p>` : ""}${tally.models ? `<p>模型 ${tally.models}　${line(1)}</p>` : ""}
+      <p class="muted">引用证据 ${tally.evidence} 条，来自 ${tally.sources} 个独立来源</p>${tally.late?.length ? `<p class="muted">另有 ${tally.late.length} 份模型意见在开启后补充，没有计入。</p>` : ""}${tally.people < voters ? `<p>有 ${voters - tally.people} 人没有在截止前提交。</p>` : ""}${objected < asked ? "<p>指定的反方没有在截止前提交，这一轮缺少专门的反对意见。</p>" : ""}</div>`;
   }
 
   function renderPoint(point, opinion, index, plain = false) {
@@ -116,12 +125,13 @@ globalThis.createInvestmentReviews = page => {
     page.dialog("发起独立评审", `<p>问题、材料、评审人和截止日期在发起后不能修改，只能取消重来。</p>
       <label>请大家回答的问题<textarea name="question" rows="2" required>${esc(project().info.data.question)}</textarea></label>
       <fieldset><legend>评审人和角色</legend>${people.map(item => `<label>${esc(person(item.member))}<select data-reviewer="${esc(item.member)}"><option value="">不参加</option>
-        ${Object.entries(words.role).map(([value, name]) => `<option value="${value}">${name}</option>`).join("")}</select></label>`).join("")}${people.length > 1 ? "<small>只能查看项目的参与人也可以当评审人。</small>" : ""}</fieldset>
+        ${Object.entries(words.role).filter(([value]) => value !== "challenger" || renewing() && people.length > 1).map(([value, name]) => `<option value="${value}">${name}</option>`).join("")}</select></label>`).join("")}${people.length > 1 ? `<small>只能查看项目的参与人也可以当评审人。${renewing() ? "「反方」专门找反对的理由，意见单独列出，不计入支持和反对的人数。" : ""}</small>` : ""}</fieldset>
       <label>截止日期<input type="date" name="due" required min="${esc(project().today)}" value="${due}"><small>这一天结束后自动公开，按项目时区 ${esc(zone)} 计算。</small></label>
       <fieldset><legend>供评审的材料</legend>${files.map(item => `<label class="inv-flag"><input type="checkbox" data-file="${esc(item.id)}"><span>${esc(item.title)}</span></label>`).join("") || "<p>项目里还没有材料。</p>"}
         <p id="inv-blind" class="inv-alert" role="status"></p></fieldset>`, "发起", () => {
       const reviewers = chosen();
       if (!reviewers.length) return page.notify("请至少选择一位评审人。", true);
+      if (reviewers.every(item => item.role === "challenger")) return page.notify("除了反方，还要有一位评审人写自己的结论。", true);
       write([{ type: "round", id, base: 0, data: { question: input("question"), materials: picked("file"), reviewers, due: input("due"), timezone: zone } }], "已发起评审。");
     });
     const chosen = () => [...$("inv-form").querySelectorAll("[data-reviewer]")].filter(item => item.value).map(item => ({ member: item.dataset.reviewer, role: item.value }));
@@ -164,12 +174,14 @@ globalThis.createInvestmentReviews = page => {
     const round = record("round", id), own = mine(round), key = own?.id ?? page.newID("o");
     let base = own?.rev ?? 0, kind = "submitted";
     // A risk review is asked for these four. Leaving one empty is possible.
+    const objects = role(round) === "challenger";
     const risks = role(round) === "risk" ? ["failure", "indicator", "mitigation", "residual"].map(kind => ({ kind, text: "" })) : [undefined];
     if (own?.data.state === "submitted" || state(round).state !== "sealed") return page.notify(page.reasons.round_closed, true);
     page.dialog("写评审意见", `<h3>${esc(round.data.question)}</h3><p>你的角色是「${esc(word("role", role(round)))}」。提交后不能修改。所有人提交或截止之后，其他人才能看到。</p>
+      ${objects ? "<p>请找出最有力的反对理由，并尽量引用证据。这是指定的任务，不代表你本人的结论，也不计入支持和反对的人数。</p>" : ""}
       ${round.data.materials.length ? `<p class="muted">供评审的材料：${esc(round.data.materials.map(title).join("、"))}</p>` : ""}
-      <label>结论${select("stance", [["", "请选择"], ...Object.entries(words.stance)], own?.data.stance)}</label>
-      <div id="inv-points">${(own?.data.points ?? risks).map(point => pointRow(point)).join("")}</div>
+      ${objects ? "" : `<label>结论${select("stance", [["", "请选择"], ...Object.entries(words.stance)], own?.data.stance)}</label>`}
+      <div id="inv-points">${(own?.data.points ?? (objects ? [{ kind: "failure", text: "" }] : risks)).map(point => pointRow(point)).join("")}</div>
       <div class="actions">${button("再加一条", "inv-point-add")}<button type="submit" value="draft">存为草稿</button></div>`, "提交", () => {
       // The next submission starts from the main button again, also while this one is on its way.
       const sent = kind;
@@ -178,7 +190,7 @@ globalThis.createInvestmentReviews = page => {
         return { kind: row.querySelector('[data-part="kind"]').value, text: row.querySelector('[data-part="text"]').value.trim(), ...(evidence.length ? { evidence } : {}) };
       }).filter(point => point.text), stance = input("stance");
       if (!points.length) return page.notify("请至少写一条意见。", true);
-      if (sent === "submitted" && !stance) return page.notify("请选择结论。", true);
+      if (sent === "submitted" && !stance && !objects) return page.notify("请选择结论。", true);
       const missing = risks[0] ? risks.filter(item => !points.some(point => point.kind === item.kind)).map(item => word("point", item.kind)) : [];
       if (sent === "submitted" && missing.length && $("inv-form").dataset.asked !== "yes") {
         $("inv-form").dataset.asked = "yes";
@@ -257,9 +269,12 @@ globalThis.createInvestmentReviews = page => {
     add("未关闭的问题", kept("gaps").map(({ data }) => data.question + (data.blocking ? "（阻断决议）" : "") + (data.due ? `　期限 ${data.due}` : "")), "没有");
     add("执行计划", [data.plan], "尚未填写");
     // Word for word. A summary can't stand in for it.
-    add("反对意见和无法回答的问题", kept("dissent").map(item => `${word("role", item.data.role)}　${item.data.model ? "模型 " + item.data.model : person(item.author)}：${word("stance", item.data.stance)}\n`
+    const written = item => `${word("role", item.data.role)}　${item.data.model ? "模型 " + item.data.model : person(item.author)}${challenges(item) ? "" : "：" + word("stance", item.data.stance)}\n`
       + (muted(item) ? gone() : hidden.has(item.id) ? "依据的材料不允许导出" : item.data.points.map((point, index) => [`${word("point", point.kind)}：${point.text}${basis(point, item)}`, ...replies.filter(reply => reply.data.to === item.id && reply.data.point === index)
-        .map(reply => `　回应（${word("reply", reply.data.reply)}，${person(reply.author)}）：${reply.data.points[0].text}${basis(reply.data.points[0], reply)}`)].join("\n")).join("\n"))), "没有收到反对意见");
+        .map(reply => `　回应（${word("reply", reply.data.reply)}，${person(reply.author)}）：${reply.data.points[0].text}${basis(reply.data.points[0], reply)}`)].join("\n")).join("\n"));
+    add("反对意见和无法回答的问题", kept("dissent").filter(item => !challenges(item)).map(written), "没有收到反对意见");
+    const asked = kept("dissent").filter(challenges).map(written);
+    add("指定反方的意见", asked.length ? ["由评审发起时指定的人专门提出，不代表本人的结论。", ...asked] : []);
     add("还没有收齐的评审", (parts?.waiting ?? []).map(id => `${label("round:" + id)}：提交这份材料时还没有开启，里面的意见没有列入。`));
     add("取消的评审", (parts?.cancelled ?? []).map(id => {
       const now = state({ id, data: { reviewers: [] } });
@@ -316,20 +331,93 @@ globalThis.createInvestmentReviews = page => {
   const viewers = () => limits() ? { viewers: field("limited").checked ? [page.me(), ...picked("viewer")] : [] } : {};
   const audienceText = item => item.viewers?.length ? "只有部分参与人能看到：" + item.viewers.map(person).join("、") : "";
 
+  // Decisions: who answers for them, and deciding again as if for the first time
+
+  const renderDuties = ({ id, data }) => {
+    const people = [data.proposer && "提出人 " + person(data.proposer), data.owner && "担责人 " + person(data.owner)].filter(Boolean);
+    const earlier = data.renews && record("decision", data.renews);
+    return `${people.length ? `<p class="muted">${esc(people.join(" · "))}</p>` : ""}${earlier ? `<p>${button(`重新论证了 ${dated(earlier)} 的决议`, "inv-renewed", id, "inv-link")}</p><p class="inv-prose">${esc("如果今天第一次看：" + data.afresh)}</p>` : ""}`;
+  };
+  const dated = item => item.data.date ?? page.day(item.at);
+
+  const lookedBack = data => [data.stands && "当时的理由：" + word("stands", data.stands), data.process && "当时的过程：" + word("process", data.process),
+    data.nextReview && "下次回看：" + data.nextReview].filter(Boolean).map(line => "\n" + line).join("");
+
+  /** Shown before the result is written, so that it is judged by what was known then. */
+  function reasoned(id) {
+    const { data } = record("decision", id);
+    return `<blockquote class="review-quote inv-prose">${esc(`${dated(record("decision", id))}　${data.conclusion ? word("conclusion", data.conclusion) : word("action", data.action)}\n当时的理由：${data.reason}`)}</blockquote>
+      ${data.memo && record("memo", data.memo) ? `<p class="muted">${esc("依据的决策材料：" + record("memo", data.memo).data.title)}</p>` : ""}`;
+  }
+
+  // What a decision rests on. Changes of who does what by when say nothing about whether it still holds.
+  const assumed = ["thesis", "condition", "observation", "calculation", "outlook", "option"];
+  const routine = new Set(["owner", "due", "nextReview", "reason", "signal", "note", "correction", "feed"]);
+
+  /** What became different between a decision and a later one, or today. */
+  function changedAfter(decision, later) {
+    const kept = item => new Map(item.data.snapshot.records.filter(([type]) => assumed.includes(type)).map(([type, id, rev]) => [`${type}:${id}`, versions(type, id).find(entry => entry.rev === rev)]));
+    const before = kept(decision), after = later ? kept(later) : new Map(assumed.flatMap(type => current(type).map(item => [page.key(item), item]))), lines = [];
+    for (const [name, old] of before) {
+      if (!old?.data) continue;
+      const now = after.get(name), title = `${page.types[old.type]}「${label(name, old.data)}」`;
+      if (!now?.data) { lines.push(title + "：后来删除"); continue; }
+      const found = now.rev === old.rev ? [] : page.differences(now, old).filter(([field]) => !routine.has(field)).map(([, line]) => line);
+      if (found.length) lines.push([title, ...found].join("\n　"));
+      else if (old.type === "calculation" && JSON.stringify(old.data.result) !== JSON.stringify(now.data.result)) lines.push(title + "：用到的数值变了");
+    }
+    const added = assumed.map(type => [type, [...after].filter(([name, item]) => item?.type === type && !before.has(name)).length]).filter(([, count]) => count);
+    if (added.length) lines.push("后来新增：" + added.map(([type, count]) => `${page.types[type]} ${count}`).join("、"));
+    return lines;
+  }
+
+  const renderChanged = lines => `<h3>上次的依据后来有哪些变化</h3>${lines.map(line => `<p class="inv-prose">${esc(line)}</p>`).join("") || nothing("没有变化。")}`;
+
+  /** The own answer comes first and the earlier reasons after it. */
+  function renewForm(id) {
+    page.dialog("重新论证", `<p>先写自己的看法，再看上次的理由和后来的变化。上次的决议不会改动，它的复核提醒也照旧。</p>
+      <label>如果今天第一次看，还会这样决定吗？为什么？<textarea name="afresh" rows="5" required maxlength="4000"></textarea></label>`, "继续", () => {
+      const afresh = input("afresh"), earlier = record("decision", id);
+      if (!afresh) return page.notify("请先写自己的看法。", true);
+      page.edit("decision", null, { kind: "resolution", conclusion: "deferred", renews: id, afresh }, "重新论证");
+      $("inv-conflict").innerHTML = `<p class="inv-prose">${esc("如果今天第一次看：" + afresh)}</p><h3>上次的决议</h3>${reasoned(id)}${renderChanged(changedAfter(earlier))}`;
+    });
+  }
+
+  function showRenewed(id) {
+    const decision = record("decision", id), earlier = record("decision", decision.data.renews);
+    page.modal("重新论证", `<p class="inv-prose">${esc("如果今天第一次看：" + decision.data.afresh)}</p><h3>上次的决议</h3>${reasoned(earlier.id)}${renderChanged(changedAfter(earlier, decision))}`);
+  }
+
   // Across projects
+
+  function renderPassed({ record: { data, at }, project: item, corrections, memo, outcome, next, due }) {
+    const day = data.date ?? new Intl.DateTimeFormat("en-CA", { timeZone: item.timezone }).format(new Date(at * 1000));
+    return `<article class="inv-item"><div class="inv-line"><span><strong>${esc(item.name)}</strong>　<span class="muted">${esc(`${day} · ${word("conclusion", data.conclusion)}${item.state === "archived" ? " · 已归档" : ""}`)}</span></span>
+      ${due ? chip("该回看了", true) : ""}<div class="actions">${button("打开项目", "inv-open", item.id)}</div></div>
+      <p class="inv-prose">${esc("当时的理由：" + data.reason)}</p>${corrections.map(entry => `<p class="inv-prose"><span class="muted">后来更正：</span>${esc(entry.reason)}</p>`).join("")}
+      ${memo ? `<p class="muted">${esc("依据的决策材料：" + memo)}</p>` : ""}${outcome ? `<p class="inv-later">${esc("最近一次回看：" + outcome.data.reason + lookedBack({ ...outcome.data, nextReview: "" }))}</p>` : ""}
+      <p class="muted">${next ? `${due ? "应在" : "下次在"} ${esc(next)} 回看` : outcome ? "已回看，没有定下次日期" : "没有定回看日期"}${due && item.state === "archived" ? "。项目已归档，先恢复才能记录" : ""}</p></article>`;
+  }
 
   function showLessons() {
     page.perform(async () => {
-      const found = [];
+      const found = [], passed = [];
       let after = "";
       do {
         const next = await page.post("investment_lessons", { after });
-        for (const item of next.items) found.push(...item.found.map(entry => ({ ...entry, project: item })));
+        for (const item of next.items) {
+          found.push(...item.found.map(entry => ({ ...entry, project: item })));
+          if (item.passed) passed.push({ ...item.passed, project: item });
+        }
         after = next.next;
       } while (after);
       found.sort((a, b) => b.record.at - a.record.at);
       const day = item => new Intl.DateTimeFormat("en-CA", { timeZone: item.project.timezone }).format(new Date(item.record.at * 1000));
-      page.modal("跨项目复盘", `<p class="muted">决策后来的结果，以及预算和实际的偏差，按原因归在一起。资产记录只在 Mac 上填写和查看，数据不离开那台电脑。</p>
+      // The ones to look at now come first, and those without a day last.
+      passed.sort((a, b) => b.due - a.due || (a.next || "9999").localeCompare(b.next || "9999") || b.record.at - a.record.at);
+      page.modal("跨项目复盘", `${passed.length ? `<h3>没有推进的项目　${passed.length}</h3><p class="muted">最近一次决议是否决或暂缓的项目。到期后回答：当时的理由现在还成立吗？</p>${passed.map(renderPassed).join("")}` : ""}
+        <p class="muted">决策后来的结果，以及预算和实际的偏差，按原因归在一起。资产记录只在 Mac 上填写和查看，数据不离开那台电脑。</p>
         ${[...Object.keys(words.cause), undefined].map(cause => {
           const items = found.filter(item => item.record.data.cause === cause);
           return items.length ? `<h3>${esc(cause ? word("cause", cause) : "没有写明原因")}　${items.length}</h3>${items.map(item => `<article class="inv-item">
@@ -369,7 +457,7 @@ globalThis.createInvestmentReviews = page => {
       const [id, rev] = value.split("|"), evidence = versions("evidence", id).find(item => item.rev === Number(rev));
       page.showMaterial(evidence.data.material, { evidence });
     },
-    "inv-memo-write": memoForm, "inv-memo": showMemo, "inv-memo-save": saveMemo, "inv-lessons": showLessons
+    "inv-memo-write": memoForm, "inv-memo": showMemo, "inv-memo-save": saveMemo, "inv-lessons": showLessons, "inv-renew": renewForm, "inv-renewed": showRenewed
   };
-  return { actions, audience, audienceText, brief, capable, describe, gone, opinionName, renderReviews, unseen, viewers, withheld };
+  return { lookedBack, reasoned, renderDuties, renewing, actions, audience, audienceText, brief, capable, describe, gone, opinionName, renderReviews, unseen, viewers, withheld };
 };

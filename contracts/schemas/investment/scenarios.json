@@ -9202,6 +9202,517 @@
      }
     }
    ]
+  },
+  {
+   "name": "指定反方：意见必须列出，不计入赞成和反对的人数",
+   "kind": "enterprise",
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "option",
+       "id": "b0",
+       "base": 0,
+       "data": {
+        "name": "维持现状或暂缓",
+        "baseline": true
+       }
+      },
+      {
+       "type": "round",
+       "id": "r1",
+       "base": 0,
+       "data": {
+        "question": "是否投产？",
+        "materials": [],
+        "reviewers": [
+         {
+          "member": "m2",
+          "role": "finance"
+         },
+         {
+          "member": "m3",
+          "role": "challenger"
+         }
+        ],
+        "due": "1970-01-02",
+        "timezone": "Asia/Shanghai"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p1",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "role": "challenger",
+        "points": [
+         {
+          "kind": "failure",
+          "text": "客户可能不续约"
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m2",
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p1",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "role": "finance",
+        "stance": "support",
+        "points": [
+         {
+          "kind": "reason",
+          "text": "回款稳定"
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m2",
+     "reviews": {
+      "r1": {
+       "state": "sealed",
+       "submitted": 1,
+       "total": 2
+      }
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "opinion",
+       "id": "p2",
+       "base": 0,
+       "data": {
+        "round": "r1",
+        "state": "submitted",
+        "role": "challenger",
+        "points": [
+         {
+          "kind": "failure",
+          "text": "客户可能不续约"
+         }
+        ]
+       }
+      }
+     ],
+     "author": "m3",
+     "reviews": {
+      "r1": {
+       "state": "open",
+       "submitted": 2,
+       "total": 2,
+       "tally": {
+        "people": 1,
+        "models": 0,
+        "stances": {
+         "support": [
+          1,
+          0
+         ],
+         "conditional": [
+          0,
+          0
+         ],
+         "oppose": [
+          0,
+          0
+         ],
+         "undecided": [
+          0,
+          0
+         ]
+        },
+        "evidence": 0,
+        "sources": 0,
+        "late": [],
+        "challenged": [
+         1,
+         1
+        ]
+       }
+      }
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "memo",
+       "id": "w1",
+       "base": 0,
+       "data": {
+        "title": "第一版",
+        "request": "批准投入"
+       }
+      }
+     ],
+     "memo": {
+      "w1": {
+       "options": [
+        [
+         "option",
+         "b0",
+         1
+        ]
+       ],
+       "outlooks": [],
+       "valuations": [],
+       "assumptions": [],
+       "prerequisites": [],
+       "gaps": [],
+       "dissent": [
+        [
+         "opinion",
+         "p2",
+         1
+        ]
+       ],
+       "replies": [],
+       "waiting": [],
+       "cancelled": [],
+       "changes": null
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "回看没有推进的决议：更正不算回看，定了新日期才再提醒",
+   "kind": "enterprise",
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "option",
+       "id": "b0",
+       "base": 0,
+       "data": {
+        "name": "维持现状或暂缓",
+        "baseline": true
+       }
+      }
+     ],
+     "passed": null
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d1",
+       "base": 0,
+       "data": {
+        "kind": "resolution",
+        "conclusion": "rejected",
+        "reason": "当时的理由",
+        "nextReview": "2027-01-31",
+        "owner": "m2",
+        "proposer": "m3"
+       }
+      }
+     ],
+     "passed": {
+      "decision": "d1",
+      "outcome": "",
+      "next": "2027-01-31"
+     },
+     "due": {
+      "day": "2027-01-31",
+      "keys": [
+       "due:decision:d1:2027-01-31"
+      ]
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d9",
+       "base": 0,
+       "data": {
+        "kind": "resolution",
+        "conclusion": "rejected",
+        "reason": "当时的理由",
+        "owner": "m9"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d2",
+       "base": 0,
+       "data": {
+        "kind": "correction",
+        "about": "d1",
+        "reason": "金额写错了"
+       }
+      }
+     ],
+     "passed": {
+      "decision": "d1",
+      "outcome": "",
+      "next": "2027-01-31"
+     },
+     "due": {
+      "day": "2027-01-31",
+      "keys": [
+       "due:decision:d1:2027-01-31"
+      ]
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d3",
+       "base": 0,
+       "data": {
+        "kind": "outcome",
+        "about": "d1",
+        "reason": "回看",
+        "stands": "yes",
+        "process": "sound",
+        "nextReview": "2027-06-30"
+       }
+      }
+     ],
+     "passed": {
+      "decision": "d1",
+      "outcome": "d3",
+      "next": "2027-06-30"
+     },
+     "due": {
+      "day": "2027-06-30",
+      "keys": [
+       "due:decision:d3:2027-06-30"
+      ]
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d4",
+       "base": 0,
+       "data": {
+        "kind": "outcome",
+        "about": "d1",
+        "reason": "回看",
+        "stands": "no",
+        "process": "flawed"
+       }
+      }
+     ],
+     "passed": {
+      "decision": "d1",
+      "outcome": "d4",
+      "next": ""
+     },
+     "due": {
+      "day": "2028-01-01",
+      "keys": []
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d5",
+       "base": 0,
+       "data": {
+        "kind": "resolution",
+        "conclusion": "approved",
+        "reason": "当时的理由"
+       }
+      }
+     ],
+     "passed": null
+    }
+   ]
+  },
+  {
+   "name": "重新论证：指向以前的决议，旧决议的提醒不变",
+   "kind": "enterprise",
+   "steps": [
+    {
+     "changes": [
+      {
+       "type": "option",
+       "id": "b0",
+       "base": 0,
+       "data": {
+        "name": "维持现状或暂缓",
+        "baseline": true
+       }
+      },
+      {
+       "type": "decision",
+       "id": "d1",
+       "base": 0,
+       "data": {
+        "kind": "resolution",
+        "conclusion": "conditional",
+        "reason": "当时的理由",
+        "nextReview": "2027-01-31"
+       }
+      },
+      {
+       "type": "decision",
+       "id": "d2",
+       "base": 0,
+       "data": {
+        "kind": "outcome",
+        "about": "d1",
+        "reason": "回看"
+       }
+      }
+     ]
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d3",
+       "base": 0,
+       "data": {
+        "kind": "resolution",
+        "conclusion": "approved",
+        "reason": "当时的理由",
+        "renews": "d3",
+        "afresh": "会"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d3",
+       "base": 0,
+       "data": {
+        "kind": "resolution",
+        "conclusion": "approved",
+        "reason": "当时的理由",
+        "renews": "d2",
+        "afresh": "会"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d3",
+       "base": 0,
+       "data": {
+        "kind": "resolution",
+        "conclusion": "approved",
+        "reason": "当时的理由",
+        "renews": "d8",
+        "afresh": "会"
+       }
+      }
+     ],
+     "error": "missing_reference"
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d3",
+       "base": 0,
+       "data": {
+        "kind": "resolution",
+        "conclusion": "approved",
+        "reason": "当时的理由",
+        "renews": "d4",
+        "afresh": "会"
+       }
+      },
+      {
+       "type": "decision",
+       "id": "d4",
+       "base": 0,
+       "data": {
+        "kind": "resolution",
+        "conclusion": "approved",
+        "reason": "当时的理由",
+        "renews": "d3",
+        "afresh": "会"
+       }
+      }
+     ],
+     "error": "invalid_request"
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d3",
+       "base": 0,
+       "data": {
+        "kind": "resolution",
+        "conclusion": "deferred",
+        "reason": "当时的理由",
+        "renews": "d1",
+        "afresh": "会，但先做一期",
+        "nextReview": "2027-03-31"
+       }
+      }
+     ],
+     "due": {
+      "day": "2027-03-31",
+      "keys": [
+       "due:decision:d3:2027-03-31"
+      ]
+     }
+    },
+    {
+     "changes": [
+      {
+       "type": "decision",
+       "id": "d4",
+       "base": 0,
+       "data": {
+        "kind": "resolution",
+        "conclusion": "approved",
+        "reason": "当时的理由",
+        "renews": "d3",
+        "afresh": "会"
+       }
+      }
+     ],
+     "due": {
+      "day": "2027-03-31",
+      "keys": [
+       "due:decision:d3:2027-03-31"
+      ]
+     },
+     "passed": null
+    }
+   ]
   }
  ],
  "passages": [
