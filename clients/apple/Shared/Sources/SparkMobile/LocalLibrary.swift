@@ -151,6 +151,21 @@ public actor LocalLibrary {
         }
     }
 
+    // MARK: Topics
+
+    private nonisolated var topicsFile: URL { root.appending(path: "topics.json") }
+
+    func topicChoices() -> TopicChoices {
+        (try? Data(contentsOf: topicsFile)).flatMap { try? JSONDecoder().decode(TopicChoices.self, from: $0) } ?? TopicChoices()
+    }
+
+    func decide(_ change: @Sendable (inout TopicChoices) -> Void) {
+        var choices = topicChoices()
+        change(&choices)
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(choices).write(to: topicsFile, options: Self.options)
+    }
+
     // MARK: Files
 
     static var options: Data.WritingOptions {

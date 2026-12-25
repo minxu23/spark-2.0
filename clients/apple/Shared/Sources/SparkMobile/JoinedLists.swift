@@ -62,6 +62,9 @@ extension Connection {
     /// Every name of the article, this one first.
     private func names(_ key: ShelfItem.Key) -> [ShelfItem.Key] { [key] + (guests?.others(key) ?? []) }
 
+    /// What this phone knows about an article under each of its names.
+    func records(_ key: ShelfItem.Key) -> [ReadingRecord] { names(key).compactMap { host($0)?.store.record($0.there) } }
+
     /// Articles about the same thing as this page. Empty where nobody can say.
     public func related(to page: ReaderPage) async -> [Kin] {
         guard let host = page.connection, !host.ended else { return [] }

@@ -139,6 +139,9 @@ public struct ReadingRecord: Codable, Sendable, Equatable {
     /// Moves on with every change that a screen shows. Scrolling does not count.
     public private(set) var stamp = 0
 
+    /// Something beside the records changed what the pages show.
+    func touch() { stamp += 1 }
+
     /// Whether notes and places go to the service. Nil while notes from before syncing wait for an answer.
     public private(set) var syncs: Bool?
     /// Told about every change that a person made on purpose.
