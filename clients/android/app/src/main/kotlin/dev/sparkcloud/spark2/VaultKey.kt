@@ -46,7 +46,7 @@ class VaultKey(context: Context) {
 
     /** Null when the person turned back or it did not work. */
     suspend fun keep(activity: Activity, key: ByteArray): Boolean {
-        if (!canAsk) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !canAsk) return false
         return try {
             forget()
             val cipher = Cipher.getInstance(CIPHER).apply { init(Cipher.ENCRYPT_MODE, newKey()) }
@@ -59,7 +59,7 @@ class VaultKey(context: Context) {
 
     /** The key of the vault, or null. What cannot be used any more is forgotten. */
     suspend fun read(activity: Activity): ByteArray? {
-        if (!canAsk) return null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !canAsk) return null
         return try {
             if (!file.exists()) return null
             val data = file.readBytes()

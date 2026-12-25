@@ -964,6 +964,28 @@ let x = 1
         shot("a8-own")
     }
 
+    @Test fun whatLiesOnTheServiceGoesToTheTrashAfterAQuestion() {
+        val service = (app as TrialApp).service
+        service.put("far", "服务上的文章", "第一段。", isShared = true)
+        start()
+        pair()
+        click("今天")
+        waitFor("服务上的文章")
+        screen.onAllNodesWithText("服务上的文章")[0].performClick()
+        wait { texts().any { "第一段" in it.text } }
+        screen.onNodeWithContentDescription("更多操作").performClick()
+        click("移到废纸篓")
+        waitFor("共享也会停止")
+        shot("a9-leaving")
+        screen.onAllNodesWithText("移到废纸篓").fetchSemanticsNodes().let { assertEquals(1, it.size) }
+        click("移到废纸篓")
+        waitFor("撤销")
+        wait { texts().none { "第一段" in it.text } }
+        shot("a9-gone")
+        click("撤销")
+        waitFor("服务上的文章")
+    }
+
     @Test fun theVaultOpensWithItsPassword() {
         val encoder = java.util.Base64.getEncoder()
         fun seal(key: ByteArray, plain: ByteArray, more: ByteArray) = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").run {

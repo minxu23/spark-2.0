@@ -254,7 +254,7 @@ private fun Actions(connection: Connection, page: ReaderPage, state: ReaderPage.
             if (clipper != null) session.episodes?.let { EpisodeActions(page, it, { listening = true }) { menu = false } }
             if (!host.isLocal && host.canChoose) {
                 HorizontalDivider(color = Spark.colors.rule)
-                ItemActions(connection, connection.merged(page.listed), place) { menu = false }
+                ItemActions(connection, connection.merged(page.listed), place, archived = back) { menu = false }
             }
             publicSquare?.let { square ->
                 val there = remember(menu) { square.own(page) }

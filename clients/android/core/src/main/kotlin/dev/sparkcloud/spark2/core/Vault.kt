@@ -209,9 +209,13 @@ class Vault(private val root: File, private val scope: CoroutineScope, private v
     private fun names(): List<String> = folder.list().orEmpty().filter { VaultFormat.id(it) != null }.sorted()
 
     suspend fun look() {
+        val isBusy = state.value.busy
         val count = disk {
+            val left = if (isBusy) emptyList() else root.listFiles().orEmpty().toList()
+            // Spark was ended while it put the new files in the place of the old ones.
+            if (!folder.exists()) left.firstOrNull { it.name.startsWith(".old-") }?.renameTo(folder)
             // What was left when Spark was ended while it brought files in.
-            root.listFiles().orEmpty().forEach { if (it.name.startsWith(".new-") || it.name.startsWith(".old-")) it.deleteRecursively() }
+            left.forEach { if (it.name.startsWith(".new-") || it.name.startsWith(".old-")) it.deleteRecursively() }
             if (File(folder, VaultFormat.HEADER).exists()) names().size else null
         }
         if (count == null) lock()
@@ -299,9 +303,10 @@ class Vault(private val root: File, private val scope: CoroutineScope, private v
     /** Returns true when it is open. */
     suspend fun unlock(password: String): Boolean {
         if (state.value.busy || password.isEmpty()) return false
-        val waits = wait()
-        if (waits > 0) { _state.update { it.copy(problem = waiting(waits)) }; return false }
+        // Set before anything waits, so that two taps are one try.
         _state.update { it.copy(busy = true, problem = null) }
+        val waits = wait()
+        if (waits > 0) { _state.update { it.copy(busy = false, problem = waiting(waits)) }; return false }
         val mine = round
         var problem: String? = null
         val found = try {

@@ -558,7 +558,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         if (pictures.isEmpty()) return emptyList()
         val body = try { text(entry) + "\n" + given(entry).orEmpty() } catch (_: Problem) { return null }
         // The name alone is enough, also inside of a code block or of words that Spark does not understand.
-        val words = SparkText.nfc(body + "\n" + ArticleBlock.percentDecoded(body)).lowercase()
+        val words = SparkText.nfc(body + "\n" + ArticleBlock.percentDecoded(body) + "\n" + body.replace("\\", "").replace("&amp;", "&")).lowercase()
         return pictures.filter { SparkText.nfc(it.name.substringAfterLast('/')).lowercase() !in words }
     }
 

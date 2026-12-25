@@ -59,6 +59,12 @@ class TrialService : Transport {
                 new.isShared = false
                 reply("id" to id, "rev" to new.rev)
             }
+            "archive", "restore" -> if (article == null || article.rev != input.getInt("rev")) reply("error" to "revision_conflict", status = 409) else {
+                article.isArchived = message.url.substringAfterLast('/') == "archive"
+                article.isShared = false
+                article.rev += 1
+                reply("id" to id, "rev" to article.rev, "archived" to article.isArchived)
+            }
             "personal_get" -> if (article == null) reply("error" to "not_found", status = 404) else reply("version" to article.version, "rev" to article.rev, "fields" to JSONObject(article.fields.toString()))
             "personal_patch" -> {
                 if (article == null || input.getInt("baseVersion") != article.version) return reply("error" to "revision_conflict", status = 409)

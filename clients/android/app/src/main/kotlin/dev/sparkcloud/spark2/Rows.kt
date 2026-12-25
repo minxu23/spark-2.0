@@ -395,7 +395,7 @@ class Leaving(val items: List<ShelfItem>, val run: () -> Unit)
 
 /** Moves an article to the trash. What also goes on the service is said first. Goes on when the row or the article has left the screen. */
 private fun MobileSession.discard(connection: Connection, item: ShelfItem, place: Place, done: () -> Unit = {}) {
-    val run = { discard(connection, listOf(item), place) { done() } }
+    val run = { discard(connection, listOf(item), place) { if (it) done() } }
     if (item.away == null) run() else place.leaving = Leaving(listOf(item), run)
 }
 
@@ -424,12 +424,12 @@ fun LeavingQuestion(connection: Connection, place: Place) {
              { Text(if (items.size == 1) "移到废纸篓？" else "把 ${items.size} 篇移到废纸篓？") }) {
         Text(buildString {
             if (items.size == 1) append("「${items[0].title}」\n")
-            if (there.size < items.size || hasBoth) append("手机上的可以在书架底部的废纸篓里恢复。")
             if (there.isNotEmpty()) append(when {
                 hasBoth -> "手机上和 $name 上的两份都会移走。"
                 there.size < items.size -> "其中 ${there.size} 篇在 $name 上，移走后所有设备上都不再显示。"
                 else -> "移走后所有设备上都不再显示。"
             })
+            if (there.size < items.size || hasBoth) append("手机上的可以在书架底部的废纸篓里恢复。")
             if (there.isNotEmpty()) append(if (shared > 0) "共享也会停止，恢复后要在 Mac 或网页版重新共享。" else "$name 上的以后可以在 Mac 或网页版的废纸篓里恢复。")
         })
     }
