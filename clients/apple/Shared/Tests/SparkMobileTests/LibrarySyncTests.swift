@@ -1380,8 +1380,10 @@ private actor ArticleService {
         await start(sync)
         sync.pauses.retry = 0.01
         store.change(.init(kind: .doc, id: "a")) { $0.reflection = "想法" }
-        _ = try await collect(session, "新的", "正文")
         await service.set { $0.broken = ["put": 507, "personal_patch": 507] }
+        // The note already waits when the article comes.
+        await sync.run(whole: false)
+        _ = try await collect(session, "新的", "正文")
         await service.forgetOperations()
         await sync.run(whole: true)
         try await Task.sleep(for: .milliseconds(200))
@@ -1417,8 +1419,10 @@ private actor ArticleService {
         let (session, sync) = try await connected(), store = try #require(session.local?.store), key = ShelfItem.Key(kind: .doc, id: "a")
         session.connection?.sync.turn(true)
         await start(sync)
-        await service.set { $0.broken = ["personal_patch": 413]; $0.articles["a"]?.remark = "别处写的"; $0.articles["a"]?.version += 1 }
+        await service.set { $0.tellsNumbers = true; $0.broken = ["personal_patch": 413] }
         store.set(.starred, true, of: ShelfItem(kind: .doc, id: "a", title: "甲", rev: 1, updated: 0))
+        await sync.run(whole: true)
+        await service.set { $0.articles["a"]?.remark = "别处写的"; $0.articles["a"]?.version += 1 }
         await sync.run(whole: true)
         #expect(store.record(key).reflection == "别处写的")
     }
