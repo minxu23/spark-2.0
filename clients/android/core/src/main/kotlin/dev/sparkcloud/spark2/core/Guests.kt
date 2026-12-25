@@ -83,6 +83,8 @@ class Guests internal constructor(internal val service: Connection, private val 
         val asked = session.now()
         val found = LinkedHashMap<ShelfItem.Key, ShelfItem>()
         val cursors = mutableSetOf<String>()
+        val before = rows.keys
+        var isWhole = false
         var after = ""
         suspend fun read(): String? {
             val part = service.client.shelf(after = after)
@@ -98,6 +100,7 @@ class Guests internal constructor(internal val service: Connection, private val 
                 // The newest are there at once. What is missing now is only known when all have come.
                 if (page == 1 && next != null) { rows = rows + found; local.refreshLists() }
                 if (isGone) return
+                isWhole = next == null
                 after = next?.takeIf { found.size < MOST && cursors.add(it) } ?: break
             }
             if (cursors.isNotEmpty()) {
@@ -108,6 +111,8 @@ class Guests internal constructor(internal val service: Connection, private val 
             }
             rows = found - (withdrawn - earlier)
             withdrawn -= earlier
+            // What is not listed any more was taken back or trashed. It leaves the searches and the open pages too.
+            if (isWhole) (before - rows.keys).forEach(::withdraw)
             _state.value = State(last = session.now())
             local.refreshLists()
         } catch (problem: ReadingProblem) {
@@ -137,15 +142,30 @@ class Guests internal constructor(internal val service: Connection, private val 
     /** The other names of the same article. */
     internal fun others(key: ShelfItem.Key): List<ShelfItem.Key> = meld.groups[key].orEmpty().filter { it != key }
 
+    private fun withdraw(key: ShelfItem.Key) {
+        local.withdraw(key)
+        val page = service.pages[key.there] ?: return
+        if (!page.isOpen) return page.hide()
+        // Whoever reads it now gets the answer of the service. Without one it may not stay, as nobody would ask again.
+        session.scope.launch {
+            page.open()
+            if (page.state.value.problem != null) page.hide()
+        }
+    }
+
+    /** They came out of the trash. A list that is being read may lack them. */
+    internal fun welcomeBack(ids: List<String>) { withdrawn -= ids.map { ShelfItem.Key(ResourceKind.DOC, it, isAway = true) }.toSet() }
+
     /** The service does not let the person read it any more. */
     internal fun forget(key: ShelfItem.Key) {
         val away = key.copy(isAway = true)
         withdrawn += away
+        // Also when the list lost it before, as a search may still show it.
+        local.withdraw(away)
         if (away !in rows) return
         rows = rows - away
         // Until the lists are read again.
         meld = meld.without(away)
-        local.withdraw(away)
         local.refreshSoon()
     }
 

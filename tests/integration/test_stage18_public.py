@@ -570,6 +570,27 @@ class Stage18(unittest.TestCase):
         self.highlight(theirs, 1, token=self.bob)
         self.assertEqual(self.counts(mine), {1: 1})
 
+    def test_exact_highlights_count_too(self):
+        self.source()
+        mine, theirs = self.article(), self.article(self.bob, "bob")
+        phone = self.phone(self.alice)
+
+        def patch(version, **change):
+            return self.call("personal_patch", phone, target=mine, sourceRev=self.call("reader", **mine)["rev"],
+                             baseVersion=version, request=str(version), **change)
+        text = self.call("reader", **mine)["body"].split("\n\n")[1]
+        mark = dict(section="body", paragraph=1, start=0, end=len(text), quote=text, note="私人")
+        self.assertTrue(self.call("public_count", phone, count=True, **mine)["counting"])
+        patch(0, set=dict(marksByID=dict(one=mark)))
+        self.assertEqual(self.counts(theirs, self.bob), {1: 1})
+        # A star says nothing about the marks, and a mark on the same paragraph counts once.
+        patch(1, set=dict(starred=True))
+        self.highlight(mine, 1)
+        self.assertEqual(self.counts(theirs, self.bob), {1: 1})
+        self.highlight(mine)
+        patch(2, remove=["marksByID.one"])
+        self.assertEqual(self.counts(theirs, self.bob), {})
+
     def rows(self, sql):
         with closing(sqlite3.connect(self.root/"db")) as c:
             return c.execute(sql).fetchall()
@@ -645,10 +666,8 @@ class Stage18(unittest.TestCase):
         self.assertEqual(self.call("public_marks", self.bob, **theirs)["notes"], [])
 
     def test_only_active_cloud_members_with_a_primary_session(self):
-        pair = self.call("pair")["pairing"]
-        device = self.call("redeem", pair, label="phone")["token"]
         team = Workspace(self.root / "team", "team", self.owner)
-        cases = [(self.space, device), (self.space, self.join("guest")), (team, self.owner)]
+        cases = [(self.space, self.join("guest")), (team, self.owner)]
         for space, token in cases:
             info = space.call("capabilities", token, {})
             self.assertFalse(info["publicSources"] or info["publicManage"])
@@ -659,6 +678,44 @@ class Stage18(unittest.TestCase):
         self.assertFalse(public_sources.tick(team))
         self.assertEqual([self.call("capabilities", token)["publicManage"] for token in (self.alice, self.owner)],
                          [False, True])
+
+    def phone(self, token):
+        pair = self.call("pair", token)["pairing"]
+        return self.call("redeem", pair, label="phone")["token"]
+
+    def test_a_paired_phone_takes_part_without_managing(self):
+        phone, boss = self.phone(self.alice), self.phone(self.owner)
+        source = self.call("public_source_save", self.owner, name="公开来源", kind="info", url=FEED, about="")
+        self.call("public_suggest", self.bob, name="建议", kind="info", url="https://example.com/other", note="", confirm=True)
+        for token in (phone, boss):
+            info = self.call("capabilities", token)
+            self.assertTrue(info["publicSources"] and info["publicMarks"] and info["publicationHistory"]
+                            and info["publicationPictures"] and info["publicationLayout"])
+            self.assertFalse(info["publicManage"] or info["memberStorage"] or info["subscriptionSources"])
+            self.assertNotIn("review", self.call("public_sources", token))
+            for op in public_sources.MANAGE | {"publication_hide", "nickname_assign"}:
+                self.reject(403, "owner_only", op, token)
+        self.call("public_follow", phone, id=source["id"], follow=True)
+        self.assertTrue(self.call("public_sources", self.alice)["sources"][0]["followed"])
+        self.assertFalse(self.call("public_sources", boss)["sources"][0]["followed"])
+        post = self.post(phone)
+        self.assertEqual(self.call("publication_history", self.alice)["items"], [post])
+        self.assertNotIn("author", self.call("publication_list", boss)["items"][0])
+        self.assertIn("author", self.call("publication_list", self.owner)["items"][0])
+        self.reject(403, "owner_only", "publication_list", boss, hidden=True)
+        # A post that the owner took down stays hidden from the phone of the owner too.
+        self.call("publication_hide", self.owner, id=post["id"], hidden=True, confirm=True)
+        self.assertEqual(self.call("publication_list", boss)["items"], [])
+        self.call("publication_withdraw", phone, id=post["id"], confirm=True)
+        self.assertTrue(self.call("publication_history", self.alice)["items"][0]["withdrawn"])
+
+    def test_a_phone_loses_the_square_with_its_pairing_and_guests_never_have_it(self):
+        phone = self.phone(self.alice)
+        self.assertEqual(self.call("publication_list", phone)["items"], [])
+        self.call("unpair", id=self.call("devices")["items"][0]["id"])
+        for op in ("public_sources", "publication_list", "public_marks"):
+            self.reject(403, "access_denied", op, phone)
+        self.reject(403, "read_only", "pair", self.join("guest"))
 
     def test_existing_database_gains_columns(self):
         post = self.post()

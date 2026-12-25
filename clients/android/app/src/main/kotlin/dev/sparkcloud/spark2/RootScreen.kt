@@ -106,6 +106,13 @@ class Place {
         /** [back] is the list it was opened from. */
         class File(val page: ReaderPage, val name: String, val back: Files? = null) : Over
         data object Style : Over
+        /** What is about to be public. [back] is the page it was opened from. */
+        class Publish(val back: Over? = null) : Over
+        /** What is public about an article, by the name of the own copy on the service. */
+        class PublicMarks(val page: ReaderPage, val there: ShelfItem.Key) : Over
+        data object Suggest : Over
+        data object Vault : Over
+        data object Cleanup : Over
     }
 
     var tab by mutableStateOf(Tab.TODAY)
@@ -164,6 +171,7 @@ class Place {
     enum class Want { LINK, NOTE, FEED }
     var want: Want? = null
     var undo by mutableStateOf<Undo?>(null)
+    var leaving by mutableStateOf<Leaving?>(null)
     /** The row that was moved aside. */
     var swiped by mutableStateOf<Any?>(null)
     /** Several rows are being chosen, and their bar stands where the tabs were. */
@@ -213,7 +221,7 @@ class Place {
             Over.Licenses -> box.putString("over", "licenses")
             is Over.Ask -> { box.putString("over", "ask"); box.putString("id", now.id) }
             is Over.Edit -> { box.putString("over", "edit"); box.putString("id", now.id) }
-            is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, null -> Unit
+            is Over.Mark, is Over.Notes, is Over.Files, is Over.File, is Over.Web, is Over.Proof, is Over.Write, is Over.Tags, is Over.Publish, is Over.PublicMarks, Over.Suggest, Over.Vault, Over.Cleanup, null -> Unit
         }
     }
 
@@ -300,10 +308,13 @@ class Place {
             is Over.File -> over.page
             else -> null
         }?.let { if (it.hasEnded) this.over = null }
+        if (over is Over.Publish || over is Over.PublicMarks || over == Over.Suggest) over = null
+        for (tab in Tab.entries) looks[tab]?.let { all -> looks[tab] = all.filter { it !is Side.Public } }
         followed.values.removeAll { way -> way.any { it.first.isAway || it.second.isAway } }
         if (part?.list == ShelfFilter.Collected.SHARED) part = null
         finds.entries.removeAll { it.value.scope.list == ShelfFilter.Collected.SHARED }
         undo = null
+        if (leaving?.items?.any { it.away != null } == true) leaving = null
         swiped = null
     }
 
@@ -416,6 +427,7 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
                 }
             }
         }
+        if (connection != null) LeavingQuestion(connection, place)
         if (connection != null) when (val over = place.over) {
             Place.Over.Add -> AddScreen(connection, place, note)
             Place.Over.Trash -> TrashScreen(connection, place)
@@ -436,12 +448,17 @@ fun RootScreen(session: MobileSession, note: NoteDraft) {
                     tell(context, "已另存为新的一篇")
                 }
             }) { place.over = null }
-            is Place.Over.Mark -> MarkScreen(over.page, over.id, over.made) { place.over = null }
-            is Place.Over.Notes -> NotesScreen(over.page) { place.over = null }
+            is Place.Over.Mark -> MarkScreen(over.page, over.id, over.made, { place.over = Place.Over.Publish(over) }) { place.over = null }
+            is Place.Over.Notes -> NotesScreen(over.page, place) { place.over = null }
             is Place.Over.Files -> FilesScreen(over.page, { place.over = Place.Over.File(over.page, it, over) }) { place.over = null }
             is Place.Over.File -> FileScreen(over.page, over.name) { place.over = over.back }
             Place.Over.Style -> StyleScreen { place.over = null }
             Place.Over.Licenses -> LicensesScreen { place.over = null }
+            is Place.Over.Publish -> PublishScreen({ place.over = null; place.tab = Place.Tab.SHELF; place.open = null; place.look(Side.Public.OWN) }) { place.over = over.back }
+            is Place.Over.PublicMarks -> PublicMarksScreen(over.page, over.there) { place.over = null }
+            Place.Over.Suggest -> SuggestScreen { place.over = null }
+            Place.Over.Vault -> VaultScreen(connection) { place.over = null }
+            Place.Over.Cleanup -> CleanupScreen(connection) { place.over = null }
             is Place.Over.Tags -> TagsScreen(connection, over.page, place) { place.over = null }
             null -> Unit
         }
@@ -490,7 +507,7 @@ fun Panes(connection: Connection, place: Place, open: ReaderPage?, covered: Bool
         }
         if (beside) {
             VerticalDivider(color = Spark.colors.rule)
-            Box(Modifier.width(360.dp)) { NotesScreen(open!!, isBeside = true) { place.beside = false } }
+            Box(Modifier.width(360.dp)) { NotesScreen(open!!, place, isBeside = true) { place.beside = false } }
         }
     }
 }

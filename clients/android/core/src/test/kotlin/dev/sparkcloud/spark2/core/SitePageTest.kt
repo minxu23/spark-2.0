@@ -206,6 +206,11 @@ class SitePageTest {
         assertFalse("Journal" in Paper.clean((1..4).map { "words ${it * 7}\nmore\nand more\nof it\nJournal - Page $it" }).joinToString())
     }
 
+    @Test fun partsOfSignsBecomeTheSigns() {
+        assertEquals("文字、两个人、长门、民", Paper.letters("⽂字、两个⼈、⻓⻔、⺠"))
+        assertEquals("plain 〇", Paper.letters("plain 〇"))
+    }
+
     @Test fun aPdfThatCannotBeReadSaysWhy() = runTest {
         suspend fun reason(data: ByteArray = PDF) = try { Paper.words(data, tools, 200.milliseconds); "" } catch (refused: PageReader.Refused) { refused.message }
         pdf = listOf("", "")

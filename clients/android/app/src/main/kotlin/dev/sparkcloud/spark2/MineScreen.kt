@@ -71,6 +71,7 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
         Line("订阅", feeds?.let { "$it 个" }.orEmpty()) { place.over = Place.Over.Feeds }
         Line("整理任务", jobs?.let { if (it == 0) "无" else "$it 个" }.orEmpty()) { place.over = Place.Over.Jobs }
         if (waiting != null) Line("待提交", if (waiting == 0) "无" else "$waiting 篇")
+        Line("保险箱") { place.over = Place.Over.Vault }
         Line("废纸篓") { place.over = Place.Over.Trash }
     }
     Group("设置") {
@@ -98,6 +99,7 @@ private fun Panels(session: MobileSession, connection: Connection, place: Place,
     Group("关于") {
         Line("版本", BuildConfig.VERSION_NAME)
         Line("占用空间", size?.let { bytesText(it.bytes) }.orEmpty())
+        if (connection.isLocal) Line("清理没有用到的文件") { place.over = Place.Over.Cleanup }
         Line("开源许可") { place.over = Place.Over.Licenses }
     }
     Meta("本机资料库存在这台手机上，不会随手机备份。卸载 Spark 会一起删除，已经同步到服务的仍在服务上。")

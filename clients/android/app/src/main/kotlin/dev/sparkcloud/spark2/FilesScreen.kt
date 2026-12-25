@@ -5,11 +5,16 @@ import android.graphics.Bitmap
 import android.graphics.Color as Paint
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -140,6 +145,19 @@ fun FileScreen(page: ReaderPage, name: String, close: () -> Unit) {
     }
 }
 
+/** A file that is only in memory and stays there. It goes to no other app. */
+@Composable
+fun PrivateFileScreen(page: ReaderPage, name: String, data: ByteArray, close: () -> Unit) {
+    BackHandler(onBack = close)
+    Column(Modifier.fillMaxSize().pointerInput(Unit) {}.background(Spark.colors.side).safeDrawingPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 21.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            PlainButton("关闭", run = close)
+            Text(name, Modifier.weight(1f).semantics { heading() }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { if (isPDF(name, data)) Pages(page, name, data) else Picture(data, "手机上还不能预览这种文件。") }
+    }
+}
+
 private fun isPDF(name: String, data: ByteArray) = name.lowercase().endsWith(".pdf") || data.size > 4 && String(data, 0, 4, Charsets.ISO_8859_1) == "%PDF"
 
 private suspend fun Context.keep(data: ByteArray, place: Uri): Boolean = withContext(Dispatchers.IO) {
@@ -150,7 +168,7 @@ private suspend fun Context.keep(data: ByteArray, place: Uri): Boolean = withCon
 private class Stand { var scale by mutableFloatStateOf(1f); var move by mutableStateOf(Offset.Zero) }
 
 @Composable
-private fun Picture(data: ByteArray) {
+private fun Picture(data: ByteArray, unknown: String = "手机上还不能预览这种文件。可以用其他应用打开。") {
     var shown by remember(data) { mutableStateOf<Bitmap?>(null) }
     var damaged by remember(data) { mutableStateOf(false) }
     LaunchedEffect(data) {
@@ -158,7 +176,7 @@ private fun Picture(data: ByteArray) {
         damaged = shown == null
     }
     val picture = shown
-    if (damaged) return Inset { Note("手机上还不能预览这种文件。可以用其他应用打开。") }
+    if (damaged) return Inset { Note(unknown) }
     if (picture == null) return Working("正在读取附件…")
     val stand = remember(data) { Stand() }
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
@@ -232,15 +250,30 @@ private class Paper(private val file: ParcelFileDescriptor, private val renderer
     companion object {
         class Locked : Exception()
 
+        @RequiresApi(Build.VERSION_CODES.R)
+        private fun memory(data: ByteArray): ParcelFileDescriptor {
+            val file = try { Os.memfd_create("page", 0) } catch (problem: ErrnoException) { throw IOException(problem) }
+            try {
+                var written = 0
+                while (written < data.size) written += Os.write(file, data, written, data.size - written)
+                Os.lseek(file, 0, OsConstants.SEEK_SET)
+                return ParcelFileDescriptor.dup(file)
+            } catch (problem: ErrnoException) { throw IOException(problem) } finally { Os.close(file) }
+        }
+
         /** The system wants a file, which has no name any more once it is open. */
         suspend fun open(context: Context, data: ByteArray): Paper? = withContext(Dispatchers.IO) {
             var held: ParcelFileDescriptor? = null
             try {
-                val file = File.createTempFile("page", ".pdf", context.cacheDir)
-                try {
-                    file.writeBytes(data)
-                    held = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                } finally { file.delete() }
+                // Newer systems keep such a file in memory.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) held = memory(data)
+                else {
+                    val file = File.createTempFile("page", ".pdf", context.cacheDir)
+                    try {
+                        file.writeBytes(data)
+                        held = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                    } finally { file.delete() }
+                }
                 PdfRenderer(held!!).takeIf { it.pageCount > 0 }?.let { Paper(held, it) }
             } catch (_: SecurityException) { held?.close(); throw Locked() } catch (_: IOException) { held?.close(); null }
         }

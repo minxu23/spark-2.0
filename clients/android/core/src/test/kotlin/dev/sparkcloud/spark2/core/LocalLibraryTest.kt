@@ -52,6 +52,38 @@ class LocalLibraryTest {
         fail("not refused: $kind")
     }
 
+    @Test fun onlyWhatNothingUsesCanBeTidiedAway() = runTest {
+        val library = library()
+        val connection = connection(library)
+        fun file(name: String, size: Int) = NamedFile(name, ByteArray(size) { size.toByte() })
+        val id = connection.collect(Clip("文章", text = "正文", files = listOf(file("图 1.png", 10), file("b.png", 20), file("spare.png", 30), file("论文.pdf", 40))))
+        val other = connection.collect(Clip("另一篇", text = "正文", files = listOf(file("x.png", 50))))
+        assertEquals(0, connection.unused()!!.pictures.size)
+        // The person takes the pictures out of the texts.
+        library.save(id, 1, "文章", "![](attachments/%E5%9B%BE%201.png) 和 `b.PNG`")
+        library.save(other, 1, "另一篇", "正文")
+        // Left by a change that never ended.
+        val folder = File(root, "Documents/$id")
+        File(folder, "body-99.md").writeText("旧的")
+        File(folder, "files/" + "a".repeat(64)).writeBytes(ByteArray(7))
+        val found = connection.unused()!!
+        assertEquals(listOf("x.png" to true, "spare.png" to true), found.pictures.map { it.name to it.isRecent })
+        assertEquals(2, found.remains)
+        time += 90_000
+        assertEquals(listOf(false, false), connection.unused()!!.pictures.map { it.isRecent })
+        // One of them gets used again before the person has decided.
+        library.save(other, 2, "另一篇", "正文 ![](attachments/x.png)")
+        val (freed, words) = connection.clean(found.pictures, remains = true)
+        assertEquals(30L + 7 + "旧的".toByteArray().size, freed)
+        assertTrue(words!!.contains("1 张"))
+        val entry = library.entry(id)!!
+        assertEquals(listOf("图 1.png", "b.png", "论文.pdf"), entry.files.map { it.name })
+        assertEquals(3, entry.rev)
+        assertEquals(setOf("entry.json", "body-3.md", "files"), folder.list()!!.toSet())
+        assertEquals(3, File(folder, "files").list()!!.size)
+        assertEquals(0, connection.unused()!!.let { it.pictures.size + it.remains })
+    }
+
     @Test fun aNoteIsStoredReadAndFoundAgain() = runTest {
         val first = connection()
         val id = first.collect(Clip("想法", text = "第一段\n\n第二段 Hello"), later = true)

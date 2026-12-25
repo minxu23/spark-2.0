@@ -223,7 +223,8 @@ class Stage17Devices:
             self.assertIs(caps["reading"], True)
             for name in ("subscriptionSources", "subscriptionAutomation",
                          "accountSelfService", "publicationHistory"):
-                expected = not is_paired and (name.startswith("subscription") or self.mode == "cloud")
+                expected = (self.mode == "cloud" if name == "publicationHistory"
+                            else not is_paired and (name.startswith("subscription") or self.mode == "cloud"))
                 self.assertIs(caps.get(name, False), expected, name)
 
         source_data = dict(name="Synthetic source", kind="info", url="https://example.invalid/feed",
@@ -250,11 +251,15 @@ class Stage17Devices:
             ("account_export", {}),
             ("account_delete_request", dict(primaryToken=self.primary, confirm=True)),
             ("account_delete_cancel", {}),
-            ("publication_list", {}),
-            ("publication_history", {}),
-            ("publication_publish", dict(publication, request="device-publish")),
-            ("publication_withdraw", dict(id=published["id"] if published else "a" * 32, confirm=True)),
         )
+        # In Cloud a paired phone publishes for its member. Stage 18 covers what it still may not do.
+        if self.mode != "cloud":
+            operations += (
+                ("publication_list", {}),
+                ("publication_history", {}),
+                ("publication_publish", dict(publication, request="device-publish")),
+                ("publication_withdraw", dict(id="a" * 32, confirm=True)),
+            )
         for operation, payload in operations:
             with self.subTest(operation=operation):
                 denial = (403, "primary_only") if operation.startswith("subscription_") else ACCESS_DENIED

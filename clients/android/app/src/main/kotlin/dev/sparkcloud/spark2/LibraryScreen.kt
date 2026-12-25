@@ -214,6 +214,7 @@ private fun Overview(connection: Connection, place: Place) {
     val scope = rememberCoroutineScope()
     val stamp by connection.store.stamp.collectAsStateWithLifecycle()
     LaunchedEffect(connection, stamp) { connection.facets.load() }
+    val square = publicSquare
     var pulled by remember { mutableStateOf(false) }
     val facets = state.value
     var topics by remember { mutableStateOf(0) }
@@ -248,6 +249,7 @@ private fun Overview(connection: Connection, place: Place) {
                     }
                 }
                 item("all") { Entry("全部资料", detail = facets?.let { "${it.total} 篇" }.orEmpty()) { place.open(ShelfFilter()) } }
+                if (square != null) item("public") { Entry("公共订阅与广场") { place.look(Side.Public.LATEST) } }
                 if (session.episodes != null) item("tidy") { Entry("整理资料库") { place.tidy() } }
                 item("trash") { Entry("废纸篓") { place.over = Place.Over.Trash } }
             }

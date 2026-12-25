@@ -443,10 +443,32 @@ public struct CaptureFailure: LocalizedError, Sendable {
               if (!text && !image && !linkList) return [title, '', '', '']
               // Brackets inside the name of a link would end it early. Those of a picture belong there.
               const named = s => s.includes('](') ? s : s.replace(/\[/g,'（').replace(/\]/g,'）')
+              // The page holds a formula twice, as signs to be shown and as its source. Only the source is kept.
+              const tex = m => (m.getAttribute('alttext') || m.querySelector('annotation[encoding="application/x-tex"]')?.textContent || '')
+                .replace(/%\s*\n/g,'').replace(/\s+/g,' ').trim()
+              const formula = m => {
+                const source = tex(m)
+                if (!source || source.length > 1500 || /[$\uE000\uE001]/.test(source)) {
+                  const signs = m.cloneNode(true)
+                  signs.querySelectorAll('annotation,annotation-xml').forEach(e => e.remove())
+                  return clean(signs.textContent)
+                }
+                if (m.getAttribute('display') === 'block' && !m.closest('table')) return '\n\n$$'+source+'$$\n\n'
+                // A single letter or number needs no typesetting.
+                if (!/[\\^_={}]/.test(source)) return source
+                return '\uE000'+(m.closest('table') ? source.replace(/\\\|/g,'\\Vert ').replace(/\|/g,'\\vert ') : source)+'\uE001'
+              }
+              // The number of an equation stands in a cell of its own.
+              const equation = row => {
+                const source = [...row.querySelectorAll('math')].map(tex).join(' ').trim()
+                const number = clean(row.querySelector('.ltx_tag_equation')?.textContent || '').replace(/^\(|\)$/g,'')
+                return source && !source.includes('$') ? '\n\n$$'+source+(/^[\w.]{1,12}$/.test(number) ? '\\tag{'+number+'}' : '')+'$$\n\n' : '\n\n'+clean(row.textContent)+'\n\n'
+              }
               const render = n => {
                 if(n.nodeType===3) return n.textContent.replace(/\s+/g,' ')
                 if(n.nodeType!==1) return ''
                 const t=n.tagName, body=()=>Array.from(n.childNodes,render).join('').trim()
+                if(t==='math'&&wantsArticle)return formula(n)
                 if(t==='PRE')return '\n\n```\n'+n.textContent+'\n```\n\n'
                 if(t==='CODE')return '`'+body()+'`'
                 if(t==='BR')return '\n'
@@ -465,6 +487,7 @@ public struct CaptureFailure: LocalizedError, Sendable {
                   const words = clean(text.replace(picture,'').split('\n').map(s => s.trim().replace(/^(?:#{1,6}|>|-)\s+/,'')).join(' '))
                   return '\n\n'+[...(text.match(picture) || []),...(words ? ['['+named(words)+end] : [])].join('\n\n')+'\n\n'
                 }
+                if(t==='TABLE'&&wantsArticle&&n.matches('.ltx_equation,.ltx_equationgroup,.ltx_eqn_table'))return [...n.rows].map(equation).join('')
                 if(t==='TABLE')return '\n\n'+Array.from(n.rows,(r,i)=>'| '+Array.from(r.cells,c=>(wantsArticle?clean(Array.from(c.childNodes,render).join('')):c.textContent.trim()).replace(/\|/g,'\\|')).join(' | ')+' |'+(i?'':'\n|'+'---|'.repeat(r.cells.length))).join('\n')+'\n\n'
                 if(t==='LI') {
                   const list = n.parentElement
@@ -485,6 +508,9 @@ public struct CaptureFailure: LocalizedError, Sendable {
               let markdown = render(pick).replace(/\n{3,}/g,'\n\n').trim()
               // Some pages hold the same text once for each screen size.
               if (wantsArticle) markdown = markdown.split('\n\n').filter((part,i,all) => part.length < 40 || part !== all[i-1]).join('\n\n')
+              // A dollar sign next to a number means money.
+              markdown = markdown.replace(/\uE000([^\uE001]*)\uE001/g,(all,source,at,whole) =>
+                /[\d$\uE001]/.test(whole[at-1] || '') || /[\d$\uE000]/.test(whole[at+all.length] || '') ? '\\('+source+'\\)' : '$'+source+'$')
               if (markdown.length > 2000000) return ['', '', '', '网页正文过大，请手动选择需要的内容。']
               let author = '', published = ''
               try { [author,published] = facts() } catch {}

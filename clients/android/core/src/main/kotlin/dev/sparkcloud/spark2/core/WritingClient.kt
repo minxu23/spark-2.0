@@ -12,10 +12,11 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.encodeToJsonElement
 
-/** What a phone may change on the service, while the person has syncing on. */
+/** What a phone may change on the service: what is synchronized while the person has that on, and what the person makes public there. */
 internal class WritingClient(private val route: ServiceRoute, private val token: String, private val transport: Transport, private val background: CoroutineContext) {
     private enum class Operation(val key: String) {
-        PUT("put"), ARCHIVE("archive"), RESTORE("restore"), PERSONAL("personal_patch"), READING("reading_save")
+        PUT("put"), ARCHIVE("archive"), RESTORE("restore"), PERSONAL("personal_patch"), READING("reading_save"),
+        FOLLOW("public_follow"), SUGGEST("public_suggest"), PUBLISH("publication_publish"), WITHDRAW("publication_withdraw"), COUNT("public_count")
     }
 
     @Serializable
@@ -108,6 +109,44 @@ internal class WritingClient(private val route: ServiceRoute, private val token:
             if (problem.isLost) call(Operation.PERSONAL, payload) else throw problem
         }.version
     }
+
+    // The public side of a Cloud
+
+    @Serializable
+    private class Followed(val id: String, val followed: Boolean)
+
+    suspend fun follow(source: String, on: Boolean) {
+        val done = call<Followed>(Operation.FOLLOW, mapOf("id" to JsonPrimitive(source), "follow" to JsonPrimitive(on)))
+        if (done.id != source || done.followed != on) throw ReadingProblem(Kind.UNREADABLE)
+    }
+
+    @Serializable
+    private class Suggested(val id: String? = null, val listed: String? = null)
+
+    /** True when the directory has the address already. */
+    suspend fun suggest(name: String, kind: String, address: String, note: String): Boolean {
+        val done = call<Suggested>(Operation.SUGGEST, mapOf("name" to JsonPrimitive(name), "kind" to JsonPrimitive(kind), "url" to JsonPrimitive(address), "note" to JsonPrimitive(note), "confirm" to JsonPrimitive(true)))
+        if (done.id == null && done.listed == null) throw ReadingProblem(Kind.UNREADABLE)
+        return done.listed != null
+    }
+
+    @Serializable
+    private class Published(val id: String, val withdrawn: Long)
+
+    suspend fun publish(fields: Map<String, JsonElement>) {
+        val done = call<Published>(Operation.PUBLISH, fields)
+        if (done.id.isEmpty() || done.withdrawn != 0L) throw ReadingProblem(Kind.UNREADABLE)
+    }
+
+    suspend fun withdraw(id: String) {
+        val done = call<Published>(Operation.WITHDRAW, mapOf("id" to JsonPrimitive(id), "confirm" to JsonPrimitive(true)))
+        if (done.id != id || done.withdrawn <= 0) throw ReadingProblem(Kind.UNREADABLE)
+    }
+
+    /** Whether the highlights of this person in the article count for others. */
+    suspend fun count(item: ShelfItem.Key, on: Boolean): PublicMarks =
+        call<PublicMarks>(Operation.COUNT, mapOf("kind" to JsonPrimitive(item.kind.key), "id" to JsonPrimitive(item.id), "count" to JsonPrimitive(on)))
+            .also { if (it.counting != on) throw ReadingProblem(Kind.UNREADABLE) }
 
     /** Saves the place together with every paragraph note, because the service replaces the whole list. */
     suspend fun reading(document: ReaderDocument, section: ReadingSection, paragraph: Int): ReaderDocument {
