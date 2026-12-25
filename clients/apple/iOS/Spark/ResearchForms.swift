@@ -49,6 +49,8 @@ private struct ResearchForm<Fields: View>: View {
                 }
             }
             .foregroundStyle(Color.tone(.ink))
+            // A sheet that opens from a list would take over its sections, which stand without gaps.
+            .listSectionSpacing(.default)
             .scrollDismissesKeyboard(.interactively)
             .formPage(appearance.palette)
             .smallTitle(title)

@@ -31,6 +31,8 @@ struct ReviewView: View {
     @State private var columns = NavigationSplitViewVisibility.all
     /// The pages here are opened by buttons, not by a list's selection, so a phone is told which column to show.
     @State private var front = NavigationSplitViewColumn.sidebar
+    /// Whether the overview is on the screen.
+    @State private var overviewShown = false
     @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
@@ -40,13 +42,19 @@ struct ReviewView: View {
             }
             .paperBehindTabs()
             .listWidth(upTo: place.fold)
+            .onAppear { overviewShown = true }
+            .onDisappear { overviewShown = false }
         } detail: {
             detail
         }
         .navigationSplitViewStyle(.balanced)
         .onChange(of: place.review, initial: true) { front = place.review == nil ? .sidebar : .detail }
-        // Going back on a phone closes what was open.
-        .onChange(of: front) { if front == .sidebar, width == .compact { place.review = nil } }
+        // Going back on a phone closes what was open. A page that goes back inside the column says the same
+        // while the overview is not there. Without a correction the column would lose what it shows.
+        .onChange(of: front) {
+            guard front == .sidebar, width == .compact else { return }
+            if overviewShown { place.review = nil } else if place.review != nil { front = .detail }
+        }
         .columns($columns, fitting: place.leavesList(on: .review) ? .detailOnly : .all, article: place.review)
         // What was interrupted goes on, as on the page of all tasks.
         .task { episodes?.resume() }
