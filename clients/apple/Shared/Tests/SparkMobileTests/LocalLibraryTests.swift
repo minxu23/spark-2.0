@@ -58,11 +58,12 @@ import Testing
         #expect(await session.collect(try #require(UUID(uuidString: id)), from: inbox))
         var entry = try #require(try await store.entry(id))
         entry.files = try await store.add([("大.pdf", paper)], to: id)
+        entry.category = Paper.category
         try await store.save(entry)
         let page = library.page(kind: .doc, id: id, title: "", updated: 0)
         await page.open()
         await page.loadFiles()
-        #expect(page.pictures == .ready && page.files["大.pdf"] == paper)
+        #expect(page.pictures == .ready && page.files["大.pdf"] == paper && page.paper == "大.pdf")
         #expect(try await library.client.content(id).body == "正文")
     }
 
