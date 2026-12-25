@@ -72,7 +72,7 @@ class Hearing(private val context: Context, private val isOffline: () -> Boolean
             catch (_: WebLoader.TooLarge) { forget(); throw Listener.Refused("音频文件太大，没有下载。") }
             catch (problem: IOException) {
                 if (problem !is WebLoader.Refused && isOffline()) throw PageReader.Offline()
-                throw Listener.Refused("音频没有下载下来，网站没有正常回应。")
+                throw Listener.Refused("音频没有下载下来，请检查网络后重试。")
             }
             withContext(Dispatchers.IO) { part.renameTo(file); progress.keep(folder) }
         }
@@ -450,7 +450,7 @@ class Hearing(private val context: Context, private val isOffline: () -> Boolean
     companion object {
         private const val UNKNOWN = "这个音频文件打不开，没有转写。"
         /** How many times faster than it is spoken the sound goes to the recognizer. */
-        private const val PACE = 2
+        private const val PACE = 4
         /** Samples. A pipe holds 65,536 bytes. */
         private const val PIPE = 32_768 + 8_192
         /** Milliseconds until a recognizer has begun to read. */
