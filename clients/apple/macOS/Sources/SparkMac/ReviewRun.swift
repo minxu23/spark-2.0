@@ -2,17 +2,13 @@ import Observation
 
 /// A question, deep research or report run. The library owns it, so leaving the review page does not end it.
 @MainActor @Observable final class ReviewRun {
-    struct Draft {
-        let text: String
-        let target: Article?
-    }
-
     private(set) var pending = false
     var step = ""
     var failure = ""
-    var reportError: String?
-    /// Reports that finished while the review page was closed.
-    var drafts = [Draft]()
+    let ask = ReviewAsk()
+    /// Reports that are being chosen for, written, or not saved yet. The newest comes first.
+    var reports = [ReportDraft]()
+    var drafts: [ReportDraft] { reports.filter { $0.stage == .draft } }
     /// The last run ended while the review page was closed.
     private(set) var unseen = false
     var visible = false {

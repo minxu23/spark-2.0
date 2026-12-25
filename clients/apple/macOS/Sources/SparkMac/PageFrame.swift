@@ -178,6 +178,29 @@ struct ColumnLine: View {
     }
 }
 
+/// Something in the right column that opens, with a line of facts below its title.
+struct ColumnItem: View {
+    @Environment(ReaderPreferences.self) private var prefs
+    let title: String
+    let detail: String
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 14.5, weight: .semibold)).lineSpacing(4).lineLimit(3)
+                    .foregroundStyle(hovered ? prefs.accent : Theme.ink)
+                Text(detail).font(.system(size: 12.5)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 8).padding(.bottom, 10).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).onHover { hovered = $0 }.help(title)
+    }
+}
+
 /// The capsules under a title. They stay at the top while the list moves below.
 struct PageTabs: View {
     @Environment(ReaderPreferences.self) private var prefs

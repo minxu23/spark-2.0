@@ -91,12 +91,12 @@ import Testing
                              summary: "", sections: [])
         for ids in [[], ["missing"], [restricted.id]] {
             let error = #expect(throws: LibraryWriter.Failure.self) {
-                try ResearchDesk.reportMaterials(ids: ids, in: [restricted], excluding: nil)
+                try ReviewReport.materials(ids: ids, in: [restricted], excluding: nil)
             }
             #expect(error?.localizedDescription == "没有可用的报告选材。请从书架选择可用于复盘的资料后重试。")
         }
         let error = #expect(throws: LibraryWriter.Failure.self) {
-            try ResearchDesk.reportMaterials(ids: [report.id, restricted.id, "missing"],
+            try ReviewReport.materials(ids: [report.id, restricted.id, "missing"],
                                              in: [report, restricted], excluding: report.id)
         }
         #expect(error?.localizedDescription == "没有可用的报告选材。请另选至少一篇可用于复盘的资料后重试。")
@@ -110,11 +110,11 @@ import Testing
         second.documents = [.init(path: "Spark/信息/另一篇.md", markdown: second.sections[0])]
         let restricted = Article(id: "restricted", kind: "信息", source: "样例", title: "仅阅读",
                                  summary: "", sections: [])
-        let materials = try ResearchDesk.reportMaterials(ids: [second.id, "missing", restricted.id, first.id],
+        let materials = try ReviewReport.materials(ids: [second.id, "missing", restricted.id, first.id],
                                                          in: [first, second, restricted], excluding: nil)
         #expect(materials.map(\.id) == [second.id, first.id])
         #expect(materials.last?.sections == first.sections)
-        let append = try ResearchDesk.reportMaterials(ids: [second.id, first.id],
+        let append = try ReviewReport.materials(ids: [second.id, first.id],
                                                       in: [first, second], excluding: second.id)
         #expect(append.map(\.id) == [first.id])
     }

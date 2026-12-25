@@ -173,7 +173,7 @@ class LibraryCases:
         self.note("c")
         lists = {name: self.ids(list=name) for name in library.LISTS}
         self.assertEqual({name: sorted(found) for name, found in lists.items()},
-                         dict(starred=["a"], later=["b"], unread=["a", "c"], notes=["c"]))
+                         dict(starred=["a"], later=["b"], unread=["a", "c"], notes=["c"], recent=["c"]))
         self.assertEqual(self.device("shelf_facets")["lists"], dict(starred=1, later=1, unread=2, notes=1))
         self.patch("a", starred=False)
         self.assertEqual(self.ids(list="starred"), [])
@@ -226,7 +226,7 @@ class LibraryCases:
         self.put("private", self.owner, category="会议", source="丙")
         facets = self.device("shelf_facets")
         self.assertEqual((facets["total"], facets["mine"]), (5, 5))
-        self.assertEqual(facets["categories"], [dict(name=n, count=c) for n, c in
+        self.assertEqual(facets["categories"], [dict(name=n, count=c, unread=c) for n, c in
                                                 (("播客", 1), ("信息", 2), ("论文", 1), ("", 1))])
         self.assertEqual(facets["sources"], [dict(name="甲", count=2), dict(name="arXiv", count=1)])
         self.assertEqual(self.ids(category="none"), ["d"])
@@ -364,16 +364,70 @@ class LibraryCases:
             self.reject(400, "invalid_request", self.member, "mark_read", items=bad)
         self.reject(403, "read_only", self.join("guest"), "mark_read", items=items)
 
+    def test_orders_page_without_loss(self):
+        now = int(time.time())
+        names = ["张三", "beta", "Alpha", "李四", "阿明"]
+        for n, name in enumerate(names):
+            self.member("put", id=f"n{n}", title=name, body="正文", base=0, request=f"n{n}")
+            self.move(f"n{n}", now - n)
+        self.assertEqual([item["title"] for item in self.device("shelf", sort="title")["items"]], ["Alpha", "beta", "阿明", "李四", "张三"])
+        self.patch("n0", read=True)
+        self.assertEqual(self.ids(sort="unread"), ["n1", "n2", "n3", "n4", "n0"])
+        self.assertEqual(self.device("shelf_facets")["categories"], [dict(name="", count=5, unread=4)])
+        self.assertNotIn("major", self.device("shelf")["items"][0])
+        for n in range(200):
+            self.put(f"m{n:03}", body="正文")
+        for sort in library.SORTS:
+            found, after = [], ""
+            while after is not None:
+                page = self.device("shelf", sort=sort, after=after)
+                found += [item["id"] for item in page["items"]]
+                after = page["next"]
+            self.assertEqual((len(found), len(set(found))), (205, 205), sort)
+        # A place in one order means nothing in another.
+        self.reject(400, "invalid_request", self.device, "shelf", sort="title", after=self.device("shelf")["next"])
+        self.reject(403, "read_only", self.join("guest"), "shelf", sort="title")
+
+    def test_the_first_page_resumes_and_recommends(self):
+        now = int(time.time())
+        text = "\n\n".join(f"第 {n} 段。" for n in range(10))
+        self.assertEqual(self.device("home"), dict(picks=[], recent=[], resume=None))
+        for n, (key, category, source) in enumerate((("liked", "信息", "常读"), ("liked2", "信息", "常读"), ("done", "信息", "常读"), ("other", "论文", "乙"),
+                                                     ("rare", "剪藏", "丙"), ("left", "论文", "乙"), ("note", "随手记", ""), ("report", "报告", ""))):
+            self.put(key, category=category, source=source, body=text)
+            self.move(key, now - n)
+        self.patch("done", read=True, starred=True)
+        page = self.member("reader", kind="doc", id="left")
+        self.member("reading_save", kind="doc", id="left", rev=page["rev"], version=0, section="body", paragraph=4, marks=[])
+        home = self.device("home")
+        self.assertEqual((home["resume"]["id"], home["resume"]["progress"]), ("left", 0.5))
+        self.assertEqual([(item["id"], item["reason"]) for item in home["picks"]],
+                         [("liked", "给这个来源加过星标"), ("other", "最近更新"), ("rare", "还没有读过这个来源")])
+        self.assertEqual((self.ids(list="recent"), [item["id"] for item in home["recent"]]), (["left"], ["left"]))
+        passed = [dict(kind="doc", id=item["id"]) for item in home["picks"]]
+        self.assertEqual([item["id"] for item in self.device("home", passed=passed)["picks"]], ["liked2"])
+        # A finished article is not one to go on with.
+        self.patch("left", read=True)
+        self.assertIsNone(self.device("home")["resume"])
+        friend = self.join("member")
+        doc = self.put("gift", friend, category="会议", source="朋友的来源")
+        friend("share", id="gift", rev=doc["rev"], scope="member", members=[self.me])
+        gift = next(item for item in self.device("home")["picks"] if item["id"] == "gift")
+        self.assertEqual((gift["reason"], gift["source"]), ("最近分享给你", ""))
+        self.reject(403, "read_only", self.join("guest"), "home")
+        for bad in (dict(x=1), dict(passed={}), dict(passed=[dict(kind="doc")])):
+            self.reject(400, "invalid_request", self.device, "home", **bad)
+
     def test_invalid_filters(self):
-        for bad in (dict(category="投资"), dict(owned="all"), dict(list="tags"), dict(source=1), dict(list=["a"])):
+        for bad in (dict(category="投资"), dict(owned="all"), dict(list="tags"), dict(source=1), dict(sort="x"), dict(list=["a"])):
             self.reject(400, "invalid_request", self.device, "shelf", **bad)
         self.reject(400, "invalid_request", self.device, "shelf_facets", x=1)
 
     def test_capabilities_and_revoked_device(self):
-        everything = dict(version=1, labels=True, filters=True, lists=True, brief=True, related=True, series=True, pins=True, markRead=True)
+        everything = dict(version=1, labels=True, filters=True, lists=True, brief=True, related=True, series=True, pins=True, markRead=True, home=True)
         for session in (self.owner, self.member, self.device):
             self.assertEqual(session("capabilities")["library"], everything)
-        self.assertEqual(self.join("guest")("capabilities")["library"], dict(everything, labels=False, lists=False, pins=False, markRead=False))
+        self.assertEqual(self.join("guest")("capabilities")["library"], dict(everything, labels=False, lists=False, pins=False, markRead=False, home=False))
         self.member("unpair", id=self.member("devices")["items"][0]["id"])
         for op, data in (("shelf", {}), ("shelf_facets", {}), ("brief", dict(today=1))):
             self.reject(403, "access_denied", self.device, op, **data)

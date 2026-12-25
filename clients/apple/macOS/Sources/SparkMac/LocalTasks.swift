@@ -665,7 +665,19 @@ enum LocalTasks {
     var organization=Organization() {didSet {defaults?.set(try? JSONEncoder().encode(organization),forKey:key+".organization")}}
     var sources:[Article] = []
     var report = ""
+    var reportTitle = ""
     var reportTarget:Article?
+    /// Links typed into 收录 and not collected yet.
+    var linkDraft = ""
+    @ObservationIgnored private var note: LibraryTools.Drafts.Capture?
+    /// The note that was closed without saving. Its words outlast the app, a file fetched for it does not.
+    var noteDraft: LibraryTools.Drafts.Capture? {
+        get { note ?? defaults?.data(forKey: key + ".note").flatMap { try? JSONDecoder().decode(LibraryTools.Drafts.Capture.self, from: $0) } }
+        set {
+            note = newValue
+            defaults?.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: key + ".note")
+        }
+    }
     init(_ location:LibraryLocation, defaults:UserDefaults?) {
         service = LocalService(location)
         if defaults === UserDefaults.standard {

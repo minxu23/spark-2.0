@@ -82,6 +82,7 @@ struct PublicSubscriptionSnapshotTests {
         let workspace = try fixture(defaults: defaults, example: id == "share")
         let initialSubscriptions = workspace.jobs?.subscriptions
         workspace.go(.profile)
+        workspace.profileTab = .subscriptions
         let host = window(WorkspaceView(workspace: workspace), defaults: defaults, presentation: presentation)
         defer { host.close() }
 

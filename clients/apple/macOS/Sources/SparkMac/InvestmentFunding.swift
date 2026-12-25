@@ -198,7 +198,7 @@ struct InvestmentFundingList: View {
             if !summary.missing.isEmpty { Text("没有读到 " + summary.missing.joined(separator: "、") + " 上的项目，下面的合计不完整。").font(.callout).foregroundStyle(Theme.gold).padding(.bottom, 6) }
             if waiting { ProgressView().controlSize(.small) }
             else if summary.items.isEmpty {
-                if summary.missing.isEmpty { Text("还没有项目写了投入计划。在方案建议项目的「判断与证据」里新增。").foregroundStyle(Theme.muted) }
+                if summary.missing.isEmpty { Text("还没有项目写了投入计划。在方案建议项目的「判断」里新增。").foregroundStyle(Theme.muted) }
             } else {
                 Text("合计").font(.system(size: 13, weight: .semibold))
                 InvestmentFundingTable(rows: summary.totals)

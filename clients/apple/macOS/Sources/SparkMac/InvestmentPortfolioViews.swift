@@ -16,18 +16,18 @@ struct InvestmentPortfolioPage: View {
     @State private var passed: [InvestmentStore.Passed] = []
     @State private var missing: [String] = []
     @State private var error = ""
+    @State private var position: String?
     @Environment(ReaderPreferences.self) private var prefs
     private var store: InvestmentStore { workspace.research }
 
     var body: some View {
         let portfolio = store.portfolio, exposure = portfolio.exposure()
-        ScrollView {
+        PageFrame(column: false, position: $position) { _ in
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("组合与复盘").font(.system(size: 30, weight: .bold)).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    if store.active.contains(where: \.editable) { Button("从文件夹导入材料…") { store.intaking = true } }
-                }.padding(.bottom, 14)
+                PageTitle("组合与复盘")
+                PageStatus(text: "\(store.active.count) 个研究项目") {
+                    if store.active.contains(where: \.editable) { PageLink("从文件夹导入材料…") { store.intaking = true } }
+                }
                 if !error.isEmpty { InvestmentNotice(text: error, warning: true) }
                 events(portfolio)
                 InvestmentFundingSection(workspace: workspace)
@@ -38,9 +38,7 @@ struct InvestmentPortfolioPage: View {
                     results(portfolio)
                 }
             }
-            .padding(.horizontal, 44).padding(.vertical, 32)
-            .frame(maxWidth: 980, alignment: .leading).frame(maxWidth: .infinity)
-        }
+        } side: { EmptyView() }
         .accessibilityIdentifier("investment.portfolio")
         // Again after a scan. The file on this Mac doesn't wait for a service.
         .task(id: store.libraryTurn) { await store.loadPortfolio() }

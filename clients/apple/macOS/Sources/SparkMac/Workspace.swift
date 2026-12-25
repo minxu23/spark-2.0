@@ -25,6 +25,10 @@ struct Destination: Equatable {
     var inspector: Inspector?
     /// Research project shown in the library.
     var project: String?
+    /// One judgement of that project.
+    var thesis: String?
+    /// Part of the review pages.
+    var review: ReviewPlace?
 }
 
 enum ServiceConnectionStatus: Equatable {
@@ -155,6 +159,9 @@ final class Workspace {
         isLocal && libraryScope.hasPrefix("folder:") ? String(libraryScope.dropFirst(7)) : nil
     }
     var search = ""
+    /// Narrows the list of sources.
+    var sourceQuery = ""
+    var profileTab = ProfileTab.library
     var shelfQuery = ""
     var shelfServiceLocation: ShelfServiceLocation = .local
     var shelfSearchRequest = 0
@@ -182,7 +189,7 @@ final class Workspace {
     var jobs: LibraryJobs?
     /// The vault of 1.0 beside the open library, shared by its page and the privacy settings.
     private(set) var vault: VaultSession?
-    var toolTab = "收录"
+    var toolTab = "网页链接"
     var showTools = false
     func tools(_ tab:String) { toolTab = tab; showTools = true }
     /// The local article whose sharing page is open. Opening the page sends nothing.
@@ -410,7 +417,7 @@ final class Workspace {
     var continuing: Bool { route.space == .review && history.first?.space == .today }
     func resumeDiscussion() {
         history.append(route)
-        route = Destination(space: .review)
+        route = Destination(space: .review, review: .ask)
         if questionDraft.isEmpty { questionDraft = previousQuestion }
     }
     var discussionDraft: String {
@@ -436,11 +443,15 @@ final class Workspace {
 
     var articles: [Article] {
         if let local {
-            guard let entries=jobs?.organization.entries,!entries.isEmpty else {return local.articles}
+            guard let state=jobs?.organization,!state.entries.isEmpty || state.merged?.isEmpty == false else {return local.articles}
+            let merged=state.merged ?? [:]
             return local.articles.map { item in
-                guard let entry=entries[item.id],!entry.tags.isEmpty else {return item}
+                let added=state.entries[item.id]?.tags ?? []
+                guard !added.isEmpty || !merged.isEmpty && item.tags.contains(where:{merged[$0] != nil}) else {return item}
                 var a=item
-                a.tags=orderedUnique(item.tags+entry.tags)
+                let tags=item.tags+added
+                a.tags=orderedUnique(tags.map{merged[$0] ?? $0})
+                if !merged.isEmpty {a.tagAliases=orderedUnique(item.tagAliases+tags.filter{merged[$0] != nil})}
                 return a
             }
         }
@@ -469,14 +480,49 @@ final class Workspace {
     }
 
     /// From the sidebar a project starts a new trail. From anywhere else it can be left with Back.
-    func open(project id: String, fresh: Bool = false) {
-        if fresh { history = [] } else if route.project != id {
+    func open(project id: String, thesis: String? = nil, fresh: Bool = false) {
+        if fresh { history = [] } else if route.project != id || route.thesis != thesis {
             var previous = route
             previous.paragraph = location
             history.append(previous)
         }
-        route = Destination(space: .library, project: id)
+        route = Destination(space: .library, project: id, thesis: thesis)
         if research.notice?.project == id, research.notice?.text.hasPrefix("已加入") == true { research.notice = nil }
+        location = nil
+        focus = false
+        search = ""
+    }
+
+    /// The articles of one source. Back leads to the page it was opened from.
+    func open(source name: String) {
+        var previous = route
+        previous.paragraph = location
+        history.append(previous)
+        resetFilters()
+        libraryScope = "folder:" + name
+        route = Destination(space: .library)
+        location = nil
+        focus = false
+        search = ""
+    }
+
+    var reviewPlace: ReviewPlace { route.review ?? .page(.overview) }
+    var reviewPositions: [ReviewPlace: String] = [:]
+    var sampleReview: [Bool: SampleReviewAnswer] = [:]
+
+    /// The pages in a row under 「复盘」 take each other's place. Any other one can be left with Back.
+    func show(_ place: ReviewPlace, fresh: Bool = false) {
+        if fresh { go(.review) }
+        let isOpen = route.space == .review && route.articleID == nil
+        guard !isOpen || reviewPlace != place else { return }
+        if !fresh {
+            if isOpen, case .page = place, case .page = reviewPlace {} else {
+                var previous = route
+                previous.paragraph = location
+                history.append(previous)
+            }
+        }
+        route = Destination(space: .review, review: place)
         location = nil
         focus = false
         search = ""

@@ -61,16 +61,6 @@ struct ReviewReadingActivity {
   }
 }
 
-struct ReviewLayout {
-  let margin: CGFloat
-  let isCompact: Bool
-
-  init(width: CGFloat) {
-    margin = min(52, max(24, 24 + (width - 680) * 28 / 320))
-    isCompact = width - 2 * margin < 760
-  }
-}
-
 struct Organization: Codable {
   struct Entry: Codable, Equatable {
     var tags = [String]()
@@ -85,6 +75,23 @@ struct Organization: Codable {
   }
   var entries = [String: Entry]()
   var history = [Change]()
+  /// Topics that the person put together, with the one that stands for each. Nil in what earlier versions stored.
+  var merged: [String: String]?
+
+  mutating func merge(_ name: String, into other: String) {
+    guard name != other, !name.isEmpty, !other.isEmpty else { return }
+    var all = merged ?? [:]
+    let target = all[other] ?? other
+    guard target != name else { return }
+    for (old, now) in all where now == name { all[old] = target }
+    all[name] = target
+    merged = all
+  }
+
+  mutating func separate(_ name: String) {
+    merged?[name] = nil
+    if merged?.isEmpty == true { merged = nil }
+  }
 }
 
 extension Workspace {

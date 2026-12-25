@@ -138,6 +138,14 @@ final class VaultSession {
         }
     }
 
+    /// Back to the list.
+    func close() {
+        touch()
+        wanted = nil
+        item = nil
+        message = ""
+    }
+
     private static func isRoman(_ mark: Unicode.Scalar) -> Bool { (0x20...0x7E).contains(mark.value) }
     static func foreign(_ text: String) -> Int { text.unicodeScalars.count { !isRoman($0) } }
 

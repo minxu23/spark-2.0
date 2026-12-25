@@ -160,7 +160,7 @@ struct SubscriptionDesk:View {
         }
         .sheet(item:$panel) { choice in
             if choice == .add {
-                AddSubscription(jobs:jobs){query="";kind="全部"}
+                FeedSheet(jobs:jobs){query="";kind="全部"}
             } else {
                 SubscriptionActions(workspace:workspace,library:library,jobs:jobs,history:choice == .tasks){
                     panel=nil
@@ -233,12 +233,7 @@ private struct SubscriptionLine:View {
     @State private var editingHost=false
     @State private var hostDraft=""
     private func schedule(_ minutes:Int,captions:Bool) {
-        guard jobs.canEditSources,jobs.service.permits(jobs.service.location),let i=jobs.subscriptions.firstIndex(of:feed) else {return}
-        var next=feed
-        next.automatic=minutes>0
-        next.interval=minutes
-        next.captionsSince=captions && minutes>0 && feed.supportsCaptions ? (feed.captionsSince ?? Date()) : nil
-        jobs.subscriptions[i]=next
+        jobs.schedule(feed,minutes:minutes,captions:captions)
     }
     @State private var hover=false
     @Environment(ReaderPreferences.self) private var prefs
@@ -330,79 +325,6 @@ extension SubscriptionDesk {
     static func mediaHost(_ text:String)->String? {
         let hosts=text.lowercased().split{",，、;； \t\n".contains($0)}.map(String.init)
         return hosts.allSatisfy{$0.wholeMatch(of:/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,63}/) != nil} ? hosts.joined(separator:","):nil
-    }
-}
-
-private struct AddSubscription:View {
-    let jobs:LibraryJobs
-    let added:()->Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var name=""
-    @State private var group=""
-    @State private var address=""
-    @State private var kind="信息"
-    @State private var host=""
-    @State private var message=""
-    @State private var format="rss"
-    var body:some View {
-        VStack(alignment:.leading,spacing:16) {
-            Text("添加订阅").font(.title2.bold())
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 16) {
-                GridRow {
-                    Text("分类").accessibilityHidden(true)
-                    Picker("分类", selection: $kind) {
-                        ForEach(["信息","播客","会议"], id: \.self) { Text($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .secondaryPicker()
-                    .stretchPicker()
-                    .frame(maxWidth: .infinity)
-                }
-                GridRow {
-                    Text("来源").accessibilityHidden(true)
-                    Picker("来源", selection: $format) {
-                        Text("RSS / Atom").tag("rss")
-                        Text("YouTube 频道或播放列表").tag("youtube")
-                        Text("网站栏目").tag("article")
-                        Text("Substack").tag("substack")
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .secondaryPicker()
-                    .stretchPicker()
-                    .frame(maxWidth: .infinity)
-                }
-            }
-            TextField("订阅名称",text:$name)
-            if kind=="信息" {TextField("信息分组（可选）",text:$group)}
-            TextField("HTTPS 订阅地址",text:$address)
-            if kind != "信息" && format=="rss" {
-                TextField("可选的音频托管域名，多个用逗号隔开",text:$host)
-            }
-            if let url=URL(string:address.trimmingCharacters(in:.whitespacesAndNewlines)) {
-                if url.user != nil || url.password != nil {
-                    Text("不支持在地址里写用户名和密码。请到节目网站复制带密钥的私人订阅地址。").foregroundStyle(Theme.gold).font(.callout)
-                } else if format=="rss",Subscription.looksPrivate(url) {
-                    Text("这是带密钥的私人订阅。地址只保存在这台 Mac 的订阅设置里，笔记里不写音频地址。").foregroundStyle(.secondary).font(.callout)
-                }
-            }
-            Text("添加后默认手动刷新。可在来源右侧的更多菜单里开启自动刷新。").foregroundStyle(.secondary).font(.callout)
-            if !message.isEmpty {Text(message).foregroundStyle(.red)}
-            HStack{
-                Spacer()
-                Button("取消"){dismiss()}.keyboardShortcut(.cancelAction)
-                Button("添加"){
-                    let title=name.trimmingCharacters(in:.whitespacesAndNewlines)
-                    guard !title.isEmpty, let url=URL(string:address.trimmingCharacters(in:.whitespacesAndNewlines)), LocalTasks.valid(url) else {message="请填写名称和有效的 HTTPS 地址。";return}
-                    guard !jobs.subscriptions.contains(where:{$0.url==url}) else {message="已订阅此地址。";return}
-                    guard !SourceReach.isUnreadable(url) else {message=SourceReach.refusal;return}
-                    guard let domain=(kind=="信息" || format != "rss") ? "" : SubscriptionDesk.mediaHost(host) else {message="请检查托管域名。";return}
-                    jobs.subscriptions.insert(.init(title:title,kind:kind,url:url,mediaHost:domain,format:format,legacyGroup:kind=="信息" ? SubscriptionDesk.normalizedGroup(group):nil),at:0)
-                    added();dismiss()
-                }.keyboardShortcut(.defaultAction)
-            }
-        }.textFieldStyle(.roundedBorder).padding(26).frame(width:440)
     }
 }
 

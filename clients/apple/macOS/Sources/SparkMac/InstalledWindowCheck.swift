@@ -113,6 +113,13 @@ enum InstalledWindowCheck {
                 model.go(.today)
                 try await Task.sleep(for:.milliseconds(220))
                 model.go(.profile)
+                model.profileTab = switch id {
+                case "jobs","chapterBackfill","recent": .tasks
+                case "contentUpdates","publicSubscriptions","localTasks": .subscriptions
+                case "appearance","models": .preferences
+                case "gettingStarted": .account
+                default: .library
+                }
                 try await Task.sleep(for:.milliseconds(420))
                 guard let content = window.contentView,
                       let row = button(content,"profile." + id), row.accessibilityPerformPress()
@@ -136,6 +143,7 @@ enum InstalledWindowCheck {
                 try await Task.sleep(for:.milliseconds(240))
                 for id in ["service.team", "service.cloud", "account.cloud"] {
                     model.go(.profile)
+                    model.profileTab = id == "account.cloud" ? .account : .library
                     try await Task.sleep(for:.milliseconds(480))
                     if id == "service.team" { try await capture("mine-connected-" + role) }
                     guard let content = window.contentView,
@@ -171,6 +179,7 @@ enum InstalledWindowCheck {
                     try await Task.sleep(for:.milliseconds(500))
                 }
                 model.go(.profile)
+                model.profileTab = .tasks
                 try await Task.sleep(for:.milliseconds(600))
                 guard let content = window.contentView, button(content,"profile.recent")?.accessibilityPerformPress() == true
                     else { throw Failure.route }

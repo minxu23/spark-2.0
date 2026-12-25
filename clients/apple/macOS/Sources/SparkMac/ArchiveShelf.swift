@@ -39,7 +39,7 @@ extension ShelfPage {
     return columns {
       heading(view.group.isEmpty ? kind : view.group, "\(sorted.count) 篇") {
         if kind == "报告" { choice("全部状态", ["草稿", "已完成", "未标注"], \.reportState) }
-        if kind == "随手记" && ws.isLocal { link("新建笔记") { ws.tools("收录") } }
+        if kind == "随手记" && ws.isLocal { link("新建笔记") { ws.tools("随手记") } }
       }
       ForEach(buckets.keys.sorted(by: >), id: \.self) { key in
         if kind == "简报" { Text(key).font(.headline).padding(.top, 24) }

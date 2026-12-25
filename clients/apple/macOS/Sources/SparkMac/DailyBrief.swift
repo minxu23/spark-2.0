@@ -6,14 +6,13 @@ struct BriefStory {
     let fact: String
     let insight: String
     let sources: [String]
-    var isRisk = false
 
     static let introduction = "上周你问，推理成本下降，意味着耗电减少吗？今天从机房的供电计划说起，再看模型怎样分配算力、学习纠错。"
     static let items: [BriefStory] = [
         .init(topic: "算力与能源", title: "机柜到货，电网却未必就绪",
               fact: "OCP 的演讲把供电时间列入机房的建设计划。即使设备已经到货，项目仍要等到电网能提供足够的电力才能投产。",
               insight: "单次推理更省电，总用电量仍可能上升。假设每次耗电减半，请求量增至三倍，总用电量就会增加一半。评估扩建需求时，还要看请求量。",
-              sources: ["grid", "clip", "hypothesis"], isRisk: true),
+              sources: ["grid", "clip", "hypothesis"]),
         .init(topic: "推理效率", title: "模型开始按问题难度分配算力",
               fact: "DeepMind 讨论了如何在有限的计算预算里，让模型直接回答简单问题，把更多时间留给需要分步验证的难题。",
               insight: "比较两个模型的推理成本时，可以把简单和困难的问题分开看。平均成本下降，可能只是简单问题占比更高。",
