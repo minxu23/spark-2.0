@@ -31,11 +31,18 @@ private struct MainPage<Buttons: View, Tools: ToolbarContent>: ViewModifier {
             }
             .toolbar(isPhone ? .hidden : .automatic, for: .navigationBar)
             .onScrolled { isScrolled = $0 }
-            .safeAreaInset(edge: .top, spacing: 0) { if isPhone { top } }
+            .safeAreaInset(edge: .top, spacing: 0) { if isPhone { PageTop(title: title, isScrolled: isScrolled) { buttons } } }
             .aboveTabs()
     }
+}
 
-    private var top: some View {
+/// How the top of a main page of the phone looks. One place to change it for all of them.
+private struct PageTop<Buttons: View>: View {
+    let title: String
+    let isScrolled: Bool
+    @ViewBuilder let buttons: Buttons
+
+    var body: some View {
         HStack(spacing: 12) {
             Text(title).lettered(.page).foregroundStyle(Color.tone(.ink)).lineLimit(1)
                 .padding(.top, 7).accessibilityAddTraits(.isHeader)

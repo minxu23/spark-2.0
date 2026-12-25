@@ -18,6 +18,7 @@ extension Connection {
         picks?.removeAll { $0.item.away != nil }
         opened.removeAll { $0.key.isAway || $0.device != nil }
         if resumed?.item.away != nil { resumed = nil }
+        begun.removeAll { $0.item.away != nil }
         passed = passed.filter { !$0.isAway }
         // Its sources have names too.
         let hadFacets = facets.value != nil || facets.loading
@@ -34,6 +35,7 @@ extension Connection {
         picks?.removeAll { $0.item.key == key }
         opened.removeAll { $0.key == key }
         if resumed?.item.key == key { resumed = nil }
+        begun.removeAll { $0.item.key == key }
     }
 
     /// Asks the service again for its list.
@@ -218,8 +220,14 @@ extension Connection {
         }
         // One that is gone or was read elsewhere gives way to the next.
         let latest = all.sorted { $0.moved > $1.moved }.prefix(20), found = await rows(latest.map(\.key))
-        let first = latest.lazy.compactMap { one in found[one.key].map { Resumed(item: $0, moved: one.moved) } }.first { self.merged($0.item).read != true }
-        if resumed != first { resumed = first }
+        var three = [Resumed](), seen = Set<ShelfItem.Key>()
+        for one in latest where three.count < 3 {
+            guard let item = found[one.key], merged(item).read != true, !names(item.key).contains(where: seen.contains) else { continue }
+            seen.formUnion(names(item.key))
+            three.append(Resumed(item: item, moved: one.moved))
+        }
+        if begun != three { begun = three }
+        if resumed != three.first { resumed = three.first }
         // It does not stand among the recommended ones as well, and those that were read give way to others.
         if picks != nil { await pick() }
     }
@@ -243,10 +251,10 @@ extension Connection {
     public func pick(others: Bool = false) async {
         guard let library = session?.library else { return }
         // One that stands under 「继续阅读」 by now is not recommended as well.
-        let now = picks ?? [], kept = now.filter { $0.item.key != self.resumed?.item.key }, open = kept.filter { merged($0.item).read != true }
+        let taken = Set(([resumed].compactMap { $0 } + begun).map(\.item.key))
+        let now = picks ?? [], kept = now.filter { !taken.contains($0.item.key) }, open = kept.filter { merged($0.item).read != true }
         if others { passed.formUnion(now.map(\.item.key)) } else if kept.count == 3, !open.isEmpty { return await renewPicks() }
-        let resumed = resumed.map { [$0.item.key] } ?? []
-        func choose() async -> [Pick] { (try? await library.picks(store.states, without: passed.union(resumed), guests?.snapshot)) ?? [] }
+        func choose() async -> [Pick] { (try? await library.picks(store.states, without: passed.union(taken), guests?.snapshot)) ?? [] }
         var new = await choose()
         // With so few articles there may be room for one that came since.
         if !others, !open.isEmpty { new = Array((open + new.filter { one in !open.contains { $0.item.key == one.item.key } }).prefix(3)) }

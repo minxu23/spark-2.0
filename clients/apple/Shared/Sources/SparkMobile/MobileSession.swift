@@ -23,6 +23,8 @@ import SparkCore
     public let store: ReadingStore
     /// The article read last on this phone, when no other device read later.
     public internal(set) var resumed: Resumed?
+    /// The articles left in the middle, the one read last first, three at most. Only for the lists of this phone.
+    public internal(set) var begun = [Resumed]()
     /// What was opened last, on any device.
     public internal(set) var opened = [Opened]()
     public let openings: Remote<[ContinuityActivity]>
@@ -532,6 +534,7 @@ import SparkCore
         reading.change { $0.filter { $0.target != .resource(kind: key.kind, id: key.id) } }
         opened.removeAll { $0.key == key }
         if resumed?.item.key == key { resumed = nil }
+        begun.removeAll { $0.item.key == key }
         local = local.mapValues { $0.filter { $0.key != key } }
     }
 
@@ -540,6 +543,7 @@ import SparkCore
         sync.stop()
         hidePages()
         (known, lists, searches, reviews, local, resumed, opened) = ([:], [:], [:], [:], [:], nil, [])
+        begun = []
         if !keepsQuotes { store.dropQuotes(); drafts.erase(); offline.erase() }
         store.flush()
     }

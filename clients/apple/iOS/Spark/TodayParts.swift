@@ -53,7 +53,7 @@ struct TodayStatus: View {
         if let problem = feeds?.problem { return Line(text: problem, tone: .warm, hint: "打开订阅") { open(.feeds) } }
         if let progress = feeds?.progress { return Line(text: "正在检查订阅，\(progress.done)/\(progress.total)", hint: "打开订阅") { open(.feeds) } }
         if let waiting = episodes?.open.count, waiting > 0 { return Line(text: "\(waiting) 篇等待整理", hint: "打开整理任务") { open(.jobs) } }
-        let day = Date().dayWords, facets = connection.facets.value
+        let day = Date().dayWords + " " + Date().formatted(.dateTime.weekday(.wide).locale(Locale(identifier: "zh-Hans"))), facets = connection.facets.value
         guard let facets, let unread = facets.lists?.unread else { return Line(text: day) }
         return Line(text: day + "，" + (facets.total == 0 ? "暂无资料" : unread == 0 ? "全部已读" : "\(unread.words) 篇未读"))
     }
