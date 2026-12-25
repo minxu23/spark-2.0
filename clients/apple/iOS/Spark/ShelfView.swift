@@ -12,7 +12,7 @@ struct ShelfView: View {
     @State private var trashing = false
     @State private var adding: Adding?
     @State private var topics: Int?
-    @ScaledMetric(relativeTo: .body) private var tileWidth = 150.0
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(MobileSession.self) private var session
     @Environment(\.isPhone) private var isPhone
 
@@ -23,6 +23,10 @@ struct ShelfView: View {
             overview
                 .navigationDestination(item: $place.visit) { key in
                     if let page = connection.page(key) { ReaderView(page: page).id(key) }
+                }
+                // Over the overview on a phone. Elsewhere they take the column of the article, which has room for them.
+                .navigationDestination(isPresented: Binding(get: { place.topics && width == .compact }, set: { if !$0, width == .compact { place.topics = false } })) {
+                    if let episodes { TopicsPage(connection: connection, episodes: episodes) }
                 }
                 .columnButton()
                 .paperBehindTabs()
@@ -43,7 +47,11 @@ struct ShelfView: View {
                 .paperBehindTabs()
                 .listWidth(upTo: place.fold)
         } detail: {
-            ReadingColumn(connection: connection, selection: place.shelf)
+            if place.topics, width != .compact, let episodes {
+                NavigationStack { TopicsPage(connection: connection, episodes: episodes) }.besideFold()
+            } else {
+                ReadingColumn(connection: connection, selection: place.shelf)
+            }
         }
         .navigationSplitViewStyle(.balanced)
         // Beside the bar as well, whose search field would run across it. An article has a column of its own.
@@ -62,14 +70,21 @@ struct ShelfView: View {
                 (place.steps.article, place.steps.from, place.shelf) = (article, place.steps.deepest, nil)
             }
         }
+        .onChange(of: place.shelf) { if place.shelf != nil { place.topics = false } }
+        // 「全部文章」 among the highlights of the week leads to the notes.
+        .onChange(of: place.review) { if place.tab == .shelf, place.review == .notes { place.tab = .review } }
         .onChange(of: place.base) {
-            place.steps = GatheredSteps()
+            if place.keptSteps == nil || place.keptSteps != place.base { place.steps = GatheredSteps() }
+            place.keptSteps = nil
+            if place.base != nil { place.topics = false }
             // Every part of the shelf keeps its own search words.
             (place.shelf, place.search) = (nil, connection.list(place.base ?? ShelfFilter()).query)
             // There the overview lies over the list, so it leaves once something is chosen.
             if !place.wide, width != .compact { withAnimation(still ? nil : .default) { columns = .doubleColumn } }
         }
     }
+
+    private var episodes: Episodes? { connection.isLocal ? session.episodes : nil }
 
     private var fitting: NavigationSplitViewVisibility {
         place.wide && place.notesOwners[.shelf] == nil ? .all : place.leavesList(on: .shelf) ? .detailOnly : .doubleColumn
@@ -81,6 +96,10 @@ struct ShelfView: View {
             if let problem = connection.facets.problem {
                 Note(text: problem, action: ("重试", { Task { await connection.facets.load() } })).plainRow()
             }
+            // Before anything is counted as well, so that nothing moves.
+            if connection.hasLists || connection.isLocal {
+                tiles(connection.facets.value).plainRow().listRowInsets(EdgeInsets(top: 9, leading: 21, bottom: 0, trailing: 21))
+            }
             if isPhone {
                 Button { place.search(ShelfFilter(), isPhone: true) } label: {
                     HStack(spacing: 10) { Image(.search).accessibilityHidden(true); Text("搜索"); Spacer(minLength: 0) }
@@ -90,7 +109,6 @@ struct ShelfView: View {
                 .buttonStyle(.plain).plainRow().listRowInsets(EdgeInsets(top: 9, leading: 21, bottom: 0, trailing: 21))
             }
             if let facets = connection.facets.value {
-                tiles(facets).plainRow().listRowInsets(EdgeInsets(top: 14, leading: 21, bottom: 0, trailing: 21))
                 TitledSection {
                     ForEach(connection.shelves, id: \.self) { filter in
                         let unread = connection.unread(of: filter) ?? 0
@@ -110,7 +128,7 @@ struct ShelfView: View {
             if connection.isLocal { await connection.refreshGuests() }
             await connection.facets.load()
         }
-        .task(id: TopicsKey(connection, session)) { if connection.isLocal { topics = await session.episodes?.topics()?.all.count } }
+        .task(id: TopicsKey(connection, session)) { if let episodes { topics = await episodes.topics()?.all.count } }
         .sheet(isPresented: $trashing) { TrashView(connection: connection, other: connection.guests?.service) }
         .adds($adding, to: connection)
         .mainPage("书架") { AddMenu(adding: $adding) } tools: {
@@ -122,38 +140,53 @@ struct ShelfView: View {
     private struct Tile: Identifiable {
         let title: String
         let icon: Image
-        let count: Int
+        /// Empty until it is counted.
+        let count: String
         let isOpen: Bool
         let open: () -> Void
         var id: String { title }
     }
 
-    private func tiles(_ facets: ShelfFacets) -> some View {
-        func part(_ list: ShelfFilter.Collected, _ icon: Image, _ count: Int) -> Tile {
+    /// The fixed ones in two columns, always in the same places, and below them what a service brings.
+    private func tiles(_ facets: ShelfFacets?) -> some View {
+        func part(_ list: ShelfFilter.Collected, _ icon: Image, _ count: Int?) -> Tile {
             let filter = ShelfFilter(list: list)
-            return Tile(title: filter.title, icon: icon, count: count, isOpen: place.base == filter && width != .compact) { place.base = filter }
+            return Tile(title: filter.title, icon: icon, count: count?.words ?? "", isOpen: place.base == filter && width != .compact) { place.base = filter }
         }
-        var all = [Tile]()
-        if connection.hasLists, let lists = facets.lists {
-            all = [part(.starred, Image(.star), connection.count(.starred, service: lists.starred)), part(.later, Image(.later), connection.count(.later, service: lists.later)),
-                   part(.notes, Image(.notes), connection.count(.notes, service: lists.notes))]
-            if let shared = lists.shared, shared > 0 { all.append(part(.shared, Image(systemName: "person.2"), shared)) }
+        let lists = facets?.lists
+        var all = [part(.starred, Image(.star), lists.map { connection.count(.starred, service: $0.starred) }),
+                   part(.later, Image(.later), lists.map { connection.count(.later, service: $0.later) })]
+        if episodes != nil {
+            all.append(Tile(title: "主题", icon: Image(systemName: "line.3.horizontal.decrease"), count: topics?.words ?? "", isOpen: place.topics && width != .compact) {
+                (place.base, place.shelf, place.topics) = (nil, nil, true)
+            })
         }
-        if let topics { all.append(Tile(title: "主题", icon: Image(systemName: "line.3.horizontal.decrease"), count: topics, isOpen: false) { (place.review, place.tab) = (.topics, .review) }) }
-        // As many beside each other as there is room for.
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 10)], spacing: 10) {
-            ForEach(all) { tile in
-                Button(action: tile.open) {
-                    HStack(spacing: 10) {
-                        tile.icon.font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).frame(width: 22).accessibilityHidden(true)
-                        Text(tile.title).font(.callout.weight(.semibold)).foregroundStyle(Color.tone(.ink)).lineLimit(1)
-                        Spacer(minLength: 0)
-                        Text(tile.count.words).font(.subheadline).monospacedDigit().foregroundStyle(Color.tone(.muted)).layoutPriority(1)
+        // Where only a service is shown, 「复盘」 has no notes, so they stay here.
+        if !connection.isLocal, connection.hasLists { all.append(part(.notes, Image(.notes), lists?.notes)) }
+        let fixed = all.count
+        if let words = connection.cloudWords {
+            let filter = ShelfFilter(list: .cloud)
+            all.append(Tile(title: filter.title, icon: Image(.cloud), count: words, isOpen: place.base == filter && width != .compact) { place.base = filter })
+        }
+        if connection.guests != nil || !connection.isLocal, connection.hasLists { all.append(part(.shared, Image(systemName: "person.2"), lists?.shared ?? 0)) }
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: textSize.isAccessibilitySize ? 1 : 2)
+        return VStack(spacing: 10) {
+            ForEach([Array(all.prefix(fixed)), Array(all.dropFirst(fixed))].filter { !$0.isEmpty }, id: \.first!.id) { group in
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(group) { tile in
+                        Button(action: tile.open) {
+                            HStack(spacing: 10) {
+                                tile.icon.font(.system(size: 17)).foregroundStyle(Color.tone(.accent)).frame(width: 22).accessibilityHidden(true)
+                                Text(tile.title).font(.callout.weight(.semibold)).foregroundStyle(Color.tone(.ink)).lineLimit(1)
+                                Spacer(minLength: 0)
+                                Text(tile.count).font(.subheadline).monospacedDigit().foregroundStyle(Color.tone(.muted)).layoutPriority(1)
+                            }
+                            .padding(.horizontal, 14).frame(minHeight: 56)
+                            .background(Color.tone(tile.isOpen ? .side : .soft), in: RoundedRectangle(cornerRadius: 16)).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain).accessibilityLabel("\(tile.title)，\(tile.count)").accessibilityAddTraits(tile.isOpen ? .isSelected : [])
                     }
-                    .padding(.horizontal, 14).frame(minHeight: 56)
-                    .background(Color.tone(tile.isOpen ? .side : .soft), in: RoundedRectangle(cornerRadius: 16)).contentShape(.rect)
                 }
-                .buttonStyle(.plain).accessibilityLabel("\(tile.title)，\(tile.count)").accessibilityAddTraits(tile.isOpen ? .isSelected : [])
             }
         }
     }
@@ -194,7 +227,7 @@ extension ShelfFilter {
         case .notes: "读书笔记"
         case .unread: "未读"
         case .recent: "最近打开"
-        case .shared: "与我共享"
+        case .shared: "与我分享"
         case .cloud: "云端"
         case .all: !source.isEmpty ? source : category.isEmpty ? "全部资料" : category == Self.uncategorized ? "未分类" : category
         }
@@ -347,7 +380,7 @@ extension Connection {
 
     /// The parts of the shelf that stand beside this one. Nil when it stands alone.
     func siblings(of filter: ShelfFilter) -> [ShelfFilter]? {
-        let lists = [ShelfFilter.Collected.starred, .later] + (cloudWords == nil ? [] : [.cloud]) + (facets.value?.lists?.shared ?? 0 > 0 || filter.list == .shared ? [.shared] : [])
+        let lists = [ShelfFilter.Collected.starred, .later] + (cloudWords == nil ? [] : [.cloud]) + (guests != nil || facets.value?.lists?.shared ?? 0 > 0 || filter.list == .shared ? [.shared] : [])
         let all = lists.contains(filter.list) ? lists.map { ShelfFilter(list: $0) } : shelves
         return all.count > 1 && all.contains(filter) ? all : nil
     }

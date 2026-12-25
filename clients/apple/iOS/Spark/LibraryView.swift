@@ -167,6 +167,11 @@ struct ShelfListing: View {
     @State private var work = RowWork()
     /// What the person looks into from the head of 「今天」. The page stays open when its line leaves the list.
     @State private var status: StatusPage?
+    /// What 「新到」 and the card at the top of 「今天」 are made of.
+    /// Nil until it was read.
+    @State private var news: [Arrival]?
+    @State private var edition: Edition?
+    @State private var asking = false
     /// A page of its own that finds things. It leads on to everything, unless it looks through everything already.
     var search: Search?
     /// Whether 「今天」 has its column, which takes the suggestions and the parts of the shelf from the list.
@@ -189,6 +194,9 @@ struct ShelfListing: View {
     }
 
     /// Whether this part is one of those two, also while a search stands in its place.
+    /// 「今天」 of the lists of this phone.
+    private var isNews: Bool { list.onlyToday && search == nil && connection.isLocal && connection.hasFilters }
+
     private var gathers: Bool { connection.isLocal && ["会议", "播客"].contains(list.base.category) }
 
     @ViewBuilder private var part: some View {
@@ -303,9 +311,14 @@ struct ShelfListing: View {
                 ExpiryNote()
                 SyncQuestion(connection: connection.isLocal ? session.connection ?? connection : connection)
                 LibrarySyncQuestion()
+                if isNews, edition != nil || session.episodes != nil {
+                    TodayCard(edition: edition, read: { selection = $0 }, ask: session.episodes == nil ? nil : { asking = true })
+                        .disabled(work.picked != nil)
+                }
                 if connection.isLocal { head(picks) } else if connection.hasFilters { TodaySections(connection: connection, marks: marks, selection: selection, showsBrief: !hasColumn) }
             }
             savedThere
+            if isNews { arrived(picks) } else {
             TitledSection {
                 if connection.hasFilters, !list.onlyToday, !isPhone { ShelfChoices(connection: connection, list: list).plainRow() }
                 if isNotes { Button("写一条") { adding = .note }.buttonStyle(RoomyButton()).fontWeight(.medium).plainRow() }
@@ -336,6 +349,7 @@ struct ShelfListing: View {
                     FoldingTitle(list.onlyToday ? day.short : day.title, detail: list.onlyToday || isLast && list.hasMore ? "" : "\(day.items.count) 篇", isOpen: !isClosed) { list.closed.formSymmetricDifference([day.id]) }
                 } }
             }
+            }
             if !noted.isEmpty {
                 TitledSection {
                     ForEach(noted, id: \.key) { line($0, isUnderDay: false, isLast: $0.key == noted.last?.key) }
@@ -355,7 +369,16 @@ struct ShelfListing: View {
                 }
             }
         }
-        .modifier(RowQuestions(connection: connection, work: work, items: onScreen(picks, [open, noted, local])))
+        .modifier(RowQuestions(connection: connection, work: work, items: onScreen(picks, isNews ? [newest(picks).compactMap { if case .article(let item) = $0 { item } else { nil } }, local] : [open, noted, local])))
+        .task(id: News(stamp: connection.stamp, rows: list.items.count, total: connection.facets.value?.total, day: midnights, folded: connection.foldedNames)) {
+            guard isNews else { return }
+            // Every letter of a note counts as a change.
+            if news != nil, (try? await Task.sleep(for: .milliseconds(500))) == nil { return }
+            if let new = await connection.arrivals(folding: connection.foldedNames), let brief = await Optional(connection.edition()), !Task.isCancelled { (news, edition) = (new, brief) }
+        }
+        .fullScreenCover(isPresented: $asking) {
+            if let episodes = session.episodes { AskCover(episodes: episodes).environment(\.tabRoom, 0) }
+        }
         .task(id: Counted(stamp: connection.stamp, rows: list.items.count, folded: connection.foldedNames)) {
             guard connection.isLocal, !connection.foldedNames.isEmpty, let subscriptions = session.subscriptions else { return }
             // Every letter of a note counts as a change.
@@ -389,6 +412,49 @@ struct ShelfListing: View {
             await connection.refreshToday()
             // Goes on by itself when the person leaves the page.
             if connection.isLocal, let subscriptions = session.subscriptions { Task { await subscriptions.check() } }
+        }
+    }
+
+    private struct News: Equatable {
+        let stamp, rows: Int
+        let total: Int?
+        let day: Int
+        let folded: Set<String>
+    }
+
+    /// Ten lines of what came lately. A folded source stands once, and what the column beside already offers not again.
+    private func newest(_ picks: [Pick]) -> [Arrival] {
+        let offered = hasColumn && recommends ? Set(picks.map(\.item.key)) : []
+        let folded = connection.foldedNames
+        var sources = Set<String>()
+        return Array((news ?? []).compactMap { one -> Arrival? in
+            guard case .article(let found) = one else { return one }
+            let item = connection.merged(found)
+            if offered.contains(item.key) { return nil }
+            if work.picked == nil, let source = item.source, folded.contains(source), !sources.insert(source).inserted { return nil }
+            return .article(item)
+        }.prefix(10))
+    }
+
+    @ViewBuilder private func arrived(_ picks: [Pick]) -> some View {
+        let rows = newest(picks)
+        TitledSection {
+            if let problem = list.problem {
+                Note(text: problem, action: ("重试", { Task { await retry() } })).plainRow()
+            } else if let problem = connection.facets.problem ?? connection.reading.problem {
+                Note(text: "分类或继续阅读没有读到。\(problem)", action: ("重试", { Task { await connection.refreshToday() } })).plainRow()
+            }
+            if news != nil, list.loaded, !isBlank, rows.isEmpty, !list.loading { empty.plainRow() }
+            ForEach(rows) { one in
+                switch one {
+                case .article(let item): line(item, isUnderDay: false, isLast: one.id == rows.last?.id)
+                case .batch(let category, let name, let count, let updated):
+                    Button { place.openGathering(category, name) } label: { BatchRow(category: category, name: name, count: count, updated: updated) }
+                        .buttonStyle(.plain).linedRow(isLast: one.id == rows.last?.id).disabled(work.picked != nil)
+                }
+            }
+        } header: {
+            if !isBlank { SectionTitle("新到", action: ("全部", { place.open(ShelfFilter()) })) }
         }
     }
 
@@ -478,8 +544,9 @@ struct ShelfListing: View {
 
     /// One article may stand in several parts of the page.
     private func onScreen(_ picks: [Pick], _ parts: [[ShelfItem]]) -> [ShelfItem] {
-        var items = picks.map(\.item), seen = Set<ShelfItem.Key>()
-        if list.onlyToday, let resumed = connection.resumed { items.append(resumed.item) }
+        // On 「今天」 of this phone the recommended ones are only in the column, and what was begun is not for choosing several.
+        var items = isNews ? [] : picks.map(\.item), seen = Set<ShelfItem.Key>()
+        if list.onlyToday, !isNews, let resumed = connection.resumed { items.append(resumed.item) }
         if offersLater { items += laters }
         for part in parts { items += part }
         return items.filter { seen.insert($0.key).inserted }
@@ -535,7 +602,17 @@ struct ShelfListing: View {
     }
 
     @ViewBuilder private func head(_ picks: [Pick]) -> some View {
-        if let resumed = connection.resumed {
+        if isNews, !connection.begun.isEmpty, work.picked == nil {
+            let begun = connection.begun
+            TitledSection {
+                ForEach(begun, id: \.item.key) { one in
+                    let item = connection.merged(one.item)
+                    BegunRow(title: item.title, part: connection.progress(of: one.item), isBold: chosen(item))
+                        .itemRow(item.key, selected: chosen(item), isLast: one.item.key == begun.last?.item.key)
+                        .modifier(ItemActions(connection: connection, item: item, work: work))
+                }
+            } header: { SectionTitle("继续阅读") }
+        } else if !isNews, let resumed = connection.resumed {
             TitledSection {
                 ResumedRow(title: resumed.item.title, part: connection.progress(of: resumed.item) ?? 0, isBold: chosen(resumed.item))
                     .itemRow(resumed.item.key, selected: chosen(resumed.item), top: 4, bottom: 4, isLast: true)
@@ -544,7 +621,8 @@ struct ShelfListing: View {
         }
         // The last ones that were read give way as well.
         if recommends, !hasColumn {
-            recommended(picks)
+            // A phone, and a window without the column, has only what is new.
+            if !isNews { recommended(picks) }
         } else if isBlank {
             TitledSection {
                 ForEach(Adding.first) { start in

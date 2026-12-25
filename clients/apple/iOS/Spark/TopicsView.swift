@@ -58,77 +58,134 @@ private extension View {
 
 /// Where a tap on this page leads.
 private enum TopicStep: Hashable {
-    case topic(String), kind(Topics.Kind, single: Bool), alike, search
+    case topic(String), marks, alike, search
 }
 
-/// The topics of the library: what grew lately, the three kinds and the alike ones. A short list stands there as a whole.
+/// The topics of the library, reached from the shelf: the cloud, what the last seven days were about, all tags and the alike ones.
 struct TopicsPage: View {
     let connection: Connection
     let episodes: Episodes
     @State private var topics: Topics?
     @State private var step: TopicStep?
+    /// Nil for every kind.
+    @State private var kind: Topics.Kind?
+    @State private var byFresh = false
+    @State private var shown = 40
+    @State private var showsSingles = false
+    @Environment(\.dynamicTypeSize) private var size
+    @Environment(Place.self) private var place
 
     var body: some View {
         List {
             if let topics {
-                Text("\(topics.all.count.words) 个").lettered(.status).foregroundStyle(Color.tone(.muted)).plainRow()
-                if topics.all.isEmpty { Note(text: "暂无主题。写小结时会顺带给文章加标签，也可以在文章末尾自己加。").plainRow() }
-                if topics.isSmall {
-                    ForEach(topics.all) { one in Entry(name: one.name, detail: "\(one.count.words) 篇") { step = .topic(one.name) } }
-                } else {
-                    if !topics.latest.isEmpty { SectionTitle("近 30 天").plainRow() }
-                    ForEach(topics.latest) { one in Entry(name: one.name, detail: "新增 \(one.fresh.words) 篇") { step = .topic(one.name) } }
-                    SectionTitle("分类").plainRow()
-                    ForEach(Topics.Kind.allCases, id: \.self) { kind in Entry(name: kind.title, detail: "\(topics.of(kind).count.words) 个") { step = .kind(kind, single: false) } }
+                // The words of the cloud keep their size, so large letters get the list only.
+                if !size.isAccessibilitySize { TopicCloudView(topics: topics.all) { step = .topic($0) }.plainRow() }
+                WeekTopic(connection: connection) {
+                    // What 「全部文章」 there sets has to be a change.
+                    place.review = nil
+                    step = .marks
                 }
+                tags(topics)
                 if !topics.alike.isEmpty {
                     SectionTitle("整理").plainRow()
                     Entry(name: "相近主题", detail: "\(topics.alike.count.words) 组", isLast: true) { step = .alike }
                 }
             }
         }
-        .pageList().solidTop()
-        .besidePages(.topics, search: "搜索主题") { step = .search }
+        .pageList().centred().solidTop()
+        .smallTitle("主题")
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("搜索主题", image: .search) { step = .search }.tint(Color.tone(.ink)) } }
+        .subPage()
         .navigationDestination(item: $step) { destination($0) }
         .counts(connection, episodes, into: $topics)
+        .onChange(of: kind) { (shown, showsSingles) = (40, false) }
+        .onChange(of: byFresh) { (shown, showsSingles) = (40, false) }
+    }
+
+    @ViewBuilder private func tags(_ topics: Topics) -> some View {
+        let ofKind = kind.map(topics.of) ?? topics.all
+        // A long list keeps those with a single article behind one row.
+        let folds = !topics.isSmall && !byFresh
+        let several = folds ? ofKind.filter { $0.count > 1 } : ofKind, singles = folds ? ofKind.filter { $0.count == 1 } : []
+        let sorted = byFresh ? several.sorted { $0.fresh != $1.fresh ? $0.fresh > $1.fresh : $0.count > $1.count } : several
+        let rows = showsSingles ? sorted + singles : sorted
+        SectionTitle("全部标签", detail: "\(ofKind.count.words) 个").plainRow()
+        if topics.all.isEmpty {
+            Note(text: "暂无主题。写小结时会顺带给文章加标签，也可以在文章末尾自己加。").plainRow()
+        } else {
+            Chips(choices: [(title: "全部", value: Topics.Kind?.none)] + Topics.Kind.allCases.map { (title: $0.title, value: Optional($0)) }, chosen: [kind]) { kind = $0 }.plainRow()
+            Menu {
+                Picker("排列", selection: $byFresh) {
+                    Text("按篇数").tag(false)
+                    Text("近 30 天新增").tag(true)
+                }
+            } label: {
+                HStack(spacing: 4) { Text(byFresh ? "近 30 天新增" : "按篇数"); Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true) }
+                    .lettered(.status).foregroundStyle(Color.tone(.accent)).frame(minHeight: 44).contentShape(.rect)
+            }
+            .plainRow()
+            if ofKind.isEmpty { Note(text: "暂无主题。打开一个主题，可以在「更多」里改分类。").plainRow() }
+        }
+        // Two beside each other, one with very large letters. A row for each pair, so that a long list is made as it is scrolled.
+        let across = size.isAccessibilitySize ? 1 : 2, visible = Array(rows.prefix(shown))
+        ForEach(Array(stride(from: 0, to: visible.count, by: across)), id: \.self) { first in
+            HStack(alignment: .top, spacing: 16) {
+                ForEach(0..<across, id: \.self) { place in
+                    if first + place < visible.count { tag(visible[first + place]) } else { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+                }
+            }
+            .plainRow()
+        }
+        if rows.count > shown { Button("继续显示，还有 \((rows.count - shown).words) 个") { shown += 40 }.buttonStyle(RoomyButton()).plainRow() }
+        if !singles.isEmpty, !showsSingles { Entry(name: "仅 1 篇的主题", detail: "\(singles.count.words) 个", isLast: true) { showsSingles = true } }
+    }
+
+    private func tag(_ one: Topics.Topic) -> some View {
+        Button { step = .topic(one.name) } label: {
+            HStack(spacing: 8) {
+                Text(verbatim: one.name).lettered(.shelf).foregroundStyle(Color.tone(.ink)).lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Text(byFresh && one.fresh > 0 ? "新增 \(one.fresh.words)" : "\(one.count.words)").lettered(.status).foregroundStyle(Color.tone(.muted)).monospacedDigit().layoutPriority(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
+            .overlay(alignment: .bottom) { Color.tone(.rule).frame(height: 1) }
+        }
+        // A row with several buttons would otherwise answer to every tap at once.
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(one.name)，\(one.count) 篇")
     }
 
     @ViewBuilder private func destination(_ step: TopicStep) -> some View {
         switch step {
         case .topic(let name): TopicView(name: name, connection: connection, episodes: episodes)
-        case .kind(let kind, let single): KindPage(kind: kind, isSingle: single, connection: connection, episodes: episodes)
+        case .marks: WeekMarksPage(connection: connection)
         case .alike: AlikePage(connection: connection, episodes: episodes)
         case .search: TopicFindPage(connection: connection, episodes: episodes)
         }
     }
 }
 
-/// The topics of one kind, or only those with a single article.
-private struct KindPage: View {
-    let kind: Topics.Kind
-    let isSingle: Bool
+/// What the person read and marked in the last seven days, and the topic with the most highlights.
+private struct WeekTopic: View {
     let connection: Connection
-    let episodes: Episodes
-    @State private var topics: Topics?
-    @State private var shown = 40
-    @State private var topic: String?
-    @State private var singles = false
+    let open: () -> Void
+    @State private var back: LookBack?
 
     var body: some View {
-        let all = topics?.of(kind) ?? [], rows = all.filter { ($0.count == 1) == isSingle }
-        List {
-            if topics != nil {
-                Text("\((isSingle ? rows.count : all.count).words) 个").lettered(.status).foregroundStyle(Color.tone(.muted)).plainRow()
-                if all.isEmpty { Note(text: "暂无主题。打开一个主题，可以在「更多」里改分类。").plainRow() }
+        VStack(alignment: .leading, spacing: 4) {
+            if let back, let top = back.top {
+                Text("近 7 天，阅读 \(back.read.words) 篇，划线 \(back.marked.words) 处").lettered(.status).foregroundStyle(Color.tone(.muted))
+                SectionTitle(top.name)
+                Text("划线最多的主题，共 \(top.quotes.count.words) 处").lettered(.summary).foregroundStyle(Color.tone(.muted))
+                HStack(spacing: 24) {
+                    Button("查看划线", action: open)
+                    Button("不准确") { Task { await connection.dismiss(topic: top.name) } }
+                }
+                .buttonStyle(RoomyButton()).font(.callout.weight(.semibold))
             }
-            ForEach(rows.prefix(shown)) { one in Entry(name: one.name, detail: "\(one.count.words) 篇") { topic = one.name } }
-            if rows.count > shown { Button("继续显示，还有 \((rows.count - shown).words) 个") { shown += 40 }.buttonStyle(RoomyButton()).plainRow() }
-            if !isSingle, all.count > rows.count { Entry(name: "仅 1 篇的主题", detail: "\((all.count - rows.count).words) 个", isLast: true) { singles = true } }
         }
-        .topicPage(isSingle ? "\(kind.title)，仅 1 篇" : kind.title)
-        .navigationDestination(item: $topic) { TopicView(name: $0, connection: connection, episodes: episodes) }
-        .navigationDestination(isPresented: $singles) { KindPage(kind: kind, isSingle: true, connection: connection, episodes: episodes) }
-        .counts(connection, episodes, into: $topics)
+        .task(id: connection.stamp) { if let new = await connection.lookBack() { back = new } }
+        .plainRow()
     }
 }
 
