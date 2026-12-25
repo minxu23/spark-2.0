@@ -150,8 +150,8 @@ internal object Paper {
     /** What lies at an address that turned out to hold a PDF. */
     private suspend fun page(data: ByteArray, url: HttpUrl, tools: SiteTools): PageReader.Page {
         val words = words(data, tools)
-        val title = words.title.ifEmpty { titleOfFile(url.pathSegments.last { it.isNotEmpty() || url.pathSegments.size == 1 }) }
-        return PageReader.Page(title, words.text, stamped(words, tools), CATEGORY, kept(data, title))
+        val title = words.title.ifEmpty { titleOfFile(url.pathSegments.lastOrNull { it.isNotEmpty() } ?: url.host) }
+        return PageReader.Page(title, words.text + unkept(data), stamped(words, tools), CATEGORY, kept(data, title))
     }
 
     /** For a page that is no text of the web: the PDF that lies there without saying so in its address. */
@@ -205,12 +205,15 @@ internal object Paper {
             text = "> 正文没有取到，只存了 arXiv 上的摘要。\n\n" + SitePages.words(meta.summary)
         }
         title = title.ifEmpty { "arXiv $id" }
-        return PageReader.Page(title, text, meta?.facts ?: ArticleFacts(), CATEGORY, data?.let { kept(it, title) }.orEmpty())
+        return PageReader.Page(title, text + data?.let(::unkept).orEmpty(), meta?.facts ?: ArticleFacts(), CATEGORY, data?.let { kept(it, title) }.orEmpty())
     }
 
     /** The file itself stays beside its text when a service would take it as well. */
     private fun kept(data: ByteArray, title: String) =
         if (isPdf(data) && data.size <= MOST_KEPT) listOf(NamedFile(LocalLibrary.safeNames(listOf(title.firstPoints(80) + ".pdf")).first(), data)) else emptyList()
+
+    /** Says at the end of the text why there is no file. */
+    private fun unkept(data: ByteArray) = if (isPdf(data) && data.size > MOST_KEPT) "\n\n> PDF 超过 8 MB，没有存为附件。" else ""
 
     // PDF
 

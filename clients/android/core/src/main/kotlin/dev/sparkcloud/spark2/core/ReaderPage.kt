@@ -596,7 +596,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
     internal val keepsWords get() = connection.isLocal || state.value.document?.owner == connection.info.member && (item.kind != ResourceKind.DOC || connection.info.reports.version != 1 || isReport == false || isReport == null && item.key in connection.sync.own)
 
     fun setNote(id: String, text: String) = change { record ->
-        val note = text.firstPoints(Highlight.NOTE_LIMIT)
+        val note = SparkText.fitting(text, (record.highlights.firstOrNull { it.id == id } ?: gone[id])?.note.orEmpty(), Highlight.NOTE_LIMIT)
         // Another device took it away while the person was writing. The words count.
         val lost = gone.remove(id)?.takeIf { old -> note.isNotEmpty() && note != old.note && record.highlights.none { it.id == id } }?.copy(note = note, updated = connection.session.now(), agreed = null, sent = null)
         // Whoever edits one of two copies has looked at them.
@@ -624,7 +624,7 @@ class ReaderPage internal constructor(val item: ShelfItem, internal val connecti
 
     fun setReflection(text: String) = change {
         // What is written after that is the person's own.
-        it.copy(reflection = text.firstPoints(ReadingRecord.REFLECTION_LIMIT), reflectionOrigin = it.reflectionOrigin.takeIf { SparkText.hasVisibleText(text) })
+        it.copy(reflection = SparkText.fitting(text, it.reflection, ReadingRecord.REFLECTION_LIMIT), reflectionOrigin = it.reflectionOrigin.takeIf { SparkText.hasVisibleText(text) })
     }
 
     private fun change(edit: (ReadingRecord) -> ReadingRecord): Boolean {

@@ -438,6 +438,18 @@ let x = 1
         val own = Incoming.from(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, Uri.parse("file:///data/data/x")), app)
         assertEquals(1, own.missed)
         assertTrue(own.isEmpty)
+        for (name in listOf("", "0@")) {
+            val lent = Uri.parse("content://$name${app.packageName}.files/lent/a.txt")
+            shadowOf(app.contentResolver).registerInputStream(lent, "自己的文件".byteInputStream())
+            assertEquals(1, Incoming.from(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, lent), app).missed)
+        }
+    }
+
+    @Test fun knowsWhatItLeftInTheCache() {
+        val cache = java.nio.file.Files.createTempDirectory("cache").toFile()
+        listOf("lent/report.pdf", "page12.pdf", "PDFBox7.tmp", "heard/audio", "WebView/data", "other.pdf").forEach { java.io.File(cache, it).run { parentFile!!.mkdirs(); writeText("") } }
+        assertEquals(setOf("report.pdf", "page12.pdf", "PDFBox7.tmp"), leftovers(cache).map { it.name }.toSet())
+        cache.deleteRecursively()
     }
 
     @Test fun aLargePictureBecomesSmaller() = runBlocking {
@@ -957,6 +969,8 @@ let x = 1
         screen.onNode(hasSetTextAction() and androidx.compose.ui.test.hasContentDescription("公开昵称")).performTextInput("合成读者")
         screen.onNodeWithText("预览").performScrollTo().performClick()
         waitFor("我有权公开这些内容")
+        // Nobody should publish what they did not see.
+        screen.onNodeWithText("公开昵称：合成读者").assertIsDisplayed()
         shot("a7-preview")
         screen.onNodeWithText("我有权公开这些内容").performScrollTo().performClick()
         screen.onNodeWithText("发布").performScrollTo().performClick()
@@ -1095,6 +1109,10 @@ let x = 1
         click("锁起来的一篇")
         wait { screen.onAllNodesWithContentDescription("图片").fetchSemanticsNodes().isNotEmpty() }
         shot("b3-vault-article")
+        screen.onNodeWithText("附件：材料.pdf").performScrollTo().performClick()
+        waitFor("关闭")
+        click("关闭")
+        screen.onNodeWithText("附件：材料.pdf").assertIsDisplayed()
         click("锁上")
         waitFor("已锁上")
         screen.onNodeWithContentDescription("返回").performClick()

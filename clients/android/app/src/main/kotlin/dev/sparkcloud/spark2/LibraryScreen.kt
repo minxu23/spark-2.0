@@ -239,7 +239,7 @@ private fun Overview(connection: Connection, place: Place) {
             pulled = true
             scope.launch { try { connection.facets.load(); connection.refreshGuests(); research?.load() } finally { pulled = false } }
         }, Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
+            LazyColumn(Modifier.fillMaxSize(), place.shelfRows, contentPadding = PaddingValues(bottom = LocalRoom.current), horizontalAlignment = Alignment.CenterHorizontally) {
                 item("search") { SearchButton { place.search() } }
                 state.problem?.let { item { Inset { Note(it, "重试") { scope.launch { connection.facets.load() } } } } }
                 if (facets != null) {

@@ -112,7 +112,9 @@ import dev.sparkcloud.spark2.core.ShelfItem
 import dev.sparkcloud.spark2.core.WebAddress
 import dev.sparkcloud.spark2.core.canTag
 import dev.sparkcloud.spark2.core.confirmPlace
+import dev.sparkcloud.spark2.core.SparkText
 import dev.sparkcloud.spark2.core.firstPoints
+import dev.sparkcloud.spark2.core.fitting
 import dev.sparkcloud.spark2.core.leave
 import java.io.File
 import java.io.IOException
@@ -578,9 +580,11 @@ private fun Trouble(page: ReaderPage) {
 
 @Composable
 internal fun LimitedField(text: String, change: (String) -> Unit, name: String, hint: String, limit: Int) = Column {
-    Field(text, { change(it.firstPoints(limit)) }, name, hint = hint, lines = 12)
+    Field(text, { change(SparkText.fitting(it, text, limit)) }, name, hint = hint, lines = 12)
     val count = text.codePointCount(0, text.length)
-    if (count > limit * 9 / 10) Meta("$count/$limit")
+    // The words of two devices together may be more than a service takes.
+    if (count > limit) Text("$count/$limit，删短后才能同步。", color = Spark.colors.warm, style = Spark.meta)
+    else if (count > limit * 9 / 10) Meta("$count/$limit")
 }
 
 /** A look at the service brings nothing new into words that somebody is writing. */

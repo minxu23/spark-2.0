@@ -9,6 +9,23 @@ internal fun IntArray.text(start: Int, end: Int) = String(this, start, end - sta
 /** The first characters of a text that fit, without cutting one in two. */
 fun String.firstPoints(count: Int): String = if (codePointCount(0, length) <= count) this else substring(0, offsetByCodePoints(0, count))
 
+/**
+ * What stays of [new] when no more than [limit] characters may stand where [old] stood. Only what was put in is cut, never what was there,
+ * also when that is too long already, because it came together from two devices.
+ */
+fun SparkText.fitting(new: String, old: String, limit: Int): String {
+    if (new.length <= limit) return new
+    val after = new.points()
+    val before = old.points()
+    val most = maxOf(limit, before.size)
+    if (after.size <= most) return new
+    var start = 0
+    while (start < before.size && before[start] == after[start]) start += 1
+    var end = 0
+    while (end < before.size - start && before[before.size - 1 - end] == after[after.size - 1 - end]) end += 1
+    return after.text(0, most - end) + after.text(after.size - end, after.size)
+}
+
 /** Recognizes a passage without keeping its words, so nothing of another person's text has to stay on this phone. */
 @Serializable
 data class PassageSeal(

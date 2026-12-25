@@ -322,8 +322,9 @@ private class MarkableView(context: Context, private val touch: () -> TextTouch)
         ViewCompat.setAccessibilityHeading(this, look.isHeading)
         if (written === new) return
         val isLatin = new.pieces.all { isLatin(it.text.text) }
-        // Finding the best line ends of a very long text takes too long.
-        breakStrategy = if (plain.length > 2000) LineBreaker.BREAK_STRATEGY_SIMPLE else LineBreaker.BREAK_STRATEGY_HIGH_QUALITY
+        // Finding the best line ends of a very long text takes too long. Up to Android 14 it also puts more into an aligned line
+        // than fits, and the last letters are cut off.
+        breakStrategy = if (plain.length > 2000 || look.justified && !canSpreadHan) LineBreaker.BREAK_STRATEGY_SIMPLE else LineBreaker.BREAK_STRATEGY_HIGH_QUALITY
         hyphenationFrequency = if (look.justified && isLatin) Layout.HYPHENATION_FREQUENCY_NORMAL else Layout.HYPHENATION_FREQUENCY_NONE
         justificationMode = when {
             !look.justified || look.isHeading -> Layout.JUSTIFICATION_MODE_NONE

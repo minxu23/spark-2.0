@@ -24,6 +24,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 open class SparkApp : Application() {
     private val root by lazy { File(filesDir, "Library") }
@@ -42,7 +44,21 @@ open class SparkApp : Application() {
     val session by lazy {
         MobileSession(devices, transport, scope, notes = File(filesDir, "Reading"),
                       standalone = PageCapture(this).let { capture -> Standalone(LocalLibrary(root), capture, Pictures, keys, listener(this, { capture.isOffline }) { isInFront }, SiteBrowser(this) { capture.isOffline }) { capture.isOffline } })
-            .also { WorkService.follow(this, it) }
+            .also { WorkService.follow(this, it); tidy(it) }
+    }
+
+    /** Files that another app was given, and those that stayed behind when the system ended Spark. */
+    private fun tidy(session: MobileSession) {
+        scope.launch {
+            // Somebody may still have one open. Nobody reads for a day without a break.
+            withContext(Dispatchers.IO) { leftovers(cacheDir).filter { System.currentTimeMillis() - it.lastModified() > 86_400_000 }.forEach { it.delete() } }
+            // What came from a service goes with its connection.
+            var isConnected = false
+            session.connection.collect { now ->
+                if (now == null && isConnected) withContext(Dispatchers.IO) { leftovers(cacheDir).forEach { it.delete() } }
+                isConnected = now != null
+            }
+        }
     }
 
     fun shown(on: Boolean) {
@@ -74,6 +90,10 @@ open class SparkApp : Application() {
     val vault by lazy { Vault(File(noBackupFilesDir, "Vault"), scope) }
     val vaultKey by lazy { VaultKey(this) }
 }
+
+/** What Spark puts into the cache under a name of its own, apart from the audio of an episode. */
+internal fun leftovers(cache: File): List<File> =
+    File(cache, "lent").listFiles().orEmpty().toList() + cache.listFiles().orEmpty().filter { it.isFile && (it.name.startsWith("PDFBox") || it.name.startsWith("page") && it.name.endsWith(".pdf")) }
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as SparkApp

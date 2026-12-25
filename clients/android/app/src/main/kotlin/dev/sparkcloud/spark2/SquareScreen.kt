@@ -25,6 +25,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -237,8 +238,7 @@ private fun Post(square: Square, post: Publication, isOwn: Boolean) = Wide {
     Column(Modifier.fillMaxWidth().padding(vertical = 14.dp), Arrangement.spacedBy(8.dp)) {
         Text(post.title, style = Spark.row, fontWeight = FontWeight.SemiBold)
         Meta(listOfNotNull(post.nickname, shortDay(post.created), post.kindTitle, if (post.withdrawn != 0L) "已撤回" else if (post.isHidden) "管理员已下架" else null).joinToString("，"))
-        // The marks for pictures would be read as words.
-        if (isLong && !isOpen) Text(remember(post.text) { PublicPictures.parts(post.text, post.pictures).filterIsInstance<PublicPictures.Part.Words>().joinToString("\n") { it.text }.take(FOLD) }, maxLines = 6, overflow = TextOverflow.Ellipsis)
+        if (isLong && !isOpen) Text(remember(post.text) { PublicPictures.beginning(post.text, post.pictures, FOLD) }, maxLines = 6, overflow = TextOverflow.Ellipsis)
         else PublicText(post.text, post.pictures) { square.pictures(post) }
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
             if (isLong) PlainLink(if (isOpen) "收起" else "全文") { isOpen = !isOpen }
@@ -290,14 +290,15 @@ fun PublishScreen(published: () -> Unit, close: () -> Unit) {
     }
     BackHandler(onBack = leave)
     LaunchedEffect(state.isPublished) { if (state.isPublished) { draft.close(); published() } }
-    Sheet(if (state.kind == PublicDraft.Kind.CLIP) "推荐到广场" else "公开划线", if (state.previews && !state.isSent) "修改" else "取消", leave) {
+    // Each of the two begins at its top, so that nobody publishes what they did not see.
+    SheetFrame(if (state.kind == PublicDraft.Kind.CLIP) "推荐到广场" else "公开划线", if (state.previews && !state.isSent) "修改" else "取消", leave) { key(state.previews) { Page {
         state.problem?.let { Text(it, color = Spark.colors.warm) }
         when {
             state.loading -> Working("正在准备公开的内容…")
             state.previews -> Preview(square, state) { session.work { draft.publish() } }
             state.title.isNotEmpty() || state.text.isNotEmpty() -> Writing(draft, state)
         }
-    }
+    } } }
     if (dropping) Question({ dropping = false }, { PlainButton("放弃", Spark.colors.warm) { dropping = false; draft.close(); close() } }, dismissButton = { PlainButton("继续") { dropping = false } },
                            title = { Text(if (state.isSent) "不再确认发布结果？" else "放弃这次公开？") },
                            text = { Text(if (state.isSent) "内容可能已经公开。请在「我发布的」里核对，不需要的可以撤回。" else "改过的文字不会保留。文章和笔记不变。") })

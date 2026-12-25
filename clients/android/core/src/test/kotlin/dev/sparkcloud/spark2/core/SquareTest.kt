@@ -90,6 +90,9 @@ class SquareTest {
         assertTrue(square.suggest("名", "info", "https://a.example/feed", "").words.contains("20 条"))
     }
 
+    @Test fun aFoldedTextBeginsWithItsWords() =
+        assertEquals("引言\n题目\n重点，见 站点", PublicPictures.beginning("> 引言\n\n［图片 1］\n\n## 题目\n\n**重点**，见 [站点](https://a.example)", 1, 400))
+
     @Test fun picturesKeepTheirPlaces() {
         val text = "一\n\n［图片 1］\n\n二\n\n［图片 2］\n\n三 ［图片 9］"
         assertEquals("一\n\n二\n\n［图片 1］\n\n三", PublicPictures.renumbered(text, listOf(1)))

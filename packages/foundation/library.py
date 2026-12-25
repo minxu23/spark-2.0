@@ -183,14 +183,19 @@ def _link(text):
     """The page that an article names as its origin. Only its beginning speaks of that, and a list of several pages has none."""
     lines = [line for line in reading.normalized(text).split("\n") if line][:20]
     found = {match[1] for match in map(_LINK.match, lines) if match}
-    if len(found) != 1 or len(link := found.pop()) > 2048:
-        return ""
+    return link if len(found) == 1 and may_be_told(link := found.pop()) else ""
+
+
+def may_be_told(link):
+    """Whether everybody may see the address, because it lets nobody in."""
+    if len(link) > 2048:
+        return False
     try:
         parts = urlsplit(link)
         names = [name for name, _ in parse_qsl(parts.query, keep_blank_values=True)]
     except ValueError:
-        return ""
-    return "" if "@" in parts.netloc or any(map(_SECRET.search, names)) else link
+        return False
+    return "@" not in parts.netloc and not any(map(_SECRET.search, names))
 
 
 def _finish(db, args, rows):
