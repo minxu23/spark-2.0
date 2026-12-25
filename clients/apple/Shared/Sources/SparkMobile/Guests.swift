@@ -391,7 +391,7 @@ extension LocalLibrary {
         }
     }
 
-    private func item(_ entry: Entry, _ lists: Joined, _ states: [String: State]) -> ShelfItem? {
+    func item(_ entry: Entry, _ lists: Joined, _ states: [String: State]) -> ShelfItem? {
         (try? JSONSerialization.data(withJSONObject: lists.row(entry, states[entry.id]))).flatMap { try? JSONDecoder().decode(ShelfItem.self, from: $0) }
     }
 
