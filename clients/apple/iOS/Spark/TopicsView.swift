@@ -2,80 +2,6 @@ import SparkCore
 import SparkMobile
 import SwiftUI
 
-/// The words of the cloud and where they stand, as in Spark 1.0 (`TagViews.swift`). The same tags always stand in the same places.
-struct TopicCloud {
-    struct Word: Identifiable {
-        let topic: Topics.Topic
-        let size: CGFloat
-        let isHeavy: Bool
-        /// The first third stands out most.
-        let tier: Int
-        var frame: CGRect
-        var id: String { topic.name }
-    }
-
-    static let most = 63
-    private static let sizes: ClosedRange<CGFloat> = 13...30, margin: CGFloat = 12
-    private(set) var words = [Word]()
-    private(set) var height: CGFloat = 0
-
-    /// `topics` begin with those of most articles. Every word goes outward from the middle until it has room.
-    init(_ topics: [Topics.Topic], width: CGFloat) {
-        guard width > 0 else { return }
-        let share = min(1, width * width / (350 * 350)), chosen = Array(topics.prefix(max(1, Int(CGFloat(Self.most) * share))))
-        guard let low = chosen.last.map({ sqrt(Double($0.count)) }), let high = chosen.first.map({ sqrt(Double($0.count)) }) else { return }
-        let scale = min(1.6, max(1, width / 400)), stretch: CGFloat = width > 500 ? 2.2 : 1.3
-        for (place, topic) in chosen.enumerated() {
-            let part = high > low ? CGFloat((sqrt(Double(topic.count)) - low) / (high - low)) : 0.5
-            let size = scale * (Self.sizes.lowerBound + (Self.sizes.upperBound - Self.sizes.lowerBound) * part), isHeavy = place < (chosen.count + 7) / 8
-            let text = (topic.name as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: isHeavy ? .medium : .regular)])
-            let box = CGSize(width: ceil(text.width) + 2, height: ceil(size * 1.15))
-            // It still stands in the list of all tags.
-            guard box.width <= width else { continue }
-            var angle: CGFloat = 0
-            while 2 * angle <= 6 * width {
-                let frame = CGRect(x: width / 2 + stretch * 2 * angle * cos(angle) - box.width / 2, y: 2 * angle * sin(angle) - box.height / 2, width: box.width, height: box.height)
-                if frame.minX >= 0, frame.maxX <= width, !words.contains(where: { $0.frame.insetBy(dx: -4, dy: -1).intersects(frame) }) {
-                    words.append(Word(topic: topic, size: size, isHeavy: isHeavy, tier: place * 3 / chosen.count, frame: frame))
-                    break
-                }
-                angle += 4 / max(2 * angle, 8)
-            }
-        }
-        guard let top = words.map(\.frame.minY).min(), let bottom = words.map(\.frame.maxY).max() else { return }
-        for index in words.indices { words[index].frame.origin.y += Self.margin - top }
-        height = bottom - top + 2 * Self.margin
-    }
-}
-
-struct TopicCloudView: View {
-    let topics: [Topics.Topic]
-    let open: (String) -> Void
-    @State private var width: CGFloat = 0
-
-    var body: some View {
-        let cloud = TopicCloud(topics, width: width)
-        // Measured beside the words, or they would keep the row as wide as it was before the phone was turned.
-        Color.clear.frame(height: cloud.height).frame(maxWidth: .infinity)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .overlay(alignment: .topLeading) {
-                ZStack(alignment: .topLeading) {
-                    ForEach(cloud.words) { word in
-                        Button { open(word.topic.name) } label: {
-                            Text(verbatim: word.topic.name).font(.system(size: word.size, weight: word.isHeavy ? .medium : .regular)).lineLimit(1).fixedSize()
-                                .foregroundStyle(Color.tone(word.tier == 0 ? .accent : word.tier == 1 ? .ink : .muted))
-                                .frame(minWidth: 44).contentShape(.rect)
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("\(word.topic.name)，\(word.topic.count) 篇")
-                        .position(x: word.frame.midX, y: word.frame.midY)
-                    }
-                }
-                .frame(width: width, height: cloud.height)
-            }
-    }
-}
-
 /// What the lists of topics are read from again.
 struct TopicsKey: Equatable {
     let stamp, count: Int
@@ -85,58 +11,201 @@ struct TopicsKey: Equatable {
     }
 }
 
-/// On the page of reports: the topics with several articles, and the way to all tags.
-struct TopicsSection: View {
-    let topics: Topics
-    let open: (ReviewChoice) -> Void
-    @Environment(\.dynamicTypeSize) private var size
-
-    var body: some View {
-        let cloud = topics.all.filter { $0.count >= SparkTags.least }
-        TitledSection {
-            // The words of the cloud keep their size, so large letters get the list only.
-            if !cloud.isEmpty, !size.isAccessibilitySize { TopicCloudView(topics: cloud) { open(.topic($0)) }.plainRow() }
-            if topics.all.isEmpty { Text("写小结时会顺带给文章加标签，也可以在文章末尾自己加。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() } else {
-                Button { open(.topics) } label: { TopicRow(name: "全部标签", detail: "\(topics.all.count) 个") }.buttonStyle(.plain).linedRow(top: 5, bottom: 5)
-            }
-        } header: { SectionTitle("主题") }
-    }
-}
-
 private struct TopicRow: View {
     let name, detail: String
 
     var body: some View {
         HStack {
-            Text(verbatim: name).font(.rowTitle).foregroundStyle(Color.tone(.ink))
+            Text(verbatim: name).lettered(.shelf).foregroundStyle(Color.tone(.ink))
             Spacer(minLength: 12)
-            Text(detail).font(.meta).foregroundStyle(Color.tone(.muted)).monospacedDigit()
-            Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Color.tone(.muted)).accessibilityHidden(true)
+            Text(detail).lettered(.status).foregroundStyle(Color.tone(.muted)).monospacedDigit()
+            Chevron()
         }
         .frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
     }
 }
 
-/// Every tag with the number of its articles.
-struct AllTopicsView: View {
+/// A row that leads on.
+private struct Entry: View {
+    let name: String
+    var detail = ""
+    var isLast = false
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) { TopicRow(name: name, detail: detail) }.buttonStyle(.plain).linedRow(top: 5, bottom: 5, isLast: isLast)
+    }
+}
+
+/// Reads the topics again whenever tags or the choices about them changed.
+private struct Counting: ViewModifier {
+    let connection: Connection
+    let episodes: Episodes
+    @Binding var topics: Topics?
+    @Environment(MobileSession.self) private var session
+
+    func body(content: Content) -> some View {
+        content.task(id: TopicsKey(connection, session)) { if let new = await episodes.topics() { topics = new } }
+    }
+}
+
+private extension View {
+    func counts(_ connection: Connection, _ episodes: Episodes, into topics: Binding<Topics?>) -> some View { modifier(Counting(connection: connection, episodes: episodes, topics: topics)) }
+
+    /// A page that is reached from the topics.
+    func topicPage(_ title: String) -> some View { pageList().solidTop().smallTitle(title).subPage() }
+}
+
+/// Where a tap on this page leads.
+private enum TopicStep: Hashable {
+    case topic(String), kind(Topics.Kind, single: Bool), alike, search
+}
+
+/// The topics of the library: what grew lately, the three kinds and the alike ones. A short list stands there as a whole.
+struct TopicsPage: View {
     let connection: Connection
     let episodes: Episodes
     @State private var topics: Topics?
-    @State private var query = ""
-    @State private var opened: String?
-    @Environment(MobileSession.self) private var session
+    @State private var step: TopicStep?
 
     var body: some View {
-        let words = query.trimmingCharacters(in: .whitespaces), rows = topics?.all.filter { words.isEmpty || $0.name.localizedCaseInsensitiveContains(words) } ?? []
-        List(rows) { topic in
-            Button { opened = topic.name } label: { TopicRow(name: topic.name, detail: "\(topic.count) 篇") }.buttonStyle(.plain).linedRow(top: 5, bottom: 5)
+        List {
+            if let topics {
+                Text("\(topics.all.count.words) 个").lettered(.status).foregroundStyle(Color.tone(.muted)).plainRow()
+                if topics.all.isEmpty { Note(text: "暂无主题。写小结时会顺带给文章加标签，也可以在文章末尾自己加。").plainRow() }
+                if topics.isSmall {
+                    ForEach(topics.all) { one in Entry(name: one.name, detail: "\(one.count.words) 篇") { step = .topic(one.name) } }
+                } else {
+                    if !topics.latest.isEmpty { SectionTitle("近 30 天").plainRow() }
+                    ForEach(topics.latest) { one in Entry(name: one.name, detail: "新增 \(one.fresh.words) 篇") { step = .topic(one.name) } }
+                    SectionTitle("分类").plainRow()
+                    ForEach(Topics.Kind.allCases, id: \.self) { kind in Entry(name: kind.title, detail: "\(topics.of(kind).count.words) 个") { step = .kind(kind, single: false) } }
+                }
+                if !topics.alike.isEmpty {
+                    SectionTitle("整理").plainRow()
+                    Entry(name: "相近主题", detail: "\(topics.alike.count.words) 组", isLast: true) { step = .alike }
+                }
+            }
         }
         .pageList().solidTop()
-        .overlay { if topics != nil, rows.isEmpty { Text(verbatim: words.isEmpty ? "还没有标签" : "没找到「\(words)」").font(.callout).foregroundStyle(Color.tone(.muted)) } }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜标签")
-        .smallTitle("全部标签")
-        .navigationDestination(item: $opened) { TopicView(name: $0, connection: connection, episodes: episodes) }
-        .task(id: TopicsKey(connection, session)) { if let new = await episodes.topics() { topics = new } }
+        .besidePages(.topics, search: "搜索主题") { step = .search }
+        .navigationDestination(item: $step) { destination($0) }
+        .counts(connection, episodes, into: $topics)
+    }
+
+    @ViewBuilder private func destination(_ step: TopicStep) -> some View {
+        switch step {
+        case .topic(let name): TopicView(name: name, connection: connection, episodes: episodes)
+        case .kind(let kind, let single): KindPage(kind: kind, isSingle: single, connection: connection, episodes: episodes)
+        case .alike: AlikePage(connection: connection, episodes: episodes)
+        case .search: TopicFindPage(connection: connection, episodes: episodes)
+        }
+    }
+}
+
+/// The topics of one kind, or only those with a single article.
+private struct KindPage: View {
+    let kind: Topics.Kind
+    let isSingle: Bool
+    let connection: Connection
+    let episodes: Episodes
+    @State private var topics: Topics?
+    @State private var shown = 40
+    @State private var topic: String?
+    @State private var singles = false
+
+    var body: some View {
+        let all = topics?.of(kind) ?? [], rows = all.filter { ($0.count == 1) == isSingle }
+        List {
+            if topics != nil {
+                Text("\((isSingle ? rows.count : all.count).words) 个").lettered(.status).foregroundStyle(Color.tone(.muted)).plainRow()
+                if all.isEmpty { Note(text: "暂无主题。打开一个主题，可以在「更多」里改分类。").plainRow() }
+            }
+            ForEach(rows.prefix(shown)) { one in Entry(name: one.name, detail: "\(one.count.words) 篇") { topic = one.name } }
+            if rows.count > shown { Button("继续显示，还有 \((rows.count - shown).words) 个") { shown += 40 }.buttonStyle(RoomyButton()).plainRow() }
+            if !isSingle, all.count > rows.count { Entry(name: "仅 1 篇的主题", detail: "\((all.count - rows.count).words) 个", isLast: true) { singles = true } }
+        }
+        .topicPage(isSingle ? "\(kind.title)，仅 1 篇" : kind.title)
+        .navigationDestination(item: $topic) { TopicView(name: $0, connection: connection, episodes: episodes) }
+        .navigationDestination(isPresented: $singles) { KindPage(kind: kind, isSingle: true, connection: connection, episodes: episodes) }
+        .counts(connection, episodes, into: $topics)
+    }
+}
+
+/// Tags that perhaps mean the same. Each pair is merged by hand, and can be taken back.
+private struct AlikePage: View {
+    let connection: Connection
+    let episodes: Episodes
+    @State private var topics: Topics?
+    @Environment(Place.self) private var place
+
+    var body: some View {
+        let pairs = topics?.alike ?? []
+        List {
+            if topics != nil {
+                Text("\(pairs.count.words) 组").lettered(.status).foregroundStyle(Color.tone(.muted)).plainRow()
+                if pairs.isEmpty { Note(text: "暂无相近主题。").plainRow() }
+            }
+            ForEach(pairs) { pair in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: pair.one.name).lettered(.shelf).foregroundStyle(Color.tone(.ink))
+                    Text(verbatim: "\(pair.one.count.words) 篇，另有「\(pair.other.name)」\(pair.other.count.words) 篇").lettered(.meta).foregroundStyle(Color.tone(.muted))
+                    HStack(spacing: 24) {
+                        Button("合并") { merge(pair) }
+                        Button("不是同一个") {
+                            Task { await episodes.setApart(pair) }
+                            place.undo = Undo(text: "以后不再列出这一组") { Task { await episodes.setApart(pair, false) } }
+                        }
+                    }
+                    .buttonStyle(RoomyButton()).font(.callout.weight(.semibold))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .linedRow(isLast: pair.id == pairs.last?.id)
+            }
+        }
+        .topicPage("相近主题")
+        .counts(connection, episodes, into: $topics)
+    }
+
+    private func merge(_ pair: Topics.Alike) {
+        let merge = connection.merge(topic: pair.other.name, into: pair.one.name)
+        place.undo = Undo(text: "已把「\(pair.other.name)」合并到「\(pair.one.name)」") { connection.unmerge(merge) }
+    }
+}
+
+/// Looks for topics by their names. Before the first word it lists what grew lately.
+private struct TopicFindPage: View {
+    let connection: Connection
+    let episodes: Episodes
+    @State private var topics: Topics?
+    @State private var typed = ""
+    @State private var topic: String?
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        let words = typed.trimmingCharacters(in: .whitespaces), rows = topics?.search(typed) ?? []
+        List {
+            if topics != nil, words.isEmpty, !rows.isEmpty { SectionTitle("近 30 天").plainRow() }
+            ForEach(rows.prefix(100)) { one in Entry(name: one.name, detail: words.isEmpty ? "新增 \(one.fresh.words) 篇" : "\(one.count.words) 篇") { topic = one.name } }
+            if topics != nil, !words.isEmpty, rows.isEmpty { Note(text: "没找到「\(words)」").plainRow() }
+        }
+        .topicPage("搜索主题")
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack(spacing: 10) {
+                Image(.search).accessibilityHidden(true)
+                TextField("搜索主题", text: $typed).focused($typing).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    .foregroundStyle(Color.tone(.ink)).frame(minHeight: 44)
+                if !typed.isEmpty {
+                    Button("清空", systemImage: "xmark.circle.fill") { typed = ""; typing = true }.labelStyle(.iconOnly).buttonStyle(.plain).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                }
+            }
+            .foregroundStyle(Color.tone(.muted))
+            .padding(.horizontal, 16).frame(minHeight: 46).background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23))
+            .padding(.horizontal, 21).padding(.vertical, 6).background(Color.tone(.paper))
+        }
+        .navigationDestination(item: $topic) { TopicView(name: $0, connection: connection, episodes: episodes) }
+        .counts(connection, episodes, into: $topics)
+        .onAppear { if topic == nil { typing = true } }
     }
 }
 
@@ -146,6 +215,7 @@ struct TopicView: View {
     let connection: Connection
     let episodes: Episodes
     @State private var articles: [Topics.Article]?
+    @State private var kind = Topics.Kind.technology
     @State private var opened: ReaderPage?
     @State private var discussing = false
     @State private var wish: ReviewWish?
@@ -176,11 +246,21 @@ struct TopicView: View {
         }
         .pageList().solidTop()
         .overlay { if articles?.isEmpty == true { Text("这个标签下已经没有文章").font(.callout).foregroundStyle(Color.tone(.muted)) } }
-        .smallTitle(articles.map { "\(name) · \($0.count) 篇" } ?? name)
+        .smallTitle(articles.map { "\(name) · \($0.count.words) 篇" } ?? name)
+        .subPage()
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu("更多", systemImage: "ellipsis.circle") {
+                    Picker("分类", selection: Binding(get: { kind }, set: { new in kind = new; Task { await episodes.setKind(name, new) } })) {
+                        ForEach(Topics.Kind.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                }
+            }
+        }
         .navigationDestination(item: $opened) { ReaderView(page: $0) }
-        .navigationDestination(isPresented: $discussing) { DiscussionView(discussion: episodes.discussion(.tag(name))) }
+        .navigationDestination(isPresented: $discussing) { DiscussionView(discussion: episodes.discussion(.tag(name))).countsAsReading() }
         .sheet(item: $wish) { ReviewSheet(wish: $0, episodes: episodes) }
-        .task(id: TopicsKey(connection, session)) { if let new = await episodes.topics() { articles = new.articles(on: name) } }
+        .task(id: TopicsKey(connection, session)) { if let new = await episodes.topics() { (articles, kind) = (new.articles(on: name), new.kind(name)) } }
     }
 }
 

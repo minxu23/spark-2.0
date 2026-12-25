@@ -16,6 +16,8 @@ struct ItemRow: View {
     /// The words of the search, and where they stand.
     var words: SearchWords?
     var hit: ShelfHit?
+    /// What stands in place of the summary, such as how much was noted.
+    var about: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -23,6 +25,8 @@ struct ItemRow: View {
                 .foregroundStyle(Color.tone(item.read == true ? .muted : .ink))
             if let hit {
                 Text(marked(hit.place.label, inside: false) + marked(hit.excerpt)).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(3).padding(.top, 3)
+            } else if let about {
+                if !about.isEmpty { Text(simplified: about).lettered(.summary).foregroundStyle(Color.tone(.muted)).padding(.top, 3) }
             } else if style == .shelf || style == .mixed, let summary = item.summary, !summary.isEmpty {
                 Text(simplified: summary).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(2).padding(.top, 3)
             }
