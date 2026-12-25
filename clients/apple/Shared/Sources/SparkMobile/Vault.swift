@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Observation
+import SparkCore
 
 /// 「保险箱」: articles that the person locked away in Spark 1.0, on this device for reading only.
 ///
@@ -324,7 +325,7 @@ struct VaultFolder: Sendable {
         let isHeader = name == VaultFormat.header
         let data = try source.read(name, limit: isHeader ? VaultFormat.headerLimit : VaultFormat.articleLimit)
         if isHeader { try VaultFormat.check(data, weakest: weakest) }
-        try data.write(to: making.appending(path: name), options: [.completeFileProtection, .withoutOverwriting])
+        try data.write(to: making.appending(path: name), options: Self.protected(.withoutOverwriting))
         return data.count
     }
 
@@ -347,7 +348,16 @@ struct VaultFolder: Sendable {
 
     func tries() -> Tries { (try? JSONDecoder().decode(Tries.self, from: Data(contentsOf: record))) ?? .init() }
     func keep(_ tries: Tries) {
-        if tries == .init() { try? manager.removeItem(at: record) } else if let data = try? JSONEncoder().encode(tries) { try? data.write(to: record, options: [.atomic, .completeFileProtection]) }
+        if tries == .init() { try? manager.removeItem(at: record) } else if let data = try? JSONEncoder().encode(tries) { try? data.write(to: record, options: Self.protected(.atomic)) }
+    }
+
+    /// Unreadable while the device is locked. A Mac, where only the tests run this, refuses the option.
+    private static func protected(_ options: Data.WritingOptions) -> Data.WritingOptions {
+        #if os(iOS)
+        options.union(.completeFileProtection)
+        #else
+        options
+        #endif
     }
 
     func header() throws -> Data { try Data(contentsOf: files.appending(path: VaultFormat.header)) }

@@ -5,7 +5,7 @@ import Testing
 
 /// All texts and passwords are synthetic.
 @MainActor struct VaultTests {
-    private static let password = "sample-Pass 1"
+    nonisolated private static let password = "sample-Pass 1"
 
     /// Files as Spark 1.0 writes them, with a weak derivation.
     private struct Box {
@@ -45,7 +45,7 @@ import Testing
 
     private func place() -> URL { FileManager.default.temporaryDirectory.appending(path: "spark-vault-" + UUID().uuidString, directoryHint: .isDirectory) }
     private func contents(_ folder: URL) throws -> [String: Data] {
-        try Dictionary(uniqueKeysWithValues: FileManager.default.contentsOfDirectory(atPath: folder.path()).map { ($0, try Data(contentsOf: folder.appending(path: $0))) })
+        try Dictionary(uniqueKeysWithValues: FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)).map { ($0, try Data(contentsOf: folder.appending(path: $0))) })
     }
 
     /// Written by the vault code of Spark 1.0 itself. The Mac's tests have more of them.
@@ -88,7 +88,7 @@ import Testing
         #expect(try contents(folder) == before)
         // Encrypted as they were, and nothing else.
         #expect(try contents(root.appending(path: "Files")) == before.filter { $0.key != "说明.txt" })
-        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path()) == ["Files"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false)) == ["Files"])
         #expect(try root.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
 
         #expect(await vault.unlock(Self.password))
@@ -134,7 +134,7 @@ import Testing
             #expect(await vault.bring(PickedVault(folder)) == false)
             #expect(vault.problem?.contains(words) == true, "\(vault.problem ?? "")")
             #expect(try contents(root.appending(path: "Files")) == kept)
-            #expect(try FileManager.default.contentsOfDirectory(atPath: root.path()) == ["Files"])
+            #expect(try FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false)) == ["Files"])
         }
         #expect(await vault.unlock(Self.password))
     }
@@ -153,6 +153,8 @@ import Testing
             return files[name]!
         }
         func cancel() { lock.withLock { isOver = true }; gate.signal() }
+        /// Whether a file was asked for. A semaphore may only be waited for outside async code.
+        var wasAsked: Bool { asked.wait(timeout: .now()) == .success }
     }
 
     @Test func copyingCanBeStoppedAndRepeated() async throws {
@@ -162,7 +164,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         let vault = Vault(root, weakest: 1000), source = SlowSource(box.files)
         let work = Task { await vault.bring(source) }
-        #expect(await until { source.asked.wait(timeout: .now()) == .success })
+        #expect(await until { source.wasAsked })
         // Looking meanwhile, as a page does that is opened again, takes nothing away.
         await vault.look()
         #expect(await vault.bring(SlowSource(box.files)) == false)
@@ -170,7 +172,7 @@ import Testing
         vault.stopBringing()
         #expect(await work.value == false)
         #expect(!vault.isBringing && vault.count == nil && vault.problem == nil)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path()).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false)).isEmpty)
         let again = SlowSource(box.files)
         for _ in 0..<2 { again.gate.signal() }
         #expect(await vault.bring(again))
@@ -188,7 +190,7 @@ import Testing
         let vault = Vault(root, weakest: 1000)
         await vault.look()
         #expect(vault.count == 1)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path()) == ["Files"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false)) == ["Files"])
         #expect(await vault.unlock(Self.password))
     }
 
@@ -245,7 +247,9 @@ import Testing
 
         // Locked while the password was still being tried.
         let work = Task { await vault.unlock(Self.password) }
-        #expect(await until { vault.isUnlocking })
+        // It begins when the test lets go of the main actor and takes several turns. A pause, as in `until`, may miss all of it.
+        for _ in 0..<1000 where !vault.isUnlocking { await Task.yield() }
+        #expect(vault.isUnlocking)
         vault.lock()
         #expect(await work.value == false)
         #expect(!vault.isOpen && vault.copyOfKey == nil)
