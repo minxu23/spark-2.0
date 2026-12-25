@@ -80,23 +80,26 @@ struct ReviewOverview: View {
     }
 
     var body: some View {
-        List {
-            if let back {
-                Text("近 7 天，阅读 \(back.read.words) 篇，划线 \(back.marked.words) 处").lettered(.status).foregroundStyle(Color.tone(.muted)).plainRow()
-                if let top = back.top { topic(top) }
-                if !back.quotes.isEmpty { quote(back.quotes) }
+        Group {
+            if let research = session.connection?.research {
+                List {
+                    ResearchTop.row(research) { find }
+                    ResearchFront(research: research, asks: session.episodes != nil, articles: connection.count(of: ShelfFilter()))
+                    looked
+                    entries
+                }
+                .pageList().centred()
+                .refreshable { await research.load(); await research.loadFront() }
+                .bluePage("复盘") { ToolbarItem(placement: .topBarTrailing) { find } }
+            } else {
+                List {
+                    looked
+                    if session.episodes != nil { ask.plainRow() }
+                    entries
+                }
+                .pageList().centred()
+                .mainPage("复盘") { find } tools: { ToolbarItem(placement: .topBarTrailing) { find } }
             }
-            if session.connection?.research != nil || session.episodes != nil {
-                ResearchCard(research: session.connection?.research, asks: session.episodes != nil, articles: connection.count(of: ShelfFilter()))
-            }
-            entry("读书笔记", Image(.notes), connection.count(of: ShelfFilter(list: .notes)).map { "\($0.words) 篇" }, .notes)
-            entry("复盘报告", Image(systemName: "doc.text"), connection.count(of: ShelfFilter(category: "报告")).map { "\($0.words) 篇" }, .reports)
-            entry("主题", Image(systemName: "line.3.horizontal.decrease"), topics.map { "\($0.words) 个" }, .topics, isLast: true)
-        }
-        .pageList()
-        .centred()
-        .mainPage("复盘") { Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: width == .compact) } } tools: {
-            ToolbarItem(placement: .topBarTrailing) { Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: width == .compact) } }
         }
         // Counted again whenever something was marked, read or tagged.
         .task(id: connection.stamp) {
@@ -105,6 +108,22 @@ struct ReviewOverview: View {
             if let new = await session.episodes?.topics() { topics = new.all.count }
         }
         .sheet(item: $noting) { NoteEditor(page: $0.page, id: $0.id, made: [], marking: marking, removable: false) }
+    }
+
+    private var find: some View { Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: width == .compact) } }
+
+    @ViewBuilder private var looked: some View {
+        if let back {
+            Text("近 7 天，阅读 \(back.read.words) 篇，划线 \(back.marked.words) 处").lettered(.status).foregroundStyle(Color.tone(.muted)).plainRow()
+            if let top = back.top { topic(top) }
+            if !back.quotes.isEmpty { quote(back.quotes) }
+        }
+    }
+
+    @ViewBuilder private var entries: some View {
+        entry("读书笔记", Image(.notes), connection.count(of: ShelfFilter(list: .notes)).map { "\($0.words) 篇" }, .notes)
+        entry("复盘报告", Image(systemName: "doc.text"), connection.count(of: ShelfFilter(category: "报告")).map { "\($0.words) 篇" }, .reports)
+        entry("主题", Image(systemName: "line.3.horizontal.decrease"), topics.map { "\($0.words) 个" }, .topics, isLast: true)
     }
 
     @ViewBuilder private func topic(_ top: LookBack.Top) -> some View {
@@ -134,6 +153,19 @@ struct ReviewOverview: View {
             .buttonStyle(PillButton())
         }
         .plainRow()
+    }
+
+    private var ask: some View {
+        Button { place.review = .discussion } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "bubble.left").accessibilityHidden(true)
+                Text("提问")
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Color.tone(.muted)).padding(.horizontal, 16).frame(minHeight: 46)
+            .background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 23)).contentShape(.rect)
+        }
+        .buttonStyle(.plain).accessibilityHint("向整个资料库提问，回答注明出处")
     }
 
     private func entry(_ title: String, _ icon: Image, _ detail: String?, _ choice: ReviewChoice, isLast: Bool = false) -> some View {
