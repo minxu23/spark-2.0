@@ -53,9 +53,18 @@ struct BlueTop<Buttons: View, Lines: View, Content: View>: View {
         }
         .clipShape(.rect(cornerRadius: isPhone ? 0 : 24))
         .padding(.horizontal, isPhone ? 0 : 16).padding(.vertical, isPhone ? 0 : 8)
+        .background {
+            GeometryReader { Color.clear.preference(key: BlueTopEdgeKey.self, value: $0.frame(in: .global).minY) }
+        }
         .selectionDisabled()
         .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.tone(.paper))
     }
+}
+
+/// Where the upper edge of a `BlueTop` stands on the screen.
+struct BlueTopEdgeKey: PreferenceKey {
+    static let defaultValue: CGFloat? = nil
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = value ?? nextValue() }
 }
 
 enum BlueTopMeasure {
@@ -147,20 +156,37 @@ struct BlueTileLabel: View {
     }
 
     var body: some View {
-        HStack(spacing: 9) {
-            image.foregroundStyle(icon).accessibilityHidden(true)
-            Text(title).lettered(.shelf).lineLimit(1)
-            Spacer(minLength: 4)
-            if let words { Text(words).lettered(.meta).lineLimit(1).monospacedDigit().opacity(0.72) }
+        // In a narrow column the name goes below the icon and the count.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 9) {
+                sign
+                name.fixedSize()
+                Spacer(minLength: 4)
+                count
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) { sign; Spacer(minLength: 0); count }
+                name.minimumScaleFactor(0.8)
+            }
+            .padding(.vertical, 6)
         }
+    }
+
+    private var sign: some View { image.foregroundStyle(icon).accessibilityHidden(true) }
+    private var name: some View { Text(title).lettered(.shelf).lineLimit(1) }
+    @ViewBuilder private var count: some View {
+        if let words { Text(words).lettered(.meta).lineLimit(1).monospacedDigit().opacity(0.72) }
     }
 }
 
 /// The buttons that are always there: white, with the icon in the accent. In the dark a light plate.
 struct FixedTileStyle: ButtonStyle {
+    /// The accent of the light appearance, which shows on the light plate in the dark too.
+    static var accent: Color { Color(UIColor.tone(.accent, of: appearance.palette).resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))) }
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .environment(\.tileIcon, Color(UIColor.tone(.accent, of: appearance.palette).resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))))
+            .environment(\.tileIcon, Self.accent)
             .foregroundStyle(Color(UIColor { UIColor.tone($0.userInterfaceStyle == .dark ? .paper : .ink, of: appearance.palette).resolvedColor(with: $0) }))
             .padding(.horizontal, 13).frame(maxWidth: .infinity, minHeight: 46, maxHeight: .infinity)
             .background(Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.93, alpha: 1) : .white }), in: .rect(cornerRadius: 14))

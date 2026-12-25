@@ -124,7 +124,7 @@ struct ShelfView: View {
         .task(id: TopicsKey(connection, session)) { if let episodes { topics = await episodes.topics()?.all.count } }
         .sheet(isPresented: $trashing) { TrashView(connection: connection, other: connection.guests?.service) }
         .adds($adding, to: connection)
-        .bluePage("书架") {
+        .bluePage("书架") { AddMenu(adding: $adding) } tools: {
             ToolbarItem(placement: .topBarTrailing) { Button("搜索", image: .search) { place.search(ShelfFilter(), isPhone: false) } }
             ToolbarItem(placement: .topBarTrailing) { AddMenu(adding: $adding) }
         }
@@ -180,7 +180,7 @@ struct ShelfView: View {
         return rows(all) { tile in
             Button(action: tile.open) { BlueTileLabel(tile.title, image: tile.icon, words: tile.count.isEmpty ? nil : tile.count) }
                 .buttonStyle(FixedTileStyle())
-                .overlay { if tile.isOpen { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.tone(.ink), lineWidth: 2) } }
+                .overlay { if tile.isOpen { RoundedRectangle(cornerRadius: 14).strokeBorder(FixedTileStyle.accent, lineWidth: 2.5) } }
         }
     }
 

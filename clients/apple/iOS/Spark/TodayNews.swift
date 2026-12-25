@@ -11,6 +11,8 @@ struct TodayTopContent<Status: View>: View {
     let read: (ShelfItem.Key) -> Void
     /// Nil where this phone has no model to ask.
     let ask: (() -> Void)?
+    /// While several rows are chosen nothing here opens.
+    var isPicking = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -34,6 +36,7 @@ struct TodayTopContent<Status: View>: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .disabled(isPicking)
             if let ask {
                 Button(action: ask) {
                     Text("提问，或交代一件事").lettered(.status).foregroundStyle(Color.tone(.muted)).lineLimit(1)
@@ -41,7 +44,7 @@ struct TodayTopContent<Status: View>: View {
                         .background(Color.blueField, in: .rect(cornerRadius: 23)).contentShape(.rect)
                 }
                 .buttonStyle(.plain).accessibilityHint("向整个资料库提问")
-                .layoutPriority(1)
+                .layoutPriority(1).disabled(isPicking)
             }
         }
     }
