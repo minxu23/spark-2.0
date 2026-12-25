@@ -114,6 +114,8 @@ public actor WritingClient {
         public var read, starred, later: Bool?
         /// Empty takes the remark away.
         public var remark: String?
+        /// All tags of the article. Empty takes them away.
+        public var tags: [String]?
         public var positions = [String: PersonalPosition]()
         public var marks = [String: Mark]()
         /// New words for marks whose place stays as it is.
@@ -124,13 +126,14 @@ public actor WritingClient {
         public init() {}
 
         public var isEmpty: Bool {
-            read == nil && starred == nil && later == nil && remark == nil && positions.isEmpty && marks.isEmpty && notes.isEmpty && removed.isEmpty
+            read == nil && starred == nil && later == nil && remark == nil && tags == nil && positions.isEmpty && marks.isEmpty && notes.isEmpty && removed.isEmpty
         }
 
         func payload(kind: ResourceKind, id: String, rev: Int, version: Int) -> [String: Any] {
             var fields = [String: Any](), remove = removed.sorted().map { "marksByID." + $0 }
             for (name, value) in [("read", read), ("starred", starred), ("later", later)] { if let value { fields[name] = value } }
             if let remark { if remark.isEmpty { remove.append("remark") } else { fields["remark"] = remark } }
+            if let tags { if tags.isEmpty { remove.append("tags") } else { fields["tags"] = tags } }
             if !positions.isEmpty {
                 fields["positions"] = positions.mapValues { place in
                     var value = [String: Any]()

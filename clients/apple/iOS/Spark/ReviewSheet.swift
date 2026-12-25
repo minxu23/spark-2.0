@@ -10,6 +10,7 @@ extension Review.Kind {
         case .topic: "来龙去脉"
         case .claims: "观点检验"
         case .picked: "综合小结"
+        case .tag: "主题综述"
         }
     }
     var about: String {
@@ -19,6 +20,7 @@ extension Review.Kind {
         case .topic: "一个主题怎么演变"
         case .claims: "当初的判断应验了没"
         case .picked: "几篇文章说的有什么异同"
+        case .tag: "一个标签下的内容合起来讲了什么"
         }
     }
     var icon: String {
@@ -28,6 +30,7 @@ extension Review.Kind {
         case .topic: "point.topleft.down.to.point.bottomright.curvepath"
         case .claims: "checkmark.seal"
         case .picked: "doc.on.doc"
+        case .tag: "tag"
         }
     }
 }
@@ -36,6 +39,8 @@ extension Review.Kind {
 struct ReviewWish: Identifiable {
     let kind: Review.Kind
     var articles = [String]()
+    /// The tag that a report is wanted about.
+    var topic = ""
     var id: String { kind.rawValue }
 }
 
@@ -56,7 +61,7 @@ struct ReviewSheet: View {
 
     /// All that the numbers depend on. Of the topic only whether there is one, because nobody searches before 「开始」.
     private var key: [Int] { [days, months, topic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0 : 1] }
-    private var review: Review { Review(wish.kind, days: days, topic: topic, months: months, articles: wish.articles) }
+    private var review: Review { Review(wish.kind, days: days, topic: wish.kind == .tag ? wish.topic : topic, months: months, articles: wish.articles) }
 
     var body: some View {
         NavigationStack {
@@ -75,6 +80,7 @@ struct ReviewSheet: View {
                             }
                         }
                     case .picked: LabeledContent("选了", value: "\(wish.articles.count) 篇")
+                    case .tag: LabeledContent("主题") { Text(verbatim: wish.topic) }
                     }
                 } footer: { FormWords(explanation) }
                 .listRowBackground(Color.tone(.soft))
@@ -122,6 +128,7 @@ struct ReviewSheet: View {
         case .clips: "存下来的文章归成几个话题、各自要点、关注点怎么变的。"
         case .topic: "按主题检索资料库，按时间排开写。"
         case .claims: "从写过小结的内容里摘出当时的判断，对照后来的内容。不填主题，就检验那段时间以前的全部判断。每次最多用较早的 \(Review.mostOld) 篇和之后的 \(Review.mostNew) 篇，都从最近的取起。"
+        case .tag: "把带这个标签的文章放在一起：合起来在讲什么、互相印证和有分歧的地方。"
         case .picked: "写出这几篇共同的话题、各自的要点和分歧。"
         }
     }
@@ -129,7 +136,8 @@ struct ReviewSheet: View {
     private var cost: String? {
         guard counted == key, let outlook, outlook.problem == nil, let model = episodes.assistant.choice?.model else { return nil }
         let what = switch wish.kind {
-        case .reading, .clips: (outlook.all > outlook.articles ? "一共 \(outlook.all) 篇，用最近的 \(outlook.articles) 篇。" : "") + "会把这 \(outlook.articles) 篇的标题、小结或开头，还有你的读后感、划线和笔记（每篇最多 12 处）发给 \(model)，问 1 次。"
+        case .reading, .clips: (outlook.all > outlook.articles ? "一共 \(outlook.all) 篇，用最近的 \(outlook.articles) 篇。" : "") + "会把这 \(outlook.articles) 篇的标题、小结或开头，还有你的标签、读后感、划线和笔记（每篇最多 12 处）发给 \(model)，问 1 次。" + (wish.kind == .clips ? "也会用到更早的剪藏各标签的篇数，和同一段时间里最多 20 篇相关文章的标题和一句话。" : "")
+        case .tag: (outlook.all > outlook.articles ? "一共 \(outlook.all) 篇，用最近的 \(outlook.articles) 篇。" : "") + "会把这 \(outlook.articles) 篇的标题、小结或开头发给 \(model)，问 1 次。"
         case .picked: "会把这 \(outlook.articles) 篇的正文，还有你的读后感、划线和笔记（每篇最多 12 处）发给 \(model)，问 1 次。太长的只取前面一部分。" + (outlook.articles < wish.articles.count ? "其余的没有正文，或者是报告、简报，不用。" : "")
         case .topic: "在 \(outlook.articles) 篇里检索。先把提到这个主题的几段文字发给 \(model) 弄清含义，再请它判断最多 \(Review.mostScreened) 篇的标题和片段是否相关，最后用最多 \(Review.mostOnTopic) 篇的小结或开头写。最多问 \(outlook.questions) 次。"
         case .claims: topic.trimmingCharacters(in: .whitespaces).isEmpty ? "会把 \(outlook.articles) 篇的小结发给 \(model)，最多问 \(outlook.questions) 次。"

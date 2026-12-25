@@ -17,6 +17,12 @@ import SwiftUI
     var wanted: [String]?
     /// Articles that one report is wanted about.
     var review: ReviewWish?
+    /// The article whose tags the person looks at.
+    var tagging: Tagging?
+
+    struct Tagging: Identifiable {
+        let id: ShelfItem.Key
+    }
 
     struct Shared: Identifiable {
         let id = UUID()
@@ -57,6 +63,7 @@ struct ItemActions: ViewModifier {
                 Button(later ? "移出稍后再读" : "稍后再读") { connection.set(.later, !later, of: item) }
                 Button(read ? "标为未读" : "标为已读") { connection.set(.read, !read, of: item) }
                 if let work {
+                    if item.kind == .doc { Button("标签…") { work.tagging = .init(id: item.key) } }
                     Button("分享…") { work.share(item, of: connection) }
                     if choosesMany { Button("选择多篇") { work.picked = [item.key] } }
                     if connection.canArchive(item) { Button("移到废纸篓", role: .destructive) { work.discarding = [item] } }
@@ -86,6 +93,7 @@ struct RowQuestions: ViewModifier {
             }
             .alert("没有完成", isPresented: Binding(get: { work.problem != nil }, set: { if !$0 { work.problem = nil } })) {} message: { Text(simplified: work.problem ?? "") }
             .sheet(item: $work.shared) { ShareSheet(item: $0.item).presentationDetents([.medium, .large]) }
+            .sheet(item: $work.tagging) { TagSheet(connection: connection, article: $0.id) }
             .modifier(SummaryQuestion(wanted: $work.wanted) { work.picked = nil })
             .sheet(item: $work.review) { wish in
                 if let episodes = session.episodes {

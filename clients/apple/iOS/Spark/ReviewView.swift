@@ -7,6 +7,9 @@ enum ReviewChoice: Hashable {
     case report(ShelfItem.Key)
     /// Questions to the library of this phone.
     case discussion
+    /// All tags, and the articles with one of them.
+    case topics
+    case topic(String)
 }
 
 /// Discussions and reports. The library of this phone makes its own; those of a service were made elsewhere, and asking there stays hidden until AI questions open on phones.
@@ -17,6 +20,7 @@ struct ReviewView: View {
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var wish: ReviewWish?
     @State private var work = RowWork()
+    @State private var topics: Topics?
     @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
@@ -38,6 +42,19 @@ struct ReviewView: View {
                         .besideFold()
                         .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
                 }
+            case .topics:
+                if let episodes {
+                    NavigationStack { AllTopicsView(connection: connection, episodes: episodes) }
+                        .besideFold()
+                        .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
+                }
+            case .topic(let name):
+                if let episodes {
+                    NavigationStack { TopicView(name: name, connection: connection, episodes: episodes) }
+                        .besideFold()
+                        .id(name)
+                        .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
+                }
             case nil:
                 ContentUnavailableView(connection.isLocal ? "选一篇复盘，或开始讨论" : "选一次讨论或一篇报告", systemImage: Place.Tab.review.symbol)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.tone(.paper))
@@ -48,6 +65,7 @@ struct ReviewView: View {
         .columns($columns, fitting: place.leavesList(on: .review) ? .detailOnly : .all, article: place.review)
         // What was interrupted goes on, as on the page of all tasks.
         .task { episodes?.resume() }
+        .task(id: TopicsKey(connection, session)) { if let new = await episodes?.topics() { topics = new } }
         .task { if !connection.reports.loaded, connection.sessions.value == nil { await load() } }
     }
 
@@ -67,6 +85,7 @@ struct ReviewView: View {
                     Section { ForEach(writing) { ReviewJobRow(job: $0, episodes: episodes).plainRow() } } header: { SectionTitle(writing.contains(where: \.isOpen) ? "正在写" : "没有写成") }
                 }
             }
+            if episodes != nil, let topics { TopicsSection(topics: topics) { place.review = $0 } }
             if let problem = sessions.problem ?? reports.problem {
                 Note(text: problem, action: ("重试", { Task { await load() } })).plainRow()
             }

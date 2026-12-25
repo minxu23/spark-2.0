@@ -767,7 +767,7 @@ import SparkCore
             let names = speakers?.mode == "multi" && words.named == nil ? "，发言人是根据上下文推测的" : ""
             parts.append("## 整理稿\n\n*由 \(client.choice.model) 根据\(source)整理\(names)，可能有改写或翻译误差。*\n\n" + EpisodePrompt.contained(script.text.trimmingCharacters(in: .whitespacesAndNewlines)))
         }
-        try await put(id, parts.joined(separator: "\n\n"), tldr: summary.tldr, client)
+        try await put(id, parts.joined(separator: "\n\n"), summary, client)
         // What was answered stays, so another try asks only for the rest.
         if let failure { throw ModelClient.Failure("已写好小结。整理稿没有写成：" + Self.message(failure)) }
         if let problem = script?.problem { throw ModelClient.Failure("已写好小结和整理稿，译文没有写全：" + Self.message(problem) + "重试只补缺的部分。") }
@@ -799,16 +799,17 @@ import SparkCore
         guard material.isWorkable else { throw ModelClient.Failure("正文太短，不用写小结。") }
         let ask = ask(.article(id), client)
         step(id, material.isPaper ? "正在写导读" : "正在写小结")
+        let used = try await usedTags(for: id, client)
         if material.isPaper {
             let text = await Self.plain(Paper.beforeReferences(ArticleTranslation.original(material.text))[...])
-            let guide = EpisodePrompt.parsePaper(try await ask(EpisodePrompt.paper(source: material.source, title: material.title, text: String(text.prefix(Paper.most))), 4000, 600))
-            try await put(id, Self.summary(guide, by: client, from: "原文", of: text.count, most: Paper.most, heading: "导读"), tldr: guide.tldr, client)
+            let guide = EpisodePrompt.parsePaper(try await ask(EpisodePrompt.paper(source: material.source, title: material.title, text: String(text.prefix(Paper.most)), used: used), 4000, 600))
+            try await put(id, Self.summary(guide.withoutTopics, by: client, from: "原文", of: text.count, most: Paper.most, heading: "导读"), guide, client)
             await library.forgetAnswers(for: .article(id))
             return "已写好导读"
         }
         guard material.isEpisode else {
-            let summary = EpisodePrompt.parseArticle(try await ask(EpisodePrompt.article(source: material.source, title: material.title, text: await Self.plain(ArticleTranslation.original(material.text).prefix(2 * EpisodePrompt.most))), 4000, 600))
-            try await put(id, Self.summary(summary, by: client, from: "原文", of: material.text.count), tldr: summary.tldr, client)
+            let summary = EpisodePrompt.parseArticle(try await ask(EpisodePrompt.article(source: material.source, title: material.title, text: await Self.plain(ArticleTranslation.original(material.text).prefix(2 * EpisodePrompt.most)), used: used), 4000, 600))
+            try await put(id, Self.summary(summary.withoutTopics, by: client, from: "原文", of: material.text.count), summary, client)
             await library.forgetAnswers(for: .article(id))
             return "已写好小结"
         }
@@ -832,22 +833,34 @@ import SparkCore
         let made = Self.summary(summary, by: client, from: "原文", of: material.text.count)
         if let problem {
             // The text stays as it is, so that the same questions find the answers that are paid for.
-            try await put(id, made, tldr: summary.tldr, client)
+            try await put(id, made, summary, client)
             change(id) { $0.lacksTranslation = true }
             throw ModelClient.Failure("已写好小结，译文没有写全：" + Self.message(problem) + "重试只补缺的部分。")
         }
-        try await put(id, made, tldr: summary.tldr, client, translations)
+        try await put(id, made, summary, client, translations)
         change(id) { $0.lacksTranslation = nil }
         await library.forgetAnswers(for: .article(id))
         if translations.isEmpty { return missing == 0 ? "已写好小结" : "已写好小结，模型给的译文不能用，没有配上" }
         return "已写好小结，文字稿配了译文" + (missing == 0 ? "" : "，有 \(missing) 段模型没有译出")
     }
 
-    private func put(_ id: String, _ made: String, tldr: String, _ client: ModelClient, _ translations: [String: String] = [:]) async throws {
+    private func put(_ id: String, _ made: String, _ summary: EpisodePrompt.Summary, _ client: ModelClient, _ translations: [String: String] = [:]) async throws {
         try Task.checkCancellation()
-        guard let new = try await library.finish(id, made: made, tldr: tldr, writer: client.choice.title, translations: translations) else { throw Gone() }
+        guard let new = try await library.finish(id, made: made, tldr: summary.tldr, writer: client.choice.title, translations: translations) else { throw Gone() }
+        // An episode has up to six, as in Spark 1.0. An answer without any takes nothing away.
+        let tags = SparkTags.found(summary.topics, most: 6)
+        if !tags.isEmpty { session?.local?.store.change(.init(kind: .doc, id: id)) { $0.edit(tags: { $0.give(tags) }) } }
         await look(id)
         await session?.local?.changed(.init(kind: .doc, id: id), title: new.title, rev: new.rev)
+    }
+
+    /// The tags that this article's question names. They stay the same until it is done, or a retry would be another question and pay again.
+    private func usedTags(for id: String, _ client: ModelClient) async throws -> [String] {
+        let place = Self.question("tags", client)
+        if let text = await library.answer(place, for: .article(id)), let known = try? JSONDecoder().decode([String].self, from: Data(text.utf8)) { return known }
+        let used = Array(ownTags.prefix(40))
+        try await library.store(String(decoding: JSONEncoder().encode(used), as: UTF8.self), as: place, for: .article(id))
+        return used
     }
 
     /// The article that a job belongs to.

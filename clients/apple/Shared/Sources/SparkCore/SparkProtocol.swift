@@ -171,7 +171,7 @@ public struct ShelfPage: Codable, Sendable, Equatable {
 
 /// Where the words of a search stand in one result.
 public struct ShelfHit: Codable, Sendable, Equatable {
-    public enum Place: String, Codable, Sendable { case body, note, quote, reflection, transcript }
+    public enum Place: String, Codable, Sendable { case body, note, quote, reflection, transcript, tag }
 
     /// The article.
     public let id: String

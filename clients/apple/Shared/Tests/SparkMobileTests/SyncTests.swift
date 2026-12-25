@@ -176,6 +176,25 @@ private actor PersonalService {
         #expect(one.record.highlights.isEmpty && one.spots.isEmpty && one.state.starred == false)
     }
 
+    @Test func tagsReachTheOtherPhoneAndALostReplyChangesNothing() async throws {
+        let service = PersonalService(), one = try await phone(service).page(.sample("a")), key = one.item.key
+        await service.set { $0.fields["tags"] = ["网页的"] }
+        await open(one)
+        #expect(one.record.tags == ["网页的"] && !one.record.waits)
+        await service.set { $0.losing = ["personal_patch"] }
+        #expect(one.connection?.retag([key]) { $0 + ["手机的"] } == [key: ["网页的"]])
+        #expect(await until { !one.record.waits })
+        #expect(await service.get { $0.fields["tags"] as? [String] } == ["网页的", "手机的"])
+
+        let two = try await phone(service, "two").page(.sample("a"))
+        await open(two)
+        two.connection?.retag([key]) { _ in [] }
+        #expect(await until { !two.record.waits })
+        #expect(await service.get { $0.fields["tags"] == nil })
+        await open(one)
+        #expect(one.record.tags.isEmpty)
+    }
+
     @Test func manyChangesGoOutOneAfterTheOther() async throws {
         let service = PersonalService(), connection = try await phone(service)
         let items = (0..<30).map { ShelfItem.sample("m\($0)") }

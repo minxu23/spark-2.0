@@ -637,6 +637,7 @@ extension ShelfHit.Place {
         case .quote: "划线："
         case .reflection: "读后感："
         case .transcript: "文字记录："
+        case .tag: "标签："
         }
     }
 }

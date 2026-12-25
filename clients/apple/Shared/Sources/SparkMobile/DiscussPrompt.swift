@@ -2,6 +2,8 @@ import Foundation
 
 /// Questions to the whole library, after Spark 1.0 (`DiscussPrompt.swift`, d894c42). The prompts and the reading of the answers are taken over word by word.
 enum DiscussPrompt {
+    static let tagMinDocs = 3         // 主题范围内命中少于这么多篇，用最近几篇的一句话补
+    static let tagFillDocs = 6        // 补到这么多篇
     static let maxDocs = 12           // 材料最多几篇
     static let maxPerDoc = 2          // 同一篇最多留几个片段
     static let snippetChars = 600     // 每个片段截到多长

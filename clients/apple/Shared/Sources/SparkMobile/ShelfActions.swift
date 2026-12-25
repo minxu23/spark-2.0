@@ -61,7 +61,7 @@ extension Connection {
     /// The articles whose notes on this phone hold the words, and where.
     func notes(with words: SearchWords) async -> (hits: [ShelfItem.Key: ShelfHit], items: [ShelfItem], left: Int)? {
         guard !words.text.isEmpty else { return nil }
-        var items = [ShelfItem](), hits = await Self.look(for: words, in: store.all.filter { $0.value.hasNotes })
+        var items = [ShelfItem](), hits = await Self.look(for: words, in: store.all.filter { $0.value.hasNotes || !$0.value.tags.isEmpty })
         // One that no list has shown yet is read once, those that were read last first.
         let all = hits.keys.sorted { (store.record($0).moved ?? .distantPast, $0.name) > (store.record($1).moved ?? .distantPast, $1.name) }
         var asked = 0, left = 0
@@ -78,7 +78,7 @@ extension ReadingRecord {
     var state: LocalLibrary.State {
         .init(read: read?.value == true, starred: starred?.value == true, later: later?.value == true,
               marks: highlights.map { .init(id: $0.id, quote: $0.quote ?? "", note: $0.note) }, reflection: reflection, opened: [stayed, moved].compactMap { $0 }.max(),
-              accounts: Set(highlights.compactMap(\.origin) + [reflectionOrigin].compactMap { $0 }))
+              accounts: Set(highlights.compactMap(\.origin) + [reflectionOrigin].compactMap { $0 } + (tagged?.origins ?? [:]).values), tags: tags)
     }
 }
 
