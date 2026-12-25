@@ -7,7 +7,7 @@ from urllib.parse import parse_qsl, urlsplit
 from . import reading
 from .workspace import require
 
-OPERATIONS = ("shelf_facets", "brief", "label", "related", "mark_read", "home")
+OPERATIONS = ("shelf_facets", "brief", "label", "related", "mark_read", "home") + ("look_back", "noted", "topics", "topic_merge", "topic_restore", "review_find")
 CATEGORIES = ("播客", "会议", "信息", "论文", "剪藏", "简报", "随手记", "报告")
 LISTS = ("starred", "later", "unread", "notes", "recent")
 SORTS = ("", "title", "unread")
@@ -137,7 +137,7 @@ def capabilities(available, mode, role):
     enabled = bool(available and mode in ("team", "cloud"))
     return dict(version=1, labels=enabled and role != "guest", filters=enabled,
                 lists=enabled and role != "guest", brief=enabled, related=enabled, series=enabled, pins=enabled and role != "guest",
-                markRead=enabled and role != "guest", home=enabled and role != "guest")
+                markRead=enabled and role != "guest", home=enabled and role != "guest", lookBack=enabled and role != "guest")
 
 
 def mark_read(db, data, args):
@@ -276,11 +276,13 @@ def shelf(db, data, args):
     owned, chosen, sort = data.get("owned", ""), data.get("list", ""), data.get("sort", "")
     require(category in ("", "none", *CATEGORIES) and isinstance(source, str) and len(source) <= 200)
     require(owned in ("", "mine", "others") and chosen in ("", *LISTS) and sort in SORTS)
-    require(not (chosen or sort) or not args["guest"], 403, "read_only")
+    tag = data.get("tag", "")
+    require(isinstance(tag, str) and len(tag) <= 64)
+    require(not (chosen or sort or tag) or not args["guest"], 403, "read_only")
     order = sort or ("recent" if chosen == "recent" else "")
     cursor = _cursor(after, order)
     _prepare(db, args, query)
-    args.update(today=today, category=category, source=source, owned=owned)
+    args.update(today=today, category=category, source=source, owned=owned, tag=tag)
     args.update(zip(("major", "minor", "kind", "key"), cursor or ()))
     major, minor = _ORDER[order]
     rows = db.execute(f"""SELECT * FROM (SELECT x.*,{major} major,{minor} minor FROM ({_ROWS}) x) x WHERE updated>=:today
@@ -288,6 +290,8 @@ def shelf(db, data, args):
         AND (:category='' OR category=CASE :category WHEN 'none' THEN '' ELSE :category END)
         AND (:source='' OR source=:source)
         AND (:owned='' OR (owner=:me)=(:owned='mine')) AND {_LIST[chosen]}
+        AND (:tag='' OR EXISTS (SELECT 1 FROM personal_state t,json_each(t.fields,'$.tags') e
+             WHERE t.member=:me AND t.kind=x.kind AND t.resource=x.id AND e.value=:tag))
         ORDER BY major,minor,kind,id LIMIT 101""", args).fetchall()
     last = rows[99] if len(rows) > 100 else None
     begin = last and ([last["major"], last["minor"]] if order else [last["updated"]])
@@ -593,6 +597,9 @@ def related(focus, others):
 
 
 def call(db, op, data, args):
+    from . import lookback
+    if op in lookback.OPERATIONS:
+        return lookback.call(db, op, data, args)
     if op == "related":
         return _openings(db, data, args)
     if op == "mark_read":
