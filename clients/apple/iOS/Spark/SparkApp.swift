@@ -127,6 +127,13 @@ private struct SceneView: View {
     /// Whether the article, or the article and its notes, leave no room for the list on this tab.
     func leavesList(on tab: Tab) -> Bool { notesOwners[tab] != nil && !wide || narrow && reads(on: tab) }
 
+    /// An article that was opened from the list of tasks.
+    var readsTask = false
+    /// Several rows are being chosen, and their bar takes the place of the tabs.
+    var isPicking = false
+    /// Whether a phone shows something that needs the whole screen.
+    var isFull: Bool { isPicking || (tab == .mine ? readsTask : reads(on: tab)) }
+
     private func reads(on tab: Tab) -> Bool {
         switch tab {
         case .today: today != nil

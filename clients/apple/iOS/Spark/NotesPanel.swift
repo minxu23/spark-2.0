@@ -99,9 +99,7 @@ struct NotesPanel: View {
                 }
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .background(Color.tone(.paper))
+        .pageList()
         .onAppear { reflection = page.record.reflection }
         .sheet(item: $editing) { MarkEditor(page: page, mark: $0.mark) }
         .confirmationDialog("丢弃这条批注？", isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }),

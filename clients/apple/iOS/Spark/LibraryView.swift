@@ -126,7 +126,6 @@ private struct ListReading: ViewModifier {
 struct ReadingColumn: View {
     let connection: Connection
     let selection: ShelfItem.Key?
-    @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
         article.besideFold()
@@ -137,7 +136,6 @@ struct ReadingColumn: View {
             // An article opens others on top of itself. Without a stack of its own the column would ignore that.
             NavigationStack { ReaderView(page: page) }
                 .id(selection)
-                .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
         } else {
             ContentUnavailableView("选一篇开始读", systemImage: Place.Tab.shelf.symbol)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -168,12 +166,16 @@ struct ShelfListing: View {
     /// What the person looks into from the head of 「今天」. The page stays open when its line leaves the list.
     @State private var status: StatusPage?
     @AppStorage("shelf.order") private var order = ShelfOrder.newest
+    @Environment(\.isPhone) private var isPhone
 
     @ViewBuilder var body: some View {
         if list.onlyToday {
+            // Holding a row down leads to choosing several, so a phone needs no third button.
             rows
-                .navigationTitle("今天")
-                .toolbar {
+                .mainPage("今天") {
+                    Button("搜索", image: .search, action: place.searchAll)
+                    Button("收录", systemImage: "plus") { adding = true }
+                } tools: {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("搜索", image: .search, action: place.searchAll)
                     }
@@ -187,23 +189,26 @@ struct ShelfListing: View {
             rows
                 .navigationTitle(title)
                 // Beside the overview a large title would run under the button that shows it.
-                .navigationBarTitleDisplayMode(marks ? .inline : .automatic)
+                .navigationBarTitleDisplayMode(marks || isPhone ? .inline : .automatic)
                 .searchable(text: $place.search, isPresented: $place.searching,
                             placement: .navigationBarDrawer(displayMode: .always), prompt: list.base == ShelfFilter() ? "搜索标题、正文和笔记" : "在「\(title)」里搜索")
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
-                .toolbar { ToolbarItem(placement: .topBarTrailing) { more } }
+                .toolbar {
+                    if isPhone, let pages = connection.siblings(of: list.base) {
+                        ToolbarItem(placement: .principal) { Siblings(pages: pages.map { ($0.title, $0) }, current: list.base) { place.base = $0 } }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) { more.tint(isPhone ? Color.tone(.ink) : nil) }
+                }
+                .solidTop()
+                .aboveTabs()
         }
     }
 
     private var more: some View {
-        Menu("更多", systemImage: "ellipsis.circle") {
+        Menu("更多", systemImage: isPhone ? "ellipsis" : "ellipsis.circle") {
             // A service sends the newest first and knows no other way.
-            if !list.onlyToday, connection.isLocal {
-                Picker("排序", selection: $order) { ForEach(ShelfOrder.allCases, id: \.self) { Text($0.title).tag($0) } }.pickerStyle(.inline)
-                    // The best results of a search come first, whatever the list is sorted by.
-                    .disabled(!list.query.isEmpty)
-            }
+            if !list.onlyToday, connection.isLocal, !isPhone { sorting.pickerStyle(.inline) }
             Button("选择多篇") { work.picked = [] }.disabled(list.items.isEmpty && list.noted.isEmpty && connection.local[list.base.list]?.isEmpty != false)
             if !list.filter.source.isEmpty {
                 Toggle("在「今天」和「全部资料」里折成一行", isOn: Binding(get: { connection.folded.names.contains(list.filter.source) }, set: { connection.folded.set(list.filter.source, $0) }))
@@ -212,6 +217,12 @@ struct ShelfListing: View {
                 }
             }
         }
+    }
+
+    private var sorting: some View {
+        Picker("排序", selection: $order) { ForEach(ShelfOrder.allCases, id: \.self) { Text($0.title).tag($0) } }
+            // The best results of a search come first, whatever the list is sorted by.
+            .disabled(!list.query.isEmpty)
     }
 
     /// What the head of 「今天」 tells about.
@@ -238,7 +249,7 @@ struct ShelfListing: View {
                 header.plainRow()
                 TodaySections(connection: connection, marks: marks, selection: selection)
             }
-            Section {
+            TitledSection {
                 if connection.hasFilters {
                     if list.onlyToday { CategoryChips(connection: connection, list: list).plainRow() }
                     else { ShelfChoices(connection: connection, list: list).plainRow() }
@@ -262,7 +273,7 @@ struct ShelfListing: View {
             ForEach(days) { day in
                 let isClosed = list.closed.contains(day.id), isLast = day.id == days.last?.id
                 let rows = day.items.filter { kept.contains($0.key) }
-                if isClosed || !rows.isEmpty || isLast { Section {
+                if isClosed || !rows.isEmpty || isLast { TitledSection {
                     if !isClosed { ForEach(rows, id: \.key) { line($0, isUnderDay: true) } }
                     if isLast { following(isClosed: isClosed) }
                 } header: {
@@ -270,18 +281,16 @@ struct ShelfListing: View {
                 } }
             }
             if !noted.isEmpty {
-                Section {
+                TitledSection {
                     ForEach(noted, id: \.key) { line($0, isUnderDay: false) }
                     if list.unlisted > 0 { Text("还有 \(list.unlisted) 篇的笔记里有这个词，没有列出。多写几个字可以缩小范围。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() }
                 } header: { SectionTitle("这台设备上的笔记里") }
             }
             if list.problem != nil, !connection.offline.entries.isEmpty {
-                Section {
+                TitledSection {
                     ForEach(connection.offline.entries, id: \.key) { entry in
                         let chosen = marks && selection == entry.key
-                        Text(verbatim: entry.title).font(.rowTitle).fontWeight(chosen ? .bold : nil).foregroundStyle(Color.tone(.ink))
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .accessibilityAddTraits(.isButton)
+                        PlainRow(entry.title, isBold: chosen)
                             .itemRow(entry.key, selected: chosen)
                     }
                 } header: {
@@ -289,7 +298,7 @@ struct ShelfListing: View {
                 }
             }
             if !local.isEmpty {
-                Section {
+                TitledSection {
                     ForEach(local, id: \.key) { item in
                         line(item, isUnderDay: false)
                     }
@@ -307,10 +316,7 @@ struct ShelfListing: View {
         }
         .sheet(item: $status) { StatusSheet(page: $0) }
         .sheet(isPresented: $adding) { AddView(connection: connection, writes: isNotes) }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        // The keyboard has round corners, so the page colour reaches behind it.
-        .background(Color.tone(.paper).ignoresSafeArea())
+        .pageList()
         .overlay { if list.loading, !list.loaded { ProgressView("正在读取…") } }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in midnights += 1 }
         .onChange(of: list.query) { hides = false }
@@ -369,7 +375,7 @@ struct ShelfListing: View {
 
     @ViewBuilder private func line(_ item: ShelfItem, isUnderDay: Bool) -> some View {
         if folds, connection.folded.holds(item) { FoldedRow(connection: connection, item: item) } else {
-            let row = ItemRow(item: item, style: !connection.hasFilters ? .plain : list.onlyToday ? .today : .shelf, selected: chosen(item),
+            let row = ItemRow(item: item, style: !connection.hasFilters ? .plain : list.onlyToday ? .today : list.base.category.isEmpty ? .mixed : .shelf, selected: chosen(item),
                               order: list.order, isUnderDay: isUnderDay, words: list.query.isEmpty ? nil : SearchWords(list.query), hit: list.hits[item.key])
             if let picked = work.picked {
                 let isPicked = picked.contains(item.key)
@@ -426,20 +432,43 @@ struct ShelfListing: View {
 
     private func chosen(_ item: ShelfItem) -> Bool { marks && selection == item.key }
 
-    private var header: some View {
-        HStack {
-            PlaceMenu(connection: connection)
-            Spacer()
-            if list.onlyToday {
-                Text(Date(), format: .dateTime.month().day().weekday(.wide))
-            } else if !list.query.isEmpty {
-                Text("「\(list.query)」找到 \(list.items.count + noted.count + list.unlisted) \(list.searching || list.hasMore || list.isCut ? "篇以上" : "篇")")
+    /// The day, what a search found, or how much stands here.
+    private var headline: String {
+        if list.onlyToday { return Date().formatted(.dateTime.month().day().weekday(.wide).locale(Locale(identifier: "zh-Hans"))) }
+        if !list.query.isEmpty { return "「\(list.query)」找到 \(list.items.count + noted.count + list.unlisted) \(list.searching || list.hasMore || list.isCut ? "篇以上" : "篇")" }
+        return connection.count(of: list.filter).map { "\($0.formatted()) 篇" } ?? (list.loaded && !list.hasMore ? "\(list.items.count) 篇" : "")
+    }
+
+    private var sortMenu: some View {
+        Menu { sorting } label: {
+            HStack(spacing: 4) { Text(order.title); Image(systemName: "chevron.down").imageScale(.small).accessibilityHidden(true) }
+                .fontWeight(.semibold).foregroundStyle(Color.tone(.accent)).frame(minHeight: 44).contentShape(.rect)
+        }
+        .accessibilityLabel("排序：\(order.title)")
+    }
+
+    @ViewBuilder private var header: some View {
+        Group {
+            if isPhone {
+                let words = headline, hasPlaces = PlaceMenu.isChoice(connection, session), sorts = !list.onlyToday && connection.isLocal && list.query.isEmpty
+                // Large words need a line of their own each.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) { Text(words); Spacer(minLength: 0); if hasPlaces { PlaceMenu(connection: connection) }; if sorts { sortMenu } }
+                    VStack(alignment: .leading, spacing: 0) { Text(words); if hasPlaces { PlaceMenu(connection: connection) }; if sorts { sortMenu } }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .lettered(.status)
+            } else {
+                HStack {
+                    PlaceMenu(connection: connection)
+                    Spacer()
+                    if list.onlyToday || !list.query.isEmpty { Text(headline) }
+                }
+                .font(.meta)
             }
         }
-        .font(.meta)
         .foregroundStyle(Color.tone(.muted))
         .textCase(nil)
-        .listRowInsets(EdgeInsets(top: 6, leading: 21, bottom: 6, trailing: 21))
+        .listRowInsets(EdgeInsets(top: isPhone ? 3 : 6, leading: 21, bottom: isPhone ? 0 : 6, trailing: 21))
     }
 
     @ViewBuilder private var empty: some View {
@@ -478,8 +507,10 @@ struct PlaceMenu: View {
     let connection: Connection
     @Environment(MobileSession.self) private var session
 
+    static func isChoice(_ connection: Connection, _ session: MobileSession) -> Bool { session.hasLibrary && (!connection.isLocal || session.connection != nil) }
+
     var body: some View {
-        if session.hasLibrary, connection.isLocal ? session.connection != nil : true {
+        if Self.isChoice(connection, session) {
             Menu {
                 Picker("位置", selection: Binding(get: { connection.isLocal }, set: { $0 ? session.showLibrary() : session.showService() })) {
                     Text("本机资料库").tag(true)
@@ -521,36 +552,39 @@ extension View {
     }
 
     /// Like `itemRow`, for a row that is a button of its own.
-    func linedRow(margin: CGFloat = 12) -> some View {
-        selectionDisabled().listRowBackground(Color.tone(.paper)).listRowSeparatorTint(Color.tone(.rule))
-            .listRowInsets(EdgeInsets(top: margin, leading: 21, bottom: margin, trailing: 21))
+    func linedRow(top: CGFloat = 13, bottom: CGFloat = 14) -> some View {
+        selectionDisabled().listRowBackground(RowBackground(selected: false)).listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: top, leading: 21, bottom: bottom, trailing: 21))
     }
 
-    func itemRow(_ key: some Hashable, selected: Bool) -> some View {
+    func itemRow(_ key: some Hashable, selected: Bool, top: CGFloat = 13, bottom: CGFloat = 14) -> some View {
         tag(key)
-            .listRowBackground(RowBackground(selected: selected))
-            .listRowSeparatorTint(Color.tone(.rule))
-            .listRowInsets(EdgeInsets(top: 12, leading: 21, bottom: 12, trailing: 21))
+            .listRowBackground(RowBackground(selected: selected)).listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: top, leading: 21, bottom: bottom, trailing: 21))
     }
 }
 
+/// With the line below the row. That of the system is thinner than the design wants.
 struct RowBackground: View {
     let selected: Bool
 
     var body: some View {
-        if selected {
-            RoundedRectangle(cornerRadius: 4).fill(Color.tone(.soft))
-                .overlay(alignment: .leading) { Color.tone(.signal).frame(width: 3).padding(.vertical, 12) }
-                .padding(.horizontal, 9)
-                .background(Color.tone(.paper))
-        } else {
-            Color.tone(.paper)
-        }
+        Color.tone(.paper)
+            .overlay {
+                if selected {
+                    RoundedRectangle(cornerRadius: 4).fill(Color.tone(.soft))
+                        .overlay(alignment: .leading) { Color.tone(.signal).frame(width: 3).padding(.vertical, 12) }
+                        .padding(.horizontal, 9)
+                }
+            }
+            .overlay(alignment: .bottom) { Color.tone(.rule).frame(height: 1).padding(.horizontal, 21) }
     }
 }
 
+/// An article in a list: its title, what it says, and at the end where it comes from and when.
 struct ItemRow: View {
-    enum Style { case plain, today, shelf, brief }
+    /// `today` leaves out what the article says. `mixed` and `today` name the category, because all of them stand together.
+    enum Style { case plain, today, shelf, mixed }
 
     let item: ShelfItem
     let style: Style
@@ -561,34 +595,22 @@ struct ItemRow: View {
     /// The words of the search, and where they stand.
     var words: SearchWords?
     var hit: ShelfHit?
-    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        // Large words need the whole width.
-        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-        layout {
-            if style == .today { CategoryTag(name: item.categoryTitle) }
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    // Grey titles alone are easily missed.
-                    if item.read == false { Circle().fill(Color.tone(.accent)).frame(width: 6, height: 6).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 3 } }
-                    Text(marked(item.title)).font(.rowTitle).fontWeight(selected ? .bold : nil)
-                        .foregroundStyle(Color.tone(item.read == true ? .muted : .ink))
-                }
-                if !detail.isEmpty {
-                    Text(verbatim: detail).font(.meta).foregroundStyle(Color.tone(.muted)).lineLimit(style == .plain ? nil : hit == nil ? 2 : 1)
-                }
-                if let hit { Text(AttributedString(hit.place.label) + marked(hit.excerpt)).font(.meta).foregroundStyle(Color.tone(.ink)).lineLimit(3) }
+        VStack(alignment: .leading, spacing: 0) {
+            Text(marked(item.title)).lettered(item.read == true ? .readTitle : .title).fontWeight(selected ? .bold : nil)
+                .foregroundStyle(Color.tone(item.read == true ? .muted : .ink))
+            if let hit {
+                Text(AttributedString(hit.place.label) + marked(hit.excerpt)).lettered(.summary).foregroundStyle(Color.tone(.ink)).lineLimit(3).padding(.top, 3)
+            } else if style == .shelf || style == .mixed, let summary = item.summary, !summary.isEmpty {
+                Text(verbatim: summary).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(2).padding(.top, 3)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if style == .today || style == .shelf {
-                Text(date).font(.meta).foregroundStyle(Color.tone(.muted)).monospacedDigit()
-            }
+            RowFacts(origin, date).padding(.top, 6)
         }
-        .frame(minHeight: 44)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-        .accessibilityValue(item.read == true ? "已读" : "")
+        // The weight of the title alone says nothing to a listener.
+        .accessibilityValue(item.read.map { $0 ? "已读" : "未读" } ?? "")
         .accessibilityAddTraits(.isButton)
     }
 
@@ -600,16 +622,10 @@ struct ItemRow: View {
         return result
     }
 
-    private var origin: [String] { [item.source, item.author == item.source ? nil : item.author].compactMap { $0 } }
-
-    private var detail: String {
-        if hit != nil { return ([item.categoryTitle] + origin).filter { !$0.isEmpty }.joined(separator: " · ") }
-        return switch style {
-        case .plain: [item.kind == .job ? "节目" : "文章", date].joined(separator: " · ")
-        case .today: item.summary ?? ""
-        case .shelf: (origin + [item.summary].compactMap { $0 }).filter { !$0.isEmpty }.joined(separator: " · ")
-        case .brief: [item.categoryTitle, item.source ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-        }
+    private var origin: String {
+        if style == .plain { return item.kind == .job ? "节目" : "文章" }
+        let people = [item.source, item.author == item.source ? nil : item.author].compactMap { $0 }
+        return ((style == .shelf && hit == nil ? [] : [item.categoryTitle]) + people).filter { !$0.isEmpty }.joined(separator: "，")
     }
 
     private var date: String {
@@ -625,6 +641,43 @@ struct ItemRow: View {
         if calendar.isDateInYesterday(date) { return "昨天" }
         let sameYear = calendar.isDate(date, equalTo: .now, toGranularity: .year)
         return date.formatted(sameYear ? .dateTime.month().day() : .dateTime.year().month().day())
+    }
+}
+
+/// The last line of a row: where it comes from, and when.
+struct RowFacts: View {
+    let origin, date: String
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    init(_ origin: String, _ date: String = "") { (self.origin, self.date) = (origin, date) }
+
+    var body: some View {
+        // Large words need the whole width.
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 7))
+        layout {
+            if !origin.isEmpty { Text(verbatim: origin).lineLimit(textSize.isAccessibilitySize ? 2 : 1) }
+            if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
+            if !date.isEmpty { Text(date).monospacedDigit().lineLimit(1).layoutPriority(1) }
+        }
+        .lettered(.meta).foregroundStyle(Color.tone(.muted))
+    }
+}
+
+/// A title with one line below it, in the lists of anything else than articles.
+struct PlainRow: View {
+    let title: String
+    let detail: String
+    var isBold = false
+
+    init(_ title: String, _ detail: String = "", isBold: Bool = false) { (self.title, self.detail, self.isBold) = (title, detail, isBold) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(verbatim: title).lettered(.title).fontWeight(isBold ? .bold : nil).foregroundStyle(Color.tone(.ink))
+            if !detail.isEmpty { RowFacts(detail).padding(.top, 6) }
+        }
+        .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
     }
 }
 
@@ -650,18 +703,6 @@ extension ShelfOrder {
         case .published: "按发表时间"
         case .name: "按名称"
         }
-    }
-}
-
-struct CategoryTag: View {
-    let name: String
-
-    var body: some View {
-        Text(verbatim: name).font(.caption2.weight(.medium))
-            .foregroundStyle(Color.tone(["播客", "会议"].contains(name) ? .warm : .muted))
-            .padding(.horizontal, 7).padding(.vertical, 5)
-            .background(Color.tone(.side), in: RoundedRectangle(cornerRadius: 4))
-            .fixedSize()
     }
 }
 

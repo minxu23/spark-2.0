@@ -93,11 +93,11 @@ struct TopicsSection: View {
 
     var body: some View {
         let cloud = topics.all.filter { $0.count >= SparkTags.least }
-        Section {
+        TitledSection {
             // The words of the cloud keep their size, so large letters get the list only.
             if !cloud.isEmpty, !size.isAccessibilitySize { TopicCloudView(topics: cloud) { open(.topic($0)) }.plainRow() }
             if topics.all.isEmpty { Text("写小结时会顺带给文章加标签，也可以在文章末尾自己加。").font(.meta).foregroundStyle(Color.tone(.muted)).plainRow() } else {
-                Button { open(.topics) } label: { TopicRow(name: "全部标签", detail: "\(topics.all.count) 个") }.buttonStyle(.plain).linedRow(margin: 4)
+                Button { open(.topics) } label: { TopicRow(name: "全部标签", detail: "\(topics.all.count) 个") }.buttonStyle(.plain).linedRow(top: 5, bottom: 5)
             }
         } header: { SectionTitle("主题") }
     }
@@ -129,9 +129,9 @@ struct AllTopicsView: View {
     var body: some View {
         let words = query.trimmingCharacters(in: .whitespaces), rows = topics?.all.filter { words.isEmpty || $0.name.localizedCaseInsensitiveContains(words) } ?? []
         List(rows) { topic in
-            Button { opened = topic.name } label: { TopicRow(name: topic.name, detail: "\(topic.count) 篇") }.buttonStyle(.plain).linedRow(margin: 4)
+            Button { opened = topic.name } label: { TopicRow(name: topic.name, detail: "\(topic.count) 篇") }.buttonStyle(.plain).linedRow(top: 5, bottom: 5)
         }
-        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper).ignoresSafeArea())
+        .pageList()
         .overlay { if topics != nil, rows.isEmpty { Text(verbatim: words.isEmpty ? "还没有标签" : "没找到「\(words)」").font(.callout).foregroundStyle(Color.tone(.muted)) } }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜标签")
         .navigationTitle("全部标签").navigationBarTitleDisplayMode(.inline)
@@ -179,7 +179,7 @@ struct TopicView: View {
                 .buttonStyle(.plain).linedRow()
             }
         }
-        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper).ignoresSafeArea())
+        .pageList()
         .overlay { if articles?.isEmpty == true { Text("这个标签下已经没有文章").font(.callout).foregroundStyle(Color.tone(.muted)) } }
         .navigationTitle(articles.map { "\(name) · \($0.count) 篇" } ?? name).navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $opened) { ReaderView(page: $0) }

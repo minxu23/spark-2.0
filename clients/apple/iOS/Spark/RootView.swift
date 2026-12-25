@@ -3,6 +3,8 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(\.verticalSizeClass) private var height
+    @Environment(\.horizontalSizeClass) private var width
+    @State private var hasHomeLine = true
     @Environment(MobileSession.self) private var session
     @Environment(Place.self) private var place
     @Environment(Inbox.self) private var inbox
@@ -16,6 +18,7 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var place = place
+        let isPhone = width == .compact
         Group {
             if let connection = session.current {
                 TabView(selection: $place.tab) {
@@ -38,11 +41,22 @@ struct RootView: View {
                 }
                 // Another account gets new screens, so nothing of the earlier one can stay on them.
                 .id(connection.id)
+                .overlay(alignment: .bottom) {
+                    if isPhone, !place.isFull {
+                        TabStrip(tabs: [.today, .shelf] + (connection.hasReviews || connection.hasFilters ? [.review] : []) + [.mine], hasHomeLine: hasHomeLine)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.easeOut(duration: 0.18), value: place.isFull)
+                // The keyboard covers the bar instead of lifting it.
+                .ignoresSafeArea(.keyboard)
             } else {
                 WelcomeView()
             }
         }
+        .environment(\.isPhone, isPhone)
         .background(Color.tone(.paper))
+        .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.bottom > 0 } action: { hasHomeLine = $0 }
         .onGeometryChange(for: Bool.self) { $0.size.width <= Place.singleColumn } action: { place.narrow = $0 }
         .onGeometryChange(for: Bool.self) { $0.size.width >= Place.threeColumns } action: { place.wide = $0 }
         // On a tall screen with the controls beside the text, their room counts too: the text is as wide as it is beside the list.

@@ -5,7 +5,7 @@ import SwiftUI
 /// Tasks as the service reports them, with the actions it allows right now.
 struct TasksView: View {
     let connection: Connection
-    @Environment(\.horizontalSizeClass) private var width
+    @Environment(Place.self) private var place
     @State private var group = Group.all
     @State private var opened: ReaderPage?
     @State private var acting: String?
@@ -54,9 +54,7 @@ struct TasksView: View {
                     .font(.meta).foregroundStyle(Color.tone(.muted)).plainRow()
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .background(Color.tone(.paper).ignoresSafeArea())
+        .pageList()
         .overlay { if tasks.loading, tasks.value == nil { ProgressView("正在读取…") } }
         .refreshable { await tasks.load() }
         .task { await tasks.load() }
@@ -76,7 +74,8 @@ struct TasksView: View {
         } message: { offer in
             Text(verbatim: "翻译和小结用你选的 \(offer.model)，费用由模型服务商向你收取。")
         }
-        .navigationDestination(item: $opened) { ReaderView(page: $0).toolbar(width == .compact ? .hidden : .automatic, for: .tabBar) }
+        .navigationDestination(item: $opened) { ReaderView(page: $0) }
+        .onChange(of: opened) { place.readsTask = $1 != nil }
     }
 
     @ViewBuilder private func actions(_ task: TaskItem) -> some View {

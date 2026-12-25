@@ -35,25 +35,21 @@ struct ReviewView: View {
                 NavigationStack { SessionView(connection: connection, id: id, review: connection.review(id)) }
                     .besideFold()
                     .id(id)
-                    .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
             case .discussion:
                 if let episodes {
                     NavigationStack { DiscussionView(discussion: episodes.discussion(.library)) }
                         .besideFold()
-                        .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
                 }
             case .topics:
                 if let episodes {
                     NavigationStack { AllTopicsView(connection: connection, episodes: episodes) }
                         .besideFold()
-                        .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
                 }
             case .topic(let name):
                 if let episodes {
                     NavigationStack { TopicView(name: name, connection: connection, episodes: episodes) }
                         .besideFold()
                         .id(name)
-                        .toolbar(width == .compact ? .hidden : .automatic, for: .tabBar)
                 }
             case nil:
                 ContentUnavailableView(connection.isLocal ? "选一篇复盘，或开始讨论" : "选一次讨论或一篇报告", systemImage: Place.Tab.review.symbol)
@@ -82,7 +78,7 @@ struct ReviewView: View {
                 ReviewTiles { wish = $0 } discuss: { place.review = .discussion }.plainRow()
                 if let halt = episodes.halt, !writing.isEmpty { Note(text: halt, action: ("继续", episodes.goOn)).plainRow() }
                 if !writing.isEmpty {
-                    Section { ForEach(writing) { ReviewJobRow(job: $0, episodes: episodes).plainRow() } } header: { SectionTitle(writing.contains(where: \.isOpen) ? "正在写" : "没有写成") }
+                    TitledSection { ForEach(writing) { ReviewJobRow(job: $0, episodes: episodes).plainRow() } } header: { SectionTitle(writing.contains(where: \.isOpen) ? "正在写" : "没有写成") }
                 }
             }
             if episodes != nil, let topics { TopicsSection(topics: topics) { place.review = $0 } }
@@ -90,16 +86,10 @@ struct ReviewView: View {
                 Note(text: problem, action: ("重试", { Task { await load() } })).plainRow()
             }
             if let items = sessions.value, !items.isEmpty {
-                Section {
+                TitledSection {
                     ForEach(items) { item in
                         if let id = item.target.id {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(verbatim: item.title).font(.rowTitle).fontWeight(chosen(.session(id)) ? .bold : nil).foregroundStyle(Color.tone(.ink))
-                                Text(Date(timeIntervalSince1970: Double(item.confirmedAt)), format: .dateTime.year().month().day())
-                                    .font(.meta).foregroundStyle(Color.tone(.muted))
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+                            PlainRow(item.title, Date(timeIntervalSince1970: Double(item.confirmedAt)).formatted(.dateTime.year().month().day()), isBold: chosen(.session(id)))
                             .itemRow(ReviewChoice.session(id), selected: chosen(.session(id)))
                         }
                     }
@@ -108,7 +98,7 @@ struct ReviewView: View {
                 }
             }
             if !reports.items.isEmpty {
-                Section {
+                TitledSection {
                     ForEach(reports.items, id: \.key) { item in
                         let row = ItemRow(item: item, style: .shelf, selected: chosen(.report(item.key))).itemRow(ReviewChoice.report(item.key), selected: chosen(.report(item.key)))
                         if connection.isLocal { row.modifier(ItemActions(connection: connection, item: item, work: work, choosesMany: false)) } else { row }
@@ -126,12 +116,10 @@ struct ReviewView: View {
                 Note(text: connection.isLocal ? "写好的复盘会列在这里。" : "还没有讨论和报告。在 Mac 上同步的讨论，以及传到 \(connection.service.title) 的报告，会显示在这里。").plainRow()
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .background(Color.tone(.paper).ignoresSafeArea())
+        .pageList()
         .overlay { if loading, sessions.value == nil, reports.items.isEmpty { ProgressView("正在读取…") } }
         .refreshable { await load() }
-        .navigationTitle("复盘")
+        .mainPage("复盘") { Button("搜索", image: .search, action: place.searchAll) } tools: { ToolbarItemGroup { } }
         .modifier(RowQuestions(connection: connection, work: work, items: reports.items))
         .sheet(item: $wish) { wish in if let episodes { ReviewSheet(wish: wish, episodes: episodes) } }
     }

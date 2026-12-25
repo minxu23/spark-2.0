@@ -46,14 +46,14 @@ struct MineView: View {
                 if let sync = session.librarySync, sync.isPossible, let service = session.connection?.service.title { LibrarySyncSection(sync: sync, service: service) }
                 if connection.isLocal, let subscriptions = session.subscriptions {
                     Section {
-                        NavigationLink { SubscriptionsView(subscriptions: subscriptions) } label: {
+                        NavigationLink { SubscriptionsView(subscriptions: subscriptions).solidTop().aboveTabs() } label: {
                             LabeledContent("订阅", value: subscriptions.feeds.isEmpty ? "" : "\(subscriptions.feeds.count) 个")
                         }
                         if let episodes = session.episodes {
-                            NavigationLink { JobsView(episodes: episodes) } label: {
+                            NavigationLink { JobsView(episodes: episodes).solidTop().aboveTabs() } label: {
                                 LabeledContent("整理任务", value: episodes.open.isEmpty ? "" : "\(episodes.open.count) 个")
                             }
-                            NavigationLink { AssistantView(assistant: episodes.assistant) } label: {
+                            NavigationLink { AssistantView(assistant: episodes.assistant).solidTop().aboveTabs() } label: {
                                 LabeledContent("助手与模型", value: episodes.assistant.choice?.model ?? "未选择")
                             }
                         }
@@ -61,7 +61,7 @@ struct MineView: View {
                     .listRowBackground(Color.tone(.soft))
                 }
                 Section {
-                    NavigationLink { InboxView(connection: connection) } label: {
+                    NavigationLink { InboxView(connection: connection).solidTop().aboveTabs() } label: {
                         LabeledContent("待提交", value: inbox.waiting == 0 ? "" : "\(inbox.waiting)")
                     }
                 }
@@ -75,14 +75,14 @@ struct MineView: View {
                     .listRowBackground(Color.tone(.soft))
                 }
                 if connection.hasTasks {
-                    Section { NavigationLink { TasksView(connection: connection) } label: { Label("任务中心", image: "Tasks") } }
+                    Section { NavigationLink { TasksView(connection: connection).solidTop().aboveTabs() } label: { Label("任务中心", image: "Tasks") } }
                         .listRowBackground(Color.tone(.soft))
                 }
-                Section { NavigationLink("阅读与外观") { StyleView(sample: true) } }.listRowBackground(Color.tone(.soft))
+                Section { NavigationLink("阅读与外观") { StyleView(sample: true).solidTop().aboveTabs() } }.listRowBackground(Color.tone(.soft))
                 Section {
                     if let problem = connection.store.problem ?? connection.sync.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
                     if connection.sync.isPossible {
-                        Toggle("在我的设备之间同步", isOn: Binding(get: { connection.sync.isOn }, set: connection.sync.turn)).tint(Color.tone(.control))
+                        Toggle("在我的设备之间同步", isOn: Binding(get: { connection.sync.isOn }, set: connection.sync.turn)).tint(Color.tone(.signal))
                         if connection.sync.isOn, connection.sync.waiting > 0 {
                             LabeledContent("还没有同步", value: "\(connection.sync.waiting) 篇")
                         }
@@ -115,7 +115,7 @@ struct MineView: View {
                 if !connection.isLocal, connection.offline.isPossible, connection.canWrite {
                     Section {
                         if let problem = connection.offline.problem { Text(simplified: problem).foregroundStyle(Color.tone(.warm)) }
-                        Toggle("离线保存我自己的文章", isOn: Binding(get: { connection.offline.isOn }, set: connection.offline.turn)).tint(Color.tone(.control))
+                        Toggle("离线保存我自己的文章", isOn: Binding(get: { connection.offline.isOn }, set: connection.offline.turn)).tint(Color.tone(.signal))
                             .disabled(!session.remembers)
                         if connection.offline.isOn {
                             LabeledContent("已保存", value: "\(connection.offline.entries.count) 篇，" + Int64(connection.offline.bytes).formatted(.byteCount(style: .file)))
@@ -143,12 +143,12 @@ struct MineView: View {
                     }
                     .listRowBackground(Color.tone(.soft))
                 }
-                Section { NavigationLink("开源许可") { LicensesView() } }.listRowBackground(Color.tone(.soft))
+                Section { NavigationLink("开源许可") { LicensesView().solidTop().aboveTabs() } }.listRowBackground(Color.tone(.soft))
             }
             .labeledContentStyle(QuietContent())
             .scrollContentBackground(.hidden)
             .background(Color.tone(.paper))
-            .navigationTitle("我的")
+            .mainPage("我的") { ToolbarItemGroup { } }
             .confirmationDialog("断开 \(connection.service.title)？", isPresented: $leaving, titleVisibility: .visible) {
                 Button("断开连接", role: .destructive) { Task { await session.disconnect() } }
             } message: {

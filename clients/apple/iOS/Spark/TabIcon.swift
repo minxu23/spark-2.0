@@ -21,18 +21,89 @@ extension Place.Tab {
     }
 
     /// Lines, and filled when it is chosen. The clock has no filled form, so it gets heavier instead.
-    fileprivate func image(isChosen: Bool) -> UIImage? {
-        let filled = isChosen ? UIImage(systemName: symbol + ".fill") : nil
-        return (filled ?? UIImage(systemName: symbol))?.withConfiguration(UIImage.SymbolConfiguration(weight: isChosen && filled == nil ? .heavy : .medium))
+    fileprivate func image(isChosen: Bool, size: CGFloat? = nil) -> UIImage? {
+        let filled = isChosen ? UIImage(systemName: symbol + ".fill") : nil, weight = isChosen && filled == nil ? UIImage.SymbolWeight.heavy : .medium
+        return (filled ?? UIImage(systemName: symbol))?.withConfiguration(size.map { UIImage.SymbolConfiguration(pointSize: $0, weight: weight) } ?? UIImage.SymbolConfiguration(weight: weight))
     }
 }
 
 extension View {
     /// Makes this the screen of a tab. `chosen` is the tab that is open now.
     func tab(_ tab: Place.Tab, chosen: Place.Tab) -> some View {
-        background { SolidTabBar(fill: .tone(.side), names: .tone(.muted)) }
+        modifier(TabPage())
             .tabItem { Label { Text(tab.name) } icon: { if let image = tab.image(isChosen: tab == chosen) { Image(uiImage: image) } } }
             .tag(tab)
+    }
+}
+
+private struct TabPage: ViewModifier {
+    @Environment(\.isPhone) private var isPhone
+
+    func body(content: Content) -> some View {
+        content.background { SolidTabBar(fill: .tone(.side), names: .tone(.muted)) }
+            .toolbar(isPhone ? .hidden : .automatic, for: .tabBar)
+    }
+}
+
+/// The bar of a phone. It floats over the page, solid, and the words of the page fade out before they reach it.
+struct TabStrip: View {
+    let tabs: [Place.Tab]
+    @Environment(Place.self) private var place
+
+    static let height = 62.0
+    /// From the end of the page to the safe edge of the screen. On a screen with a line for the home gesture the bar reaches 11 points below that edge.
+    static let room = height + 6
+    /// Set by the window, because the bar hangs below its safe edge.
+    let hasHomeLine: Bool
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(tabs, id: \.self) { tab in
+                let isChosen = tab == place.tab
+                Button { if isChosen { Self.goBack() } else { place.tab = tab } } label: {
+                    VStack(spacing: 2) {
+                        if let image = tab.image(isChosen: isChosen, size: 19) { Image(uiImage: image).renderingMode(.template).frame(height: 24).accessibilityHidden(true) }
+                        Text(tab.name).font(.system(size: 10.5, weight: isChosen ? .semibold : .medium)).lineLimit(1)
+                    }
+                    .foregroundStyle(Color.tone(isChosen ? .accent : .ink))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(isChosen ? Color.chosen : .clear, in: Capsule())
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+                .accessibilityShowsLargeContentViewer { Label(tab.name, systemImage: tab.symbol) }
+            }
+        }
+        .padding(4).frame(maxWidth: 520).frame(height: Self.height)
+        .floating()
+        .padding(.horizontal, 21).padding(.bottom, hasHomeLine ? -11 : 12)
+        .frame(maxWidth: .infinity)
+        .background(alignment: .bottom) {
+            VStack(spacing: 0) { PaperFade(edge: .bottom).frame(height: 38); Color.tone(.paper) }
+                .padding(.top, -33).ignoresSafeArea(edges: .bottom).allowsHitTesting(false)
+        }
+        .accessibilityElement(children: .contain).accessibilityAddTraits(.isTabBar)
+    }
+
+    /// What the bar of the system does when the open tab is touched again: back to its first page, or to the top of it.
+    private static func goBack() {
+        guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first, let root = window.rootViewController else { return }
+        func shown(_ controller: UIViewController) -> [UIViewController] {
+            guard controller.viewIfLoaded?.window != nil else { return [] }
+            return [controller] + controller.children.flatMap(shown)
+        }
+        if let stack = shown(root).compactMap({ $0 as? UINavigationController }).first(where: { $0.viewControllers.count > 1 }) {
+            stack.popToRootViewController(animated: true)
+            return
+        }
+        func lists(_ view: UIView) -> [UIScrollView] {
+            guard !view.isHidden, view.window != nil else { return [] }
+            return ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap(lists)
+        }
+        let all = lists(root.view).filter { $0.scrollsToTop && $0.convert($0.bounds, to: window).intersects(window.bounds) }
+        guard let list = all.max(by: { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }) else { return }
+        list.setContentOffset(CGPoint(x: list.contentOffset.x, y: -list.adjustedContentInset.top), animated: true)
     }
 }
 

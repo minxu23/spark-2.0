@@ -111,7 +111,7 @@ struct SubscriptionsView: View {
             }
             if groups.isEmpty, !subscriptions.feeds.isEmpty { Note(text: "没有符合的订阅。").plainRow() }
             ForEach(groups) { group in
-                Section {
+                TitledSection {
                     if isOpen(group) {
                         ForEach(group.feeds) { feed in
                             FeedRow(feed: feed, tally: subscriptions.tally(feed)) { open(feed) } change: { changing = feed.id }
@@ -147,7 +147,7 @@ struct SubscriptionsView: View {
                 }
             }
         }
-        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper).ignoresSafeArea())
+        .pageList()
         .navigationTitle("订阅").navigationBarTitleDisplayMode(.inline)
         .searchable(text: $words, prompt: "搜索名称或分组")
         .toolbar {
@@ -288,7 +288,7 @@ private struct FeedView: View {
                 Section {
                     TextField("名称", text: $title)
                     FeedPlace(subscriptions: subscriptions, kind: $kind, group: $group)
-                    if feed.address.contains("youtube.com") { Toggle("跳过短视频", isOn: $skipsShorts).tint(Color.tone(.control)) }
+                    if feed.address.contains("youtube.com") { Toggle("跳过短视频", isOn: $skipsShorts).tint(Color.tone(.signal)) }
                 } footer: {
                     FormWords("改类型只影响以后收到的内容。")
                 }

@@ -21,9 +21,9 @@ struct TodaySections: View {
         if let problem = connection.brief.problem {
             Note(text: "今日简报没有读到。\(problem)", action: ("重试", { Task { await connection.brief.load() } })).plainRow()
         } else if let brief = connection.brief.value, !brief.items.isEmpty || brief.edition != nil {
-            Section {
+            TitledSection {
                 ForEach([brief.edition].compactMap { $0 } + brief.items, id: \.key) { item in
-                    ItemRow(item: connection.merged(item), style: .brief, selected: chosen(item.key)).itemRow(item.key, selected: chosen(item.key))
+                    ItemRow(item: connection.merged(item), style: .today, selected: chosen(item.key)).itemRow(item.key, selected: chosen(item.key))
                         .modifier(ItemActions(connection: connection, item: connection.merged(item)))
                 }
             } header: {
@@ -39,13 +39,8 @@ struct TodaySections: View {
     }
 
     private func row(_ key: ShelfItem.Key, _ title: String, _ detail: String) -> some View {
-        Section {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(verbatim: title).font(.rowTitle).fontWeight(chosen(key) ? .bold : nil).foregroundStyle(Color.tone(.ink))
-                Text(detail).font(.meta).foregroundStyle(Color.tone(.muted))
-            }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+        TitledSection {
+            PlainRow(title, detail, isBold: chosen(key))
             .itemRow(key, selected: chosen(key))
         } header: {
             SectionTitle("继续阅读")
@@ -78,8 +73,8 @@ struct SyncQuestion: View {
                 .buttonStyle(RoomyButton())
             }
             .font(.callout).foregroundStyle(Color.tone(.ink))
-            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-            .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 8))
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 12)
+            .background(Color.tone(.soft), in: RoundedRectangle(cornerRadius: 16))
             .plainRow()
         }
     }
@@ -93,8 +88,8 @@ struct SectionTitle: View {
     init(_ title: String, detail: String = "") { (self.title, self.detail) = (title, detail) }
 
     var body: some View {
-        let name = Text(title).font(.headline).foregroundStyle(Color.tone(.ink))
-        let more = Text(detail).font(.meta).foregroundStyle(Color.tone(.muted))
+        let name = Text(title).lettered(.section).foregroundStyle(Color.tone(.ink))
+        let more = Text(detail).lettered(.meta).foregroundStyle(Color.tone(.muted))
         Group {
             if textSize.isAccessibilitySize, !detail.isEmpty {
                 VStack(alignment: .leading) { name; more }
@@ -104,7 +99,7 @@ struct SectionTitle: View {
         }
         .textCase(nil)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-        .listRowInsets(EdgeInsets(top: 10, leading: 21, bottom: 6, trailing: 21))
+        .listRowInsets(EdgeInsets(top: 24, leading: 21, bottom: 4, trailing: 21))
     }
 }
 
@@ -126,7 +121,7 @@ struct FoldingTitle: View {
             .frame(minHeight: 44).contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityValue(isOpen ? "已展开" : "已收起").accessibilityHint(isOpen ? "收起" : "展开")
-        .listRowInsets(EdgeInsets(top: 0, leading: 21, bottom: 0, trailing: 21))
+        .listRowInsets(EdgeInsets(top: 10, leading: 21, bottom: 0, trailing: 21))
     }
 }
 
@@ -138,24 +133,24 @@ struct Chips<Value: Hashable>: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 ForEach(choices, id: \.value) { choice in
                     let on = chosen.contains(choice.value)
                     Button { choose(choice.value) } label: {
                         // Inside the button, so that a finger may land beside the word.
                         Text(choice.title)
-                            .font(.callout.weight(on ? .semibold : .regular))
+                            .font(.subheadline.weight(on ? .semibold : .regular))
                             .foregroundStyle(Color.tone(on ? .accent : .ink))
-                            .frame(minWidth: 32, minHeight: 44)
-                            .overlay(alignment: .bottom) { if on { Color.tone(.signal).frame(height: 2).padding(.bottom, 5) } }
-                            .padding(.horizontal, 6).contentShape(.rect)
+                            .padding(.horizontal, 14).padding(.vertical, 6).frame(minWidth: 44, minHeight: 36)
+                            .background(on ? Color.chosen : .clear, in: Capsule())
+                            .overlay { if !on { Capsule().strokeBorder(Color.tone(.rule), lineWidth: 1) } }
+                            .frame(minHeight: 44).contentShape(.rect)
                     }
                     // A row with several buttons would otherwise answer to every tap at once.
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
-            .padding(.leading, -6)
         }
         .scrollIndicators(.hidden)
     }
@@ -166,7 +161,7 @@ struct CategoryChips: View {
     let list: ShelfList
 
     var body: some View {
-        let names = connection.facets.value?.categories.map(\.name).filter { !$0.isEmpty } ?? []
+        let names = connection.facets.value?.shelves.map(\.name).filter { !$0.isEmpty } ?? []
         Chips(choices: [("全部", "")] + names.map { ($0, $0) }, chosen: [list.filter.category]) { name in
             var filter = list.filter
             filter.category = name

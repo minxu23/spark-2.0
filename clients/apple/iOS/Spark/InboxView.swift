@@ -30,7 +30,7 @@ struct InboxView: View {
             part("只存在这台设备", here)
             part("已提交", sent)
         }
-        .listStyle(.plain).scrollContentBackground(.hidden).background(Color.tone(.paper).ignoresSafeArea())
+        .pageList()
         .navigationTitle("待提交").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !waiting.isEmpty || !here.isEmpty {
@@ -53,7 +53,7 @@ struct InboxView: View {
 
     @ViewBuilder private func part(_ title: String, _ items: [InboxItem]) -> some View {
         if !items.isEmpty {
-            Section {
+            TitledSection {
                 ForEach(items) { item in
                     Button { checking = .init(id: item.id) } label: {
                         VStack(alignment: .leading, spacing: 5) {

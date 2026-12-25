@@ -81,10 +81,14 @@ struct RowQuestions: ViewModifier {
     let items: [ShelfItem]
     @Environment(Place.self) private var place
     @Environment(MobileSession.self) private var session
+    @Environment(\.isPhone) private var isPhone
 
     func body(content: Content) -> some View {
         content
             .safeAreaInset(edge: .bottom, spacing: 0) { if work.picked != nil { bar } }
+            .onChange(of: work.picked != nil) { place.isPicking = $1 }
+            .onAppear { place.isPicking = work.picked != nil }
+            .onDisappear { place.isPicking = false }
             .confirmationDialog(work.discarding.count == 1 ? "移到废纸篓？" : "把 \(work.discarding.count) 篇移到废纸篓？",
                                 isPresented: Binding(get: { !work.discarding.isEmpty }, set: { if !$0 { work.discarding = [] } }), titleVisibility: .visible, presenting: work.discarding) { leaving in
                 Button("移到废纸篓", role: .destructive) { archive(leaving) }
@@ -135,7 +139,7 @@ struct RowQuestions: ViewModifier {
         }
         .buttonStyle(RoomyButton()).font(.callout).foregroundStyle(Color.tone(.ink))
         .padding(.horizontal, 21).padding(.vertical, 6)
-        .background(Color.tone(.soft).ignoresSafeArea(edges: .horizontal))
+        .background(Color.tone(.soft).ignoresSafeArea(edges: isPhone ? [.horizontal, .bottom] : .horizontal))
     }
 
     private func mark(_ flag: ReadingFlag, _ on: Bool) {
@@ -251,15 +255,14 @@ struct FoldedRow: View {
         let tally = connection.isLocal ? session.subscriptions?.tallies[source] : nil
         let count = tally?.count ?? connection.facets.value?.sources.first { $0.name == source }?.count
         Button { place.open(source: source) } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Image(systemName: "square.stack.3d.up").font(.footnote).foregroundStyle(Color.tone(.accent)).accessibilityHidden(true)
-                    Text(verbatim: source).font(.rowTitle).foregroundStyle(Color.tone(.ink))
-                    Spacer(minLength: 12)
-                    if let count { Text("\(count) 篇").font(.meta).foregroundStyle(Color.tone(.muted)).monospacedDigit() }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: source).lettered(.title).foregroundStyle(Color.tone(.ink))
+                Text(verbatim: item.title).lettered(.summary).foregroundStyle(Color.tone(.muted)).lineLimit(1).padding(.top, 3)
+                HStack(spacing: 6) {
+                    Image(systemName: "square.stack.3d.up").font(.caption).foregroundStyle(Color.tone(.muted)).accessibilityHidden(true)
+                    RowFacts(tally.map { $0.unread > 0 ? "\($0.unread) 篇未读" : "全部已读" } ?? "来源", count.map { "\($0) 篇" } ?? "")
                 }
-                Text(verbatim: (tally.map { $0.unread > 0 ? "\($0.unread) 篇没读 · " : "都读过了 · " } ?? "") + item.title)
-                    .font(.meta).foregroundStyle(Color.tone(.muted)).lineLimit(1)
+                .padding(.top, 6)
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
         }

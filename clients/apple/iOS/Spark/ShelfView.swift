@@ -11,7 +11,9 @@ struct ShelfView: View {
     @State private var columns = NavigationSplitViewVisibility.doubleColumn
     @State private var trashing = false
     @State private var following = false
+    @State private var adding = false
     @Environment(MobileSession.self) private var session
+    @Environment(\.isPhone) private var isPhone
 
     var body: some View {
         @Bindable var place = place
@@ -66,14 +68,14 @@ struct ShelfView: View {
                 if connection.isLocal, let subscriptions = session.subscriptions { subscriptionsRow(subscriptions) }
             }
             if let facets = connection.facets.value {
-                Section {
-                    ForEach(facets.categories.filter { $0.name != "报告" }, id: \.name) { category in
+                TitledSection {
+                    ForEach(facets.shelves.filter { $0.name != "报告" }, id: \.name) { category in
                         row(ShelfFilter(category: category.name.isEmpty ? ShelfFilter.uncategorized : category.name), count: category.count)
                     }
                 } header: {
                     SectionTitle("分类")
                 }
-                Section {
+                TitledSection {
                     if let lists = facets.lists, connection.hasLists {
                         row(ShelfFilter(list: .starred), icon: .star, count: connection.count(.starred, service: lists.starred))
                         row(ShelfFilter(list: .later), icon: .later, count: connection.count(.later, service: lists.later))
@@ -90,22 +92,23 @@ struct ShelfView: View {
                 // Not a part of the shelf, so it opens over it.
                 Button { trashing = true } label: {
                     HStack {
-                        Text("废纸篓").font(.rowTitle).foregroundStyle(Color.tone(.ink))
+                        Text("废纸篓").lettered(.shelf).foregroundStyle(Color.tone(.ink))
                         Spacer()
                     }
                     .frame(minHeight: 44).contentShape(.rect)
                 }
-                .buttonStyle(.plain).plainRow()
+                .buttonStyle(.plain).linedRow(top: 5, bottom: 5)
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .background(Color.tone(.paper).ignoresSafeArea())
+        .pageList()
         .overlay { if connection.facets.loading, connection.facets.value == nil { ProgressView("正在读取…") } }
         .refreshable { await connection.facets.load() }
         .sheet(isPresented: $trashing) { TrashView(connection: connection) }
-        .navigationTitle("书架")
-        .toolbar {
+        .sheet(isPresented: $adding) { AddView(connection: connection) }
+        .mainPage("书架") {
+            Button("搜索", image: .search, action: place.searchAll)
+            Button("收录", systemImage: "plus") { adding = true }
+        } tools: {
             ToolbarItem(placement: .topBarTrailing) { Button("搜索", image: .search, action: place.searchAll) }
         }
     }
@@ -114,14 +117,14 @@ struct ShelfView: View {
     private func subscriptionsRow(_ subscriptions: Subscriptions) -> some View {
         Button { following = true } label: {
             HStack(spacing: 12) {
-                Text("订阅").font(.rowTitle).foregroundStyle(Color.tone(.ink))
+                Text("订阅").lettered(.shelf).foregroundStyle(Color.tone(.ink))
                 Spacer()
-                if subscriptions.unread > 0 { Text("\(subscriptions.unread) 篇没读").font(.meta).foregroundStyle(Color.tone(.muted)).monospacedDigit() }
+                if subscriptions.unread > 0 { Text("\(subscriptions.unread) 篇未读").lettered(.status).foregroundStyle(Color.tone(.muted)).monospacedDigit() }
             }
             .frame(minHeight: 44).contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .linedRow(margin: 4)
+        .linedRow(top: 5, bottom: 5)
         .task(id: connection.store.stamp) {
             subscriptions.open()
             // Every letter of a note counts as a change.
@@ -140,16 +143,16 @@ struct ShelfView: View {
         let selected = (place.base ?? ShelfFilter()) == filter && width != .compact
         return HStack(spacing: 12) {
             if let icon { Image(icon).foregroundStyle(Color.tone(.muted)).accessibilityHidden(true) }
-            Text(filter.title).font(.rowTitle).fontWeight(selected ? .bold : nil).foregroundStyle(Color.tone(.ink))
+            Text(filter.title).lettered(.shelf).fontWeight(selected ? .bold : nil).foregroundStyle(Color.tone(.ink))
             Spacer()
-            if let count { Text(count, format: .number).font(.meta).foregroundStyle(Color.tone(.muted)).monospacedDigit() }
+            if let count { Text("\(count.formatted()) 篇").lettered(.status).foregroundStyle(Color.tone(.muted)).monospacedDigit() }
             if width == .compact {
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Color.tone(.muted)).accessibilityHidden(true)
             }
         }
-        .frame(minHeight: 28)
+        .frame(minHeight: 44)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
-        .itemRow(filter, selected: selected)
+        .itemRow(filter, selected: selected, top: 5, bottom: 5)
     }
 }
 
@@ -172,6 +175,7 @@ private struct OpenedListing: View {
     let connection: Connection
     let marks: Bool
     @Binding var selection: ShelfItem.Key?
+    @Environment(\.isPhone) private var isPhone
 
     var body: some View {
         List(selection: $selection) {
@@ -183,23 +187,17 @@ private struct OpenedListing: View {
             }
             ForEach(connection.opened, id: \.key) { item in
                 let chosen = marks && selection == item.key
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(verbatim: item.title).font(.rowTitle).fontWeight(chosen ? .bold : nil).foregroundStyle(Color.tone(.ink))
-                    Text((item.device.map { "在「\($0)」上，" } ?? "") + item.at.formatted(.relative(presentation: .named)))
-                        .font(.meta).foregroundStyle(Color.tone(.muted))
-                }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
+                PlainRow(item.title, (item.device.map { "在「\($0)」上，" } ?? "") + item.at.formatted(.relative(presentation: .named)), isBold: chosen)
                 .itemRow(item.key, selected: chosen)
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .background(Color.tone(.paper).ignoresSafeArea())
+        .pageList()
         .overlay { if connection.openings.loading, connection.opened.isEmpty { ProgressView("正在读取…") } }
         .refreshable { await connection.loadOpened() }
         .navigationTitle("最近打开")
-        .navigationBarTitleDisplayMode(marks ? .inline : .automatic)
+        .navigationBarTitleDisplayMode(marks || isPhone ? .inline : .automatic)
+        .solidTop()
+        .aboveTabs()
     }
 }
 
@@ -260,6 +258,36 @@ struct ShelfChoices: View {
                     .font(.meta).foregroundStyle(Color.tone(.accent)).frame(minHeight: 44).contentShape(.rect)
                 }
             }
+        }
+    }
+}
+
+extension ShelfFacets {
+    /// The categories in the order of Spark 1.0, and after them those that it did not have.
+    var shelves: [Count] {
+        let order = ["随手记", "剪藏", "论文", "会议", "播客", "信息", "报告"]
+        return order.compactMap { name in categories.first { $0.name == name } } + categories.filter { !order.contains($0.name) }
+    }
+}
+
+extension Connection {
+    /// The parts of the shelf that stand beside this one. Nil when it stands alone.
+    func siblings(of filter: ShelfFilter) -> [ShelfFilter]? {
+        let all = [.starred, .later].contains(filter.list) ? [ShelfFilter.Collected.starred, .later].map { ShelfFilter(list: $0) }
+            : (facets.value?.shelves ?? []).map { ShelfFilter(category: $0.name.isEmpty ? ShelfFilter.uncategorized : $0.name) }
+        return all.count > 1 && all.contains(filter) ? all : nil
+    }
+
+    /// How many articles a part of the shelf holds, as the shelf says it. Nil when only the list itself could tell.
+    func count(of filter: ShelfFilter) -> Int? {
+        guard let facets = facets.value else { return nil }
+        return switch filter {
+        case ShelfFilter(): facets.total
+        case ShelfFilter(list: .starred): facets.lists.map { count(.starred, service: $0.starred) }
+        case ShelfFilter(list: .later): facets.lists.map { count(.later, service: $0.later) }
+        case ShelfFilter(list: .notes): facets.lists.map { count(.notes, service: $0.notes) }
+        case ShelfFilter(category: filter.category): facets.categories.first { $0.name == (filter.category == ShelfFilter.uncategorized ? "" : filter.category) }?.count
+        default: nil
         }
     }
 }
