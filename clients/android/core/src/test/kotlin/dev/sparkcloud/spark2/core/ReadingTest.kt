@@ -51,18 +51,19 @@ class ReadingTest {
         assertTrue(session.connection.value != null)
     }
 
-    @Test fun todayStartsAWeekAgoAtLocalMidnightAndMovesOn() = runTest {
-        service.shelfPages["|"] = page()
-        val list = connection().today
-        val now = Instant.ofEpochSecond(NOW)
-        list.reload(now = now)
-        list.refreshAfterMidnight(now)
-        list.refreshAfterMidnight(now.plusSeconds(86_400))
-        val starts = service.calls.filter { it.operation == "shelf" }.map { it.body.getValue("today").jsonPrimitive.long }
-        assertEquals(listOf(now, now.plusSeconds(86_400)).map { ShelfList.week(it) }, starts)
-        assertEquals(NOW - 16 * 3600 - 6 * 86_400, ShelfList.week(now, ZoneId.of("Asia/Shanghai")))
+    @Test fun aDayStartsAtLocalMidnight() {
         // 2027-01-15 16:00 in Shanghai.
-        assertEquals(NOW - 16 * 3600, ShelfList.midnight(now, ZoneId.of("Asia/Shanghai")))
+        assertEquals(NOW - 16 * 3600, ShelfList.midnight(Instant.ofEpochSecond(NOW), ZoneId.of("Asia/Shanghai")))
+    }
+
+    @Test fun aSearchLeavesTheListAlone() = runTest {
+        service.shelfPages["|"] = page(row("a"))
+        service.shelfPages["词|"] = page(row("b"))
+        val connection = connection()
+        connection.shelf.reload()
+        val found = connection.search(ShelfFilter())
+        found.reload("词")
+        assertTrue(found.ids == listOf("b") && connection.shelf.ids == listOf("a") && connection.shelf.state.value.query.isEmpty())
     }
 
     @Test fun withdrawnArticleDisappears() {

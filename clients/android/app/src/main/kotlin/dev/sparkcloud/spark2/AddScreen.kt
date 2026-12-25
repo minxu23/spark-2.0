@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -18,6 +17,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -63,6 +65,12 @@ fun AddScreen(connection: Connection, place: Place, note: NoteDraft) {
         place.picked = null
     }
     BackHandler { if (incoming != null) back() else close() }
+    val linkFocus = remember { FocusRequester() }
+    val noteFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        when (place.want) { Place.Want.LINK -> linkFocus.requestFocus(); Place.Want.NOTE -> noteFocus.requestFocus(); else -> Unit }
+        place.want = null
+    }
     val chosen = incoming
     Sheet("收录", "关闭", close) {
         if (chosen != null) {
@@ -73,7 +81,7 @@ fun AddScreen(connection: Connection, place: Place, note: NoteDraft) {
         problem?.let { Note(it) }
         Part {
             Text("网页", fontWeight = FontWeight.SemiBold)
-            Field(link, { link = it; problem = null }, "网页地址", hint = "https://…", keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri))
+            Field(link, { link = it; problem = null }, "网页地址", Modifier.focusRequester(linkFocus), hint = "https://…", keyboard = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri))
             PlainButton("收录网页", if (link.isBlank()) Spark.colors.muted else Spark.colors.accent) {
                 if (link.isBlank()) return@PlainButton
                 val address = LinkText.typed(link)
@@ -86,7 +94,7 @@ fun AddScreen(connection: Connection, place: Place, note: NoteDraft) {
             Field(words, {
                 words = it
                 problem = if (note.set(it)) null else "正在写的内容没有存进这台手机，请先不要离开。"
-            }, "随手记", hint = "想到什么写什么，第一行会作为标题", lines = 14, locked = saving)
+            }, "随手记", Modifier.focusRequester(noteFocus), hint = "想到什么写什么，第一行会作为标题", lines = 14, locked = saving)
             PlainButton(if (saving) "正在存…" else "存下", if (!SparkText.hasVisibleText(words) || saving) Spark.colors.muted else Spark.colors.accent) {
                 if (!SparkText.hasVisibleText(words) || saving) return@PlainButton
                 saving = true
@@ -143,7 +151,7 @@ fun EditorScreen(connection: Connection, id: String, saved: (String) -> Unit, cl
         Field(state.title, { editor.change(title = it) }, "标题", hint = "标题", locked = state.saving)
         Field(state.body, { editor.change(body = it) }, "正文", hint = "正文，支持 Markdown", lines = 18, locked = state.saving)
     }
-    if (leaving) AlertDialog({ leaving = false }, { PlainButton("留着，下次继续") { leaving = false; if (editor.keep()) close() } }, containerColor = Spark.colors.paper,
+    if (leaving) Question({ leaving = false }, { PlainButton("留着，下次继续") { leaving = false; if (editor.keep()) close() } },
                              dismissButton = { PlainButton("放弃修改", Spark.colors.warm) { leaving = false; editor.discard(); close() } },
                              title = { Text("修改还没有保存") }, text = { Text("可以留着草稿，下次编辑这篇时接着改。") })
 }
@@ -175,8 +183,8 @@ fun TrashScreen(connection: Connection, place: Place) {
         }
     }
     deleting?.let { item ->
-        AlertDialog({ deleting = null }, { PlainButton("彻底删除", Spark.colors.warm) { deleting = null; scope.launch { problem = connection.deleteForever(item.id); round += 1 } } },
-                    containerColor = Spark.colors.paper, dismissButton = { PlainButton("取消") { deleting = null } },
+        Question({ deleting = null }, { PlainButton("彻底删除", Spark.colors.warm) { deleting = null; scope.launch { problem = connection.deleteForever(item.id); round += 1 } } },
+                    dismissButton = { PlainButton("取消") { deleting = null } },
                     title = { Text("彻底删除「${item.title.take(40)}」？") }, text = { Text("正文、附件、划线和笔记都会从这台手机上删除，不能恢复。") })
     }
 }

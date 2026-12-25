@@ -47,7 +47,11 @@ class ShelfTest {
     @Test fun everyOrderGoesOnOverItsPages() = runTest {
         val library = library()
         repeat(230) { library.add("文章 $it", published = 5_000_000L - it * 10, at = 1_000_000L + it / 3) }
-        val list = connection(library).shelf
+        val connection = connection(library)
+        val list = connection.shelf
+        list.reload()
+        // Every third was read, so that the parts of 「未读优先」 end within pages.
+        val read = list.items.filterIndexed { index, _ -> index % 3 == 0 }.onEach { connection.set(ReadingFlag.READ, true, it.key) }.map { it.id }.toSet()
         for (order in ShelfOrder.entries) {
             list.reload(order = order)
             while (list.now.hasMore) list.loadMore()
@@ -58,8 +62,41 @@ class ShelfTest {
                 ShelfOrder.OLDEST -> assertEquals(rows.sortedBy { it.updated }, rows)
                 ShelfOrder.PUBLISHED -> assertEquals(rows.sortedByDescending { it.published }, rows)
                 ShelfOrder.NAME -> assertEquals(listOf("文章 0", "文章 1", "文章 2", "文章 229"), list.titles.take(3) + list.titles.last())
+                ShelfOrder.UNREAD -> assertEquals(rows.sortedWith(compareBy<ShelfItem> { it.id in read }.thenByDescending { it.updated }), rows)
             }
         }
+    }
+
+    @Test fun threeArticlesAreChosenByWhatWasDoneBefore() {
+        fun article(id: String, source: String, read: Boolean = false, starred: Boolean = false, isReady: Boolean = true, opened: Long? = null) =
+            Picks.Article(id, "信息", source, 100, isReady, LocalLibrary.State(read = read, starred = starred, opened = opened))
+        assertTrue(Picks(emptyList()).choose().isEmpty())
+        val chosen = Picks(listOf(article("a1", "甲", read = true, starred = true, opened = 50), article("a2", "甲"), article("a3", "甲"), article("a4", "甲", isReady = false),
+                                  article("b1", "乙", read = true, opened = 60), article("b2", "乙"), article("c1", "丙"))).choose()
+        // Two by taste, each of another source, and one from what was never read.
+        assertEquals(listOf("a2" to "给这个来源加过星标", "b2" to "常读这个来源", "c1" to "还没有读过这个来源"), chosen)
+        // One source alone still fills the three.
+        assertEquals(listOf("a", "b", "c"), Picks(listOf("a", "b", "c", "d").map { article(it, "甲") }).choose().map { it.first })
+    }
+
+    @Test fun theChoiceStaysUntilOthersAreAskedFor() = runTest {
+        val library = library()
+        repeat(5) { library.add("文章 $it", at = 1_000_000L + it) }
+        val connection = connection(library)
+        connection.pick()
+        val first = connection.picks.value!!.map { it.item }
+        assertEquals(3, first.size)
+        connection.pick()
+        assertEquals(first.map { it.id }, connection.picks.value!!.map { it.item.id })
+        connection.pick(others = true)
+        assertTrue(connection.picks.value!!.isNotEmpty() && connection.picks.value!!.none { one -> one.item.id in first.map { it.id } })
+        // The rest is used up, so it begins anew.
+        connection.pick(others = true)
+        assertEquals(3, connection.picks.value!!.size)
+        val gone = connection.picks.value!!.first().item
+        assertNull(connection.setArchived(gone.id, true))
+        assertTrue(connection.picks.value!!.none { it.item.id == gone.id })
+        assertEquals(4, connection.facets.state.value.value?.categories?.first()?.unread ?: 4)
     }
 
     @Test fun aChangeDuringTheFirstAnswerIsNotLost() = runTest {

@@ -9,6 +9,7 @@ import java.text.Normalizer
 import java.util.Base64
 import java.util.UUID
 import kotlin.coroutines.CoroutineContext
+import kotlin.math.abs
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.async
@@ -19,6 +20,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -81,9 +83,14 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     /** What the person did with an article. It lives in the reading state of this phone and not in the library. */
     class State internal constructor(val read: Boolean = false, val starred: Boolean = false, val later: Boolean = false, internal val marks: List<Mark> = emptyList(), internal val reflection: String = "",
                                      /** When somebody last read it here, in Unix seconds. */ internal val opened: Long? = null,
-                                     /** The accounts that some of the notes came from. */ internal val accounts: Set<String> = emptySet()) {
+                                     /** The accounts that some of the notes came from. */ internal val accounts: Set<String> = emptySet(),
+                                     /** Notes that only the service knows. */ internal val more: Int = 0) {
         internal class Mark(val id: String, val quote: String, val note: String)
-        val notes get() = marks.size + if (reflection.isEmpty()) 0 else 1
+        val notes get() = marks.size + more + if (reflection.isEmpty()) 0 else 1
+
+        /** Whatever was done on one side counts for both. The words of the notes are those of this phone. */
+        internal fun with(other: State) = State(read || other.read, starred || other.starred, later || other.later, marks, reflection,
+                                                listOfNotNull(opened, other.opened).maxOrNull(), accounts, maxOf(notes, other.notes) - marks.size - if (reflection.isEmpty()) 0 else 1)
     }
 
     /** How much there is from one source. */
@@ -149,6 +156,12 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     @Volatile internal var changed: (() -> Unit)? = null
     /** The lists as they were sorted last, until something changes. */
     private val ordered = mutableMapOf<ShelfOrder, List<Entry>>()
+    private var joined: Joined? = null
+
+    private fun changedLists() {
+        ordered.clear()
+        joined = null
+    }
     /** Entries that a newer Spark wrote or that are broken. They stay as they are. */
     var damaged = 0
         private set
@@ -194,7 +207,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             if (entry == null || entry.version != 1 || entry.id != folder.name) broken += 1 else found[entry.id] = entry
         }
         entries = found
-        ordered.clear()
+        changedLists()
         damaged = broken
         loaded = true
     }
@@ -211,7 +224,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     private fun save(entry: Entry): Entry {
         writing { File(folder(entry.id), "entry.json").replace(json.encodeToString(entry).toByteArray()) }
         entries[entry.id] = entry
-        ordered.clear()
+        changedLists()
         changed?.invoke()
         return entry
     }
@@ -236,7 +249,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             throw Problem(Problem.Kind.DISK)
         }
         entries[entry.id] = entry
-        ordered.clear()
+        changedLists()
         changed?.invoke()
         return entry
     }
@@ -272,7 +285,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         entries.values.firstOrNull { !it.archived && it.link != null && WebAddress.identity(it.link) == page }?.let { row(it, null) }
     }
 
-    internal suspend fun item(id: String): ShelfItem? = work { entries[id]?.takeIf { !it.archived }?.let { row(it, null) } }
+    internal suspend fun item(id: String, state: State? = null): ShelfItem? = work { entries[id]?.takeIf { !it.archived }?.let { row(it, state) } }
 
     /** Takes in something that was collected on this phone. The same item again is there already. */
     suspend fun collect(clip: Clip): String {
@@ -356,11 +369,15 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         some.size == 20
     }
 
-    internal suspend fun unread(sources: Set<String>, states: Map<String, State>): List<String> =
-        work { present().filter { it.source in sources && states[it.id]?.read != true }.map { it.id } }
+    /** Those of this phone. What was read on the service counts as read. */
+    internal suspend fun unread(sources: Set<String>, own: Map<String, State>, guests: Guests.Snapshot?): List<String> = work {
+        val states = lists(own, guests).second
+        present().filter { it.source in sources && states[it.id]?.read != true }.map { it.id }
+    }
 
-    internal suspend fun tallies(states: Map<String, State>): Map<String, Tally> = work {
-        present().groupBy { it.source }.mapValues { (_, all) -> Tally(all.size, all.count { states[it.id]?.read != true }, all.first().updated) }
+    internal suspend fun tallies(own: Map<String, State>, guests: Guests.Snapshot?): Map<String, Tally> = work {
+        val (lists, states) = lists(own, guests)
+        lists.present().groupBy { it.source }.mapValues { (_, all) -> Tally(all.size, all.count { states[it.id]?.read != true }, all.first().updated) }
     }
 
     /** Whether a publisher wrote it, and not the person. */
@@ -497,7 +514,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         draft(id).delete()
         desk(Desk.Questions(id)).deleteRecursively()
         entries.remove(id)
-        ordered.clear()
+        changedLists()
         changed?.invoke()
         true
     }
@@ -713,6 +730,124 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     /** Reports that nobody waits for any more. */
     internal suspend fun forgetReports(wanted: Set<String>) = work { File(root, "Reports").listFiles().orEmpty().filter { it.name !in wanted }.forEach { it.deleteRecursively() } }
 
+    /** What 「推荐」 chooses from. */
+    internal suspend fun picks(own: Map<String, State>, without: Set<ShelfItem.Key>, guests: Guests.Snapshot? = null): List<Pick> = work {
+        val (lists, states) = lists(own, guests)
+        val all = lists.present().filter { it.category !in SUMMARIES }
+        val chosen = Picks(all.map {
+            val away = lists.rows[it.id]
+            // Without the service nobody could open it.
+            val isReady = it.page == null && it.category != "随手记" && Guests.key(it.id) !in without && (away == null || away.key !in without && guests?.isReachable == true)
+            Picks.Article(it.id, it.category, it.source, it.updated, isReady, states[it.id] ?: State(), away?.away == ShelfItem.Away.SHARED && guests != null && guests.now - it.updated < 7 * 86_400)
+        }).choose()
+        chosen.mapNotNull { (id, reason) -> all.firstOrNull { it.id == id }?.let { Pick(lists.row(it, states[id]), reason) } }
+    }
+
+    /** The row of an article as the lists show it, whichever of its names is asked for. Null when it is gone. */
+    internal suspend fun listed(key: ShelfItem.Key, own: Map<String, State>, guests: Guests.Snapshot?): ShelfItem? = work {
+        val (lists, states) = lists(own, guests)
+        val name = if (key.isAway) lists.names[Guests.name(key)] else key.id
+        name?.let { lists.all[it] }?.let { lists.row(it, states[it.id]) }
+    }
+
+    // The articles of a connected service among those of this phone
+
+    /** Which rows of the service are articles that this phone has too. [links] are those that were synced. */
+    internal suspend fun meld(rows: Collection<ShelfItem>, links: Map<String, LibrarySync.Link>, member: String): Guests.Meld = work {
+        // The same page, and for an episode also the same title, because a show may have one page for all of them.
+        // What the person wrote only mentions pages.
+        fun address(link: String?, category: String?, title: String): String? = link?.takeIf { it.isNotEmpty() && category !in SUMMARIES && category != "随手记" }?.let { own ->
+            val identity = WebAddress.identity(own)
+            // Some feeds name only their site, whatever the article.
+            if (WebAddress.video(own) == null && (category in listOf("播客", "会议") || WebAddress.isSite(own))) identity + "\n" + title else identity
+        }
+        val here = entries.values.filter { !it.archived }
+        // An address that several articles have says nothing about any of them.
+        val places = here.mapNotNull { entry -> address(entry.link, entry.category, entry.title)?.let { it to entry.id } }.groupBy({ it.first }, { it.second }).filterValues { it.size == 1 }.mapValues { it.value[0] }
+        val known = links.entries.associate { it.value.remote to it.key }
+        val addresses = rows.associate { it.key to address(it.link, it.category, it.title) }
+        val doubled = rows.filter { addresses[it.key] != null }.groupBy { it.owner to addresses[it.key] }.filterValues { it.size > 1 }.keys
+
+        val twins = mutableMapOf<String, MutableList<ShelfItem>>()
+        val guests = linkedMapOf<String, Pair<ShelfItem, MutableList<ShelfItem>>>()
+        val leading = mutableMapOf<String, String>()
+        for (row in rows.sortedWith(compareBy<ShelfItem> { it.owner != member }.thenByDescending { it.updated }.thenBy { it.id })) {
+            val id = when {
+                row.kind != ResourceKind.DOC -> null
+                row.owner == member -> known[row.id] ?: row.id.takeIf { it in entries }
+                // Another account of this person may have brought it there.
+                else -> row.id.takeIf { entries[it]?.archived == false }
+            }
+            if (id != null) {
+                val entry = entries[id]
+                if (entry != null && !entry.archived) twins.getOrPut(id) { mutableListOf() } += row
+                // The person took it away here. It comes back when it changes there.
+                else if (row.rev > (links[id]?.rev ?: Int.MAX_VALUE)) guests[Guests.name(row.key)] = row to mutableListOf()
+                continue
+            }
+            val address = addresses[row.key]?.takeIf { (row.owner to it) !in doubled }
+            val twin = address?.let(places::get)
+            val leader = address?.let(leading::get)
+            if (twin != null) twins.getOrPut(twin) { mutableListOf() } += row
+            else if (leader != null) guests.getValue(leader).second += row
+            else {
+                val name = Guests.name(row.key)
+                guests[name] = row to mutableListOf()
+                if (address != null) leading[address] = name
+            }
+        }
+        Guests.Meld(twins.mapValues { (id, all) ->
+            val entry = entries.getValue(id)
+            val latest = all.sortedByDescending { it.updated }
+            val link = links[id]?.takeIf { one -> all.any { it.id == one.remote } }
+            val differing = latest.filter { row ->
+                val isSame = row.title == entry.title && Guests.agree(row.summary.orEmpty(), entry.summary)
+                if (link == null || row.id != link.remote || row.owner != member) !isSame
+                // An older service does not say which revision brought the text.
+                else !link.settles && (entry.rev > link.own || row.rev > link.rev && (row.title != entry.title || row.textRev?.let { it > link.rev } ?: !isSame))
+            }
+            Guests.Twin(latest, differing, 
+                        // What another person shares under this address must not take the place of the own article.
+                        differing.firstOrNull { it.updated > entry.updated && it.owner == member })
+        }, guests.mapValues { (_, one) -> Guests.Alone(one.first, one.second) })
+    }
+
+    /** The articles of this phone together with those that only a service has. */
+    private inner class Joined(val meld: Guests.Meld) {
+        /** What the service has, for the rows that show that. */
+        val rows: Map<String, ShelfItem> = meld.guests.mapValues { it.value.row } + meld.twins.mapNotNull { (id, twin) -> twin.later?.let { id to it.copy(away = ShelfItem.Away.VERSION) } }
+        val all: Map<String, Entry> = entries.values.filter { !it.archived }.associate { own -> own.id to (rows[own.id]?.let { own.copy(title = it.title, updated = it.updated) } ?: own) } +
+            meld.guests.mapValues { (name, one) -> one.row.run { Entry(id = name, title = title, rev = rev, created = updated, updated = updated, category = category.orEmpty(), source = source.orEmpty(),
+                                                                         summary = summary.orEmpty(), link = link, author = author, published = published) } }
+        /** From a name on the service to the one in [all]. */
+        val names: Map<String, String> = (meld.twins.flatMap { (id, twin) -> twin.rows.map { Guests.name(it.key) to id } } + meld.guests.flatMap { (name, one) -> (one.others + one.row).map { Guests.name(it.key) to name } }).toMap()
+        /** Articles that others shared, also when this phone has its own copy. */
+        val shared: Set<String> = (meld.twins.filterValues { twin -> twin.rows.any { it.away == ShelfItem.Away.SHARED } }.keys + meld.guests.filterValues { one -> (one.others + one.row).any { it.away == ShelfItem.Away.SHARED } }.keys)
+            .filterTo(HashSet()) { it in all }
+        private val ordered = mutableMapOf<ShelfOrder, List<Entry>>()
+        private var states: Triple<Map<String, State>, Map<String, State>, Map<String, State>>? = null
+
+        fun present(order: ShelfOrder = ShelfOrder.NEWEST) = ordered.getOrPut(order) { all.values.sortedWith(sorting(order)) }
+
+        fun states(own: Map<String, State>, there: Map<String, State>): Map<String, State> {
+            states?.let { (one, other, both) -> if (one === own && other === there) return both }
+            val both = HashMap(own)
+            for ((id, twin) in meld.twins) for (row in twin.rows) there[Guests.name(row.key)]?.let { both[id] = (both[id] ?: State()).with(it) }
+            for ((name, one) in meld.guests) both[name] = one.others.mapNotNull { there[Guests.name(it.key)] }.fold(there[name] ?: State()) { all, other -> all.with(other) }
+            states = Triple(own, there, both)
+            return both
+        }
+
+        fun row(entry: Entry, state: State?): ShelfItem =
+            rows[entry.id]?.copy(read = state?.read == true, starred = state?.starred == true, later = state?.later == true, notes = state?.notes ?: 0) ?: this@LocalLibrary.row(entry, state)
+    }
+
+    private fun lists(own: Map<String, State>, guests: Guests.Snapshot?): Pair<Joined, Map<String, State>> {
+        val meld = guests?.meld ?: ALONE
+        val lists = joined?.takeIf { it.meld === meld } ?: Joined(meld).also { joined = it }
+        return lists to if (guests == null) own else lists.states(own, guests.states)
+    }
+
     /** What reports and questions may use. Reports themselves are left out, or they would quote each other. */
     internal suspend fun texts(): List<LibraryText> = work { present().filter { it.page == null && it.category !in SUMMARIES }.map { LibraryText(it, folder(it.id)) } }
 
@@ -769,18 +904,19 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     internal class Refused(val status: Int, val reason: String) : Exception(reason)
 
     /** Requests to [ROUTE] never leave the app. */
-    internal fun transport(states: () -> Map<String, State>) = Transport { message ->
+    internal fun transport(states: () -> Map<String, State>, guests: () -> Guests.Snapshot? = { null }) = Transport { message ->
         // Asked on the thread of the caller, to which the reading state belongs.
         val now = states()
+        val there = guests()
         val input = json.parseToJsonElement(message.body).jsonObject
         withContext(context) {
             try {
                 val words = SearchWords(input["query"]?.jsonPrimitive?.content.orEmpty())
-                if (message.url.endsWith("/shelf") && !words.isEmpty) return@withContext Transport.Reply(200, json.encodeToString(search(words, input, now) { ensureActive() }))
+                if (message.url.endsWith("/shelf") && !words.isEmpty) return@withContext Transport.Reply(200, json.encodeToString(search(words, input, now, there) { ensureActive() }))
                 val active = { ensureActive() }
                 Transport.Reply(200, lock.withLock {
                     load()
-                    answer(message.url.substringAfterLast('/'), input, now, active)
+                    answer(message.url.substringAfterLast('/'), input, now, there, active)
                 })
             } catch (refused: Refused) {
                 Transport.Reply(refused.status, json.encodeToString(mapOf("error" to refused.reason)))
@@ -790,7 +926,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         }
     }
 
-    private fun answer(operation: String, input: JsonObject, states: Map<String, State>, active: () -> Unit): String {
+    private fun answer(operation: String, input: JsonObject, states: Map<String, State>, guests: Guests.Snapshot?, active: () -> Unit): String {
         fun word(name: String) = input[name]?.jsonPrimitive?.content.orEmpty()
         fun number(name: String) = input[name]?.jsonPrimitive?.longOrNull ?: 0
         fun present(id: String) = entries[id]?.takeIf { !it.archived && word("kind").let { kind -> kind.isEmpty() || kind == ResourceKind.DOC.key } }
@@ -798,9 +934,9 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         return when (operation) {
             "shelf" -> {
                 active()
-                json.encodeToString(shelf(input, states))
+                json.encodeToString(lists(states, guests).let { (lists, all) -> shelf(input, lists, all) })
             }
-            "shelf_facets" -> json.encodeToString(facets(states))
+            "shelf_facets" -> json.encodeToString(lists(states, guests).let { (lists, all) -> facets(lists, all) })
             "brief" -> json.encodeToString(brief(number("today"), states))
             "reader" -> present(word("id")).let {
                 json.encodeToString(ReaderDocument(ResourceKind.DOC, it.id, it.title, it.rev, it.updated, text(it), "", ReadingSection.BODY, 0, it.author, it.published, it.seconds))
@@ -831,7 +967,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     private fun moment(entry: Entry, order: ShelfOrder) = if (order == ShelfOrder.PUBLISHED) entry.published ?: entry.updated else entry.updated
 
     private fun sorting(order: ShelfOrder): Comparator<Entry> = when (order) {
-        ShelfOrder.NEWEST, ShelfOrder.PUBLISHED -> compareByDescending<Entry> { moment(it, order) }
+        ShelfOrder.NEWEST, ShelfOrder.PUBLISHED, ShelfOrder.UNREAD -> compareByDescending<Entry> { moment(it, order) }
         ShelfOrder.OLDEST -> compareBy { it.updated }
         ShelfOrder.NAME -> compareBy(NameOrder()) { it.title }
     }.thenBy { it.id }
@@ -839,12 +975,12 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
     private fun JsonObject.word(name: String) = this[name]?.jsonPrimitive?.content.orEmpty()
 
     /** What the filters leave, in the order that was asked for. */
-    private fun chosen(input: JsonObject, states: Map<String, State>, order: ShelfOrder): List<Entry> {
+    private fun chosen(input: JsonObject, lists: Joined, states: Map<String, State>, order: ShelfOrder): List<Entry> {
         val today = input["today"]?.jsonPrimitive?.longOrNull ?: 0
         val category = input.word("category")
         val source = input.word("source")
         val list = input.word("list")
-        return present(order).filter { entry ->
+        return lists.present(order).filter { entry ->
             val state = states[entry.id]
             entry.updated >= today && (category.isEmpty() || entry.category == if (category == ShelfFilter.UNCATEGORIZED) "" else category) &&
                 (source.isEmpty() || entry.source == source) && when (list) {
@@ -852,14 +988,15 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                     "later" -> state?.later == true
                     "unread" -> state?.read != true
                     "notes" -> (state?.notes ?: 0) > 0
+                    "shared" -> entry.id in lists.shared
                     else -> true
                 }
-        }
+        }.let { rows -> if (order == ShelfOrder.UNREAD) rows.partition { states[it.id]?.read != true }.let { (unread, read) -> unread + read } else rows }
     }
 
-    private fun shelf(input: JsonObject, states: Map<String, State>): ShelfPage {
+    private fun shelf(input: JsonObject, lists: Joined, states: Map<String, State>): ShelfPage {
         val order = ShelfOrder.entries.firstOrNull { it.key == input.word("order") } ?: ShelfOrder.NEWEST
-        var rows = chosen(input, states, order)
+        var rows = chosen(input, lists, states, order)
         // The last row of the page before, which may be gone by now. A title may have spaces, an identifier has none.
         val after = input.word("after")
         val value = after.substringBeforeLast(' ', "")
@@ -867,23 +1004,34 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
             val number = if (order == ShelfOrder.NAME) 0 else value.toLongOrNull() ?: throw Refused(400, "bad_cursor")
             val last = Entry(id = after.substringAfterLast(' '), title = value, rev = 1, created = 0, updated = number, published = number)
             val sorting = sorting(order)
-            rows = rows.dropWhile { sorting.compare(it, last) <= 0 }
+            // Those that were not read come first, each part from the newest on. The cursor of a read one begins with a minus.
+            fun isRead(entry: Entry) = states[entry.id]?.read == true
+            rows = if (order == ShelfOrder.UNREAD) rows.filter { if (isRead(it) != number < 0) isRead(it) else sorting.compare(it, last.copy(updated = abs(number))) > 0 }
+                   else rows.dropWhile { sorting.compare(it, last) <= 0 }
         }
         val next = rows.getOrNull(PAGE - 1)?.takeIf { rows.size > PAGE }
-        return ShelfPage(rows.take(PAGE).map { row(it, states[it.id]) }, next?.let { (if (order == ShelfOrder.NAME) it.title else moment(it, order).toString()) + " " + it.id })
+        return ShelfPage(rows.take(PAGE).map { lists.row(it, states[it.id]) }, next?.let {
+            val place = if (order == ShelfOrder.NAME) it.title else (moment(it, order) * if (order == ShelfOrder.UNREAD && states[it.id]?.read == true) -1 else 1).toString()
+            place + " " + it.id
+        })
     }
 
     /** Articles with the words in their titles come first. The rest keeps its order. The texts are read without holding up the library. */
-    private suspend fun search(words: SearchWords, input: JsonObject, states: Map<String, State>, active: () -> Unit): ShelfPage {
+    private suspend fun search(words: SearchWords, input: JsonObject, own: Map<String, State>, guests: Guests.Snapshot?, active: () -> Unit): ShelfPage {
+        val (lists, states) = work { lists(own, guests) }
+        // The service looked through its own texts.
+        val also = (input["also"] as? JsonArray)?.mapNotNullTo(HashSet()) { lists.names[it.jsonPrimitive.content] }.orEmpty()
         // The best results come first, whatever the list was sorted by. Otherwise the newest could be cut off.
-        val (named, rest) = work { chosen(input, states, ShelfOrder.NEWEST) }.partition { words.stand(it.title) }
+        val (named, rest) = work { chosen(input, lists, states, ShelfOrder.NEWEST) }.partition { words.stand(it.title) }
         val found = mutableListOf<Pair<Entry, ShelfHit?>>()
         fun look(entry: Entry, body: String?): ShelfHit? {
             val state = states[entry.id]
-            return state?.written(words, entry.id) ?: body?.let(words::excerptOfArticle)?.let { ShelfHit(entry.id, ShelfHit.Place.BODY, it) } ?: state?.quote(words, entry.id) ?: said(entry, words)
+            return state?.written(words, entry.id) ?: body?.let(words::excerptOfArticle)?.let { ShelfHit(entry.id, ShelfHit.Place.BODY, it) } ?: state?.quote(words, entry.id)
+                ?: (if (Guests.key(entry.id).isAway) words.excerpt(entry.summary)?.let { ShelfHit(entry.id, ShelfHit.Place.BODY, it) } else said(entry, words)) ?: ShelfHit(entry.id, ShelfHit.Place.BODY, "").takeIf { entry.id in also }
         }
         // One text that cannot be read must not hide the others. It may have got a new one meanwhile, and the old one is gone.
-        suspend fun body(entry: Entry): String? = try { file(entry).contents()?.let { String(it) } } catch (_: IOException) { null }
+        // What only the service has lies in no file here, and its name is not one of this phone.
+        suspend fun body(entry: Entry): String? = if (Guests.key(entry.id).isAway) null else try { file(entry).contents()?.let { String(it) } } catch (_: IOException) { null }
             ?: work { try { entries[entry.id]?.let(::text) } catch (_: Problem) { null } }
         for (entry in named.take(MOST_FOUND)) {
             active()
@@ -897,7 +1045,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
                 block.chunked(64).map { part -> async(context) { part.mapNotNull { entry -> active(); look(entry, body(entry))?.let { entry to it } } } }.awaitAll().flatten()
             }
         }
-        return ShelfPage(found.take(MOST_FOUND).map { (entry, _) -> row(entry, states[entry.id]) }, null, found.mapNotNull { it.second?.takeIf { hit -> hit.excerpt.isNotEmpty() } }, named.size > MOST_FOUND || found.size > MOST_FOUND)
+        return ShelfPage(found.take(MOST_FOUND).map { (entry, _) -> lists.row(entry, states[entry.id]) }, null, found.mapNotNull { (entry, hit) -> hit?.takeIf { it.excerpt.isNotEmpty() }?.let { lists.rows[entry.id]?.let { row -> it.copy(id = Guests.name(row.key)) } ?: it } }, named.size > MOST_FOUND || found.size > MOST_FOUND)
     }
 
     private fun said(entry: Entry, words: SearchWords): ShelfHit? {
@@ -908,16 +1056,16 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         return null
     }
 
-    private fun facets(states: Map<String, State>): ShelfFacets {
-        val all = present()
-        val categories = all.groupingBy { it.category }.eachCount()
-        val sources = all.filter { it.source.isNotEmpty() }.groupingBy { it.source }.eachCount()
+    private fun facets(lists: Joined, states: Map<String, State>): ShelfFacets {
+        val all = lists.present()
+        val categories = all.groupBy { it.category }
+        val sources = all.filter { it.source.isNotEmpty() }.groupBy { it.source }
         fun count(matches: (State?) -> Boolean) = all.count { matches(states[it.id]) }
         return ShelfFacets(
             all.size, all.size,
-            (CATEGORIES + "").mapNotNull { name -> categories[name]?.let { ShelfFacets.Count(name, it) } },
-            sources.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).take(200).map { ShelfFacets.Count(it.key, it.value) },
-            ShelfFacets.Lists(count { it?.starred == true }, count { it?.later == true }, count { it?.read != true }, count { (it?.notes ?: 0) > 0 }))
+            (CATEGORIES + "").mapNotNull { name -> categories[name]?.let { rows -> ShelfFacets.Count(name, rows.size, rows.count { states[it.id]?.read != true }) } },
+            sources.entries.sortedWith(compareByDescending<Map.Entry<String, List<Entry>>> { it.value.size }.thenBy { it.key }).take(200).map { (name, rows) -> ShelfFacets.Count(name, rows.size, rows.count { states[it.id]?.read != true }) },
+            ShelfFacets.Lists(count { it?.starred == true }, count { it?.later == true }, count { it?.read != true }, count { (it?.notes ?: 0) > 0 }, lists.shared.size))
     }
 
     /** Three that were not read yet. The sources take turns, as on the service. */
@@ -933,6 +1081,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
 
     companion object {
         const val MEMBER = "me"
+        private val ALONE = Guests.Meld()
         /** Stands where the text of a page belongs until it has been read. */
         const val PLACEHOLDER = "这里只存了链接，没有抓取正文。"
         /** The limits of the service for one document. */
@@ -970,7 +1119,7 @@ class LocalLibrary(val root: File, private val context: CoroutineContext = Dispa
         private const val PAGE = 100
         /** Nobody reads on after that many, and looking on would take long for a common word. */
         internal const val MOST_FOUND = 150
-        private val CATEGORIES = listOf("播客", "会议", "信息", "论文", "剪藏", "简报", "随手记", "报告")
+        private val CATEGORIES = ShelfFilter.CATEGORIES + "简报"
         private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
         internal val ROUTE = ServiceRoute(listOf("https://library.invalid"))
         internal val INFO = Capabilities(1, "local", "team", MEMBER, "owner", true, Capabilities.Lists(1, labels = true, filters = true, lists = true, brief = true))

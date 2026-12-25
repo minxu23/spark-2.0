@@ -2,6 +2,7 @@
 import json
 import math
 import re
+from urllib.parse import parse_qsl, urlsplit
 
 from . import reading
 from .workspace import require
@@ -154,19 +155,42 @@ def _excerpt(text, limit=EXCERPT):
     text = reading.normalized(text)
     text = re.sub(r"\A\ufeff?---\n.*?\n---\n", "", text, flags=re.S)
     text = re.sub(r"^ {0,3}(```|~~~).*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", "", text, flags=re.S | re.M)
-    text = re.sub(r"!\[\[[^\]\n]{0,300}\]\]|!\[[^\]]{0,300}\]\([^)]*\)", "", text)
-    text = re.sub(r"\[\[(?:[^\]|\n]{0,300}\|)?([^\]|\n]{0,300})\]\]", r"\1", text)
-    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"!\[\[[^\[\]\n]{0,300}\]\]|!\[[^\[\]]{0,300}\]\([^)]{0,6000}\)", "", text)
+    text = re.sub(r"\[\[(?:[^\[\]|\n]{0,300}\|)?([^\[\]|\n]{0,300})\]\]", r"\1", text)
+    text = re.sub(r"\[([^\[\]]{0,2000})\]\([^)]{0,6000}\)", r"\1", text)
     lines = []
     for line in text.split("\n"):
         line = re.sub(r"^\s*(?:>\s*|[-*+]\s+|\d+\.\s+)*", "", line)
-        if re.match(r"#{1,6}\s|\|", line) or re.fullmatch(r"(?:链接|来源|url|URL)[:：]\s*\S+\s*|[-*_\s]*", line):
+        if re.match(r"#{1,6}\s|\|", line) or re.fullmatch(r"(?:链接|来源|url|URL)[:：]\s*\S+\s*|[-*_\s]*", line) \
+                or line.startswith(("原网页：", "发表于：", "时长：", "作者：")) or line == "这里只存了链接，没有抓取正文。":
             continue
         lines.append(re.sub(r"[*`]+|==|~~", "", line))
         if sum(map(len, lines)) > limit:
             break
     words = " ".join(" ".join(lines).split())
     return words if len(words) <= limit else words[:limit - 1].rstrip() + "…"
+
+
+# The same words as in the clients. Whoever sees the row may read the text, and so the address in it.
+_LINK = re.compile(r"""(?:- )?(?:原网页|原文链接|链接|url|source_url|link)[:：]\s*["'<]?(https?://[^\s"'<>]+)""", re.I)
+
+
+# An address with one of these lets anybody in who has it, such as that of a paid podcast.
+_SECRET = re.compile(r"(?:^|[_-])(?:token|key|apikey|auth|authorization|secret|sig|signature|password|passwd|pwd|pass|credential|session|sid|jwt|code)(?:$|[_-])", re.I)
+
+
+def _link(text):
+    """The page that an article names as its origin. Only its beginning speaks of that, and a list of several pages has none."""
+    lines = [line for line in reading.normalized(text).split("\n") if line][:20]
+    found = {match[1] for match in map(_LINK.match, lines) if match}
+    if len(found) != 1 or len(link := found.pop()) > 2048:
+        return ""
+    try:
+        parts = urlsplit(link)
+        names = [name for name, _ in parse_qsl(parts.query, keep_blank_values=True)]
+    except ValueError:
+        return ""
+    return "" if "@" in parts.netloc or any(map(_SECRET.search, names)) else link
 
 
 def _finish(db, args, rows):
@@ -177,10 +201,14 @@ def _finish(db, args, rows):
         for name in ("shared", "read", "starred", "later"):
             item[name] = bool(item[name])
         if item["kind"] == "doc":
-            text = db.execute("SELECT substr(body,1,6000) FROM docs WHERE id=?", (item["id"],)).fetchone()[0]
+            text, since = db.execute("""SELECT substr(body,1,6000),COALESCE((SELECT since FROM doc_texts WHERE doc=docs.id),rev)
+                                        FROM docs WHERE id=?""", (item["id"],)).fetchone()
+            item.update(link=_link(text), textRev=since)
         else:
-            text = db.execute("""SELECT substr(CASE WHEN has_text(summary) THEN summary ELSE transcript END,1,6000)
-                                 FROM jobs WHERE id=?""", (item["id"],)).fetchone()[0]
+            text, video = db.execute("""SELECT substr(CASE WHEN has_text(summary) THEN summary ELSE transcript END,1,6000),
+                                        CASE WHEN json_valid(payload) THEN json_extract(payload,'$.video') END
+                                        FROM jobs WHERE id=?""", (item["id"],)).fetchone()
+            item["link"] = f"https://www.youtube.com/watch?v={video}" if re.fullmatch(r"[A-Za-z0-9_-]{11}", str(video or "")) else ""
         item["summary"] = _excerpt(text)
         item["notes"] = db.execute(f"SELECT {_NOTES} FROM (SELECT :row_kind kind,:row_id id) x",
                                    dict(me=args["me"], row_kind=item["kind"], row_id=item["id"])).fetchone()[0]
