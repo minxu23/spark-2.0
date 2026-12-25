@@ -461,6 +461,15 @@ struct InvestmentForm: View {
         guard draft == .null, let entry = store.entry(project) else { return }
         newID = InvestmentStore.newID(String(request.type.prefix(1)))
         base = request.record?.rev ?? 0
+        let value = Self.opening(request, entry)
+        draft = value
+        // Written in the step before this one, so it isn't saved yet.
+        opened = value.setting("afresh", nil)
+        if let renewed = entry.project.record("decision", value.text("renews")) { changes = entry.changes(since: renewed) }
+    }
+
+    /// What the form starts with.
+    static func opening(_ request: Request, _ entry: InvestmentStore.Entry) -> InvestmentValue {
         var value = request.record?.data ?? InvestmentField.starting(request.type, me: entry.me, info: entry.project.info)
         // These belong to one version, not to the next.
         for key in ["reason", "signal"] where request.record != nil && request.type == "thesis" { value = value.setting(key, nil) }
@@ -468,10 +477,7 @@ struct InvestmentForm: View {
         // A figure that is no longer shown must not come back through the form.
         if let record = request.record, record.type == "observation", entry.project.isLocked(record) { value = value.setting("value", nil) }
         for (key, field) in request.preset { value = value.setting(key, field) }
-        draft = value
-        // Written in the step before this one, so it isn't saved yet.
-        opened = value.setting("afresh", nil)
-        if let renewed = entry.project.record("decision", value.text("renews")) { changes = entry.changes(since: renewed) }
+        return value
     }
 
     /// Shown before anything is written, so that it is judged by what was known then.
@@ -493,7 +499,8 @@ struct InvestmentForm: View {
         }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.soft, in: .rect(cornerRadius: 8))
     }
 
-    private func cleaned() -> InvestmentValue {
+    /// What is sent: without fields that don't belong to the kind that was chosen, and without empty ones.
+    static func cleaned(_ draft: InvestmentValue, _ request: Request) -> InvestmentValue {
         var value = draft
         let shown = Set(InvestmentField.all(request.type, editing: true).filter { $0.shown(value) }.map(\.key))
         for field in InvestmentField.all(request.type, editing: true) where !shown.contains(field.key) { value = value.setting(field.key, nil) }
@@ -512,7 +519,7 @@ struct InvestmentForm: View {
         Task {
             defer { saving = false }
             do {
-                try await store.write(project, [.init(request.type, id, base: base, cleaned())] + request.also(id))
+                try await store.write(project, [.init(request.type, id, base: base, Self.cleaned(draft, request))] + request.also(id))
                 dismiss()
             } catch let problem as InvestmentProblem {
                 error = InvestmentMessage.text(problem, store.entry(project)?.project)

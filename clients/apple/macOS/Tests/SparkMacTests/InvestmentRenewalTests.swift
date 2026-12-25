@@ -76,6 +76,34 @@ struct InvestmentRenewalTests {
         #expect(!InvestmentRoundForm.choices(alone).contains("challenger"))
     }
 
+    /// What the form would send, from the buttons on the page to the write.
+    @Test func theFormSendsNothingNewToAnOlderService() async throws {
+        let f = try await Fixture()
+        defer { f.close() }
+        try await f.rejected()
+        let project = try f.entry.project
+        func sent(_ request: InvestmentForm.Request, _ entry: InvestmentStore.Entry, _ filled: InvestmentValue) -> InvestmentValue {
+            var draft = InvestmentForm.opening(request, entry)
+            for (key, value) in filled.fields { draft = draft.setting(key, value) }
+            return InvestmentForm.cleaned(draft, request)
+        }
+        let old = try Self.shared(project, renewal: false), new = try Self.shared(project, renewal: true), fresh: Set = ["proposer", "owner", "stands", "process", "renews", "afresh"]
+        let resolution = InvestmentForm.Request(type: "decision", preset: ["kind": "resolution", "action": .null, "conclusion": "deferred"])
+        let outcome = InvestmentForm.Request(type: "decision", preset: ["kind": "outcome", "about": "d1", "action": .null])
+        for request in [resolution, outcome] {
+            let data = sent(request, old, ["reason": "等订单"])
+            #expect(fresh.isDisjoint(with: data.fields.keys) && data["nextReview"] == nil)
+            try InvestmentSchema.validate("decision", data)
+        }
+        let named = sent(resolution, new, ["reason": "等订单", "proposer": "b", "owner": "local"])
+        #expect(named.text("proposer") == "b" && named.text("owner") == "local")
+        let looked = sent(outcome, new, ["reason": "等到了", "stands": "no", "process": "sound", "nextReview": "2027-01-31"])
+        #expect(looked.text("stands") == "no" && looked.text("process") == "sound" && looked.text("nextReview") == "2027-01-31" && looked.text("about") == "d1")
+        let renewed = sent(InvestmentRenewForm.request(try f.decision("d1"), "会先做一期"), new, ["reason": "再等一个季度"])
+        #expect(renewed.text("renews") == "d1" && renewed.text("afresh") == "会先做一期" && renewed.text("kind") == "resolution" && renewed["action"] == nil)
+        for data in [named, looked, renewed] { try InvestmentSchema.validate("decision", data) }
+    }
+
     @Test func onlyTheRecorderDecidesAfresh() async throws {
         let f = try await Fixture()
         defer { f.close() }
@@ -249,12 +277,14 @@ struct InvestmentRenewalTests {
         try await f.write(.init("thesis", "t1", base: 1, ["statement": "扩产后毛利率回到 38%，前提是主要客户在明年上半年之前签下三年以上的供货协议", "status": "supported", "owner": "local", "reason": "实际数值"]), .init("option", "a2", ["name": "分两期建成"]))
         try await f.write(.init("decision", "d2", ["kind": "correction", "about": "d1", "reason": "其实有两家客户给了书面承诺"]))
         try await f.write(.init("decision", "d3", ["kind": "outcome", "about": "d1", "reason": "两家客户都续了意向书，还没有正式订单", "stands": "partly", "process": "flawed", "nextReview": "2026-10-31"]))
+        // With everything a row can hold, as the next resolution leaves it without a look back.
+        let passed = await f.store.lessons().passed
         try await f.write(.init("decision", "d4", ["kind": "resolution", "conclusion": "deferred", "reason": "再等一个季度的订单", "renews": "d1", "afresh": "会先做第一期，第二期等客户签约。", "nextReview": "2027-03-31"]))
         let workspace = Workspace(local: try await LocalLibrary.load(LocalLibrary.scan(f.root)), defaults: try #require(UserDefaults(suiteName: testSuite(suite))))
         await workspace.research.load()
         await workspace.research.loadPortfolio()
         try await workspace.research.save(.init())
-        let prefs = ReaderPreferences(defaults: nil, selection: .app), first = try f.decision("d1"), passed = await workspace.research.lessons().passed
+        let prefs = ReaderPreferences(defaults: nil, selection: .app), first = try f.decision("d1")
         for dark in [false, true] {
             let tail = dark ? "-深色" : ""
             workspace.research.tabs[f.id] = .reports
@@ -266,8 +296,8 @@ struct InvestmentRenewalTests {
             try await ShelfTests().capture(WorkspaceView(workspace: workspace).environment(prefs), CGSize(width: 1260, height: 1300), folder, "跨项目复盘" + tail, dark: dark)
             let looked = InvestmentForm.Request(type: "decision", preset: ["kind": "outcome", "about": "d1", "action": .null], title: "记录后来的结果")
             for (name, sheet) in [("重新论证第一步", InvestmentSheet.renew(first)), ("重新论证第二步", .form(InvestmentRenewForm.request(first, "会先做第一期，第二期等客户签约。"))),
-                                  ("当时的变化", .renewed(try f.decision("d4"))), ("记录结果", .form(looked))] {
-                try await ShelfTests().capture(InvestmentSheetView(workspace: workspace, project: f.id, sheet: sheet) { _ in }.environment(prefs), CGSize(width: 700, height: 900), folder, name + tail, dark: dark)
+                                  ("当时的变化", .renewed(try f.decision("d4"))), ("当时的依据", .snapshot(first)), ("记录结果", .form(looked))] {
+                try await ShelfTests().capture(InvestmentSheetView(workspace: workspace, project: f.id, sheet: sheet) { _ in }.environment(prefs), CGSize(width: 860, height: 900), folder, name + tail, dark: dark)
             }
         }
     }
